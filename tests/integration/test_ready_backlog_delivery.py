@@ -14,19 +14,22 @@ import tasks_projects as projects
 from taskboard_server.ready_backlog_delivery import ReadyBacklogDelivery
 from tasks_queries import BoardQueries
 from tasks_ring1 import mark_private
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
 class ReadyBacklogDeliveryTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        case = fixtures.TasksServiceTest()
-        case.setUp()
+        case = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(case.doCleanups)
+        case.setUp()
         app = case.app(portal_reader=True)
         _, self.agent = case.login(app, "Avery")
         _, outsider = case.login(app, "Blake")
-        self.db = self.enterContext(closing(open_sqlite(case.database)))
+        self.db = self.enterContext(closing(case.connect()))
         with write(self.db):
             projects.register(self.db, "OPS", "Visible Operations", self.agent)
             projects.register(self.db, "LAB", "Restricted Operations", outsider)

@@ -1,7 +1,6 @@
 """Replay signed watcher settings and project-scoped applied revisions."""
 
 from contextlib import closing
-import unittest
 
 from taskboard_server import board_watcher_config
 from tasks_extensions import EVENTS, configuration
@@ -9,7 +8,7 @@ from tasks_github import GitHubReader
 from tasks_github_extensions import refresh
 from tasks_projects import register
 from tasks_ring1 import mark_private
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 from test_tasks_github_conflicts import HEAD, METADATA, link_ticket
 import test_tasks_service as fixtures
 
@@ -295,14 +294,14 @@ def replay_inherited_config_restart(test, board, open_app, open_board):
     test.assertEqual((saved["revision"], saved["settings"]["report_conflicts"]), (2, True))
 
 
-class WatcherConfigTest(unittest.TestCase):
+class WatcherConfigTest(fixtures.BackendTestCase):
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
 
     def open_board(self):
-        return closing(open_sqlite(self.board.database))
+        return closing(self.board.connect())
 
     def test_bundled_refresh_uses_saved_revision(self):
         app = self.board.app(portal_reader=True, project_extensions=BUNDLED)

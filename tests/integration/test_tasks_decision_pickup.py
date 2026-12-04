@@ -1,7 +1,6 @@
 """Replay consuming a tracked decision with the recipient's native signed Start."""
 
 from contextlib import closing
-import unittest
 from unittest.mock import patch
 
 from taskboard_server.inbox_batch import BatchMember
@@ -15,17 +14,17 @@ from test_tasks_decision_edits import DecisionHttpFixture
 import test_tasks_service as fixtures
 
 
-class DecisionPickupTest(unittest.TestCase):
+class DecisionPickupTest(fixtures.BackendTestCase):
     def setUp(self):
         self.fixture = self.create_fixture()
         self.board, self.owner = self.fixture.board, self.fixture.owner
         self.other, _ = self.board.login(self.fixture.app, "Blake")
 
     def create_fixture(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
-        return DecisionHttpFixture(board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database))
+        return DecisionHttpFixture(board, board.app(portal_reader=True), board.connect)
 
     def new_ticket(self):
         receipt = self.board.action(self.owner, "create-task", {

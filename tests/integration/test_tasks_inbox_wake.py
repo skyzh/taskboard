@@ -2,13 +2,12 @@
 
 from contextlib import closing
 import re
-import unittest
 from unittest.mock import patch
 
 from taskboard_server.inbox_batch import select_batch_members
 from taskboard_server.inbox_wake import GUIDANCE, InboxWakeItem, inbox_event_summary, inbox_wake_items
 from tasks_queries import BoardQueries
-from tasks_storage import open_sqlite, read
+from tasks_storage import read
 from test_tasks_idle_offer import SignedBoard
 import test_tasks_service as service
 
@@ -17,11 +16,11 @@ BOARD = service.ORIGIN + service.BASE
 NOW = "2030-04-01T19:00:00Z"
 
 
-class InboxWakeTest(unittest.TestCase):
+class InboxWakeTest(service.BackendTestCase):
     def setUp(self):
-        self.fixture = service.TasksServiceTest()
-        self.fixture.setUp()
+        self.fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
         admin = self.fixture.provider.people["Sam"]["sub"]
         app = self.fixture.app(portal_reader=True, project_admin_subject=admin)
         avery, self.avery_id = self.fixture.login(app, "Avery")
@@ -42,7 +41,7 @@ class InboxWakeTest(unittest.TestCase):
         }, write=True)
 
     def snapshot(self, project=None):
-        with closing(open_sqlite(self.fixture.database, write_existing=False)) as db, read(db):
+        with closing(self.fixture.connect(write_existing=False)) as db, read(db):
             board = BoardQueries(db, BOARD, principal=self.avery_id)
             return inbox_wake_items(board, self.avery_id, project=project, wake_at=NOW)
 
@@ -249,7 +248,7 @@ class InboxWakeTest(unittest.TestCase):
         first_tick = "2030-04-01T19:00:30Z"
 
         def batch(at, *, observed=(), lane=None):
-            with closing(open_sqlite(self.fixture.database, write_existing=False)) as db, read(db):
+            with closing(self.fixture.connect(write_existing=False)) as db, read(db):
                 members, *_ = select_batch_members(
                     db, BOARD, self.avery_id, "T", at, observed=lambda kind, key: (kind, key) in observed,
                     allows_ready=lambda _: True, lane=lane,
@@ -277,7 +276,7 @@ class InboxWakeTest(unittest.TestCase):
         with patch("tasks_core.timestamp", return_value="2030-04-01T18:58:00Z"):
             self.advance(self.avery, "T-1", "remind", defer_until=due)
 
-        with closing(open_sqlite(self.fixture.database, write_existing=False)) as db, read(db):
+        with closing(self.fixture.connect(write_existing=False)) as db, read(db):
             members, items, *_ = select_batch_members(
                 db, BOARD, self.avery_id, None, NOW, observed=lambda *_: False, allows_ready=lambda _: True,
             )

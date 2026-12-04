@@ -11,7 +11,7 @@ import tasks_goal_outcomes as outcomes
 from tasks_knowledge import migrate_records
 import tasks_projects as projects
 from tasks_ring1 import mark_private, set_member
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 
 
 def replay_knowledge_sweeps(test, board, app, open_board):
@@ -838,55 +838,52 @@ def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
 
 
 class KnowledgeSweepTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def setUp(self):
+        self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
+
+    def open_board(self):
+        return closing(self.board.connect())
+
     def test_signed_exact_knowledge_stage_reconcile(self):
-        board = service.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         replay_exact_knowledge_stage_reconcile(self, board, board.app(portal_reader=True),
-                                              lambda: closing(open_sqlite(board.database)))
+                                              self.open_board)
 
     def test_signed_knowledge_stage_acknowledgment(self):
-        board = service.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         replay_knowledge_stage_acknowledgment(self, board, board.app(portal_reader=True),
-                                             lambda: closing(open_sqlite(board.database)))
+                                             self.open_board)
 
     def test_signed_knowledge_sweeps(self):
-        board = service.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         app = board.app(portal_reader=True)
-        replay_knowledge_sweeps(self, board, app, lambda: closing(open_sqlite(board.database)))
+        replay_knowledge_sweeps(self, board, app, self.open_board)
 
     def test_signed_recurring_knowledge_stage(self):
-        board = service.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         app = board.app(portal_reader=True)
-        replay_recurring_knowledge_stage(self, board, app, lambda: closing(open_sqlite(board.database)))
+        replay_recurring_knowledge_stage(self, board, app, self.open_board)
 
     def test_signed_completed_goal_review_knowledge_stage(self):
-        board = service.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_goal_knowledge_stage(self, board, board.app(portal_reader=True), lambda: closing(open_sqlite(board.database)))
+        board = self.board
+        replay_goal_knowledge_stage(self, board, board.app(portal_reader=True), self.open_board)
 
     def test_signed_completed_typed_goal_review_knowledge_stage(self):
-        board = service.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         replay_typed_goal_knowledge_stage(self, board, board.app(portal_reader=True),
-                                          lambda: closing(open_sqlite(board.database)))
+                                          self.open_board)
 
     def test_canceled_recurrence_preserves_exact_review_and_ordinary_done_stages(self):
-        board = service.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         app = board.app(portal_reader=True)
         owner, owner_id = board.login(app, "Avery")
         project = "OPS"
-        with closing(open_sqlite(board.database)) as db, write(db):
+        with self.open_board() as db, write(db):
             projects.register(db, project, "Operations", owner_id)
 
         def note(title):

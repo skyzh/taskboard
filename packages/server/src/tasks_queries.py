@@ -1170,7 +1170,7 @@ class BoardQueries:
             row["task_id"]: (row["completed"], row["total"])
             for row in self.db.execute(
                 f"""
-                SELECT task_id, SUM(checked) AS completed, COUNT(*) AS total
+                SELECT task_id, CAST(SUM(checked) AS BIGINT) AS completed, COUNT(*) AS total
                 FROM task_steps WHERE task_id IN ({placeholders}) {visible_steps} GROUP BY task_id
                 """, ids,
             )

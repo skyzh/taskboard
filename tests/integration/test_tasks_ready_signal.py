@@ -19,6 +19,15 @@ OWNER = "Avery"
 
 
 class ReadySignalTest(unittest.TestCase):
+    backend_matrix = True
+    sqlite_only = {
+        "test_unchanged_queue_quiet_and_receipt_is_idempotent": "Checks the offline signal CLI and byte-for-byte preservation of its SQLite ledger.",
+        "test_waiting_review_parked_and_done_tasks_only_signal_on_fresh_ready": "Drives the offline signal CLI with legacy local ledger transitions.",
+        "test_reassignment_invalidates_pending_signal_for_old_owner": "Checks locally scoped signal files after an offline ownership transfer.",
+        "test_exact_deferral_returns_once_to_the_existing_ready_signal": "Releases deferrals on the same SQLite file read by the offline signal CLI.",
+        "test_wrong_scope_and_ledger_alias_do_not_write": "Checks hard-linked path alias rejection and preservation of both SQLite files.",
+    }
+
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.ledger = self.folder / "tasks.sqlite"

@@ -37,10 +37,13 @@ def replay_goal_conversion(test, board, owner):
 
 
 class GoalConversionTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        self.board = service_fixtures.TasksServiceTest()
-        self.board.setUp()
+        self.board = service_fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
         self.app = self.board.app(portal_reader=True)
         self.owner, self.owner_id = self.board.login(self.app, "Avery")
         self.peer, self.peer_id = self.board.login(self.app, "Blake")
@@ -122,7 +125,7 @@ class GoalConversionTest(TestCase):
                          (goal_id, TICKET, self.owner_id, settings["deadline"], settings["completion_check"]))
         self.assertEqual(goal["title"], original["task"]["title"])
         self.convert("disable", actor=self.peer, status=403)
-        with closing(tasks_storage.open_sqlite(self.board.database)) as db, tasks_storage.write(db):
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
             projects.set_owner(db, "T", self.peer_id, True)
         disabled = self.convert("disable", actor=self.peer)
         self.assertEqual((disabled["ticket"], disabled["goal_id"], disabled["enabled"], disabled["changed"]),
@@ -150,7 +153,7 @@ class GoalConversionTest(TestCase):
         advance = self.action("save-goal-schedule", {**base_schedule, "action": "advance", "anchor_at": NEXT_RUNS})
 
         def issue(at):
-            with closing(tasks_storage.open_sqlite(self.board.database)) as db, tasks_storage.write(db):
+            with closing(self.board.connect()) as db, tasks_storage.write(db):
                 return outcomes.record_due(db, at, recorded_at=at, project="T")
 
         completed_run, = issue(FIRST_REVIEW)
@@ -253,7 +256,7 @@ class GoalConversionTest(TestCase):
             "goal_id": goal_id, "action": "review", "state": "active", "cadence": "interval", "time_zone": "UTC",
             "cadence_hours": 1, "anchor_at": NEXT_RUNS, "stop_after": FIRST_REVIEW,
         })
-        with closing(tasks_storage.open_sqlite(self.board.database)) as db, tasks_storage.write(db):
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
             final, = outcomes.record_due(db, FIRST_REVIEW, recorded_at=FIRST_REVIEW, project="T")
         params = {"goal_id": goal_id, "key": final["key"]}
         with patch("tasks_core.timestamp", return_value=FIRST_REVIEW):

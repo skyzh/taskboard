@@ -3,13 +3,12 @@
 from contextlib import closing, redirect_stdout
 from io import StringIO
 import json
-import unittest
 from unittest.mock import patch
 
+from tasks_storage import write
 from taskboard_client.direct import DirectBoard
 
 import test_tasks_service as service
-from tasks_storage import open_sqlite
 
 
 SETTINGS = "/api/v1/admin/project-creation"
@@ -19,9 +18,9 @@ ORIGIN = {"Origin": service.ORIGIN}
 DENIED = "Taskboard project creation permission is required."
 
 
-class ProjectAdminTest(unittest.TestCase):
+class ProjectAdminTest(service.BackendTestCase):
     def test_signed_local_and_team_project_access_uses_the_same_grants(self):
-        fixture = service.TasksServiceTest()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         call, action = fixture.call, fixture.action
@@ -83,7 +82,7 @@ class ProjectAdminTest(unittest.TestCase):
         action(local, "project-owners", query_string={"project": "LAB"}, headers=headers, status=404)
 
     def test_shared_create_and_settings_permissions(self):
-        fixture = service.TasksServiceTest()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         call, action = fixture.call, fixture.action
@@ -167,7 +166,7 @@ class ProjectAdminTest(unittest.TestCase):
                                 headers=local_headers)["project"]["dri"], local["id"])
         grant(sam, local["id"], False)
 
-        with closing(open_sqlite(fixture.database)) as db, db:
+        with closing(fixture.connect()) as db, write(db):
             db.execute(
                 "INSERT INTO board_principals (ledger_key, server_id, kind, subject, name) VALUES (?, ?, ?, ?, ?)",
                 ("foreign-fixture", "different-board", "human", subject, "Foreign"),
@@ -210,7 +209,7 @@ class ProjectAdminTest(unittest.TestCase):
                          [(avery_id, "LAB"), (quinn_id, "Q"), (sam_id, "S"), (local["id"], "LOCAL")])
 
     def test_project_owners_can_manage_prompts_and_transfer_access_without_moving_tickets(self):
-        fixture = service.TasksServiceTest()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         call, action = fixture.call, fixture.action
@@ -248,7 +247,7 @@ class ProjectAdminTest(unittest.TestCase):
         local = call(owner, "/api/v1/personal-agents/local-dris", method="POST", headers=ORIGIN,
                      json={"name": "Lab fixture", "project": "LAB"}).json["local_dri"]
         self.assertIn(local["id"], {item["id"] for item in call(owner, owners).json["choices"]})
-        with closing(open_sqlite(fixture.database)) as db, db:
+        with closing(fixture.connect()) as db, write(db):
             db.execute(
                 "INSERT INTO board_principals (ledger_key, server_id, kind, subject, name) VALUES (?, ?, ?, ?, ?)",
                 ("foreign-fixture-owner", "foreign-board", "human", root, "Foreign fixture"),

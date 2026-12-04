@@ -2,13 +2,12 @@
 
 from contextlib import closing
 import json
-import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import test_tasks_service
 from tasks_projects import resolve
-from tasks_storage import insert_id, open_sqlite, write
+from tasks_storage import insert_id, write
 
 
 def replay_unified_inbox(case, service, app):
@@ -211,16 +210,16 @@ def replay_ask_priority(case, service, app, connect):
         case.assertNotIn("effective_priority", history)
 
 
-class UnifiedInboxTest(unittest.TestCase):
+class UnifiedInboxTest(test_tasks_service.BackendTestCase):
     def test_unified_inbox_filters_paginates_and_returns_private_receipts(self):
-        service = test_tasks_service.TasksServiceTest()
+        service = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         service.setUp()
         self.addCleanup(service.doCleanups)
         replay_unified_inbox(self, service, service.app(portal_reader=True))
 
     def test_ask_priority_applies_to_anchors_and_pagination(self):
-        service = test_tasks_service.TasksServiceTest()
+        service = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         service.setUp()
         self.addCleanup(service.doCleanups)
         app = service.app(portal_reader=True, project_admin_subject=service.provider.people["Quinn"]["sub"])
-        replay_ask_priority(self, service, app, lambda: open_sqlite(service.database))
+        replay_ask_priority(self, service, app, service.connect)

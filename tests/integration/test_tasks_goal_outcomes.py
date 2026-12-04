@@ -1715,32 +1715,34 @@ def replay_original_goal_list(test, board, app, connect):
     return reader, latest_at, row["latest_review"]
 
 
+def set_up_board(test):
+    board = service_fixtures.TasksServiceTest(postgres_dsn=test.postgres_dsn)
+    test.addCleanup(board.doCleanups)
+    board.setUp()
+    return board
+
+
 class GoalDetailEvidenceTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def setUp(self):
+        self.board = set_up_board(self)
+
     def test_historical_goal_list_shares_health_and_preserves_exact_review_scope(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_original_goal_list(self, board, board.app(portal_reader=True),
-                                  lambda: tasks_storage.open_sqlite(board.database))
+        board = self.board
+        replay_original_goal_list(self, board, board.app(portal_reader=True), board.connect)
 
     def test_signed_on_demand_goal_assessment(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_on_demand_goal_assessment(self, board, board.app(portal_reader=True),
-                                         lambda: tasks_storage.open_sqlite(board.database))
+        board = self.board
+        replay_on_demand_goal_assessment(self, board, board.app(portal_reader=True), board.connect)
 
     def test_signed_goal_review_assessment(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_goal_review_assessments(self, board, board.app(portal_reader=True),
-                                       lambda: tasks_storage.open_sqlite(board.database))
+        board = self.board
+        replay_goal_review_assessments(self, board, board.app(portal_reader=True), board.connect)
 
     def test_public_goal_health_respects_the_report_roster(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         app = board.app(portal_reader=True)
         owner, _ = board.login(app, "Avery")
         assessment = {"status": "at_risk", "reason": "Check the omitted roster owner.", "next_action": "Review again."}
@@ -1751,7 +1753,7 @@ class GoalDetailEvidenceTest(TestCase):
                 "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Signed review.",
                 "assessment": assessment,
             })
-            with closing(tasks_storage.open_sqlite(board.database)) as db, tasks_storage.write(db):
+            with closing(board.connect()) as db, tasks_storage.write(db):
                 outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
         before, = board.call(app.test_client(), "/api/v1/goals").json["items"]
         self.assertEqual(before["health_status"], "at_risk")
@@ -1764,30 +1766,19 @@ class GoalDetailEvidenceTest(TestCase):
         self.assertEqual(report["items"], [])
 
     def test_signed_goal_activity_metadata(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_goal_activity_metadata(self, board, board.app(portal_reader=True),
-                                      lambda: tasks_storage.open_sqlite(board.database))
+        board = self.board
+        replay_goal_activity_metadata(self, board, board.app(portal_reader=True), board.connect)
 
     def test_signed_native_goal_list_receipts(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_native_goal_list_receipts(self, board, board.app(portal_reader=True),
-                                         lambda: tasks_storage.open_sqlite(board.database))
+        board = self.board
+        replay_native_goal_list_receipts(self, board, board.app(portal_reader=True), board.connect)
 
     def test_signed_goal_detail_evidence(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_goal_detail_evidence(self, board, board.app(portal_reader=True),
-                                    lambda: tasks_storage.open_sqlite(board.database))
+        board = self.board
+        replay_goal_detail_evidence(self, board, board.app(portal_reader=True), board.connect)
 
     def test_upgrading_prebinding_goals_keeps_missing_evidence_explicit(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         app = board.app(portal_reader=True)
         owner, _ = board.login(app, "Avery")
         with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
@@ -1795,7 +1786,7 @@ class GoalDetailEvidenceTest(TestCase):
                 "kind": "dated", "summary": "Previously migrated goal", "deadline": "2030-04-05",
             })
             board.action(owner, "close-task", {"id": "T-1", "reason": "There was an older ticket closure."})
-        with closing(tasks_storage.open_sqlite(board.database)) as db, tasks_storage.write(db):
+        with closing(board.connect()) as db, tasks_storage.write(db):
             plan = outcomes.migration_plan(db, "T")
             outcomes.migrate(db, "T", plan["digest"])
             db.execute("ALTER TABLE goal_outcomes DROP COLUMN legacy_disposition_event_id")
@@ -1805,7 +1796,7 @@ class GoalDetailEvidenceTest(TestCase):
         reader, _ = board.login(upgraded, "Avery")
         before = board.call(reader, "/api/v1/goals/G-1").json
         self.assertEqual((before["state"], before["outcome"]), ("stopped", None))
-        with closing(tasks_storage.open_sqlite(board.database)) as db:
+        with closing(board.connect()) as db:
             result = outcomes.migration_receipt(db, "T", plan["digest"])
             self.assertFalse(result["changed"])
         self.assertEqual(board.call(reader, "/api/v1/goals/G-1").json, before)
@@ -1890,94 +1881,76 @@ def replay_operator_tick_before_review_boundary_migration(test, board, app, conn
 
 
 class TypedGoalInboxTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def setUp(self):
+        self.board = set_up_board(self)
+
     def test_signed_native_review_start_window(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_native_review_start_window(self, board, board.app(portal_reader=True),
-                                          lambda: tasks_storage.open_sqlite(board.database))
+        board = self.board
+        replay_native_review_start_window(self, board, board.app(portal_reader=True), board.connect)
 
     def test_operator_tick_before_review_boundary_migration(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
 
         def run_tick(due):
             output, errors = StringIO(), StringIO()
-            with redirect_stdout(output), redirect_stderr(errors):
-                code = service_fixtures.tasks_main([
-                    "--offline", "--db", str(board.database), "recurring-tick", "--as-of", due,
-                ])
+            with board.operator_args() as args, redirect_stdout(output), redirect_stderr(errors):
+                code = service_fixtures.tasks_main([*args, "recurring-tick", "--as-of", due])
             self.assertEqual(code, 0, errors.getvalue())
             return json.loads(output.getvalue())
 
         replay_operator_tick_before_review_boundary_migration(
-            self, board, board.app(portal_reader=True), lambda: tasks_storage.open_sqlite(board.database), run_tick,
+            self, board, board.app(portal_reader=True), board.connect, run_tick,
         )
 
     def test_due_typed_run_leads_parked_prerequisite_review_on_all_signed_surfaces(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_typed_run_before_wait_review(self, board, board.app(portal_reader=True),
-                                          lambda: tasks_storage.open_sqlite(board.database))
+        board = self.board
+        replay_typed_run_before_wait_review(self, board, board.app(portal_reader=True), board.connect)
 
 
 class GoalMigrationCommandTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def test_signed_goal_creation_and_exact_repair(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_signed_goal_creation_and_repair(
-            self, board, board.app(portal_reader=True), lambda: tasks_storage.open_sqlite(board.database),
-            ["--offline", "--db", str(board.database)],
-        )
+        board = set_up_board(self)
+        with board.operator_args() as args:
+            replay_signed_goal_creation_and_repair(self, board, board.app(portal_reader=True), board.connect, args)
 
     def test_migrated_goal_settings_reflect_their_legacy_controls(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_migrated_goal_settings(self, board, board.app(portal_reader=True),
-                                      lambda: tasks_storage.open_sqlite(board.database))
+        board = set_up_board(self)
+        replay_migrated_goal_settings(self, board, board.app(portal_reader=True), board.connect)
 
     def test_review_set_after_migration_edits_via_its_original_ticket(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_review_added_after_migration(self, board, board.app(portal_reader=True),
-                                           lambda: tasks_storage.open_sqlite(board.database))
+        board = set_up_board(self)
+        replay_review_added_after_migration(self, board, board.app(portal_reader=True), board.connect)
 
     def test_read_only_preview_and_exact_apply_against_existing_ledger(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_goal_migration_cli(self, board, board.app(portal_reader=True),
-                                  lambda: tasks_storage.open_sqlite(board.database),
-                                  ["--offline", "--db", str(board.database)])
+        board = set_up_board(self)
+        with board.operator_args() as args:
+            replay_goal_migration_cli(self, board, board.app(portal_reader=True), board.connect, args)
 
     def test_imports_verified_recurring_reviews_into_existing_goal_history(self):
-        board = service_fixtures.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_recurring_review_import(self, board, board.app(portal_reader=True),
-                                       lambda: tasks_storage.open_sqlite(board.database),
-                                       ["--offline", "--db", str(board.database)])
+        board = set_up_board(self)
+        with board.operator_args() as args:
+            replay_recurring_review_import(self, board, board.app(portal_reader=True), board.connect, args)
 
     def test_post_cutover_legacy_goal_occurrences_remain_in_goal_history(self):
         for interval in (False, True):
             with self.subTest(interval=interval):
-                board = service_fixtures.TasksServiceTest()
-                board.setUp()
-                self.addCleanup(board.doCleanups)
+                board = set_up_board(self)
                 replay_post_cutover_legacy_goal_history(self, board, board.app(portal_reader=True),
-                                                       lambda: tasks_storage.open_sqlite(board.database), interval=interval)
+                                                       board.connect, interval=interval)
 
 
 class GoalOutcomeTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        self.fixture = service_fixtures.TasksServiceTest()
-        self.fixture.setUp()
-        self.addCleanup(self.fixture.doCleanups)
+        self.fixture = set_up_board(self)
         self.app = self.fixture.app(portal_reader=True)
         self.owner, self.owner_id = self.fixture.login(self.app, "Avery")
         self.peer, self.peer_id = self.fixture.login(self.app, "Blake")
@@ -1995,7 +1968,7 @@ class GoalOutcomeTest(TestCase):
         completed = self.action("complete-goal-occurrence", {
             "id": "T-1", "occurrence_key": exact, "note": "Check the signed fixture.", "force_without_assessment": True,
         })
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+        with closing(self.fixture.connect()) as db:
             changes = db.total_changes
             plan = outcomes.migration_plan(db, "T")
             self.assertEqual(plan, outcomes.migration_plan(db, "T"))
@@ -2031,7 +2004,7 @@ class GoalOutcomeTest(TestCase):
         self.action("complete-goal-occurrence", {
             "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "The saved Review.", "force_without_assessment": True,
         })
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
 
         path = "/api/v1/goals/G-1"
@@ -2052,7 +2025,7 @@ class GoalOutcomeTest(TestCase):
                          (before["runs"], before["schedules"][0]["state"]))
         self.assertIsNone(completed["schedules"][0]["next_at"])
 
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             db.execute("UPDATE goal_outcomes SET state = 'open', legacy_disposition_event_id = NULL WHERE goal_id = 'G-1'")
             self.assertEqual(outcomes.reconcile_legacy_milestones(db), 1)
             self.assertEqual(outcomes.reconcile_legacy_milestones(db), 0)
@@ -2061,13 +2034,13 @@ class GoalOutcomeTest(TestCase):
 
     def test_goal_index_defaults_to_all_visible_projects_and_omits_private_profiles(self):
         self.migrate_goal()
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.register(db, "OPS", "Visible fixture", self.owner_id)
             projects.register(db, "LAB", "Restricted fixture", self.owner_id)
             ring1.mark_private(db, "LAB", [self.owner_id])
         for project in ("OPS", "LAB"):
             self.action("save-goal", {"project": project, "kind": "standing", "summary": f"{project} goal fixture"})
-            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            with closing(self.fixture.connect()) as db, tasks_storage.write(db):
                 outcomes.migrate(db, project, outcomes.migration_plan(db, project)["digest"])
         self.action("set-profile", {"description": "A profile detail outside this display contract."})
         path = "/api/v1/goals"
@@ -2142,7 +2115,7 @@ class GoalOutcomeTest(TestCase):
         self.assertEqual(first["schedule"]["stop_after"], "2030-04-03T18:30:00Z")
         self.assertEqual(first["schedule"]["next_at"], "2030-04-01T18:30:00Z")
 
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.set_owner(db, "T", self.peer_id, True)
         pause = (
             operation, "G-1", "--schedule-id", schedule_id, "--action", "review", "--state", "paused",
@@ -2161,7 +2134,7 @@ class GoalOutcomeTest(TestCase):
                                            json={**{key: value for key, value in daily.items() if key != "goal_id"},
                                                  "state": "paused"}).json["goal"]["schedules"],
                          self.fixture.action(self.peer, "goal-outcome", query_string={"goal_id": "G-1"})["schedules"])
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+        with closing(self.fixture.connect()) as db:
             self.assertEqual([row["actor"] for row in db.execute("""
                 SELECT actor FROM audit_events WHERE operation = 'save-goal-schedule' ORDER BY id
             """)], [self.owner_id, self.owner_id, self.peer_id])
@@ -2173,7 +2146,7 @@ class GoalOutcomeTest(TestCase):
             "local_time": "10:30", "stop_after": "2030-04-03T18:30:00Z",
         })
         first, cutoff = "2030-04-02T18:00:00Z", "2030-04-03T18:30:00Z"
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             self.assertEqual(len(outcomes.record_due(db, first, recorded_at=first, project="T")), 2)
             self.assertEqual(outcomes.record_due(db, first, recorded_at=first, project="T"), [])
             self.assertEqual(len(outcomes.record_due(db, cutoff, recorded_at=cutoff, project="T")), 2)
@@ -2187,7 +2160,7 @@ class GoalOutcomeTest(TestCase):
 
     def test_signed_goal_work_links_other_owners_without_editing_their_tickets(self):
         self.migrate_goal()
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.register(db, "OPS", "Visible fixture", self.owner_id)
             projects.register(db, "LAB", "Restricted fixture", self.peer_id)
             ring1.mark_private(db, "LAB", [self.peer_id])
@@ -2212,7 +2185,7 @@ class GoalOutcomeTest(TestCase):
         change(self.owner, "T-1", status=409)
         self.assertTrue(change(self.owner, peer)["changed"])
         self.assertFalse(change(self.owner, peer)["changed"])
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.set_owner(db, "T", self.peer_id, True)
         self.assertTrue(change(self.peer, own)["changed"])
         goal = self.fixture.action(self.owner, "goal-outcome", query_string={"goal_id": "G-1"})
@@ -2225,7 +2198,7 @@ class GoalOutcomeTest(TestCase):
         self.assertTrue(unlinked["changed"])
         self.assertFalse(change(self.owner, peer, "unlink")["changed"])
         self.assertEqual(self.fixture.call(self.owner, f"/api/v1/tasks/{peer}").json["task"]["dri"], self.peer_id)
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+        with closing(self.fixture.connect()) as db:
             self.assertEqual([tuple(row) for row in db.execute("""
                 SELECT actor, operation FROM audit_events WHERE record_type = 'goal_work' ORDER BY id
             """)], [(self.owner_id, "link-goal-work"), (self.peer_id, "link-goal-work"),
@@ -2233,7 +2206,7 @@ class GoalOutcomeTest(TestCase):
 
     def test_goal_cli_uses_signed_detail_reviews_and_work_links(self):
         _, completed = self.migrate_goal()
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             db.execute("""
                 INSERT INTO goal_outcome_runs (goal_id, key, action, completed_at)
                 VALUES ('G-1', 'legacy-review-without-evidence', 'review', '2030-04-02T17:00:00Z')
@@ -2272,7 +2245,7 @@ class GoalOutcomeTest(TestCase):
             self.assertIs(changed["linked"], linked)
         self.assertEqual(self.fixture.call(self.peer, f"/api/v1/tasks/{ticket}").json["task"]["dri"], self.peer_id)
 
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.set_owner(db, "T", self.owner_id, True)
             projects.register(db, "OPS", "Move a fixture", self.owner_id)
         old_key = self.action("create-task", {
@@ -2284,7 +2257,7 @@ class GoalOutcomeTest(TestCase):
         result = cli(self.owner, "change-goal-work", "G-1", "unlink", old_key)
         self.assertEqual((result["ticket"], result["changed"], result["linked"]), (moved, True, False))
 
-        offline = self.fixture.database.with_name("unused-offline.sqlite3")
+        offline = self.fixture.scratch / "unused-offline.sqlite3"
         for arguments in (
             ("goal-outcome", "G-1"), ("goal-reviews", "G-1"), ("change-goal-work", "G-1", "link", ticket),
         ):
@@ -2326,11 +2299,11 @@ class GoalOutcomeTest(TestCase):
         self.assertEqual(edge, next(item for item in existing if item["source"]["key"] == contributor))
         self.assertEqual((edge["kind"], edge["target"]["key"]), ("ticket", blocker))
 
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.register(db, "LAB", "Private fixture", self.owner_id)
             ring1.mark_private(db, "LAB", [self.owner_id])
         self.action("save-goal", {"project": "LAB", "kind": "standing", "summary": "Restricted goal"})
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             outcomes.migrate(db, "LAB", outcomes.migration_plan(db, "LAB")["digest"])
             private_goal, = outcomes.listing(db, "LAB", self.owner_id)
             # Retained links can outlive changes to a project's visibility.
@@ -2358,7 +2331,7 @@ class GoalOutcomeTest(TestCase):
             "action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
             "cadence_hours": 1, "anchor_at": first,
         })
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             run, = outcomes.record_due(db, first, recorded_at=first, project="T")
             projects.set_owner(db, "T", self.peer_id, True)
         params = {"goal_id": "G-1", "key": run["key"]}
@@ -2394,7 +2367,7 @@ class GoalOutcomeTest(TestCase):
         with patch("tasks_core.timestamp", return_value=finished_at):
             completed = signed_cli(self.owner, (*complete_args, "--details", done["details"]))
             self.assertEqual(self.action("complete-goal-run", done), completed)
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             stale, = outcomes.record_due(db, second, recorded_at=second, project="T")
             latest, = outcomes.record_due(db, third, recorded_at=third, project="T")
         with patch("tasks_core.timestamp", return_value=third):
@@ -2410,7 +2383,7 @@ class GoalOutcomeTest(TestCase):
         self.assertEqual(runs[legacy]["completed_event_id"], legacy_event)
         self.assertEqual((goal["state"], self.fixture.call(self.owner, "/api/v1/tasks/T-1").json["task"]["state"]),
                          ("open", "parked"))
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+        with closing(self.fixture.connect()) as db:
             events = db.execute("SELECT * FROM events WHERE id IN (?, ?) ORDER BY id",
                                 (started["event_id"], completed["event_id"])).fetchall()
             self.assertEqual([(event["action"], event["actor"], event["task_id"]) for event in events],
@@ -2435,7 +2408,7 @@ class GoalOutcomeTest(TestCase):
                                      json={**setup, "state": state})
 
         def issue(at):
-            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            with closing(self.fixture.connect()) as db, tasks_storage.write(db):
                 run, = outcomes.record_due(db, at, recorded_at=at, project="T")
                 board = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=self.owner_id)
                 self.assertIn(run["key"], {item.key for item in inbox_wake_items(board, self.owner_id, project="T", wake_at=at)})
@@ -2461,11 +2434,11 @@ class GoalOutcomeTest(TestCase):
 
     def test_private_typed_runs_follow_membership_and_existing_goal_wake_pause(self):
         project = "LAB"
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.register(db, project, "Restricted fixture", self.owner_id)
             ring1.mark_private(db, project, [self.owner_id])
         self.action("save-goal", {"project": project, "kind": "standing", "summary": "Restricted goal work"})
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             plan = outcomes.migration_plan(db, project)
             item, = plan["items"]
             outcomes.migrate(db, project, plan["digest"])
@@ -2474,12 +2447,12 @@ class GoalOutcomeTest(TestCase):
             "action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
             "cadence_hours": 1, "anchor_at": due,
         })
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             run, = outcomes.record_due(db, due, recorded_at=due, project=project)
         key = run["key"]
 
         def app_keys():
-            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.read(db):
+            with closing(self.fixture.connect()) as db, tasks_storage.read(db):
                 board = BoardQueries(db, service_fixtures.ORIGIN + service_fixtures.BASE, principal=self.owner_id)
                 return [work.key for work in inbox_wake_items(board, self.owner_id, project=None, wake_at=due)]
 
@@ -2496,7 +2469,7 @@ class GoalOutcomeTest(TestCase):
             })
             self.assertNotIn(key, app_keys())
             self.assertEqual([item["key"] for item in inbox()["goal_runs"]], [key])
-            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            with closing(self.fixture.connect()) as db, tasks_storage.write(db):
                 ring1.set_member(db, project, self.owner_id, False)
             self.assertNotIn("goal_runs", inbox())
             self.assertNotIn(key, app_keys())
@@ -2507,7 +2480,7 @@ class GoalOutcomeTest(TestCase):
             "action": "advance", "state": "active", "cadence": "interval", "time_zone": "UTC",
             "cadence_hours": 1, "anchor_at": "2030-04-01T19:00:00Z", "stop_after": cutoff,
         })
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             run, = outcomes.record_due(db, cutoff, recorded_at=cutoff, project=project)
         self.assertTrue(run["key"].startswith("final-review:"))
         return cutoff, {"goal_id": goal_id, "key": run["key"]}
@@ -2562,7 +2535,7 @@ class GoalOutcomeTest(TestCase):
         for ref, original in before.items():
             current = self.fixture.call(self.owner, f"/api/v1/tasks/{ref}").json["task"]
             self.assertEqual((current["state"], current["event_id"]), (original["state"], original["event_id"]))
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db:
+        with closing(self.fixture.connect()) as db:
             receipts = db.execute(
                 "SELECT actor, action FROM events WHERE id IN (?, ?) ORDER BY id",
                 (started["requested_event_id"], result["final_report_decision"]["answered_event_id"]),
@@ -2571,11 +2544,11 @@ class GoalOutcomeTest(TestCase):
 
     def test_private_final_report_rechecks_access_and_continue_keeps_cutoff_canceled(self):
         selected, selected_id = self.fixture.login(self.app, "Sam")
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.register(db, "LAB", "Restricted fixture", self.owner_id)
             ring1.mark_private(db, "LAB", [self.owner_id])
         self.action("save-goal", {"project": "LAB", "kind": "standing", "summary": "Restricted final report"})
-        with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             plan = outcomes.migration_plan(db, "LAB")
             item, = plan["items"]
             outcomes.migrate(db, "LAB", plan["digest"])
@@ -2587,16 +2560,16 @@ class GoalOutcomeTest(TestCase):
             report = self.action("complete-goal-run", {**params, "note": "Record the private final report.", "force_without_assessment": True})
             proposal = {"key": params["key"], "completed_event_id": report["event_id"], "recipient": selected_id}
             self.fixture.call(self.owner, f"{path}/runs/final-report", method="POST", json=proposal, status=404)
-            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            with closing(self.fixture.connect()) as db, tasks_storage.write(db):
                 ring1.set_member(db, "LAB", selected_id, True)
             decision = self.fixture.call(self.owner, f"{path}/runs/final-report", method="POST", json=proposal).json[
                 "final_report_decision"
             ]
             answer = {"key": params["key"], "request_id": decision["requested_event_id"], "choice": "Continue"}
-            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            with closing(self.fixture.connect()) as db, tasks_storage.write(db):
                 ring1.set_member(db, "LAB", selected_id, False)
             self.fixture.call(selected, f"{path}/runs/final-decision", method="POST", json=answer, status=404)
-            with closing(tasks_storage.open_sqlite(self.fixture.database)) as db, tasks_storage.write(db):
+            with closing(self.fixture.connect()) as db, tasks_storage.write(db):
                 ring1.set_member(db, "LAB", selected_id, True)
             result = self.fixture.call(selected, f"{path}/runs/final-decision", method="POST", json=answer).json
         goal = self.fixture.call(self.owner, path).json

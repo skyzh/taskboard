@@ -100,8 +100,11 @@ def replay_goal_criterion_review(test, board, app):
 
 
 class GoalCriterionReviewTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def test_criterion_park_uses_the_configured_review_in_its_local_zone(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
+        board.setUp()
         replay_goal_criterion_review(self, board, board.app(portal_reader=True))

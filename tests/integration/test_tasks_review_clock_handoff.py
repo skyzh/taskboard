@@ -194,29 +194,29 @@ def replay_handoff_ambiguous_origin(test, board, app, connect):
 
 
 class ReviewClockHandoffTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        self.board = service.TasksServiceTest()
-        self.board.setUp()
+        self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
         self.app = self.board.app(portal_reader=True)
 
-    def connect(self):
-        return storage.open_sqlite(self.board.database)
-
     def test_reusable_review(self):
-        replay_handoff(self, self.board, self.app, self.connect, reusable=True)
+        replay_handoff(self, self.board, self.app, self.board.connect, reusable=True)
 
     def test_one_ticket_review(self):
-        replay_handoff(self, self.board, self.app, self.connect, reusable=False)
+        replay_handoff(self, self.board, self.app, self.board.connect, reusable=False)
 
     def test_concurrent_exact_retries(self):
-        replay_handoff_concurrency(self, self.board, self.app, self.connect)
+        replay_handoff_concurrency(self, self.board, self.app, self.board.connect)
 
     def test_unresolved_historical_start(self):
-        replay_handoff_unresolved_start(self, self.board, self.app, self.connect)
+        replay_handoff_unresolved_start(self, self.board, self.app, self.board.connect)
 
     def test_conflicting_and_stale_plan(self):
-        replay_handoff_stale_plan(self, self.board, self.app, self.connect)
+        replay_handoff_stale_plan(self, self.board, self.app, self.board.connect)
 
     def test_ambiguous_one_ticket_origin(self):
-        replay_handoff_ambiguous_origin(self, self.board, self.app, self.connect)
+        replay_handoff_ambiguous_origin(self, self.board, self.app, self.board.connect)

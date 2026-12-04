@@ -10,7 +10,7 @@ import tasks_goal_outcomes as outcomes
 import tasks_goals as goals
 import tasks_projects as projects
 from tasks_ring1 import mark_private
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
@@ -180,33 +180,39 @@ def replay_active_summary_goal_completions(test, board, app, connect):
 
 
 class ActiveSummaryHumanCutoffTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def test_active_summary_uses_the_scoped_human_activity_cutoff(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
+        board.setUp()
         replay_active_summary_human_cutoff(
-            self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database),
+            self, board, board.app(portal_reader=True), board.connect,
         )
 
     def test_active_summary_includes_completed_goal_actors_before_pagination(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
+        board.setUp()
         replay_active_summary_goal_completions(
-            self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database),
+            self, board, board.app(portal_reader=True), board.connect,
         )
 
 
 class ReportsSummaryTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
-        self.board.setUp()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
         app = self.board.app(portal_reader=True)
         self.client, self.viewer = self.board.login(app, "Avery")
         _, self.owner = self.board.login(app, "Blake")
         _, self.waiting_owner = self.board.login(app, "Sam")
-        with closing(open_sqlite(self.board.database)) as db, write(db):
+        with closing(self.board.connect()) as db, write(db):
             projects.register(db, "OPS", "Example operations", self.viewer)
             self.question = self.create(db, "An old question", "human_review", waiting_on=self.viewer)
             self.other_question = self.create(db, "A question for someone else", "human_review",
@@ -290,7 +296,7 @@ class ReportsSummaryTest(unittest.TestCase):
                                            hide_requests="true")), [self.old_progress, self.high])
 
     def test_all_reserves_only_one_viewer_wait_and_still_fills_with_ordinary_work(self):
-        with closing(open_sqlite(self.board.database)) as db, write(db):
+        with closing(self.board.connect()) as db, write(db):
             for index in range(4):
                 newest = self.create(db, f"Viewer decision {index}", "human_review",
                                      waiting_on=self.viewer, priority="high")
@@ -299,7 +305,7 @@ class ReportsSummaryTest(unittest.TestCase):
         self.assertEqual(row["task_count"], 20)
 
     def test_meaningful_owner_update_breaks_priority_ties(self):
-        with closing(open_sqlite(self.board.database)) as db, write(db):
+        with closing(self.board.connect()) as db, write(db):
             ledger.record(db, self.old_progress, "log", self.owner, "in_progress", "Checked the source.", None, [],
                           {"activity_details": "Verified evidence."}, at="2099-11-20T10:00:00Z")
             ledger.record(db, self.recent_progress, "log", self.owner, "in_progress", "Watcher check.", None, [],
@@ -331,7 +337,7 @@ class ReportsSummaryTest(unittest.TestCase):
         app = self.board.app(portal_reader=True, project_roster=roster)
         self.board.provider.issued.discard("Avery")
         self.client, _ = self.board.login(app, "Avery")
-        with closing(open_sqlite(self.board.database)) as db, write(db):
+        with closing(self.board.connect()) as db, write(db):
             watched = self.create(db, "Explicit watch", "in_progress", owner=self.waiting_owner)
             for index in range(3):
                 self.create(db, f"Followed work {index}", "in_progress", owner=self.waiting_owner)
@@ -370,7 +376,7 @@ class ReportsSummaryTest(unittest.TestCase):
         app = self.board.app(portal_reader=True, project_roster=roster)
         self.board.provider.issued.discard("Avery")
         self.client, _ = self.board.login(app, "Avery")
-        with closing(open_sqlite(self.board.database)) as db, write(db):
+        with closing(self.board.connect()) as db, write(db):
             board_goal = goals.create_goal_ticket(db, "T", self.waiting_owner, "standing", "Followed goal", None, "[]")
             watched = goals.create_goal_ticket(db, "T", self.waiting_owner, "milestone", "Watched goal", "2099-01-01", "[]")
             operations_goal = goals.create_goal_ticket(db, "OPS", self.waiting_owner, "standing", "Operations goal", None, "[]")

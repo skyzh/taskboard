@@ -2,7 +2,6 @@
 
 import json
 from subprocess import CompletedProcess
-import unittest
 from unittest.mock import patch
 
 from taskboard_client import SharedBoard
@@ -111,9 +110,9 @@ def replay_postboards(test, board, app):
     return {"manager": manager_id, "owner": owner_id, "first": first, "second": second}
 
 
-class PostboardTest(unittest.TestCase):
+class PostboardTest(fixtures.BackendTestCase):
     def test_owner_revisions_public_reads_and_ring1_access(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True, project_admin_subject=board.provider.people["Sam"]["sub"])

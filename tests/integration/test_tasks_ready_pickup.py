@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier
-import unittest
 from unittest.mock import patch
 
 from taskboard_server.inbox_batch import BatchMember
@@ -13,7 +12,7 @@ import tasks_notification_log as notifications
 import tasks_projects as projects
 from tasks_queries import BoardQueries
 import tasks_ring1 as ring1
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import tasks_wake_members as members
 import test_tasks_service as fixtures
 
@@ -426,15 +425,15 @@ def replay_resumed_ready_order(test, board, app, connect):
     test.assertEqual(ranked("2030-04-01T17:28:00Z"), [manual, asked, reviewed, *reversed(extra)])
 
 
-class ReadyPickupTest(unittest.TestCase):
+class ReadyPickupTest(fixtures.BackendTestCase):
     def test_signed_ready_pickup(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
-        replay_ready_pickup(self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database))
+        replay_ready_pickup(self, board, board.app(portal_reader=True), board.connect)
 
     def test_resumed_ready_work_precedes_new_work_without_starving_it(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
-        replay_resumed_ready_order(self, board, board.app(portal_reader=True), lambda: open_sqlite(board.database))
+        replay_resumed_ready_order(self, board, board.app(portal_reader=True), board.connect)

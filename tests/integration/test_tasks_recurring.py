@@ -22,7 +22,7 @@ from PIL import Image
 from taskboard_cli import main as tasks_main
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate, postgres_engine
 from taskboard_server.ready_wake import ReadyWakeEventChanged, launch_ready_wake
 import tasks_core
 import tasks_maintenance
@@ -30,7 +30,7 @@ import tasks_projects
 from tasks_queries import BoardQueries
 import tasks_recurring
 import tasks_ring1
-from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite, write
+from tasks_storage import SCHEMA_REVISION_TABLE, write
 import test_tasks_service as service_fixture
 
 
@@ -912,36 +912,47 @@ def replay_review_start_window(test, fixture, app, open_board):
 
 
 class RecurringFixtureTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+    sqlite_only = {
+        "test_disposable_four_hour_loop_replay_and_late_completion": "Checks legacy offline recurring commands on a local ledger.",
+        "test_pause_resume_cancel_preserve_history_and_owner_boundary": "Checks legacy offline recurring state and history commands.",
+        "test_parallel_local_replay_issues_one_task": "Uses two offline commands writing the same SQLite file.",
+        "test_scheduler_requires_explicit_local_database": "Checks argument guards for an offline database path.",
+        "test_deferral_only_tick_leaves_due_recurring_definitions_untouched": "Seeds a local fixture through legacy offline recurring-add.",
+        "test_project_setup_retry_and_schedule_edits_preserve_occurrence_ids": "Checks offline maintenance and task display commands.",
+        "test_task_detail_shows_recorded_run_timestamps_and_keeps_old_current_run": "Reads through the browser after local legacy Start, Done and Close commands.",
+        "test_browser_schedules_scope_reads_and_share_cli_transitions": "Compares browser schedules with the original offline recurring-show command.",
+    }
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.db = Path(directory.name) / "fixture.sqlite3"
 
-    def test_sqlite_signed_project_tick(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
+    def signed_board(self):
+        fixture = service_fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(fixture.doCleanups)
-        app = fixture.app(portal_reader=True)
-        replay_project_tick(self, fixture, app, lambda: closing(open_sqlite(fixture.database)))
+        fixture.setUp()
+        return fixture
 
-    def test_sqlite_signed_ticket_recurrence(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+    def test_signed_project_tick(self):
+        fixture = self.signed_board()
         app = fixture.app(portal_reader=True)
-        replay_ticket_recurrence(self, fixture, app, lambda: closing(open_sqlite(fixture.database)))
+        replay_project_tick(self, fixture, app, lambda: closing(fixture.connect()))
 
-    def test_sqlite_signed_ticket_recurrence_reversal(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+    def test_signed_ticket_recurrence(self):
+        fixture = self.signed_board()
         app = fixture.app(portal_reader=True)
-        replay_ticket_recurrence_reversal(self, fixture, app, lambda: closing(open_sqlite(fixture.database)))
+        replay_ticket_recurrence(self, fixture, app, lambda: closing(fixture.connect()))
+
+    def test_signed_ticket_recurrence_reversal(self):
+        fixture = self.signed_board()
+        app = fixture.app(portal_reader=True)
+        replay_ticket_recurrence_reversal(self, fixture, app, lambda: closing(fixture.connect()))
 
     def test_recurring_state_does_not_change_a_goal_review_clock(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.signed_board()
         owner, _ = fixture.login(fixture.app(portal_reader=True), "Avery")
         goal = fixture.action(owner, "save-goal", {"kind": "standing", "summary": "Review the sample."})["ticket"]
         fixture.action(owner, "ticket-recurrence", {"id": goal, "change": "enable", "review_time": "09:00"})
@@ -950,32 +961,40 @@ class RecurringFixtureTest(unittest.TestCase):
         fixture.action(owner, "complete-recurring-review", {"ticket": goal, "note": "Review passed."}, status=409)
         self.assertEqual(fixture.action(owner, "my-goals")["review_schedules"][goal], before)
 
-    def test_sqlite_review_start_window(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+    def test_review_start_window(self):
+        fixture = self.signed_board()
         replay_review_start_window(self, fixture, fixture.app(portal_reader=True),
-                                   lambda: closing(open_sqlite(fixture.database)))
+                                   lambda: closing(fixture.connect()))
 
     def test_signed_team_schedules_filter_projects_and_linked_runs(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.signed_board()
         app = fixture.app(portal_reader=True)
-        replay_team_schedules(self, fixture, app, lambda: closing(open_sqlite(fixture.database)))
+        replay_team_schedules(self, fixture, app, lambda: closing(fixture.connect()))
 
-    def test_sqlite_upgrade_reuses_ticket_and_preserves_review_history(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+    def test_upgrade_reuses_ticket_and_preserves_review_history(self):
+        fixture = self.signed_board()
 
         def restart():
             fixture.provider = service_fixture.FixtureRaft()
             return fixture.app(portal_reader=True)
 
-        engine = create_engine("sqlite+pysqlite://", creator=lambda: open_sqlite(fixture.database), poolclass=NullPool)
+        if fixture.postgres_dsn:
+            engine = postgres_engine(fixture.postgres_dsn)
+        else:
+            engine = create_engine("sqlite+pysqlite://", creator=fixture.connect, poolclass=NullPool)
         self.addCleanup(engine.dispose)
-        replay_reusable_upgrade(self, fixture, restart, lambda: closing(open_sqlite(fixture.database)), engine)
+        replay_reusable_upgrade(self, fixture, restart, lambda: closing(fixture.connect()), engine)
+
+    def operator(self, fixture, *args):
+        out, errors = StringIO(), StringIO()
+        with (
+            fixture.operator_args() as options,
+            patch("tasks_core.timestamp", return_value=ZERO),
+            redirect_stdout(out),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(tasks_main([*options, *args]), 0, errors.getvalue())
+        return out.getvalue()
 
     def command(self, *args, now=ZERO, status=0):
         out, errors = StringIO(), StringIO()
@@ -1132,14 +1151,11 @@ class RecurringFixtureTest(unittest.TestCase):
                          ["COURSE-2", None, "COURSE-1"])
 
     def test_project_manager_controls_shared_schedule_with_verified_identity(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        self.db = fixture.database
+        fixture = self.signed_board()
         app = fixture.app(portal_reader=True)
         manager, manager_key = fixture.login(app, "Avery")
         owner, owner_key = fixture.login(app, "Blake")
-        self.command("register-project", "COURSE", "Course project", "--dri", manager_key)
+        self.operator(fixture, "register-project", "COURSE", "Course project", "--dri", manager_key)
         payload = fixture.action(manager, "maintenance-show", query_string={"project": "COURSE"})["schedule"]
         self.assertEqual((payload["owner"], payload["cadence_hours"], payload["state"]),
                          (manager_key, 168, "active"))
@@ -1166,10 +1182,7 @@ class RecurringFixtureTest(unittest.TestCase):
         self.assertEqual(unchanged, updated)
 
     def test_shared_definition_uses_verified_owner_and_same_ledger(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        self.db = fixture.database
+        fixture = self.signed_board()
         app = fixture.app(portal_reader=True)
         avery, owner = fixture.login(app, "Avery")
         blake, _ = fixture.login(app, "Blake")
@@ -1188,7 +1201,7 @@ class RecurringFixtureTest(unittest.TestCase):
         fixture.action(blake, "recurring-state", {"id": "R-1", "change": "cancel"}, status=409)
         fixture.action(blake, "recurring-show", query_string={"id": "R-1"}, status=404)
         fixture.action(portal, "recurring-show", query_string={"id": "R-1"}, status=401)
-        self.assertEqual(self.tick(ZERO)["issued"], 1)
+        self.assertEqual(json.loads(self.operator(fixture, "recurring-tick", "--as-of", ZERO))["issued"], 1)
         with patch("tasks_core.timestamp", return_value=ZERO):
             code, payload, errors = fixture.shared_cli(avery, "recurring-show", "R-1")
         self.assertEqual((code, errors), (0, ""))
@@ -1199,9 +1212,7 @@ class RecurringFixtureTest(unittest.TestCase):
         self.assertEqual(task["context"]["recurring"], "R-1")
 
     def test_task_detail_shows_recorded_run_timestamps_and_keeps_old_current_run(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.signed_board()
         self.db = fixture.database
         app = fixture.app(portal_reader=True)
         owner, owner_key = fixture.login(app, "Avery")
@@ -1256,9 +1267,7 @@ class RecurringFixtureTest(unittest.TestCase):
         self.assertEqual(items[-1], view["items"][-1])
 
     def test_browser_schedules_scope_reads_and_share_cli_transitions(self):
-        fixture = service_fixture.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
+        fixture = self.signed_board()
         self.db = fixture.database
         app = fixture.app(portal_reader=True)
         owner, owner_key = fixture.login(app, "Avery")

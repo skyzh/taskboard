@@ -2,7 +2,8 @@
 
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 import sqlite3
@@ -51,7 +52,7 @@ def replay_resource_claims(test, board, make_app, open_board):
     board.action(member, "define-resource", {**lookup, **definition}, status=403)
 
     def signed_write(client, name, action, payload):
-        request_body = board.database.parent / "resource-request.json"
+        request_body = board.scratch / "resource-request.json"
         request_body.write_text(json.dumps(payload), encoding="utf-8")
         manifest = board.call(client, "/.well-known/raft-agent-manifest.json").json["actions"]
         with (
@@ -201,34 +202,36 @@ def replay_resource_claims(test, board, make_app, open_board):
 
 
 class ResourceClaimsTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def setUp(self):
+        self.board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
+
     def test_signed_resource_claims(self):
-        board = fixture.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
 
         def make_app():
             board.provider = fixture.FixtureRaft()
             return board.app(portal_reader=True)
 
-        replay_resource_claims(self, board, make_app, lambda: storage.open_sqlite(board.database))
+        replay_resource_claims(self, board, make_app, board.connect)
 
     def test_signed_weighted_resources(self):
-        board = fixture.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         replay_weighted_resources(self, board, lambda: board.app(portal_reader=True),
-                                  lambda: storage.open_sqlite(board.database))
+                                  board.connect)
 
     def test_weighted_upgrade_preserves_single_slot(self):
-        board = fixture.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
 
         def make_app():
             board.provider = fixture.FixtureRaft()
             return board.app(portal_reader=True)
 
-        replay_weighted_upgrade(self, board, make_app, lambda: storage.open_sqlite(board.database))
+        replay_weighted_upgrade(self, board, make_app, board.connect)
 
 
 def restore_single_slot_schema(db):
@@ -692,37 +695,44 @@ def replay_resource_queue(test, board, make_app, open_board):
 
 
 class ResourceQueueTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def setUp(self):
+        self.board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
+
     def test_signed_queue_lifecycle(self):
-        board = fixture.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
 
         def make_app():
             board.provider = fixture.FixtureRaft()
             return board.app(portal_reader=True)
 
-        replay_resource_queue(self, board, make_app, lambda: storage.open_sqlite(board.database))
+        replay_resource_queue(self, board, make_app, board.connect)
 
     def test_single_slot_operator_tick_and_ticket_writes_without_web_upgrade(self):
-        board = fixture.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
-        replay_single_slot_operator_tick(
-            self, board, board.app(portal_reader=True), lambda: storage.open_sqlite(board.database),
-            lambda at, *options: board.cli_in_process("--offline", "recurring-tick", "--as-of", at, *options),
-        )
+        board = self.board
+
+        def operator_tick(at, *options):
+            output, errors = StringIO(), StringIO()
+            with board.operator_args() as args, redirect_stdout(output), redirect_stderr(errors):
+                result = fixture.tasks_main([*args, "recurring-tick", "--as-of", at, *options])
+            self.assertEqual(result, 0, errors.getvalue())
+            return output.getvalue()
+
+        replay_single_slot_operator_tick(self, board, board.app(portal_reader=True), board.connect, operator_tick)
 
     def test_operator_tick_preserves_roster_gate_and_records_exact_ready_outbox(self):
-        board = fixture.TasksServiceTest()
-        board.setUp()
-        self.addCleanup(board.doCleanups)
+        board = self.board
         roster = {board.provider.people[name]["sub"]: name for name in ("Avery", "Blake")}
         now = "2030-04-01T12:00:00Z"
         self.enterContext(patch("tasks_core.timestamp", side_effect=lambda: now))
         app = board.app(portal_reader=True, project_roster=roster)
         manager, manager_id = board.login(app, "Avery")
         member, member_id = board.login(app, "Blake")
-        with closing(storage.open_sqlite(board.database)) as db, storage.write(db):
+        with closing(board.connect()) as db, storage.write(db):
             projects.set_owner(db, "T", manager_id, True)
         scope = {"project": "T", "key": "bench"}
         board.action(manager, "define-resource", {
@@ -740,7 +750,7 @@ class ResourceQueueTest(unittest.TestCase):
         })["queue"]
         now = claim["expires_at"]
         args = Namespace(command="recurring-tick", as_of=now, deferrals_only=True, by=None)
-        with closing(storage.open_sqlite(board.database)) as db:
+        with closing(board.connect()) as db:
             with patch.dict(os.environ, {"TASKS_PROJECT_ROSTER": ""}):
                 self.assertNotIn("resource_grants", json.loads(ledger.save_task(db, None, args, [])))
             pending = board.call(member, "/api/v1/projects/T/resources").json["items"][0]

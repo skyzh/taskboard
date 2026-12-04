@@ -8,10 +8,13 @@ import test_tasks_service as fixtures
 
 
 class GoalPickupModesTest(TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
-        self.board.setUp()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
         self.owner, _ = self.board.login(self.board.app(portal_reader=True), "Avery")
         self.clock = {"local_time": "20:00", "time_zone": "UTC"}
         self.idle = {"advance_owner": "agent", "advance_mode": "idle", "review": self.clock}

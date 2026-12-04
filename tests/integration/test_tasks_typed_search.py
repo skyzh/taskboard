@@ -1,13 +1,12 @@
 """Replay compact typed results and exact reads through signed Taskboard routes."""
 
 from contextlib import closing
-import unittest
 
 import test_tasks_service as service
 from tasks_activity_deletions import delete
 from tasks_core import record, timestamp
 from tasks_projects import register
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 
 
 SEARCH = "/api/v1/search"
@@ -242,10 +241,10 @@ def replay_typed_search(case, fixture, app, open_board):
         action(reader, "search-result", query_string={"ref": reference}, status=404)
 
 
-class TypedSearchTest(unittest.TestCase):
+class TypedSearchTest(service.BackendTestCase):
     def test_signed_and_browser_typed_search(self):
-        fixture = service.TasksServiceTest()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         app = fixture.app(portal_reader=True, project_admin_subject=fixture.provider.people["Sam"]["sub"])
-        replay_typed_search(self, fixture, app, lambda: open_sqlite(fixture.database))
+        replay_typed_search(self, fixture, app, fixture.connect)

@@ -17,6 +17,7 @@ from tasks_wake_members import member_id
 from test_tasks_idle_offer import SignedBoard
 import test_tasks_inbox_batch as baseline
 import test_tasks_managed_ready as managed
+import test_tasks_service as service
 
 
 BARE = "Status: active; online"
@@ -25,11 +26,19 @@ WORKING = "Status: active; online: Working"
 OFFLINE = "Status: active; offline"
 
 
-class BareOnlineReplay(unittest.TestCase):
+class BareOnlineReplay(service.BackendTestCase):
+    sqlite_only = {
+        "test_only_one_board_wide_project_t_trial_may_be_configured":
+            "Validates managed sender configuration bound to a local SQLite ledger path.",
+        "test_removing_default_inbox_setting_restores_idle_on_same_journal":
+            "Reloads managed sender configuration bound to the original SQLite ledger and journal.",
+    }
+
     def setUp(self):
         self.harness = baseline.InboxBatchTest()
-        self.harness.setUp()
+        self.harness.postgres_dsn = self.postgres_dsn
         self.addCleanup(self.harness.doCleanups)
+        self.harness.setUp()
         self.fixture = self.harness.fixture
         self.harness.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()
         self.fixture.now = self.harness.origin
@@ -61,7 +70,7 @@ class BareOnlineReplay(unittest.TestCase):
 
     def restart_gate(self):
         self.harness.restart()
-        db = self.enterContext(closing(open_sqlite(self.fixture.ledger)))
+        db = self.enterContext(closing(self.fixture.service.connect()))
         operator._verify_raft_server(self.fixture.identity.server_id, "fixture")
         read = operator._recipient_status(db, self.fixture.identity, allow_online=self.trial is not None)
         self.harness.gate = SampledIdleGate(
@@ -436,7 +445,7 @@ class BareOnlineReplay(unittest.TestCase):
         self.enable_bare_lane()
         ready = self.fixture.create()
         returned = self.returned_peer_result()
-        with closing(open_sqlite(self.fixture.ledger)) as db, write(db):
+        with closing(self.fixture.service.connect()) as db, write(db):
             for tick in (-3, -2, -1):
                 activity.record_acceptance(db, self.fixture.owner, None, f"fixture-prior:{tick}", self.harness.stamp(tick + 10))
             self.assertTrue(activity.status(db, self.fixture.owner, None)["paused"])
@@ -448,7 +457,7 @@ class BareOnlineReplay(unittest.TestCase):
 
     def test_inbox_still_respects_board_wide_pause_and_signed_off(self):
         self.fixture.create()
-        with closing(open_sqlite(self.fixture.ledger)) as db, write(db):
+        with closing(self.fixture.service.connect()) as db, write(db):
             for tick in (0, 1, 2):
                 activity.record_acceptance(db, self.fixture.owner, None, f"fixture-prior:{tick}", self.harness.stamp(tick))
         options = {"app_delivery": "inbox", "enrollment_revision": self.enrollment_revision}
@@ -470,7 +479,7 @@ class BareOnlineReplay(unittest.TestCase):
             member, = self.members(key)
             self.assertEqual(member["source_event"], source["event"])
         self.assertEqual(self.harness.poll(51, **options), ("quiet_inbox_deferred", None))
-        with closing(open_sqlite(self.fixture.ledger)) as db:
+        with closing(self.fixture.service.connect()) as db:
             now = datetime.fromtimestamp(self.harness.origin + 51, timezone.utc)
             status = activity.status(db, self.fixture.owner, None, now=now, quiet_inbox=True)
             self.assertFalse(status["paused"])
@@ -503,7 +512,7 @@ class BareOnlineReplay(unittest.TestCase):
         options = {"app_delivery": "inbox", "enrollment_revision": self.enrollment_revision}
         for offset in (0, 11, 23):
             self.assertEqual(self.harness.poll(offset, **options)[0], "accepted")
-        with closing(open_sqlite(self.fixture.ledger)) as db, write(db):
+        with closing(self.fixture.service.connect()) as db, write(db):
             key = json.loads(self.harness.wire[0])["externalEventId"]
             activity.record_acceptance(db, self.fixture.owner, None, key, self.harness.stamp(30))
             before = datetime.fromtimestamp(self.harness.origin + 299.999, timezone.utc)
@@ -533,7 +542,7 @@ class BareOnlineReplay(unittest.TestCase):
             mode = _config(path)[3][0].app_delivery
             result = self.harness.poll(offset, app_delivery=mode, enrollment_revision=self.enrollment_revision)
             with (patch("taskboard_server.managed_ready_service._observed_at", return_value=self.harness.stamp(offset)),
-                  closing(open_sqlite(self.fixture.ledger)) as db):
+                  closing(self.fixture.service.connect()) as db):
                 _worker_observation(db, self.fixture.owner, {"revision": self.enrollment_revision},
                                     "fixture-build", "running", quiet_inbox=mode == "inbox")
             return result

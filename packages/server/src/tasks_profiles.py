@@ -325,7 +325,8 @@ def import_assignee(db, key, record, image):
         WHERE board_assignee_imports.username <> excluded.username
             OR board_assignee_imports.name <> excluded.name
             OR board_assignee_imports.description <> excluded.description
-            OR board_assignee_imports.avatar_digest IS NOT excluded.avatar_digest
+            OR board_assignee_imports.avatar_digest <> excluded.avatar_digest
+            OR (board_assignee_imports.avatar_digest IS NULL) <> (excluded.avatar_digest IS NULL)
         """, (key, subject, username, name, description, avatar, sha256(avatar).hexdigest() if avatar else None),
     )
     return bool(result.rowcount)

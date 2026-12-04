@@ -3,30 +3,29 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
-import unittest
 
 from tasks_jira_changelog import changelog_events
 from tasks_projects import register
 from tasks_provider_collection import Binding, Observation, Page, ProviderCollection
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 from watches import link_source
 import test_tasks_service as fixture
 
 
-class JiraCollectionTest(unittest.TestCase):
+class JiraCollectionTest(fixture.BackendTestCase):
     def test_link_metadata_preserves_receipt_identity_and_cursor(self):
-        board = fixture.TasksServiceTest()
+        board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True)
         author, owner_id = board.login(app, "Avery")
-        with closing(open_sqlite(board.database)) as db, write(db):
+        with closing(board.connect()) as db, write(db):
             register(db, "T", "Fictional Jira", owner_id)
         ticket = board.action(author, "create-task", {
             "project": "T", "title": "Inspect fictional Jira changes", "step": "Check the linked issue.",
         })["receipt"].split()[0]
         task_id = board.call(author, f"/api/v1/tasks/{ticket}").json["task"]["id"]
-        with closing(open_sqlite(board.database)) as db, write(db):
+        with closing(board.connect()) as db, write(db):
             source_id = link_source(db, task_id, "jira", "FIX-1", "https://jira.example.test/browse/FIX-1")
 
         now = datetime(2030, 2, 15, 10, tzinfo=timezone.utc)
@@ -46,7 +45,7 @@ class JiraCollectionTest(unittest.TestCase):
                 ) for event in events), next_cursor)
             return collect
 
-        with closing(open_sqlite(board.database)) as db:
+        with closing(board.connect()) as db:
             collection = ProviderCollection(db, binding, clock=lambda: now)
             collection.prepare("initial", max_events=1)
             receipt = collection.commit(collection.collect("initial", adapter(payload(link, custom), "cursor-1")))

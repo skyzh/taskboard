@@ -2,7 +2,6 @@
 
 from contextlib import closing
 from datetime import datetime
-import unittest
 from unittest.mock import patch
 
 from taskboard_server.inbox_batch import BatchMember
@@ -13,7 +12,7 @@ import tasks_goal_wake_receipts as goal_receipts
 from tasks_notification_log import WAKE_SCHEMA
 import tasks_projects as projects
 import tasks_ring1 as ring1
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import tasks_wake_members as members
 import test_tasks_service as service
 
@@ -169,11 +168,11 @@ def replay_delivery_latency(test, board, app, connect):
     test.assertNotIn("delivery_latency", read(app.test_client()))
 
 
-class DeliveryLatencyTest(unittest.TestCase):
+class DeliveryLatencyTest(service.BackendTestCase):
     def test_stats_scope_and_exact_latency_pairs(self):
-        board = service.TasksServiceTest()
+        board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True, external_agent_pilot=True,
                         project_admin_subject=board.provider.people["Sam"]["sub"])
-        replay_delivery_latency(self, board, app, lambda: open_sqlite(board.database))
+        replay_delivery_latency(self, board, app, board.connect)

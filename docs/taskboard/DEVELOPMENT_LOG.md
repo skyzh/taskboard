@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 4, 06:00–12:00 UTC · PostgreSQL ticket and profile readback.** After upgrading the board, check that a ticket with checklist steps returns a numeric completed count. For profile import, run the disposable storage fixture with `uv run --no-sync python -B tools/test_python.py --backend postgres test_tasks_service.TasksServiceTest.test_verified_human_profile_uses_default_role_and_same_origin_import` to verify repeat import and avatar clearing. Shared backend checks now run on SQLite and PostgreSQL. [Contributor checks](../../CONTRIBUTING.md#run-the-checks)
+
 - **December 4, 06:00–12:00 UTC · Knowledge proposal withdrawal.** Update the board and CLI together or reconnect the updated MCP adapter. Stage two proposals on a disposable Knowledge entry, withdraw one in Edit knowledge entry, and verify the other is available and the History links the withdrawal. [Withdrawal and exact retry](SHARED-BOARD.md#withdraw-a-staged-knowledge-proposal)
 
 - **December 4, 06:00–12:00 UTC · Done ticket edits.** After upgrading the board, use the existing authorized Reopen action before editing a Done or Closed ticket through the browser or a signed client. On a disposable ticket, verify a link or detail edit is refused while Done, the original content and Activity remain readable, and a fresh edit succeeds after Reopen. [Reopen a Done ticket](SHARED-BOARD.md#reopen-a-done-ticket)

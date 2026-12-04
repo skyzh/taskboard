@@ -4,16 +4,16 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 from tempfile import TemporaryFile
+from time import time
 import json
 import os
 import sqlite3
-import unittest
 from unittest.mock import Mock, patch
 
 from taskboard_cli.shared import shared_next
 from taskboard_client.wake_text import APP_DELIVERY_GUIDANCE
 from taskboard_server import inbox_batch
-from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate
+from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate, SenderScope, initialize
 from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
@@ -23,18 +23,66 @@ import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
 from tasks_goal_wake_receipts import receipt as goal_receipt
 from tasks_ring1 import mark_private
-from tasks_storage import has_table, open_sqlite, write
+from tasks_storage import has_table, write
 import tasks_wake_members as wake_members
 from tasks_wake_subscriptions import GOAL_OCCURRENCES
 from test_tasks_idle_offer import SignedBoard
 import test_tasks_managed_ready as managed
+import test_tasks_service as service
 
 
-class InboxBatchTest(unittest.TestCase):
+class InboxBatchTest(service.BackendTestCase):
+    sqlite_only = {
+        "test_scope_sends_ready_backlog_cue_while_recipient_is_working":
+            "Starts the local managed sender worker, which opens the configured SQLite ledger file.",
+        "test_scope_reports_bounded_poll_failure_after_two_quiet_ready_receipts":
+            "Starts the local managed sender worker, which opens the configured SQLite ledger file.",
+        "test_operator_uses_full_inbox_for_direct_delivery_with_or_without_old_flag":
+            "Invokes the managed sender operator's SQLite-only --db command.",
+    }
+
+    class SenderFixture(managed.ManagedSenderTest):
+        def __init__(self, postgres_dsn):
+            super().__init__()
+            self.postgres_dsn = postgres_dsn
+
+        def setUp(self):
+            if not self.postgres_dsn:
+                super().setUp()
+                return
+
+            self.service = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+            self.addCleanup(self.service.doCleanups)
+            self.service.setUp()
+            # The carrier journal remains a file. This marker gives its local
+            # lock and binding checks a distinct identity while board IO uses PostgreSQL.
+            self.ledger = self.service.scratch / "postgres-ledger-binding"
+            self.ledger.touch()
+            self.state = self.service.scratch / "managed-sender.sqlite"
+            self.identity = self.service.provider.wake_recipient(managed.RECIPIENT).identity
+            client, self.owner = self.service.login(self.service.app(portal_reader=True), managed.RECIPIENT)
+            self.board = SignedBoard(self.service, client)
+            self.provider = managed.FakeManagedRaft(self.identity)
+            self.scope = SenderScope(self.ledger, self.identity, "fixture-client")
+            self.now = time()
+            self.enterContext(patch("tasks_core.timestamp", side_effect=self.fixture_timestamp))
+            self.enterContext(patch("tasks_app_wake_activity.observation_at", side_effect=lambda: (
+                datetime.fromtimestamp(self.now, timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            )))
+            self.subscribe(True)
+
+        def baseline(self, *, pilot=False, sampled=False):
+            with closing(self.service.connect()) as db:
+                return initialize(self.state, db, self.scope, pilot=pilot, sampled=sampled)
+
+        def receipts(self):
+            with closing(self.service.connect(write_existing=False)) as db:
+                return [dict(row) for row in db.execute("SELECT * FROM wake_log ORDER BY source_event_id")]
+
     def setUp(self):
-        self.fixture = managed.ManagedSenderTest()
-        self.fixture.setUp()
+        self.fixture = self.SenderFixture(self.postgres_dsn)
         self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
         self.fixture.baseline(sampled=True)
         self.origin = self.fixture.now
         self.wire = []
@@ -61,7 +109,7 @@ class InboxBatchTest(unittest.TestCase):
         fixture = self.fixture
         fixture.now = self.origin + offset
         with (patch("tasks_core.timestamp", return_value=self.stamp(offset)),
-              closing(open_sqlite(fixture.ledger)) as db, locked_state(fixture.state, fixture.ledger) as state):
+              closing(fixture.service.connect()) as db, locked_state(fixture.state, fixture.ledger) as state):
             return ManagedReadySender(
                 db, state, fixture.scope, self.grant, clock=lambda: fixture.now, idle_gate=self.gate, sampled=True,
                 goal_occurrences=goals, inbox_batches=batches, enrollment_revision=enrollment_revision,
@@ -180,7 +228,7 @@ class InboxBatchTest(unittest.TestCase):
         item, = accepted.json["items"]
         self.assertEqual((item["id"], item["recipient"]["id"]), (envelope, owner))
         self.assertEqual([member["ticket"] for member in item["members"]], [member["ticket"] for member in delivered])
-        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+        with closing(fixture.service.connect()) as db, write(db):
             db.execute("UPDATE audit_events SET at = ? WHERE actor = ? AND operation = 'accept-app-wake' AND record_id = ?",
                        (self.stamp(30), owner, envelope))
             db.execute(
@@ -266,7 +314,7 @@ class InboxBatchTest(unittest.TestCase):
                 return self.poll(offset, **options)
 
         def recovery(offset):
-            with closing(open_sqlite(fixture.ledger)) as db:
+            with closing(fixture.service.connect()) as db:
                 now = datetime.fromisoformat(self.stamp(offset))
                 return app_wake_activity.idle_recovery_status(db, fixture.owner, now=now)
 
@@ -533,7 +581,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(self.wire[3], self.wire[1])
         with locked_state(fixture.state, fixture.ledger) as state:
             self.assertFalse(_progress(state)["pending"])
-        with closing(open_sqlite(fixture.ledger)) as db:
+        with closing(fixture.service.connect()) as db:
             recovery = app_wake_activity.idle_recovery_status(db, fixture.owner, now=datetime.fromisoformat(self.stamp(140)))
         self.assertEqual(recovery["attempts"], 0)
         self.assertEqual(poll(309), ("idle", None))
@@ -646,7 +694,7 @@ class InboxBatchTest(unittest.TestCase):
             self.assertEqual(args, ("user", "info", f"@{managed.RECIPIENT.lower()}", "--limit", "1"))
             return f"## User\nUser: @{managed.RECIPIENT}\nKind: agent\n{observation}\n"
 
-        with patch.object(operator, "_raft", side_effect=raft_read), closing(open_sqlite(fixture.ledger)) as db:
+        with patch.object(operator, "_raft", side_effect=raft_read), closing(fixture.service.connect()) as db:
             read_status = operator._pilot_status(db, fixture.identity, "fixture")
             self.gate = SampledIdleGate(read_status, clock=lambda: fixture.now - self.origin, include_boundary=True)
             self.assertEqual(read_status(), "unknown")
@@ -676,7 +724,7 @@ class InboxBatchTest(unittest.TestCase):
         fixture.board.invoke("set-priority", {"id": older["task"], "priority": "high"}, write=True)
         if batches:
             old_time = datetime.fromtimestamp(fixture.now - 25 * 60 * 60, timezone.utc).isoformat(timespec="seconds")
-            with closing(open_sqlite(fixture.ledger)) as db, write(db):
+            with closing(fixture.service.connect()) as db, write(db):
                 db.execute("UPDATE events SET at = ? WHERE id = ?", (old_time, older["event"]))
         fixture.state = fixture.ledger.with_name("enrolled-sender.sqlite")
         cursor = fixture.baseline(sampled=True)
@@ -767,7 +815,7 @@ class InboxBatchTest(unittest.TestCase):
             "id": waiting, "transition": "wait", "note": "Recheck the dependency.", "blocked_by": blocker,
         }, write=True)
         proof["wait_event"] = fixture.service.task_event(fixture.board.client, waiting)["event"]
-        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+        with closing(fixture.service.connect()) as db, write(db):
             mark_private(db, "OPS", [blake_id])
         restricted = fixture.board.invoke("my-inbox-wake", {"scope": "all", "include_occurrences": "true"})
         self.assertNotIn(blocker, json.dumps(restricted))
@@ -1077,7 +1125,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(self.wire, [self.wire[0]] * 2)
         self.assertEqual(len(fixture.provider.accepted), 1)
         self.assertIsNone(self.journal())
-        with closing(open_sqlite(fixture.ledger)) as db:
+        with closing(fixture.service.connect()) as db:
             receipt = goal_receipt(db, fixture.owner, cue)
             self.assertEqual((receipt["acceptance"], receipt["attempts"]), ("accepted", 2))
 
@@ -1210,7 +1258,7 @@ class InboxBatchTest(unittest.TestCase):
         self.fixture.create()
         custom = "Review the signed sample.\nRecord the verified result."
         original = self.fixture.provider.on_event
-        with closing(open_sqlite(self.fixture.ledger)) as db, write(db):
+        with closing(self.fixture.service.connect()) as db, write(db):
             set_agent_prompt(db, "T", APP_DELIVERY, custom)
         sent = []
 
@@ -1228,7 +1276,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertTrue(sent[0]["summary"].endswith("Review the signed sample. Record the verified result."))
         self.assertIn(first["task"], sent[0]["summary"])
         self.assertNotIn(APP_DELIVERY_GUIDANCE, sent[0]["summary"])
-        with closing(open_sqlite(self.fixture.ledger)) as db, write(db):
+        with closing(self.fixture.service.connect()) as db, write(db):
             set_agent_prompt(db, "T", APP_DELIVERY, None)
         self.restart()
         self.established_idle(40)
@@ -1249,7 +1297,7 @@ class InboxBatchTest(unittest.TestCase):
                              json={"mechanism": "raft_app", "revision": 0})
         fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
         custom = "Use the signed Project T checklist and drain actionable Inbox work."
-        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+        with closing(fixture.service.connect()) as db, write(db):
             set_agent_prompt(db, "T", APP_DELIVERY, custom)
         fixture.create()
         for offset in (0, 10, 20):
@@ -1445,7 +1493,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual([row["source_event_id"] for row in fixture.receipts() if row["acceptance"] == "accepted"],
                          [ready["event"]])
         self.assertEqual(fixture.board.invoke("my-cue-pauses", {})["acknowledged_stalled"], {})
-        with closing(open_sqlite(fixture.ledger)) as db:
+        with closing(fixture.service.connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM goal_wake_receipts").fetchone()[0], 0)
         self.restart()
         for offset in (40, 50, 60, 70):
@@ -1600,12 +1648,12 @@ class InboxBatchTest(unittest.TestCase):
             fixture.service.action(fixture.board.client, "complete-goal-occurrence", {
                 "id": "T-1", "occurrence_key": timed, "note": "Cannot use the exact Review action.",
             }, status=409)
-        with closing(open_sqlite(fixture.ledger)) as db:
+        with closing(fixture.service.connect()) as db:
             self.assertIsNone(goal_receipt(db, fixture.owner, timed))
 
     def test_long_board_url_is_omitted_from_the_sent_preview(self):
         fixture = self.fixture
-        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+        with closing(fixture.service.connect()) as db, write(db):
             db.execute("UPDATE board_settings SET value = ? WHERE key = 'live_url'",
                        (managed.BOARD + "/" + "x" * 2000,))
         fixture.state = fixture.ledger.with_name("long-link-sender.sqlite")
@@ -1638,7 +1686,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertIn("T-1 — Verify fictional goal progress", summary)
         self.assertNotIn(review, summary)
         self.assertNotIn(explore, summary)
-        with closing(open_sqlite(fixture.ledger)) as db:
+        with closing(fixture.service.connect()) as db:
             self.assertEqual([goal_receipt(db, fixture.owner, cue)["acceptance"] for cue in (review, explore)],
                              ["accepted", "accepted"])
         self.assertEqual(fixture.outcomes(), [])
@@ -1666,7 +1714,7 @@ class InboxBatchTest(unittest.TestCase):
         fixture, board = self.fixture, self.fixture.board
         goal, review, explore = self.save_due_goal()
         ready = fixture.create()
-        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+        with closing(fixture.service.connect()) as db, write(db):
             outcomes.migrate(db, "T", outcomes.migration_plan(db, "T")["digest"])
             db.execute("UPDATE goal_outcomes SET title = 'Typed goal outcome' WHERE goal_id = 'G-1'")
 
@@ -1677,7 +1725,7 @@ class InboxBatchTest(unittest.TestCase):
                 **({"stop_after": self.stamp(cutoff)} if cutoff else {}),
             })
         fixture.now = self.origin + 20
-        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+        with closing(fixture.service.connect()) as db, write(db):
             issued = outcomes.record_due(db, self.stamp(20), recorded_at=self.stamp(20), project="T")
         advance, final = (next(item["key"] for item in issued if item["key"].startswith(prefix))
                           for prefix in ("advance:", "final-review:"))
@@ -1712,7 +1760,7 @@ class InboxBatchTest(unittest.TestCase):
             board, managed.BOARD, {}, {"name": managed.RECIPIENT},
         ))
         completed = board.invoke("complete-goal-run", {**args, "note": "Verified typed run."}, write=True)
-        with closing(open_sqlite(fixture.ledger)) as db:
+        with closing(fixture.service.connect()) as db:
             self.assertEqual([goal_receipt(db, fixture.owner, key)["acceptance"] for key in (review, final, explore, advance)],
                              ["accepted"] * 4)
             query = {"before": None, "limit": 10, "principal": fixture.owner}
@@ -1884,7 +1932,7 @@ class InboxBatchTest(unittest.TestCase):
             ("in_progress", "T-1", f"in_progress:{event}"),
             ("goal_explore", "T-1", explore),
         ])
-        with closing(open_sqlite(fixture.ledger)) as db:
+        with closing(fixture.service.connect()) as db:
             self.assertEqual([goal_receipt(db, fixture.owner, cue)["acceptance"] for cue in (review, explore)],
                              ["accepted", "accepted"])
 
@@ -1978,15 +2026,15 @@ class InboxBatchTest(unittest.TestCase):
 
         from tasks_wake_members import import_confirmed
 
-        with closing(open_sqlite(fixture.ledger)) as db, locked_state(fixture.state, fixture.ledger) as state:
+        with closing(fixture.service.connect()) as db, locked_state(fixture.state, fixture.ledger) as state:
             # A stock rollback can settle an already accepted envelope without reading the added journal fields.
-            with db:
+            with write(db):
                 db.execute("UPDATE inbox_wake_members SET presence_gate = NULL, presence_observed_at = NULL")
             self.assertEqual(import_confirmed(db, state, fixture.scope, key), (1, True))
             self.assertEqual(import_confirmed(db, state, fixture.scope, key), (1, False))
             restored, = fixture.service.call(board.client, endpoint, query_string=query).json["items"]
             self.assertEqual(restored, after)
-            with db:
+            with write(db):
                 db.execute("DELETE FROM inbox_wake_members")
             self.assertEqual(import_confirmed(db, state, fixture.scope, key), (1, True))
             self.assertEqual(import_confirmed(db, state, fixture.scope, key), (1, False))
@@ -1996,7 +2044,7 @@ class InboxBatchTest(unittest.TestCase):
         self.assertEqual(restored, after)
 
         for retry in (True, False):
-            with closing(open_sqlite(fixture.ledger)) as db, db:
+            with closing(fixture.service.connect()) as db, write(db):
                 db.execute("DELETE FROM inbox_wake_stalled_dispositions")
             with patch("tasks_core.timestamp", return_value=self.stamp(60 if retry else 90)):
                 if retry:
@@ -2099,7 +2147,7 @@ class InboxBatchTest(unittest.TestCase):
         ticket = fixture.create("LAB")["task"]
 
         def restrict_project():
-            with closing(open_sqlite(fixture.ledger)) as db, write(db):
+            with closing(fixture.service.connect()) as db, write(db):
                 mark_private(db, "LAB", (fixture.owner,))
 
         fixture.provider.on_exchange = restrict_project
@@ -2128,7 +2176,7 @@ class InboxBatchTest(unittest.TestCase):
                              json={"mechanism": "raft_app", "revision": 0})
         fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
         fixture.create("LAB")
-        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+        with closing(fixture.service.connect()) as db, write(db):
             mark_private(db, "LAB", (fixture.owner,))
         accept = fixture.provider.on_event
 
@@ -2168,7 +2216,7 @@ class InboxBatchTest(unittest.TestCase):
         outcome, key = self.poll(30, enrollment_revision=1)
         self.assertEqual(outcome, "retry")
         self.assertIn(ticket, fixture.provider.accepted[key]["summary"])
-        with closing(open_sqlite(fixture.ledger)) as db, write(db):
+        with closing(fixture.service.connect()) as db, write(db):
             mark_private(db, "LAB", (fixture.owner,))
         self.assertEqual(self.poll(40, enrollment_revision=1), ("batch_superseded", key))
         self.assertEqual(self.history(key)["acceptance"], "unknown")
@@ -2195,7 +2243,7 @@ class InboxBatchTest(unittest.TestCase):
         fixture.service.call(fixture.board.client, f"/api/v1/agent-delivery/{fixture.owner}", method="PUT",
                              json={"mechanism": "raft_app", "revision": 0})
         self.restart()
-        with closing(open_sqlite(fixture.ledger)) as db, locked_state(primary_path, fixture.ledger) as state:
+        with closing(fixture.service.connect()) as db, locked_state(primary_path, fixture.ledger) as state:
             sender = ManagedReadySender(db, state, fixture.scope, self.grant, idle_gate=self.gate, sampled=True,
                                         inbox_batches=True, enrollment_revision=1)
             saved = state.execute("SELECT * FROM sender").fetchone()

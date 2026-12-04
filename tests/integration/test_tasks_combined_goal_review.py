@@ -2,7 +2,6 @@
 
 from contextlib import closing
 import json
-from unittest import TestCase
 from unittest.mock import patch
 
 import tasks_goal_outcomes as outcomes
@@ -107,10 +106,10 @@ def replay_combined_review(test, board, app, connect):
         test.assertEqual(runs[next_review["key"]]["missed_at"], cutoff)
 
 
-class CombinedGoalReviewTest(TestCase):
+class CombinedGoalReviewTest(fixtures.BackendTestCase):
     def test_combined_review_stays_actionable_and_records_one_outcome(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()
         self.addCleanup(board.doCleanups)
         replay_combined_review(self, board, board.app(portal_reader=True),
-                               lambda: tasks_storage.open_sqlite(board.database))
+                               board.connect)

@@ -21,25 +21,28 @@ STAMP_PROJECT_EXTENSIONS = {"T": {STAMP_REVIEWS: "example/board"}}
 
 
 class ReportsPresenceTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def test_summary_presence(self):
-        fixture = service.TasksServiceTest()
-        fixture.setUp()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         admin = fixture.provider.people["Sam"]["sub"]
         self.replay(fixture, fixture.app(portal_reader=True, project_admin_subject=admin))
 
     def test_recent_agent_activity(self):
-        fixture = service.TasksServiceTest()
-        fixture.setUp()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         admin = fixture.provider.people["Sam"]["sub"]
         app = fixture.app(portal_reader=True, project_admin_subject=admin)
         self.replay_agent_activity(fixture, app)
 
     def test_stamp_poll_does_not_count_the_reviewer(self):
-        fixture = service.TasksServiceTest()
-        fixture.setUp()
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         app = fixture.app(portal_reader=True, project_extensions=STAMP_PROJECT_EXTENSIONS)
         self.replay_stamp_poll(fixture, app)
 
@@ -75,7 +78,7 @@ class ReportsPresenceTest(unittest.TestCase):
             reader.approvals.return_value = [
                 Approval(evidence, evidence_url, subject, service.SERVER, head, base, ready_to_merge=True),
             ]
-            connection = storage.Postgres(postgres_dsn) if postgres_dsn else storage.open_sqlite(fixture.database)
+            connection = storage.Postgres(postgres_dsn) if postgres_dsn else fixture.connect()
             with closing(connection) as db:
                 self.assertEqual(refresh_approvals(db, reader, STAMP_PROJECT_EXTENSIONS, pull),
                                  {"recorded": 1, "ready_for_acknowledgment": 1})
@@ -120,7 +123,7 @@ class ReportsPresenceTest(unittest.TestCase):
                 fixture.action(writer, "create-task", {"project": "LAB", "title": "Private fixture", "step": "Check it."})
         fixture.action(blake, "my-next")
         ticket = fixture.action(avery, "task", query_string={"id": "T-1"})["task"]["id"]
-        connection = storage.Postgres(postgres_dsn) if postgres_dsn else storage.open_sqlite(fixture.database)
+        connection = storage.Postgres(postgres_dsn) if postgres_dsn else fixture.connect()
         with closing(connection) as db, storage.write(db):
             ledger.record(db, ticket, "log", blake_id, "ready", "Expired contribution.", None, [], at=at(now - 301))
             ledger.record(db, ticket, "log", sam_id, "ready", "Human contribution.", None, [], at=at(now - 5))

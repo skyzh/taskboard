@@ -1,7 +1,6 @@
 """Replay a goal wake and completion with the signed board and a disposable carrier."""
 
 import os
-import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -11,17 +10,17 @@ from taskboard_cli.goal_wake import GoalWake, GoalWakeState, default_state_path,
 from test_tasks_idle_offer import SignedBoard
 
 
-class GoalWakeReplay(unittest.TestCase):
+class GoalWakeReplay(test_tasks_service.BackendTestCase):
     def setUp(self):
-        self.service = test_tasks_service.TasksServiceTest()
-        self.service.setUp()
+        self.service = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.service.doCleanups)
-        self.sessions = self.service.database.parent / "sessions"
+        self.service.setUp()
+        self.sessions = self.service.scratch / "sessions"
         app = self.service.app(portal_reader=True, session_dir=self.sessions)
         client, self.owner = self.service.login(app, "Avery")
         self.board = SignedBoard(self.service, client)
         self.origin = test_tasks_service.ORIGIN + test_tasks_service.BASE + "/"
-        self.state = self.service.database.with_name("goal-wakes.sqlite")
+        self.state = self.service.scratch / "goal-wakes.sqlite"
         self.reminders = []
 
     def reopened_board(self):
@@ -93,7 +92,7 @@ class GoalWakeReplay(unittest.TestCase):
         self.board.invoke("save-goal", {"kind": "standing", "summary": "Review fictional handoffs."}, write=True)
         standing = self.board.invoke("my-goals")["standing_goal"]["ticket"]
         due = "2030-04-01T19:30:00Z"
-        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.service.database.parent)}):
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.service.scratch)}):
             self.state = default_state_path(self.origin, self.owner, "T")
             self.assertNotEqual(self.state, default_state_path(self.origin, "different-owner", "T"))
             with patch("tasks_core.timestamp", return_value="2030-04-01T19:00:00Z"):

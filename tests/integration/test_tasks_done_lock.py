@@ -2,13 +2,12 @@
 
 from contextlib import closing
 from io import BytesIO
-import unittest
 from uuid import uuid4
 
 import test_tasks_service as fixtures
-from tasks_attachments import FilesystemStorage
+from tasks_attachments import FilesystemStorage, PostgresStorage
 from tasks_core import record
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 
 
 TICKET = "/api/v1/tasks/T-1"
@@ -16,17 +15,21 @@ ATTACHMENTS = TICKET + "/attachments"
 SOURCE = "https://example.test/completed-work"
 
 
-class DoneLockTest(unittest.TestCase):
+class DoneLockTest(fixtures.BackendTestCase):
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
-        files = self.board.database.parent / "attachments"
-        files.mkdir()
+        if self.postgres_dsn:
+            storage = PostgresStorage()
+        else:
+            files = self.board.scratch / "attachments"
+            files.mkdir()
+            storage = FilesystemStorage(files)
         self.app = self.board.app(
             portal_reader=True,
             project_roster={self.board.provider.people["Avery"]["sub"]: "Avery"},
-            attachment_storage=FilesystemStorage(files),
+            attachment_storage=storage,
         )
         self.agent, self.agent_id = self.board.login(self.app, "Avery")
         self.human, manager_id = self.board.login(self.app, "Quinn")
@@ -63,7 +66,7 @@ class DoneLockTest(unittest.TestCase):
         sent_fyi = board.action(self.agent, "raise-attention", fyi)
         edit = {"id": "T-1", "request_id": sent_fyi["id"], "expected_revision": 0, "reason": "The result is saved."}
         edited_fyi = board.action(self.agent, "edit-fyi", edit)
-        with closing(open_sqlite(board.database)) as db, write(db):
+        with closing(board.connect()) as db, write(db):
             record(db, 1, "done", self.agent_id, "done", "Fixture complete.", None, [])
         replay = board.call(self.agent, path, method="POST", json=question).json
         self.assertEqual(replay["id"], sent_question["id"])
@@ -97,7 +100,7 @@ class DoneLockTest(unittest.TestCase):
 
     def test_legacy_done_ticket_rejects_writes_until_reopened(self):
         board = self.board
-        with closing(open_sqlite(board.database)) as db, write(db):
+        with closing(board.connect()) as db, write(db):
             record(db, 1, "done", self.agent_id, "done", "Verified the original result.", None,
                    [("Original result", "https://example.test/evidence")])
         before = self.detail(self.human)

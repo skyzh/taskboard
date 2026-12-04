@@ -5,7 +5,7 @@ import unittest
 
 import tasks_projects as projects
 from tasks_ring1 import mark_private
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
@@ -173,9 +173,11 @@ def replay_knowledge_archive(test, board, app, open_board):
 
 
 class KnowledgeArchiveTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def test_signed_archive_and_unarchive(self):
-        board = fixtures.TasksServiceTest()
-        board.setUp()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
-        replay_knowledge_archive(self, board, board.app(portal_reader=True),
-                                 lambda: closing(open_sqlite(board.database)))
+        board.setUp()
+        replay_knowledge_archive(self, board, board.app(portal_reader=True), lambda: closing(board.connect()))

@@ -2,7 +2,6 @@
 
 from contextlib import closing
 import json
-import unittest
 from unittest.mock import Mock, patch
 
 from taskboard_server.inbox_batch import BatchMember
@@ -13,18 +12,18 @@ from tasks_core import find_task, import_notification_on
 from tasks_notification_log import WAKE_SCHEMA
 import tasks_projects as projects
 import tasks_ring1 as ring1
-from tasks_storage import open_sqlite, read, write
+from tasks_storage import read, write
 import tasks_wake_delivery_history as history
 import tasks_wake_members as members
 from tasks_wake_subscriptions import OWNED_READY
 import test_tasks_service as service
 
 
-class WakeDeliveryHistoryTest(unittest.TestCase):
+class WakeDeliveryHistoryTest(service.BackendTestCase):
     def setUp(self):
-        self.fixture = service.TasksServiceTest()
-        self.fixture.setUp()
+        self.fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
         app = self.app()
         self.avery, self.owner = self.fixture.login(app, "Avery")
         self.blake, self.other = self.fixture.login(app, "Blake")
@@ -35,7 +34,7 @@ class WakeDeliveryHistoryTest(unittest.TestCase):
         return self.fixture.app(portal_reader=True)
 
     def open_board(self):
-        return open_sqlite(self.fixture.database)
+        return self.fixture.connect()
 
     def add(self, project="T", client=None):
         client = client or self.avery

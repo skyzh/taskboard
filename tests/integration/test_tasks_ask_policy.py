@@ -5,13 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 from threading import Barrier
-import unittest
 from unittest.mock import patch
 
 from tasks_browser_push import Configuration, Delivery
 import tasks_core as ledger
 import tasks_projects as projects
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 from tasks_workflow_settings import DEFAULTS, save
 import test_tasks_service as service
 
@@ -414,25 +413,25 @@ def replay_concurrent_ask_advisory(test, board, app, open_board):
         test.assertEqual(requests + decisions, 1)
 
 
-class AskPolicyTest(unittest.TestCase):
+class AskPolicyTest(service.BackendTestCase):
     def setUp(self):
-        self.board = service.TasksServiceTest()
+        self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         self.app = self.board.app(portal_reader=True)
 
     def test_rolling_warning_and_recipient_quota(self):
-        replay_ask_policy(self, self.board, self.app, lambda: open_sqlite(self.board.database))
+        replay_ask_policy(self, self.board, self.app, self.board.connect)
 
     def test_concurrent_decision_and_question_share_last_slot(self):
-        replay_ask_concurrency(self, self.board, self.app, lambda: open_sqlite(self.board.database))
+        replay_ask_concurrency(self, self.board, self.app, self.board.connect)
 
     def test_linked_escalation_consumes_at_most_one_slot(self):
-        replay_linked_ask_escalation(self, self.board, self.app, lambda: open_sqlite(self.board.database))
+        replay_linked_ask_escalation(self, self.board, self.app, self.board.connect)
 
     def test_pending_ask_advisory_is_identical_across_send_paths(self):
         replay_ask_advisory(self, self.board, lambda config: self.board.app(portal_reader=True, browser_push_config=config),
-                            lambda: open_sqlite(self.board.database))
+                            self.board.connect)
 
     def test_concurrent_same_ticket_asks_admit_only_one(self):
-        replay_concurrent_ask_advisory(self, self.board, self.app, lambda: open_sqlite(self.board.database))
+        replay_concurrent_ask_advisory(self, self.board, self.app, self.board.connect)

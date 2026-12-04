@@ -62,9 +62,14 @@ def outcome(source="Fixture A", at=FIRST):
     }
 
 
-class SnapshotUploadTest(unittest.TestCase):
+class SnapshotUploadTest(fixtures.BackendTestCase):
+    sqlite_only = {
+        "test_optional_gunicorn_mount_receipts_count_disabled_route_without_request_data":
+            "The mounted compatibility fixture launches against an actual SQLite ledger file.",
+    }
+
     def setUp(self):
-        self.service = fixtures.TasksServiceTest()
+        self.service = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.service.setUp()
         self.addCleanup(self.service.doCleanups)
         self.uploader = self.service.provider.people["Avery"]["sub"]
@@ -77,7 +82,7 @@ class SnapshotUploadTest(unittest.TestCase):
         })
 
     def snapshots(self, name):
-        folder = self.service.database.with_name(name)
+        folder = self.service.scratch / name
         folder.mkdir(mode=0o700)
         paths = {label: folder / f"{label}.json" for label in ("Fixture A", "Fixture B")}
         for path in paths.values():
@@ -116,12 +121,12 @@ class SnapshotUploadTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "UPLOAD_SOURCES"):
             self.service.app(codex_usage=self.usage, codex_snapshot_uploader=self.uploader)
         with self.assertRaisesRegex(ValueError, "server-bound Raft"):
-            fixtures.create_app(self.service.database, public_url=fixtures.ORIGIN + fixtures.BASE,
+            fixtures.create_app(self.service.scratch / "unbound.sqlite3", public_url=fixtures.ORIGIN + fixtures.BASE,
                                 codex_usage=self.usage, codex_snapshot_uploader=self.uploader,
-                                marketplace_root=self.service.database.parent)
+                                marketplace_root=self.service.scratch)
 
     def witness_release(self, now):
-        source = self.service.database.parent / "witness-release"
+        source = self.service.scratch / "witness-release"
         source.mkdir()
         manifest = b"disposable witness manifest\n"
         (source / "SHA256SUMS").write_bytes(manifest)

@@ -3,13 +3,10 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
-from tasks_service import create_app
-from test_tasks_service import BASE, CLIENT, ORIGIN, PORTAL_FIXTURE, PORTAL_HEADER, SERVER, FixtureRaft
+import test_tasks_service as fixtures
+from test_tasks_service import BASE, ORIGIN, PORTAL_FIXTURE, PORTAL_HEADER
 
 
 PORTAL = {PORTAL_HEADER: PORTAL_FIXTURE}
@@ -33,15 +30,12 @@ def measurement():
     ]}
 
 
-class WatcherStatsTest(unittest.TestCase):
+class WatcherStatsTest(fixtures.BackendTestCase):
     def setUp(self):
-        root = Path(self.enterContext(TemporaryDirectory()))
-        app = create_app(root / "stats.sqlite3", public_url=ORIGIN + BASE, portal_reader=True,
-                         initial_project=("T", "Tasks Board"), watcher_measurement_ticket="T-1",
-                         portal_upstream_token=PORTAL_FIXTURE, raft_config={
-                             "api_origin": "https://raft.example.test", "server_id": SERVER, "client_id": CLIENT,
-                             "client_secret": "synthetic-fixture-only", "transport": FixtureRaft(),
-                         })
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        app = board.app(portal_reader=True, watcher_measurement_ticket="T-1")
         self.client = app.test_client()
         self.agents = {name: app.test_client() for name in ("Avery", "Blake")}
         for name, agent in self.agents.items():

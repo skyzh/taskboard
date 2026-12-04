@@ -3,7 +3,6 @@
 from contextlib import closing
 from hmac import digest
 import json
-import unittest
 from unittest.mock import patch
 from uuid import UUID
 
@@ -11,7 +10,7 @@ from tasks_extensions import configuration, save_status
 from tasks_github import GitHubReader
 from tasks_github_extensions import refresh
 from tasks_projects import register
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
@@ -120,9 +119,9 @@ def replay_github_webhook(test, fixture, app, open_board):
     test.assertEqual(recorded(), [("LAB", "merged:" + "c" * 40), ("T", "merged:" + "c" * 40)])
 
 
-class GitHubWebhooksTest(unittest.TestCase):
+class GitHubWebhooksTest(fixtures.BackendTestCase):
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
 
@@ -134,6 +133,6 @@ class GitHubWebhooksTest(unittest.TestCase):
         self.assertEqual(missing_portal.status_code, 403)
         self.assertEqual(missing_portal.get_json()["error"], "Portal authorization required.")
 
-    def test_sqlite(self):
+    def test_signed_workflow(self):
         app = self.board.app(portal_reader=True, project_extensions=CONFIGURATION, github_webhook_secrets=SECRETS)
-        replay_github_webhook(self, self.board, app, lambda: closing(open_sqlite(self.board.database)))
+        replay_github_webhook(self, self.board, app, lambda: closing(self.board.connect()))

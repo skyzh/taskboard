@@ -3,8 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
-import sqlite3
-import unittest
 from unittest.mock import patch
 from uuid import UUID
 
@@ -13,7 +11,7 @@ from taskboard_server import wake_plan_receipts as receipts
 from tasks_projects import register
 from tasks_queries import BoardQueries
 from tasks_ring1 import mark_private, set_member
-from tasks_storage import open_sqlite, write
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
@@ -205,14 +203,18 @@ def replay_wake_plan_receipts(test, fixture, app, open_board):
         inspect(secret)
 
 
-class WakePlanReceiptTest(unittest.TestCase):
+class WakePlanReceiptTest(fixtures.BackendTestCase):
+    def setUp(self):
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(self.board.doCleanups)
+        self.board.setUp()
+
     def test_command_guards_allow_old_ledger_without_receipt_schema(self):
-        with closing(sqlite3.connect(":memory:")) as db:
+        if not self.postgres_dsn:
+            self.board.database.touch()
+        with closing(self.board.connect()) as db:
             self.assertFalse(receipts.command_claimed(db, "fixture-agent", "T"))
             self.assertFalse(receipts.command_ready_claimed(db, "fixture-agent", 1))
 
     def test_signed_reconciliation(self):
-        fixture = fixtures.TasksServiceTest()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        replay_wake_plan_receipts(self, fixture, fixture.app(portal_reader=True), lambda: open_sqlite(fixture.database))
+        replay_wake_plan_receipts(self, self.board, self.board.app(portal_reader=True), self.board.connect)

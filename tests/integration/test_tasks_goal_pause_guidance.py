@@ -7,10 +7,13 @@ import test_tasks_service as fixtures
 
 
 class GoalPauseGuidanceTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
     def test_notice_pause_and_timed_park_preserve_the_review_schedule(self):
-        fixture = fixtures.TasksServiceTest()
-        fixture.setUp()
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         app = fixture.app(portal_reader=True)
         owner, _ = fixture.login(app, "Avery")
         other, _ = fixture.login(app, "Blake")
