@@ -115,6 +115,62 @@ class ReadyOrderTest(unittest.TestCase):
             self.assertIsNone(second["next_cursor"])
             self.assertEqual(self.keys(self.ranked(board, at=fresh_at)), [earlier, later])
 
+    @patch("tasks_core.timestamp", new=lambda: RANK_AT)
+    def test_signed_inbox_guides_a_batch_and_rechecks_after_each_outcome(self):
+        fixture, owner = self.fixture, self.owner
+        _, human = fixture.login(owner.application, "Sam")
+
+        low = self.create(55, "Check the low-priority example.")
+        normal = self.create(56, "Check the normal-priority example.")
+        high = self.create(57, "Check the high-priority example.")
+        blocked = self.create(58, "Check the example that needs an answer.")
+        for ticket, priority in ((high, "high"), (low, "low")):
+            fixture.action(owner, "set-priority", {"id": ticket, "priority": priority})
+        fixture.action(owner, "advance-task", {"id": blocked, "transition": "start", "note": "Check the sample."})
+        reason = "Which export columns should we keep?"
+        fixture.action(owner, "advance-task", {
+            "id": blocked, "transition": "assign-human", "on": human, "note": reason,
+            "options": '["Keep the current columns"]',
+        })
+        wait_event = fixture.action(owner, "task", query_string={"id": blocked})["task"]["event_id"]
+        ready = [high, normal, low]
+        inbox_outputs = []
+        for offset, ticket in enumerate(ready):
+            signed = fixture.action(owner, "my-next", query_string={"project": "T"})
+            self.assertEqual(signed["work"]["key"], ticket)
+            self.assertEqual([item["key"] for item in signed["ranked_items"]], ready[offset:])
+            self.assertIn("Work a batch", signed["inbox_batch_guidance"])
+            code, output, errors = fixture.shared_cli(owner, "next", "--project", "T")
+            self.assertEqual((code, errors), (0, ""))
+            self.assertIn(f"{ticket} · Ready", output)
+            self.assertEqual("Also actionable" in output, offset < len(ready) - 1)
+            inbox_outputs.append(output)
+
+            fixture.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the sample."})
+            fixture.action(owner, "advance-task", {"id": ticket, "transition": "done", "note": "Verified the sample."})
+
+        waiting = fixture.action(owner, "task", query_string={"id": blocked})["task"]
+        self.assertEqual((waiting["state"], waiting["waiting_on"], waiting["event_id"], waiting["note"]),
+                         ("human_review", human, wait_event, reason))
+        empty = fixture.action(owner, "my-next", query_string={"project": "T"})
+        self.assertIsNone(empty["work"])
+        self.assertEqual(empty["ranked_items"], [])
+        self.assertNotIn("inbox_batch_guidance", empty)
+        code, output, errors = fixture.shared_cli(owner, "next", "--project", "T")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertNotIn("Work a batch", output)
+
+        fixture.action(owner, "save-goal", {"kind": "standing", "summary": "Improve fixture handoffs."})
+        fallback = fixture.action(owner, "my-next", query_string={"project": "T"})
+        self.assertIsNone(fallback["work"])
+        self.assertEqual(fallback["standing_goals"][0]["summary"], "Improve fixture handoffs.")
+        self.assertNotIn("inbox_batch_guidance", fallback)
+        code, output, errors = fixture.shared_cli(owner, "next", "--project", "T")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("Standing goal", output)
+        for output in inbox_outputs:
+            self.assertIn("Work a batch", output)
+
     def test_mixed_ready_lane_keeps_newest_first_across_internal_pages(self):
         tickets = [self.create(45, f"Ready fixture {index}") for index in range(52)]
         with closing(open_sqlite(self.fixture.database)) as db, read(db):

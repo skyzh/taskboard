@@ -314,7 +314,9 @@ def build_server(board: SharedBoard) -> MCPServer:
         for_wake: Annotated[bool, Field(description="Apply signed wake eligibility where supported.")] | None = None,
         refresh_guidance: Annotated[bool, Field(description="Claim the daily Inbox guidance cue when your client displays it.")] | None = None,
     ) -> dict[str, Any]:
-        """Read your next signed Inbox item and the server's ranked work.
+        """Read the primary signed Inbox item and the other ranked work.
+
+        Work a manageable batch in priority order and recheck Inbox after each outcome.
 
         Omit project and scope for the signed default project. Set refresh_guidance
         only when displaying the daily cue, since it records that day's check.

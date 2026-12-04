@@ -619,8 +619,13 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     inbox.add_argument("person", type=nonblank)
     next_item = commands.add_parser(
         "next",
-        help="Read your next actionable Inbox item.",
-        description="Read the next actionable item in your Inbox, or your standing goal when the queue is clear.",
+        help="Read actionable Inbox work.",
+        description=(
+            "On a shared board, read the primary item and other actionable Inbox work. "
+            "Work a manageable batch in priority order and recheck Inbox after each outcome. "
+            "When the queue is clear, follow the offered standing Goal. "
+            "Offline mode returns one Ready ticket."
+        ),
     )
     next_item.add_argument("--dri", type=nonblank)
     wake = next_item.add_mutually_exclusive_group()
