@@ -1190,9 +1190,9 @@ def presented_schedule(db, goal, principal, schedule_id, now):
     return next((schedule for schedule in schedules if schedule["schedule_id"] == schedule_id), None)
 
 
-def work_setup_review_summary(db, task_id, schedule_id):
+def work_setup_review_summary(db, task_id, schedule_id, *, now=None):
     goal = bound_to_ticket(db, task_id)
-    schedules = presented_schedules(db, goal, outcome_timestamp(), legacy_ticket=None)
+    schedules = presented_schedules(db, goal, now or outcome_timestamp(), legacy_ticket=None)
     for schedule in schedules:
         if schedule["schedule_id"] == schedule_id and schedule["action"] == "review":
             summary = {key: schedule[key] for key in ("cadence", "state", "time_zone", "next_at")}

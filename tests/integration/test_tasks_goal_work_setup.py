@@ -156,6 +156,10 @@ def replay_goal_work_setup(test, board, app, connect):
             "cadence": "daily", "review_time": native["local_time"], "time_zone": native["time_zone"],
             "next_at": native["next_at"], "state": state,
         })
+        signed_goals = board.action(owner, "my-goals")
+        test.assertEqual(signed_goals["review_schedules"][legacy], detail["review_schedule"])
+        test.assertEqual(signed_goals.get("review_times", {}).get(legacy),
+                         native["local_time"] if state == "active" else None)
         test.assertFalse(detail["schedule_editable"])
         test.assertTrue(detail["date_reminder_superseded"])
 

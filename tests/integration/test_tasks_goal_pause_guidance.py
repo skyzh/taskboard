@@ -10,6 +10,52 @@ class GoalPauseGuidanceTest(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
 
+    def test_one_pass_after_exact_explore_does_not_consume_scheduled_review(self):
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        owner, _ = fixture.login(fixture.app(portal_reader=True), "Avery")
+        ticket = "T-1"
+        due = "2030-04-01T16:00:00Z"
+        following_review = "2030-04-02T16:00:00Z"
+
+        def action(name, data=None, **options):
+            return fixture.action(owner, name, data, **options)
+
+        def next_reviews():
+            listed = action("my-goals")["review_schedules"][ticket]
+            detail = action("task", query_string={"id": ticket})["goal"]["review_schedule"]
+            outcome = action("goal-outcome", query_string={"ticket": ticket})
+            effective, = [row for row in outcome["schedules"] if row["action"] == "review"]
+            return listed["next_at"], detail["next_at"], effective["next_at"]
+
+        with patch("tasks_core.timestamp", return_value="2030-04-01T15:00:00Z"):
+            action("save-goal", {"kind": "standing", "summary": "Review the fixture handoffs."})
+            action("set-goal-review-time", {"id": ticket, "time": "09:00"})
+            explore, = action("my-goal-occurrences")["items"]
+            explore_receipt = action("complete-goal-occurrence", {
+                "id": ticket, "occurrence_key": explore["key"], "note": "Verified the first handoff.",
+            })
+
+        with patch("tasks_core.timestamp", return_value="2030-04-01T15:15:00Z"):
+            self.assertEqual(next_reviews(), (due, due, due))
+            action("advance-task", {"id": ticket, "transition": "start", "note": "Examine another handoff."})
+            action("record-checkpoint", {"id": ticket, "note": "Verified another handoff."})
+            action("advance-task", {"id": ticket, "transition": "park", "note": "The bounded pass is complete."})
+            self.assertEqual(next_reviews(), (due, due, due))
+
+        with patch("tasks_core.timestamp", return_value=due):
+            review, = action("my-goal-occurrences")["items"]
+            self.assertEqual((review["kind"], review["due_at"]), ("review", due))
+            result = {"id": ticket, "occurrence_key": review["key"], "note": "Verified the daily Review.",
+                      "force_without_assessment": True}
+            saved = action("complete-goal-occurrence", result)
+            self.assertEqual(action("complete-goal-occurrence", result), saved)
+            self.assertEqual(next_reviews(), (following_review, following_review, following_review))
+            outcome = action("goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual({run["completed_event_id"] for run in outcome["runs"]},
+                             {explore_receipt["event_id"], saved["event_id"]})
+
     def test_notice_pause_and_timed_park_preserve_the_review_schedule(self):
         fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(fixture.doCleanups)
