@@ -160,6 +160,18 @@ def replay_browser_push_categories(test, board, make_app, open_board):
         board.call(sam, reminder, method="PUT", json={"date": None})
         test.assertIn("notification", board.call(sam, SETTINGS, query_string=query).json)
 
+        watch_path = f"/api/v1/tasks/{ticket}/watch"
+        board.call(sam, watch_path, method="POST", json={"watch_mode": "summary_only"})
+        muted_event = activity(ticket, "A muted watched update.")
+        test.assertEqual(delivered, [])
+        test.assertNotIn("notification", board.call(sam, SETTINGS, query_string=query).json)
+        test.assertTrue(preview(sam, "attention", task_id, first_fyi)["display_allowed"])
+        board.call(sam, watch_path, method="POST", json={"watch_mode": "summary_and_inbox"})
+        test.assertFalse(preview(sam, "watched", task_id, muted_event)["display_allowed"])
+        resumed_event = activity(ticket, "A watched update after delivery resumes.")
+        test.assertEqual(delivered, [(sam_id, "watched", resumed_event)])
+        delivered.clear()
+
         test.assertEqual(preferences(sam, {"fyi": False, "question": True})["categories"], {
             "watched": True, "question": True, "fyi": False,
         })

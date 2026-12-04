@@ -183,7 +183,7 @@ def watched_event(db, owner, ticket, event):
     return db.execute(f"""
         SELECT events.note FROM events JOIN task_watches ON task_watches.task_id = events.task_id
         WHERE events.id = ? AND events.task_id = ? AND task_watches.watcher = ?
-          AND events.id > task_watches.after_event
+          AND {watches.INBOX_EVENT_SQL}
           AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
           AND {activity_deletions.visible_sql(db)}
           AND NOT EXISTS (
@@ -358,10 +358,11 @@ class Delivery:
             expires_at = int(time() * 1000)
             if kind == "watched":
                 category = "watched"
-                rows = db.execute("""
+                rows = db.execute(f"""
                     SELECT subscription.* FROM browser_push_subscriptions AS subscription
                     JOIN task_watches ON task_watches.watcher = subscription.recipient
-                    WHERE task_watches.task_id = ? AND task_watches.after_event < ?
+                    WHERE task_watches.task_id = ? AND {watches.INBOX_CUTOFF_SQL} < ?
+                      AND {watches.INBOX_MODE_SQL}
                       AND (subscription.expires_at IS NULL OR subscription.expires_at > ?)
                 """, (ticket, ask_id, expires_at)).fetchall()
             else:
