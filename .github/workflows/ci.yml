@@ -140,6 +140,11 @@ jobs:
       - name: Install the locked PostgreSQL, OIDC, WebSocket and Web Push dependencies
         run: uv sync --locked --extra postgres --extra oidc --extra websocket --extra webpush
 
+      - name: Build the candidate web app
+        run: |
+          python3 -B tools/release/web_dependencies.py web install
+          python3 -B tools/release/web_dependencies.py web build
+
       - name: Run the shared backend suite on PostgreSQL
         env:
           TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
@@ -154,12 +159,10 @@ jobs:
           env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning -m unittest
           discover -s tools/ci -p test_notification_preferences.py
 
-      - name: Build the candidate and first-parent browser clients
+      - name: Build the first-parent browser client and install Chromium
         run: |
           predecessor="$RUNNER_TEMP/taskboard-predecessor"
           git worktree add --detach "$predecessor" HEAD^1
-          python3 -B tools/release/web_dependencies.py web install
-          python3 -B tools/release/web_dependencies.py web build
           python3 -B tools/release/web_dependencies.py "$predecessor/web" install
           python3 -B tools/release/web_dependencies.py "$predecessor/web" build
           web/node_modules/.bin/playwright install --with-deps --only-shell chromium
