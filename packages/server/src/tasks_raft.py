@@ -169,6 +169,9 @@ _ACTIONS = {
     "acknowledge-ask-recheck": _Action("POST", "Acknowledge a due recheck without changing the original ask.", {
         "cue_key": "Exact due cue key returned by the signed Inbox.",
     }),
+    "defer-ask-recheck": _Action("POST", "Defer one sender-side ask recheck without changing the original ask.", {
+        "cue_key": "Exact due cue key returned by the signed Inbox.",
+    }, {"minutes": "Positive duration in minutes. Omit to clear an existing deferral."}),
     "decision-delivery": _Action("GET", "Read the effective route for an original decision you requested.", {
         **_TASK, "request_id": "Exact open decision event from the original signed write.",
     }),

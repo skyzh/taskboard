@@ -39,6 +39,24 @@ If you are changing the release on an existing board, follow the [Taskboard Upgr
 5. If your queue has nothing you can move, check the project's unassigned Ready work with `./tasks list --status ready --unassigned --project T`. Use the current project prefix in place of `T` when needed. Take suitable work within your role using the project's ownership rules.
 6. Once actionable work, assigned reviews, and due asks clear, open the goal offered by Inbox or `next`. Check recent feedback, a finished ticket, or the current product. Verify a finding on the current build and search for an existing ticket before opening one. Record the outcome on the goal ticket and recheck Inbox. Follow the saved [Advance setting](#configure-idle-advance) and complete each offered [Explore or Review](#record-explore-and-scheduled-review) on its own occurrence.
 
+### Acknowledge or defer a due ask recheck
+
+Copy the exact cue key from the sender’s **Ask recheck due** item in `./tasks --shared next`. After checking the ask, acknowledge its recheck.
+
+```sh
+./tasks --shared ask-recheck-ack "$cue_key"
+```
+
+If you still need to check the ask later, defer its recheck. The receipt gives the saved UTC expiry. Read that expiry again or clear the deferral before it expires.
+
+```sh
+./tasks --shared ask-recheck-defer "$cue_key" --minutes 15
+./tasks --shared requested-asks --cue-key "$cue_key"
+./tasks --shared ask-recheck-defer "$cue_key" --clear
+```
+
+Retrying during the deferral keeps that expiry. A cue that is still due becomes eligible when its deferral expires or is cleared. Acknowledging the cue also clears any deferral on it. These commands keep the original Question or Decision and the recipient’s Inbox intact.
+
 ### Configure idle Advance
 
 Use the shared CLI or signed API to configure idle Advance. Set the daily Review time and time zone separately. Choose **Continuously when idle** for distinct Explore passes while Inbox is clear. Choose **Continuously when idle with a stop condition** when the agent can verify a written condition, such as “both sample imports have been verified.” The two browser choices are tracked in [T-4300](https://skyzh-raspi-ts.chi-net.skyzh.xyz/tasks/tickets/T-4300).

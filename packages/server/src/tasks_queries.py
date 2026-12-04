@@ -3953,10 +3953,13 @@ class BoardQueries:
             predicate = f"""asks.pending AND asks.remind_on <= ({REMINDER_CUTOFF})
                 AND NOT EXISTS (SELECT 1 FROM ask_recheck_acknowledgments AS ack
                     WHERE ack.requester = ? AND ack.cue_key = asks.kind || ':' ||
-                          CAST(asks.request_id AS TEXT) || ':' || asks.remind_on)"""
+                          CAST(asks.request_id AS TEXT) || ':' || asks.remind_on)
+                AND NOT EXISTS (SELECT 1 FROM ask_recheck_deferrals AS deferral
+                    WHERE deferral.requester = ? AND deferral.cue_key = asks.kind || ':' ||
+                          CAST(asks.request_id AS TEXT) || ':' || asks.remind_on AND deferral.deferred_until > ?)"""
             if not timed:
                 predicate += " AND LENGTH(asks.remind_on) = 10"
-            parameters = (*clock, requester)
+            parameters = (*clock, requester, requester, clock[1])
         else:
             predicate, parameters = "asks.pending", ()
         limit = 1 if exact or due_only else 100
@@ -4013,6 +4016,14 @@ class BoardQueries:
             item = {"kind": row["kind"], "request_id": row["request_id"], "ticket": ticket,
                     "question": row["question"], "remind_on": remind_on, "state": state,
                     "source_url": source_url, "cue_key": cue_key}
+            if exact and cue_key:
+                deferral = self.db.execute(
+                    """SELECT deferred_until FROM ask_recheck_deferrals
+                       WHERE requester = ? AND cue_key = ? AND deferred_until > ?""",
+                    (requester, cue_key, clock[1]),
+                ).fetchone()
+                if deferral is not None:
+                    item["deferred_until"] = deferral["deferred_until"]
             if not pending:
                 answer = answers.get(row["answer_id"])
                 item["outcome"] = answer["note"] if answer is not None else row["outcome"]
