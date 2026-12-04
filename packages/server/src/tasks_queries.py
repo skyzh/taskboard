@@ -3708,7 +3708,7 @@ class BoardQueries:
             directory = profiles.visible_by_keys(self.db, people, self.base)
             goal_summaries = goals.report_summaries(
                 self.db, project, people, exclude_watched_by=watcher, include_latest_review=self.principal is not None,
-                include_standing_reviews=bool(summary_view),
+                include_standing_reviews=bool(summary_view), principal=self.principal,
             )
             summaries = {}
             if summary_view and (active_people := [row["dri"] for row in visible if row["task_count"]]):
@@ -3891,9 +3891,8 @@ class BoardQueries:
         if self.principal is None and roster is not None:
             writers = projects.writer_roster(self.db, self.project_roster)
             health_owners.intersection_update(projects.roster_owners(self.db, writers))
-        health = {summary["ticket"]: summary
-                  for summaries in goals.report_summaries(self.db, project, sorted(health_owners)).values()
-                  for summary in summaries}
+        summaries = goals.report_summaries(self.db, project, sorted(health_owners), principal=self.principal)
+        health = {summary["ticket"]: summary for group in summaries.values() for summary in group}
         latest_reviews = {}
         if self.principal is not None:
             receipts = goal_cadence.completed_schedule_reviews(self.db, tuple(goals_by_id), limit=1)
@@ -3943,12 +3942,16 @@ class BoardQueries:
     def assignee_goals(self, owner, project):
         result = {"goal": None, "milestones": [], "standing_goal": None}
         setups = goals.owner_work_setups(self.db, owner, project)
-        for row in goals.goal_rows(self.db, [owner], project):
+        rows = goals.goal_rows(self.db, [owner], project)
+        today = datetime.fromisoformat(ledger.timestamp()).astimezone(goals.PACIFIC).date().isoformat()
+        pending = goals.pending_legacy_reviews(self.db, project, self.principal, rows, today, owner=owner)
+        for row in rows:
             if row["kind"] == "standing":
                 view = goals.standing_summary(row, include_ticket=True)
                 key = "standing_goal"
             else:
-                view = goals.dated_goal(self.db, project, owner, row)
+                view = goals.dated_goal(self.db, project, owner, row,
+                                        pending_first_review=row["state"] != "closed" and row["id"] in pending)
                 key = "goal" if row["kind"] == "original" else "milestones"
             if setup := setups.get(row["id"]):
                 view["work_setup"] = {"advance_mode": goal_work_setup.profile_advance_mode(self.db, row["id"], setup)}

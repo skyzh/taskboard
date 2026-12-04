@@ -1752,6 +1752,118 @@ class GoalDetailEvidenceTest(TestCase):
         board = self.board
         replay_goal_review_assessments(self, board, board.app(portal_reader=True), board.connect)
 
+    def test_signed_pending_done_requires_an_overdue_goal_without_a_completed_review(self):
+        board = self.board
+        app = board.app(portal_reader=True)
+        owner, owner_id = board.login(app, "Avery")
+        viewer, viewer_id = board.login(app, "Blake")
+        anonymous = app.test_client()
+        created = "2030-04-01T16:00:00Z"
+        first_overdue = "2030-04-03T07:00:00Z"
+        assessment = {"status": "on_track", "reason": "The report is ready.", "next_action": "Check the report."}
+        with patch("tasks_core.timestamp", return_value=created):
+            board.call(owner, "/api/v1/profile/goal", method="PATCH", json={"goal": {
+                "summary": "Check the report", "deadline": "2030-04-02",
+                "keep_exploring": True, "stopping_criterion": "Review the report.",
+            }})
+            board.action(owner, "save-goal", {"kind": "standing", "summary": "Undated Goal"})
+            board.action(owner, "complete-goal-occurrence", {
+                "id": "T-1", "occurrence_key": "explore:T-1:2030-04-01", "note": "Explored the report.",
+            })
+            board.action(owner, "save-goal-assessment", {
+                "ticket": "T-1", "assessment": assessment, "url": "https://example.test/report",
+            })
+            board.call(owner, "/api/v1/goals/G-1/schedules", method="POST", json={
+                "action": "review", "state": "active", "cadence": "interval", "time_zone": "UTC",
+                "cadence_hours": 1, "anchor_at": first_overdue,
+            })
+            with closing(board.connect()) as db, tasks_storage.write(db):
+                goals.create_goal_ticket(db, "T", viewer_id, "original", "Legacy Goal", "2030-04-02", "[]")
+                projects.register(db, "LAB", "Restricted anchor", owner_id)
+                ring1.mark_private(db, "LAB", [owner_id])
+                creation = db.execute("SELECT creation_event_id FROM goal_outcomes WHERE goal_id = 'G-1'").fetchone()[0]
+                for goal_id, anchor in (("G-3", creation), ("G-4", None)):
+                    db.execute("""
+                        INSERT INTO goal_outcomes (goal_id, project, owner, author, creation_event_id, title, state, deadline)
+                        VALUES (?, 'T', ?, ?, ?, 'Historical Goal', 'open', '2030-04-02')
+                    """, (goal_id, owner_id, owner_id, anchor))
+            board.action(viewer, "set-goal-review-time", {"id": "T-3", "time": "09:00"})
+
+        def reports(reader):
+            rows = board.call(reader, "/api/v1/reports", query_string={
+                "project": "T", "view": "all", "summary": "true",
+            }).json["items"]
+            return {goal["ticket"]: goal["health_status"] for row in rows for goal in row["goals"]}
+
+        def listed(reader):
+            return {row["goal_id"]: row["health_status"] for row in board.call(reader, "/api/v1/goals").json["items"]}
+
+        def signed_projections():
+            return (
+                board.call(viewer, "/api/v1/goals/G-1").json["health_status"],
+                board.call(viewer, "/api/v1/tasks/T-1/goal").json["health_status"],
+                board.call(viewer, "/api/v1/tasks/T-1").json["goal_health"]["health_status"],
+                listed(viewer)["G-1"],
+                reports(viewer)["T-1"],
+            )
+
+        for at in ("2030-04-02T06:59:59Z", "2030-04-03T06:59:59Z"):
+            with patch("tasks_core.timestamp", return_value=at):
+                self.assertEqual(signed_projections(), ("on_track",) * 5)
+        with patch("tasks_core.timestamp", return_value=first_overdue):
+            self.assertEqual(signed_projections(), ("pending_done",) * 5)
+            self.assertEqual(reports(viewer), {"T-1": "pending_done", "T-2": "unassessed", "T-3": "pending_done"})
+            self.assertEqual(reports(anonymous), {"T-1": "overdue", "T-2": "unassessed", "T-3": "overdue"})
+            self.assertEqual(listed(viewer), {"G-1": "pending_done", "G-2": "unassessed",
+                                              "G-3": "pending_done", "G-4": "overdue"})
+            self.assertEqual(listed(anonymous)["G-3"], "overdue")
+            self.assertEqual(board.call(viewer, "/api/v1/goals/G-3").json["health_status"], "pending_done")
+            self.assertEqual(board.call(viewer, "/api/v1/goals/G-4").json["health_status"], "overdue")
+            self.assertEqual(board.call(viewer, "/api/v1/tasks/T-3/goal").json["health_status"], "pending_done")
+            activity = board.call(viewer, "/api/v1/reports/goal-activity", query_string={"project": "T"}).json["items"]
+            self.assertEqual({row["key"]: row["health_status"] for row in activity}, reports(viewer))
+            assignee_args = {"project": "T", "owner": owner_id}
+            self.assertEqual(board.call(viewer, "/api/v1/assignee", query_string=assignee_args).json["goal"]["health_status"],
+                             "pending_done")
+            self.assertNotIn("health_status", board.call(anonymous, "/api/v1/assignee", query_string=assignee_args).json["goal"])
+            work = board.call(owner, "/api/v1/notifications/work", query_string={"project": "T"}).json
+            self.assertEqual({row["ticket"]: row["health_status"] for row in work["dated_goals"]}, {"T-1": "pending_done"})
+            with closing(board.connect()) as db, tasks_storage.write(db):
+                db.execute("""
+                    INSERT INTO goal_outcome_runs (goal_id, key, action, due_at, missed_at)
+                    VALUES ('G-1', 'earlier-missed-review', 'review', ?, ?)
+                """, (created, first_overdue))
+                [due] = outcomes.record_due(db, first_overdue, recorded_at=first_overdue, project="T")
+            request = {"goal_id": "G-1", "key": due["key"]}
+            board.action(owner, "start-goal-run", request)
+            self.assertEqual(signed_projections(), ("pending_done",) * 5)
+            board.action(owner, "complete-goal-run", {
+                **request, "note": "Completed the first Review.", "force_without_assessment": True,
+            })
+            # Historical manually entered typed completions can lack schedule
+            # metadata and are intentionally absent from compact latest_review.
+            with closing(board.connect()) as db, tasks_storage.write(db):
+                db.execute("UPDATE goal_outcome_runs SET due_at = NULL, schedule_id = NULL WHERE key = ?", (due["key"],))
+            self.assertEqual(signed_projections(), ("overdue",) * 5)
+            self.assertIsNone(board.call(viewer, "/api/v1/goals/G-1").json["latest_review"])
+
+        with patch("tasks_core.timestamp", return_value="2030-04-03T17:00:00Z"):
+            board.action(viewer, "complete-goal-occurrence", {
+                "id": "T-3", "occurrence_key": "review:T-3:2030-04-03", "note": "Completed the legacy Review.",
+                "force_without_assessment": True,
+            })
+            with closing(board.connect()) as db, tasks_storage.write(db):
+                # Historical ownership changes preserve the signed receipt's actor.
+                db.execute("UPDATE tasks SET dri = ? WHERE id = ?", (owner_id, projects.resolve(db, "T-3")))
+            self.assertEqual(reports(viewer)["T-3"], "overdue")
+            self.assertEqual(board.call(viewer, "/api/v1/tasks/T-3").json["goal_health"]["health_status"], "overdue")
+            board.action(owner, "close-task", {"id": "T-1", "reason": "Finished reviewing."})
+            self.assertIsNone(listed(viewer)["G-1"])
+            with closing(board.connect()) as db, tasks_storage.write(db):
+                db.execute("UPDATE tasks SET project_prefix = 'LAB' WHERE id = ?", (projects.resolve(db, "T-1"),))
+            self.assertEqual(listed(viewer)["G-3"], "overdue")
+            self.assertEqual(board.call(viewer, "/api/v1/goals/G-3").json["health_status"], "overdue")
+
     def test_public_goal_health_respects_the_report_roster(self):
         board = self.board
         app = board.app(portal_reader=True)

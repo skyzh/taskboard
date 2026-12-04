@@ -526,12 +526,23 @@ def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion
     return next(iter(standing(db, owner, project, include_ticket=include_ticket))), created
 
 
+def pending_legacy_reviews(db, project, principal, rows, today, *, owner=None):
+    if principal is None or not any(row["state"] != "closed" and row["deadline"] and row["deadline"] < today
+                                    for row in rows):
+        return set()
+    from tasks_goal_list_evidence import pending_first_review_ids
+
+    _, pending = pending_first_review_ids(db, project, principal, today, owner=owner, originals=True)
+    return pending
+
+
 def report_summaries(db, project, owners, *, exclude_watched_by=None, include_latest_review=False,
-                     include_standing_reviews=False):
+                     include_standing_reviews=False, principal=None):
     summaries = {}
     review_summaries = {}
     today = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC).date().isoformat()
     rows = list(goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True))
+    pending = pending_legacy_reviews(db, project, principal, rows, today)
     deleted = activity_deletions.deleted_ids(db, (row["assessment_event_id"] for row in rows
                                                  if row["assessment_event_id"] is not None))
     for row in rows:
@@ -543,7 +554,8 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
         summary = {
             "kind": row["kind"], "summary": row["summary"], "deadline": row["deadline"],
             "ticket": projects.row_reference(row),
-            "assessment": assessment, "health_status": health,
+            "assessment": assessment,
+            "health_status": "pending_done" if health == "overdue" and row["id"] in pending else health,
         }
         summaries.setdefault(row["owner"], []).append(summary)
         if include_latest_review and (
@@ -614,11 +626,12 @@ def get(db, project, owner):
     return dated_goal(db, project, owner, row) if row is not None else None
 
 
-def dated_goal(db, project, owner, row):
+def dated_goal(db, project, owner, row, *, pending_first_review=False):
     return {
         "summary": row["summary"],
         "deadline": row["deadline"],
         "tickets": tickets(db, project, owner, json.loads(row["ticket_ids"])),
+        **({"health_status": "pending_done"} if pending_first_review else {}),
         **({"keep_exploring": True, "stopping_criterion": row["stopping_criterion"]}
            if row["stopping_criterion"] else {}),
     }
@@ -631,7 +644,10 @@ def queue_context(db, owner, project=None, *, principal=None, now=None):
     setups = owner_work_setups(db, owner, project)
     paused = cache(partial(routine_explore_paused, db))
     paused_projects = set()
-    for row in goal_rows(db, [owner], project):
+    rows = goal_rows(db, [owner], project)
+    pending = pending_legacy_reviews(db, project, principal, rows, now.astimezone(PACIFIC).date().isoformat(),
+                                     owner=owner)
+    for row in rows:
         prefix = row["project_prefix"]
         if row["state"] == "closed" or not ring1.visible(db, prefix, principal):
             continue
@@ -648,7 +664,8 @@ def queue_context(db, owner, project=None, *, principal=None, now=None):
                     standing["keep_exploring"] = True
                 standing_goals.append(standing)
         else:
-            dated_goals.append({**reference, **dated_goal(db, prefix, owner, row)})
+            dated_goals.append({**reference, **dated_goal(db, prefix, owner, row,
+                                                          pending_first_review=row["id"] in pending)})
     return {"standing_goals": standing_goals, "dated_goals": dated_goals,
             **({"routine_explore_paused_projects": sorted(paused_projects)} if paused_projects else {})}
 

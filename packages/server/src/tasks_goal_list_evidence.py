@@ -5,6 +5,7 @@ import tasks_core as ledger
 import tasks_goals as goals
 import tasks_profiles as profiles
 import tasks_ring1 as ring1
+import tasks_storage
 
 
 def ensure_indexes(db):
@@ -23,7 +24,8 @@ def ensure_indexes(db):
 
 
 def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
-                   goal_id=None, task_id=None, native_assessment=False, completion_window=None):
+                   goal_id=None, task_id=None, native_assessment=False, completion_window=None,
+                   pending_before=None):
     goal_scope, goal_args = ring1.visibility(db, "goal.project", principal)
     anchor_scope, anchor_args = ring1.visibility(db, "anchor.project_prefix", principal)
     scope_args = []
@@ -51,7 +53,12 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
             scope_args.extend(watched_ids)
     occurrence = "json_extract(events.context, '$.goal_occurrence')"
     typed_key = "json_extract(events.context, '$.goal_run.key')"
-    legacy_owner = "AND events.actor = subject.owner"
+    # The exact completion endpoint checked ownership when the receipt was
+    # written. A later transfer can preserve its original actor.
+    original_actor = completion_window is not None or pending_before is not None
+    legacy_owner = "AND events.actor <> ''" if original_actor else "AND events.actor = subject.owner"
+    subject_filter = " AND ".join(f"({clause})" for clause in scope) or "TRUE"
+    scope = []
     if completion_window is not None:
         completed_at = ledger.event_time_sql("events.at", trim_fractional_zeros=True)
         scope.extend((
@@ -61,8 +68,6 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
             f"{completed_at} <= ?",
         ))
         scope_args.extend(completion_window)
-        # A later transfer preserves the completion's original actor.
-        legacy_owner = ""
     standalone = (
         "OR json_extract(events.context, '$.goal_assessment_submission.subject') = 'goal:' || subject.goal_id"
         if native_assessment else ""
@@ -76,16 +81,23 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
         scope.append("(events.action IN ('add', 'done', 'reopen', 'log') OR events.state IN ('closed', 'done'))")
     sources = "SELECT * FROM native_subjects"
     original_args = ()
+    original_exclusion = "FROM native_subjects WHERE native_subjects.task_id = anchor.id AND native_subjects.legacy_source"
+    original_deadline = ""
+    if pending_before is not None:
+        goal_scope += " AND goal.state = 'open' AND goal.deadline < ? AND goal.project = anchor.project_prefix"
+        goal_args += (pending_before,)
+        original_exclusion = "FROM goal_outcomes WHERE goal_outcomes.legacy_task_id = anchor.id"
+        original_deadline = " AND original.deadline < ?"
     if originals:
         sources += f"""
             UNION ALL
             SELECT NULL, anchor.project_prefix, anchor.dri, anchor.title, anchor.id, NULL, NULL, TRUE
             FROM task_goals AS original JOIN tasks AS anchor ON anchor.id = original.task_id
-            WHERE original.retired = 0 AND {anchor_scope} AND NOT EXISTS (
-                SELECT 1 FROM native_subjects WHERE native_subjects.task_id = anchor.id AND native_subjects.legacy_source
+            WHERE original.retired = 0 AND {anchor_scope}{original_deadline} AND NOT EXISTS (
+                SELECT 1 {original_exclusion}
             )
         """
-        original_args = anchor_args
+        original_args = (*anchor_args, pending_before) if pending_before is not None else anchor_args
     return f"""
         WITH native_subjects AS (
             SELECT goal.goal_id, goal.project, goal.owner, goal.title, anchor.id AS task_id,
@@ -95,7 +107,9 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
             LEFT JOIN events AS creation ON creation.id = goal.creation_event_id AND goal.legacy_task_id IS NULL
             JOIN tasks AS anchor ON anchor.id = COALESCE(goal.legacy_task_id, creation.task_id)
             WHERE {goal_scope} AND {anchor_scope}
-        ), subjects AS ({sources}), candidates AS (
+        ), sources AS ({sources}), subjects AS (
+            SELECT * FROM sources AS subject WHERE {subject_filter}
+        ), candidates AS (
             SELECT events.*, subject.goal_id, subject.project, subject.owner, subject.title,
                    CASE WHEN subject.legacy_source
                         THEN anchor.project_prefix || '-' || COALESCE(anchor.project_number, anchor.id)
@@ -203,6 +217,38 @@ def latest_reviews(db, project, principal, *, event_evidence, owner=None):
     return {row["goal_id"]: evidence[row["id"]] for row in rows}
 
 
+def pending_first_review_ids(db, project, principal, today, *, owner=None, goal_id=None, task_id=None, originals=False):
+    """Return Goal and legacy task IDs for visible overdue Goals awaiting their first Review."""
+    if principal is None or not tasks_storage.has_table(db, "goal_outcomes"):
+        return set(), set()
+    query, args = _receipt_query(
+        db, project, principal, owner=owner, goal_id=goal_id, task_id=task_id, originals=originals,
+        reviews_only=True, pending_before=today,
+    )
+    # Keep overdue if a completion may exist but its exact receipt cannot be
+    # resolved here (for example, an import with a redacted source ticket).
+    rows = db.execute(f"""
+        {query}
+        SELECT subject.goal_id, CASE WHEN subject.legacy_source THEN subject.task_id END AS legacy_task_id
+        FROM subjects AS subject
+        WHERE NOT EXISTS (
+            SELECT 1 FROM candidates AS completed
+            WHERE completed.run_kind = 'review'
+              AND (completed.goal_id = subject.goal_id OR (
+                  subject.goal_id IS NULL AND completed.goal_id IS NULL AND completed.task_id = subject.task_id
+              ))
+        ) AND NOT EXISTS (
+            SELECT 1 FROM goal_outcome_runs AS run
+            WHERE run.goal_id = subject.goal_id AND run.action = 'review'
+              AND (run.completed_at IS NOT NULL OR run.completed_event_id IS NOT NULL)
+        )
+    """, args).fetchall()
+    return (
+        {row["goal_id"] for row in rows if row["goal_id"] is not None},
+        {row["legacy_task_id"] for row in rows if row["legacy_task_id"] is not None},
+    )
+
+
 def native_assessments(db, project, principal, *, goal_id=None, owner=None):
     # Historical Goals can share a creation anchor. Scope each assessment to
     # its own Review completion or signed submission.
@@ -234,9 +280,13 @@ def goal_health(db, goal, principal, today):
         goal_id = goal["goal_id"]
         assessment = native_assessments(db, project, principal, goal_id=goal_id).get(goal_id)
     review = next(iter(_latest_reviews(db, project, principal, **scope)), None)
+    health = goals.health_status(assessment, goal["deadline"], open_goal=goal["state"] == "open", today=today)
+    if health == "overdue":
+        native, legacy = pending_first_review_ids(db, project, principal, today, **scope, originals="task_id" in scope)
+        if goal["goal_id"] in native or source in legacy:
+            health = "pending_done"
     return {
-        "health_status": goals.health_status(assessment, goal["deadline"], open_goal=goal["state"] == "open",
-                                            today=today),
+        "health_status": health,
         "assessment": assessment,
         "latest_review": {"event_id": review["id"], "at": review["at"]} if review is not None else None,
     }
