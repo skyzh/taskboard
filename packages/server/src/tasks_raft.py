@@ -497,6 +497,7 @@ _ACTIONS = {
         "recipient": "Exact recipient of the linked Request.", "note": _NOTE,
     }, {"details": _DETAILS, "options": "Decision choices encoded as a JSON array of strings.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
+        "priority": "Set high, normal, or low. Omit to use the ticket's current priority.",
         **_EVIDENCE, **_TEXT_OVERRIDE, **_ASK_OVERRIDE}),
     "escalate-wait-cycle": _Action("POST", "Ask the project owner to resolve an exact rejected wait cycle.", {
         **_TASK, "prerequisite_ticket": "Exact ticket proposed in the rejected wait.",
@@ -517,6 +518,7 @@ _ACTIONS = {
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
         "options": "Decision choices encoded as a JSON array of strings.",
         "selection_mode": f"For assign-human. {QUESTION_SELECTION_MODE_HELP}",
+        "priority": "For assign-human, set high, normal, or low. Omit to use the ticket's current priority.",
         "request_key": "Stable optional key for an exact Decision send or redirect retry.",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
         "review_after": "Review day in YYYY-MM-DD. For ordinary work the date-only compatibility path schedules Pacific midnight.",
@@ -690,6 +692,7 @@ _ACTIONS = {
         "recipient_name": "Exact handle or display name of a signed-in human, instead of recipient.",
         "request_key": "Optional unique key for this send. Reuse the same key and fields when retrying.",
         "intent": "Use ask with choices for a Question, or fyi to request a read receipt.",
+        "priority": "For a Question, set high, normal, or low. Omit to use the ticket's current priority.",
         "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
         "unblocks": "Optional ticket ID whose owner can link its wait to this request.",

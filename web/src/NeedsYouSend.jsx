@@ -12,6 +12,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
   const [message, setMessage] = useState('')
   const [choices, setChoices] = useState('')
   const [selectionMode, setSelectionMode] = useState(null)
+  const [priority, setPriority] = useState('')
   const pendingRequest = useRef(null)
   const mutation = useTransitionRequest(() => {
     pendingRequest.current = null
@@ -20,6 +21,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     setMessage('')
     setChoices('')
     setSelectionMode(null)
+    setPriority('')
     onChanged()
   }, 'Needs You ask sent.')
 
@@ -46,31 +48,32 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
     if (!ready) return
     const taskPath = `/tasks/${encodeURIComponent(ticket)}`
     const path = `${taskPath}/needs-you`
-    const choiceFields = requiresChoices && { options, selection_mode: mode }
+    const askFields = requiresChoices && { options, selection_mode: mode, ...(priority && { priority }) }
     if (replacing) {
       const { request_id, wait_event, recipient } = replacement
-      return mutation.submit(`${taskPath}/request-question`, { note: text, ...choiceFields, request_id, wait_event, recipient })
+      return mutation.submit(`${taskPath}/request-question`, { note: text, ...askFields, request_id, wait_event, recipient })
     }
-    const payload = JSON.stringify([kind, recipient, text, choiceFields])
+    const payload = JSON.stringify([kind, recipient, text, askFields])
     if (pendingRequest.current?.payload !== payload) {
       pendingRequest.current = { payload, key: crypto.randomUUID() }
     }
     const request_key = pendingRequest.current.key
     if (decision) {
-      return mutation.submit(path, { kind, note: text, on: recipient, request_key, ...choiceFields })
+      return mutation.submit(path, { kind, note: text, on: recipient, request_key, ...askFields })
     }
-    return mutation.submit(path, { kind, reason: text, recipient, request_key, ...choiceFields })
+    return mutation.submit(path, { kind, reason: text, recipient, request_key, ...askFields })
   }
 
   return (
     <details className="task-ownership needs-you-send" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>{replacing ? 'Replace request with a Question' : 'Send Needs You ask'}</summary>
       <form className="ownership-form" onSubmit={submit}
-        data-reload-blocked={Boolean(open && (mutation.blocked || selection || recipient || message || choices || selectionMode))}>
+        data-reload-blocked={Boolean(open && (mutation.blocked || selection || recipient || message || choices || selectionMode || priority))}>
         {available.length > 1 && <label>Ask type
           <select required value={kind} onChange={event => {
             setSelection(event.target.value)
             setSelectionMode(null)
+            setPriority('')
             mutation.clear()
           }} disabled={mutation.blocked}>
             <option value="">Choose an ask type</option>
@@ -101,6 +104,15 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
             <p className="section-message">No people who have signed in are available.</p>}
           <LoadMore page={assignees} label="recipients" />
         </>}
+        {requiresChoices && <label>Priority
+          <select name="priority" value={priority} disabled={mutation.blocked}
+            onChange={event => { setPriority(event.target.value); mutation.clear() }}>
+            <option value="">Use ticket priority</option>
+            <option value="high">High</option>
+            <option value="normal">Normal</option>
+            <option value="low">Low</option>
+          </select>
+        </label>}
         <label>{requiresChoices ? 'Question' : 'Message'}
           <textarea required rows={3} value={message} disabled={mutation.blocked}
             onChange={event => { setMessage(event.target.value); mutation.clear() }} />

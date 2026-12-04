@@ -4686,6 +4686,8 @@ class BoardQueries:
                 **({"choices": question["choices"], "answer_choice": question.get("choice")} if question else {}),
                 **({key: question[key] for key in ("selection_mode", "selected_choices") if key in question}
                    if question else {}),
+                **({"priority": question[ledger.ASK_PRIORITY_FIELD]} if question and ledger.ASK_PRIORITY_FIELD in question
+                   else {}),
                 **({"revision": fyi_revisions.get(row["id"], 0)} if row["intent"] == "fyi" else {}),
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"answer": row["answer"]} if row["answer"] is not None else {}),
@@ -4785,6 +4787,8 @@ class BoardQueries:
                 if row["question"] is not None:
                     question = json.loads(row["question"])
                     item.update({key: question[key] for key in ("selection_mode", "selected_choices") if key in question})
+                    if ledger.ASK_PRIORITY_FIELD in question:
+                        item["priority"] = question[ledger.ASK_PRIORITY_FIELD]
                 if row["intent"] == "fyi":
                     item.update(revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
                                 remind_on=row["remind_on"], handled_at=row["handled_at"], canceled_at=row["canceled_at"],

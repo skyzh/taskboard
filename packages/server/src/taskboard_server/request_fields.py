@@ -131,18 +131,20 @@ def queue_page_args(data, state, *, ready_order_at=None):
     }
 
 
-def ordered_feed_cursor(data, sources, label):
+def ordered_feed_cursor(data, sources, label, *, priorities=()):
     value = text(data, "before", optional=True, maximum=85)
     if value is None:
         return None
     try:
-        at, source, identifier = json.loads(value)
+        at, source, identifier, *priority = json.loads(value)
         if source not in sources or type(identifier) is not int:
+            raise ValueError
+        if priority and (len(priority) != 1 or priority[0] not in priorities):
             raise ValueError
         stamp = datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ")
         if stamp.strftime("%Y-%m-%dT%H:%M:%SZ") != at:
             raise ValueError
-        return at, source, integer(identifier, "cursor ID")
+        return at, source, integer(identifier, "cursor ID"), *priority
     except (TypeError, ValueError):
         raise RequestError(f"Provide a cursor returned by {label}.") from None
 

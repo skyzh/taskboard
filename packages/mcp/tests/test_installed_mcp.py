@@ -444,8 +444,8 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
              {"transition": "assign-human", "note": "Which format?", "on_name": "Sam"}),
         ):
             draft = {"ticket": "T-7", input_field: "Which format?", "recipient": "Sam", "options": ["CSV"],
-                     "request_key": "exact-ask"}
-            original = {"id": "T-7", "options": '["CSV"]', "request_key": "exact-ask", **fields}
+                     "request_key": "exact-ask", "priority": "high"}
+            original = {"id": "T-7", "options": '["CSV"]', "request_key": "exact-ask", "priority": "high", **fields}
             with self.subTest(tool=tool), patch.object(board, "invoke", return_value=receipt) as invoke:
                 result = await server.call_tool(tool, draft)
                 self.assertEqual(result.structured_content, receipt)
