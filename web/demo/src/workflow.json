@@ -1734,6 +1734,7 @@
       ],
       "next_cursor": null
     },
+    "routine_explore_paused": false,
     "runs": [
       {
         "action": "review",
@@ -3672,6 +3673,7 @@
         },
         "ownership_actions": [],
         "related_tasks": [],
+        "routine_explore_paused": false,
         "sources": [],
         "tag_editable": false,
         "task": {
