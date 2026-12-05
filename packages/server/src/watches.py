@@ -160,6 +160,7 @@ def ensure_reference_schema(db):
     db.execute(LINK_EXCLUSIONS_SCHEMA)
     if "icon" not in tasks_storage.table_columns(db, "task_references"):
         db.execute("ALTER TABLE task_references ADD COLUMN icon TEXT")
+    db.execute("CREATE INDEX IF NOT EXISTS task_references_url ON task_references (url, task_id)")
 
 
 def ensure_watch_schema(db):
