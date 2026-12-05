@@ -16,7 +16,7 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import RequestKind from './RequestKind.jsx'
-import { RequestMetadata, RequestParticipant } from './RequestMetadata.jsx'
+import { RequestParticipant } from './RequestMetadata.jsx'
 import { deferralLabel } from './inboxDeferrals.js'
 import { useTimeZone } from './timeZone.js'
 import { ReportTime } from './ReportTime.jsx'
@@ -56,12 +56,12 @@ function InboxHistoryStatus({ status, justRead }) {
   return <span className="unified-inbox-status"><InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{label}</span>
 }
 
-function InboxSender({ row: { item, kind }, standalone }) {
+function InboxSender({ row: { item, kind } }) {
   const [identity, profile] = kind === 'request' ? [item.sender, item.sender_profile]
     : item.requester ? [item.requester, item.requester_profile]
     : item.actor || item.actor_profile ? [item.actor, item.actor_profile] : [item.dri, item.dri_profile]
-  return <RequestParticipant className="unified-inbox-sender" nameClassName={standalone ? undefined : 'compact-work-person'}
-    identity={identity} profile={profile} standalone={standalone} />
+  return <RequestParticipant className="unified-inbox-sender" nameClassName="unified-inbox-sender-name"
+    identity={identity} profile={profile} />
 }
 
 function reminderPath(row) {
@@ -94,7 +94,6 @@ function InboxMessage({ row, showAnswerOptions = true }) {
   const choices = kind === 'request' ? item.choices : item.context?.choices
   return (
     <div className="unified-inbox-message">
-      <InboxSender row={row} standalone />
       {kind === 'decision' ? <QuestionPrompt task={item} />
         : headline && <Markdown text={headline} relatedTasks={item.related_tasks} />}
       {extra && <Markdown text={extra} relatedTasks={item.related_tasks} />}
@@ -147,7 +146,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const primary = navigating => type === 'question'
     ? <BoardLink className="acknowledgment-action" href={href}>
       {verboseQuestion ? <ArrowRight size={19} aria-hidden="true" /> : <Reply size={19} aria-hidden="true" />}
-      <span>{compact ? 'Open' : verboseQuestion ? 'Go to Ticket' : 'Answer'}</span>
+      <span>{verboseQuestion ? 'Go to Ticket' : 'Answer'}</span>
     </BoardLink>
     : <MarkReadButton className={history ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
       label={history ? 'Read' : 'Mark read'} showLabel busy={reading}
@@ -163,51 +162,49 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const inlineReply = activeActions && allowQuestionReply && verboseQuestion && state === 'open'
   const replyRegion = `inbox-question-reply-${id}`
   const actions = activeActions && <>
+    {inlineReply && <button className="acknowledgment-action unified-inbox-reply-toggle" type="button"
+      aria-expanded={replyOpen} aria-controls={replyRegion} disabled={reading || savingDate}
+      onClick={() => setReplyOpen(open => !open)}>
+      <Reply size={19} aria-hidden="true" />
+      <span>Answer</span>
+    </button>}
     {primary(false)}
     <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />
   </>
-  const requestKind = type === 'fyi' ? 'fyi' : kind === 'decision' ? 'decision' : 'ask'
+  const requestKind = kind === 'request' ? (type === 'fyi' ? 'fyi' : 'ask') : kind
   const receipt = history && <InboxHistoryStatus status={row.receipt?.status || readReceipt?.status} justRead={Boolean(readReceipt)} />
   const time = <span className="unified-inbox-age"><ReportTime at={row.at} /></span>
-  const title = <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
-    title={item.task_title || item.title || item.label} publicHref={focused ? undefined : href} />
+  const title = <div className="unified-inbox-title">
+    <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
+      title={item.task_title || item.title || item.label} publicHref={focused ? undefined : href} />
+  </div>
   const focusActions = activeActions ? { primary, defer } : { primary: showActions && readReceipt ? primary : undefined }
   const update = kind === 'watched' ? activityHeadline(item) || item.label : kind === 'decision' ? item.note : item.reason
-  const deferred = state === 'deferred' && row.remind_on && <span>
+  const deferred = state === 'deferred' && row.remind_on && <span className="unified-inbox-deferral">
     Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time>
   </span>
+  const metadata = <div className="unified-inbox-meta">
+    <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />
+    <PriorityCue priority={row.effective_priority} />
+    <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
+    {deferred}
+    {receipt}
+  </div>
   const rowActions = !focused && actions && <div className="inbox-item-actions unified-inbox-actions" role="group" aria-label="Inbox actions">{actions}</div>
   return (
     <li className={`unified-inbox-item${compact ? ' unified-inbox-item--compact' : ''}`} data-inbox-key={row.key}>
       {type !== 'question' && <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…'
         : mutation.saving ? 'Marking message read…' : undefined} />}
-      {compact ? <>
-        <CompactWorkLine kind={kind === 'watched' ? 'watched' : requestKind} hasChoices={item.choices?.length > 0}
-          title={title} priority={row.effective_priority} time={time} actions={rowActions} detail={<>
-            <InboxSender row={row} />
-            {update && <span className="compact-work-excerpt"><MarkdownInline text={update} links={false} /></span>}
-            {receipt}
-          </>} />
-        {deferred && <p className="unified-inbox-deferral">{deferred}</p>}
-      </> : <div className="unified-inbox-line">
-        <div className="unified-inbox-title">
-          <span className="unified-inbox-type">{kind === 'watched' ? 'Watch update'
-            : <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />}</span>
-          {title}<PriorityCue priority={row.effective_priority} />
-          <span className="event-meta unified-inbox-meta">
-            <RequestMetadata receipt={receipt} time={time} />{deferred}
-          </span>
-        </div>
+      {compact ? <CompactWorkLine title={title} metadata={metadata} actions={rowActions}
+        detail={update && <p className="compact-work-excerpt" data-question={type === 'question' || undefined}>
+          <MarkdownInline text={update} links={false} />
+        </p>} /> : <>
+        {title}
+        {metadata}
+        <InboxMessage row={row} showAnswerOptions={!inlineReply || !replyOpen} />
         {rowActions}
-      </div>}
-      {(verbose || focused) && <InboxMessage row={row} showAnswerOptions={!inlineReply || !replyOpen} />}
+      </>}
       {inlineReply && <>
-        <button className="acknowledgment-action unified-inbox-reply-toggle" type="button"
-          aria-expanded={replyOpen} aria-controls={replyRegion} disabled={reading || savingDate}
-          onClick={() => setReplyOpen(open => !open)}>
-          <Reply size={19} aria-hidden="true" />
-          <span>Reply</span>
-        </button>
         <div id={replyRegion} hidden={!replyOpen}>
           <AskReplyForm id={id} choices={item.choices} multiple={item.selection_mode === 'multiple'}
             pending={reading} disabled={reading || savingDate || mutation.blocked}
