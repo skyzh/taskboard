@@ -315,6 +315,8 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
   const idle = goal.idle_advance?.enabled
   const savedAdvance = setup ? advanceChoice(setup)
     : idle ? (goal.idle_advance.criterion ? idleWithCondition : 'idle') : null
+  const stoppingCriterion = savedAdvance === idleWithCondition
+    ? (setup ? setup.stopping_criterion : goal.idle_advance.criterion) : null
   const scheduledAdvance = visibleSchedules.some(schedule => schedule.action === 'advance' &&
     (schedule.state === 'active' || !setup && schedule.state === 'paused'))
   const scheduleType = savedAdvance || scheduledAdvance ? 'advance' : 'review'
@@ -330,8 +332,9 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
     {(setup || idle || schedules.some(schedule => schedule.state !== 'canceled')) && <dl className="schedule-summary">
       <div><dt>Saved schedule</dt><dd>{goalScheduleModes[scheduleType]}</dd></div>
       {savedAdvance && <div><dt>Advance cadence</dt><dd>{advanceModes[savedAdvance]}</dd></div>}
-      {setup && savedAdvance === idleWithCondition && <div className="goal-stop-condition">
-        <dt>Keep exploring until</dt><dd><MarkdownInline text={setup.stopping_criterion} /></dd>
+      {stoppingCriterion && <div className="goal-stop-condition">
+        <dt>Keep exploring until</dt>
+        <dd>{setup ? <MarkdownInline text={stoppingCriterion} /> : <Markdown text={stoppingCriterion} />}</dd>
       </div>}
     </dl>}
     {setup && goal.can_edit_work_setup &&
@@ -614,15 +617,13 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   signedIn, backLink }) {
   useContentTitle(goal.title)
   const [ownershipOpen, setOwnershipOpen] = useState(false)
-  const exploration = goalExploration(goal)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
   const finalReport = goal.outcome?.report
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
   const otherRuns = goal.reviews ? runs.filter(run => run.action !== 'review') : runs
-  const showSchedules = Boolean(goal.schedules?.length || goal.work_setup || goal.can_edit ||
-    (goal.idle_advance?.enabled && !exploration))
+  const showSchedules = Boolean(goal.schedules?.length || goal.idle_advance?.enabled || goal.work_setup || goal.can_edit)
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
   const title = <MarkdownInline text={goal.title} links={false} />
@@ -682,8 +683,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
         </ul>
       </section>}
     </div>
-    {(showSchedules || exploration || otherRuns.length > 0) && <aside className="goal-detail-context record-context-panel" aria-label="Goal scheduling and runs">
-      {exploration}
+    {(showSchedules || otherRuns.length > 0) && <aside className="goal-detail-context record-context-panel" aria-label="Goal scheduling and runs">
       {showSchedules && <GoalSchedules goal={goal} path={mutationPath} onChanged={onChanged} signedIn={signedIn} />}
       <GoalRuns runs={otherRuns} path={mutationPath} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
     </aside>}
@@ -694,17 +694,6 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
       longTitle={goal.title.length >= 70}>{title}</TicketDetailHeading>
     {body}
   </> : body
-}
-
-function goalExploration({ legacy_ticket: legacyTicket, idle_advance: idleAdvance, work_setup: setup }) {
-  const criterion = advanceChoice(setup) !== idleWithCondition && idleAdvance?.criterion
-  if (!idleAdvance?.enabled || (!legacyTicket && !criterion)) return null
-  return <section className="goal-section schedule-panel" aria-label={legacyTicket ? 'Exploration' : 'Idle Advance'}>
-    <h2>{legacyTicket ? 'Exploration' : 'Advance when idle'}</h2>
-    {legacyTicket && <p>When Inbox is clear, keep exploring.</p>}
-    {legacyTicket && criterion && <h3>Stop condition</h3>}
-    {criterion && <Markdown text={criterion} />}
-  </section>
 }
 
 function goalReceiptHref(evidence) {
