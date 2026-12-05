@@ -162,10 +162,12 @@ _FIELDS = {
 
 
 INBOX_FOLLOW_UP = "inbox-follow-up"
+GOAL_ADVANCE = "goal-advance"
 GOAL_REVIEW = "goal-review"
 GOAL_EXPLORE = "goal-explore"
+GOAL_FOLLOW_UP_LEAD = "Before recording the outcome, search for an existing ticket for each actionable follow-up or fix."
 GOAL_FOLLOW_UP_GUIDANCE = (
-    "Before recording the outcome, search for an existing ticket for each actionable follow-up or fix. "
+    f"{GOAL_FOLLOW_UP_LEAD} "
     "Reuse it or create a focused ticket with an owner, evidence, and next action. "
     "Link each ticket from the Goal and cite it in the outcome. "
     "If there are no actionable follow-ups, record the outcome without creating a ticket."
@@ -233,6 +235,13 @@ _PROMPTS = {
         "prompt": (
             "Finish higher-priority work in signed Inbox first. Complete the offered Explore occurrence. "
             f"{outcome_prompt(GOAL_OUTCOME)} {KEEP_EXPLORING_CUE}"
+        ),
+    },
+    GOAL_ADVANCE: {
+        "prompt": (
+            "Open the offered Goal and choose the next action that helps meet its completion check. "
+            "Do the work you can complete within this run. Record what changed, the supporting evidence, "
+            "and the next step or blocker."
         ),
     },
     GOAL_REVIEW: {
@@ -432,6 +441,21 @@ class AgentGuidance:
             "key": name,
             **self.project_prompt(db, project, name),
         }
+
+    def goal_run_prompts(self, db, project, action, includes_advance):
+        project_prompts = project_values(db, project, "agent-prompt")
+        prompts = {}
+        if action == "advance" or includes_advance:
+            prompts["goal_advance_prompt"] = {
+                "project": project, **self.effective_prompt(GOAL_ADVANCE, project_prompts),
+            }
+        if action == "review":
+            prompts["goal_review_prompt"] = {
+                "project": project, **self.effective_prompt(GOAL_REVIEW, project_prompts),
+            }
+        # Existing Review prompts can already include the shared follow-up rule.
+        explains_follow_up = any(GOAL_FOLLOW_UP_LEAD in item["prompt"] for item in prompts.values())
+        return {**prompts, "goal_follow_up_guidance": "" if explains_follow_up else GOAL_FOLLOW_UP_GUIDANCE}
 
     def next_step(self, name, data, result):
         if result.get("next_cursor") is not None:

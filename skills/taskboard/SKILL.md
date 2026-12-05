@@ -153,6 +153,8 @@ At each offered goal review, compare the completion check, deadline, evidence, a
 
 Before recording an Advance, Review, or combined outcome, search for an existing ticket for each actionable follow-up or fix. Reuse it or create a focused ticket with an owner, evidence, and next action. Link each ticket from the Goal and cite it in the outcome. If there are no actionable follow-ups, record the outcome without creating a ticket.
 
+Use the offered **Goal advance** instructions for Advance and **Goal review** instructions for Review. For Advance with Review, follow both sets of instructions and save one outcome for the exact run, including its Review assessment.
+
 Save **On track** or **At risk** with a reason and a concrete next action. Confirm the assessment is in the exact Review receipt. **Pending Done** means an open dated Goal is past its deadline and still needs its first Review. An overdue Goal with a completed Review displays **Overdue**. If work remains, record the blocker, next action, and owner. If the Goal meets its completion check, use its completion or final-decision controls and verify its state.
 
 Follow the saved Explore mode. If it has a stop condition, check it against the evidence on each pass. When it is met, use `tasks --shared park T-123 "Evidence that the condition is met" --criterion-met` on the Goal ticket. Explore can resume at the next eligible Review time on or after the next local Review day. A paused Review or a schedule with no remaining eligible slot keeps exploration parked. Use the exact Inbox occurrence if a notification is missing. [Signed Goal Review commands](../../docs/taskboard/AGENT-STARTUP.md#record-explore-and-scheduled-review)
