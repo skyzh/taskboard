@@ -804,7 +804,7 @@ def build_server(board: SharedBoard) -> MCPServer:
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_knowledge_reconcile(project: Project, dri: str | None = None) -> dict[str, Any]:
-        """Apply settled Knowledge proposals for entries you own or manage."""
+        """Apply settled Knowledge proposals in a project where you can write."""
         return ticket_write("knowledge-reconcile", project=project, dri=dri)
 
     @server.tool(annotations=read_only)
@@ -1024,7 +1024,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket, note: Note, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
     ) -> dict[str, Any]:
-        """Record a contribution on a ticket without advancing its state."""
+        """Record Activity on a ticket or an active Knowledge entry without advancing work."""
         return ticket_write("record-activity", id=ticket, note=note, details=details, url=url, label=label)
 
     @server.tool(annotations=write)
@@ -1033,7 +1033,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         wait_review_key: Annotated[str, Field(description="Exact signed Inbox cue key if the reviewed wait stays open.")] | None = None,
     ) -> dict[str, Any]:
-        """Record a Checkpoint in Activity. Use field guidance for the prompt and example."""
+        """Record a Checkpoint on a ticket or active Knowledge entry. See field guidance for examples."""
         return ticket_write("record-checkpoint", id=ticket, note=note, details=details, url=url,
                             label=label, wait_review_key=wait_review_key)
 
@@ -1049,7 +1049,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         details: Details | None = None, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
     ) -> dict[str, Any]:
-        """Append historical narrative with its source and return a stable signed receipt."""
+        """Append historical Activity or a Checkpoint to a ticket or active Knowledge entry as a signed agent."""
         return ticket_write("backfill-activity", id=ticket, note=note, kind=kind, occurred_at=occurred_at,
                             source_url=source_url, request_key=request_key, source_author=source_author,
                             details=details, url=url, label=label, force_text=force_text or None)
@@ -1441,7 +1441,10 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
     ) -> dict[str, Any]:
-        """Change the assigned owner of a ticket in a project you manage."""
+        """Change the owner of an eligible ticket in a project where you can write.
+
+        A successful receipt includes assignment_advisory when the ticket belonged to a teammate.
+        """
         return ticket_write("change-ownership", id=ticket, action="reassign", reason=reason,
                             owner=board.person(owner, None, ticket), url=url, label=label,
                             force_text=force_text or None)

@@ -1944,9 +1944,13 @@
       "archived": false,
       "area": "Reports testing",
       "area_entries": [],
-      "can_assign_maintenance_dri": false,
-      "can_reconcile": false,
+      "can_add_activity": true,
+      "can_apply_stage": true,
+      "can_assign_maintenance_dri": true,
+      "can_place": true,
+      "can_reconcile": true,
       "can_set_archive": false,
+      "can_withdraw_stage": false,
       "id": 18,
       "key": "FLOW-13",
       "last_activity": {
@@ -2240,7 +2244,10 @@
           "at": "2026-11-24T06:01:20+00:00",
           "id": 45
         },
-        "ownership_actions": [],
+        "ownership_actions": [
+          "reassign"
+        ],
+        "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [
           {
             "id": 18,
@@ -3180,6 +3187,7 @@
         "can_edit_checklist_text": false,
         "can_edit_details": true,
         "can_edit_parking": false,
+        "can_log_activity": true,
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
@@ -4190,7 +4198,10 @@
           "at": "2026-11-24T05:47:00+00:00",
           "id": 17
         },
-        "ownership_actions": [],
+        "ownership_actions": [
+          "reassign"
+        ],
+        "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "rollout": {
           "current": null,
@@ -4373,7 +4384,10 @@
           "at": "2026-11-24T05:48:20+00:00",
           "id": 20
         },
-        "ownership_actions": [],
+        "ownership_actions": [
+          "reassign"
+        ],
+        "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "rollout": {
           "current": null,
@@ -4543,7 +4557,10 @@
           "at": "2026-11-24T05:49:40+00:00",
           "id": 23
         },
-        "ownership_actions": [],
+        "ownership_actions": [
+          "reassign"
+        ],
+        "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "rollout": {
           "current": null,
@@ -4737,7 +4754,10 @@
           "at": "2026-11-24T05:50:00+00:00",
           "id": 24
         },
-        "ownership_actions": [],
+        "ownership_actions": [
+          "reassign"
+        ],
+        "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "rollout": {
           "current": null,
@@ -4836,7 +4856,10 @@
           "at": "2026-11-24T05:50:40+00:00",
           "id": 26
         },
-        "ownership_actions": [],
+        "ownership_actions": [
+          "reassign"
+        ],
+        "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "rollout": {
           "current": null,

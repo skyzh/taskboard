@@ -5,7 +5,8 @@ import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.j
 
 const labels = { unassign: 'Unassign', reassign: 'Reassign', reopen: 'Reopen' }
 
-export default function TaskOwnership({ task, actions, project, revision, canAssignOnReopen = true, onChanged }) {
+export default function TaskOwnership({ task, actions, project, revision, canAssignOnReopen = true, reassignAdvisory, onChanged }) {
+  const advisoryId = `reassign-advisory-${task.key || task.id}`
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState('')
   const [owner, setOwner] = useState('')
@@ -19,6 +20,7 @@ export default function TaskOwnership({ task, actions, project, revision, canAss
 
   const allowed = Object.keys(labels).filter(action => actions?.includes(action))
   const action = allowed.includes(selection) ? selection : allowed.length === 1 ? allowed[0] : ''
+  const advisory = action === 'reassign' && reassignAdvisory
   const reopening = action === 'reopen'
   const canChooseOwner = action === 'reassign' || (reopening && canAssignOnReopen)
   const assignees = useLoadedPages(open && canChooseOwner ? '/assignees' : null, { project }, revision)
@@ -58,6 +60,7 @@ export default function TaskOwnership({ task, actions, project, revision, canAss
           </select>
         </label>}
         {action && (reopening || task.state === 'in_progress') && <p>This returns the task to Ready.</p>}
+        {advisory && <p id={advisoryId} role="note">{advisory}</p>}
         {canChooseOwner && (
           <>
             <label>
@@ -85,7 +88,7 @@ export default function TaskOwnership({ task, actions, project, revision, canAss
             disabled={mutation.blocked} required />
         </label>
         <p>The reason is recorded in the task’s activity.</p>
-        <button type="submit" disabled={mutation.blocked || !canSave}>
+        <button type="submit" disabled={mutation.blocked || !canSave} aria-describedby={advisory ? advisoryId : undefined}>
           {mutation.saving ? 'Saving…' : reopening ? 'Reopen ticket' : 'Save ownership change'}
         </button>
         <TransitionFeedback mutation={mutation} />

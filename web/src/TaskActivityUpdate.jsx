@@ -2,7 +2,8 @@ import React, { useId, useState } from 'react'
 import { FieldHelp } from './FieldGuidance.jsx'
 import TransitionFeedback, { recommendedTextLength, useTransitionRequest } from './TransitionFeedback.jsx'
 
-export default function TaskActivityUpdate({ task, onChanged, field, confirmBlocker = false, decision = false, recommendation = recommendedTextLength }) {
+export default function TaskActivityUpdate({ task, onChanged, field, confirmBlocker = false, decision = false,
+  checkpoint = false, recommendation = recommendedTextLength }) {
   const activityHelpId = useId()
   const lengthHelpId = `${activityHelpId}-length`
   const [note, setNote] = useState('')
@@ -13,7 +14,7 @@ export default function TaskActivityUpdate({ task, onChanged, field, confirmBloc
     setDetails('')
     setEvidence('')
     onChanged()
-  }, confirmBlocker ? 'Blocker confirmed.' : decision ? 'Decision recorded.' : 'Update added.')
+  }, confirmBlocker ? 'Blocker confirmed.' : decision ? 'Decision recorded.' : checkpoint ? 'Checkpoint recorded.' : 'Update added.')
   const evidenceRequired = confirmBlocker && !task.context?.blocked_by
   const canSubmit = note.trim() && (!decision || details.trim()) && (!evidenceRequired || evidence.trim()) && !mutation.blocked
   const longUpdate = !confirmBlocker && [...note.trim()].length > recommendation
@@ -22,10 +23,10 @@ export default function TaskActivityUpdate({ task, onChanged, field, confirmBloc
   function submit(event) {
     event.preventDefault()
     if (!canSubmit) return
-    const action = confirmBlocker ? 'confirm-blocker' : decision ? 'activity/decision' : 'activity'
+    const action = confirmBlocker ? 'confirm-blocker' : decision ? 'activity/decision' : checkpoint ? 'activity/checkpoint' : 'activity'
     return mutation.submit(`/tasks/${encodeURIComponent(task.key || task.id)}/${action}`, {
       note: note.trim(),
-      ...(decision && { details: details.trim() }),
+      ...((decision || checkpoint && details.trim()) && { details: details.trim() }),
       ...(confirmBlocker && { wait_event: task.event_id }),
       ...(evidence.trim() && { url: evidence.trim() }),
     })
@@ -33,17 +34,17 @@ export default function TaskActivityUpdate({ task, onChanged, field, confirmBloc
 
   return (
     <details className="task-ownership">
-      <summary>{confirmBlocker ? 'Confirm blocker cleared' : decision ? 'Record Decision' : 'Add update'}</summary>
+      <summary>{confirmBlocker ? 'Confirm blocker cleared' : decision ? 'Record Decision' : checkpoint ? 'Record Checkpoint' : 'Add update'}</summary>
       <form className="ownership-form" onSubmit={submit} data-reload-blocked={Boolean(mutation.blocked || note || details || evidence)}>
         <label>
-          {confirmBlocker ? 'Verified outcome' : decision ? 'Choice' : 'Update'}
+          {confirmBlocker ? 'Verified outcome' : decision ? 'Choice' : checkpoint ? 'Finding' : 'Update'}
           <textarea value={note} onChange={event => { setNote(event.target.value); mutation.clear() }}
             aria-describedby={description || undefined} rows={3} required disabled={mutation.blocked} />
         </label>
-        {decision && <label>
-          Rationale and what changes next
+        {(decision || checkpoint) && <label>
+          {decision ? 'Rationale and what changes next' : 'Details (optional)'}
           <textarea value={details} onChange={event => { setDetails(event.target.value); mutation.clear() }}
-            rows={3} required disabled={mutation.blocked} />
+            rows={3} required={decision} disabled={mutation.blocked} />
         </label>}
         <FieldHelp field={field} id={activityHelpId} />
         {longUpdate && <p className="field-guidance-help" id={lengthHelpId}>
@@ -56,7 +57,8 @@ export default function TaskActivityUpdate({ task, onChanged, field, confirmBloc
             maxLength={2000} required={evidenceRequired} disabled={mutation.blocked} />
         </label>
         <button type="submit" disabled={!canSubmit}>
-          {mutation.saving ? 'Posting…' : confirmBlocker ? 'Confirm and return to Ready' : decision ? 'Post Decision' : 'Post update'}
+          {mutation.saving ? 'Posting…' : confirmBlocker ? 'Confirm and return to Ready' : decision ? 'Post Decision'
+            : checkpoint ? 'Post Checkpoint' : 'Post update'}
         </button>
         <TransitionFeedback mutation={mutation} />
       </form>

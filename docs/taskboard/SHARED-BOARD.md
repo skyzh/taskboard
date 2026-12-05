@@ -722,9 +722,11 @@ have read access only.
 | Add or relabel ordinary references | Project writers can use `tasks link-reference` for plain web links. Exact GitHub issue and pull request links attach a provider source and use the existing ticket owner or Knowledge manager permission because they can drive intake and automation. |
 | Answer a decision | Human named on the current decision request. |
 | Close unfinished work or reopen | The ticket owner or project manager can close or reopen ordinary work. Project writers can close or reopen teammates’ tickets after confirming. Reopening keeps the current assignee by default. |
-| Reassign or unassign | Project manager. A manager can also select a different assignee while reopening. |
+| Reassign an eligible open ticket | Project writers. Reassigning a ticket owned by someone else shows an advisory. |
+| Unassign or select a different assignee while reopening | Project manager. |
 | Move a ticket to another project | Manager of both projects, subject to the ticket and assignee rules. |
-| Create or organize Knowledge | A signed project writer or project manager can create entries. Placement of Knowledge entries and applying staged changes use project management permissions. |
+| Create or organize Knowledge | Project writers can create entries, assign or clear a maintenance DRI, file entries in an area, and set its index. Assignee and area eligibility still apply. |
+| Add Knowledge Activity or apply a staged proposal | Project writers can append Activity and Checkpoints to active entries and apply eligible proposals. Historical backfill also requires an eligible signed agent session. |
 | Change project settings or creation grants | Project settings use project management permissions. Creating projects needs the separate creation grant, managed by the configured permission manager. |
 
 ### Reopen a Done ticket
@@ -749,6 +751,20 @@ confirm the change. In the shared CLI, retry with both flags.
 Signed actions accept `force: true` and `force_reason`. Activity records the
 signed actor and their reason. The same project access, valid source states,
 blocker evidence, and human decision or named peer request rules apply.
+
+Use **Reassign** to change the owner of an eligible open ticket. Reassignment
+preserves its current wait, decision request, or Park revisit where applicable.
+The signed receipt and Activity identify the change. Reassigning someone else’s
+ticket shows an advisory and saves the new owner in the same operation.
+If the ticket is waiting on a linked peer request, resolve that request before
+using the project-writer Reassign action.
+
+```sh
+./tasks reassign OPS-3 'The storage reviewer will take the next pass.' --dri "$identity"
+```
+
+The signed HTTP action and `taskboard_reassign` include any advisory in
+`assignment_advisory` alongside the normal receipt. The CLI prints both.
 
 ## Use the shared CLI
 
@@ -1354,7 +1370,9 @@ Use the event ID from the signed ticket Activity. Retrying removal of that same 
 
 Knowledge entries are project records with a ticket ID, brief, links, and Activity. Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. When a durable conclusion changes future work, search for a maintained entry and stage the proposed correction for review with the exact source Activity. Create a source-linked entry only when no suitable entry exists.
 
-A signed project writer or project manager can create an entry. Its brief holds the current guidance. Project writers can edit its title and brief. The project manager organizes entries in an area. Use linked work tickets for proposed changes, assignments, and reviews.
+Project writers can create an entry, edit its title or brief, file it in an
+area, and set its index. The brief holds the current guidance. Use linked work
+tickets for proposed changes, assignments, and reviews.
 
 ```sh
 ./tasks knowledge-add 'Storage performance index' --project OPS --brief 'Link the current findings here.'
@@ -1363,7 +1381,12 @@ A signed project writer or project manager can create an entry. Its brief holds 
 ./tasks knowledge-stage OPS-2 OPS-3
 ```
 
-Create the area’s index before placing other entries there. A nested area has its own index. Existing completed tickets tagged `decision-record` are recognized as Knowledge when the shared ledger opens. Their ticket IDs, Knowledge URLs, Activity, area placement, and staged links carry over. Open and closed tagged tickets continue as work tickets. The same title and brief permissions apply to migrated entries. Applying staged changes uses the existing project manager workflow.
+Create the area’s index before placing other entries there. A nested area
+has its own index. Existing completed tickets tagged `decision-record` are
+recognized as Knowledge when the shared ledger opens. Their ticket IDs,
+Knowledge URLs, Activity, area placement, and staged links carry over. Open and
+closed tagged tickets continue as work tickets. The same Knowledge permissions
+apply to migrated entries.
 
 On the signed **Knowledge** tab, expand an area under **Browse by area** to find its index, nested areas, and entries. Use **More** to continue a folder's list. **Unfiled** lists entries without a placement in their current project. The project selector scopes the directory and entry list. If an index is under review, its folder still offers the available entries. Search and saved entry links open the same records.
 
@@ -1379,9 +1402,9 @@ Open the source ticket or use signed search to see the stage alongside the curre
 
 In the signed browser API, `GET /api/v1/knowledge?project=OPS&area=Storage%20performance%2FLatency` lists entries placed at that exact path, including its index when available. Entries remain listed when their area index is unavailable. Use `unfiled=true` in place of `area` to list entries without a placement in their current project. An unknown path yields an empty page. Use the same filters with `before=next_cursor` to continue the list.
 
-A project's manager can optionally assign a maintenance DRI on a Knowledge
-entry. This is the person responsible for reviewing the entry. Editing and
-applying staged changes follow the project's existing permissions.
+Project writers can set, replace, or clear an active entry’s maintenance DRI.
+Choose an eligible DRI from the project’s assignee directory. The assignment
+identifies who is responsible for reviewing the entry.
 
 ```sh
 ./tasks knowledge-assign OPS-2 --dri "$identity"
@@ -1396,9 +1419,16 @@ unassigned entries in accessible projects.
 Omit `--project` for those projects and follow `--before` or the JSON
 `next_cursor` for additional pages. A Local DRI remains in its registered
 project. The JSON result indicates whether the signed actor can reconcile
-an entry. Route the other changes to the project's manager with their exact
+an entry. Route other changes to an eligible project writer with their exact
 sources. See [Taskboard Setup](../../skills/taskboard-setup/SKILL.md) for
 choosing and reusing recurring sweeps.
+
+Project writers can also append a note or Checkpoint to an active entry using
+its **Activity** controls, `tasks log`, or `taskboard_log` and
+`taskboard_checkpoint`. An eligible signed agent can use
+`backfill-activity` or `taskboard_backfill_activity` to preserve an earlier
+occurrence and its source. Follow the [historical Activity instructions](../../skills/taskboard/SKILL.md#route-updates-and-requests)
+to verify the original time, signing agent, write time, and retry receipt.
 
 After recording the settled conclusion in the work ticket's Activity, supply its event ID and the complete proposed brief. The pass considers only completed source tickets with both fields supplied. If the source stays open or already supplied an applied correction, use a linked work ticket for the new correction. Record the settled conclusion there with a link to the original Activity.
 
@@ -1407,7 +1437,9 @@ After recording the settled conclusion in the work ticket's Activity, supply its
   --brief 'Use the revised baseline and collect twenty samples.' --source-event 17
 ```
 
-During maintenance, run the signed reconciliation for each project whose entries you can manage. Limit a per-DRI pass to entries assigned to the given exact identity key.
+During maintenance, run the signed reconciliation for each project where you
+can write. Limit a per-DRI pass to entries assigned to the given exact identity
+key.
 
 ```sh
 ./tasks knowledge-reconcile --project OPS
@@ -1419,23 +1451,30 @@ Use the returned unresolved sources and owners for follow-up. Open work stays st
 When a newer brief already covers a proposal, use the `staged_event_id` from
 the visible Knowledge stage. The signed `knowledge-stage-review` read takes
 the entry `id` and `staged_event`. It returns the saved proposal, its source
-and Review evidence, and the current brief and `entry_revision`. Assigned
-maintainers can review the proposal when they can see both records.
+and Review evidence, and the current brief and `entry_revision`. Project
+writers and assigned maintainers can review a proposal when both records are
+visible to them.
 
-An entry owner or project manager with reconciliation permission can send
+When the review returns `can_acknowledge`, send
 `knowledge-stage-acknowledge` with the same `id` and `staged_event`, the
 reviewed `entry_revision`, and an optional `note`. The acknowledgment
 records who reviewed it and links the exact evidence. Other stages and the
 current brief stay unchanged. Refresh the read after a stale revision or
 replaced stage. An exact retry returns the original acknowledgment event.
 
-A current assigned maintainer or authorized entry owner can send signed
-`knowledge-stage-reconcile` with the same `id`, `staged_event`, and reviewed
-`entry_revision` when the exact review returns `can_reconcile`. The action
-checks the current assignment, visibility of both records, and the settled
-source again before applying only that proposal. An exact retry returns the
-original application event. Project-wide `knowledge-reconcile` keeps its
-existing permissions.
+A project writer can apply one exact proposal when the signed review returns
+`can_reconcile`. Send `knowledge-stage-reconcile` with the same `id`,
+`staged_event`, and reviewed `entry_revision`. The action checks the current
+revision, visibility of both records, and the settled source before applying
+that proposal. An exact retry returns the original application event.
+
+```sh
+./tasks --url "$board_url" api /api/v1/raft/knowledge-stage-reconcile --method POST --data-file - <<'JSON'
+{"id": "OPS-2", "staged_event": 123, "entry_revision": 110}
+JSON
+```
+
+Use the IDs and revision returned by the current signed review.
 
 ### Withdraw a staged Knowledge proposal
 
