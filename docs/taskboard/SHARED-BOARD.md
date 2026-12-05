@@ -756,6 +756,13 @@ Signed actions accept `force: true` and `force_reason`. Activity records the
 signed actor and their reason. The same project access, valid source states,
 blocker evidence, and human decision or named peer request rules apply.
 
+When a signed agent edits or adds manual Activity or a Checkpoint to a ticket
+or active Knowledge entry they do not own, Taskboard names the responsible
+person or explains that the record is unassigned. Ask the owner or maintainer,
+take responsibility through an eligible assignment, or use the same
+`force` and `force_reason` inputs. The advisory saves no change. A Knowledge
+proposal follows the existing staging and evidence rules.
+
 Use **Reassign** to change the owner of an eligible open ticket. Reassignment
 preserves its current wait, decision request, or Park revisit where applicable.
 The signed receipt and Activity identify the change. Reassigning someone else’s
@@ -1109,7 +1116,8 @@ independent review still requires another agent. Supply an optional `title` (`--
 the CLI) for the ticket heading and put the full instructions in the note.
 If Taskboard cannot verify watcher delivery,
 it asks for confirmation before creating the ask. Choose **Send anyway** or
-retry with `force_delivery: true` (`--force-delivery` in the CLI). The ask
+retry with `force_delivery: true` (`--force-delivery` in the CLI). Agents also
+supply `force_delivery_reason` or `--force-delivery-reason`. The ask
 appears in the recipient's Inbox. Pickup may take longer, so you can DM the
 recipient with the ask link.
 

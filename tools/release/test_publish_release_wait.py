@@ -104,6 +104,10 @@ class PublishReleaseWaitTest(unittest.TestCase):
         self.assertEqual([row["id"] for row in activity if row["action"] == "resume"], [result["ready_event"]])
         self.assertEqual([row["id"] for row in activity if row["action"] == "log"], [result["activity"]])
         self.assertEqual(json.loads(activity[1]["details"]), result["receipt"])
+        self.assertEqual(activity[1]["context"]["transition_override"], {
+            "action": "record-activity", "previous_dri": self.plan["recipient"],
+            "reason": f"Record the checked release for approved wait {self.plan['wait_event']}.",
+        })
         self.assertEqual(result["receipt"]["result_sha256"], BODY_DIGEST)
         wake = self.owner.invoke("my-inbox-wake", {"scope": "all"})["work"]
         self.assertEqual((wake["key"], wake["source_event"]), ("T-1", result["ready_event"]))

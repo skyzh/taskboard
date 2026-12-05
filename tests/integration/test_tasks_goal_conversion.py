@@ -25,7 +25,7 @@ def replay_goal_conversion(test, board, owner):
         board.action(owner, "set-goal-review-time", {"id": TICKET, "time": "09:00"})
         review = board.action(owner, "complete-goal-occurrence", {
             "id": TICKET, "occurrence_key": f"review:{TICKET}:2030-04-01", "note": "Sample reviewed.",
-            "force_without_assessment": True,
+            "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         })
         disabled = board.action(owner, ACTION, {"ticket": TICKET, "change": "disable"})
         board.action(owner, "goal-outcome", query_string={"ticket": TICKET}, status=404)
@@ -161,7 +161,7 @@ class GoalConversionTest(TestCase):
 
         completed_run, = issue(FIRST_REVIEW)
         complete = {"goal_id": goal_id, "key": completed_run["key"], "note": "Reviewed the expected entries.",
-                    "force_without_assessment": True}
+                    "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."}
         with patch("tasks_core.timestamp", return_value=FIRST_REVIEW):
             self.action("start-goal-run", {"goal_id": goal_id, "key": completed_run["key"]})
             completed = self.action("complete-goal-run", complete)
@@ -213,7 +213,7 @@ class GoalConversionTest(TestCase):
         occurrence_key = f"review:{TICKET}:2030-04-01"
         completed = self.action("complete-goal-occurrence", {
             "id": TICKET, "occurrence_key": occurrence_key, "note": "Review the sample checklist.",
-            "force_without_assessment": True,
+            "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         })
         next_due = "2030-04-02T16:00:00Z"
         with patch("tasks_core.timestamp", return_value=next_due):
@@ -226,7 +226,7 @@ class GoalConversionTest(TestCase):
             self.assertFalse(self.action("my-goals").get("review_times"))
             self.action("complete-goal-occurrence", {
                 "id": TICKET, "occurrence_key": f"review:{TICKET}:2030-04-02", "note": "Retired occurrence.",
-                "force_without_assessment": True,
+                "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             }, status=409)
         goal = self.detail(goal_id=goal_id)
         self.assertEqual((goal["ticket"], goal["legacy_ticket"], goal["state"]), (None, TICKET, "stopped"))
@@ -263,7 +263,7 @@ class GoalConversionTest(TestCase):
             })
             completed = self.action("complete-goal-occurrence", {
                 "id": TICKET, "occurrence_key": completed_key, "note": "Verify the original slot.",
-                "force_without_assessment": True,
+                "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
         _, observer_id = self.board.login(self.app, "Quinn")
         with closing(self.board.connect()) as db, tasks_storage.write(db):
@@ -334,7 +334,7 @@ class GoalConversionTest(TestCase):
         with patch("tasks_core.timestamp", return_value=FIRST_REVIEW):
             self.action("start-goal-run", params)
             completed = self.action("complete-goal-run", {
-                **params, "note": "Recorded the final sample count.", "force_without_assessment": True,
+                **params, "note": "Recorded the final sample count.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
             request = self.action("request-goal-final-decision", {
                 **params, "completed_event_id": completed["event_id"], "recipient": selected_id,

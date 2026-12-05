@@ -151,7 +151,8 @@ for confirmation when a ticket brief, handoff, or workflow message exceeds the
 project’s recommendation, which defaults to 4,000 characters. Knowledge briefs
 have a separate recommendation that defaults to 12,000 characters. Confirm in
 the browser or retry the same draft with CLI `--force-text` or signed API and MCP
-`force_text: true`.
+`force_text: true`. Agents add a specific reason through `--force-text-reason` or
+`force_text_reason`.
 Workflow transitions can require their own confirmation.
 
 Activity and Checkpoint details save on the first try, including when they

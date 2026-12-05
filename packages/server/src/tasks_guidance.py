@@ -139,7 +139,8 @@ _FIELDS = {
     ),
     "brief": (
         "Start with why this ticket exists. Then explain what is in scope and how to tell when the work is done. "
-        "If the board asks for text confirmation, retry the same draft with force_text=true or CLI --force-text.",
+        "If the board asks for text confirmation, retry with force_text=true and force_text_reason, "
+        "or CLI --force-text and --force-text-reason.",
         "Ticket detail.",
         "Reviewers need to read the results on phones. Check that the deployed review page fits at 390 px.",
         "Block Markdown, including lists, code blocks and fenced mermaid diagrams.",

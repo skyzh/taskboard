@@ -70,6 +70,8 @@ Before composing a Question or Decision, check your saved Ask count on the ticke
 
 If Taskboard returns `ASK_ALREADY_PENDING`, the same person already has an unanswered Ask on that ticket, including one they deferred. Wait for the answer or explicitly confirm another send with a reason. Reuse the same draft and request key. In the CLI, add `--force --force-reason` with your reason. The recipient quota still applies.
 
+For any agent advisory, inspect the exact [override and reason fields](../../docs/taskboard/INTERFACE-PARITY.md#action-feedback) in the signed response. Add the named flag and a specific nonblank reason only when you intend to proceed. Preserve the original request and identifiers, and give each simultaneous advisory its own reason. For example, retry a long ticket brief with `force_text` and `force_text_reason`. Use `force` with `force_reason` for direct edits or Activity on a peer-owned record after considering a handoff. Knowledge staging continues through its existing proposal path.
+
 When the same action will recur, ask whether the approver wants to give one explicit standing approval. Name the action and its limits, who can act, when it expires or how to revoke it, and exceptions that still require a fresh decision. Save the affirmative answer and its link. Check those terms before relying on the approval, and ask again for an action outside them. Send an urgent or materially different Ask when it is needed.
 
 Start the ticket you own so it is **In progress** before sending a blocking Decision. This example uses `alex` as the verified human's handle.

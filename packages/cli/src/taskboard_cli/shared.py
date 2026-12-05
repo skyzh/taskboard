@@ -103,7 +103,7 @@ def evidence(args):
 def review_completion_fields(args):
     return {
         **({"assessment": args.assessment} if args.assessment is not None else {}),
-        **({"force_without_assessment": True} if args.force_without_assessment else {}),
+        **advisory_confirmation(args, "force_without_assessment"),
     }
 
 
@@ -325,11 +325,19 @@ def transition_override(args):
     return {"force": True, "force_reason": reason}
 
 
+def advisory_confirmation(args, flag):
+    reason_field = f"{flag}_reason"
+    reason = getattr(args, reason_field, None)
+    return {
+        **({flag: True} if getattr(args, flag, False) else {}),
+        **({reason_field: reason} if reason is not None else {}),
+    }
+
+
 def shared_write(board, args, *, context):
     command = args.command
     ask_evidence = evidence(args)
     data = dict(ask_evidence)
-    force_text = getattr(args, "force_text", False)
     if command == "raise-attention":
         reference = task_ref(args.id)
         unblocks = task_ref(args.unblocks) if args.unblocks is not None else None
@@ -338,7 +346,7 @@ def shared_write(board, args, *, context):
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
-            priority=args.priority, force_text=force_text, **transition_override(args), **data,
+            priority=args.priority, **advisory_confirmation(args, "force_text"), **transition_override(args), **data,
         )
     if command == "save-goal":
         action = command
@@ -604,18 +612,14 @@ def shared_write(board, args, *, context):
             data.update(reason=getattr(args, "reason", None), review_after=getattr(args, "review_after", None))
             if command in ("park", "remind"):
                 data["defer_until"] = args.defer_until
-                if args.confirm_long_park:
-                    data["confirm_long_park"] = True
             if command == "park":
                 data.update(review_on=args.review_on, review_criteria=args.review_criteria,
                             reviewed_event=args.reviewed_event)
                 if args.feature_deferred:
                     data["feature_deferred"] = "true"
     data.update(transition_override(args))
-    if getattr(args, "force_delivery", False):
-        data["force_delivery"] = True
-    if force_text:
-        data["force_text"] = True
+    for flag in ("force_delivery", "force_text", "confirm_long_park"):
+        data.update(advisory_confirmation(args, flag))
     if command == "assign-human":
         check_ask(command, data["id"], data["note"], recipient=args.on, details=data.get("details"),
                   options=args.option or None, evidence=ask_evidence or None)
@@ -918,10 +922,12 @@ def feedback_lines(feedback):
         message = "".join(character for character in " ".join(item["message"].split()) if character.isprintable())
         code = "".join(character for character in item["code"] if character.isalnum() or character == "_")
         yield f"{item['level'].capitalize()} [{code}] · {message}"
-        if item.get("override") == "force":
-            yield "To confirm the same operation, use --force and --force-reason with a nonempty reason."
-        elif override := item.get("override"):
-            yield f"To confirm the same operation, use --{override.replace('_', '-')}."
+        if override := item.get("override"):
+            option = f"--{override.replace('_', '-')}"
+            reason = item.get("reason_field", "force_reason" if override == "force" else None)
+            if reason is not None:
+                option += f" and --{reason.replace('_', '-')} with a nonempty reason"
+            yield f"To confirm the same operation, use {option}."
 
 
 TEAM_DRI_COMMANDS = {
@@ -1123,15 +1129,15 @@ def shared_command(args):
     if command == "edit-fyi":
         return json.dumps(board.edit_fyi(
             task_ref(args.id), args.request_id, args.expected_revision, args.reason,
-            force_text=args.force_text, **evidence(args),
+            **advisory_confirmation(args, "force_text"), **evidence(args),
         ), ensure_ascii=False)
     if command in ("resolve-ask", "resolve-question"):
         names = ("answer", "choice", "other") if command == "resolve-ask" else ("note", "choice", "other", "details")
         data = {name: getattr(args, name) for name in names if getattr(args, name) is not None}
         if args.selected_choices is not None:
             data["selected_choices"] = json.dumps(args.selected_choices)
-        if command == "resolve-ask" and args.force_text:
-            data["force_text"] = True
+        if command == "resolve-ask":
+            data.update(advisory_confirmation(args, "force_text"))
         data.update(id=task_ref(args.id), request_id=args.request_id)
         action = "resolve-ticket-ask" if command == "resolve-ask" else "resolve-ticket-question"
         return json.dumps(board.invoke(action, data, write=True), ensure_ascii=False)
@@ -1339,8 +1345,7 @@ def shared_command(args):
     if command == "transfer-goal-owner":
         data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"goal_id": args.goal_id}
         data.update(owner=args.owner, expected_owner=args.expected_owner, note=args.note)
-        if args.force_text:
-            data["force_text"] = True
+        data.update(advisory_confirmation(args, "force_text"))
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "change-ticket-goal":
         data = {"ticket": task_ref(args.id), "change": args.change}

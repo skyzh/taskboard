@@ -88,7 +88,8 @@ GOAL_REVIEW_ASSESSMENT = (
     "For a Review, give an on_track or at_risk status, a reason, and the next action using "
     "`--assessment STATUS REASON NEXT_ACTION` or the signed assessment fields. "
     "If Taskboard reports missing fields, fill them in or confirm with `--force-without-assessment` "
-    "or signed `force_without_assessment=true`."
+    "and `--force-without-assessment-reason`. In signed tools, send `force_without_assessment=true` "
+    "and a specific `force_without_assessment_reason`."
 )
 GOAL_OCCURRENCE_COMPLETION = (
     f"Record the offered Explore or Review {_GOAL_COMPLETION_ACTION} "

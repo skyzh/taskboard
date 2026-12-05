@@ -281,7 +281,7 @@ python -B tools/release/publish_release_wait.py --plan "$approved_plan" \
   --service "$signed_in_tasks_service"
 ```
 
-The result must be the original normal release recorded after the wait, the active manifest and served release must match, and the mount must be healthy. Keep the plan, result, active metadata and output handoff owner-only. Taskboard records the result digest, the signed Activity receipt and the corresponding Ready event. Reusing the same inputs within the approved window returns the same evidence, including after a signed Start. If the mount changes after Activity is recorded, the wait remains in place. Record the blocker and obtain a fresh plan if the approved window closes.
+The result must be the original normal release recorded after the wait, the active manifest and served release must match, and the mount must be healthy. Keep the plan, result, active metadata and output handoff owner-only. Use the publisher from the running board’s revision. When the operator and ticket owner differ, the publisher submits the verified wait event as its reason for appending the receipt. Taskboard records the result digest, the signed Activity receipt and the corresponding Ready event. Reusing the same inputs within the approved window returns the same evidence, including after a signed Start. If the mount changes after Activity is recorded, the wait remains in place. Record the blocker and obtain a fresh plan if the approved window closes.
 
 ## Test and deploy local main
 

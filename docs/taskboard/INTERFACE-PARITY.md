@@ -101,14 +101,17 @@ The `items` array contains up to six results. Typed rows identify each result as
 Signed HTTP actions can return a `feedback` array alongside their existing
 result or error fields. Each entry has a `level`, a stable `code`, and a
 human-readable `message`. `field` identifies the affected input when available.
-An advisory can include `override`, the name of the supported boolean input
-that confirms the action. Branch on `level` and `code`. Earlier releases and
-actions that do not use typed feedback can omit the array.
+An advisory can include `override`, the name of the supported boolean input.
+For an agent confirmation, `reason_field` names the required explanation and
+`retry_example` shows the two fields to add to the original request. Replace
+the example explanation with your reason for this action. Branch on `level`
+and `code`. Earlier releases and actions that do not use typed feedback can
+omit the array.
 
 | Level | What happened | What to do |
 | --- | --- | --- |
 | `warning` | The operation succeeded. The normal success status and receipt still apply. | Read the guidance and keep the receipt. The warning needs no retry. |
-| `advisory` | The operation was held and saved no change. The HTTP status is the action's existing confirmation status. | Supply the missing information, or explicitly set the named override to `true` and resubmit the same intent and identifiers. |
+| `advisory` | An override advisory holds the operation without saving it. The HTTP status is the action's existing confirmation status. | Supply the missing information, or send the named confirmation and its specific reason with the same intent and identifiers. |
 | `error` | The action failed with its normal failure status. | Correct the input or resolve the permission issue before retrying. There is no override for an error. |
 
 Creating a Goal through the signed action returns its normal receipt and the
@@ -127,24 +130,41 @@ Legacy unset input can return the saved Goal with this feedback entry.
 ```
 
 Completing a Review with missing assessment fields returns HTTP 409 and an
-advisory. The run stays open. To proceed without a complete assessment, use
-`force_without_assessment: true` in signed HTTP or MCP, or
-`--force-without-assessment` with the Goal completion CLI command. Keep the
-original run or occurrence key. A successful confirmation returns the normal
-completion receipt and follows the action's existing retry rules.
+advisory. The run stays open. Keep the original run or occurrence key when
+retrying. A successful confirmation returns the normal completion receipt
+and follows the action's existing retry rules.
 
 ```json
 {
   "level": "advisory",
   "code": "GOAL_REVIEW_ASSESSMENT_REQUIRED",
   "message": "Add an assessment or explicitly complete the Review without one.",
-  "override": "force_without_assessment"
+  "override": "force_without_assessment",
+  "reason_field": "force_without_assessment_reason",
+  "retry_example": {
+    "force_without_assessment": true,
+    "force_without_assessment_reason": "Explain why completing without an assessment is necessary."
+  }
 }
 ```
 
+| Advisory | Signed HTTP and MCP inputs | CLI options |
+| --- | --- | --- |
+| Peer write, eligible workflow transition, or duplicate unanswered Ask | `force`, `force_reason` | `--force`, `--force-reason` |
+| Writing length | `force_text`, `force_text_reason` | `--force-text`, `--force-text-reason` |
+| Later Park or reminder | `confirm_long_park`, `confirm_long_park_reason` | `--confirm-long-park`, `--confirm-long-park-reason` |
+| Peer delivery warning | `force_delivery`, `force_delivery_reason` | `--force-delivery`, `--force-delivery-reason` |
+| Incomplete Review assessment | `force_without_assessment`, `force_without_assessment_reason` | `--force-without-assessment`, `--force-without-assessment-reason` |
+
+Set the flag to `true` and supply a nonblank reason for each advisory you
+confirm. Confirmations do not replace one another. An agent who sends a flag
+without its reason receives `ADVISORY_REASON_REQUIRED`. Existing ownership,
+visibility and hard limits still apply. Direct peer edits and manual Activity
+and Checkpoints can return `PEER_CONTENT_CONFIRMATION_REQUIRED`. Knowledge
+staging retains its existing source and review rules.
+
 Writing confirmation uses the same advisory level with
-`TEXT_LENGTH_CONFIRMATION_REQUIRED` and the `force_text` input
-(`--force-text` in the CLI). It keeps HTTP 400 and the existing `field` and
+`TEXT_LENGTH_CONFIRMATION_REQUIRED`. It keeps HTTP 400 and the existing `field` and
 `limit` fields. A denied action keeps HTTP 403 and returns error feedback with
 no `override` entry. For example, creating a project requires its own grant.
 

@@ -366,6 +366,7 @@ def replay_recurring_knowledge_stage(test, board, app, open_board):
     stage(proposal(covered, first_proof, review_event=first_id))
     board.action(manager, "edit-task-details", {
         "id": covered, "brief": "Use twenty samples for each recurring Review.", "reason": "Record the newer rule.",
+        "force": True, "force_reason": "Record the updated sample count for the maintainer.",
     })
     pending, = detail(manager, covered)["knowledge_stages"]
     selection = {"id": covered, "staged_event": pending["staged_event_id"]}
@@ -411,7 +412,7 @@ def replay_goal_knowledge_stage(test, board, app, open_board):
         occurrence, = (row for row in action("my-goal-occurrences", project="OPS")["items"] if row["kind"] == kind)
         return action("complete-goal-occurrence", {
             "id": source, "occurrence_key": occurrence["key"], "note": text,
-            **({"force_without_assessment": True} if kind == "review" else {}),
+            **({"force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."} if kind == "review" else {}),
         })["event_id"]
 
     def stage(entry, *, client=owner, status=200, **fields):
@@ -518,7 +519,7 @@ def replay_typed_goal_knowledge_stage(test, board, app, open_board):
         started = action("start-goal-run", params)["event_id"]
         stage(started, status=409)
         first = action("complete-goal-run", {
-            **params, "note": "Complete the scheduled typed Review.", "force_without_assessment": True,
+            **params, "note": "Complete the scheduled typed Review.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         })["event_id"]
         stage(first)
 
@@ -529,7 +530,7 @@ def replay_typed_goal_knowledge_stage(test, board, app, open_board):
         params = {"goal_id": "G-1", "key": final["key"]}
         action("start-goal-run", params)
         final_event = action("complete-goal-run", {
-            **params, "note": "Complete the separate Final Review.", "force_without_assessment": True,
+            **params, "note": "Complete the separate Final Review.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         })["event_id"]
         stage(final_event, status=409)
         board.call(owner, f"{path}/{schedule_id}", method="PATCH",
@@ -563,7 +564,10 @@ def replay_knowledge_stage_acknowledgment(test, board, app, open_board):
         return action("task", query_string={"id": ticket})
 
     def edit(entry, brief):
-        action("edit-task-details", {"id": entry, "brief": brief, "reason": "Keep the current verified baseline."})
+        action("edit-task-details", {
+            "id": entry, "brief": brief, "reason": "Keep the current verified baseline.",
+            "force": True, "force_reason": "Record the verified baseline for the maintainer.",
+        })
 
     def source(project, title):
         ticket = action("create-task", {"project": project, "title": title, "step": "Check the evidence."},
@@ -728,7 +732,10 @@ def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
     reconcile(maintainer, entry, original_stage, revision, 404)
 
     def edit(brief):
-        action(manager, "edit-task-details", {"id": entry, "brief": brief, "reason": "Verify the current entry."})
+        action(manager, "edit-task-details", {
+            "id": entry, "brief": brief, "reason": "Verify the current entry.",
+            "force": True, "force_reason": "Record the baseline used by this review.",
+        })
 
     edit("Temporary baseline.")
     test.assertFalse(review(maintainer, entry, current_stage)["can_reconcile"])
@@ -913,15 +920,20 @@ class KnowledgeSweepTest(unittest.TestCase):
 
         action(reader, "record-activity", {**log, "id": private}, status=404)
         action(reader, "knowledge-assign", {"id": private, "dri": writer_id}, status=404)
-        action(writer, "record-activity", {**log, "id": private})
-        action(writer, "record-activity", log)
-        action(writer, "record-checkpoint", log)
+        confirmed = {**log, "force": True, "force_reason": "Record the verified example for future maintainers."}
+        advisory = action(writer, "record-checkpoint", log, status=409)
+        self.assertEqual(advisory["code"], "PEER_CONTENT_CONFIRMATION_REQUIRED")
+        self.assertIn("no assigned Knowledge maintainer", advisory["error"])
+        action(writer, "record-activity", {**confirmed, "id": private})
+        action(writer, "record-activity", confirmed)
+        action(writer, "record-checkpoint", confirmed)
         board.call(browser, f"/api/v1/tasks/{entry}/activity/checkpoint", method="POST", json={"note": log["note"]})
         assignment = path + "/maintenance-dri"
         initial = board.call(browser, assignment, method="POST", json={"dri": writer_id}).json
         self.assertIsNone(initial["previous_knowledge_dri"])
         self.assertEqual(initial["knowledge_dri"], writer_id)
         self.assertNotIn("assignment_advisory", initial)
+        action(writer, "record-checkpoint", {**log, "note": "Maintainer checkpoint."})
 
         own_transfer = action(writer, "knowledge-assign", {**query, "dri": browser_id})
         self.assertEqual((own_transfer["previous_knowledge_dri"], own_transfer["knowledge_dri"]),
@@ -938,6 +950,8 @@ class KnowledgeSweepTest(unittest.TestCase):
         self.assertEqual((latest["actor"], latest["note"]), (writer_id, other_transfer["receipt"]))
         self.assertEqual((latest["context"]["previous_knowledge_dri"], latest["context"]["knowledge_dri"]),
                          (browser_id, manager_id))
+        other_maintainer = action(writer, "record-checkpoint", log, status=409)
+        self.assertIn("maintained by Avery", other_maintainer["error"])
 
         repeated = action(writer, "knowledge-assign", {**query, "dri": manager_id})
         self.assertEqual(repeated["receipt"], "Knowledge DRI unchanged.")
@@ -997,7 +1011,7 @@ class KnowledgeSweepTest(unittest.TestCase):
 
         action(manager, "knowledge-archive", {**query, "archived": True, "expected_revision": 0})
         self.assertFalse(action(writer, "task", query_string=query)["can_log_activity"])
-        action(writer, "record-activity", log, status=409)
+        action(writer, "record-activity", confirmed, status=409)
         action(writer, "backfill-activity", backfill, status=409)
         action(writer, "knowledge-assign", {**query, "dri": writer_id}, status=409)
         board.call(writer, path + "/placement", method="POST", json={"area": "Examples"}, status=409)

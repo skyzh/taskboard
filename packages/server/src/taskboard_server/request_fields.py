@@ -19,12 +19,58 @@ class RequestError(ValueError):
         self.status = status
 
 
-def action_feedback(level, code, message, *, field=None, override=None):
+ADVISORY_REASONS = {
+    "force": ("force_reason", "Explain why acting on this advisory is necessary."),
+    "force_text": ("force_text_reason", "Explain why the full draft is needed."),
+    "confirm_long_park": ("confirm_long_park_reason", "Explain why the later revisit is needed."),
+    "force_delivery": ("force_delivery_reason", "Explain why the request should be sent despite the delivery warning."),
+    "force_without_assessment": ("force_without_assessment_reason", "Explain why completing without an assessment is necessary."),
+}
+
+
+class AdvisoryReasonRequired(RequestError):
+    def __init__(self, override):
+        self.override = override
+        self.reason_field = ADVISORY_REASONS[override][0]
+        super().__init__(f"Provide a nonblank {self.reason_field} with {override}=true.")
+
+
+def advisory_reason_fields(fields):
+    return {
+        reason: f"Required for agents using {flag}=true. {guidance}"
+        for flag, (reason, guidance) in ADVISORY_REASONS.items()
+        if flag != "force" and flag in fields
+    }
+
+
+def validate_advisory_reasons(data, actor):
+    """Check each agent confirmation independently, without storing its explanation."""
+    for flag, (reason, _) in ADVISORY_REASONS.items():
+        if flag == "force":
+            continue  # Existing workflow and peer-content overrides keep their audit reason.
+        confirmed = data.get(flag) is True or (
+            isinstance(data.get(flag), str) and data[flag].lower() == "true"
+        )
+        if reason in data and not confirmed:
+            raise RequestError(f"Use {flag}=true when supplying {reason}.")
+        if confirmed and actor is not None and actor["kind"] == "agent":
+            value = data.get(reason)
+            if not isinstance(value, str) or not value.strip():
+                raise AdvisoryReasonRequired(flag)
+        data.pop(reason, None)
+    return data
+
+
+def action_feedback(level, code, message, *, field=None, override=None, reasoned=False):
     item = {"level": level, "code": code, "message": message}
     if field is not None:
         item["field"] = field
     if override is not None:
         item["override"] = override
+    if reasoned:
+        reason, guidance = ADVISORY_REASONS[override]
+        item["reason_field"] = reason
+        item["retry_example"] = {override: True, reason: guidance}
     return [item]
 
 

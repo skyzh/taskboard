@@ -27,7 +27,7 @@ from .references import prefix as project_prefix
 TOKEN = re.compile(r"tbpa_[A-Za-z0-9_-]{43}")
 TEAM_CLAIM = re.compile(r"tbea_claim_[A-Za-z0-9_-]{43}")
 TEAM_TOKEN = re.compile(r"tbea_[A-Za-z0-9_-]{43}")
-TEAM_ADVANCE_FIELDS = {"id", "note", "transition", "details", "force_text"}
+TEAM_ADVANCE_FIELDS = {"id", "note", "transition", "details", "force_text", "force_text_reason"}
 BOARD_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*")
 API_PATH = re.compile(r"/api/v1(?:/[A-Za-z0-9._~-]+)+")
 ACTION_MANIFEST_PATH = "/.well-known/raft-agent-manifest.json"

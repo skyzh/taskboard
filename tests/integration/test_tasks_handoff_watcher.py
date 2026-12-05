@@ -80,7 +80,7 @@ class LocalHandoffWatcherTest(service.BackendTestCase):
             board = SignedBoard(fixture, agent)
         fixture.action(asker, "create-task", {"title": "Verify the sample export", "step": "Check the records."})
         fixture.action(asker, "peer-ask", {
-            "id": "T-1", "transition": "create", "force_delivery": True, "recipient": agent_id,
+            "id": "T-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": agent_id,
             "note": "Read sample.txt in the fixture repo. Report the exact short receipt code it contains.",
         })
         fixture.action(asker, "create-task", {"title": "Separate high priority work", "step": "Inspect by hand."})

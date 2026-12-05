@@ -348,12 +348,13 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual((removed["action"], removed["at"]), ("deleted", receipt["occurred_at"]))
         self.assertNotIn("source", removed)
         self.assertEqual(self.action(owner, "backfill-activity", historical), receipt)
-        self.action(other, "record-activity", {"id": "T-1", "note": "Collaborator deletion replay."})
+        confirmation = {"force": True, "force_reason": "Record the collaborator’s sample observation."}
+        self.action(other, "record-activity", {"id": "T-1", "note": "Collaborator deletion replay.", **confirmation})
         collaborator_event = next(row["id"] for row in self.action(other, "task-activity", query_string={"id": "T-1"})["items"]
                                   if row["note"] == "Collaborator deletion replay.")
         collaborator_data = {"id": "T-1", "event": collaborator_event}
         collaborator_receipt = self.action(other, "delete-activity", collaborator_data)
-        self.action(other, "record-activity", {"id": "T-1", "note": "Collaborator Activity kept after Done."})
+        self.action(other, "record-activity", {"id": "T-1", "note": "Collaborator Activity kept after Done.", **confirmation})
         retained = next(row["id"] for row in self.action(other, "task-activity", query_string={"id": "T-1"})["items"]
                         if row["note"] == "Collaborator Activity kept after Done.")
         with closing(open_board()) as db, write(db):
@@ -600,7 +601,7 @@ class TasksServiceTest(BackendTestCase):
         peer_source = add()
         self.action(manager, "advance-task", {"id": peer_source, "transition": "start", "note": "Check the fixture."})
         child = self.action(manager, "peer-ask", {
-            "id": peer_source, "transition": "create", "recipient": other_id, "force_delivery": True,
+            "id": peer_source, "transition": "create", "recipient": other_id, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
             "note": "Review the fixture.",
         })["receipt"].split()[0]
         exact = {**waiting, "ticket": peer_source}
@@ -1582,7 +1583,7 @@ class TasksServiceTest(BackendTestCase):
 
         tasknote_url = "https://evidence.example.test/tasknotes/import-result"
         shared(sam_api, "link-reference", {"id": "OPS-1", "label": "Import TaskNote", "url": tasknote_url})
-        shared(sam_api, "peer-ask", {"id": "OPS-1", "transition": "create", "force_delivery": True, "recipient": agent_key,
+        shared(sam_api, "peer-ask", {"id": "OPS-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": agent_key,
                                      "note": "Verify the TaskNote result against the exact fixture."})
         queued = self.action(agent, "my-next", query_string={"project": "OPS"})["work"]
         self.assertEqual(queued["id"], 3)
@@ -2636,16 +2637,16 @@ class TasksServiceTest(BackendTestCase):
         long_attempt = {**external, "attempt_key": str(UUID(int=7)), "wait": {**external["wait"], "note": long_note}}
         warning = self.action(owner, "propose-wait", long_attempt, status=400)
         self.assertEqual(warning["code"], "TEXT_LENGTH_CONFIRMATION_REQUIRED")
-        long_id = self.action(owner, "propose-wait", {**long_attempt, "force_text": True})["attempt_id"]
+        long_id = self.action(owner, "propose-wait", {**long_attempt, "force_text": True, "force_text_reason": "Keep the full fixture text."})["attempt_id"]
         verdict = {**review("T-1", long_id), "note": long_note}
         self.assertEqual(self.action(reviewer, "record-wait-verdict", verdict, status=400)["code"], warning["code"])
-        self.action(reviewer, "record-wait-verdict", {**verdict, "force_text": True})
+        self.action(reviewer, "record-wait-verdict", {**verdict, "force_text": True, "force_text_reason": "Keep the full fixture text."})
         long_commit = commit_input(long_attempt, long_id)
         self.assertEqual(self.action(owner, advance, long_commit, status=400)["code"], warning["code"])
-        committed = self.action(owner, advance, {**long_commit, "force_text": True})
+        committed = self.action(owner, advance, {**long_commit, "force_text": True, "force_text_reason": "Keep the full fixture text."})
         confirmed = {**confirmation, "wait_event_id": committed["wait_event_id"], "note": long_note}
         self.assertEqual(self.action(owner, "confirm-external-wait", confirmed, status=400)["code"], warning["code"])
-        self.action(owner, "confirm-external-wait", {**confirmed, "force_text": True})
+        self.action(owner, "confirm-external-wait", {**confirmed, "force_text": True, "force_text_reason": "Keep the full fixture text."})
 
         first_cutoff = proposal("T-2", 2, {"blocked_by": "T-3"}, "Await the parked trial.",
                                 "The trial finishes", "Trial owner", "A signed result", "Prepare the counts replay now.")
@@ -2690,13 +2691,17 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(event["wait_trigger"], {**trigger, "source": {"id": 3, "key": "T-3"}})
         self.action(owner, "propose-wait", change_wait("T-3", 13, "T-1"), status=409)
         self.action(owner, "record-activity", {"id": "T-3", "note": "The waiting owner added a note."})
-        self.action(reviewer, "record-activity", {"id": "T-2", "note": "The wrong ticket changed."})
+        self.action(reviewer, "record-activity", {
+            "id": "T-2", "note": "The wrong ticket changed.",
+            "force": True, "force_reason": "Record the independent observation on the ticket it concerns.",
+        })
         self.assertEqual(read_task("T-1")["event_id"], saved_watch["wait_event_id"])
         verbose = self.call(owner, "/api/v1/projects/T/dependency-edges?details=true").json["items"]
         detail = next(item for item in verbose if item["source"]["key"] == "T-1")
         self.assertEqual(detail["wait_trigger"], trigger)
         self.assertEqual(detail["details"]["prerequisite_activity"]["summary"], "The waiting owner added a note.")
-        new_note = {"id": "T-3", "note": "The reviewer added cutoff evidence."}
+        new_note = {"id": "T-3", "note": "The reviewer added cutoff evidence.",
+                    "force": True, "force_reason": "Attach the reviewer’s cutoff evidence to the prerequisite."}
         self.action(reviewer, "record-activity", new_note)
         resumed_watch = read_task("T-1")
         self.assertEqual((resumed_watch["state"], resumed_watch["dri"]), ("ready", owner_id))
@@ -3267,11 +3272,11 @@ class TasksServiceTest(BackendTestCase):
         self.action(avery, "link-reference", {"id": stamp_source, "label": "Pull request", "url": pull})
         with patch("tasks_core.timestamp", return_value="2025-11-21T19:15:00Z"):
             stamp = self.action(avery, "peer-ask", {
-                "id": stamp_source, "transition": "create", "force_delivery": True, "recipient": blake_key, "note": "Review the patch.",
+                "id": stamp_source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_key, "note": "Review the patch.",
                 "review_pr": pull, "review_head": "a" * 40, "review_base": "b" * 40,
             })["receipt"].split()[0]
         self.action(avery, "peer-ask", {
-            "id": worker_source, "transition": "create", "force_delivery": True, "recipient": blake_key, "note": "Provide the sample.",
+            "id": worker_source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_key, "note": "Provide the sample.",
         })
         self.assertEqual(view(sam, project="T"), [("decision", decision, "Avery"), ("request", request, "Avery")])
         signed_rows = self.call(sam, path, query_string={"project": "T"}).json["items"]
@@ -5792,7 +5797,7 @@ class TasksServiceTest(BackendTestCase):
         def return_request(source, request):
             self.action(owner, "create-task", {"title": "Review a sample", "step": "Prepare the sample."})
             self.action(owner, "peer-ask", {
-                "id": source, "transition": "create", "force_delivery": True, "recipient": peer_key, "note": "Check the sample.",
+                "id": source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": peer_key, "note": "Check the sample.",
             })
             opened = record_wake(peer, request, peer_key)
             self.action(peer, "advance-task", {"id": request, "transition": "start", "note": "Read the sample."})
@@ -6168,7 +6173,7 @@ class TasksServiceTest(BackendTestCase):
                 self.action(owner, "save-goal", {"project": project, "kind": "standing", "summary": title})
             self.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
             review = self.action(owner, "complete-goal-occurrence", {
-                "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Exact original Review.", "force_without_assessment": True,
+                "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Exact original Review.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
             for project in ("T", "R"):
                 source = self.action(owner, "create-task", {
@@ -6180,7 +6185,7 @@ class TasksServiceTest(BackendTestCase):
                 })
         with patch("tasks_core.timestamp", return_value="2030-04-02T17:00:00Z"):
             self.action(owner, "complete-goal-occurrence", {
-                "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Exact later Review.", "force_without_assessment": True,
+                "id": "T-1", "occurrence_key": "review:T-1:2030-04-02", "note": "Exact later Review.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
 
         by_ticket = "/api/v1/tasks"
@@ -7070,7 +7075,10 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual([item["key"] for item in last["items"]], ["T-2"])
             self.assertIsNone(last["next_cursor"])
 
-            self.action(writer, "record-activity", {"id": "T-2", "note": "Reviewed the other entry."})
+            self.action(writer, "record-activity", {
+                "id": "T-2", "note": "Reviewed the other entry.",
+                "force": True, "force_reason": "Attach the review result to the entry it covers.",
+            })
             before_retry = page(limit=1)
             self.assertEqual([item["key"] for item in before_retry["items"]], ["T-2"])
             self.assertEqual(self.action(writer, "knowledge-stage", stage)["receipt"], "Knowledge stage unchanged.")
@@ -7208,7 +7216,10 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual({row["item"]["task_id"] for row in inbox if row["kind"] == "creation"}, {3, 4, 5, 6})
 
         self.action(agent, "watch-task", {"id": "T-1", "watch": "true"})
-        self.action(manager, "edit-task-details", {"id": "T-1", "brief": "Revised guidance.", "reason": "Updated rule."})
+        self.action(manager, "edit-task-details", {
+            "id": "T-1", "brief": "Revised guidance.", "reason": "Updated rule.",
+            "force": True, "force_reason": "Record the revised rule before a maintainer is assigned.",
+        })
         activity = self.action(agent, "my-activity", query_string={"project": "T", "limit": 100})["items"]
         self.assertEqual(activity[0]["task_key"], "T-1")
         changed = self.action(manager, "task-activity", query_string={"id": "T-1"})["items"][0]
@@ -7221,7 +7232,8 @@ class TasksServiceTest(BackendTestCase):
         self.call(app.test_client(), before_edit, status=401)
 
         status, output, error = self.shared_cli(agent, "edit", "T-1", "Clarify the examples.",
-                                                "--brief", "Agent clarified the guidance.")
+                                                "--brief", "Agent clarified the guidance.", "--force",
+                                                "--force-reason", "Record the clarified examples for the maintainer.")
         self.assertEqual((status, error), (0, ""))
         self.assertIn("Details updated", output)
         route = "/api/v1/tasks/T-1"
@@ -7798,7 +7810,7 @@ class TasksServiceTest(BackendTestCase):
         committed(avery, "delegate", "T-1", "@Blake", "Review the sample.", "--role", "review")
         committed(avery, "worker-start", "W-1", "fixture-run")
         committed(blake, "watch", "T-1")
-        committed(blake, "log", "T-1", "Sample is ready.")
+        committed(blake, "log", "T-1", "Sample is ready.", "--force", "--force-reason", "Record the reviewer’s sample result.")
         committed(blake, "worker-report", "W-1", "Reviewed.", "--result", "completed",
                   "--link", "Report", "https://example.test/report")
         self.provider = FixtureRaft()
@@ -7887,7 +7899,7 @@ class TasksServiceTest(BackendTestCase):
         linked_wait = self.seed_ticket("Check the peer sample", dri=owner_id, project="LAB", step="Read the result.")
         self.action(owner, "advance-task", {"id": linked_wait, "transition": "start", "note": "Start the check."})
         opened = self.action(owner, "peer-ask", {
-            "id": linked_wait, "transition": "create", "recipient": outside_roster_id, "force_delivery": True,
+            "id": linked_wait, "transition": "create", "recipient": outside_roster_id, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
             "note": "Ask the sample author to verify the result.",
         })
         request = opened["receipt"].split()[0]
@@ -8158,6 +8170,7 @@ class TasksServiceTest(BackendTestCase):
             ("log", avery_id, {"audit": {"action": "checklist-add", "position": 1, "label": "Read"}}, read["started_at"]),
         ])
         self.action(blake, "record-activity", {"id": "T-1", "note": "Independent count verified.",
+                                               "force": True, "force_reason": "Attach the independent count to the ticket.",
                                                "url": "https://example.test/count", "label": "Count"})
         for query in ({}, {"detail": "outcomes"}):
             summary = self.call(viewer, "/api/v1/activity", query_string=query).get_json()["items"]
@@ -8180,9 +8193,17 @@ class TasksServiceTest(BackendTestCase):
         self.call(contributor, activity, method="POST", status=400, json={"note": "   "})
         self.call(contributor, activity, method="POST", status=400,
                   json={"note": "Invalid evidence.", "url": "file:///tmp/sample"})
-        self.call(contributor, activity, method="POST", json={
+        peer_log = {
             "note": "Checked the sample independently.", "url": "https://example.test/sample", "label": "Sample",
-        })
+        }
+        prior_activity = self.call(owner, activity).json
+        advisory = self.call(contributor, activity, method="POST", json=peer_log, status=409).json
+        self.assertEqual(advisory["code"], "PEER_CONTENT_CONFIRMATION_REQUIRED")
+        self.assertIn("Avery", advisory["error"])
+        self.call(contributor, activity, method="POST", json={**peer_log, "force": True}, status=400)
+        self.assertEqual(self.call(owner, activity).json, prior_activity)
+        reason = "Record the sample I independently verified."
+        self.call(contributor, activity, method="POST", json={**peer_log, "force": True, "force_reason": reason})
         self.call(owner, activity, method="POST", json={"note": "Added the sample to Activity."})
         self.call(human, activity, method="POST", json={"note": "Reviewed the artifact."})
 
@@ -8198,6 +8219,9 @@ class TasksServiceTest(BackendTestCase):
         })
         evidence = added["Checked the sample independently."]
         self.assertTrue(evidence["at"])
+        self.assertEqual(evidence["context"]["transition_override"], {
+            "action": "record-activity", "previous_dri": owner_id, "reason": reason,
+        })
         self.assertEqual(evidence["links"], [{"label": "Sample", "url": "https://example.test/sample", "unavailable": False}])
 
     def test_checkpoint_recovers_current_handoff_and_reasoning_from_the_same_ticket(self):
@@ -9064,13 +9088,19 @@ class TasksServiceTest(BackendTestCase):
         advisory, = rejection["feedback"]
         self.assertEqual((advisory["level"], advisory["code"], advisory["field"], advisory["override"]),
                          ("advisory", "TEXT_LENGTH_CONFIRMATION_REQUIRED", "note", "force_text"))
+        self.assertEqual(advisory["reason_field"], "force_text_reason")
+        self.assertTrue(advisory["retry_example"]["force_text"])
+        absent_reason = self.action(owner, "advance-task", {**body, "force_text": True}, status=400)
+        self.assertEqual(absent_reason["code"], "ADVISORY_REASON_REQUIRED")
         invalid = self.action(owner, "advance-task", {**body, "force_text": 1}, status=400)
         self.assertEqual(invalid["feedback"], [{
             "level": "error", "code": "INVALID_REQUEST", "message": "force_text must be true or false.",
         }])
-        peer_first = self.action(peer, "advance-task", {**body, "force_text": True}, status=409)
+        peer_first = self.action(peer, "advance-task", {**body, "force_text": True, "force_text_reason": "Keep the full fixture text."}, status=409)
         self.assertEqual(peer_first["code"], "TRANSITION_CONFIRMATION_REQUIRED")
         peer_force = {"force": True, "force_reason": "The owner requested a correction."}
+        different_reason = self.action(peer, "advance-task", {**body, **peer_force, "force_text": True}, status=400)
+        self.assertEqual(different_reason["feedback"][0]["reason_field"], "force_text_reason")
         peer_second = self.action(peer, "advance-task", {**body, **peer_force}, status=400)
         self.assertEqual(peer_second["code"], "TEXT_LENGTH_CONFIRMATION_REQUIRED")
         self.assertEqual(record(), before)
@@ -9081,7 +9111,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("--force-text", errors)
         self.assertIn("Advisory [TEXT_LENGTH_CONFIRMATION_REQUIRED]", errors)
         self.assertEqual(record(), before)
-        status, _, errors = self.shared_cli(owner, "update", "T-1", long_text, "--force-text")
+        status, _, errors = self.shared_cli(owner, "update", "T-1", long_text, "--force-text", "--force-text-reason", "Keep the full fixture text.")
         self.assertEqual((status, errors), (0, ""))
         self.assertEqual(record()["note"], long_text)
         self.assertEqual(len(self.action(owner, "task-activity", query_string={"id": "T-1"})["items"]), len(history) + 1)
@@ -9091,14 +9121,14 @@ class TasksServiceTest(BackendTestCase):
         route = "/api/v1/tasks/T-1/details"
         self.call(owner, route, method="POST", json=edit, status=400)
         self.assertEqual(record(), before)
-        self.call(owner, route, method="POST", json={**edit, "force_text": True})
+        self.call(owner, route, method="POST", json={**edit, "force_text": True, "force_text_reason": "Keep the full fixture text."})
         self.assertEqual(record()["brief"], long_text)
         self.call(owner, route, method="POST", json={
-            **edit, "force_text": True, "brief": "x" * app.config["MAX_CONTENT_LENGTH"],
+            **edit, "force_text": True, "force_text_reason": "Keep the full fixture text.", "brief": "x" * app.config["MAX_CONTENT_LENGTH"],
         }, status=413)
         self.assertEqual(record()["brief"], long_text)
         peer_text = long_text + "\n\nFollow-up."
-        self.action(peer, "advance-task", {**body, **peer_force, "force_text": True, "note": peer_text})
+        self.action(peer, "advance-task", {**body, **peer_force, "force_text": True, "force_text_reason": "Keep the full fixture text.", "note": peer_text})
         self.assertEqual(record()["note"], peer_text)
 
     def test_long_knowledge_and_activity_save_without_confirmation(self):
@@ -9115,7 +9145,10 @@ class TasksServiceTest(BackendTestCase):
 
         self.assertEqual(brief(), long_text)
         changed = long_text + "\n\n## Review\n\nRetain these paragraphs."
-        self.action(owner, "edit-task-details", {"id": identifier, "reason": "Keep the full context.", "brief": changed})
+        self.action(owner, "edit-task-details", {
+            "id": identifier, "reason": "Keep the full context.", "brief": changed,
+            "force": True, "force_reason": "Record the review notes before a maintainer is assigned.",
+        })
         self.assertEqual(brief(), changed)
         source_event = self.action(owner, "task", query_string={"id": "T-1"})["task"]["event_id"]
         self.action(owner, "knowledge-stage", {
@@ -9144,6 +9177,7 @@ class TasksServiceTest(BackendTestCase):
         legacy = "Original receipt.\n" + "Build details " * 16 + "retained."
         self.action(blake, "record-activity", {
             "id": "1", "note": legacy, "url": "https://example.test/build", "label": "Build",
+            "force": True, "force_reason": "Record the reviewer’s original build receipt.",
         })
 
         def committed(client, *args):
@@ -9153,10 +9187,11 @@ class TasksServiceTest(BackendTestCase):
 
         log_headline = "The preview is ready."
         log_details = "Fixture run 41.\nChecked the preview readback."
-        committed(blake, "log", "1", log_headline, "--details", log_details)
-        committed(blake, "log", "1", "The fixture passed.")
-        committed(blake, "log", "1", "Inspect /tmp/fixture.txt.")
-        committed(blake, "log", "1", "Got it, will read.", "--details", "Routine acknowledgment.")
+        confirmation = ("--force", "--force-reason", "Record the reviewer’s notes from the fixture.")
+        committed(blake, "log", "1", log_headline, "--details", log_details, *confirmation)
+        committed(blake, "log", "1", "The fixture passed.", *confirmation)
+        committed(blake, "log", "1", "Inspect /tmp/fixture.txt.", *confirmation)
+        committed(blake, "log", "1", "Got it, will read.", "--details", "Routine acknowledgment.", *confirmation)
         committed(avery, "wait", "1", "The signature is missing.", "--on", "Signing service", "--force",
                   "--force-reason", "The external service owns the signing check.",
                   "--recheck-at", "2030-04-01T19:30:00Z", "--details", "Blake has the fixture manifest.")
@@ -9201,7 +9236,9 @@ class TasksServiceTest(BackendTestCase):
             self.action(owner, "create-task", {"project": project, "title": "Sample work", "step": "Read the sample."})
 
         def log(client, ticket, note):
-            self.action(client, "record-activity", {"id": ticket, "note": note})
+            confirmation = ({"force": True, "force_reason": "Record the reviewer’s notes from the sample."}
+                            if client is reviewer else {})
+            self.action(client, "record-activity", {"id": ticket, "note": note, **confirmation})
 
         log(reviewer, "T-1", "Checked the first sample.")
         log(reviewer, "T-1", "Got it, will read.")
@@ -9211,7 +9248,7 @@ class TasksServiceTest(BackendTestCase):
             "id": "T-1", "worker": reviewer_id, "role": "review", "brief": "Review the sample.",
         })["receipt"].split()[0]
         linked = self.action(owner, "peer-ask", {
-            "id": "T-1", "transition": "create", "force_delivery": True, "recipient": reviewer_id, "review": run,
+            "id": "T-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": reviewer_id, "review": run,
             "note": "Review this sample.",
         })["receipt"].split()[0]
         self.action(owner, "worker-handoff", {"run": run, "transition": "start", "handle": "fixture-review"})
@@ -9485,7 +9522,10 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(added["context"]["audit"]["previous"], {
             "title": "Old scope", "brief": "Use the original plan in T-1.",
         })
-        status, output, errors = self.shared_cli(manager, "edit", "COURSE-1", "Clear the obsolete brief.", "--brief", "")
+        status, output, errors = self.shared_cli(
+            manager, "edit", "COURSE-1", "Clear the obsolete brief.", "--brief", "",
+            "--force", "--force-reason", "The corrected scope already captures the brief.",
+        )
         self.assertEqual((status, errors), (0, ""))
         self.assertIn("Details updated", output)
         status, output, errors = self.shared_cli(owner, "show", "COURSE-1")
@@ -9521,14 +9561,26 @@ class TasksServiceTest(BackendTestCase):
         self.action(owner, "create-task", {"title": "Original import", "step": "Review the sample."})
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Check the rows."})
         change = {"id": "T-1", "title": "Corrected import", "reason": "Use the right feed."}
+        reason = "Use the title from the verified feed."
+        confirmed = {**change, "force": True, "force_reason": reason}
         handoff = {"id": "T-1", "note": "Review the verified feed.", "owner": collaborator_id}
-        self.action(outsider, "edit-task-details", change, status=403)
+        self.action(outsider, "edit-task-details", confirmed, status=403)
         self.action(outsider, "handoff", handoff, status=409)
         self.assertFalse(self.call(outsider, "/api/v1/tasks/T-1").json["can_edit_details"])
         self.assertTrue(self.call(collaborator, "/api/v1/tasks/T-1").json["can_edit_details"])
-        code, output, error = self.shared_cli(collaborator, "edit", "T-1", change["reason"], "--title", change["title"])
+        advisory = self.action(collaborator, "edit-task-details", change, status=409)
+        self.assertEqual(advisory["code"], "PEER_CONTENT_CONFIRMATION_REQUIRED")
+        feedback, = advisory["feedback"]
+        self.assertEqual(feedback["reason_field"], "force_reason")
+        self.action(collaborator, "edit-task-details", {**confirmed, "force_reason": " "}, status=400)
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["task"]["title"], "Original import")
+        code, output, error = self.shared_cli(
+            collaborator, "edit", "T-1", change["reason"], "--title", change["title"],
+            "--force", "--force-reason", reason,
+        )
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Details updated", output)
+        self.action(collaborator, "edit-task-details", confirmed)
         code, output, error = self.shared_cli(collaborator, "transfer", "T-1", handoff["note"], "--dri", collaborator_id)
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Transferred", output)
@@ -9540,6 +9592,9 @@ class TasksServiceTest(BackendTestCase):
                          (owner_id, collaborator_id))
         self.assertEqual(edited["context"]["audit"]["previous"]["title"], "Original import")
         self.assertEqual(edited["context"]["audit"]["current"]["title"], change["title"])
+        self.assertEqual(edited["context"]["transition_override"], {
+            "action": "edit-task-details", "previous_dri": owner_id, "reason": reason,
+        })
         self.action(collaborator, "advance-task", {"id": "T-1", "transition": "start", "note": "Verify the feed."})
         self.action(collaborator, "advance-task", {"id": "T-1", "transition": "done", "note": "Verified."})
         self.action(owner, "handoff", {**handoff, "owner": owner_id}, status=409)
@@ -10342,7 +10397,7 @@ class TasksServiceTest(BackendTestCase):
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Read the setup."})
         self.assertNotIn(cue, self.action(owner, "my-next")["next_step"])
         self.action(owner, "peer-ask", {
-            "id": "T-1", "transition": "create", "force_delivery": True, "recipient": reviewer_id, "note": "Check the example.",
+            "id": "T-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": reviewer_id, "note": "Check the example.",
         })
         peer_pickup = self.action(reviewer, "my-next")
         self.assertEqual(peer_pickup["work"]["key"], "T-2")
@@ -10396,7 +10451,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn(cue, self.shared_cli(avery, "next")[1])
         self.action(avery, "advance-task", {"id": "T-2", "transition": "start", "note": "Read the sample."})
         ask = self.action(avery, "peer-ask", {
-            "id": "T-2", "transition": "create", "force_delivery": True, "recipient": recipient, "note": "Check the sample.",
+            "id": "T-2", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": recipient, "note": "Check the sample.",
         })
         self.assertEqual(ask["next_step"], "Send one ticket link in the example coordination channel.")
         self.assertIn(cue, self.shared_cli(blake, "next")[1])
@@ -10540,7 +10595,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(self.action(owner, "complete-goal-occurrence", data), original)
             self.assertEqual([item["key"] for item in self.action(owner, "my-goal-occurrences")["items"]], [review])
             review_receipt = self.action(owner, "complete-goal-occurrence", {
-                "id": ticket, "occurrence_key": review, "note": "Approved the next step.", "force_without_assessment": True,
+                "id": ticket, "occurrence_key": review, "note": "Approved the next step.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
             self.assertNotEqual(original["event_id"], review_receipt["event_id"])
             self.assertEqual(self.action(owner, "my-goal-occurrences")["items"], [])
@@ -10580,7 +10635,7 @@ class TasksServiceTest(BackendTestCase):
                 "id": ticket, "occurrence_key": explore["key"], "note": "Record the Explore outcome.",
             })
             review_receipt = self.action(owner, "complete-goal-occurrence", {
-                "id": ticket, "occurrence_key": review["key"], "note": "Record the scheduled Review.", "force_without_assessment": True,
+                "id": ticket, "occurrence_key": review["key"], "note": "Record the scheduled Review.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
 
         activity = f"/api/v1/tasks/{ticket}/activity"
@@ -10641,7 +10696,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual((report["completed_checks"], report["outcomes"]), (0, []))
 
             reviewed = self.action(owner, "complete-goal-occurrence", {
-                **work, "occurrence_key": review, "note": "Completed the scheduled Review.", "force_without_assessment": True,
+                **work, "occurrence_key": review, "note": "Completed the scheduled Review.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
             self.assertEqual(occurrences(), [])
             self.assertIs(progression()[reviewed["event_id"]]["goal_review_completed"], True)
@@ -10674,7 +10729,7 @@ class TasksServiceTest(BackendTestCase):
         def complete(item, note):
             return self.action(owner, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": item["key"], "note": note,
-                **({"force_without_assessment": True} if item["kind"] == "review" else {}),
+                **({"force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."} if item["kind"] == "review" else {}),
             })
 
         with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
@@ -10796,7 +10851,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(self.action(owner, "my-goals")["review_schedules"][ticket], schedule)
             receipt = self.action(owner, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": review["key"], "note": "Reviewed the results.",
-                "force_without_assessment": True,
+                "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
             self.assertEqual(receipt["occurrence_key"], review["key"])
 
@@ -10835,7 +10890,7 @@ class TasksServiceTest(BackendTestCase):
             self.action(owner, "complete-goal-occurrence", complete_explore, status=409)
             receipt = self.action(owner, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": review, "note": "Reviewed the results.",
-                "force_without_assessment": True,
+                "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
             self.assertEqual(receipt["occurrence_key"], review)
             self.assertEqual(keys(), [])
@@ -10927,9 +10982,9 @@ class TasksServiceTest(BackendTestCase):
         first = day + "T15:00:00Z"
         due = day + "T16:00:00Z"
         interval = {"id": "T-1", "occurrence_key": f"review:T-1:{first}",
-                    "note": "The hourly observation is complete.", "force_without_assessment": True}
+                    "note": "The hourly observation is complete.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."}
         deadline = {"id": "T-2", "occurrence_key": f"review:T-2:{day}",
-                    "note": "The outstanding deadline is reviewed.", "force_without_assessment": True}
+                    "note": "The outstanding deadline is reviewed.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."}
 
         def action(name, data=None, **options):
             return self.action(owner, name, data, **options)
@@ -11030,7 +11085,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertIn(review["key"], {item.get("occurrence_key") for item in mixed["ranked_items"]})
             self.assertEqual(self.call(owner, detail).json["goal_occurrences"], [review])
             reviewed = self.call(owner, complete, method="POST", json={
-                "occurrence_key": review["key"], "note": "Keep the published result.", "force_without_assessment": True,
+                "occurrence_key": review["key"], "note": "Keep the published result.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             }).json
             self.assertNotEqual(reviewed["event_id"], original["event_id"])
             self.assertEqual(self.call(owner, detail).json["goal_occurrences"], [])
@@ -11880,7 +11935,7 @@ class TasksServiceTest(BackendTestCase):
             for occurrence in self.action(owner, "my-goal-occurrences")["items"]:
                 self.action(owner, "complete-goal-occurrence", {
                     "id": goal, "occurrence_key": occurrence["key"], "note": "Checked April 1.",
-                    **({"force_without_assessment": True} if occurrence["kind"] == "review" else {}),
+                    **({"force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."} if occurrence["kind"] == "review" else {}),
                 })
             command("park", goal, note, "--link", "Prior review", evidence)
             prior = activity(goal)
@@ -12622,7 +12677,7 @@ class TasksServiceTest(BackendTestCase):
                          else f"{path}/requests/{ask}/resolve")
                 first = self.call(recipient, route, method="POST", json=payload, status=400).json
                 self.assertEqual(first.get("code"), "TEXT_LENGTH_CONFIRMATION_REQUIRED")
-                confirmed = {**payload, "force_text": True}
+                confirmed = {**payload, "force_text": True, "force_text_reason": "Keep the full fixture text."}
                 self.call(hidden_human if carrier == "inbox" else hidden,
                           route, method="POST", json=confirmed, status=404)
                 self.action(hidden, "resolve-ticket-ask", {"id": ticket, "request_id": ask, **confirmed}, status=404)
@@ -12634,7 +12689,7 @@ class TasksServiceTest(BackendTestCase):
                     code, output, errors = self.shared_cli(owner, *args)
                     self.assertNotEqual(code, 0)
                     self.assertIn("--force-text", errors)
-                    code, output, errors = self.shared_cli(owner, *args, "--force-text")
+                    code, output, errors = self.shared_cli(owner, *args, "--force-text", "--force-text-reason", "Keep the full fixture text.")
                     self.assertEqual((code, errors), (0, ""))
                     receipt = json.loads(output)
                 else:
@@ -17077,7 +17132,7 @@ class TasksServiceTest(BackendTestCase):
         def deliver(note, *, title="Original sample", project="T"):
             source = create(title, project)
             request = peer(owner, source, "create", note="Verify the sample.", recipient=responder_id,
-                           force_delivery=True).split()[0]
+                           force_delivery=True, force_delivery_reason="Deliver the fixture verification request.").split()[0]
             start(responder, request)
             peer(responder, request, "result", note=note, url=result_url, label="Responder evidence")
             return source, request
@@ -17320,7 +17375,7 @@ class TasksServiceTest(BackendTestCase):
             self.action(owner, "create-task", {"title": title, "step": "Check it."})
             self.action(owner, "advance-task", {"id": f"T-{number}", "transition": "start", "note": "Check it."})
         self.action(owner, "create-task", {"project": "COURSE", "title": "Course task", "step": "Read it."})
-        self.action(owner, "peer-ask", {"id": "T-1", "transition": "create", "force_delivery": True, "recipient": peer_id, "note": "Review this."})
+        self.action(owner, "peer-ask", {"id": "T-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": peer_id, "note": "Review this."})
         work = self.call(peer, "/api/v1/notifications/work").json["items"]
         request_key = next(item["key"] for item in work if item["title"] == "Review this")
         self.action(peer, "advance-task", {"id": request_key, "transition": "start", "note": "Checking."})
@@ -17361,7 +17416,7 @@ class TasksServiceTest(BackendTestCase):
             })["receipt"].split()[0]
             advance(owner, source, "start", "Ask for a review.")
             request = self.action(owner, "peer-ask", {
-                "id": source, "transition": "create", "force_delivery": True, "recipient": peer_id, "note": "Verify the receipt.",
+                "id": source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": peer_id, "note": "Verify the receipt.",
             })["receipt"].split()[0]
             if start:
                 advance(peer, request, "start", "Verify the receipt.")
@@ -17482,7 +17537,10 @@ class TasksServiceTest(BackendTestCase):
         self.action(avery, "create-task", {"title": "Team sample", "step": "Read the sample."})
         self.action(avery, "advance-task", {"id": "T-2", "transition": "start", "note": "Inspecting the sample."})
         self.action(local, "record-activity", {"id": "T-1", "note": "Confirmed the sample fields."}, headers=trusted)
-        self.action(avery, "record-activity", {"id": "T-1", "note": "Question about the export."})
+        self.action(avery, "record-activity", {
+            "id": "T-1", "note": "Question about the export.",
+            "force": True, "force_reason": "Attach the export question to the original report.",
+        })
 
         def tasks_by_owner():
             rows = self.call(sam, "/api/v1/reports?view=active").json["items"]
@@ -17783,7 +17841,7 @@ class TasksServiceTest(BackendTestCase):
         requests = []
         for source in (first_work, second_work):
             requests.append(self.action(avery, "peer-ask", {
-                "id": source, "transition": "create", "force_delivery": True, "recipient": blake_id, "note": "Check the fixture.",
+                "id": source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": "Check the fixture.",
             })["receipt"].split()[0])
         request_rows = pages(asks, scope="all")
         self.assertEqual([row["source_key"] for row in request_rows], [second_work, first_work])
@@ -18245,7 +18303,7 @@ class TasksServiceTest(BackendTestCase):
             "title": "Source for a linked request", "step": "Prepare a sample.",
         })["receipt"].split()[0]
         request_ticket = self.action(avery, "peer-ask", {
-            "id": source, "transition": "create", "force_delivery": True, "recipient": blake_id, "note": "Review the sample.",
+            "id": source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": "Review the sample.",
         })["receipt"].split()[0]
         for ticket in (watched_wait, request_ticket):
             self.call(sam, f"/api/v1/tasks/{ticket}/watch", method="POST", headers=origin, json={"watch": True})
@@ -19255,7 +19313,7 @@ class TasksServiceTest(BackendTestCase):
         def ask(project, note, **fields):
             source = self.action(owner, "create-task", {"project": project, "title": "Prepare the export", "step": "Prepare it."})
             key = source["receipt"].split()[0]
-            created = self.action(owner, "peer-ask", {"id": key, "transition": "create", "force_delivery": True,
+            created = self.action(owner, "peer-ask", {"id": key, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
                                                        "recipient": recipient_id, "note": note, **fields})
             return created["receipt"].split()[0]
 
@@ -19315,7 +19373,7 @@ class TasksServiceTest(BackendTestCase):
         note = f"Rebind exact PR #126 review to {'a' * 40} on {'b' * 40}. README and public HTML match."
         for opener in ("Please re-review", "Could you review", "Independently rereview"):
             self.assertEqual(request_title(f"{opener} PR #126 at {'a' * 40}.", "Review the change"), "Review PR #126")
-        self.action(owner, "peer-ask", {"id": "T-1", "transition": "create", "force_delivery": True, "recipient": reviewer_id, "note": note})
+        self.action(owner, "peer-ask", {"id": "T-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": reviewer_id, "note": note})
 
         def detail():
             return self.call(owner, "/api/v1/tasks/T-2").json["task"]
@@ -19338,7 +19396,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(detail()["title"], "Verify refreshed demo metadata")
 
         self.action(owner, "create-task", {"title": "Publish the next demo", "step": "Prepare."})
-        self.action(owner, "peer-ask", {"id": "T-3", "transition": "create", "force_delivery": True, "recipient": reviewer_id, "note": note})
+        self.action(owner, "peer-ask", {"id": "T-3", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": reviewer_id, "note": note})
         self.action(owner, "peer-ask", {"id": "T-4", "transition": "cancel", "note": "Use the next revision."})
         with closing(self.connect()) as db, transaction(db):
             db.execute("UPDATE tasks SET title = ? WHERE id = 4", (old_title,))
@@ -19361,12 +19419,12 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("DM the recipient", response["error"])
         self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["task"], before)
         action(agent, "task", query_string={"id": "T-2"}, status=404)
-        sent = self.call(owner, path, method="POST", json={**draft, "force_delivery": True}).json
+        sent = self.call(owner, path, method="POST", json={**draft, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."}).json
         self.assertIn("T-2 · Peer request opened", sent["receipt"])
         self.assertEqual(action(agent, "task", query_string={"id": "T-2"})["task"]["title"], draft["title"])
         action(agent, "peer-ask", {"id": "T-2", "transition": "cancel", "title": "Rejected title",
                                    "note": "This draft should fail."}, status=400)
-        receipt = self.call(owner, path, method="POST", json={**draft, "force_delivery": True}).json
+        receipt = self.call(owner, path, method="POST", json={**draft, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."}).json
         self.assertEqual(receipt["receipt"], "T-2 · Existing peer request")
         linked = action(agent, "task", query_string={"id": "T-2"})["task"]
         self.assertEqual((linked["state"], linked["dri"]), ("ready", recipient))
@@ -19376,10 +19434,10 @@ class TasksServiceTest(BackendTestCase):
         path = "/api/v1/tasks/T-3/peer-ask"
         warning = self.call(owner, path, method="POST", json=draft, status=400).json
         self.assertEqual(warning["field"], "note")
-        warning = self.call(owner, path, method="POST", json={**draft, "force_text": True}, status=409).json
+        warning = self.call(owner, path, method="POST", json={**draft, "force_text": True, "force_text_reason": "Keep the full fixture text."}, status=409).json
         self.assertEqual(warning["code"], "confirm_peer_delivery")
         sent = self.call(owner, path, method="POST",
-                         json={**draft, "force_text": True, "force_delivery": True}).json
+                         json={**draft, "force_text": True, "force_text_reason": "Keep the full fixture text.", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."}).json
         self.assertIn("T-4 · Peer request opened", sent["receipt"])
         saved = action(agent, "task", query_string={"id": "T-4"})["task"]
         self.assertEqual(saved["note"], draft["note"].strip())
@@ -19432,8 +19490,8 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(code, 1)
             self.assertIn("--force-delivery", error)
             self.action(avery, "task", query_string={"id": "T-2"}, status=404)
-            confirmed = self.shared_cli(avery, *peer, "--force-delivery")
-            retry = self.shared_cli(avery, *peer, "--force-delivery")
+            confirmed = self.shared_cli(avery, *peer, "--force-delivery", "--force-delivery-reason", "Deliver this fixture request.")
+            retry = self.shared_cli(avery, *peer, "--force-delivery", "--force-delivery-reason", "Deliver this fixture request.")
             self.assertIn("T-2 · Peer request opened", confirmed[1])
             self.assertIn("T-2 · Existing peer request", retry[1])
             self.assertEqual(self.shared_cli(avery, *attention)[0], 0)
@@ -19528,7 +19586,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.action(owner, "task", query_string={"id": source_key})["task"]["state"], "ready")
 
         peer_key = self.action(owner, "peer-ask", {**draft, "id": source("Ask another Avery"),
-                                                  "recipient": peer_id, "force_delivery": True})["receipt"].split()[0]
+                                                  "recipient": peer_id, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."})["receipt"].split()[0]
         self.assertEqual(set(request_log()), {peer_key, request_key})
         other = request_log()[peer_key]
         self.assertEqual((other["requester"], other["recipient"]), (owner_id, peer_id))
@@ -19550,13 +19608,13 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual((candidate["key"], candidate["ask_recipient"]), ("T-1", blake_id))
         self.assertNotIn("wait_review", self.action(cedar, "my-next"))
 
-        created = {"id": "T-1", "transition": "create", "force_delivery": True, "recipient": blake_id, "note": "Review the sample."}
+        created = {"id": "T-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": "Review the sample."}
         self.action(cedar, "peer-ask", created, status=403)
         ask_args = ("peer-ask", "create", "T-1", "Review the sample.", "--to", "Blake", "--title", "Verify the sample")
         code, _, errors = self.shared_cli(avery, *ask_args)
         self.assertEqual(code, 1)
         self.assertIn("--force-delivery", errors)
-        code, output, errors = self.shared_cli(avery, *ask_args, "--force-delivery")
+        code, output, errors = self.shared_cli(avery, *ask_args, "--force-delivery", "--force-delivery-reason", "Deliver this fixture request.")
         self.assertEqual((code, errors), (0, ""))
         self.assertIn("T-2 · Peer request opened", output)
         self.assertIn("When Raft is available and the recipient still needs a notice", output)
@@ -19592,7 +19650,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("Ready pickup ·", output)
         self.assertEqual(read(2)["state"], "in_progress")
         self.action(blake, "peer-ask", {
-            "id": "T-2", "transition": "create", "recipient": avery_id, "note": "Need the updated sample.", "force_delivery": True,
+            "id": "T-2", "transition": "create", "recipient": avery_id, "note": "Need the updated sample.", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
         })
         paused = read(2)
         self.assertEqual((paused["state"], paused["peer_request"]["phase"]), ("waiting", "in_progress"))
@@ -19703,7 +19761,7 @@ class TasksServiceTest(BackendTestCase):
         source = add(avery, "Request a result from Blake")
         self.action(avery, "advance-task", {"id": source, "transition": "start", "note": "Prepare the sample."})
         requested = self.action(avery, "peer-ask", {
-            "id": source, "transition": "create", "force_delivery": True, "recipient": blake_id, "note": "Test the sample.",
+            "id": source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": "Test the sample.",
         })
         self.assertNotIn("next_action", requested)
         request_ticket = requested["receipt"].split()[0]
@@ -19747,7 +19805,7 @@ class TasksServiceTest(BackendTestCase):
             "id": "T-1", "worker": blake_id, "role": "review", "brief": "Check the fixture.",
         })
         requested = {
-            "id": "T-1", "transition": "create", "force_delivery": True, "recipient": blake_id, "note": "Check the fixture.", "review": "W-1",
+            "id": "T-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": "Check the fixture.", "review": "W-1",
         }
         self.assertEqual(self.action(avery, "peer-ask", requested)["receipt"], "T-2 · Existing peer request")
         self.assertEqual(self.action(avery, "peer-ask", requested)["receipt"], "T-2 · Existing peer request")
@@ -19816,7 +19874,7 @@ class TasksServiceTest(BackendTestCase):
                 "project": project, "title": f"Review the {project} sample", "step": "Read the draft.",
             })
             self.action(avery, "peer-ask", {
-                "id": original, "transition": "create", "force_delivery": True, "recipient": blake_id, "note": "Private request note.",
+                "id": original, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": "Private request note.",
             })
             self.action(blake, "advance-task", {"id": request, "transition": "start", "note": "Reviewing."})
             self.assertEqual(self.call(reader, route, query_string={"project": project}).json, {"items": []})
@@ -19851,7 +19909,7 @@ class TasksServiceTest(BackendTestCase):
                 "project": project, "title": f"Review sample {number}", "step": "Read the draft.",
             })
             self.action(avery, "peer-ask", {
-                "id": source, "transition": "create", "force_delivery": True, "recipient": blake_id, "note": "Read the private outline.",
+                "id": source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": "Read the private outline.",
             })
             return f"{project}-{number + 1}"
 
@@ -19927,7 +19985,7 @@ class TasksServiceTest(BackendTestCase):
 
         def ask(source, note="Check the example."):
             return self.action(avery, "peer-ask", {
-                "id": source, "transition": "create", "force_delivery": True, "recipient": blake_id, "note": note,
+                "id": source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": note,
             })["receipt"].split()[0]
 
         source = create("Check the sample")
@@ -20149,7 +20207,7 @@ class TasksServiceTest(BackendTestCase):
         self.action(avery, "create-task", {"project": "COURSE", "title": "Source ticket", "step": "Check."})
         self.action(avery, "peer-ask", {
             "id": "COURSE-1", "transition": "create", "recipient": blake_id,
-            "note": "Review the source ticket.", "force_delivery": True,
+            "note": "Review the source ticket.", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
         })
         self.assertEqual(self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]["state"], "ready")
         self.action(blake, "advance-task", {"id": "COURSE-2", "transition": "start", "note": "Working."})
@@ -20177,7 +20235,7 @@ class TasksServiceTest(BackendTestCase):
 
         offer = rejected["escalation"]
         data = {"id": "COURSE-1", "prerequisite_ticket": "COURSE-2", "source_event": offer["source_event"],
-                "note": offer["note"], "force_delivery": True}
+                "note": offer["note"], "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."}
         self.action(avery, "escalate-wait-cycle", data)
         after = read_both()
         self.assertEqual(after[2]["task"]["event_id"], before[2]["task"]["event_id"])
@@ -20222,7 +20280,7 @@ class TasksServiceTest(BackendTestCase):
         warning = self.call(avery, endpoint, method="POST", json=body, status=409).json
         self.assertEqual(warning["code"], "confirm_peer_delivery")
         self.assertEqual(self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]["event_id"], offer["source_event"])
-        self.call(avery, endpoint, method="POST", json={**body, "force_delivery": True})
+        self.call(avery, endpoint, method="POST", json={**body, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."})
         saved = self.action(avery, "task", query_string={"id": "COURSE-1"})["task"]
         self.assertEqual((saved["state"], saved["waiting_on"]), ("waiting", blake_id))
         self.assertIn("already asked", self.call(avery, endpoint, method="POST", json=body).json["receipt"])
@@ -20258,7 +20316,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.call(sam, decisions).json["items"], [])
         second, = self.call(quinn, decisions).json["items"]
         self.assertEqual(second["note"], "Verify the updated fixture.")
-        self.action(avery, "advance-task", {**wait, "on": reviewer, "force_delivery": True}, status=409)
+        self.action(avery, "advance-task", {**wait, "on": reviewer, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."}, status=409)
         self.assertEqual(self.call(quinn, decisions).json["items"][0]["event_id"], second["event_id"])
         self.action(avery, "advance-task", {**wait, "on": sam_id})
         final, = self.call(sam, decisions).json["items"]
@@ -20300,7 +20358,7 @@ class TasksServiceTest(BackendTestCase):
 
         def adopt(source, prerequisite, *, status=200):
             return self.action(owner, "peer-ask", {
-                "id": source, "transition": "create", "recipient": peer_id, "force_delivery": True,
+                "id": source, "transition": "create", "recipient": peer_id, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
                 "note": "Review the existing sample.", "prerequisite_ticket": prerequisite,
             }, status=status)
 
@@ -20353,7 +20411,7 @@ class TasksServiceTest(BackendTestCase):
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare."})
         self.legacy_named_wait("T-1", owner, reviewer, "Review the fixture.")
         retry = {"id": "T-1", "transition": "wait", "note": "Review the edited fixture."}
-        self.action(avery, "advance-task", {**retry, "on": reviewer, "force_delivery": True}, status=409)
+        self.action(avery, "advance-task", {**retry, "on": reviewer, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."}, status=409)
         self.action(avery, "advance-task", {**retry, "blocked_by": "T-2"}, status=409)
         self.assertEqual(self.call(avery, "/api/v1/tasks/2").json["task"]["state"], "ready")
         asks = self.call(avery, "/api/v1/reports/queued-peer-waits").json["items"]
@@ -20370,7 +20428,7 @@ class TasksServiceTest(BackendTestCase):
         self.action(avery, "peer-ask", {"id": "T-2", "transition": "cancel", "note": "Review a new sample."})
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepare the new sample."})
         self.action(avery, "peer-ask", {"id": "T-1", "transition": "create", "recipient": second_reviewer,
-                                       "note": "Review the new sample.", "force_delivery": True})
+                                       "note": "Review the new sample.", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."})
         self.assertEqual(self.call(avery, "/api/v1/tasks/2").json["task"]["display_state"], "closed")
         self.assertEqual(self.action(cedar, "my-next")["work"]["key"], "T-3")
         self.action(cedar, "advance-task", {"id": "T-3", "transition": "start", "note": "Checking."})
@@ -20578,7 +20636,7 @@ class TasksServiceTest(BackendTestCase):
                 ticket = self.action(owner, "create-task", {"title": "Review export", "step": "Review the PR."})["receipt"].split()[0]
                 self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Review the PR."})
                 self.action(owner, "link-reference", {"id": ticket, "label": "PR", "url": pr})
-                request = {"id": ticket, "transition": "create", "force_delivery": True, "recipient": recipient, "note": "Review the PR."}
+                request = {"id": ticket, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": recipient, "note": "Review the PR."}
                 response = self.action(owner, "peer-ask", {
                     **request, "review_pr": pr, "review_head": "a" * 40, "review_base": "b" * 40,
                 }, status=409)
@@ -20675,7 +20733,7 @@ class TasksServiceTest(BackendTestCase):
         self.action(prism, "link-reference", {"id": followup, "label": "Progress PR", "url": pr})
         ask = {
             "id": followup, "transition": "create", "recipient": reviewer,
-            "note": "Review the export.", "title": "Review the export", "force_delivery": True,
+            "note": "Review the export.", "title": "Review the export", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
         }
         explicit = self.action(prism, "peer-ask", ask)["receipt"].split()[0]
         repeated = self.action(prism, "peer-ask", {

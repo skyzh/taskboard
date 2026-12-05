@@ -61,7 +61,10 @@ class FactoryDRITest(service.BackendTestCase):
             fixture.action(manager, "handoff", {
                 "id": ticket, "owner": coordinator_id, "note": "Factory owns this fictional check.",
             })
-        fixture.action(manager, "record-activity", {"id": "T-1", "note": "The dry-run total is 3."})
+        fixture.action(manager, "record-activity", {
+            "id": "T-1", "note": "The dry-run total is 3.",
+            "force": True, "force_reason": "Attach the manager’s dry-run result to the Factory ticket.",
+        })
         decision = board.invoke("task-activity", {"id": "T-1"})["items"][0]
         evidence = f"{service.ORIGIN}{service.BASE}/#event-{decision['id']}-log"
         fixture.action(manager, "create-knowledge", {

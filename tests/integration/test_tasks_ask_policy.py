@@ -233,9 +233,12 @@ def replay_linked_ask_escalation(test, board, app, open_board):
 
 def assert_ask_advisory(test, response):
     test.assertEqual(response["code"], "ASK_ALREADY_PENDING")
-    test.assertEqual(response["feedback"], [{
-        "level": "advisory", "code": response["code"], "message": response["error"], "override": "force",
-    }])
+    feedback, = response["feedback"]
+    test.assertEqual((feedback["level"], feedback["code"], feedback["message"], feedback["override"],
+                      feedback["reason_field"]),
+                     ("advisory", response["code"], response["error"], "force", "force_reason"))
+    test.assertTrue(feedback["retry_example"]["force"])
+    test.assertTrue(feedback["retry_example"]["force_reason"])
 
 
 def replay_ask_advisory(test, board, make_app, open_board):

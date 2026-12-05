@@ -676,7 +676,11 @@ def transition_override(task, action, force_reason):
             f"Confirm {action} only if you intend to act on their behalf. "
             "Retry with --force and --force-reason in the CLI, or force=true and force_reason in signed tools."
         )
-    return {"transition_override": {"action": action, "reason": force_reason, "previous_dri": task["dri"]}}
+    return override_audit(action, force_reason, task["dri"])
+
+
+def override_audit(action, reason, owner):
+    return {"transition_override": {"action": action, "reason": reason, "previous_dri": owner}}
 
 
 def edit_task_details(db, args, links):
@@ -720,6 +724,8 @@ def edit_task_details(db, args, links):
     reference = projects.row_reference(task)
     if not current:
         return f"{reference} · Details unchanged"
+    confirm = getattr(args, "confirm_peer_content", None)
+    override = confirm(db, task) if confirm is not None else {}
     if kind == "milestone" and "title" in current:
         from tasks_goals import goal_rows
 
@@ -735,6 +741,7 @@ def edit_task_details(db, args, links):
     record(db, args.id, "log", args.by, task["state"], "Ticket details updated.", None, links, {
         "activity_details": reason,
         "audit": {"action": "edit-task-details", "previous": previous, "current": current},
+        **override,
     })
     return f"{reference} · Details updated"
 
@@ -3156,8 +3163,12 @@ def save_task(db, path, args, links, *, committed_events=None):
                 if args.by != task["dri"]:
                     raise PermissionError("Only the task owner can record watcher measurements.")
                 context["watcher_measurements"] = measurements
+            merge_activity = not (checkpoint or decision or is_knowledge(task))
+            if confirm := getattr(args, "confirm_peer_content", None):
+                if not (merge_activity and merges.merge_details(details) is not None):
+                    context.update(confirm(db, task))
             event_id = record(db, args.id, "log", args.by, task["state"], args.note, None, links, context)
-            if not (checkpoint or decision) and not is_knowledge(task):
+            if merge_activity:
                 merges.apply_activity(db, task, args.by, event_id, details)
             output = f"{projects.row_reference(task)} · {event_label('log', context)}"
         elif args.command == "milestone":

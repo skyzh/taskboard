@@ -39,15 +39,17 @@ export function useTransitionRequest(onChanged, success, onFailure) {
       const textWarning = !body.force_text && textLengthWarning(failure)
       const askWarning = failure.status === 409 && failure.code === 'ASK_ALREADY_PENDING'
       const transitionWarning = failure.status === 409 && failure.code === 'TRANSITION_CONFIRMATION_REQUIRED'
+      const reasonedOverride = failure.reasonedOverride
       const parkWarning = !body.confirm_long_park && failure.status === 409 && failure.suggestedLatestAt
       const deliveryWarning = !body.force_delivery && failure.status === 409 && failure.code === 'confirm_peer_delivery'
       const deliveryMessage = deliveryWarning && 'Taskboard could not verify the agent’s watcher. Pickup may take longer. You can DM the recipient with the ask link after sending.'
       setFeedback({
         error: true, text: [textWarning || deliveryMessage || failure.message,
           askPolicyFeedback(failure.askPolicy)].filter(Boolean).join(' '),
-        ...((textWarning || askWarning || transitionWarning || deliveryWarning || parkWarning) && {
+        ...((reasonedOverride || textWarning || askWarning || transitionWarning || deliveryWarning || parkWarning) && {
           pendingRequest: textWarning ? { ...pendingRequest, confirmedTextLimit: failure.limit } : pendingRequest,
         }),
+        ...(reasonedOverride && { reasonedOverride }),
         ...(textWarning && { confirmTextLength: true }),
         ...(askWarning && { confirmAsk: true }),
         ...(deliveryWarning && { confirmDelivery: true }),
@@ -55,7 +57,7 @@ export function useTransitionRequest(onChanged, success, onFailure) {
         ...(body.transition === 'wait' && failure.status === 409
           && failure.code === 'WAIT_DEPENDENCY_CYCLE' && { waitCycle: failure.waitCycle }),
       })
-      if (forceReason && !textWarning && !askWarning && !transitionWarning) setForceReason('')
+      if (forceReason && (reasonedOverride || (!textWarning && !askWarning && !transitionWarning))) setForceReason('')
       onFailure?.(failure)
     } finally {
       setSaving(false)
@@ -70,13 +72,20 @@ export function useTransitionRequest(onChanged, success, onFailure) {
     },
     retry() {
       if (saving || !warning) return
-      if (feedback.confirmTextLength) return send({ ...warning, body: { ...warning.body, force_text: true } })
-      if (feedback.confirmDelivery) return send({ ...warning, body: { ...warning.body, force_delivery: true } })
-      if (feedback.suggestedLatestAt) return send({ ...warning, body: { ...warning.body, confirm_long_park: true } })
+      const override = feedback.reasonedOverride
+      if (!override) {
+        if (feedback.confirmTextLength) return send({ ...warning, body: { ...warning.body, force_text: true } })
+        if (feedback.confirmDelivery) return send({ ...warning, body: { ...warning.body, force_delivery: true } })
+        if (feedback.suggestedLatestAt) return send({ ...warning, body: { ...warning.body, confirm_long_park: true } })
+      }
       const reason = forceReason.trim()
       if (reason) {
-        const body = { ...warning.body, force: true, force_reason: reason }
-        if (body.force_text && [...reason].length > (warning.confirmedTextLimit ?? recommendedTextLength)) delete body.force_text
+        const { flag = 'force', reason: reasonField = 'force_reason' } = override || {}
+        const body = { ...warning.body, [flag]: true, [reasonField]: reason }
+        if (flag === 'force' && body.force_text && [...reason].length > (warning.confirmedTextLimit ?? recommendedTextLength)) {
+          delete body.force_text
+          delete body.force_text_reason
+        }
         return send({ ...warning, body })
       }
     },
@@ -95,19 +104,20 @@ function ParkAdvisoryMessage({ at }) {
 export default function TransitionFeedback({ mutation, stableSuccess = false }) {
   const { feedback, saving, forceReason, setForceReason, retry, clear } = mutation
   const suggested = feedback?.suggestedLatestAt
+  const reasoned = feedback?.reasonedOverride
   return (
     <>
       {stableSuccess && <StableActionStatus message={feedback?.error ? null : feedback?.text} receiptKey={feedback} />}
       {feedback && (!stableSuccess || feedback.error) && <p role={feedback.error ? 'alert' : 'status'}>{suggested
         ? <ParkAdvisoryMessage at={suggested} />
         : feedback.text}</p>}
-      {feedback?.confirmTextLength ? <>
+      {feedback?.confirmTextLength && !reasoned ? <>
         <button type="button" disabled={saving} onClick={retry}>Keep full text</button>
         <button type="button" disabled={saving} onClick={clear}>Edit text</button>
-      </> : feedback?.confirmDelivery ? <>
+      </> : feedback?.confirmDelivery && !reasoned ? <>
         <button type="button" disabled={saving} onClick={retry}>Send anyway</button>
         <button type="button" disabled={saving} onClick={clear}>Back to draft</button>
-      </> : suggested ? <>
+      </> : suggested && !reasoned ? <>
         <button type="button" disabled={saving} onClick={retry}>Keep later time</button>
         <button type="button" disabled={saving} onClick={clear}>Change time</button>
       </> : feedback?.pendingRequest && <>

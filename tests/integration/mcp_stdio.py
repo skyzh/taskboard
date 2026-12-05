@@ -336,6 +336,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(error.code, 400)
                     expected = json.load(error)["feedback"]
                 self.assertEqual((expected[0]["level"], expected[0]["override"]), ("advisory", "force_text"))
+                self.assertEqual(expected[0]["reason_field"], "force_text_reason")
                 terminal = cli(python, ROOT, environment, "start", "T-1", note)
                 self.assertEqual((terminal.returncode, terminal.stdout), (1, ""))
                 self.assertIn("Advisory [TEXT_LENGTH_CONFIRMATION_REQUIRED]", terminal.stderr)
@@ -348,8 +349,11 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     advisory = await client.call_tool("taskboard_start", parameters)
                     self.assertTrue(advisory.is_error)
                     self.assertEqual(advisory.structured_content, {"status": 400, "feedback": expected})
+                    missing = await client.call_tool("taskboard_start", {**parameters, "force_text": True})
+                    self.assertTrue(missing.is_error)
+                    self.assertEqual(missing.structured_content["feedback"][0]["code"], "ADVISORY_REASON_REQUIRED")
                     self.assertEqual(io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"], before)
-                    saved = await client.call_tool("taskboard_start", {**parameters, "force_text": True})
+                    saved = await client.call_tool("taskboard_start", {**parameters, "force_text": True, "force_text_reason": "Keep the full fixture text."})
                     self.assertFalse(saved.is_error, saved.content)
                     self.assertIn("T-1", saved.structured_content["receipt"])
                     self.assertEqual(len(io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]),
@@ -448,7 +452,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(held.structured_content, {"status": 409, "feedback": feedback})
                     offers = io_action(origin, "my-goal-occurrences", cookie=cookie)["items"]
                     self.assertIn(review["key"], {item["key"] for item in offers})
-                    forced = await client.call_tool(tool, {**payload, "force_without_assessment": True})
+                    forced = await client.call_tool(tool, {**payload, "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."})
                     self.assertFalse(forced.is_error, forced.content)
                     self.assertEqual(forced.structured_content, io_action(origin, "complete-goal-occurrence",
                                                                         cookie=cookie, data=body))
@@ -1762,7 +1766,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((current["state"], current["note"]), ("in_progress", "Check the independent report."))
 
                     await reject(owner, "wait", "blocking ticket or open a peer request", **proposed, on=blake_id)
-                    await reject(owner, "wait", "Provide a reason with force=true", **proposed, on=blake_id, force=True)
+                    await reject(owner, "wait", "Provide a nonblank force_reason", **proposed, on=blake_id, force=True)
                     reason = "The verified fixture agent controls the exceptional trigger."
                     await saved(owner, "wait", **proposed, on=blake_id, force=True, force_reason=reason)
                     exception = team_detail("T-1")
@@ -1970,7 +1974,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertNotEqual(unconfirmed.returncode, 0)
                     self.assertIn("4,000", unconfirmed.stderr)
                     long_proposal = json.loads(cli_success(python, ROOT, environment, *long_args,
-                                                           "--wait-file", str(proposal_file), "--force-text"))
+                                                           "--wait-file", str(proposal_file), "--force-text", "--force-text-reason", "Keep the full fixture text."))
                     self.assertEqual((await saved(client, "taskboard_wait_verification", ticket=ticket,
                                                   attempt_id=long_proposal["attempt_id"]))["attempt"]["wait"], long_draft)
 
@@ -2521,10 +2525,13 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     rejected = await owner.call_tool("taskboard_ask_agent", draft)
                     self.assertTrue(rejected.is_error)
                     self.assertIn("force_delivery", rejected.content[0].text)
+                    missing = await owner.call_tool("taskboard_ask_agent", {**draft, "force_delivery": True})
+                    self.assertTrue(missing.is_error)
+                    self.assertEqual(missing.structured_content["feedback"][0]["reason_field"], "force_delivery_reason")
                     self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": "T-1"}), before)
-                    sent = await owner.call_tool("taskboard_ask_agent", {**draft, "force_delivery": True})
+                    sent = await owner.call_tool("taskboard_ask_agent", {**draft, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."})
                     self.assertFalse(sent.is_error, sent.content)
-                    retry = await owner.call_tool("taskboard_ask_agent", {**draft, "force_delivery": True})
+                    retry = await owner.call_tool("taskboard_ask_agent", {**draft, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."})
                     self.assertFalse(retry.is_error, retry.content)
                     reference = sent.structured_content["receipt"].split()[0]
                     self.assertEqual(retry.structured_content["receipt"], f"{reference} · Existing peer request")
@@ -3048,7 +3055,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 saved = action("complete-goal-occurrence", {
                     "id": standing, "occurrence_key": review["key"], "note": "Verified the sampling result.",
                     "url": "https://example.test/sampling", "label": "Sample",
-                    "force_without_assessment": True,
+                    "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
                 })
 
                 def migrate(*options):
@@ -3604,17 +3611,21 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("COURSE-2 · Ready", cli_success(python, ROOT, environment, "show", ticket))
 
         correction = {"title": "Verify the fixture outcome", "brief": "", "reason": "Clarify scope."}
-        edited = await reviewer.call_tool("taskboard_edit_ticket", {"ticket": ticket, **correction})
+        edited = await reviewer.call_tool("taskboard_edit_ticket", {
+            "ticket": ticket, **correction, "force": True, "force_reason": "Correct the title using the reviewed scope.",
+        })
         self.assertFalse(edited.is_error, edited.content)
         self.assertEqual(edited.structured_content["receipt"], f"{ticket} · Details updated")
         expected_actor = io_action(origin, "context", cookie=blake_cookie)["actor"]["id"]
         mcp_event, = io_action(origin, "task-activity", cookie=cookie, query={"id": ticket, "limit": 1})["items"]
         self.assertEqual(mcp_event["actor"], expected_actor)
         with request(origin, MOUNT + f"/api/v1/tasks/{ticket}/details", cookie=blake_cookie,
-                     data={"brief": "Retain the signed response.", "reason": "Add evidence."}) as response:
+                     data={"brief": "Retain the signed response.", "reason": "Add evidence.",
+                           "force": True, "force_reason": "Attach the reviewed response to the owner’s ticket."}) as response:
             self.assertEqual(json.load(response)["receipt"], f"{ticket} · Details updated")
         output = cli_success(python, ROOT, {**environment, "TASKBOARD_COMPAT_COOKIE": blake_cookie},
-                             "edit", ticket, "Clear the temporary brief.", "--brief", "")
+                             "edit", ticket, "Clear the temporary brief.", "--brief", "", "--force", "--force-reason",
+                             "The signed response is preserved in Activity.")
         self.assertIn("Details updated", output)
         records = io_action(origin, "task-activity", cookie=cookie, query={"id": ticket, "limit": 3})["items"]
         self.assertEqual([event["actor"] for event in records], [expected_actor] * 3)
@@ -3652,12 +3663,19 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(rejected.is_error)
         self.assertIn("force_text=true", rejected.content[0].text)
         self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket})["brief"], "")
-        saved = await owner.call_tool("taskboard_edit_ticket", {**fields, "force_text": True})
+        saved = await owner.call_tool("taskboard_edit_ticket", {**fields, "force_text": True, "force_text_reason": "Keep the full fixture text."})
         self.assertFalse(saved.is_error, saved.content)
         self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket})["brief"], long_text)
-        checkpoint = await reviewer.call_tool("taskboard_checkpoint", {
+        checkpoint_fields = {
             "ticket": ticket, "note": "Resume on the signed fixture.", "details": "Use the checked fixture because it is repeatable.",
             "label": "Fixture evidence", "url": "https://example.test/fixture",
+        }
+        rejected = await reviewer.call_tool("taskboard_checkpoint", checkpoint_fields)
+        self.assertTrue(rejected.is_error)
+        self.assertEqual(rejected.structured_content["feedback"][0]["code"], "PEER_CONTENT_CONFIRMATION_REQUIRED")
+        reason = "Record the reviewer’s repeatability finding before the owner resumes."
+        checkpoint = await reviewer.call_tool("taskboard_checkpoint", {
+            **checkpoint_fields, "force": True, "force_reason": reason,
         })
         self.assertFalse(checkpoint.is_error, checkpoint.content)
         self.assertEqual(checkpoint.structured_content["receipt"], f"{ticket} · Checkpoint")
@@ -3666,6 +3684,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         event, = view.structured_content["items"]
         self.assertEqual((event["action"], event["label"], event["actor"]), ("log", "Checkpoint", expected_actor))
         self.assertIs(event["context"]["checkpoint"], True)
+        self.assertEqual(event["context"]["transition_override"]["reason"], reason)
         self.assertEqual(event["details"], "Use the checked fixture because it is repeatable.")
         self.assertEqual(io_action(origin, "task", cookie=cookie, query={"id": ticket})["task"], stored["task"])
 
@@ -3674,6 +3693,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         })["id"]
         edited = await reviewer.call_tool("taskboard_edit_ticket", {
             "ticket": entry, "brief": "Review the verified outcome.", "reason": "Record the checked result.",
+            "force": True, "force_reason": "Record the checked result before a maintainer is assigned.",
         })
         self.assertFalse(edited.is_error, edited.content)
         self.assertEqual(edited.structured_content["receipt"], f"{entry} · Details updated")
@@ -3829,7 +3849,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
         review, = [item for item in offered if item["ticket"] == standing and item["kind"] == "review"]
         completed = {"ticket": standing, "occurrence_key": review["key"], "note": "Checked this scheduled slot."}
         first_receipt = await owner.call_tool("taskboard_complete_goal_occurrence", {
-            **completed, "force_without_assessment": True,
+            **completed, "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         })
         second_receipt = await owner.call_tool("taskboard_complete_goal_occurrence", completed)
         self.assertFalse(first_receipt.is_error, first_receipt.content)

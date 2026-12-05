@@ -349,7 +349,7 @@ def replay_resumed_ready_order(test, board, app, connect):
         })
         change(owner_client, asked, "start")
         ordinary = board.action(owner_client, "peer-ask", {
-            "id": asked, "transition": "create", "force_delivery": True,
+            "id": asked, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
             "recipient": reviewer, "note": "Send an ordinary update.",
         })["receipt"].split()[0]
         change(reviewer_client, ordinary, "start")

@@ -38,7 +38,7 @@ def replay_goal_work_setup(test, board, app, connect):
         prior_key = f"review:{ticket}:2030-04-01"
         prior = board.action(owner, "complete-goal-occurrence", {
             "id": ticket, "occurrence_key": prior_key, "note": "Recorded the previous Review.",
-            "force_without_assessment": True,
+            "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         })
         for work in tickets:
             board.action(owner, "advance-task", {"id": work, "transition": "start", "note": "Work is active."})

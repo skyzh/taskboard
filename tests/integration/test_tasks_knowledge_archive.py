@@ -154,7 +154,10 @@ def replay_knowledge_archive(test, board, app, open_board):
     archive(maintainer, entry, True, 0, status=409)
     test.assertIn(entry, {row["key"] for row in listing()})
     test.assertTrue(action(maintainer, "knowledge-stage-review", **stage_fields)["can_reconcile"])
-    action(manager, "edit-task-details", {"id": entry, "brief": "Updated after unarchive.", "reason": "Check edit."})
+    action(manager, "edit-task-details", {
+        "id": entry, "brief": "Updated after unarchive.", "reason": "Check edit.",
+        "force": True, "force_reason": "Record the restoration update to the maintainer’s entry.",
+    })
     test.assertEqual(detail(anonymous, entry)["summary"], "Updated after unarchive.")
     legacy_tag = {"id": work, "tag": "decision-record", "action": "add"}
     action(maintainer, "task-tag", legacy_tag, status=409)

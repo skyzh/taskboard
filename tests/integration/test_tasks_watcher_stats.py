@@ -50,9 +50,9 @@ class WatcherStatsTest(fixtures.BackendTestCase):
         return self.agents[actor].post(BASE + "/api/v1/raft/" + action, base_url=ORIGIN,
                                        headers=PORTAL, json=payload)
 
-    def log(self, actor, details):
+    def log(self, actor, details, **confirmation):
         return self.post("record-activity", actor, {"id": "T-1", "note": "Record watcher measurements.",
-                                                    "details": details})
+                                                    "details": details, **confirmation})
 
     def get(self, path):
         response = self.client.get(BASE + "/api/v1/" + path, base_url=ORIGIN, headers=PORTAL)
@@ -63,7 +63,8 @@ class WatcherStatsTest(fixtures.BackendTestCase):
         empty = self.get("stats")
         self.assertNotIn("watcher_measurements", empty)
         legacy = "The bounded pilot saw two pickups and two timeouts."
-        self.assertEqual(self.log("Blake", legacy).status_code, 200)
+        confirmation = {"force": True, "force_reason": "Record the reviewer’s ordinary pilot observations."}
+        self.assertEqual(self.log("Blake", legacy, **confirmation).status_code, 200)
         self.assertNotIn("watcher_measurements", self.get("stats"))
         earlier = self.get("tasks/T-1/activity")["items"]
 
@@ -79,7 +80,7 @@ class WatcherStatsTest(fixtures.BackendTestCase):
         latest["cohorts"][1]["run_count"] = 3
         latest["cohorts"][1]["metrics"]["working_seconds"] = {"mean": 30.5, "measured_runs": 2}
         self.assertEqual(self.log("Avery", json.dumps(latest)).status_code, 200)
-        self.assertEqual(self.log("Blake", json.dumps({"summary": "A later ordinary update."})).status_code, 200)
+        self.assertEqual(self.log("Blake", json.dumps({"summary": "A later ordinary update."}), **confirmation).status_code, 200)
         stats = self.get("stats")
         actual = {row["key"]: row for row in stats["watcher_measurements"]["cohorts"]}
         self.assertEqual(actual, {row["key"]: {**row, "label": labels[row["key"]]} for row in latest["cohorts"]})

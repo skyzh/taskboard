@@ -985,7 +985,7 @@ class InboxBatchTest(service.BackendTestCase):
         def complete(ticket, key):
             return action("complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": key, "note": "Record verified fixture evidence.",
-                **({"force_without_assessment": True} if key.startswith("review:") else {}),
+                **({"force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."} if key.startswith("review:") else {}),
             }, write=True)["event_id"]
 
         def signed():
@@ -1916,7 +1916,7 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(started["start_event_id"], fixture.service.task_event(board.client, ready)["event"])
         board.invoke("complete-goal-occurrence", {
             "id": goal, "occurrence_key": review, "note": "Record the separate signed Review.",
-            "force_without_assessment": True,
+            "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         }, write=True)
         remaining = board.invoke("my-goal-occurrences", {})["items"]
         self.assertEqual([item["key"] for item in remaining], [explore])
@@ -2171,7 +2171,7 @@ class InboxBatchTest(service.BackendTestCase):
                 for member in members:
                     receipt = fixture.board.invoke("complete-goal-occurrence", {
                         "id": member["ticket"], "occurrence_key": member["key"], "note": "Verified the signed slot.",
-                        **({"force_without_assessment": True} if member["kind"] == "goal_review" else {}),
+                        **({"force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."} if member["kind"] == "goal_review" else {}),
                     }, write=True)
                     if member["kind"] == "goal_review":
                         outcomes.append(receipt["event_id"])
@@ -2259,7 +2259,7 @@ class InboxBatchTest(service.BackendTestCase):
         members = json.loads(self.history(envelope)["members"])
         self.assertEqual([item["key"] for item in members if item["kind"] == "goal_review"], [initial])
         completion = {"id": ticket, "occurrence_key": initial, "note": "Verified the current interval.",
-                      "force_without_assessment": True}
+                      "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."}
         with patch("tasks_core.timestamp", return_value=self.stamp(40)):
             assert_reviews([initial])
             receipt = board.invoke("complete-goal-occurrence", completion, write=True)

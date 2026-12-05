@@ -145,7 +145,10 @@ class StampExtensionTest(fixtures.BackendTestCase):
         if merged:
             self.assertEqual(request["note"], "Stamp approved the merged revision and all required checks passed.")
 
-        fixture.action(reviewer_client, "record-activity", {"id": "T-1", "note": "Checked a second sample."})
+        fixture.action(reviewer_client, "record-activity", {
+            "id": "T-1", "note": "Checked a second sample.",
+            "force": True, "force_reason": "Record the independent second-sample check.",
+        })
         for project in ("T", "SAMPLE"):
             duplicate = fixture.action(owner, "create-task", {
                 "project": project, "title": "Another ticket with the same PR", "step": "Read the sample.",

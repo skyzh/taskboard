@@ -5,6 +5,13 @@ import { useTrackPageRefresh } from './readFeedback.js'
 let activeMutations = 0
 let previewRequest
 const boardReads = new EventTarget()
+const advisoryReasonFields = new Map([
+  ['force', 'force_reason'],
+  ['force_text', 'force_text_reason'],
+  ['confirm_long_park', 'confirm_long_park_reason'],
+  ['force_delivery', 'force_delivery_reason'],
+  ['force_without_assessment', 'force_without_assessment_reason'],
+])
 
 export function configurePreviewData(readRequest) {
   previewRequest = readRequest
@@ -42,6 +49,10 @@ export async function request(path, { signal, cache, body, method = body ? 'POST
       const error = new Error(typeof message === 'string' ? message : fallback)
       error.status = response.status
       if (typeof data?.code === 'string') error.code = data.code
+      const feedback = Array.isArray(data?.feedback) && data.feedback.find(item =>
+        item?.level === 'advisory' && advisoryReasonFields.has(item.override)
+        && advisoryReasonFields.get(item.override) === item.reason_field)
+      if (feedback) error.reasonedOverride = { flag: feedback.override, reason: feedback.reason_field }
       if (error.code === 'ask_recipient_limit') error.askPolicy = data.ask_policy
       if (error.code === 'PARK_ADVISORY_CONFIRMATION_REQUIRED' && Number.isFinite(Date.parse(data.suggested_latest_at))) {
         error.suggestedLatestAt = data.suggested_latest_at
