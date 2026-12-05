@@ -29,17 +29,17 @@ test('Goal run history counts Review and Advance by day with a single count for 
     { key: 'combined', action: 'review', includes_advance: true, completed_at: completed },
     { key: 'missed', action: 'review', missed_at: '2030-04-04T12:00:00Z' },
   ]
-  const html = renderToStaticMarkup(React.createElement(GoalRuns, { runs, finished: true, separateReviews: true }))
+  const html = renderToStaticMarkup(React.createElement(GoalRuns, { runs, finished: true, hasReviewHistory: true }))
   assert.match(html, /aria-label="Review and Advance runs by day"/)
   assert.match(html, /aria-label="Apr 3, 2030, 3 goal runs"/)
   assert.match(html, /aria-label="Apr 4, 2030, 0 goal runs"/)
-  assert.match(html, /<summary>Advance run details<\/summary>/)
-  assert.doesNotMatch(html, /<h3>Review/)
+  assert.match(html, /<summary>Run details<\/summary>/)
+  for (const label of ['Advance', 'Review', 'Advance with Review']) assert.ok(html.includes(`<h3>${label}</h3>`))
   const reviewOnly = renderToStaticMarkup(React.createElement(GoalRuns, {
-    runs: [runs[1]], finished: true, separateReviews: true,
+    runs: [runs[1]], finished: true, hasReviewHistory: true,
   }))
   assert.match(reviewOnly, /aria-label="Apr 3, 2030, 1 goal run"/)
-  assert.doesNotMatch(reviewOnly, /<summary>/)
+  assert.match(reviewOnly, /<summary>Run details<\/summary>.*<h3>Review<\/h3>/)
 })
 
 const review = {
