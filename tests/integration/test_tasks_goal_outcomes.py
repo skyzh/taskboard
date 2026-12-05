@@ -620,7 +620,11 @@ def replay_typed_run_before_wait_review(test, board, app, connect):
         inbox = board.action(owner, "my-next")
         test.assertEqual(inbox["work"], inbox["ranked_items"][0])
         test.assertEqual(inbox["work"]["goal_run"]["key"], run["key"])
-        test.assertIn("start-goal-run", inbox["next_step"])
+        instruction = inbox["next_step"]
+        test.assertIn(f"start-goal-run action with ticket T-1 and run {run['key']}.", instruction)
+        test.assertIn("search for an existing ticket for each actionable follow-up or fix", instruction)
+        test.assertIn("Link each ticket from the Goal and cite it in the outcome.", instruction)
+        test.assertIn("record the outcome without creating a ticket.", instruction)
         test.assertNotIn("wait_review", inbox)
         test.assertIsNone(inbox.get("workflow_prompt"))
         wake = board.action(owner, "my-inbox-wake")
@@ -1975,6 +1979,12 @@ def replay_native_review_start_window(test, board, app, connect):
 
     params = {"goal_id": "G-1", "key": second["key"]}
     with patch("tasks_core.timestamp", return_value="2030-04-02T01:59:59Z"):
+        offered = board.action(owner, "my-next")
+        run = offered["work"]["goal_run"]
+        test.assertEqual((run["key"], run["action"]), (second["key"], "review"))
+        test.assertFalse(run.get("includes_advance"))
+        test.assertIn("search for an existing ticket for each actionable follow-up or fix", offered["next_step"])
+        test.assertIn("--assessment STATUS REASON NEXT_ACTION", offered["next_step"])
         code, output, error = board.shared_cli(owner, "start-goal-run", "G-1", second["key"])
         test.assertEqual((code, error), (0, ""))
         started = json.loads(output)

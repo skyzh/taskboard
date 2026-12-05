@@ -92,6 +92,7 @@ function GoalOccurrenceForm({ occurrence, onCompleted, startedAt, startControls,
       </p>}
       {prompt?.prompt && <Markdown text={prompt.prompt} />}
       {occurrence.review_progress?.message && <p>{occurrence.review_progress.message}</p>}
+      {occurrence.goal_follow_up_guidance && <p>{occurrence.goal_follow_up_guidance}</p>}
       {startControls ?? <form className="profile-form" onSubmit={recordOutcome}
         data-reload-blocked={Boolean(note || url || hasAssessmentDraft || confirming || mutation.saving)}>
         <label>{occurrence.includes_advance ? 'Advance and Review outcome' : review ? 'Review outcome' : 'Outcome and next action'}

@@ -10464,6 +10464,8 @@ class TasksServiceTest(BackendTestCase):
         self.cli("register-project", "LAB", "Sample lab", "--dri", manager_id)
         path = "/api/v1/projects/T/field-guidance"
         default = self.call(agent, path).json["prompts"]["goal-review"]
+        self.assertIn("search for an existing ticket for each actionable follow-up or fix", default["prompt"])
+        self.assertIn("Link each ticket from the Goal and cite it in the outcome.", default["prompt"])
         guidance = "Check the sample and record the decision."
         body = {"prompt": "goal-review", "guidance": guidance}
         self.call(agent, path, method="PUT", json=body, status=403)
