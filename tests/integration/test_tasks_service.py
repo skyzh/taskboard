@@ -12054,6 +12054,7 @@ class TasksServiceTest(BackendTestCase):
         sam, sam_key = self.login(app, "Sam")
         blake, _ = self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Inspect a sample", "step": "Review the fixture."})
+        self.action(avery, "set-priority", {"id": "T-1", "priority": "high"})
         body = {"recipient": sam_key, "reason": "Check the sample chart."}
         path = "/api/v1/tasks/T-1/needs-you"
         headers = {"Origin": ORIGIN}
@@ -12072,12 +12073,16 @@ class TasksServiceTest(BackendTestCase):
         self.action(avery, "raise-attention", {"id": "T-1", "options": '["Other"]', **body}, status=400)
         signed_question = self.action(avery, "raise-attention", {
             "id": "T-1", "intent": "ask", "options": '["CSV", "JSON"]', **body,
-            "force": True, "force_reason": "Keep the signed and browser Questions open to compare their intent.",
+            "priority": "low", "force": True, "force_reason": "Keep the Questions open to compare their priorities.",
         })
         self.action(avery, "raise-attention", {"id": "T-1", "intent": "fyi", **body}, status=409)
         rows = self.call(sam, "/api/v1/notifications/needs-you", query_string={"limit": 10}).json["items"]
         expected = {sent["id"]: "ask", fyi["id"]: "fyi", signed_question["id"]: "ask"}
         self.assertEqual({int(row["id"].split(":")[1]): row["intent"] for row in rows}, expected)
+        self.assertEqual({int(row["id"].split(":")[1]): row.get("effective_priority") for row in rows}, {
+            sent["id"]: "high", fyi["id"]: None, signed_question["id"]: "low",
+        })
+        self.assertTrue(all(row["detail"] == body["reason"] for row in rows))
         requests = self.call(sam, "/api/v1/notifications/requests").json["items"]
         self.assertEqual({row["id"]: row["intent"] for row in requests}, expected)
         self.assertTrue(all(row["reason"] == body["reason"] and row["unblocks"] is None for row in requests))
@@ -13048,6 +13053,9 @@ class TasksServiceTest(BackendTestCase):
         priority_rows = self.call(sam, "/api/v1/notifications/inbox", query_string={"view": "unified", "type": "question"}).json["items"]
         self.assertEqual(priority_rows[0]["key"], f"decision:{receipt['question_event_id']}")
         self.assertEqual(priority_rows[0]["effective_priority"], "high")
+        needs_you = self.call(sam, "/api/v1/notifications/needs-you").json["items"]
+        needs_decision = next(row for row in needs_you if row["kind"] == "decision")
+        self.assertEqual((needs_decision["effective_priority"], needs_decision["detail"]), ("high", payload["note"]))
         self.assertEqual(result["task"]["context"]["attention_escalation"], {
             "request_id": original, "wait_event": waiting,
         })

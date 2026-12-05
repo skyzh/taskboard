@@ -60,7 +60,7 @@ export default function TaskActivityUpdate({ task, onChanged, field, confirmBloc
           {mutation.saving ? 'Posting…' : confirmBlocker ? 'Confirm and return to Ready' : decision ? 'Post Decision'
             : checkpoint ? 'Post Checkpoint' : 'Post update'}
         </button>
-        <TransitionFeedback mutation={mutation} />
+        <TransitionFeedback mutation={mutation} stableSuccess={!confirmBlocker} />
       </form>
     </details>
   )

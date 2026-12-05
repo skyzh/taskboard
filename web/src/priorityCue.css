@@ -1,0 +1,15 @@
+.priority-cue {
+  display: inline-block;
+  flex: none;
+  padding-inline: .35rem;
+  border-radius: .25rem;
+  color: var(--priority-accent);
+  background: color-mix(in srgb, var(--priority-accent) 10%, var(--paper));
+  font-size: .6875rem;
+  font-weight: var(--weight-emphasis);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.priority-cue[data-priority="high"] { --priority-accent: var(--field-error); }
+.priority-cue[data-priority="low"] { --priority-accent: var(--green); }

@@ -73,28 +73,17 @@
   .needs-you-heading a { min-height: 2.75rem; }
 }
 .reports-needs-you ul { list-style: none; margin: 0; padding: 0; }
-.reports-needs-you li a {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(40%);
-  align-content: center;
-  align-items: baseline;
-  gap: .05rem .75rem;
-  min-height: 2.25rem;
-  padding: .2rem .25rem;
+.reports-needs-you li > a {
+  display: block;
+  min-height: 2.75rem;
+  padding: .45rem .25rem;
   margin-inline: -.25rem;
-  border-radius: .25rem;
+  border-block-start: 1px solid var(--line);
   font-size: .875rem;
-  overflow-wrap: anywhere;
   text-decoration: none;
 }
-.reports-needs-you li a:is(:hover, :focus-visible) { background: var(--wash); }
-.needs-you-task { min-width: 0; text-decoration: underline; }
-.needs-you-action { display: flex; flex-wrap: wrap; column-gap: .6rem; color: var(--muted); font-size: .82rem; }
-.needs-you-age { white-space: nowrap; }
-.needs-you-action .assignee-avatar { width: 1rem; height: 1rem; }
-@media (max-width: 44rem) {
-  .reports-needs-you li a { grid-template-columns: minmax(0, 1fr); }
-}
+.reports-needs-you li > a:is(:hover, :focus-visible) { background: var(--wash); }
+.needs-you-task { text-decoration: underline; }
 @media (pointer: coarse), (max-width: 44rem) {
   .reports-needs-you :is(li a, .list-continuation button) { min-height: 2.75rem; }
 }
@@ -535,8 +524,7 @@
 .report-outcome-title,
 .report-owner .ask-row > a:has(> .ticket-id),
 .report-owner .pending-report .outcome-title > a,
-.report-owner .report-goals li > :is(a, .report-goal-text):has(> .ticket-id),
-.needs-you-task {
+.report-owner .report-goals li > :is(a, .report-goal-text):has(> .ticket-id) {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -587,7 +575,6 @@
 }
 .report-task .task-row-meta:empty { display: none; }
 .report-task .task-row-meta { color: var(--muted); font-size: .8rem; }
-.report-task-summary .task-row-heading > .task-priority { margin-inline-start: .4rem; white-space: nowrap; }
 .report-priority-accessible {
   position: absolute;
   width: 1px;

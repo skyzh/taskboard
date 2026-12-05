@@ -2,12 +2,13 @@ import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { Reply } from 'lucide-react'
 import { useResource } from './data.js'
-import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, ResourceStatus, Status, TaskLink, TaskPriority, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
+import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, ResourceStatus, Status, TaskLink, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { reportTaskCue } from './workCopy.js'
 import { Markdown, MarkdownExcerpt, MarkdownInline } from './Markdown.jsx'
 import { TaskWaitAge } from './WaitAge.jsx'
 import InlineMedia from './InlineMedia.jsx'
+import PriorityCue from './PriorityCue.jsx'
 
 export function ChecklistProgress({ task }) {
   const total = task.checklist_total
@@ -84,7 +85,6 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const currentWork = report && (state === 'in_progress' || state === 'waiting' || needsDecision)
   const showLeadingStatus = showStatus && (reportSummary || currentWork)
   const dependency = task.wait_trigger || task.waiting_on || task.blockers
-  const exceptionalPriority = task.priority === 'high' || task.priority === 'low'
   const activityAt = task.last_activity_at || task.at
   const showReportedProgress = report && !publicPreview
     && (reportSummary || state === 'in_progress') && task.reported_progress !== undefined
@@ -156,14 +156,13 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
       <div className="task-row-heading">
         <TaskLink reference={task.key} id={task.id} title={task.title} current={selected} searchQuery={searchQuery}
           publicHref={publicPreview ? task.public_url || null : undefined} />
-        {(reportSummary || !exceptionalPriority) && <TaskPriority priority={task.priority} short visuallyHideNormal />}
+        <PriorityCue priority={task.priority} />
         <div className="task-row-meta">
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
           {compactQueue && <span className="queue-task-key ticket-id" aria-hidden="true">{taskLabel(task.id, task.key)}</span>}
           {showStatus && !showLeadingStatus && !profileReady && <Status state={state} />}
           {!reportSummary && !currentWork && <TaskWaitAge task={task} />}
           {owner && <Assignee task={task} compact />}
-          {!reportSummary && exceptionalPriority && <TaskPriority priority={task.priority} />}
           {compactQueue && task.last_activity_at && <span className="last-activity">
             Last activity <ReportTime at={task.last_activity_at} />
           </span>}

@@ -42,7 +42,7 @@ import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import {
   actions, ActivityMark, addFilterName, Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
-  states, TaskLink, TaskPriority, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
+  states, TaskLink, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
 import { activityHeadline, isScheduledReturn, ticketActivityCopy, waitLabel, waitTriggerLabel } from './workCopy.js'
@@ -56,6 +56,7 @@ import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigatio
 import SegmentedControl from './SegmentedControl.jsx'
 import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
+import PriorityCue from './PriorityCue.jsx'
 
 const ownerOptionPrefix = 'owner:'
 const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'kanban', label: 'Kanban' }]
@@ -483,7 +484,7 @@ function TicketIdentity({ task, state, goalHealth }) {
       <div className="detail-owner"><Assignee task={task} /></div>
       <p className="detail-meta ticket-status-meta">
         <Status state={state} />
-        <TaskPriority priority={task.priority} />
+        <PriorityCue priority={task.priority} />
       </p>
       {goalHealth && <ReportGoalHealth label="Goal health" status={goalHealth.health_status}
         assessment={goalHealth.assessment} review={goalHealth.latest_review ?? goalHealth.assessment} />}
