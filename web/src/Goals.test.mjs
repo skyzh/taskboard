@@ -42,6 +42,17 @@ test('Goal run history counts Review and Advance by day with a single count for 
   assert.match(reviewOnly, /<summary>Run details<\/summary>.*<h3>Review<\/h3>/)
 })
 
+test('a combined run counts once on its start day even if it finishes the next day', () => {
+  const combined = { key: 'combined', action: 'review', includes_advance: true, started_at: '2030-04-03T12:00:00Z' }
+  const completedAt = '2030-04-04T12:00:00Z'
+  const missed = { key: 'missed', action: 'review', missed_at: completedAt }
+  for (const run of [combined, { ...combined, completed_at: completedAt }]) {
+    const html = renderToStaticMarkup(React.createElement(GoalRuns, { runs: [run, missed], finished: true }))
+    assert.match(html, /aria-label="Apr 3, 2030, 1 goal run"/)
+    assert.match(html, /aria-label="Apr 4, 2030, 0 goal runs"/)
+  }
+})
+
 const review = {
   schedule_id: 'G-1-review', action: 'review', state: 'active', cadence: 'daily',
   local_time: '09:30', time_zone: 'America/Los_Angeles', legacy_ticket: 'T-1',

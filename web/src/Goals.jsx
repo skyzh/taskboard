@@ -453,7 +453,8 @@ function GoalRunWeek({ runs, finished }) {
   const counts = new Map()
   let latest = ''
   for (const run of runs) {
-    const activity = run.action === 'review' ? run.completed_at : run.started_at || run.completed_at
+    const advancesGoal = run.action === 'advance' || run.includes_advance
+    const activity = advancesGoal ? run.started_at || run.completed_at : run.completed_at
     const at = activity || run.missed_at || run.delivered_at
     if (!at) continue
     const day = formatDay(at)
