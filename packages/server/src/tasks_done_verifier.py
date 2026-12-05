@@ -67,11 +67,17 @@ def enroll(db, task, actor, reviewer):
 
 
 def snapshot(db, task):
+    checklist = [
+        {
+            "position": row["position"], "label": row["label"], "checked": row["checked"],
+            **({"outcome": row["outcome"]} if row["outcome"] else {}),
+        }
+        for row in ledger.checklist_rows(db, task["id"])
+    ]
     return {
         "ticket": projects.row_reference(task), "owner": task["dri"], "work_event": task["event_id"],
         "title": task["title"], "brief": task["brief"],
-        "checklist": [{key: row[key] for key in ("position", "label", "checked")}
-                      for row in ledger.checklist_rows(db, task["id"])],
+        "checklist": checklist,
     }
 
 

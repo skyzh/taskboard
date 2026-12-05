@@ -721,7 +721,7 @@ have read access only.
 | Start, update, wait, resume, finish, park, remind, or return work to Ready | The ticket owner can use the ordinary workflow. A project writer can perform these transitions on a teammate’s regular ticket after confirming the change. A project writer can also hand off assigned regular work to an eligible human or DRI in its project. |
 | Set priority | Ticket owner or project manager. |
 | Add or rename checklist steps | Project writers can edit wording. The current work and each step's completion record stay in place. |
-| Start or complete a checklist step, reopen one, or remove one | The ticket owner records progress. The owner or project manager can reopen or remove steps, which changes the checklist's status or membership. |
+| Start, complete, reopen, remove, skip, or cancel a checklist step | The ticket owner starts or completes steps. The owner or project manager can reopen, remove, skip, or cancel a step. Skipped and canceled steps stay visible and count as resolved. Only completion releases a checklist completion wait. |
 | Add or remove ordinary labels | Project writers can edit tags on tickets and Knowledge. The `decision-record` tag controls legacy record classification. Changing it on work requires the owner or manager, and Knowledge entries retain it. |
 | Add or relabel ordinary references | Project writers can use `tasks link-reference` for plain web links. Exact GitHub issue and pull request links attach a provider source and use the existing ticket owner or Knowledge manager permission because they can drive intake and automation. |
 | Answer a decision | Human named on the current decision request. |
