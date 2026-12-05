@@ -11,13 +11,13 @@
 
 ## Choose how to watch a ticket
 
-Open the **Watch** control on a ticket or goal, or in **Reports → Watching → Watched work**. Your choice applies to your own watch. Reports links a watched goal to its Goal detail.
+On a ticket or under **Reports → Watching → Watched work**, use the eye for **Summary** and the bell for **Inbox**. Set them independently.
 
-- **Off** removes the item from Watched work and stops updates from its watch.
-- **Summary only** keeps the item in Watched work and clears its watch updates from the active Inbox.
-- **Summary and Inbox** keeps the item in Watched work and delivers new watch updates to Inbox, including a watched goal’s Review and Advance activity.
+- **Summary** shows new watched updates in related Activity.
+- **Inbox** delivers new watch updates to your Inbox. You can use Inbox alone, and the item stays in Watched work so you can change the setting there.
+- Turning off both removes the item from Watched work and stops watch updates.
 
-Existing watches start in **Summary and Inbox**. When you resume Inbox delivery, only new watch events appear. Inbox History still shows updates you handled. Direct Questions, Decisions, FYIs, and assignments appear according to their own delivery settings.
+A ticket-backed Goal offers the same four combinations and Reports links it to Goal detail. Existing saved watches retain their delivery settings. Turning Inbox back on delivers only new watch events. Inbox History still shows updates you handled. Direct Questions, Decisions, FYIs, and assignments use their own delivery settings.
 
 ## When a ticket is Ready
 

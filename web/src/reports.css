@@ -373,7 +373,21 @@
   color: var(--field-error);
   overflow-wrap: anywhere;
 }
-.task-row-heading > .ticket-watch-control { margin-block-start: .3rem; }
+.watch-delivery-buttons { display: inline-flex; align-items: center; gap: .2rem; }
+.watch-delivery-buttons .watch-icon-button {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border-radius: .3rem;
+  color: var(--muted);
+}
+.watch-delivery-buttons .watch-icon-button > svg { inline-size: .875rem; block-size: .875rem; }
+.watch-delivery-buttons .watch-icon-button[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--green);
+}
+@media (pointer: coarse), (max-width: 44rem) {
+  .watch-delivery-buttons .watch-icon-button { inline-size: 2rem; block-size: 2rem; }
+}
 @media (pointer: coarse), (max-width: 44rem) {
   .watch-icon-button { inline-size: 2.75rem; block-size: 2.75rem; }
 }

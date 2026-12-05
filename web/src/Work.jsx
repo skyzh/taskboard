@@ -36,7 +36,7 @@ import TaskTags from './TaskTags.jsx'
 import TaskTransition from './TaskTransition.jsx'
 import TaskWaitReview from './TaskWaitReview.jsx'
 import TicketFields from './TicketFields.jsx'
-import TicketWatchControl, { ticketWatchMode } from './TicketWatchControl.jsx'
+import { WatchDeliveryButtons, ticketWatchMode } from './TicketWatchControl.jsx'
 import RolloutStatus from './RolloutStatus.jsx'
 import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
@@ -465,13 +465,13 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
   )
 }
 
-function TicketHeadingActions({ watchId, watchLabel, revision, onChanged, children }) {
+function TicketHeadingActions({ watchId, watchReference, revision, onChanged, children }) {
   const path = watchId == null ? null : `/tasks/${encodeURIComponent(watchId)}/watch`
   const state = useResource(path, revision)
   if (!path && !children) return null
   return (
     <div className="ticket-heading-actions">
-      {path && <TicketWatchControl key={path} path={path} label={watchLabel} mode={ticketWatchMode(state.data)}
+      {path && <WatchDeliveryButtons key={path} path={path} reference={watchReference} mode={ticketWatchMode(state.data)}
         pending={state.pending} error={state.lastError} onRetry={state.retry} onChanged={() => onChanged()} />}
       {children}
     </div>
@@ -901,7 +901,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         actions={<>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
           <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
-            watchLabel={`Watch delivery for ${taskLabel(id, task?.key)}`}
+            watchReference={taskLabel(id, task?.key)}
             revision={revision} onChanged={onChanged}>
             {canShowEdit && <EditToggle label={knowledge ? 'Edit knowledge entry' : 'Edit ticket'} active={showActions}
               onToggle={() => setActionsOpen(open => !open)} />}

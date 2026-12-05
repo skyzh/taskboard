@@ -2407,7 +2407,7 @@ class BoardQueries:
                 f"""((tasks.dri = ? AND {ledger.work_records_sql(self.db)}) OR EXISTS (
                     SELECT 1 FROM task_watches
                     WHERE task_watches.task_id = tasks.id AND task_watches.watcher = ?
-                      AND events.id > task_watches.after_event
+                      AND {watches.SUMMARY_MODE_SQL} AND events.id > task_watches.after_event
                 ))"""
             )
             terms.append("(events.action <> 'source-event' OR events.actor IN ('GitHub', 'TaskNote'))")
@@ -2744,6 +2744,7 @@ class BoardQueries:
                 SELECT 1 FROM task_sources
                 JOIN tasks ON tasks.id = task_sources.task_id
                 LEFT JOIN task_watches ON task_watches.task_id = tasks.id AND task_watches.watcher = ?
+                    AND {watches.SUMMARY_MODE_SQL}
                 WHERE task_sources.source_id = sources.id AND (? IS NULL OR tasks.project_prefix = ?)
                     AND {visibility}
                     AND (task_watches.watcher IS NOT NULL OR (tasks.dri = ? AND {ledger.work_records_sql(self.db)}))
@@ -3204,7 +3205,8 @@ class BoardQueries:
         rows = self.db.execute(
             f"""WITH current AS ({ledger.current_tasks_sql(self.db)})
                 SELECT current.*,
-                    (SELECT watch_mode FROM task_watches WHERE task_id = current.id AND watcher = ?) AS watch_mode
+                    (SELECT {watches.PROJECTED_WATCH_MODE_SQL}
+                     FROM task_watches WHERE task_id = current.id AND watcher = ?) AS watch_mode
                 FROM current WHERE {scope} AND dri = ? {cursor}
                 ORDER BY id DESC LIMIT ?""",
             (watcher, *args, owner, *cursor_args, limit + 1),

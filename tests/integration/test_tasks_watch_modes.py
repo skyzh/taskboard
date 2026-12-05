@@ -127,6 +127,69 @@ class TicketWatchModesTest(fixture.BackendTestCase):
         related = board.action(agent, "my-activity")["items"]
         self.assertIn(during, {event["id"] for event in related})
 
+    def test_summary_and_inbox_can_change_independently_without_replaying_activity(self):
+        board = self.board
+        app = board.app(portal_reader=True)
+        author, owner = board.login(app, "Avery")
+        viewer, _ = board.login(app, "Blake")
+        board.action(author, "create-task", {"title": "Follow a sample", "step": "Open the sample."})
+        path = "/api/v1/tasks/T-1/watch"
+
+        def set_mode(mode):
+            expected = {"watching": mode != "off", "watch_mode": mode}
+            self.assertEqual(board.call(viewer, path, method="POST", json={"watch_mode": mode}).json, expected)
+            self.assertEqual(board.call(viewer, path).json, expected)
+
+        def record(note):
+            board.action(author, "record-activity", {"id": "T-1", "note": note})
+
+        def activity():
+            return {item["note"] for item in board.action(viewer, "my-activity")["items"]}
+
+        def inbox():
+            signed = {item["id"]: item["note"] for item in board.action(viewer, "my-watches")["items"]}
+            visible = board.call(viewer, "/api/v1/notifications/inbox", query_string={
+                "view": "unified", "state": "active", "type": "watched", "scope": "all",
+            }).json["items"]
+            self.assertEqual({item["id"] for item in visible}, signed.keys())
+            return set(signed.values())
+
+        def report():
+            result = board.call(viewer, "/api/v1/reports/watched-tickets", query_string={"owner": owner}).json
+            return {item["key"]: item["watch_mode"] for item in result["items"]}
+
+        record("Before either watch.")
+        self.assertEqual(board.call(viewer, path, method="POST", json={"watch": True}).json, {"watching": True})
+        record("Both were enabled.")
+        self.assertEqual(activity(), {"Both were enabled."})
+        self.assertEqual(inbox(), {"Both were enabled."})
+
+        set_mode("inbox_only")
+        record("Only Inbox was enabled.")
+        self.assertEqual(activity(), set())
+        self.assertEqual(inbox(), {"Both were enabled.", "Only Inbox was enabled."})
+        self.assertEqual(report(), {"T-1": "inbox_only"})
+
+        set_mode("summary_and_inbox")
+        self.assertEqual(activity(), set())
+        self.assertEqual(inbox(), {"Both were enabled.", "Only Inbox was enabled."})
+        record("Both were enabled again.")
+        self.assertEqual(activity(), {"Both were enabled again."})
+        self.assertEqual(inbox(), {"Both were enabled.", "Only Inbox was enabled.", "Both were enabled again."})
+
+        set_mode("summary_only")
+        record("Only Summary was enabled.")
+        self.assertEqual(activity(), {"Both were enabled again.", "Only Summary was enabled."})
+        self.assertEqual(inbox(), set())
+        set_mode("inbox_only")
+        self.assertEqual(activity(), set())
+        self.assertEqual(inbox(), set())
+        record("Only Inbox was enabled again.")
+        self.assertEqual(inbox(), {"Only Inbox was enabled again."})
+        set_mode("off")
+        self.assertEqual(report(), {})
+        self.assertEqual(inbox(), set())
+
     def test_prepared_watch_schema_keeps_existing_cutoff_and_delivery(self):
         board = self.board
         app = board.app(portal_reader=True)
@@ -141,6 +204,7 @@ class TicketWatchModesTest(fixture.BackendTestCase):
             task_id = resolve(db, "T-1")
             db.execute("ALTER TABLE task_watches DROP COLUMN watch_mode")
             db.execute("ALTER TABLE task_watches DROP COLUMN inbox_after_event")
+            db.execute("ALTER TABLE task_watches DROP COLUMN summary_enabled")
             cutoff = db.execute("SELECT after_event FROM task_watches WHERE task_id = ? AND watcher = ?",
                                 (task_id, sam_id)).fetchone()["after_event"]
 

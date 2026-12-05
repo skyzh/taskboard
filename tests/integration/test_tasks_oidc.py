@@ -416,8 +416,9 @@ class OIDCTest(unittest.TestCase):
         self.assertTrue(self.call(second, BROWSER_PUSH).json["include_details"])
 
         self.seed_task(self.two)
-        self.call(first, "/api/v1/tasks/T-1/watch", method="POST", headers=origin,
-                  json={"watch_mode": "summary_and_inbox"})
+        watch = self.call(first, "/api/v1/tasks/T-1/watch", method="POST", headers=origin,
+                          json={"watch_mode": "inbox_only"})
+        self.assertEqual(watch.json, {"watching": True, "watch_mode": "inbox_only"})
 
         def emit(path, data):
             scheduled = []
