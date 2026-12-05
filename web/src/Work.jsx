@@ -1182,15 +1182,16 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   const goalWakes = wakeMode === 'goals'
   const allWakes = wakeMode === 'all'
   const action = wakes || Object.hasOwn(actions, requestedAction) ? requestedAction : ''
+  const significant = !wakes && params.get('detail') === 'outcomes'
   const hideRequests = params.get('hide_requests') === 'true'
   const [actorDraft, setActorDraft] = useState(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filterToggle = useRef(null)
   const actorInput = useRef(null)
-  const filterCount = [actor, action, hideRequests].filter(Boolean).length
+  const filterCount = [actor, action, significant, hideRequests].filter(Boolean).length
   const filtered = filterCount > 0
   const countRemaining = !wakes && !requested
-  const page = useLoadedPages('/activity', { ...projectFilters(project), actor, action, detail: 'all',
+  const page = useLoadedPages('/activity', { ...projectFilters(project), actor, action, detail: significant ? 'outcomes' : 'all',
     ...(!wakes && { omit_deleted: true }),
     ...(hideRequests && { hide_requests: true }), ...(wakeMode && { wake_status: wakeMode }),
     ...(countRemaining && { remaining_count: true }) }, revision, wakes ? undefined : activityPageOptions)
@@ -1214,12 +1215,13 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
     : ([...actorNames].find(([, key]) => key === actor)?.[0] || profileName(actor))
 
   function changeFilters(next, replace = false) {
-    const filters = { actor, action, hideRequests, wakeMode, ...next }
+    const filters = { actor, action, significant, hideRequests, wakeMode, ...next }
     const scope = new URLSearchParams({
       ...(params.has('project') || params.get('scope') === 'all' ? projectFilters(project) : {}),
       ...(filters.actor && { actor: filters.actor }),
       ...(filters.action && { action: filters.action }),
       ...(filters.action === 'wake' && filters.wakeMode && { wake_status: filters.wakeMode }),
+      ...(filters.action !== 'wake' && filters.significant && { detail: 'outcomes' }),
       ...(filters.hideRequests && { hide_requests: 'true' }),
     })
     const base = requested ? eventHref(requested).slice(1) : 'activity'
@@ -1228,7 +1230,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
 
   function clearFilters() {
     setActorDraft(null)
-    changeFilters({ actor: '', action: '', hideRequests: false })
+    changeFilters({ actor: '', action: '', significant: false, hideRequests: false })
     const target = filterToggle.current?.getClientRects().length ? filterToggle.current : actorInput.current
     target?.focus()
   }
@@ -1246,7 +1248,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
         </div>
       </div>
       {hideRequests && <HiddenPeerRequests onClear={() => changeFilters({ hideRequests: false })} />}
-      <div className="filters log-filters" id="activity-filters" data-open={filtersOpen}>
+      <div className={`filters log-filters${wakes ? '' : ' event-filters'}`} id="activity-filters" data-open={filtersOpen}>
         <label>
           {wakes ? 'Agent' : 'Actor'}
           <input type="text" list="activity-actors" ref={actorInput} maxLength={160} value={actorLabel} onChange={event => {
@@ -1267,6 +1269,13 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
             {Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
+        {!wakes && <label>
+          Events
+          <select value={significant ? 'outcomes' : 'all'} onChange={event => changeFilters({ significant: event.target.value === 'outcomes' })}>
+            <option value="all">All events</option>
+            <option value="outcomes">Significant events</option>
+          </select>
+        </label>}
       </div>
       {wakes && <>
         <label>Wake records
