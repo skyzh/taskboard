@@ -185,8 +185,9 @@ Agent sessions keep their 30-minute cap. [Raft sign-in contract](https://docs.ra
 
 ### Enable browser notifications for human asks
 
-On a fixed-server HTTPS board with Raft sign-in, install the optional `webpush`
-extra. Add it to the service’s existing extras. Give the service a private P-256
+On a shared HTTPS board with [OpenID Connect](#sign-in-with-openid-connect) or
+fixed-server Raft sign-in, install the optional `webpush` extra. Add it to the
+service’s existing identity and storage extras. Give the service a private P-256
 VAPID key in PEM format through `TASKS_WEB_PUSH_VAPID_KEY_FILE`, and set
 `TASKS_WEB_PUSH_CONTACT` to the operator’s `mailto:` contact URI or a public
 HTTPS contact URL, such as `https://example.org/projects/taskboard`. The full
@@ -201,8 +202,8 @@ tickets. Questions and FYI are enabled by default. On iPhone or iPad, add
 Taskboard to the Home Screen and open it there first.
 
 An alert opens the signed Inbox or the exact item when available. The browser
-session must still be active. Signing out, replacing the session,
-expiry, or turning the setting off stops future alerts for that enrollment.
+session must still be active. Signing out, replacing the session, losing board
+access, expiry, or turning the setting off stops future alerts for that enrollment.
 Sign in and opt in again when a session expires. Delivery is best effort. The
 decision or attention request is always recorded on the board.
 
@@ -528,6 +529,8 @@ A shared board can instead require human sign-in from one OpenID Connect issuer.
 | `TASKS_OIDC_PHOTO_ORIGIN` | Optional HTTPS origin for photos, such as `https://photos.example.org` |
 
 Install with `uv sync --frozen --extra oidc`. Start the existing service command without `--portal-reader` or Raft settings. The gateway admits visitors to Taskboard and the provider verifies their accounts. Taskboard requires a matching membership for all ledger access. The existing shared CLI uses the Raft adapter.
+
+From a ticket you own, you can send a nonblocking **Question** or **FYI** to another admitted member of the same board who can see that ticket. Select the recipient in **Send Needs You ask**. The picker shows an account reference beside each name so you can distinguish people who share a name. Questions, FYIs, and browser notifications follow the recipient’s saved delivery preferences.
 
 An operator with access to the ledger can grant or revoke access using the exact subject from the issuer. New subjects receive a stable account key. To retain existing ownership and history, verify the operator's association with a human and add `--ledger-key "<existing key>"` when admitting that subject.
 
