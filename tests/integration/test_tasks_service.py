@@ -9521,6 +9521,45 @@ class TasksServiceTest(BackendTestCase):
         self.assertIsNone(latest["next"])
         self.call(owner, f"{route}/history/{foreign_event}", status=404)
 
+        self.call(owner, route + "/details", method="POST",
+                  json={"title": "Title only", "reason": "Clarify the title."})
+        renamed = latest_event(route)
+        feed = route + "/activity?view=brief-history&limit=1"
+        first = self.call(owner, feed).json
+        self.assertEqual([event["id"] for event in first["items"]], [cleared])
+        second = self.call(owner, f"{feed}&before={first['next_cursor']}").json
+        self.assertEqual([event["id"] for event in second["items"]], [edited])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(latest_event(route), renamed)
+        self.assertEqual(self.call(portal, "/api/v1/tasks/T-2/activity?view=brief-history").json["items"], [])
+
+        first_edit = self.call(portal, f"{route}/history/{edited}?view=brief-history").json
+        self.assertIsNone(first_edit["previous"])
+        self.assertEqual(first_edit["next"], {"id": cleared, "at": times[cleared]})
+        direct = self.call(owner, f"{route}/history/{started}?view=brief-history").json
+        self.assertEqual(direct["brief"], "First draft.")
+        self.assertIsNone(direct["previous"])
+        self.assertEqual(direct["next"], {"id": edited, "at": times[edited]})
+
+        self.action(owner, "backfill-activity", {
+            "id": "T-1", "kind": "checkpoint", "note": "Imported checkpoint.",
+            "occurred_at": "2025-06-01T00:00:00Z", "source_url": "https://example.test/checkpoint",
+            "request_key": "fixture:brief-history-checkpoint",
+        })
+        older_at, newer_at = "2025-07-02T08:00:00Z", "2025-07-03T08:00:00Z"
+        with closing(self.connect()) as db, write(db):
+            db.execute("UPDATE events SET at = ? WHERE id = ?", (newer_at, edited))
+            db.execute("UPDATE events SET at = ? WHERE id = ?", (older_at, cleared))
+        first = self.call(owner, feed).json
+        self.assertEqual([event["id"] for event in first["items"]], [edited])
+        second = self.call(owner, f"{feed}&before={first['next_cursor']}").json
+        self.assertEqual([event["id"] for event in second["items"]], [cleared])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(self.call(owner, f"{route}/history/{edited}?view=brief-history").json["previous"],
+                         {"id": cleared, "at": older_at})
+        self.assertEqual(self.call(owner, f"{route}/history/{cleared}?view=brief-history").json["next"],
+                         {"id": edited, "at": newer_at})
+
         self.action(owner, "task-tag", {"id": "T-1", "action": "add", "tag": "decision-record"})
         self.action(owner, "advance-task", {"id": "T-1", "transition": "done", "note": "Publish Knowledge."})
         self.call(portal, f"{route}/history/{created}", status=401)

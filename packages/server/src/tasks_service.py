@@ -5370,9 +5370,11 @@ def create_app(
     @app.get("/api/v1/tasks/<number>/activity")
     def task_activity(number):
         actor = current_actor()
+        view = request.args.get("view")
         return compatible_answer_read(lambda projection: query().ticket_activity(
             task_number(number), actor["ledger_key"] if actor else None,
-            progression=request.args.get("view") == "progression", answer_projection=projection, **page_args(request.args),
+            progression=view == "progression", brief_changes=view == "brief-history",
+            answer_projection=projection, **page_args(request.args),
         ))
 
     @app.get("/api/v1/tasks/<number>/history/<event>")
@@ -5388,7 +5390,9 @@ def create_app(
                     raise RequestError("Ticket not found.", 404)
                 if actor is None and knowledge_records.is_maintained(connection, task):
                     current_actor(required=True)
-                result = history.version(connection, task, event_id, answer_projection=projection)
+                result = history.version(connection, task, event_id,
+                                         brief_changes=request.args.get("view") == "brief-history",
+                                         answer_projection=projection)
                 if result is None:
                     raise RequestError("Activity event not found on this ticket.", 404)
                 entry = result["event"]
