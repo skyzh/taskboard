@@ -197,7 +197,8 @@ def _latest_reviews(db, project, principal, *, owner=None, goal_id=None, task_id
     kind = "run_kind = 'review'"
     if native_assessment:
         kind += " OR json_extract(context, '$.goal_assessment_submission.subject') = 'goal:' || goal_id"
-    allowed = ("actor = owner AND json_type(context, '$.goal_assessment') = 'object'" if native_assessment else """
+    owner_evidence = goals.activity_owner("candidates", "candidates.owner", "candidates.goal_id")
+    allowed = (f"{owner_evidence} AND json_type(context, '$.goal_assessment') = 'object'" if native_assessment else """
         (typed_key IS NULL
          OR (due_at IS NOT NULL AND schedule_id IS NOT NULL AND run_key NOT LIKE 'final-review:%'))
     """)
