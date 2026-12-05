@@ -25,6 +25,7 @@ from flask import Flask, redirect, request
 from PIL import Image
 from werkzeug.serving import WSGIRequestHandler, make_server
 
+import tasks_browser_push as push
 from postgres_fixture import disposable_schema
 from tasks_core import create_task_record
 from tasks_service import create_app, set_oidc_member, set_oidc_member_on
@@ -36,6 +37,7 @@ ORIGIN = "https://board.example.test"
 PUBLIC = ORIGIN + "/tasks"
 CLIENT = "synthetic-board"
 PORTAL = {"X-Portal-Upstream-Token": "synthetic-portal-fixture"}
+BROWSER_PUSH = "/api/v1/notifications/browser-push"
 
 
 class Quiet(WSGIRequestHandler):
@@ -353,6 +355,132 @@ class OIDCTest(unittest.TestCase):
                        "TASKS_OIDC_SESSION_DIR": str(self.settings["session_dir"]),
                        "TASKS_OIDC_PHOTO_ORIGIN": self.provider.origin}
         self.assertEqual(configuration(environment)["photo_origin"], self.provider.origin)
+
+    def test_browser_push_is_unavailable_without_configuration(self):
+        client = self.app.test_client()
+        self.sign_in(client)
+        self.assertEqual(self.call(client, BROWSER_PUSH).json, {"available": False})
+        self.call(client, BROWSER_PUSH, 404, method="PUT", headers={"Origin": ORIGIN}, json={})
+        self.call(client, "/ask-sw.js", 404)
+
+    def test_browser_push_uses_the_verified_oidc_member_and_browser_session(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        deliveries = []
+
+        def send(row, ttl):
+            deliveries.append((row["recipient"], row["enrollment"], row["kind"], row["ask_id"], ttl))
+            return 201
+
+        app = self.board(browser_push_config=push.Configuration("fixture-public-key", send))
+        origin = {"Origin": ORIGIN}
+        device_key = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint,
+        )
+        keys = {"p256dh": urlsafe_b64encode(device_key).decode(), "auth": urlsafe_b64encode(bytes(16)).decode()}
+
+        def enroll(client, label, **preferences):
+            return self.call(client, BROWSER_PUSH, method="PUT", headers=origin, json={
+                "endpoint": f"https://fcm.googleapis.com/fcm/send/{label}", "keys": keys, **preferences,
+            }).json["enrollment"]
+
+        self.call(app.test_client(), BROWSER_PUSH, 401)
+        self.call(app.test_client(), BROWSER_PUSH, 401, method="PUT", headers=origin, json={})
+        first = app.test_client()
+        self.sign_in(first)
+        expires = int(time()) + 90
+        self.provider.claims = {"exp": expires}
+        second = app.test_client()
+        self.sign_in(second)
+        self.provider.claims = {}
+        self.provider.subject = "fixture-two"
+        writer = app.test_client()
+        self.sign_in(writer)
+        self.assertEqual(self.actor(first)["id"], self.one)
+        self.assertEqual(self.actor(writer)["id"], self.two)
+        self.assertEqual(self.actor(first)["name"], self.actor(writer)["name"])
+        self.assertEqual(self.call(first, BROWSER_PUSH).json["public_key"], "fixture-public-key")
+        self.call(first, BROWSER_PUSH, 403, method="PUT", headers={"Origin": "https://other.example.test"}, json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/fictional-wrong-origin", "keys": keys,
+        })
+        first_enrollment = enroll(first, "fictional-first", categories={"watched": True})
+        self.assertIsNone(self.call(second, BROWSER_PUSH).json["enrollment"])
+        second_enrollment = enroll(second, "fictional-second", categories={"watched": True}, include_details=True)
+        other_enrollment = enroll(writer, "fictional-other")
+        self.assertEqual(len({first_enrollment, second_enrollment, other_enrollment}), 3)
+        self.assertFalse(self.call(first, BROWSER_PUSH).json["include_details"])
+        self.assertTrue(self.call(second, BROWSER_PUSH).json["include_details"])
+
+        self.seed_task(self.two)
+        self.call(first, "/api/v1/tasks/T-1/watch", method="POST", headers=origin,
+                  json={"watch_mode": "summary_and_inbox"})
+        self.call(writer, "/api/v1/tasks/T-1/needs-you", 404, method="POST", headers=origin, json={
+            "kind": "fyi", "recipient": self.one, "reason": "Respect the existing direct recipient boundary.",
+        })
+
+        def emit(path, data):
+            scheduled = []
+            deliveries.clear()
+            with patch.object(push.Delivery, "submit", lambda delivery, *args: scheduled.append((delivery, args))):
+                self.call(writer, path, method="POST", headers=origin, json=data)
+            self.assertEqual(deliveries, [])
+            (delivery, args), = scheduled
+            delivery.deliver(*args)
+            return args
+
+        def update(note):
+            return emit("/api/v1/tasks/T-1/activity", {"note": note})
+
+        def receipt(client, occurrence):
+            kind, ticket, ask_id = occurrence
+            response = self.call(client, BROWSER_PUSH, query_string={"kind": kind, "ticket": ticket, "ask_id": ask_id})
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            return response.json
+
+        first_update = update("Synthetic watched progress.")
+        self.assertEqual(first_update[0], "watched")
+        self.assertCountEqual([item[:2] for item in deliveries],
+                              [(self.one, first_enrollment), (self.one, second_enrollment)])
+        self.assertTrue(all(item[2:4] == ("watched", first_update[2]) and 0 < item[4] <= 300 for item in deliveries))
+        self.assertEqual(receipt(second, first_update)["notification"]["body"], "Synthetic watched progress.")
+        self.assertNotIn("notification", receipt(writer, first_update))
+
+        def subscriptions():
+            with closing(self.connect()) as db:
+                return {row["enrollment"] for row in db.execute("SELECT enrollment FROM browser_push_subscriptions")}
+
+        self.call(first, "/auth/logout", 403, method="POST", headers={"Origin": "https://other.example.test"})
+        self.assertEqual(self.call(first, BROWSER_PUSH).json["enrollment"], first_enrollment)
+        self.call(first, "/auth/logout", 204, method="POST", headers=origin)
+        self.call(first, BROWSER_PUSH, 401)
+        after_logout = update("Synthetic progress after signing out one browser.")
+        self.assertEqual([item[:4] for item in deliveries], [(self.one, second_enrollment, "watched", after_logout[2])])
+        self.assertEqual(subscriptions(), {second_enrollment, other_enrollment})
+
+        with patch("taskboard_server.login.time", return_value=expires + 1):
+            self.call(second, BROWSER_PUSH, 401)
+            update("Synthetic progress after token expiry.")
+        self.assertEqual(deliveries, [])
+        self.assertEqual(subscriptions(), {other_enrollment})
+
+        self.provider.subject = "fixture-one"
+        self.sign_in(first)
+        revoked_enrollment = enroll(first, "fictional-revoked", categories={"watched": True})
+        self.assertIn(revoked_enrollment, subscriptions())
+        self.member("fixture-one", admitted=False)
+        self.call(first, BROWSER_PUSH, 401)
+        update("Synthetic progress after member revocation.")
+        self.assertEqual(deliveries, [])
+        self.assertEqual(subscriptions(), {other_enrollment})
+
+        direct = emit("/api/v1/tasks/T-1/needs-you", {
+            "kind": "fyi", "recipient": self.two, "reason": "Synthetic reminder for the signed owner.",
+        })
+        self.assertEqual([item[:4] for item in deliveries], [(self.two, other_enrollment, "attention", direct[2])])
+        self.assertTrue(receipt(writer, direct)["display_allowed"])
+        self.call(writer, BROWSER_PUSH, method="DELETE", headers=origin)
+        self.assertEqual(subscriptions(), set())
 
     def test_discovery_rejects_a_different_issuer_before_redirect(self):
         self.provider.metadata_issuer = "https://other.example.test"

@@ -185,8 +185,9 @@ Agent sessions keep their 30-minute cap. [Raft sign-in contract](https://docs.ra
 
 ### Enable browser notifications for human asks
 
-On a fixed-server HTTPS board with Raft sign-in, install the optional `webpush`
-extra. Add it to the service’s existing extras. Give the service a private P-256
+On a shared HTTPS board with [OpenID Connect](#sign-in-with-openid-connect) or
+fixed-server Raft sign-in, install the optional `webpush` extra. Add it to the
+service’s existing identity and storage extras. Give the service a private P-256
 VAPID key in PEM format through `TASKS_WEB_PUSH_VAPID_KEY_FILE`, and set
 `TASKS_WEB_PUSH_CONTACT` to the operator’s `mailto:` contact URI or a public
 HTTPS contact URL, such as `https://example.org/projects/taskboard`. The full
@@ -201,8 +202,8 @@ tickets. Questions and FYI are enabled by default. On iPhone or iPad, add
 Taskboard to the Home Screen and open it there first.
 
 An alert opens the signed Inbox or the exact item when available. The browser
-session must still be active. Signing out, replacing the session,
-expiry, or turning the setting off stops future alerts for that enrollment.
+session must still be active. Signing out, replacing the session, losing board
+access, expiry, or turning the setting off stops future alerts for that enrollment.
 Sign in and opt in again when a session expires. Delivery is best effort. The
 decision or attention request is always recorded on the board.
 
