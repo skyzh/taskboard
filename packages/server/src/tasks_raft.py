@@ -496,6 +496,10 @@ _ACTIONS = {
     "project-watcher-config": _Action("GET", "Read saved watcher delivery settings for a visible project.", {
         "project": "Exact project prefix, such as T or COURSE.",
     }),
+    "set-project-watcher-config": _Action("POST", "Replace watcher settings as a signed project manager.", {
+        "project": "Exact project prefix.", "expected_revision": "Revision returned by project-watcher-config.",
+        "settings": "The complete four-field watcher settings document encoded as a JSON object.",
+    }),
     "reports-summary": _Action("GET", "Read the compact Reports Summary for the signed caller.", optional={
         **_PROJECT, "scope": "Use all to read across visible projects. Omit scope and project for the default project.",
         "view": "Choose all, active, idle, recent or watching. Recent uses the compact All view.",
