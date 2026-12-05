@@ -32,6 +32,10 @@ SCHEMA = (
        ON inbox_wake_members (recipient, project, observed_at, id)""",
     """CREATE INDEX IF NOT EXISTS inbox_wake_members_receipt
        ON inbox_wake_members (receipt_ref, recipient, source_event_id)""",
+    """CREATE INDEX IF NOT EXISTS inbox_wake_members_ready_match
+       ON inbox_wake_members (recipient, source_event_id, cue_kind)""",
+    """CREATE INDEX IF NOT EXISTS inbox_wake_members_goal_match
+       ON inbox_wake_members (recipient, task_id, cue_key)""",
     """CREATE TABLE IF NOT EXISTS inbox_wake_delivery (
         recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
         receipt_ref TEXT NOT NULL,
