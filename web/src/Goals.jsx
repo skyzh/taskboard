@@ -37,8 +37,6 @@ const goalSortOptions = [
   ['created', 'Created date'],
   ['health', 'Goal health'],
 ]
-const goalActivityModes = [{ value: 'compact', label: 'Compact' }, { value: 'verbose', label: 'Verbose' }]
-
 function matchesGoalEvent(eventId, requested) {
   return Boolean(requested && String(eventId) === requested)
 }
@@ -784,19 +782,14 @@ export function GoalListRow({ goal, href, signedIn, projectName, original, showC
 const recentKinds = { review: ['Reviewed', FileCheck], explore: ['Advanced', Compass], state: ['State changed', CircleDot] }
 
 function RecentGoalActivity({ resource, project, route, goalTickets }) {
-  const [mode, setMode] = useState('compact')
   const items = resource.data?.recent_activity?.filter(item =>
     Object.hasOwn(recentKinds, item.kind) && (item.goal_id || item.legacy_ticket))
   if (!items && !resource.pending && !resource.error) return null
   return <section className="feed-section recent-goal-activity" aria-labelledby="recent-goal-activity-title">
-    <div className="ticket-activity-heading">
-      <h2 id="recent-goal-activity-title">Recent Goal activity</h2>
-      {items?.length > 0 && <SegmentedControl label="Goal activity display" value={mode}
-        options={goalActivityModes} onChange={setMode} />}
-    </div>
+    <h2 id="recent-goal-activity-title">Recent Goal activity</h2>
     <ResourceStatus resource={resource} label="recent Goal activity" />
     {items?.length === 0 && <p className="report-note">No recent Goal activity.</p>}
-    {items?.length > 0 && <ol className="event-list" data-mode={mode} role="list">
+    {items?.length > 0 && <ol className="event-list" role="list">
       {items.map(item => {
         const ticket = item.goal_id ? goalTickets.get(item.goal_id) : item.legacy_ticket
         const goalHref = ticket ? goalTicketHref(ticket, project, route)
@@ -809,7 +802,8 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
             <h3 className="activity-result"><BoardLink href={href}><MarkdownInline text={item.title} links={false} /></BoardLink></h3>
             <p className="event-meta">
               <span>{item.kind === 'state' ? goalStates[item.state] || label : label}</span>
-              {item.actor && <GoalPerson person={item.actor} profile={item.actor_profile} />}
+              {item.actor && <InlineProfile className="goal-activity-actor" nameClassName="goal-activity-actor-name"
+                name={profileName(item.actor, item.actor_profile)} avatarUrl={item.actor_profile?.avatar_url} />}
               {item.at && <ReportTime at={item.at} />}
             </p>
             {item.note && <p className="goal-review-note"><MarkdownInline text={item.note} links={false} /></p>}

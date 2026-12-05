@@ -300,7 +300,7 @@
   flex-wrap: wrap;
   gap: .5rem;
 }
-.request-log-heading > h2, .recent-goal-activity .ticket-activity-heading > h2 {
+.request-log-heading > h2, .recent-goal-activity > h2 {
   margin: 0;
   font-size: 1.03rem;
   font-weight: var(--weight-heading);
@@ -612,6 +612,7 @@
 }
 .goal-review-note-empty { color: var(--muted); }
 .recent-goal-activity .event-list { margin-block-end: .65rem; }
+.recent-goal-activity > h2 { padding-block: 0; }
 .goal-activity-row h3 { font-size: inherit; }
 .goal-activity-row h3 > a {
   display: block;
@@ -619,7 +620,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.recent-goal-activity [data-mode="compact"] .goal-review-note { -webkit-line-clamp: 1; }
+.goal-activity-row .event-meta { flex-wrap: nowrap; align-items: center; white-space: nowrap; }
+.goal-activity-actor { display: inline-flex; align-items: center; }
+.goal-activity-actor .inline-avatar { flex: none; margin-block: -.34em -.12em; }
+.goal-activity-actor-name { overflow: hidden; text-overflow: ellipsis; }
+.goal-activity-row .goal-review-note { -webkit-line-clamp: 1; }
 .request-summary-text { font: inherit; }
 .request-summary-meta {
   font-size: .8rem;
