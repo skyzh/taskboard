@@ -794,7 +794,12 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
         const ticket = item.goal_id ? goalTickets.get(item.goal_id) : item.legacy_ticket
         const goalHref = ticket ? goalTicketHref(ticket, project, route)
           : goalsHref(project, item.goal_id, route)
-        const href = item.event_id ? goalHref + '&' + new URLSearchParams({ 'goal-event': item.event_id }) : goalHref
+        let href = goalHref
+        if (item.event_id) {
+          // Opening a Goal records an Activity event without a run or final outcome.
+          href = item.kind === 'state' && item.state === 'open' ? eventHref(item.event_id)
+            : goalHref + '&' + new URLSearchParams({ 'goal-event': item.event_id })
+        }
         const [label, Icon] = recentKinds[item.kind]
         return <li className="event-row ticket-event-row goal-activity-row" key={`${item.goal_id || item.legacy_ticket}:${item.event_id}`}>
           <InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>
