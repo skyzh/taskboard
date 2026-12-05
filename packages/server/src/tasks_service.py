@@ -435,6 +435,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         ledger.ensure_record_kind(db)
         ledger.ensure_checklist_schema(db)
         watches.ensure_reference_schema(db)
+        watches.ensure_watch_schema(db)
         workers.ensure_runtime_schema(db)
         historical_activity.ensure_schema(db)
         db.execute(activity_deletions.SCHEMA)
@@ -7348,6 +7349,13 @@ def create_app(
                     receipt["unblocked_task_key"] = projects.row_reference(task)
         return receipt
 
+    def save_explicit_watch_mode(actor, number, data):
+        mode = data["watch_mode"]
+        if "watch" in data or mode not in watches.WATCH_MODES:
+            raise RequestError("Choose one watch mode: off, summary_only, or summary_and_inbox.")
+        command = "unwatch" if mode == watches.WATCH_OFF else "watch"
+        return mutate(command, actor, data, id=number, watch_mode=mode)
+
     @app.get("/api/v1/tasks/<number>/watch")
     @app.post("/api/v1/tasks/<number>/watch")
     def task_watch(number):
@@ -7355,11 +7363,17 @@ def create_app(
         actor = current_actor(write=change, required=True)
         number = task_number(number)
         if change:
-            selected = json_body({"watch"}).get("watch")
-            if type(selected) is not bool:
-                raise RequestError("Choose whether to watch this task.")
-            mutate("watch" if selected else "unwatch", actor, {}, id=number)
-        return {"watching": watches.watches_task(db(), actor["ledger_key"], number)}
+            data = json_body({"watch", "watch_mode"})
+            if "watch_mode" in data:
+                save_explicit_watch_mode(actor, number, data)
+            else:
+                selected = data.get("watch")
+                if type(selected) is not bool:
+                    raise RequestError("Choose whether to watch this task.")
+                mutate("watch" if selected else "unwatch", actor, {}, id=number)
+                return {"watching": watches.watches_task(db(), actor["ledger_key"], number)}
+        mode = watches.watch_mode(db(), actor["ledger_key"], number)
+        return {"watching": mode != watches.WATCH_OFF, "watch_mode": mode}
 
     def cycle_project_owner(connection, actor, task):
         project = projects.row_project(task)
@@ -10119,6 +10133,8 @@ def create_app(
                 runtime=text(data, "runtime", optional=True, maximum=ledger.WORKER_RUNTIME_FIELDS["runtime"]),
             )
         if name == "watch-task":
+            if "watch_mode" in data:
+                return save_explicit_watch_mode(actor, number, data)
             watch = str(data.get("watch", "true")).lower()
             if watch not in ("true", "false"):
                 raise RequestError("watch must be true or false.")

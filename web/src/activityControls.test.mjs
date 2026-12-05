@@ -411,6 +411,60 @@ test('Watching sign-in preserves the selected Reports scope', () => {
   ]) assert.equal(signInReturn(hash), target)
 })
 
+function watchSelect(markup, ticket) {
+  return markup.match(new RegExp(`<select aria-label="Watch delivery for ${ticket}"[^>]*>.*?<\\/select>`))?.[0]
+}
+
+test('ticket watch offers three modes and reads legacy watch status', () => {
+  const watchPath = '/tasks/T-7/watch'
+  const task = { id: 7, key: 'T-7', title: 'Check the report', state: 'ready' }
+  const session = { data: { actor: { id: 'Sam', kind: 'human' } } }
+  const render = (status, viewer = session) => {
+    fixture.resources[watchPath] = status
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session: viewer }))
+  }
+  fixture.resources['/tasks/T-7'] = { data: { task, sources: [], workers: [], checklist: [] } }
+  try {
+    const explicit = watchSelect(render({ data: { watching: true, watch_mode: 'summary_only' }, pending: true }), task.key)
+    assert.match(explicit, /aria-busy="true"/)
+    assert.doesNotMatch(explicit, /\sdisabled=""/)
+    assert.match(explicit, /value="off">Off<\/option><option value="summary_only" selected="">Summary only<\/option><option value="summary_and_inbox">Summary and Inbox<\/option>/)
+    assert.match(watchSelect(render({ data: { watching: true } }), task.key), /value="summary_and_inbox" selected=""/)
+    assert.match(watchSelect(render({ data: { watching: false } }), task.key), /value="off" selected=""/)
+    assert.match(render({ lastError: Error('Offline') }), /Unable to load watch settings\. Offline.*Retry watch settings/)
+    assert.equal(watchSelect(render({ data: { watching: true } }, {}), task.key), undefined)
+  } finally {
+    delete fixture.resources[watchPath]
+    delete fixture.resources['/tasks/T-7']
+  }
+})
+
+test('Reports Watching offers ticket delivery without changing person watches or section order', () => {
+  const tasks = [
+    { id: 7, key: 'T-7', title: 'Quiet watch', state: 'ready', watch_mode: 'summary_only' },
+    { id: 8, key: 'T-8', title: 'Legacy watch', state: 'ready' },
+  ]
+  const current = { id: 9, key: 'T-9', title: 'Current work', state: 'in_progress' }
+  fixture.pages['/reports'] = { data: { items: [{
+    owner: 'Avery', profile: { name: 'Avery', kind: 'agent' }, watching_person: true,
+    watched_tickets: { items: tasks }, tasks: [current],
+  }] } }
+  fixture.state = []
+  try {
+    const markup = renderToStaticMarkup(React.createElement(Reports, {
+      project: 'T', viewer: { id: 'Sam', kind: 'human' }, assigneeView: 'watching',
+    }))
+    assert.match(watchSelect(markup, 'T-7'), /value="summary_only" selected=""/)
+    assert.match(watchSelect(markup, 'T-8'), /value="summary_and_inbox" selected=""/)
+    assert.equal(watchSelect(markup, 'T-9'), undefined)
+    assert.match(markup, /<button[^>]*aria-label="Unwatch Avery"[^>]*>Unwatch<\/button>/)
+    assert.match(markup, /class="report-watching-work".*class="report-owner-section report-owner-watched".*class="report-owner-section report-owner-current"/)
+  } finally {
+    delete fixture.pages['/reports']
+  }
+})
+
 test('history anchors the previous version and offers a return to the same record', () => {
   const props = { record: 'T-12', currentHref: '#knowledge?entry=T-12', knowledge: true }
   const event = { id: 54, label: 'Details updated', at: '2026-11-23T19:25:00Z', actor: 'Sam' }

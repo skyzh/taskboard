@@ -1676,6 +1676,11 @@ def change_subscription(db, args, links):
         get_task(db, args.id)
         reference = projects.for_task(db, args.id)
         if args.command == "watch":
+            if mode := getattr(args, "watch_mode", None):
+                if watches.set_watch_mode(db, args.id, args.by, mode):
+                    audit.record(db, scope="private", actor=args.by, operation="set-watch-mode",
+                                 record_type="task_watch", record_id=reference, at=timestamp())
+                return f"{reference} · Watch mode saved"
             added = watches.watch(db, args.id, args.by)
             if added:
                 audit.record(db, scope="private", actor=args.by, operation="watch",
@@ -2603,6 +2608,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         db.execute(sql)
     workers.ensure_runtime_schema(db)
     watches.ensure_reference_schema(db)
+    watches.ensure_watch_schema(db)
     if not has_event_context(db):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
     historical_activity.ensure_schema(db)
@@ -3148,7 +3154,7 @@ def save_task(db, path, args, links, *, committed_events=None):
                 SELECT task_id, id FROM events
                 WHERE id > ? AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
                 AND EXISTS (SELECT 1 FROM task_watches WHERE task_watches.task_id = events.task_id
-                            AND task_watches.after_event < events.id)
+                            AND {watches.INBOX_EVENT_SQL})
                 ORDER BY id
             """, (event_floor,))]
     if committed_events is not None:

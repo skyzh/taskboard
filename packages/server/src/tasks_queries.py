@@ -460,17 +460,16 @@ def request_log_item(row, people, db, *, recover_title):
     return item
 
 
-FYI_EVENTS = """
+FYI_EVENTS = f"""
     SELECT events.at, events.id, events.task_id
     FROM task_watches JOIN events ON events.task_id = task_watches.task_id
-    WHERE task_watches.watcher = ? AND events.id > task_watches.after_event AND NOT events.backfill
-      AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')
+    WHERE task_watches.watcher = ? AND {watches.INBOX_EVENT_SQL} AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
     UNION ALL
     SELECT events.at, events.id, events.task_id
     FROM extension_notifications JOIN events ON events.id = extension_notifications.event_id
     WHERE extension_notifications.recipient = ? AND NOT EXISTS (
         SELECT 1 FROM task_watches WHERE task_watches.task_id = events.task_id
-          AND task_watches.watcher = ? AND events.id > task_watches.after_event
+          AND task_watches.watcher = ? AND {watches.INBOX_EVENT_SQL} AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
     )
 """
 
@@ -2383,7 +2382,7 @@ class BoardQueries:
             terms.append("NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)")
         if watcher is not None:
             joins = " JOIN task_watches ON task_watches.task_id = events.task_id"
-            terms.extend(("task_watches.watcher = ?", "events.id > task_watches.after_event"))
+            terms.extend(("task_watches.watcher = ?", watches.INBOX_EVENT_SQL))
             args.append(watcher)
         if owner_or_watcher is not None:
             terms.append(
@@ -3186,13 +3185,20 @@ class BoardQueries:
         cursor_args = (before,) if before is not None else ()
         rows = self.db.execute(
             f"""WITH current AS ({ledger.current_tasks_sql(self.db)})
-                SELECT * FROM current WHERE {scope} AND dri = ? {cursor}
+                SELECT current.*,
+                    (SELECT watch_mode FROM task_watches WHERE task_id = current.id AND watcher = ?) AS watch_mode
+                FROM current WHERE {scope} AND dri = ? {cursor}
                 ORDER BY id DESC LIMIT ?""",
-            (*args, owner, *cursor_args, limit + 1),
+            (watcher, *args, owner, *cursor_args, limit + 1),
         ).fetchall()
-        return page(rows, limit, "id", lambda visible: self.report_task_rows(
-            visible, answer_projection=answer_projection,
-        ))
+
+        def render(visible):
+            tasks = self.report_task_rows(visible, answer_projection=answer_projection)
+            for task, row in zip(tasks, visible, strict=True):
+                task["watch_mode"] = row["watch_mode"]
+            return tasks
+
+        return page(rows, limit, "id", render)
 
     def watching_reports(self, watcher, *, project, before, limit, hide_requests, summary=False,
                          answer_projection=None):
