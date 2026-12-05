@@ -6966,6 +6966,7 @@ def create_app(
                     result["standing_goal_guidance"] = goals.occurrence_guidance(goal_context, occurrences)
             if runs := board.actionable_goal_runs(owner, project=project, at=now):
                 result["goal_runs"] = [present_typed_goal_run(connection, owner, run) for run in runs]
+                result["goal_follow_up_guidance"] = tasks_guidance.GOAL_FOLLOW_UP_GUIDANCE
             if actor["kind"] == "agent":
                 result["inbox_follow_up"] = inbox_follow_up(connection, project, items[0] if items else None, standing, owner)
                 result.update(offered_work_prompt(connection, items[0] if items else None))
@@ -9269,7 +9270,8 @@ def create_app(
                    if run.get("includes_advance") else "")
         progress = f"{run['review_progress']['message']} " if run.get("review_progress") else ""
         return (f"Use the signed {action} action with ticket {run['ticket']} and run {run['key']}. "
-                f"{progress}{advance}{assessment}Record the outcome and recheck Inbox.")
+                f"{progress}{advance}{tasks_guidance.GOAL_FOLLOW_UP_GUIDANCE} "
+                f"{assessment}Record the outcome and recheck Inbox.")
 
     def ranked_inbox_items(works, asks):
         items = [{"kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck"} for ask in asks]

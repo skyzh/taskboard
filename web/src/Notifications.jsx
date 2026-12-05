@@ -109,7 +109,9 @@ function AgentInboxWork({ revision, owner, project, onChanged }) {
   const standingGoals = work.data?.standing_goals || []
   const occurrences = [
     ...(work.data?.goal_occurrences || []),
-    ...(work.data?.goal_runs || []).map(run => ({ ...run, kind: run.action })),
+    ...(work.data?.goal_runs || []).map(run => ({
+      ...run, kind: run.action, goal_follow_up_guidance: work.data.goal_follow_up_guidance,
+    })),
   ]
   const reviewTickets = new Set(occurrences.filter(item => item.kind === 'review').map(item => item.ticket))
   const actionable = (work.data?.items || [])

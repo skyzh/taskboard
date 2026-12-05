@@ -85,6 +85,7 @@ def replay_goal_work_setup(test, board, app, connect):
         test.assertTrue(any(item["kind"] == "in_progress" for item in work["items"]))
         opened = board.action(owner, "my-next", query_string={"project": "T"})
         test.assertEqual(opened["goal_runs"][0]["review_progress"], run["review_progress"])
+        test.assertIn("Link each ticket from the Goal and cite it in the outcome.", work["goal_follow_up_guidance"])
         test.assertEqual(board.action(owner, "complete-goal-occurrence", {
             "id": ticket, "occurrence_key": prior_key, "note": "Recorded the previous Review.",
         }), prior)
@@ -323,6 +324,12 @@ class GoalWorkSetupTest(TestCase):
             self.assertEqual(run["action"], "review")
             self.assertTrue(run["includes_advance"])
             self.assertEqual(run["ticket"], combined)
+            instruction = work["next_step"]
+            self.assertIn(f"start-goal-run action with ticket {combined} and run {run['key']}.", instruction)
+            self.assertIn("Advance the Goal as part of this Review", instruction)
+            self.assertIn("search for an existing ticket for each actionable follow-up or fix", instruction)
+            self.assertIn("Link each ticket from the Goal and cite it in the outcome.", instruction)
+            self.assertIn("--assessment STATUS REASON NEXT_ACTION", instruction)
             edited = board.action(owner, "save-goal-work-setup", {"ticket": combined, "review": clock})["goal"]
             self.assertIsNone(edited["work_setup"]["advance_mode"])
             self.assertEqual(edited["work_setup"]["review"], clock)

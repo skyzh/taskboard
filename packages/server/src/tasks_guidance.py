@@ -164,6 +164,12 @@ _FIELDS = {
 INBOX_FOLLOW_UP = "inbox-follow-up"
 GOAL_REVIEW = "goal-review"
 GOAL_EXPLORE = "goal-explore"
+GOAL_FOLLOW_UP_GUIDANCE = (
+    "Before recording the outcome, search for an existing ticket for each actionable follow-up or fix. "
+    "Reuse it or create a focused ticket with an owner, evidence, and next action. "
+    "Link each ticket from the Goal and cite it in the outcome. "
+    "If there are no actionable follow-ups, record the outcome without creating a ticket."
+)
 APP_DELIVERY = "app-delivery"
 READY_PICKUP = "ready-pickup"
 STALLED_FOLLOW_UP = "stalled-follow-up"
@@ -233,6 +239,7 @@ _PROMPTS = {
         "prompt": (
             "Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers. "
             "Open the offered goal and compare its completion check, deadline, evidence, and remaining work. "
+            f"{GOAL_FOLLOW_UP_GUIDANCE} "
             "Complete the exact Review with an On track or At risk assessment, reason, and next action. "
             "Name the next owner and link the evidence. Pending Done means an overdue Goal still needs its first Review. "
             "If work remains, record the blocker and next action. If the goal meets its completion check, "
