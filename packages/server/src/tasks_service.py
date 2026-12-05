@@ -435,6 +435,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         ledger.ensure_record_kind(db)
         ledger.ensure_checklist_schema(db)
         watches.ensure_reference_schema(db)
+        watches.ensure_watch_schema(db)
         workers.ensure_runtime_schema(db)
         historical_activity.ensure_schema(db)
         db.execute(activity_deletions.SCHEMA)
@@ -2174,12 +2175,19 @@ def create_app(
                     result["move_block_reason"] = "Cancel recurrence before moving this ticket to another project."
                 else:
                     result["move_destinations"] = destinations
-        ownership = ledger.ownership_actions(task) if allowed and ordinary and not archived else []
+        ownership = []
+        if ordinary and not archived:
+            if allowed:
+                ownership = ledger.ownership_actions(task)
+            elif (project_writer_in_scope(actor, project) and not linked_peer_wait(db(), stored)
+                  and "reassign" in ledger.ownership_actions(task)):
+                ownership = ["reassign"]
         if live_recurrence and ownership:
             ownership = [action for action in ownership if action == "reopen"]
             result["ownership_block_reason"] = "Cancel recurrence before changing this ticket's owner."
         if collaborator and task["state"] == "done":
             ownership = ["reopen"]
+        advisory = ledger.reassign_advisory(task, key) if "reassign" in ownership else None
         recurring_park = ledger.parked_for_recurrence(db(), task, project)
         transition_actions = [
             step for step in ledger.PROJECT_WRITER_TRANSITIONS
@@ -2196,6 +2204,7 @@ def create_app(
                 needs_you_actions.append("decision")
         return {
             **result, "ownership_actions": ownership,
+            **({"reassign_advisory": advisory} if advisory else {}),
             "can_assign_on_reopen": allowed and not live_recurrence and not archived,
             **({"can_ask_agent": True} if owns and not is_note and not archived and not done_locked else {}),
             "transition_actions": transition_actions,
@@ -2207,6 +2216,7 @@ def create_app(
             "can_edit_checklist_text": not is_note and details_editable,
             "can_close": not live_recurrence and not is_note and may_close and task["state"] != "done",
             "can_edit_details": details_editable,
+            **({"can_log_activity": not archived and can_write_knowledge(db(), actor, project)} if is_note else {}),
             "can_stage_knowledge": not local_readonly and not is_note and editable,
             "can_edit_parking": (
                 not recurring_park and not is_note and bool(task["dri"])
@@ -2563,12 +2573,25 @@ def create_app(
             args.can_edit_content = lambda connection, task: can_edit_shared_content(
                 connection, actor, task, projects.row_project(task),
             )
+        elif command == "log":
+            args.can_edit_content = lambda connection, task: can_write_knowledge(
+                connection, actor, projects.row_project(task),
+            )
         if command == "transfer":
             def project_collaboration(connection, task):
                 project = projects.row_project(task)
                 require_person(args.dri, task_id=task["id"])
                 return can_collaborate_on_ticket(connection, actor, task, project)
             args.project_collaboration = project_collaboration
+        if command == "reassign":
+            def can_reassign(connection, task):
+                if not project_writer_in_scope(actor, projects.row_project(task)):
+                    return False
+                if linked_peer_wait(connection, task):
+                    raise RequestError("Resolve the linked peer request before reassigning this ticket.", 409)
+                return True
+
+            args.can_reassign = can_reassign
         links = one_link(data)
         retry_decision = prepare_decision_ask(command, actor, args, links, data) if direct_ask else None
         decision_write = direct_ask or fields.get("human_wait")
@@ -2590,6 +2613,8 @@ def create_app(
         for task_id, event_id in committed_events or ():
             push_delivery.submit("watched", task_id, event_id)
         result = {"receipt": receipt, **pickup_guidance}
+        if advisory := getattr(args, "assignment_advisory", None):
+            result["assignment_advisory"] = advisory
         if policy := getattr(args, "saved_ask_policy", None):
             result["ask_policy"] = policy
         if ticket := getattr(args, "recurring_ticket", None):
@@ -2718,8 +2743,12 @@ def create_app(
         if task is None:
             raise NotFound()
         action = text(data, "action", maximum=20)
-        manager = projects.manages(db(), projects.row_project(task), actor["ledger_key"])
-        if not manager and not (action == "reopen" and can_collaborate_on_transition(db(), actor, task)):
+        project = projects.row_project(task)
+        manager = projects.manages(db(), project, actor["ledger_key"])
+        if action == "reassign":
+            if not (manager or project_writer_in_scope(actor, project)):
+                raise RequestError("Reassign requires write access to this project.", 403)
+        elif not manager and not (action == "reopen" and can_collaborate_on_transition(db(), actor, task)):
             raise RequestError("Only this project's manager can change task ownership.", 403)
         if action not in ledger.OWNERSHIP_ACTIONS:
             raise RequestError("Choose unassign, reassign, or reopen.")
@@ -2728,7 +2757,9 @@ def create_app(
             if "owner" in data:
                 raise RequestError("Omit owner when clearing an assignment.")
             owner = None
-        elif action == "reassign" or "owner" in data:
+        elif action == "reassign":
+            owner = require_person(text(data, "owner", maximum=160), task_id=number)
+        elif "owner" in data:
             if not manager and data["owner"] != task["dri"]:
                 raise RequestError("Only this project's manager can choose a different owner when reopening.", 403)
             owner = None if not manager else require_person(text(data, "owner", maximum=160), task_id=number)
@@ -3149,8 +3180,23 @@ def create_app(
     def project_writer(actor, project):
         return actor is not None and (actor["kind"] == "human" or project_agent(actor, project))
 
+    def project_writer_in_scope(actor, project):
+        local = g.get("local_dri")
+        return actor_key() is not None and (local is None or local["project"] == project) and project_writer(actor, project)
+
+    def linked_peer_wait(connection, task):
+        # Peer request results advance the source only while its requester
+        # still owns the exact wait event.
+        return (task["state"] == "waiting" and ledger.event_context(task).get("peer_ask_ticket")
+                and peer_asks.current_wait(connection, task) is not None)
+
     def can_create_knowledge(actor, project):
         return project_writer(actor, project) or (actor is not None and projects.manages(db(), project, actor["ledger_key"]))
+
+    def can_write_knowledge(connection, actor, project):
+        return actor is not None and (
+            project_writer_in_scope(actor, project) or projects.manages(connection, project, actor["ledger_key"])
+        )
 
     def require_ticket_editable(task):
         if ledger.work_ticket_locked(task):
@@ -3325,6 +3371,8 @@ def create_app(
             **({"visibility": "ring1", "can_manage_ring1": can_manage_project_owners(db(), actor, row["prefix"])}
                if ring1.private(db(), row["prefix"]) else {}),
             "can_create_knowledge": can_create_knowledge(actor, row["prefix"]),
+            **({"can_reconcile_knowledge": True}
+               if row["prefix"] in stamp_projects or project_writer_in_scope(actor, row["prefix"]) else {}),
             **({"can_manage_stamp_reviews": True} if row["prefix"] in stamp_projects else {}),
             **({"can_manage_team_dri_enrollments": True}
                if row["prefix"] == team_dri_project and g.get("personal_agent_api") is None
@@ -4896,7 +4944,7 @@ def create_app(
             args = {"entry": number, "project": None, "search": None, "limit": 1, "before": None}
             board = query()
             result = board.public_knowledge(**args) if actor is None else board.maintained_decisions(
-                actor=actor["ledger_key"], **args,
+                actor=actor["ledger_key"], project_writer=lambda project: project_writer_in_scope(actor, project), **args,
             )
             item = knowledge_entry_detail(result, actor)
         else:
@@ -5221,7 +5269,8 @@ def create_app(
         except ValueError as error:
             raise RequestError(str(error), 409) from error
 
-    def review_knowledge_stage(key, data, action):
+    def review_knowledge_stage(actor, data, action):
+        key = actor["ledger_key"]
         stage_id = integer(data["staged_event"], "staged_event")
         writing = action != "knowledge-stage-review"
         revision = integer(data.get("entry_revision"), "entry_revision") if writing else None
@@ -5246,9 +5295,10 @@ def create_app(
                                                             revision, base)
                 if action == "knowledge-stage-acknowledge":
                     return knowledge_records.acknowledge_stage(connection, entry, stage, key, revision, note, base)
+                writer = project_writer_in_scope(actor, projects.row_project(entry))
                 if action == "knowledge-stage-reconcile":
-                    return knowledge_records.reconcile_stage(connection, entry, stage, key, revision, base)
-                return knowledge_records.stage_review(connection, entry, stage, key)
+                    return knowledge_records.reconcile_stage(connection, entry, stage, key, revision, base, writer=writer)
+                return knowledge_records.stage_review(connection, entry, stage, key, writer=writer)
         except RequestError:
             raise
         except PermissionError as error:
@@ -5266,7 +5316,7 @@ def create_app(
     def task_knowledge_stage_withdraw(number, event):
         actor = current_actor(write=True, required=True)
         data = json_body({"entry_revision"}, writing=True)
-        return review_knowledge_stage(actor["ledger_key"], {**data, "id": number, "staged_event": event},
+        return review_knowledge_stage(actor, {**data, "id": number, "staged_event": event},
                                       "knowledge-stage-withdraw")
 
     @app.get("/api/v1/tasks/<number>/activity")
@@ -5369,8 +5419,8 @@ def create_app(
         with tasks_storage.write(db()) as connection:
             project = require_visible_task(connection, number)
             task = ledger.get_task(connection, number)
-            if ledger.is_knowledge(task) and not ledger.may_tag(connection, task, key):
-                raise RequestError("Only the project manager can update Knowledge Activity.", 403)
+            if ledger.is_knowledge(task) and not can_write_knowledge(connection, actor, project):
+                raise RequestError("You need project write access to update Knowledge Activity.", 403)
             require_editable_archive_state(connection, number)
             for url in (source_url, *(url for _, url in links)):
                 if related := internal_link_project(connection, url):
@@ -5430,6 +5480,12 @@ def create_app(
         actor = current_actor(write=True)
         data = json_body({"note", "details", "label", "url"})
         return record_activity(actor, task_number(number), data)
+
+    @app.post("/api/v1/tasks/<number>/activity/checkpoint")
+    def task_checkpoint_add(number):
+        actor = current_actor(write=True, required=True)
+        data = json_body({"note", "details", "label", "url"}, writing=True)
+        return record_ticket_checkpoint(actor, task_number(number), data)
 
     @app.get("/api/v1/activity")
     def activity():
@@ -5641,6 +5697,7 @@ def create_app(
             g.usage_lookup = "knowledge-lookup"
         return query().maintained_decisions(
             actor=key, project=project, maintenance_dri=key if scope == "assigned" else None,
+            project_writer=lambda item_project: project_writer_in_scope(actor, item_project),
             updated_order=order == "updated", area=area, unfiled=unfiled,
             search=text(data, "q", optional=True, maximum=160),
             entry=task_number(entry) if entry else None,
@@ -5730,8 +5787,8 @@ def create_app(
             with tasks_storage.write(db()) as connection:
                 number = task_number(identifier)
                 note = knowledge_records.maintained(connection, number)
-                if not projects.manages(connection, projects.row_project(note), key):
-                    raise RequestError("Only the project manager can assign a Knowledge DRI.", 403)
+                if not can_write_knowledge(connection, actor, projects.row_project(note)):
+                    raise RequestError("You need project write access to assign a Knowledge DRI.", 403)
                 if dri is not None:
                     dri = require_person(dri, task_id=number)
                 return knowledge_records.set_maintenance_dri(connection, note, key, dri)
@@ -5747,6 +5804,60 @@ def create_app(
         if "dri" not in data:
             raise RequestError("Provide a DRI key or null to clear the assignment.")
         return assign_knowledge_dri(actor, identifier, text(data, "dri", optional=True, maximum=160))
+
+    def place_knowledge(actor, identifier, area, *, index):
+        try:
+            with tasks_storage.write(db()) as connection:
+                note = knowledge_records.maintained(connection, task_number(identifier))
+                writer = project_writer_in_scope(actor, projects.row_project(note))
+                return knowledge_records.place(connection, note, actor["ledger_key"], area, index=index, writer=writer)
+        except RequestError:
+            raise
+        except PermissionError as error:
+            raise RequestError(str(error), 403) from error
+        except ValueError as error:
+            raise RequestError(str(error), 409) from error
+
+    def reconcile_knowledge(actor, data):
+        text(data, "project", maximum=8)
+        project = project_filter(data)
+        dri = text(data, "dri", optional=True, maximum=160)
+        try:
+            with tasks_storage.write(db()) as connection:
+                require_visible_project(connection, project)
+                writer = can_write_knowledge(connection, actor, project)
+                return knowledge_records.reconcile(connection, project, actor["ledger_key"], base,
+                                                   dri=dri, writer=writer)
+        except PermissionError as error:
+            raise RequestError(str(error), 403) from error
+        except ValueError as error:
+            raise RequestError(str(error), 409) from error
+
+    @app.post("/api/v1/knowledge/<identifier>/placement")
+    def knowledge_placement(identifier):
+        actor = current_actor(write=True, required=True)
+        data = json_body({"area", "index"})
+        index = data.get("index", False)
+        if not isinstance(index, bool):
+            raise RequestError("Use true or false for index.")
+        return place_knowledge(actor, identifier, text(data, "area", maximum=240), index=index)
+
+    @app.get("/api/v1/knowledge/<identifier>/stages/<event>")
+    def knowledge_proposal(identifier, event):
+        actor = current_actor(required=True)
+        return review_knowledge_stage(actor, {"id": identifier, "staged_event": event}, "knowledge-stage-review")
+
+    @app.post("/api/v1/knowledge/<identifier>/stages/<event>/apply")
+    def knowledge_apply_proposal(identifier, event):
+        actor = current_actor(write=True, required=True)
+        data = json_body({"entry_revision"})
+        return review_knowledge_stage(actor, {**data, "id": identifier, "staged_event": event},
+                                      "knowledge-stage-reconcile")
+
+    @app.post("/api/v1/projects/<project>/knowledge/reconcile")
+    def knowledge_reconcile_project(project):
+        actor = current_actor(write=True, required=True)
+        return reconcile_knowledge(actor, {**json_body({"dri"}), "project": project})
 
     def create_knowledge(actor, data):
         text(data, "project", maximum=8)
@@ -7238,6 +7349,13 @@ def create_app(
                     receipt["unblocked_task_key"] = projects.row_reference(task)
         return receipt
 
+    def save_explicit_watch_mode(actor, number, data):
+        mode = data["watch_mode"]
+        if "watch" in data or mode not in watches.WATCH_MODES:
+            raise RequestError("Choose one watch mode: off, summary_only, or summary_and_inbox.")
+        command = "unwatch" if mode == watches.WATCH_OFF else "watch"
+        return mutate(command, actor, data, id=number, watch_mode=mode)
+
     @app.get("/api/v1/tasks/<number>/watch")
     @app.post("/api/v1/tasks/<number>/watch")
     def task_watch(number):
@@ -7245,11 +7363,17 @@ def create_app(
         actor = current_actor(write=change, required=True)
         number = task_number(number)
         if change:
-            selected = json_body({"watch"}).get("watch")
-            if type(selected) is not bool:
-                raise RequestError("Choose whether to watch this task.")
-            mutate("watch" if selected else "unwatch", actor, {}, id=number)
-        return {"watching": watches.watches_task(db(), actor["ledger_key"], number)}
+            data = json_body({"watch", "watch_mode"})
+            if "watch_mode" in data:
+                save_explicit_watch_mode(actor, number, data)
+            else:
+                selected = data.get("watch")
+                if type(selected) is not bool:
+                    raise RequestError("Choose whether to watch this task.")
+                mutate("watch" if selected else "unwatch", actor, {}, id=number)
+                return {"watching": watches.watches_task(db(), actor["ledger_key"], number)}
+        mode = watches.watch_mode(db(), actor["ledger_key"], number)
+        return {"watching": mode != watches.WATCH_OFF, "watch_mode": mode}
 
     def cycle_project_owner(connection, actor, task):
         project = projects.row_project(task)
@@ -9817,28 +9941,14 @@ def create_app(
             return stage_knowledge(actor, data.get("source"), data.get("id"), data)
         if name in ("knowledge-stage-review", "knowledge-stage-acknowledge", "knowledge-stage-reconcile",
                     "knowledge-stage-withdraw"):
-            return review_knowledge_stage(key, data, name)
-        if name in {"knowledge-place", "knowledge-reconcile"}:
-            try:
-                with tasks_storage.write(db()) as connection:
-                    if name == "knowledge-place":
-                        index = text(data, "index", optional=True, maximum=5)
-                        if index not in (None, "true", "false"):
-                            raise ValueError("Use true or false for index.")
-                        return knowledge_records.place(
-                            connection, task_number(data.get("id")), key, text(data, "area", maximum=240),
-                            index=index == "true",
-                        )
-                    text(data, "project", maximum=8)
-                    return knowledge_records.reconcile(
-                        connection, project_filter(data), key, base, dri=text(data, "dri", optional=True, maximum=160),
-                    )
-            except RequestError:
-                raise
-            except PermissionError as error:
-                raise RequestError(str(error), 403) from error
-            except ValueError as error:
-                raise RequestError(str(error), 409) from error
+            return review_knowledge_stage(actor, data, name)
+        if name == "knowledge-place":
+            index = text(data, "index", optional=True, maximum=5)
+            if index not in (None, "true", "false"):
+                raise RequestError("Use true or false for index.", 409)
+            return place_knowledge(actor, data["id"], text(data, "area", maximum=240), index=index == "true")
+        if name == "knowledge-reconcile":
+            return reconcile_knowledge(actor, data)
         if name == "task-tag":
             return change_tag(actor, task_number(data.get("id")), data)
         if name == "assignees":
@@ -10023,6 +10133,8 @@ def create_app(
                 runtime=text(data, "runtime", optional=True, maximum=ledger.WORKER_RUNTIME_FIELDS["runtime"]),
             )
         if name == "watch-task":
+            if "watch_mode" in data:
+                return save_explicit_watch_mode(actor, number, data)
             watch = str(data.get("watch", "true")).lower()
             if watch not in ("true", "false"):
                 raise RequestError("watch must be true or false.")

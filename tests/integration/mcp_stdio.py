@@ -178,24 +178,32 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
                 origin, cookie, database, environment = mounted
                 actor = seed(python, ROOT, origin, cookie, database)
-                payload = {"ticket": "T-1", "kind": "checkpoint", "note": "Original reflection.",
-                           "occurred_at": "2025-06-02T00:00:00Z", "request_key": "reflection:fictional:1",
-                           "source_url": "https://example.test/old-reflection", "source_author": "Original author"}
-                async with connect(environment) as client:
-                    result = await client.call_tool("taskboard_backfill_activity", payload)
-                    self.assertFalse(result.is_error, result.content)
-                    receipt = result.structured_content
-                    cli_receipt = cli_success(python, ROOT, environment, "backfill-activity", "T-1", payload["note"],
-                                              "--kind", payload["kind"], "--occurred-at", payload["occurred_at"],
-                                              "--request-key", payload["request_key"], "--source-url", payload["source_url"],
-                                              "--source-author", payload["source_author"])
-                    self.assertEqual(json.loads(cli_receipt), receipt)
-                    http = {"id": payload["ticket"], **{key: value for key, value in payload.items() if key != "ticket"}}
-                    self.assertEqual(io_action(origin, "backfill-activity", cookie=cookie, data=http), receipt)
-                    activity = io_action(origin, "task-activity", cookie=cookie, query={"id": "T-1"})["items"]
-                    event, = [item for item in activity if item.get("backfill")]
-                    self.assertEqual((event["id"], event["at"], event["actor"]),
-                                     (receipt["event_id"], payload["occurred_at"], actor))
+                entry = io_action(origin, "create-knowledge", cookie=cookie, data={
+                    "project": "COURSE", "title": "Sample reflection", "brief": "Keep the evidence.",
+                })["id"]
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+                blake_actor = io_action(origin, "context", cookie=blake_cookie)["actor"]["id"]
+                for ticket, signer, session in (("T-1", actor, cookie), (entry, blake_actor, blake_cookie)):
+                    writer_env = {**environment, "TASKBOARD_COMPAT_COOKIE": session}
+                    payload = {"ticket": ticket, "kind": "checkpoint", "note": "Original reflection.",
+                               "occurred_at": "2025-06-02T00:00:00Z", "request_key": f"reflection:fictional:{ticket}",
+                               "source_url": "https://example.test/old-reflection", "source_author": "Original author"}
+                    async with connect(writer_env) as client:
+                        result = await client.call_tool("taskboard_backfill_activity", payload)
+                        self.assertFalse(result.is_error, result.content)
+                        receipt = result.structured_content
+                        cli_receipt = cli_success(python, ROOT, writer_env, "backfill-activity", ticket, payload["note"],
+                                                  "--kind", payload["kind"], "--occurred-at", payload["occurred_at"],
+                                                  "--request-key", payload["request_key"], "--source-url", payload["source_url"],
+                                                  "--source-author", payload["source_author"])
+                        self.assertEqual(json.loads(cli_receipt), receipt)
+                        http = {"id": ticket, **{key: value for key, value in payload.items() if key != "ticket"}}
+                        self.assertEqual(io_action(origin, "backfill-activity", cookie=session, data=http), receipt)
+                        activity = io_action(origin, "task-activity", cookie=session, query={"id": ticket})["items"]
+                        event, = [item for item in activity if item.get("backfill")]
+                        self.assertEqual((event["id"], event["at"], event["actor"]),
+                                         (receipt["event_id"], payload["occurred_at"], signer))
 
     async def test_goal_creation_choices_and_advisory_match_http_cli_and_mcp(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
@@ -1410,15 +1418,12 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         "ticket": ticket, "owner": "@Blake", "reason": reason,
                     })
                     self.assertFalse(result.is_error, result.content)
+                    self.assertNotIn("assignment_advisory", result.structured_content)
                     await read_back(blake, reason, "Owner changed", avery)
 
-                    for action, target, flags in (
-                        ("reassign", {"owner": avery}, ("--dri", avery)),
-                        ("unassign", {}, ()),
-                    ):
-                        await denied("change-ownership", {"action": action, "reason": reason, **target},
-                                     (action, ticket, reason, *flags), {"reason": reason, **target},
-                                     403, "Only this project's manager can change task ownership.")
+                    await denied("change-ownership", {"action": "unassign", "reason": reason},
+                                 ("unassign", ticket, reason), {"reason": reason},
+                                 403, "Only this project's manager can change task ownership.")
 
                     note = "Review the fixture decision."
                     result = await colleague.call_tool("taskboard_transfer", {
@@ -1426,6 +1431,22 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     })
                     self.assertFalse(result.is_error, result.content)
                     await read_back(avery, note, "Transferred", blake)
+
+                    reason = "Blake will take the second review."
+                    result = await colleague.call_tool("taskboard_reassign", {
+                        "ticket": ticket, "owner": "@Blake", "reason": reason,
+                    })
+                    self.assertFalse(result.is_error, result.content)
+                    advisory = result.structured_content["assignment_advisory"]
+                    self.assertIsInstance(advisory, str)
+                    self.assertTrue(advisory.strip())
+                    await read_back(blake, reason, "Owner changed", blake)
+
+                    reason = "Avery will finish the review."
+                    shown = cli_success(python, ROOT, environment, "reassign", ticket, reason, "--dri", avery)
+                    self.assertIn(f"Committed · {ticket}", shown)
+                    self.assertIn("Advisory · ", shown)
+                    await read_back(avery, reason, "Owner changed", avery)
 
                     reason = "Superseded by the original fixture."
                     related = "T-1"

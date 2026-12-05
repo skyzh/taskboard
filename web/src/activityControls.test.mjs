@@ -15,6 +15,7 @@ const fixtureLookup = "globalThis[Symbol.for('tasks.activityControls.fixture')]"
 let WorkLog
 let WorkQueue
 let TaskDetail
+let KnowledgeRecordTools
 let RecordActivity
 let DecisionForm
 let LinkedDecision
@@ -51,6 +52,7 @@ let Stats
 let QueuedAsks
 let MyActivity
 let Knowledge
+let KnowledgeStageApply
 let StageKnowledgeForm
 let StagedWork
 let knowledgeListHref
@@ -63,7 +65,7 @@ before(async () => {
   const result = await build({
     stdin: {
       contents: `
-        export { WorkLog, WorkQueue, EventRow, TaskDetail, RecordActivity } from './Work.jsx'
+        export { WorkLog, WorkQueue, EventRow, TaskDetail, RecordActivity, KnowledgeRecordTools } from './Work.jsx'
         export { default as DecisionForm, LinkedDecision } from './DecisionForm.jsx'
         export { default as TaskClosure } from './TaskClosure.jsx'
         export { default as TaskDetailsEdit } from './TaskDetailsEdit.jsx'
@@ -90,6 +92,7 @@ before(async () => {
         export { default as QueuedAsks } from './QueuedAsks.jsx'
         export { default as MyActivity } from './MyActivity.jsx'
         export { default as Knowledge, knowledgeListHref, StageKnowledgeForm, StagedWork } from './Knowledge.jsx'
+        export { KnowledgeStageApply } from './KnowledgeMaintenance.jsx'
         export { signInHref } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
         export { default as TicketDetailNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
@@ -166,7 +169,7 @@ before(async () => {
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
-    TicketDetailNavigation, ticketDetailHref,
+    TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageApply,
   } = module.exports)
 })
 
@@ -299,6 +302,72 @@ test('Knowledge exposes Archive through edit mode even when Archive is the only 
   }
 })
 
+test('Knowledge shows writer controls without granting withdrawal or archive rights', () => {
+  const entry = { id: 3, key: 'OPS-3', project: 'OPS', title: 'Fictional guide', sources: [],
+    can_place: true, can_assign_maintenance_dri: true, can_apply_stage: true, can_add_activity: true,
+    stage_entry_revision: 27, staged_work: [{ entry: 'OPS-3', source: 'OPS-4', staged_event_id: 31 }] }
+  const task = { ...entry, record_kind: 'knowledge' }
+  const props = { session: {}, verified: true, search: 'Fictional', entry: entry.key, project: 'OPS',
+    RecordTools: KnowledgeRecordTools, onChanged() {} }
+  function render(overrides, extra = {}) {
+    fixture.pages['/knowledge'] = { data: { items: [{ ...entry, ...extra }] } }
+    fixture.state = [true, 'Fictional', true]
+    return renderToStaticMarkup(React.createElement(Knowledge, { ...props, ...overrides }))
+  }
+  fixture.resources['/tasks/OPS-3'] = { data: { task, can_log_activity: true } }
+  try {
+    const markup = render({})
+    assert.match(markup, /File in a Knowledge area/)
+    assert.match(markup, /Use this entry as the area index/)
+    assert.match(markup, /Change maintenance DRI/)
+    assert.match(markup, /Review proposal from OPS-4/)
+    assert.match(markup, /Record Checkpoint/)
+    assert.doesNotMatch(markup, /Withdraw proposal|>Archive</)
+    const maintainer = render({}, { can_withdraw_stage: true, can_set_archive: true })
+    assert.match(maintainer, /Withdraw proposal/)
+    assert.match(maintainer, />Archive</)
+    const archived = render({}, { archived: true })
+    assert.doesNotMatch(archived, /File in a Knowledge area|Change maintenance DRI|Review proposal from|Record Checkpoint/)
+    const preview = render({ preview: true })
+    assert.doesNotMatch(preview, /File in a Knowledge area|Change maintenance DRI|Review proposal from|Record Checkpoint/)
+    const projects = [{ prefix: 'OPS', title: 'Operations', can_reconcile_knowledge: true },
+      { prefix: 'T', title: 'Other project', can_reconcile_knowledge: true }]
+    const bulk = render({ entry: undefined, projects })
+    assert.match(bulk, /Apply settled proposals/)
+    assert.match(bulk, /<option[^>]+>Operations/)
+    assert.doesNotMatch(bulk, /<option[^>]+>Other project/)
+    assert.doesNotMatch(render({ entry: undefined, projects, preview: true }), /Apply settled proposals/)
+  } finally {
+    delete fixture.pages['/knowledge']
+    delete fixture.resources['/tasks/OPS-3']
+    fixture.state = []
+  }
+})
+
+test('exact Knowledge review shows the proposed brief and withholds Apply for a conflict', () => {
+  const path = '/knowledge/OPS-3/stages/31'
+  const props = { change: { entry: 'OPS-3', source: 'OPS-4', staged_event_id: 31 } }
+  function render(data) {
+    fixture.state = [true]
+    fixture.resources[path] = { data }
+    return renderToStaticMarkup(React.createElement(KnowledgeStageApply, props))
+  }
+  try {
+    const review = { current_brief: 'Current procedure', proposed_brief: 'Proposed procedure', entry_revision: 28 }
+    const allowed = render({ ...review, can_reconcile: true })
+    assert.match(allowed, />Apply proposal<\/button>/)
+    assert.match(allowed, /Current procedure/)
+    assert.match(allowed, /Proposed procedure/)
+    const conflict = render({ ...review, conflict: 'The current brief changed after staging.' })
+    assert.match(conflict, /The current brief changed after staging\./)
+    assert.match(conflict, /Proposed procedure/)
+    assert.doesNotMatch(conflict, />Apply proposal<\/button>/)
+  } finally {
+    delete fixture.resources[path]
+    fixture.state = []
+  }
+})
+
 test('Knowledge search, order, and project survive sign-in alongside existing history links', () => {
   const fragment = knowledgeListHref('Team practices')
   assert.equal(fragment, '#knowledge?q=Team+practices')
@@ -340,6 +409,60 @@ test('Watching sign-in preserves the selected Reports scope', () => {
     ['#reports?project=OPS&view=watching', '/reports?project=OPS&view=watching'],
     ['#reports-all?view=watching', '/reports?view=watching&scope=all'],
   ]) assert.equal(signInReturn(hash), target)
+})
+
+function watchSelect(markup, ticket) {
+  return markup.match(new RegExp(`<select aria-label="Watch delivery for ${ticket}"[^>]*>.*?<\\/select>`))?.[0]
+}
+
+test('ticket watch offers three modes and reads legacy watch status', () => {
+  const watchPath = '/tasks/T-7/watch'
+  const task = { id: 7, key: 'T-7', title: 'Check the report', state: 'ready' }
+  const session = { data: { actor: { id: 'Sam', kind: 'human' } } }
+  const render = (status, viewer = session) => {
+    fixture.resources[watchPath] = status
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session: viewer }))
+  }
+  fixture.resources['/tasks/T-7'] = { data: { task, sources: [], workers: [], checklist: [] } }
+  try {
+    const explicit = watchSelect(render({ data: { watching: true, watch_mode: 'summary_only' }, pending: true }), task.key)
+    assert.match(explicit, /aria-busy="true"/)
+    assert.doesNotMatch(explicit, /\sdisabled=""/)
+    assert.match(explicit, /value="off">Off<\/option><option value="summary_only" selected="">Summary only<\/option><option value="summary_and_inbox">Summary and Inbox<\/option>/)
+    assert.match(watchSelect(render({ data: { watching: true } }), task.key), /value="summary_and_inbox" selected=""/)
+    assert.match(watchSelect(render({ data: { watching: false } }), task.key), /value="off" selected=""/)
+    assert.match(render({ lastError: Error('Offline') }), /Unable to load watch settings\. Offline.*Retry watch settings/)
+    assert.equal(watchSelect(render({ data: { watching: true } }, {}), task.key), undefined)
+  } finally {
+    delete fixture.resources[watchPath]
+    delete fixture.resources['/tasks/T-7']
+  }
+})
+
+test('Reports Watching offers ticket delivery without changing person watches or section order', () => {
+  const tasks = [
+    { id: 7, key: 'T-7', title: 'Quiet watch', state: 'ready', watch_mode: 'summary_only' },
+    { id: 8, key: 'T-8', title: 'Legacy watch', state: 'ready' },
+  ]
+  const current = { id: 9, key: 'T-9', title: 'Current work', state: 'in_progress' }
+  fixture.pages['/reports'] = { data: { items: [{
+    owner: 'Avery', profile: { name: 'Avery', kind: 'agent' }, watching_person: true,
+    watched_tickets: { items: tasks }, tasks: [current],
+  }] } }
+  fixture.state = []
+  try {
+    const markup = renderToStaticMarkup(React.createElement(Reports, {
+      project: 'T', viewer: { id: 'Sam', kind: 'human' }, assigneeView: 'watching',
+    }))
+    assert.match(watchSelect(markup, 'T-7'), /value="summary_only" selected=""/)
+    assert.match(watchSelect(markup, 'T-8'), /value="summary_and_inbox" selected=""/)
+    assert.equal(watchSelect(markup, 'T-9'), undefined)
+    assert.match(markup, /<button[^>]*aria-label="Unwatch Avery"[^>]*>Unwatch<\/button>/)
+    assert.match(markup, /class="report-watching-work".*class="report-owner-section report-owner-watched".*class="report-owner-section report-owner-current"/)
+  } finally {
+    delete fixture.pages['/reports']
+  }
 })
 
 test('history anchors the previous version and offers a return to the same record', () => {
@@ -3706,6 +3829,21 @@ test('ownership forms post allowed changes and keep the reason and owner after f
     delete fixture.request
     delete fixture.onSetState
   }
+})
+
+test('the peer ownership advisory is described before saving a Reassign', () => {
+  const task = { id: 7, key: 'COURSE-7', state: 'waiting', dri: 'raft:agent:fixture-owner' }
+  const advisory = 'You are changing an assignment currently owned by another person.'
+  function render(actions, reassignAdvisory = advisory) {
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(TaskOwnership, {
+      task, actions, project: 'COURSE', reassignAdvisory,
+    }))
+  }
+  assert.match(render(['reassign']), /id="reassign-advisory-COURSE-7" role="note">You are changing an assignment/)
+  assert.match(render(['reassign']), /aria-describedby="reassign-advisory-COURSE-7"/)
+  assert.doesNotMatch(render(['unassign']), /You are changing an assignment|aria-describedby=/)
+  assert.doesNotMatch(render(['reassign'], ''), /You are changing an assignment|aria-describedby=/)
 })
 
 test('a writer reopens with the current owner and explicitly retries a warning with a reason', async () => {

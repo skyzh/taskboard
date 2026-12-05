@@ -460,17 +460,16 @@ def request_log_item(row, people, db, *, recover_title):
     return item
 
 
-FYI_EVENTS = """
+FYI_EVENTS = f"""
     SELECT events.at, events.id, events.task_id
     FROM task_watches JOIN events ON events.task_id = task_watches.task_id
-    WHERE task_watches.watcher = ? AND events.id > task_watches.after_event AND NOT events.backfill
-      AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')
+    WHERE task_watches.watcher = ? AND {watches.INBOX_EVENT_SQL} AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
     UNION ALL
     SELECT events.at, events.id, events.task_id
     FROM extension_notifications JOIN events ON events.id = extension_notifications.event_id
     WHERE extension_notifications.recipient = ? AND NOT EXISTS (
         SELECT 1 FROM task_watches WHERE task_watches.task_id = events.task_id
-          AND task_watches.watcher = ? AND events.id > task_watches.after_event
+          AND task_watches.watcher = ? AND {watches.INBOX_EVENT_SQL} AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
     )
 """
 
@@ -1673,30 +1672,40 @@ class BoardQueries:
 
     def maintained_decisions(self, *, actor, search=None, entry=None, source_ticket=None, before=None, limit,
                              project=None, maintenance_dri=None, updated_order=False, area=None, unfiled=False,
-                             active_only=False):
+                             active_only=False, project_writer=None):
         def render(rows):
             numbers = [row["id"] for row in rows]
             assignments = knowledge.maintenance_assignments(self.db, numbers)
             archive_states = knowledge.archive_states(self.db, numbers)
             managed = {row["prefix"] for row in self.db.execute(projects.MANAGED_BY, (actor, actor))}
+            writable = {project for project in {projects.row_project(row) for row in rows}
+                        if project_writer is not None and project_writer(project)}
             items = []
             for row in rows:
                 number = row["id"]
                 state = archive_states.get(number)
                 archived = bool(state["archived"]) if state else False
                 assignment = assignments.get(number)
-                manager = projects.row_project(row) in managed
-                owner = not ledger.is_knowledge(row) and row["dri"] == actor
+                item_project = projects.row_project(row)
+                manager = item_project in managed
+                writer = item_project in writable
+                is_note = ledger.is_knowledge(row)
+                owner = not is_note and row["dri"] == actor
                 can_maintain = manager or owner or (assignment is not None and assignment["id"] == actor)
+                can_apply = not archived and (can_maintain or writer)
                 items.append({
                     "id": number, "key": projects.row_reference(row), "title": row["title"],
-                    "project": projects.row_project(row), "maintenance_dri": assignment,
+                    "project": item_project, "maintenance_dri": assignment,
                     "archived": archived, "archive_revision": state["event_id"] if state else 0,
                     "can_set_archive": can_maintain,
                     **({"stage_entry_revision": knowledge.entry_revision(self.db, row)}
                        if entry is not None and can_maintain and not archived else {}),
-                    "can_assign_maintenance_dri": not archived and manager,
-                    "can_reconcile": not archived and (manager or owner),
+                    "can_add_activity": not archived and is_note and (manager or writer),
+                    "can_apply_stage": can_apply,
+                    "can_assign_maintenance_dri": not archived and (manager or writer),
+                    "can_place": not archived and (manager or owner or writer),
+                    "can_reconcile": not archived and (manager or owner or writer),
+                    "can_withdraw_stage": not archived and can_maintain,
                     "last_activity": {
                         "at": row["activity_at"], "id": row["activity_id"],
                         "label": ledger.event_label(row["activity_action"], json.loads(row["activity_context"])),
@@ -2373,7 +2382,7 @@ class BoardQueries:
             terms.append("NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)")
         if watcher is not None:
             joins = " JOIN task_watches ON task_watches.task_id = events.task_id"
-            terms.extend(("task_watches.watcher = ?", "events.id > task_watches.after_event"))
+            terms.extend(("task_watches.watcher = ?", watches.INBOX_EVENT_SQL))
             args.append(watcher)
         if owner_or_watcher is not None:
             terms.append(
@@ -3176,13 +3185,20 @@ class BoardQueries:
         cursor_args = (before,) if before is not None else ()
         rows = self.db.execute(
             f"""WITH current AS ({ledger.current_tasks_sql(self.db)})
-                SELECT * FROM current WHERE {scope} AND dri = ? {cursor}
+                SELECT current.*,
+                    (SELECT watch_mode FROM task_watches WHERE task_id = current.id AND watcher = ?) AS watch_mode
+                FROM current WHERE {scope} AND dri = ? {cursor}
                 ORDER BY id DESC LIMIT ?""",
-            (*args, owner, *cursor_args, limit + 1),
+            (watcher, *args, owner, *cursor_args, limit + 1),
         ).fetchall()
-        return page(rows, limit, "id", lambda visible: self.report_task_rows(
-            visible, answer_projection=answer_projection,
-        ))
+
+        def render(visible):
+            tasks = self.report_task_rows(visible, answer_projection=answer_projection)
+            for task, row in zip(tasks, visible, strict=True):
+                task["watch_mode"] = row["watch_mode"]
+            return tasks
+
+        return page(rows, limit, "id", render)
 
     def watching_reports(self, watcher, *, project, before, limit, hide_requests, summary=False,
                          answer_projection=None):

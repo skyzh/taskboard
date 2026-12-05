@@ -10,6 +10,17 @@ import tasks_storage
 
 
 LOCAL_FILE = "Local file"
+WATCH_OFF = "off"
+SUMMARY_ONLY = "summary_only"
+SUMMARY_AND_INBOX = "summary_and_inbox"
+WATCH_MODES = (WATCH_OFF, SUMMARY_ONLY, SUMMARY_AND_INBOX)
+INBOX_MODE_SQL = f"task_watches.watch_mode = '{SUMMARY_AND_INBOX}'"
+INBOX_CUTOFF_SQL = "COALESCE(task_watches.inbox_after_event, task_watches.after_event)"
+INBOX_EVENT_SQL = f"{INBOX_MODE_SQL} AND events.id > {INBOX_CUTOFF_SQL}"
+WATCH_MODE_COLUMN = (
+    f"watch_mode TEXT NOT NULL DEFAULT '{SUMMARY_AND_INBOX}' "
+    f"CHECK (watch_mode IN ('{SUMMARY_ONLY}', '{SUMMARY_AND_INBOX}'))"
+)
 TICKET_ACTIVITY_EVENT_FILTER = (
     "NOT events.backfill AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')"
 )
@@ -64,11 +75,13 @@ SCHEMA = (
         PRIMARY KEY (source_id, delivery_key)
     )
     """,
-    """
+    f"""
     CREATE TABLE IF NOT EXISTS task_watches (
         task_id INTEGER NOT NULL REFERENCES tasks (id),
         watcher TEXT NOT NULL,
         after_event INTEGER NOT NULL,
+        {WATCH_MODE_COLUMN},
+        inbox_after_event INTEGER,
         PRIMARY KEY (task_id, watcher)
     )
     """,
@@ -117,6 +130,14 @@ def ensure_reference_schema(db):
     db.execute(LINK_EXCLUSIONS_SCHEMA)
     if "icon" not in tasks_storage.table_columns(db, "task_references"):
         db.execute("ALTER TABLE task_references ADD COLUMN icon TEXT")
+
+
+def ensure_watch_schema(db):
+    columns = tasks_storage.table_columns(db, "task_watches")
+    if "watch_mode" not in columns:
+        db.execute(f"ALTER TABLE task_watches ADD COLUMN {WATCH_MODE_COLUMN}")
+    if "inbox_after_event" not in columns:
+        db.execute("ALTER TABLE task_watches ADD COLUMN inbox_after_event INTEGER")
 
 
 def link_reference(db, task_id, url, label, *, icon=None):
@@ -250,6 +271,23 @@ def watch(db, task_id, watcher):
     return bool(result.rowcount)
 
 
+def set_watch_mode(db, task_id, watcher, mode):
+    # Reset only delivery on resume. The original follow still anchors watched Activity.
+    result = db.execute(
+        """
+        INSERT INTO task_watches (task_id, watcher, after_event, watch_mode)
+        SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM events WHERE TRUE
+        ON CONFLICT (task_id, watcher) DO UPDATE SET
+            watch_mode = excluded.watch_mode,
+            inbox_after_event = CASE WHEN excluded.watch_mode = ? THEN excluded.after_event
+                                     ELSE task_watches.inbox_after_event END
+        WHERE task_watches.watch_mode <> excluded.watch_mode
+        """,
+        (task_id, watcher, mode, SUMMARY_AND_INBOX),
+    )
+    return bool(result.rowcount)
+
+
 def unwatch(db, task_id, watcher):
     result = db.execute(
         "DELETE FROM task_watches WHERE task_id = ? AND watcher = ?", (task_id, watcher)
@@ -261,6 +299,13 @@ def watches_task(db, watcher, task_id):
     return db.execute(
         "SELECT 1 FROM task_watches WHERE task_id = ? AND watcher = ?", (task_id, watcher),
     ).fetchone() is not None
+
+
+def watch_mode(db, watcher, task_id):
+    row = db.execute(
+        "SELECT watch_mode FROM task_watches WHERE task_id = ? AND watcher = ?", (task_id, watcher),
+    ).fetchone()
+    return row["watch_mode"] if row is not None else WATCH_OFF
 
 
 def watches_assignee(db, watcher, owner):
@@ -279,13 +324,15 @@ def updates(db, watcher):
     if not has_table(db, "task_watches"):
         return ()
     live = "AND NOT events.backfill" if "backfill" in tasks_storage.table_columns(db, "events") else ""
+    eligible = (INBOX_EVENT_SQL if "inbox_after_event" in tasks_storage.table_columns(db, "task_watches")
+                else "events.id > task_watches.after_event")
     return db.execute(
         f"""
         SELECT events.*, tasks.title
         FROM task_watches
         JOIN tasks ON tasks.id = task_watches.task_id
-        JOIN events ON events.task_id = tasks.id AND events.id > task_watches.after_event
-        WHERE task_watches.watcher = ? {live}
+        JOIN events ON events.task_id = tasks.id
+        WHERE task_watches.watcher = ? AND {eligible} {live}
         ORDER BY events.id DESC
         """,
         (watcher,),
