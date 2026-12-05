@@ -1808,6 +1808,11 @@ class BoardQueries:
                 owner = not is_note and row["dri"] == actor
                 can_maintain = manager or owner or (assignment is not None and assignment["id"] == actor)
                 can_apply = not archived and (can_maintain or writer)
+                can_place = not archived and (manager or owner or writer)
+                placement_advisory = (
+                    knowledge.placement_advisory(self.db, row, actor, assignment)
+                    if entry is not None and can_place else None
+                )
                 items.append({
                     "id": number, "key": projects.row_reference(row), "title": row["title"],
                     "project": item_project, "maintenance_dri": assignment,
@@ -1818,7 +1823,8 @@ class BoardQueries:
                     "can_add_activity": not archived and is_note and (manager or writer),
                     "can_apply_stage": can_apply,
                     "can_assign_maintenance_dri": not archived and (manager or writer),
-                    "can_place": not archived and (manager or owner or writer),
+                    "can_place": can_place,
+                    **({"placement_advisory": placement_advisory} if placement_advisory else {}),
                     "can_reconcile": not archived and (manager or owner or writer),
                     "can_withdraw_stage": not archived and can_maintain,
                     "last_activity": {

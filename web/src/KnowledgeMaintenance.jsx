@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useId, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { useResource } from './data.js'
 import { Markdown } from './Markdown.jsx'
@@ -6,14 +6,18 @@ import { ResourceStatus } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 export function KnowledgePlacement({ item, onChanged }) {
+  const advisoryId = useId()
   const currentArea = item.area || ''
   const [draft, setDraft] = useState(null)
   const [index, setIndex] = useState(false)
+  const [savedAdvisory, setSavedAdvisory] = useState(null)
   const area = draft ?? currentArea
   const changed = area.trim() !== currentArea || index
-  const mutation = useTransitionRequest(() => {
+  const warning = area.trim() && changed && item.placement_advisory
+  const mutation = useTransitionRequest(result => {
     setDraft(null)
     setIndex(false)
+    setSavedAdvisory(result.placement_advisory || null)
     onChanged()
   }, 'Knowledge area saved.')
   const canSave = area.trim() && changed && !mutation.blocked
@@ -28,16 +32,19 @@ export function KnowledgePlacement({ item, onChanged }) {
         }}>
         <label>Area path
           <input value={area} required maxLength={240} disabled={mutation.blocked}
-            onChange={event => { setDraft(event.target.value); mutation.clear() }} />
+            onChange={event => { setDraft(event.target.value); setSavedAdvisory(null); mutation.clear() }} />
         </label>
         <label className="question-multiple-toggle">
           <input type="checkbox" checked={index} disabled={mutation.blocked}
-            onChange={event => { setIndex(event.target.checked); mutation.clear() }} />
+            onChange={event => { setIndex(event.target.checked); setSavedAdvisory(null); mutation.clear() }} />
           Use this entry as the area index
         </label>
         <p>Separate nested area names with a slash. To create an area, set its index entry first.</p>
-        <button type="submit" disabled={!canSave}>{mutation.saving ? 'Saving…' : 'Save Knowledge area'}</button>
-        <TransitionFeedback mutation={mutation} />
+        {(warning || savedAdvisory) && <p id={advisoryId} role="note">{warning || savedAdvisory}</p>}
+        <button type="submit" disabled={!canSave} aria-describedby={warning ? advisoryId : undefined}>
+          {mutation.saving ? 'Saving…' : 'Save Knowledge area'}
+        </button>
+        <TransitionFeedback mutation={mutation} stableSuccess />
       </form>
     </details>
   )

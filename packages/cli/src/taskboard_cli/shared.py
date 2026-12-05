@@ -434,7 +434,8 @@ def shared_write(board, args, *, context):
             data["owner"] = board.person(args.dri, None, reference)
     elif command == "knowledge-add":
         action = "create-knowledge"
-        data.update(project=projects.prefix(args.project), title=ledger.task_title(args.title), brief=args.brief)
+        data.update(project=projects.prefix(args.project), title=ledger.task_title(args.title), brief=args.brief,
+                    area=args.area)
     elif command == "knowledge-assign":
         action = command
         data.update(id=task_ref(args.id), dri=args.dri)
@@ -1518,6 +1519,8 @@ def shared_command(args):
         if feedback := result.get("feedback"):
             output = "\n".join((output, *feedback_lines(feedback)))
         if command in {"reassign", "knowledge-assign"} and (advisory := result.get("assignment_advisory")):
+            output += f"\nAdvisory · {advisory}"
+        if command in {"knowledge-add", "knowledge-place"} and (advisory := result.get("placement_advisory")):
             output += f"\nAdvisory · {advisory}"
         if command == "start":
             if (start_event := result.get("start_event_id")) is not None:

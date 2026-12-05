@@ -250,7 +250,7 @@ test('Knowledge shows all accessible entries while preserving detail links and m
     assert.match(detail, /knowledge-entry-heading"><h2>Runbook<\/h2><button[^>]+aria-label="Edit knowledge entry" aria-pressed="false"/)
     assert.match(detail, /Maintenance DRI <strong><span[^>]+inline-avatar[^>]*><img[^>]+src="\/tasks\/api\/v1\/avatars\/river"/)
     assert.doesNotMatch(detail, /Change maintenance DRI|Save maintenance DRI/)
-    fixture.state = [false, '', true]
+    fixture.state = [false, null, '', true]
     const editing = renderToStaticMarkup(React.createElement(Knowledge, { ...props, search: 'Runbook', entry: 'OPS-1' }))
     assert.match(editing, /aria-label="Edit knowledge entry" aria-pressed="true"/)
     assert.match(editing, /Change maintenance DRI/)
@@ -279,7 +279,7 @@ test('Knowledge exposes Archive through edit mode even when Archive is the only 
   const props = { session: {}, verified: true, search: 'Runbook', entry: entry.key, onChanged() {} }
   const render = (permissions, editing = false, overrides = {}) => {
     fixture.pages['/knowledge'] = { data: { items: [{ ...entry, ...permissions }] } }
-    fixture.state = [false, '', editing]
+    fixture.state = [false, null, '', editing]
     return renderToStaticMarkup(React.createElement(Knowledge, { ...props, ...overrides }))
   }
   try {
@@ -311,7 +311,7 @@ test('Knowledge shows writer controls without granting withdrawal or archive rig
     RecordTools: KnowledgeRecordTools, onChanged() {} }
   function render(overrides, extra = {}) {
     fixture.pages['/knowledge'] = { data: { items: [{ ...entry, ...extra }] } }
-    fixture.state = [true, 'Fictional', true]
+    fixture.state = [true, null, 'Fictional', true]
     return renderToStaticMarkup(React.createElement(Knowledge, { ...props, ...overrides }))
   }
   fixture.resources['/tasks/OPS-3'] = { data: { task, can_log_activity: true } }

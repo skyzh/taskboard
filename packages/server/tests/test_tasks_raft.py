@@ -138,7 +138,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "knowledge-assign": ("POST", "id", "dri"),
             "knowledge-archive": ("POST", "id archived expected_revision", ""),
             "create-project": ("POST", "prefix title", "dri visibility"),
-            "create-knowledge": ("POST", "brief project title", "force_text"),
+            "create-knowledge": ("POST", "brief project title", "area force_text"),
             "knowledge-place": ("POST", "area id", "index"),
             "knowledge-stage": ("POST", "id source", "brief source_event review_event force_text"),
             "knowledge-stage-review": ("GET", "id staged_event", ""),

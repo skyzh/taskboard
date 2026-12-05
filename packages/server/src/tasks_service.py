@@ -6030,13 +6030,14 @@ def create_app(
         project = project_filter(data)
         title = text(data, "title", maximum=None)
         brief = text(data, "brief", maximum=None)
+        area = text(data, "area", optional=True, maximum=240)
         try:
             with tasks_storage.write(db()) as connection:
                 require_visible_project(connection, project)
                 if not can_create_knowledge(actor, project):
                     raise PermissionError("Only a signed project writer or project manager can create Knowledge entries.")
                 return knowledge_records.create(connection, actor["ledger_key"], project, title, brief,
-                                                force_text=force_text(data))
+                                                area=area, force_text=force_text(data))
         except ledger.TextLengthConfirmationRequired:
             raise
         except PermissionError as error:
@@ -6047,7 +6048,7 @@ def create_app(
     @app.post("/api/v1/knowledge")
     def knowledge_create():
         actor = current_actor(write=True, required=True)
-        return create_knowledge(actor, json_body({"project", "title", "brief"}, writing=True)), 201
+        return create_knowledge(actor, json_body({"project", "title", "brief", "area"}, writing=True)), 201
 
     def knowledge_directory(project=None, *, tree=False):
         with tasks_storage.read(db()) as connection:

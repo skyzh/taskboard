@@ -7202,6 +7202,7 @@ class TasksServiceTest(BackendTestCase):
         cli = self.shared_cli(agent, "knowledge-add", "Note added by CLI", "--project", "T", "--brief", "Rule.")
         self.assertEqual((cli[0], cli[2]), (0, ""))
         self.assertIn("T-8", cli[1])
+        self.assertIn("Advisory · This entry is unfiled.", cli[1])
         created = self.call(manager, "/api/v1/knowledge", method="POST", json=action, status=201)
         self.assertEqual(created.json["id"], "T-9")
         human, human_id = self.login(app, "Sam")
@@ -7285,7 +7286,9 @@ class TasksServiceTest(BackendTestCase):
         self.action(contributor, "knowledge-place", {"id": "OPS-2", "area": "Storage performance"}, status=409)
         code, output, error = self.shared_cli(manager, "knowledge-place", "OPS-1", "Storage performance", "--index")
         self.assertEqual((code, output.splitlines()[0], error), (0, "Committed · Knowledge area saved.", ""))
-        self.action(contributor, "knowledge-place", {"id": "OPS-2", "area": "Storage performance"})
+        code, output, error = self.shared_cli(contributor, "knowledge-place", "OPS-2", "Storage performance")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Advisory · Someone else owns this entry.", output)
         self.action(manager, "knowledge-place", {
             "id": "OPS-2", "area": "Storage performance", "index": "true",
         }, status=409)
@@ -7455,12 +7458,16 @@ class TasksServiceTest(BackendTestCase):
 
         browse = self.call(reader, "/api/v1/knowledge").json["items"]
         self.assertEqual([item["key"] for item in browse], ["T-6", "SRE-2"])
+        self.assertNotIn("placement_advisory", browse[1])
         entry = self.call(reader, "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
-        self.assertEqual(entry, browse[1])
+        self.assertEqual(entry, {
+            **browse[1],
+            "placement_advisory": "Someone else owns this entry. Saving changes its Knowledge area.",
+        })
         self.assertEqual({source["event_id"] for source in entry["sources"]}, set(evidence))
         self.assertTrue(all(source["task_key"] == "SRE-1" and source["at"] for source in entry["sources"]))
         backlinks = self.call(reader, "/api/v1/knowledge", query_string={"source": "SRE-1"}).json["items"]
-        self.assertEqual(backlinks, [entry])
+        self.assertEqual(backlinks, [browse[1]])
         found = self.action(reader, "search-with-decisions", query_string={"q": "Pi operations"})["items"]
         self.assertEqual(found[0]["decision"], {"summary": entry["summary"], "sources": entry["sources"]})
         public_entry = self.call(app.test_client(), "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
