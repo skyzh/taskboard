@@ -1,9 +1,4 @@
 .report-controls { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; font-size: .84rem; }
-.assignee-watch { margin-block: .6rem; }
-@media (pointer: coarse), (max-width: 44rem) {
-  .assignee-watch > button { min-block-size: 2.75rem; }
-}
-
 .reports-heading { display: contents; }
 .reports-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; }
 .reports-viewer-count {
@@ -356,12 +351,30 @@
 .report-project-label { color: var(--muted); font-size: .8rem; }
 .report-note { color: var(--muted); font-size: .8rem; }
 .report-owner-section, .pending-reports { margin-top: .65rem; }
-.report-unwatch { max-inline-size: 100%; }
-.report-unwatch > button { min-block-size: 2rem; font-size: .83rem; }
-.report-unwatch > [role="alert"] { margin-block-start: .25rem; color: var(--field-error); overflow-wrap: anywhere; }
+.report-unwatch, .assignee-watch { max-inline-size: 100%; align-self: center; }
+.watch-icon-button {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.watch-icon-button:not([aria-disabled="true"]):is(:hover, :focus-visible) {
+  background: var(--wash);
+  border-color: var(--line);
+  color: var(--green);
+}
+.watch-icon-button[aria-disabled="true"] { color: var(--muted); cursor: progress; }
+.report-unwatch > [role="alert"], .assignee-watch > [role="alert"] {
+  margin-block-start: .25rem;
+  color: var(--field-error);
+  overflow-wrap: anywhere;
+}
 .task-row-heading > .ticket-watch-control { margin-block-start: .3rem; }
 @media (pointer: coarse), (max-width: 44rem) {
-  .report-unwatch > button { min-block-size: 2.75rem; }
+  .watch-icon-button { inline-size: 2.75rem; block-size: 2.75rem; }
 }
 :is(.report-owner-section, .pending-reports) :is(h3, h4) {
   margin: 0;

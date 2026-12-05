@@ -170,6 +170,28 @@ test('Tasks and a directly linked ticket have separate main content', () => {
   assert.doesNotMatch(ticket, /class="workspace"|id="queue-heading"|id="now-title"|id="outcomes-title"/)
 })
 
+test('the ticket heading puts the Goal label between its ID and Back to Tasks', () => {
+  const ticket = (fields = {}) => render('#task-T-42', { readResource(path) {
+    if (path === '/tasks/T-42') return { data: {
+      task: { id: 42, key: 'T-42', title: 'Check the export', state: 'ready', record_kind: fields.recordKind },
+      goal: fields.goal, sources: [], workers: [], checklist: [],
+    } }
+    return {}
+  } })
+
+  for (const [kind, label] of [['standing', 'Standing goal'], ['dated', 'Milestone']]) {
+    const markup = ticket({ goal: { kind, tickets: [] } })
+    assert.match(markup, new RegExp(
+      `class="ticket-id">T-42</span><span class="ticket-heading-kind">${label}</span></p><a [^>]*class="navigation-link back-link">`,
+    ))
+    assert.match(markup, /<span>Back to Tasks<\/span>.*<h1 id="task-heading-/)
+    assert.equal((markup.match(/class="ticket-heading-kind"/g) || []).length, 1)
+  }
+
+  assert.doesNotMatch(ticket(), /ticket-heading-kind/)
+  assert.match(ticket({ recordKind: 'knowledge' }), /<\/h1><p class="ticket-heading-kind detail-meta">Knowledge<\/p>/)
+})
+
 test('project views load for shared-board readers and the demo exposes only Goals', () => {
   const pages = [
     ['Dependencies', '#reports?view=dependencies', '/projects/T/dependency-edges'],

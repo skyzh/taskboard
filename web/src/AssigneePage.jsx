@@ -18,6 +18,7 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { deliveryHistoryHref } from './deliveryRoutes.js'
 import { activityHeadline, briefSourceText } from './workCopy.js'
+import { WatchIconButton } from './TicketWatchControl.jsx'
 
 function AssigneeActivity({ owner, scope, revision }) {
   const { formatDay } = useTimeZone()
@@ -116,7 +117,7 @@ function WakeHistory({ owner, scope, routeProject, revision, signed }) {
   )
 }
 
-function AssigneeWatch({ owner, scope, watching, onChanged }) {
+function AssigneeWatch({ owner, name, scope, watching, onChanged }) {
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState(null)
 
@@ -136,9 +137,7 @@ function AssigneeWatch({ owner, scope, watching, onChanged }) {
 
   return (
     <div className="assignee-watch">
-      <button type="button" aria-disabled={saving} onClick={toggle}>
-        {watching ? 'Stop watching' : 'Watch'}
-      </button>
+      <WatchIconButton name={name} watching={watching} busy={saving} onClick={toggle} />
       {failure && <p role="alert">{failure}</p>}
     </div>
   )
@@ -243,6 +242,10 @@ export default function AssigneePage({ owner, section, revision, project, allPro
         <div>
           <div className="dri-name-line">
             <h1>{name}<DriWorkStatus inProgress={entry.in_progress} /></h1>
+            {viewer && typeof entry.watching === 'boolean' && (
+              <AssigneeWatch owner={owner} name={name} scope={scope} watching={entry.watching}
+                onChanged={onWatchChanged} />
+            )}
             <DriWorkers owner={owner} project={project} allProjects={allProjects} counts={entry.worker_counts} revision={revision} />
           </div>
           {role && <p>{role}</p>}
@@ -254,10 +257,6 @@ export default function AssigneePage({ owner, section, revision, project, allPro
           )}
         </div>
       </header>
-      {viewer && typeof entry.watching === 'boolean' && (
-        <AssigneeWatch owner={owner} scope={scope} watching={entry.watching}
-          onChanged={onWatchChanged} />
-      )}
       {viewer?.kind === 'human' && viewer.id === owner && <NeedsYou project={project} revision={revision} />}
       {sections.map(item => <React.Fragment key={item.id}>
         {item.state ? <TicketStateSection owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined}

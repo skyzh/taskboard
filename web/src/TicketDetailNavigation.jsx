@@ -14,10 +14,13 @@ export function ticketDetailHref(ticket, context, project) {
   return `${taskHref(ticket)}?${params}`
 }
 
-export function TicketDetailHeading({ ticket, backLink, kind, actions, titleId, longTitle, children }) {
+export function TicketDetailHeading({ ticket, backLink, goalLabel, kind, actions, titleId, longTitle, children }) {
   return <>
     <div className="ticket-heading-meta">
-      <p className="detail-meta"><span className="ticket-id">{ticket}</span></p>
+      <p className="detail-meta">
+        <span className="ticket-id">{ticket}</span>
+        {goalLabel && <span className="ticket-heading-kind">{goalLabel}</span>}
+      </p>
       {backLink}
       {actions && <div className="ticket-heading-controls">{actions}</div>}
     </div>

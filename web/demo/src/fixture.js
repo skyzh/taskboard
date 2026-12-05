@@ -101,6 +101,14 @@ function workflowReports(view, summary) {
   })
 }
 
+function isBriefChange(event) {
+  const audit = event.context?.audit
+  const previous = audit?.previous?.brief
+  const current = audit?.current?.brief
+  return event.action === 'log' && audit?.action === 'edit-task-details'
+    && typeof previous === 'string' && typeof current === 'string' && previous !== current
+}
+
 export function previewRequest(path, method) {
   if (method.toUpperCase() !== 'GET') {
     throw Object.assign(new Error('This action requires the full board.'), { status: 403 })
@@ -167,13 +175,25 @@ export function previewRequest(path, method) {
       matches(item)))
   }
   if (/^\/tasks\/(?:1406|T-1406)$/.test(endpoint)) return detail
-  if (/^\/tasks\/(?:1406|T-1406)\/activity$/.test(endpoint)) return page(events)
+  const briefHistory = filters.get('view') === 'brief-history'
+  if (/^\/tasks\/(?:1406|T-1406)\/activity$/.test(endpoint)) return page(briefHistory ? events.filter(isBriefChange) : events)
   if (endpoint.endsWith('/watch')) return { watching: false }
   const recordPath = endpoint.match(/^\/tasks\/([^/]+)(?:\/(activity|history)\/?(\d+)?)?$/)
   const record = workflowRecords.get(recordPath?.[1])
   if (record) {
-    if (recordPath[2] === 'activity') return page(record.events.map(id => workflowEvents.get(id)))
-    if (recordPath[2] === 'history' && record.history[recordPath[3]]) return record.history[recordPath[3]]
+    if (recordPath[2] === 'activity') {
+      const activity = record.events.map(id => workflowEvents.get(id))
+      return page(briefHistory ? activity.filter(isBriefChange) : activity)
+    }
+    if (recordPath[2] === 'history' && record.history[recordPath[3]]) {
+      const version = record.history[recordPath[3]]
+      if (!briefHistory) return version
+      const revisions = record.events.map(id => workflowEvents.get(id)).filter(isBriefChange)
+      const previous = revisions.find(event => event.id < version.event.id)
+      const next = revisions.findLast(event => event.id > version.event.id)
+      return { ...version, previous: previous ? { id: previous.id, at: previous.at } : null,
+        next: next ? { id: next.id, at: next.at } : null }
+    }
     if (!recordPath[2]) return {
       ...record.detail, can_edit_details: false, can_edit_checklist: false,
       can_edit_checklist_text: false, tag_editable: false, can_tag_decision_record: false,

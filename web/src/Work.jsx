@@ -894,7 +894,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           current={history ? 'history' : progression ? 'progression' : 'ticket'} />
       )}
       <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} longTitle={longTicketTitle}
-        kind={knowledge ? 'Knowledge' : record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
+        goalLabel={!knowledge && record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
+        kind={knowledge ? 'Knowledge' : undefined}
         backLink={<NavigationLink className="back-link" href={backHref}><NavigationLabel>{backLabel}</NavigationLabel></NavigationLink>}
         actions={<>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}

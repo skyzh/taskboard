@@ -27,7 +27,9 @@ function VersionTimeline({ timeline, currentHref, selected, ticketHistory }) {
       <h2>Version timeline</h2>
       <ResourceStatus resource={timeline} label="version history" />
       {timeline.data && <>
-        {events.length === 0 && <p className="section-message">No recorded activity yet.</p>}
+        {events.length === 0 && <p className="section-message">
+          {ticketHistory ? 'No brief changes recorded.' : 'No recorded activity yet.'}
+        </p>}
         {selectionOutsidePage && <p className="event-meta">Selected version · {time(selected.at)}</p>}
         <ol>
           {events.map(event => (
@@ -81,9 +83,10 @@ function VersionContent({ past, knowledge }) {
 
 export default function RecordHistory({ record, currentHref, history, revision, knowledge }) {
   const base = `/tasks/${encodeURIComponent(record)}`
-  const timeline = useLoadedPages(`${base}/activity`, {}, revision)
+  const timeline = useLoadedPages(`${base}/activity`, knowledge ? {} : { view: 'brief-history' }, revision)
   const selected = history === 'all' ? (knowledge ? null : timeline.data?.items[0]?.id) : history
-  const version = useResource(selected ? `${base}/history/${encodeURIComponent(selected)}` : null, revision)
+  const version = useResource(selected ? `${base}/history/${encodeURIComponent(selected)}${knowledge ? '' : '?view=brief-history'}`
+    : null, revision)
   const past = version.data
   const versionTimeline = <VersionTimeline timeline={timeline} currentHref={currentHref} selected={past?.event} ticketHistory={!knowledge} />
   const selectedEvent = !knowledge && past && timeline.data?.items.find(event => event.id === past.event.id)
