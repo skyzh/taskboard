@@ -1691,6 +1691,7 @@
       "username": "avery"
     },
     "owner_transfer_advisory": "This Goal belongs to someone else. Transferring it changes its owner.",
+    "priority": "normal",
     "project": "FLOW",
     "reviews": {
       "items": [
@@ -1812,6 +1813,7 @@
   },
   "goal_activity": [
     {
+      "advance_mode": "idle",
       "assessment": {
         "at": "2026-11-24T06:30:00Z",
         "event_id": 55,
@@ -1830,6 +1832,7 @@
       "idle_offers": null,
       "key": "FLOW-16",
       "kind": "standing",
+      "last_activity_at": "2026-11-24T06:25:00Z",
       "last_completed_at": null,
       "latest_review": {
         "at": "2026-11-24T06:30:00Z",
@@ -1839,6 +1842,7 @@
       },
       "outcomes": [],
       "owner": "raft:agent:00000000-0000-0000-0000-000000000028",
+      "priority": "normal",
       "profile": {
         "avatar_url": null,
         "description": null,
@@ -1858,6 +1862,7 @@
   ],
   "goals": [
     {
+      "advance_mode": "idle",
       "assessment": {
         "at": "2026-11-24T06:30:00Z",
         "event_id": 55,
@@ -1870,6 +1875,7 @@
       "created_at": "2026-11-24T06:20:00Z",
       "deadline": null,
       "deadline_missed": false,
+      "first_review_at": "2026-11-25T06:30:00Z",
       "goal_id": "G-21",
       "health_status": "on_track",
       "idle_advance": {
@@ -1924,6 +1930,7 @@
         "name": "Avery",
         "username": "avery"
       },
+      "priority": "normal",
       "project": "FLOW",
       "schedules": [
         {

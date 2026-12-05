@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from functools import cache, partial
 import re
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_goals as goals
 import tasks_goal_intervals as intervals
@@ -195,6 +196,12 @@ def ticket_schedule(db, task, current_time, paused_time, *, now=None, last_compl
     return describe_schedule(current_time, paused_time, last_completed, now)
 
 
+def first_ticket_review_at(db, task):
+    current_time, paused_time = schedule_times(db, task["id"])
+    schedule = ticket_schedule(db, task, current_time, paused_time)
+    return schedule["next_at"] if schedule is not None else None
+
+
 def schedules(db, owner, project, now):
     from tasks_goal_outcomes import work_setup_review_summary
 
@@ -377,7 +384,7 @@ def review_history(db, active):
     return counts, last_completed, last_review
 
 
-def completed_schedule_reviews(db, visible_task_ids, *, limit):
+def completed_schedule_reviews(db, visible_task_ids, *, limit, visible_only=False):
     """Return original completed Review events for already-visible schedule rows."""
     if not visible_task_ids:
         return []
@@ -390,6 +397,7 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit):
     owner = goals.activity_owner(
         "event", "ticket.dri", "goal.goal_id", index_by_task=not isinstance(db, tasks_storage.Postgres),
     )
+    visible = activity_deletions.visible_sql(db, "completed.id") if visible_only else "TRUE"
     return db.execute(f"""
         WITH completed AS (
             SELECT event.*, COALESCE(run.due_at, json_extract(event.context, '$.goal_review_due_at')) AS review_due_at,
@@ -415,7 +423,7 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit):
             SELECT completed.*, ROW_NUMBER() OVER (
                 PARTITION BY task_id ORDER BY {completed_at} DESC, id DESC
             ) AS recent_position
-            FROM completed WHERE receipt_position = 1
+            FROM completed WHERE receipt_position = 1 AND {visible}
         )
         SELECT * FROM ranked WHERE recent_position <= ? ORDER BY task_id, recent_position
     """, (*visible_task_ids, limit)).fetchall()
