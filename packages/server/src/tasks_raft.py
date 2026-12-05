@@ -10,6 +10,7 @@ from flask import Flask, g, jsonify, request
 
 from taskboard_client.connection import WORK_TICKET_PARAMETER
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
+from taskboard_server.local_dri import DELIVERY_ACTION as LOCAL_DRI_DELIVERY_ACTION
 from taskboard_server.request_fields import action_feedback
 
 _ACTION_PREFIX = "/api/v1/raft"
@@ -862,12 +863,19 @@ def _public_base(public_url):
 
 def register_actions(app: Flask, *, public_url: str, client_id: str,
                      dispatch: Callable[[str, dict], dict], codex_snapshot_upload: bool = False,
-                     demo_review: bool = False, api_usage: bool = False, attachments: bool = False) -> None:
+                     demo_review: bool = False, api_usage: bool = False, attachments: bool = False,
+                     local_dri_delivery_reads: bool = False) -> None:
     """Publish the action contract and delegate all authenticated work to dispatch."""
     origin, mount = _public_base(public_url)
     if not re.fullmatch(r"[a-z][a-z0-9-]{2,63}", client_id):
         raise ValueError("Invalid Raft client ID")
     actions = _ACTIONS
+    if local_dri_delivery_reads:
+        actions = {**actions, LOCAL_DRI_DELIVERY_ACTION: _Action(
+            "GET", "Read Local DRI identities and Ready delivery candidates in one visible project.",
+            {"project": "Exact project prefix."},
+            {**_PAGINATION, "dri": "Exact Local DRI ID. Omit to list registrations."},
+        )}
     if attachments:
         ticket = {"id": "Exact ticket reference, such as T-123."}
         attachment = {**ticket, "attachment_id": "ID from the ticket attachment list."}

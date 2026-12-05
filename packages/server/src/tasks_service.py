@@ -627,6 +627,7 @@ def create_app(
     codex_snapshot_upload_sources=None,
     personal_codex_pilot=None,
     personal_agent_tailnet_subject=None,
+    local_dri_delivery_reads=False,
     agent_guidance=None,
     progress_prompt_minutes=None,
     initial_project=None,
@@ -1100,6 +1101,8 @@ def create_app(
         actor = g.get("actor")
         if not api_usage or actor is None or actor["kind"] != "agent" or not request.path.startswith("/api/v1/"):
             return response
+        if request.endpoint == f"raft_action_{local_dri.DELIVERY_ACTION}":
+            return response
         if request.method == "OPTIONS" or not request.endpoint or g.get("personal_agent_api") or g.get("external_agent"):
             return response
         declared = request.headers.get(tasks_api_usage.HEADER, g.get("work_ticket_context"))
@@ -1257,6 +1260,8 @@ def create_app(
                 return
             if request.endpoint == "report_presence":
                 return  # The heartbeat uses its own origin and human-session check.
+            if request.endpoint == f"raft_action_{local_dri.DELIVERY_ACTION}":
+                return  # The read verifies identity without synchronizing the profile.
             if request.endpoint == "decision_receipt":
                 current_actor("human", sync_profile=False)
             elif request.path.startswith("/api/v1/") and request.endpoint not in (
@@ -6365,6 +6370,43 @@ def create_app(
                 "items": page, "next_cursor": updates["next_cursor"],
             }
 
+    def read_local_dri_delivery(data):
+        if request.headers.get("X-Taskboard-Local-DRI") is not None:
+            raise RequestError("Use your own signed identity without selecting a Local DRI for this read.", 403)
+        viewer = current_actor(required=True, sync_profile=False)
+        if actor_key() is None or g.get("external_agent") or viewer["server_id"] != raft_config["server_id"]:
+            raise RequestError("Use a verified board identity for this read.", 403)
+        project = project_filter({"project": text(data, "project", maximum=8)})
+        dri = text(data, "dri", optional=True, maximum=160)
+        with tasks_storage.read(db()) as connection:
+            require_visible_project(connection, project)
+            if dri is None:
+                limit = integer(data.get("limit", 20), "limit", maximum=100)
+                before = text(data, "before", optional=True, maximum=160)
+                return {"project": project, **local_dri.delivery_registrations(
+                    connection, project, viewer["server_id"], before=before, limit=limit,
+                )}
+            registrations = local_dri.delivery_registrations(connection, project, viewer["server_id"], actor=dri)
+            if not registrations["items"]:
+                raise NotFound()
+            now = ledger.timestamp()
+            queue = query(connection).tasks(
+                project=project, dri=dri, state="ready", exclude_goals=True, inbox_ready_at=now,
+                **queue_page_args({**data, "order": "priority"}, "ready", ready_order_at=now),
+            )
+            items = []
+            for item in queue["items"]:
+                candidate = {
+                    "kind": "ready", "ticket": item["key"], "source_event_id": item["event_id"],
+                    "title": item["title"], "at": item["at"],
+                }
+                ask = item.get("peer_request")
+                if ask and ask["phase"] == "asked" and projects.identifier(ask["source_key"])[0] == project:
+                    candidate.update(requester=ask["requester"], source_ticket=ask["source_key"])
+                items.append(candidate)
+            return {"project": project, "dri": registrations["items"][0], "items": items,
+                    "next_cursor": queue["next_cursor"]}
+
     @app.get("/api/v1/notifications/watched")
     def watched_notifications():
         actor = current_actor(required=True)
@@ -10581,6 +10623,8 @@ def create_app(
         )
 
         def dispatch(name, data):
+            if name == local_dri.DELIVERY_ACTION:
+                return read_local_dri_delivery(data)
             if name == "my-ready-wake-history":
                 return own_ready_wake_history(data)
             if name == CODEX_SNAPSHOT_ACTION:
@@ -10611,7 +10655,8 @@ def create_app(
         register_actions(app, public_url=base, client_id=raft_config["client_id"], dispatch=dispatch,
                          codex_snapshot_upload=codex_snapshot_uploader is not None,
                          demo_review=demo_review_config is not None, api_usage=api_usage,
-                         attachments=attachment_storage is not None)
+                         attachments=attachment_storage is not None,
+                         local_dri_delivery_reads=local_dri_delivery_reads)
 
     if prefix:
         mounted = DispatcherMiddleware(NotFound(), {prefix: app.wsgi_app})
@@ -10743,6 +10788,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             codex_snapshot_upload_sources=os.environ.get("TASKS_CODEX_SNAPSHOT_UPLOAD_SOURCES"),
             personal_codex_pilot=personal_codex.configuration(os.environ),
             personal_agent_tailnet_subject=os.environ.get("TASKS_PERSONAL_AGENTS_TAILNET_SUBJECT"),
+            local_dri_delivery_reads=os.environ.get("TASKS_LOCAL_DRI_DELIVERY_READS") == "1",
             agent_guidance=agent_guidance, initial_project=initial_project,
             progress_prompt_minutes=os.environ.get("TASKS_PROGRESS_PROMPT_MINUTES"),
             browser_push_config=browser_push.operator_configuration(os.environ) if config and not marketplace else None,
