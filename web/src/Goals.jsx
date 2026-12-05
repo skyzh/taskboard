@@ -349,7 +349,7 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
     {visibleSchedules.length > 0 && <ul className="event-list" role="list">
       {visibleSchedules.map(schedule => {
         const next = schedule.state === 'active' && schedule.next_at
-        const since = schedule.anchor_at && <div className="schedule-muted">(since <Timestamp at={schedule.anchor_at} />)</div>
+        const since = schedule.anchor_at && <div className="schedule-muted">Since <Timestamp at={schedule.anchor_at} /></div>
         return <li key={schedule.schedule_id} className="schedule-item">
           <h3>{scheduleActions[schedule.action]} · {schedule.superseded ? 'Superseded' : scheduleStates[schedule.state]}</h3>
           <dl className="schedule-summary">

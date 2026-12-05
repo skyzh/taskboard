@@ -63,8 +63,8 @@ test('native Advance implies Advance and Review and only active schedules show N
   assert.match(html, /Saved schedule<\/dt><dd>Advance and Review<\/dd>/)
   assert.doesNotMatch(html, /Who advances the goal/)
   assert.match(html, /Advance · Active.*Next run<\/dt><dd><time dateTime="2030-04-02T18:00:00Z"/)
-  assert.match(html, /Review · Paused.*?Every 6 hours<div class="schedule-muted">\(since <time dateTime="2030-04-01T18:00:00Z"/)
-  assert.match(html, /Review · Active.*?Next run<\/dt><dd><time dateTime="2030-04-02T18:00:00Z"[^>]*>[^<]+<\/time><div class="schedule-muted">\(since <time dateTime="2030-04-01T18:00:00Z"/)
+  assert.match(html, /Review · Paused.*?Every 6 hours<div class="schedule-muted">Since <time dateTime="2030-04-01T18:00:00Z"/)
+  assert.match(html, /Review · Active.*?Next run<\/dt><dd><time dateTime="2030-04-02T18:00:00Z"[^>]*>[^<]+<\/time><div class="schedule-muted">Since <time dateTime="2030-04-01T18:00:00Z"/)
   assert.doesNotMatch(html, /<dt>(Time zone|First run)<\/dt>/)
   assert.equal((html.match(/Next run<\/dt>/g) || []).length, 2)
 
