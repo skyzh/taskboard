@@ -3,6 +3,7 @@ import { NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { BoardOutageContext } from './BoardOutage.jsx'
+import StableActionStatus from './StableActionStatus.jsx'
 import { request, signOut } from './data.js'
 import { InlineProfile, ResourceStatus, useSignInHref } from './shared.jsx'
 import { matchesBoardShortcut } from './shortcuts.js'
@@ -13,8 +14,7 @@ export function ProfileForm({ actor, onSaved }) {
   const [description, setDescription] = useState(actor.description || '')
   const [avatar, setAvatar] = useState(null)
   const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState(false)
+  const [notice, setNotice] = useState(null)
   const shortRoleHelp = useId()
   const updates = {}
   if (role.trim() !== (actor.role || '')) updates.role = role.trim()
@@ -27,8 +27,7 @@ export function ProfileForm({ actor, onSaved }) {
     if (saving) return
     const form = event.currentTarget
     setSaving(true)
-    setMessage('')
-    setError(false)
+    setNotice(null)
     try {
       let saved
       if (avatar) {
@@ -42,10 +41,9 @@ export function ProfileForm({ actor, onSaved }) {
         saved = (await request('/profile', { method: 'PATCH', body: updates })).actor
       }
       onSaved(saved)
-      setMessage('Profile saved.')
+      setNotice({ message: 'Profile saved.' })
     } catch (failure) {
-      setMessage(failure.message)
-      setError(true)
+      setNotice({ error: failure.message })
     } finally {
       setSaving(false)
     }
@@ -66,7 +64,8 @@ export function ProfileForm({ actor, onSaved }) {
       <button disabled={saving || (!avatar && !hasTextChanges)}>
         {saving ? 'Saving…' : 'Save profile'}
       </button>
-      {message && <p role={error ? 'alert' : 'status'}>{message}</p>}
+      {notice?.error && <p role="alert">{notice.error}</p>}
+      <StableActionStatus message={notice?.message} receiptKey={notice} />
     </form>
   )
 }

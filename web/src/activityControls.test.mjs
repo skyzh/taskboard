@@ -666,7 +666,8 @@ test('Needs you reads only the selected project on the signed-in human’s own r
   fixture.pages[attentionPath] = filters => {
     scopes.push(filters)
     return { data: { items: [
-      { id: 'decision:1', ticket: 'COURSE-1', title: 'Choose a date', kind: 'decision' },
+      { id: 'decision:1', ticket: 'COURSE-1', title: 'Choose a date', kind: 'decision',
+        detail: 'Choose on Friday.', effective_priority: 'high' },
       { id: 'request:2', ticket: 'COURSE-2', title: 'Check the outline', kind: 'request', intent: 'fyi',
         asked_at: '2025-11-21T17:15:00Z', requester: 'Avery',
         requester_profile: { name: 'Avery Lane', avatar_url: '/avatars/avery.png' } },
@@ -689,10 +690,10 @@ test('Needs you reads only the selected project on the signed-in human’s own r
     assert.match(ownReport, /Needs you/)
     const [decision, dated, ask, review, question] = ownReport.match(/<a href="#task-COURSE-[125][^"]*"[^>]*>.*?<\/a>/g)
     assert.match(decision, /decision-scope=COURSE&amp;decision-request=1".*Choose a date/)
-    assert.match(decision, /<\/svg><\/span>Decision<\/span>/)
+    assert.match(decision, /<\/svg><\/span>Decision<\/span>.*Choose a date.*data-priority="high".*Choose on Friday\./)
     assert.doesNotMatch(decision, /Asked|<time/)
     assert.match(dated, /attention-request=2&amp;decision-scope=COURSE"/)
-    assert.match(dated, /Check the outline.*aria-hidden="true".*<\/svg><\/span>FYI<\/span>.*<time dateTime="2025-11-21T17:15:00Z" title="[^"]+"/)
+    assert.match(dated, /aria-hidden="true".*<\/svg><\/span>FYI<\/span>.*Check the outline.*<time dateTime="2025-11-21T17:15:00Z" title="[^"]+"/)
     assert.doesNotMatch(dated, /<button|Asked/)
     assert.match(dated, /class="inline-profile".*src="\/avatars\/avery.png".*Avery Lane/)
     assert.doesNotMatch(dated, />from\s+<span/)
@@ -1218,7 +1219,7 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   fixture.state = []
   const inbox = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true }))
   assert.match(inbox, /href="#task-1\?attention-request=8&amp;decision-scope=all&amp;inbox-at=2026-11-21T07%3A00%3A00Z".*Ask for signoff/)
-  assert.match(inbox, /<span>Answer<\/span><\/a>/)
+  assert.match(inbox, /<span>Open<\/span><\/a>/)
   assert.doesNotMatch(inbox, /Mark handled|Mark read/)
 
   const renderRequests = (state, request) => {
@@ -1762,9 +1763,9 @@ test('Inbox shows scoped actions from the unified list and expands the same item
       }
       assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'active', track_deadline: 'true' })
       return { data: { items: [
-        { key: 'decision:41', id: 41, type: 'question', kind: 'decision', state: 'open', at, item: decision },
+        { key: 'decision:41', id: 41, type: 'question', kind: 'decision', state: 'open', at, item: decision, effective_priority: 'high' },
         { key: 'request:3', id: 3, type: 'fyi', kind: 'request', state: 'open', at, item: request },
-        { key: 'request:4', id: 4, type: 'question', kind: 'request', state: 'open', at, item: ask },
+        { key: 'request:4', id: 4, type: 'question', kind: 'request', state: 'open', at, item: ask, effective_priority: 'low' },
         { key: 'watched:56', id: 56, type: 'watched', kind: 'watched', state: 'open', at, item: event },
       ] } }
     },
@@ -1777,10 +1778,13 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   assert.match(compact, /decision-scope=T&amp;decision-request=41.*Choose a format/)
   assert.match(compact, /attention-request=3.*Goal review/)
   assert.match(compact, /inbox-event=56&amp;project=T/)
-  assert.match(compact, /<a[^>]*class="acknowledgment-action"[^>]*><svg[^>]*class="lucide lucide-reply"[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>Answer<\/span><\/a>/)
+  assert.match(compact, /<a[^>]*class="acknowledgment-action"[^>]*><svg[^>]*class="lucide lucide-reply"[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>Open<\/span><\/a>/)
   assert.equal((compact.match(/aria-label="Mark read"/g) || []).length, 2)
   assert.equal((compact.match(/class="acknowledgment-action" type="button" aria-label="Mark read"/g) || []).length, 2)
-  assert.doesNotMatch(compact, /The revised export passed\.|No open Inbox items|Next inbox item/)
+  assert.match(compact, /compact-work-heading.*Choose a format.*data-priority="high".*compact-work-detail.*Which format should we use\?/)
+  assert.match(compact, /compact-work-detail.*The revised export passed\./)
+  assert.match(compact, /data-priority="low"/)
+  assert.doesNotMatch(compact, /No open Inbox items|Next inbox item|data-priority="normal"/)
   const verbose = render('verbose')
   assert.match(verbose, /The revised export passed\./)
   assert.match(verbose, /Answer options · CSV · Other/)

@@ -1,0 +1,32 @@
+.board-action-statuses {
+  position: fixed;
+  inset-block-end: max(.75rem, env(safe-area-inset-bottom));
+  inset-inline-end: max(.75rem, env(safe-area-inset-right));
+  max-inline-size: min(24rem, calc(100% - max(.75rem, env(safe-area-inset-left)) - max(.75rem, env(safe-area-inset-right))));
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .35rem;
+  pointer-events: none;
+}
+
+.stable-action-status {
+  display: flex;
+  align-items: flex-start;
+  gap: .4rem;
+  padding: .55rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 .25rem 1rem color-mix(in srgb, var(--ink) 14%, transparent);
+  overflow-wrap: anywhere;
+  max-inline-size: 100%;
+}
+
+.stable-action-status svg {
+  flex: none;
+  margin-block-start: .125rem;
+  color: var(--status-done);
+}

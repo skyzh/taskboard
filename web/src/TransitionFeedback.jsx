@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import StableActionStatus from './StableActionStatus.jsx'
 import { request } from './data.js'
 import { useTimeZone } from './timeZone.js'
 
@@ -91,25 +92,25 @@ function ParkAdvisoryMessage({ at }) {
   return <>Suggested latest revisit is <time dateTime={at}>{formatDay(at)} at {formatClock(at)}</time>.</>
 }
 
-export default function TransitionFeedback({ mutation }) {
+export default function TransitionFeedback({ mutation, stableSuccess = false }) {
   const { feedback, saving, forceReason, setForceReason, retry, clear } = mutation
-  if (!feedback) return null
-  const suggested = feedback.suggestedLatestAt
+  const suggested = feedback?.suggestedLatestAt
   return (
     <>
-      <p role={feedback.error ? 'alert' : 'status'}>{suggested
+      {stableSuccess && <StableActionStatus message={feedback?.error ? null : feedback?.text} receiptKey={feedback} />}
+      {feedback && (!stableSuccess || feedback.error) && <p role={feedback.error ? 'alert' : 'status'}>{suggested
         ? <ParkAdvisoryMessage at={suggested} />
-        : feedback.text}</p>
-      {feedback.confirmTextLength ? <>
+        : feedback.text}</p>}
+      {feedback?.confirmTextLength ? <>
         <button type="button" disabled={saving} onClick={retry}>Keep full text</button>
         <button type="button" disabled={saving} onClick={clear}>Edit text</button>
-      </> : feedback.confirmDelivery ? <>
+      </> : feedback?.confirmDelivery ? <>
         <button type="button" disabled={saving} onClick={retry}>Send anyway</button>
         <button type="button" disabled={saving} onClick={clear}>Back to draft</button>
       </> : suggested ? <>
         <button type="button" disabled={saving} onClick={retry}>Keep later time</button>
         <button type="button" disabled={saving} onClick={clear}>Change time</button>
-      </> : feedback.pendingRequest && <>
+      </> : feedback?.pendingRequest && <>
         <label>{feedback.confirmAsk ? 'Reason for sending anyway' : 'Reason for overriding the warning'}
           <textarea value={forceReason} onChange={event => setForceReason(event.target.value)}
             rows={2} disabled={saving} />

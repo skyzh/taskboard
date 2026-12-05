@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
+import CompactWorkLine from './CompactWorkLine.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
@@ -14,7 +15,7 @@ import { groupOutcomes } from './Overview.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
-import { RequestMetadata, RequestParticipant } from './RequestMetadata.jsx'
+import { RequestParticipant } from './RequestMetadata.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -459,15 +460,14 @@ function NeedsYouSection({ page, project, showAllAsks = false, otherProjectReque
           {items.map(item => (
             <li key={item.id}>
               <BoardLink href={needsYouHref(item, project)}>
-                <span className="needs-you-task">
-                  <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
-                </span>
-                <span className="needs-you-action">
-                  <RequestMetadata kind={item.intent || item.kind} hasChoices={item.has_choices}
-                    time={item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}>
-                    <RequestParticipant identity={item.requester} profile={item.requester_profile} />
-                  </RequestMetadata>
-                </span>
+                <CompactWorkLine kind={item.intent || item.kind} hasChoices={item.has_choices}
+                  title={<span className="needs-you-task"><span className="ticket-id">{item.ticket}</span>{' '}
+                    <MarkdownInline text={item.title} links={false} /></span>}
+                  priority={item.effective_priority}
+                  time={item.asked_at && <ReportTime at={item.asked_at} linked />}
+                  detail={<><RequestParticipant identity={item.requester} profile={item.requester_profile}
+                    nameClassName="compact-work-person" />
+                    {item.detail && <span className="compact-work-excerpt"><MarkdownInline text={item.detail} links={false} /></span>}</>} />
               </BoardLink>
             </li>
           ))}

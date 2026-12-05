@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import StableActionStatus from './StableActionStatus.jsx'
 import { request } from './data.js'
 
 const tagName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -65,7 +66,8 @@ export default function TaskTags({ task, editable, canTagDecisionRecord, onChang
         </label>
         <button type="submit" disabled={saving || !draft.trim()}>Add tag</button>
       </form>
-      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+      {notice?.error && <p role="alert">{notice.text}</p>}
+      <StableActionStatus message={notice?.error ? null : notice?.text} receiptKey={notice} />
     </section>
   )
 }
