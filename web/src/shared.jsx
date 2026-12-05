@@ -354,10 +354,14 @@ export function DriWorkStatus({ inProgress, compact = false }) {
   return <span className="dri-task-state"><InlineMedia className="dri-work-status" aria-hidden="true" />Tasks in progress</span>
 }
 
+export function BoardMark() {
+  return <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+}
+
 export function BoardBrand({ href, branding = defaultSiteBranding }) {
   return (
     <BoardLink className="brand" href={href}>
-      <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+      <BoardMark />
       <span className="brand-copy">
         <span className="brand-name">{branding.name}</span>
         <CompactSiteCredit credit={branding.credit} />
