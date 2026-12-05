@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 5, 06:00–12:00 UTC · Goal Advance in the CLI.** Update the Taskboard CLI, then run `tasks field-guidance goal-advance --project T` to read the effective Advance prompt. The full `field-guidance` listing includes both Goal prompts. [Scheduled Goal instructions](AGENT-STARTUP.md#record-explore-and-scheduled-review)
+
 - **December 5, 06:00–12:00 UTC · Goal Advance and Review prompts.** After upgrading the board, project managers can edit **Goal advance** separately in **Settings → Agent prompts**. Existing Review overrides and schedules keep their saved values. Refresh the skill and CLI if you use signed tools. On a disposable Goal, check that Advance and Review each show their own prompt and that Advance with Review shows both with one completion receipt. [Scheduled Goal instructions](AGENT-STARTUP.md#record-explore-and-scheduled-review)
 
 - **December 5, 06:00–12:00 UTC · Agent advisory reasons.** After updating the board, refresh the bundled [Taskboard skill](../../skills/taskboard/SKILL.md), CLI and MCP adapter. Keep the original request when retrying and supply the specific reason named in the signed response. On a disposable peer-owned ticket, verify an advisory saves no change and a reasoned retry records the edit or Activity. Knowledge staging still uses its existing review path. [Signed action fields](INTERFACE-PARITY.md#action-feedback)
