@@ -164,10 +164,16 @@ def record_ready(invoke, plan, outcome, raw_digest, active, served, *, now):
     full_hash(body, "result_sha256", SHA256)
     activity = activity_event(invoke, actor["id"], body)
     if waiting and activity is None:
-        invoke("record-activity", {
+        receipt = {
             "id": plan["ticket"], "note": "The scoped Pi release receipt was verified.",
             "details": json.dumps(body, sort_keys=True),
-        }, write=True)
+        }
+        if actor["id"] != task["dri"]:
+            receipt.update(
+                force=True,
+                force_reason=f"Record the checked release for approved wait {plan['wait_event']}.",
+            )
+        invoke("record-activity", receipt, write=True)
         activity = activity_event(invoke, actor["id"], body)
     if not numbered(activity) or activity <= plan["wait_event"]:
         raise ValueError("The exact Activity receipt could not be verified.")
