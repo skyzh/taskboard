@@ -1067,15 +1067,22 @@ def presented_runs(db, goal, principal, *, legacy_ticket=None):
     return [_present_run(db, goal, row, principal) for row in rows]
 
 
-def _goal_activity(db, goal, principal, event_ids):
-    if not event_ids or goal["legacy_task_id"] is None:
+def _goal_activity(db, goal, principal, event_ids, *, allow_native=False):
+    if not event_ids:
         return {}
+    anchor = "?"
+    anchor_id = goal["legacy_task_id"]
+    if anchor_id is None:
+        if not allow_native:
+            return {}
+        anchor = "(SELECT task_id FROM events WHERE id = ?)"
+        anchor_id = goal["creation_event_id"]
     scope, bindings = ring1.visibility(db, "tasks.project_prefix", principal)
     marks = ", ".join("?" for _ in event_ids)
     return {row["id"]: row for row in db.execute(f"""
         SELECT events.* FROM events JOIN tasks ON tasks.id = events.task_id
-        WHERE tasks.id = ? AND {scope} AND events.id IN ({marks})
-    """, (goal["legacy_task_id"], *bindings, *event_ids))}
+        WHERE tasks.id = {anchor} AND {scope} AND events.id IN ({marks})
+    """, (anchor_id, *bindings, *event_ids))}
 
 
 def _review_result(goal, run, event):
@@ -1084,7 +1091,7 @@ def _review_result(goal, run, event):
     context = ledger.event_context(event)
     typed = {"goal_id": goal["goal_id"], "key": run["key"], "action": "review", "stage": "complete"}
     return context.get("goal_run") == typed or (
-        run["due_at"] is None and context.get("goal_occurrence") == run["key"]
+        goal["legacy_task_id"] is not None and run["due_at"] is None and context.get("goal_occurrence") == run["key"]
     )
 
 
@@ -1248,7 +1255,7 @@ def presented_reviews(db, goal, principal, *, before, limit, event_evidence, eve
     selected = rows[:limit] if event_id is None else rows
     events = _goal_activity(db, goal, principal, tuple({
         row["completed_event_id"] for row in selected if row["completed_event_id"] is not None
-    }))
+    }), allow_native=event_id is not None)
     imported = review_import.review_events(db, goal, principal, tuple({
         row["completed_event_id"] for row in selected
         if row["key"].startswith("recurring-review:R-") and row["completed_event_id"] is not None

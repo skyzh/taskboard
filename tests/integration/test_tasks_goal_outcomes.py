@@ -1232,6 +1232,14 @@ def replay_native_goal_list_receipts(test, board, app, connect):
         test.assertEqual((sibling["health_status"], sibling["assessment"], sibling["latest_review"]),
                          ("unassessed", None, None))
     test.assertIsNone(listed["G-1"]["legacy_ticket"])
+    native_reviews = "/api/v1/goals/G-1/reviews"
+    exact, = board.call(viewer, native_reviews, query_string={"event_id": review_event}).json["items"]
+    test.assertEqual((exact["completed_event_id"], exact["result"]["note"]),
+                     (review_event, "An exact unassessed typed Review."))
+    empty = {"items": [], "next_cursor": None}
+    for event_id in (assessed_event, legacy["event_id"]):
+        sibling = board.call(viewer, "/api/v1/goals/G-2/reviews", query_string={"event_id": event_id}).json
+        test.assertEqual(sibling, empty)
     test.assertEqual({row["key"]: row["state"] for row in recent["items"]}, {"T-1": "open", "T-2": "stopped"})
     typed_events = {(row["kind"], row["event_id"]) for row in recent["recent_activity"]
                     if row["goal_id"] == "G-1" and row["kind"] != "state"}
@@ -1267,6 +1275,7 @@ def replay_native_goal_list_receipts(test, board, app, connect):
 
     with closing(connect()) as db, tasks_storage.write(db):
         db.execute("UPDATE tasks SET project_prefix = 'LAB' WHERE id = ?", (projects.resolve(db, "T-1"),))
+    test.assertEqual(board.call(viewer, native_reviews, query_string={"event_id": review_event}).json, empty)
     for restricted in (goal_rows(viewer)["G-1"], board.call(viewer, "/api/v1/goals/G-1").json):
         test.assertEqual((restricted["health_status"], restricted["assessment"], restricted["latest_review"]),
                          ("unassessed", None, None))
