@@ -74,3 +74,18 @@
 @media (max-width: 48rem) {
   .knowledge-graph-dialog { inline-size: 90vw; }
 }
+.knowledge-graph-dialog[data-global] {
+  padding: .65rem;
+  background: var(--paper);
+  border: 1px solid var(--graph-line);
+  border-radius: .65rem;
+}
+.knowledge-global-graph-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+  margin-block-end: .55rem;
+  padding-inline-end: 2.5rem;
+}
+.knowledge-global-graph-heading label { display: inline-flex; align-items: center; gap: .4rem; }
