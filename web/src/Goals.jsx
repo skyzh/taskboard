@@ -544,6 +544,7 @@ function LinkedWorkDetails({ work }) {
 }
 
 function GoalOwnership({ goal, path, revision, refreshing, onChanged, onTransferred }) {
+  const editorId = useId()
   const advisoryId = useId()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(null)
@@ -571,30 +572,34 @@ function GoalOwnership({ goal, path, revision, refreshing, onChanged, onTransfer
     return mutation.submit(`${path}/ownership`, { owner, expected_owner: expectedOwner, note: note.trim() })
   }
 
-  return <details className="task-ownership" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Transfer Goal ownership</summary>
-    <form className="ownership-form" onSubmit={submit} data-reload-blocked={Boolean(mutation.blocked || owner || note)}>
-      <p>Current owner <GoalPerson person={goal.owner} profile={goal.owner_profile} /></p>
-      {goal.owner_transfer_advisory && <p id={advisoryId} role="note">{goal.owner_transfer_advisory}</p>}
-      {stale && <>
-        <p role="status">The Goal owner changed. Review the current owner before transferring.</p>
-        <button type="button" onClick={() => {
-          setDraft({ expectedOwner: currentOwner, note })
-          mutation.clear()
-        }}>Choose a new owner</button>
-      </>}
-      <OwnershipOwnerPicker options={options} owner={owner} onOwnerChange={value => update({ owner: value })}
-        disabled={busy || stale} />
-      <label>Reason for the transfer
-        <textarea value={note} rows={3} required disabled={busy || stale}
-          onChange={event => update({ note: event.target.value })} />
-      </label>
-      <button type="submit" disabled={!canSave} aria-describedby={goal.owner_transfer_advisory ? advisoryId : undefined}>
-        {mutation.saving ? 'Transferring…' : 'Transfer ownership'}
-      </button>
-      {(!stale || !mutation.feedback?.pendingRequest) && <TransitionFeedback mutation={mutation} />}
-    </form>
-  </details>
+  return <div className="task-ownership">
+    <button type="button" aria-label="Edit Goal" aria-expanded={open} aria-controls={editorId}
+      onClick={() => setOpen(previous => !previous)}>Edit</button>
+    <div id={editorId} hidden={!open}>
+      <form className="ownership-form" onSubmit={submit} data-reload-blocked={Boolean(mutation.blocked || owner || note)}>
+        <h2>Transfer Goal ownership</h2>
+        <p>Current owner <GoalPerson person={goal.owner} profile={goal.owner_profile} /></p>
+        {goal.owner_transfer_advisory && <p id={advisoryId} role="note">{goal.owner_transfer_advisory}</p>}
+        {stale && <>
+          <p role="status">The Goal owner changed. Review the current owner before transferring.</p>
+          <button type="button" onClick={() => {
+            setDraft({ expectedOwner: currentOwner, note })
+            mutation.clear()
+          }}>Choose a new owner</button>
+        </>}
+        <OwnershipOwnerPicker options={options} owner={owner} onOwnerChange={value => update({ owner: value })}
+          disabled={busy || stale} />
+        <label>Reason for the transfer
+          <textarea value={note} rows={3} required disabled={busy || stale}
+            onChange={event => update({ note: event.target.value })} />
+        </label>
+        <button type="submit" disabled={!canSave} aria-describedby={goal.owner_transfer_advisory ? advisoryId : undefined}>
+          {mutation.saving ? 'Transferring…' : 'Transfer ownership'}
+        </button>
+        {(!stale || !mutation.feedback?.pendingRequest) && <TransitionFeedback mutation={mutation} />}
+      </form>
+    </div>
+  </div>
 }
 
 function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, onTransferred, activity, evidence,
