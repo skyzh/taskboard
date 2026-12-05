@@ -138,15 +138,13 @@ def intervals(samples, start, end, retained_since):
     result = []
 
     def append(left, right, state, reading=None, activity=None, status=None, directory_activity=None):
-        if left >= right:
-            return
         if (result and result[-1]["state"] == state
                 and bool(result[-1]["readings"]) == (reading is not None)
                 and result[-1].get("raft_activity") == activity and result[-1].get("raft_status") == status
                 and result[-1].get("directory_activity") == directory_activity):
-            result[-1]["end_at"] = timestamp(right)
+            result[-1]["end_at"] = right
         else:
-            result.append({"start_at": timestamp(left), "end_at": timestamp(right), "state": state, "readings": []})
+            result.append({"start_at": timestamp(left), "end_at": right, "state": state, "readings": []})
             if activity is not None:
                 result[-1].update(raft_activity=activity, raft_status=status)
             if directory_activity is not None:
@@ -160,11 +158,15 @@ def intervals(samples, start, end, retained_since):
         low, high = max(start, slot, retained_since), min(end, slot + MINUTE)
         if high <= low:
             continue
-        append(cursor, low, "unknown")
+        if cursor < low:
+            append(cursor, low, "unknown")
         append(low, high, sample["state"], sample["observed_at"], sample["raft_activity"], sample["raft_status"],
                sample["directory_activity"])
         cursor = high
-    append(cursor, end, "unknown")
+    if cursor < end:
+        append(cursor, end, "unknown")
+    for interval in result:
+        interval["end_at"] = timestamp(interval["end_at"])
     return result
 
 
@@ -176,14 +178,15 @@ def project_agents(db, project, roster, *, principal):
     return agents
 
 
-def project_samples(db, project, owners, start, end, now):
+def project_samples(db, project, owners, start, end, now, *, ordered=True):
     if not owners:
         return []
     placeholders = ", ".join("?" for _ in owners)
+    order = "ORDER BY observed_at" if ordered else ""
     return db.execute(f"""SELECT owner, slot, observed_at, state, raft_activity, raft_status, directory_activity
                           FROM runtime_observations
                           WHERE project = ? AND owner IN ({placeholders}) AND slot >= ? AND slot < ?
-                          AND observed_at >= ? AND observed_at <= ? ORDER BY observed_at""",
+                          AND observed_at >= ? AND observed_at <= ? {order}""",
                       (project, *owners, timestamp(start.replace(second=0)), timestamp(end),
                        timestamp(now - RETENTION), timestamp(min(now, end)))).fetchall()
 
@@ -294,9 +297,12 @@ def all_projects(db, enrollments, roster, *, principal, start, end, now):
         enrolled = {agent["ledger_key"]: agent["name"] for agent in agents if agent["subject"] in subjects}
         names.update(enrolled)
         observed_through = None
-        for row in project_samples(db, project, enrolled, start, end, now):
+        # The merged timeline puts samples in slot order after combining projects.
+        for row in project_samples(db, project, enrolled, start, end, now, ordered=False):
             samples[row["owner"]][row["slot"]].append(row)
-            observed_through = row["observed_at"]
+            at = row["observed_at"]
+            if observed_through is None or at > observed_through:
+                observed_through = at
         coverage.append({"project": project, "coverage": "readings" if observed_through else "no_readings",
                          "observed_through": observed_through})
 
