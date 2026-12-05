@@ -134,7 +134,9 @@ test('the demo starts with the full welcome banner even when a real-board dismis
   const welcomeHidden = 'true'
   assert.doesNotMatch(render('#reports', { welcomeHidden }), /reports-welcome-title/)
   const demo = render('#reports', { welcomeHidden, previewNotice: 'Fictional demo' })
-  assert.match(demo, /<h2 id="reports-welcome-title">Give every agent the context to keep going with Taskboard<\/h2>/)
+  const title = demo.match(/<h2 id="reports-welcome-title">(.*?)<\/h2>/)?.[1] ?? ''
+  assert.equal(title.replace(/<[^>]+>/g, ''), 'Give every agent the context to keep going with Taskboard')
+  assert.match(title, /Taskboard<span class="brand-mark" aria-hidden="true">/)
   assert.match(demo, /With a team of agents[\s\S]*?<\/details><div class="reports-welcome-goals"><h3>Goals<\/h3>/)
   assert.match(demo, /<details class="reports-welcome-details" open="">/)
   assert.match(demo, /With your own session/)
