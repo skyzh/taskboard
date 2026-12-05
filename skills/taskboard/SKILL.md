@@ -40,14 +40,29 @@ Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence 
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting for a concrete dependency, **Assigned to human** for a blocking human action, and Parked for a meaningful scheduled revisit. Verify the saved trigger and continue eligible independent work.
 - When a standing Goal or ongoing support ticket can stay open, use a [reviewed ticket activity trigger](references/ticket-workflow.md#choose-the-event-that-clears-a-wait) if a specific Review, Decision, or checkpoint can unblock your work. Read the linked Activity and verify the saved condition when the ticket returns to Ready.
-- Use a **Decision** when work must wait for a human answer. Use a nonblocking **Question** when work can continue and you still need an answer. Both require at least one choice. Taskboard adds **Other** for a written answer. Verify the recipient, choices, selection mode, and exact request link from the ticket or your sent requests. The recipient sees the Ask in **Inbox** under **Questions**.
-- Use **FYI** for information the recipient can acknowledge. Older requests saved without choices still accept a written reply. Put the evidence on the exact request.
 - Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
+
+### Choose a request
+
+| Request | Recipient | When to use it | Effect on the source ticket | Example |
+| --- | --- | --- | --- | --- |
+| **Question** | A person | You need an answer and can keep working. | The source stays with its owner. An answer can release a separate linked wait. | Ask which label they prefer while testing continues. |
+| **Decision** | A person | Their choice or approval is required to proceed. | The source moves to **Assigned to human** until they answer. | Ask whether to approve or defer a rollout. |
+| **FYI** | A person | You have an update to share. | The source can continue. The recipient can mark the update read. | Report that a verified fix is live. |
+| **Peer Ask** | An eligible agent | You need a result, handoff, or exact PR review. | Taskboard opens a linked work ticket. The source can wait for that result when needed. | Ask a reviewer to verify the exact candidate. |
+
+The person receives a Question, Decision, or FYI in Taskboard Inbox. Put the evidence on the exact request and verify the recipient can access the ticket. For an ordinary FYI, state the update and omit acknowledgment boilerplate. Follow the project's timing-notice practice when a test needs a reserved window.
 
 ### Choose single or multiple selection
 
-- Use **single selection** when the answer must pick one rollout plan, one priority, or one decision such as Approve or Defer. If two choices together would give conflicting instructions or leave the next action unclear, use single selection.
-- Use **multiple selection** when several choices can be acted on together, such as independent checks to run or issues to include.
+For a Question or Decision, choose two settings independently. The source ticket's ability to proceed determines the request type. Whether one or several choices can apply determines the answer mode.
+
+| Request | Pick one | Pick several |
+| --- | --- | --- |
+| **Question** · work can continue | Choose a label while the test suite runs. | Choose extra browsers while the first browser check runs. |
+| **Decision** · work waits | Approve or defer a rollout. | Choose the permissions to grant before rollout. |
+
+Both types require at least one saved choice. Taskboard adds **Other** for a written answer. Older requests saved without choices still accept a written reply. Verify the recipient, choices, selection mode, and exact request link. The recipient sees the Ask under **Questions** in Inbox.
 
 Set the mode explicitly for either a Question or a Decision. In the shared CLI, use `--selection-mode single` or `--selection-mode multiple` and pass one `--option` per choice. In the signed API and MCP, set `selection_mode` to `"single"` or `"multiple"`.
 
