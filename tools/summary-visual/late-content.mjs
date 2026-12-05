@@ -123,8 +123,20 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     item: { id: 10, task_id: 5, task_key: 'T-5', task_title: 'A delayed Inbox update', actor: 'Avery',
       label: 'Activity logged', note: 'Check the follow-up.' },
   }
+  const fyi = {
+    key: 'request:11', kind: 'request', id: 11, type: 'fyi', state: 'open', at: watched.at,
+    item: { id: 11, task_id: 6, task_key: 'T-6', task_title: 'Fictional FYI', sender: 'Avery', reason: 'Read the handoff.' },
+  }
+  const decision = {
+    key: 'decision:12', kind: 'decision', id: 12, type: 'question', state: 'open', at: watched.at,
+    item: { id: 7, key: 'T-7', title: 'Fictional decision', actor: 'Avery', note: 'Choose a review window.' },
+  }
+  const mainText = row => row.evaluate(element => {
+    const { color, fontSize } = getComputedStyle(element)
+    return { color, fontSize }
+  })
   for (const [response, text] of [
-    [{ json: { items: [watched], next_cursor: null } }, 'A delayed Inbox update'],
+    [{ json: { items: [watched, fyi, decision], next_cursor: null } }, 'A delayed Inbox update'],
     [emptyInbox, 'No open Inbox items.'],
     [{ status: 403, json: {} }, 'Unable to load your inbox.'],
     [{ status: 500, json: {} }, 'Unable to load your inbox.'],
@@ -141,6 +153,13 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       await inboxPanel.getByText(text, { exact: false }).waitFor()
       await loading.waitFor({ state: 'detached' })
       await checkStableControl(inboxControl, before)
+      if (response.json?.items?.includes(fyi)) {
+        const rows = [watched, fyi, decision].map(item => inboxPanel.locator(`[data-inbox-key="${item.key}"]`))
+        const compact = await Promise.all(rows.map(row => mainText(row.locator('.compact-work-excerpt'))))
+        await inboxControl.click()
+        const verbose = await Promise.all(rows.map(row => mainText(row.locator('.unified-inbox-message .prose').first())))
+        assert.deepEqual(compact, verbose, 'All Compact previews should use Verbose message size and foreground')
+      }
     } finally {
       await held.clear()
     }
