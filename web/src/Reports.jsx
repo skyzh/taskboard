@@ -615,7 +615,7 @@ export default function Reports({
   const heading = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
-    <section className="reports" aria-labelledby="reports">
+    <section className="reports reports-summary" aria-labelledby="reports">
       <ReportsHeading headingId="reports" headingRef={heading} focusable={view === 'watching'}
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>

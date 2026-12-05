@@ -254,17 +254,17 @@
     inset-block-start: 0;
     inset-inline-end: 0;
   }
-  .main-content:has(> .reports) { padding-block-start: .55rem; }
-  .main-content:has(> .reports) > :is(.project-scope-bar, .board-section-views) { margin-block-end: .25rem; }
-  .main-content:has(> .reports) > .project-scope-bar .project-switcher { overflow: clip; }
-  .main-content:has(> .reports) > .project-scope-bar select:focus-visible { outline-offset: -2px; }
-  .reports > .reports-heading > .page-heading {
+  .main-content:has(> .reports-summary) { padding-block-start: .55rem; }
+  .main-content:has(> .reports-summary) > :is(.project-scope-bar, .board-section-views) { margin-block-end: .25rem; }
+  .main-content:has(> .reports-summary) > .project-scope-bar .project-switcher { overflow: clip; }
+  .main-content:has(> .reports-summary) > .project-scope-bar select:focus-visible { outline-offset: -2px; }
+  .reports-summary > .reports-heading > .page-heading {
     gap: .25rem .65rem;
     min-block-size: 0;
     margin-block-end: .25rem;
   }
-  .reports-heading :is(.reports-title, .report-controls) { min-inline-size: 0; max-inline-size: 100%; }
-  .reports-heading .reports-viewer-count { inline-size: 29ch; }
+  .reports-summary .reports-heading :is(.reports-title, .report-controls) { min-inline-size: 0; max-inline-size: 100%; }
+  .reports-summary .reports-heading .reports-viewer-count { inline-size: 29ch; }
   .reports-heading .report-controls > a {
     display: inline-flex;
     align-items: center;
