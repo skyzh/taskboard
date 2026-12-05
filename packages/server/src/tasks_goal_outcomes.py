@@ -6,6 +6,7 @@ import json
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_goal_cadence as cadence
 import tasks_goal_intervals as intervals
@@ -970,7 +971,7 @@ def _receipt_before_transfer(goal_id):
     )"""
 
 
-def _run_history(db, goal, principal, legacy_ticket):
+def _run_history(db, goal, principal, legacy_ticket, *, completed_event_id=None):
     goal_id = goal["goal_id"]
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal_id
     import_scope, import_bindings = review_import.visible_history(db, principal, "?", (goal["project"],))
@@ -981,10 +982,21 @@ def _run_history(db, goal, principal, legacy_ticket):
         FROM goal_outcome_runs AS native WHERE goal_id = ? AND {import_scope}
     """
     parameters = (stored_goal_id, *import_bindings)
+    if completed_event_id is not None:
+        history += " AND native.completed_event_id = ?"
+        parameters += (completed_event_id,)
     if legacy_ticket is not None:
         # The legacy completion endpoint already records a durable, retry-safe receipt.
         # Use that receipt for gaps after migration and keep any stored run for its key.
-        history += """
+        legacy_key = "json_extract(events.context, '$.goal_occurrence')"
+        exact_key = "" if completed_event_id is None else f"""
+                       AND {legacy_key} = (
+                           SELECT json_extract(completion.context, '$.goal_occurrence')
+                           FROM events AS completion WHERE completion.id = ?
+                       )"""
+        exact_event = "AND receipt.id = ?" if completed_event_id is not None else ""
+        exact_args = (completed_event_id,) if completed_event_id is not None else ()
+        history += f"""
             UNION ALL
             SELECT ? AS goal_id, receipt.key, schedule.schedule_id,
                    CASE WHEN receipt.key LIKE 'review:%' THEN 'review' ELSE 'advance' END AS action,
@@ -996,10 +1008,10 @@ def _run_history(db, goal, principal, legacy_ticket):
             FROM (
                 SELECT MIN(legacy.id) AS id, legacy.key
                 FROM (
-                    SELECT events.id, json_extract(events.context, '$.goal_occurrence') AS key
+                    SELECT events.id, {legacy_key} AS key
                     FROM events JOIN tasks AS anchor ON anchor.id = events.task_id
                     WHERE anchor.id = ? AND anchor.project_prefix = ?
-                      AND events.action = 'log' AND events.actor = ?
+                      AND events.action = 'log' AND events.actor = ? {exact_key}
                 ) AS legacy
                 WHERE legacy.key LIKE ? OR legacy.key LIKE ?
                 GROUP BY legacy.key
@@ -1010,11 +1022,12 @@ def _run_history(db, goal, principal, legacy_ticket):
             WHERE NOT EXISTS (
                 SELECT 1 FROM goal_outcome_runs
                 WHERE goal_id = ? AND key = receipt.key
-            )
+            ) {exact_event}
         """
-        parameters += (goal_id, goal["legacy_task_id"], goal["project"], goal["owner"], f"explore:{legacy_ticket}:_%",
+        parameters += (goal_id, goal["legacy_task_id"], goal["project"], goal["owner"], *exact_args,
+                       f"explore:{legacy_ticket}:_%",
                        f"review:{legacy_ticket}:_%", f"{stored_goal_id}-review" if stored_goal_id is not None else None,
-                       stored_goal_id)
+                       stored_goal_id, *exact_args)
     if principal is None or legacy_ticket is None or not tasks_storage.has_table(db, "goal_wake_receipts"):
         return f"SELECT history.*, NULL AS app_accepted_at FROM ({history}) AS history", parameters
     visible, visible_args = ring1.visibility(db, "anchor.project_prefix", principal)
@@ -1211,19 +1224,28 @@ def _review_history(db, goal, principal):
     )
 
 
-def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
-    history, parameters = _review_history(db, goal, principal)
+def presented_reviews(db, goal, principal, *, before, limit, event_evidence, event_id=None):
+    if event_id is None:
+        history, parameters = _review_history(db, goal, principal)
+    else:
+        if activity_deletions.contains(db, event_id):
+            return {"items": [], "next_cursor": None}
+        history, parameters = _run_history(
+            db, goal, principal, _legacy_ticket(db, goal, principal), completed_event_id=event_id,
+        )
     # Keep the same cursor position across database locales and ledger engines.
     collation = '"C"' if isinstance(db, tasks_storage.Postgres) else "BINARY"
     sort_at = "COALESCE(" + ledger.event_time_sql("COALESCE(due_at, completed_at)") + f", '') COLLATE {collation}"
     sort_key = f"key COLLATE {collation}"
     cursor = f"AND ({sort_at}, {sort_key}) < (?, ?)" if before is not None else ""
+    page_limit = "LIMIT ?" if event_id is None else ""
+    page_args = (limit + 1,) if event_id is None else ()
     rows = db.execute(f"""
         SELECT history.*, {sort_at} AS sort_at FROM ({history}) AS history
         WHERE action = 'review' {cursor}
-        ORDER BY sort_at DESC, {sort_key} DESC LIMIT ?
-    """, (*parameters, *(before or ()), limit + 1)).fetchall()
-    selected = rows[:limit]
+        ORDER BY sort_at DESC, {sort_key} DESC {page_limit}
+    """, (*parameters, *(before or ()), *page_args)).fetchall()
+    selected = rows[:limit] if event_id is None else rows
     events = _goal_activity(db, goal, principal, tuple({
         row["completed_event_id"] for row in selected if row["completed_event_id"] is not None
     }))
@@ -1240,14 +1262,18 @@ def presented_reviews(db, goal, principal, *, before, limit, event_evidence):
     for row in selected:
         run = _present_run(db, goal, row, principal)
         del run["sort_at"]
-        event_id = row["completed_event_id"]
+        completion_id = row["completed_event_id"]
         missed = bool(run.pop("expired_interval_review", False) or row["missed_at"])
         run["state"] = "completed" if row["completed_at"] else "missed" if missed else "pending"
-        run["result"] = evidence[event_id] if row["key"] in results else None
+        run["result"] = evidence[completion_id] if row["key"] in results else None
         if run["result"] is None:
+            if event_id is not None:
+                continue
             run["completed_event_id"] = None
         items.append(run)
-    last = selected[-1] if len(rows) > limit else None
+        if event_id is not None:
+            break
+    last = selected[-1] if event_id is None and len(rows) > limit else None
     return {
         "items": items,
         "next_cursor": json.dumps([goal["goal_id"], last["sort_at"], last["key"]], ensure_ascii=False)

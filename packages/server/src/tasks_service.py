@@ -4261,9 +4261,12 @@ def create_app(
         if principal is None:
             raise RequestError("Sign in to open Goal Review outcomes.", 401)
         limit = integer(data.get("limit", goal_outcomes.REVIEW_PAGE_SIZE), "limit", maximum=100)
+        event_id = integer(data["event_id"], "event_id") if "event_id" in data else None
         source = None
         before = None
         if cursor := text(data, "before", optional=True, maximum=1200):
+            if event_id is not None:
+                raise RequestError("Use event_id or a Review history cursor.")
             try:
                 position = json.loads(cursor)
                 if not isinstance(position, list):
@@ -4280,6 +4283,7 @@ def create_app(
                 raise RequestError("Provide a cursor returned by this goal's Review history.")
             return goal_outcomes.presented_reviews(
                 connection, goal, principal, before=before, limit=limit, event_evidence=query(connection).goal_event_evidence,
+                event_id=event_id,
             )
 
     @app.get("/api/v1/goals/<goal_id>/reviews")

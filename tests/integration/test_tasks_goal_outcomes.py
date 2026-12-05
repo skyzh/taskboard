@@ -433,11 +433,15 @@ def replay_recurring_review_import(test, board, app, connect, cli_options):
         test.assertEqual(result["links"][0]["url"], evidence_url)
         test.assertEqual(board.call(goal_owner, path, query_string={"before": first_page["next_cursor"]}).json["items"],
                          [before])
+        test.assertEqual(board.call(goal_owner, path, query_string={"event_id": original_event}).json,
+                         {"items": [imported], "next_cursor": None})
 
     with closing(connect()) as db, tasks_storage.write(db):
         db.execute("UPDATE tasks SET project_prefix = 'LAB', project_number = 2 WHERE id = ?", (source_id,))
     test.assertEqual(board.call(goal_owner, paths[0]).json["items"], [before])
     test.assertEqual(board.call(reviewer, paths[0]).json["items"], [before])
+    test.assertEqual(board.call(goal_owner, paths[0], query_string={"event_id": original_event}).json,
+                     {"items": [], "next_cursor": None})
 
 
 def replay_review_added_after_migration(test, board, app, connect):
@@ -980,7 +984,10 @@ def replay_goal_detail_evidence(test, board, app, connect):
     test.assertEqual(len(page["items"]), outcomes.REVIEW_PAGE_SIZE)
     test.assertIsNotNone(page["next_cursor"])
     all_runs = page["items"].copy()
+    test.assertNotIn(legacy["event_id"], {run["completed_event_id"] for run in all_runs})
     board.call(viewer, reviews_path, query_string={"before": "malformed"}, status=400)
+    board.call(viewer, reviews_path, query_string={"event_id": 0}, status=400)
+    board.call(viewer, reviews_path, query_string={"event_id": legacy["event_id"], "before": page["next_cursor"]}, status=400)
     board.call(viewer, "/api/v1/goals/G-2/reviews", query_string={"before": page["next_cursor"]}, status=400)
     while page["next_cursor"]:
         options = {"before": page["next_cursor"], "limit": "7"}
@@ -1021,6 +1028,14 @@ def replay_goal_detail_evidence(test, board, app, connect):
         activity = board.call(viewer, f"/api/v1/activity/{receipt['event_id']}").json
         test.assertEqual((result["note"], result["details"], result["links"]),
                          (activity["note"], activity["details"], activity["links"]))
+        exact = {"event_id": receipt["event_id"]}
+        expected = {"items": [reviews[key]], "next_cursor": None}
+        for path in (reviews_path, "/api/v1/tasks/T-1/goal/reviews"):
+            test.assertEqual(board.call(viewer, path, query_string=exact).json, expected)
+        signed = board.action(viewer, "goal-reviews", query_string={"goal_id": "G-1", **exact})
+        test.assertEqual({field: signed[field] for field in expected}, expected)
+        test.assertEqual(board.call(viewer, "/api/v1/goals/G-2/reviews", query_string=exact).json,
+                         {"items": [], "next_cursor": None})
     test.assertEqual(reviews["review:T-1:2030-04-01"]["result"]["links"][1],
                      {"label": "Imported local evidence", "url": None, "unavailable": True})
 
@@ -1053,6 +1068,9 @@ def replay_goal_detail_evidence(test, board, app, connect):
     test.assertIn((final["result"]["event_id"], "review"), {(item["event_id"], item["kind"]) for item in rail})
     test.assertIn((answer["answered_event_id"], "stopped"), {(item["event_id"], item["state"]) for item in rail})
     test.assertNotIn("Finished the unrelated check.", json.dumps(rail))
+    board.action(owner, "delete-activity", {"id": "T-1", "event": legacy["event_id"]})
+    test.assertEqual(board.call(viewer, reviews_path, query_string={"event_id": legacy["event_id"]}).json,
+                     {"items": [], "next_cursor": None})
 
 
 def replay_goal_activity_metadata(test, board, app, connect):

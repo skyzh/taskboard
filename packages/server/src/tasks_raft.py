@@ -207,6 +207,7 @@ _ACTIONS = {
     "goal-reviews": _Action("GET", "Read a page of signed Goal Review evidence. Provide one reference.", optional={
         "ticket": "Canonical project ticket, such as T-1.", "goal_id": "Historical Goal outcome ID.",
         "before": "Cursor from the previous page for this goal.", "limit": "Page size from 1 to 100.",
+        "event_id": "Exact visible Review completion event ID. Omit before.",
     }),
     "change-ticket-goal": _Action("POST", "Convert a work ticket to a Goal or return it to ordinary work.", {
         "ticket": "Canonical project ticket, such as T-1.", "change": "Choose enable or disable.",
