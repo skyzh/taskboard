@@ -197,7 +197,9 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       {type !== 'question' && <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…'
         : mutation.saving ? 'Marking message read…' : undefined} />}
       {compact ? <CompactWorkLine title={title} metadata={metadata} actions={rowActions}
-        detail={update && <p className="compact-work-excerpt"><MarkdownInline text={update} links={false} /></p>} /> : <>
+        detail={update && <p className="compact-work-excerpt" data-question={type === 'question' || undefined}>
+          <MarkdownInline text={update} links={false} />
+        </p>} /> : <>
         {title}
         {metadata}
         <InboxMessage row={row} showAnswerOptions={!inlineReply || !replyOpen} />

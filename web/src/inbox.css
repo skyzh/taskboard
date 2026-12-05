@@ -17,8 +17,9 @@
 }
 .unified-inbox-filters select { min-block-size: 2.25rem; }
 .unified-inbox-list { list-style: none; padding: 0; }
-.unified-inbox-item { padding-block: .55rem; padding-inline-end: 1.5rem; border-block-start: 1px solid var(--line); position: relative; }
+.unified-inbox-item { padding-block: .55rem; border-block-start: 1px solid var(--line); position: relative; }
 .unified-inbox-item > .acknowledgment-status { inset-inline-end: 0; }
+.unified-inbox-item:has(> .acknowledgment-status) > .unified-inbox-title { padding-inline-end: 1.5rem; }
 .unified-inbox-title { min-inline-size: 0; overflow-wrap: anywhere; }
 .unified-inbox-title > a {
   color: var(--ink);
@@ -37,6 +38,7 @@
   color: var(--muted);
   font-size: .82rem;
 }
+.unified-inbox-meta [data-request-kind="question"] { color: var(--ink); }
 .unified-inbox-sender-time { display: inline-flex; align-items: baseline; gap: .4rem; min-inline-size: 0; }
 .unified-inbox-sender { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .unified-inbox-age { flex: none; white-space: nowrap; }
@@ -63,7 +65,6 @@
 .unified-inbox-message { margin-block: .35rem .15rem; overflow-wrap: anywhere; }
 .unified-inbox-message > * + * { margin-block-start: .35rem; }
 @media (max-width: 38rem) {
-  .unified-inbox-item--compact { padding-inline-end: 0; }
   .unified-inbox-item--compact .acknowledgment-action { min-inline-size: 2.75rem; }
   .unified-inbox-item--compact .acknowledgment-action > span {
     position: absolute;
