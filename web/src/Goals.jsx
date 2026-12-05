@@ -16,6 +16,7 @@ import OverviewListRow from './OverviewListRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
+import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 import { EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
 import { OwnershipOwnerPicker, useOwnershipOptions } from './TaskOwnership.jsx'
@@ -545,48 +546,40 @@ function GoalOwnership({ goal, path, revision, refreshing, onChanged, onTransfer
   const advisoryId = useId()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(null)
-  const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState(null)
+  const mutation = useTransitionRequest(() => {
+    setDraft(null)
+    onTransferred()
+  }, 'Goal owner updated.', error => {
+    if (error.status === 409) onChanged()
+  })
   const currentOwner = typeof goal.owner === 'string' ? goal.owner : goal.owner?.id
   const options = useOwnershipOptions(open, goal.project, revision, currentOwner)
   const { owner = '', note = '', expectedOwner } = draft || {}
   const stale = Boolean(draft && expectedOwner !== currentOwner)
-  const busy = saving || (refreshing && notice?.saved)
+  const busy = mutation.blocked || (refreshing && mutation.feedback && !mutation.feedback.error)
   const canSave = !busy && !stale && note.trim() && options.people.some(person => person.id === owner)
 
   function update(values) {
     setDraft(previous => ({ expectedOwner: currentOwner, ...previous, ...values }))
-    setNotice(null)
+    mutation.clear()
   }
 
-  async function submit(event) {
+  function submit(event) {
     event.preventDefault()
     if (!canSave) return
-    setSaving(true)
-    setNotice(null)
-    try {
-      await request(`${path}/ownership`, { body: { owner, expected_owner: expectedOwner, note: note.trim() } })
-      setDraft(null)
-      setNotice({ saved: true, text: 'Goal owner updated.' })
-      onTransferred()
-    } catch (error) {
-      setNotice({ error: true, text: error.message })
-      if (error.status === 409) onChanged()
-    } finally {
-      setSaving(false)
-    }
+    return mutation.submit(`${path}/ownership`, { owner, expected_owner: expectedOwner, note: note.trim() })
   }
 
   return <details className="task-ownership" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Transfer Goal ownership</summary>
-    <form className="ownership-form" onSubmit={submit} data-reload-blocked={Boolean(saving || owner || note)}>
+    <form className="ownership-form" onSubmit={submit} data-reload-blocked={Boolean(mutation.blocked || owner || note)}>
       <p>Current owner <GoalPerson person={goal.owner} profile={goal.owner_profile} /></p>
       {goal.owner_transfer_advisory && <p id={advisoryId} role="note">{goal.owner_transfer_advisory}</p>}
       {stale && <>
         <p role="status">The Goal owner changed. Review the current owner before transferring.</p>
         <button type="button" onClick={() => {
           setDraft({ expectedOwner: currentOwner, note })
-          setNotice(null)
+          mutation.clear()
         }}>Choose a new owner</button>
       </>}
       <OwnershipOwnerPicker options={options} owner={owner} onOwnerChange={value => update({ owner: value })}
@@ -596,9 +589,9 @@ function GoalOwnership({ goal, path, revision, refreshing, onChanged, onTransfer
           onChange={event => update({ note: event.target.value })} />
       </label>
       <button type="submit" disabled={!canSave} aria-describedby={goal.owner_transfer_advisory ? advisoryId : undefined}>
-        {saving ? 'Transferring…' : 'Transfer ownership'}
+        {mutation.saving ? 'Transferring…' : 'Transfer ownership'}
       </button>
-      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+      {(!stale || !mutation.feedback?.pendingRequest) && <TransitionFeedback mutation={mutation} />}
     </form>
   </details>
 }
