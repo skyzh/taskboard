@@ -4214,6 +4214,9 @@ def create_app(
             if result["linked_work"] and "legacy_work_ids" not in goal.keys():
                 result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal["goal_id"])["items"]
             if evidence is not None:
+                if result["ticket"] is not None:
+                    mode = watches.watch_mode(connection, principal, goal["legacy_task_id"])
+                    result.update(watching=mode != watches.WATCH_OFF, watch_mode=mode)
                 result["can_transfer_owner"] = goal["state"] == "open" and project_writer_in_scope(
                     g.get("actor"), goal["project"],
                 )
@@ -8409,7 +8412,7 @@ def create_app(
         for row in rows[:limit]:
             profile = profiles.public_profile(row, base)
             if requester is not None and row["kind"] == "agent":
-                eligible = project_agent(row, project) and row["ledger_key"] != requester["ledger_key"]
+                eligible = project_agent(row, project)
                 ready = eligible and peer_asks.delivery_ready(connection, row["ledger_key"], project, requester["ledger_key"])
                 profile.update(accepts_agent_asks=eligible, agent_ask_restriction=None,
                                agent_ask_delivery_ready=ready)

@@ -364,10 +364,10 @@ export function BoardBrand({ href, branding = defaultSiteBranding }) {
   )
 }
 
-export function TaskLink({ id, title, current, reference, searchQuery, publicHref }) {
+export function TaskLink({ id, title, current, reference, searchQuery, publicHref, detailHref }) {
   const anchor = taskHref(id, reference)
   const href = publicHref === undefined
-    ? searchQuery ? `${anchor}?${new URLSearchParams({ 'from-search': searchQuery })}` : anchor
+    ? detailHref ?? (searchQuery ? `${anchor}?${new URLSearchParams({ 'from-search': searchQuery })}` : anchor)
     : publicHref
   const label = <><span className="ticket-id">{taskLabel(id, reference)}</span> <MarkdownInline text={title} links={false} /></>
   if (href && current != null) return <NavigationLink href={href} aria-current={current ? 'true' : undefined}>

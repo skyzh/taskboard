@@ -19355,6 +19355,65 @@ class TasksServiceTest(BackendTestCase):
                 self.assertIn(expected, error)
                 self.assertEqual(self.call(sam, "/api/v1/notifications/requests").json["items"], [])
 
+    def test_signed_self_request_retains_one_linked_request_and_independent_reviews(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        _, peer_id = self.login(app, "Blake")
+        with closing(self.connect()) as db, write(db):
+            db.execute("UPDATE board_principals SET name = ? WHERE ledger_key = ?", ("Avery", peer_id))
+        self.action(owner, "set-wake-subscription", {"event_type": "owned-ready", "enabled": "true"})
+        profiles = self.call(owner, "/api/v1/assignees?project=T&query=Avery").json["items"]
+        self.assertEqual({person["id"] for person in profiles if person["name"] == "Avery"}, {owner_id, peer_id})
+        own_profile = next(person for person in profiles if person["id"] == owner_id)
+        self.assertTrue(own_profile["accepts_agent_asks"])
+
+        def source(title):
+            receipt = self.action(owner, "create-task", {"title": title, "step": "Prepare the sample."})["receipt"]
+            ticket = receipt.split()[0]
+            self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Ready to ask."})
+            return ticket
+
+        source_key = source("Check my sample")
+        draft = {"id": source_key, "transition": "create", "recipient": owner_id, "note": "Check this sample."}
+        review = {"review_pr": "https://github.com/example/board/pull/40", "review_head": "a" * 40,
+                  "review_base": "b" * 40}
+        for fields in ({"review": "W-1"}, review, {**review, "transition": "manual-create"}):
+            with self.subTest(fields=fields):
+                blocked = self.action(owner, "peer-ask", {**draft, **fields}, status=409)
+                self.assertIn("Choose another agent", blocked["error"])
+
+        receipt = self.call(owner, f"/api/v1/tasks/{source_key}/peer-ask", method="POST", json={
+            "recipient": owner_id, "title": "My sample check", "note": draft["note"],
+        }).json["receipt"]
+        request_key = receipt.split()[0]
+        self.assertEqual(receipt, f"{request_key} · Peer request opened")
+        self.assertEqual(self.action(owner, "peer-ask", draft)["receipt"], f"{request_key} · Existing peer request")
+        inbox = self.call(owner, "/api/v1/notifications/work").json["items"]
+        self.assertEqual(sum(item["key"] == request_key for item in inbox), 1)
+
+        def request_log():
+            return {item["request_key"]: item for item in self.call(owner, "/api/v1/reports/request-log?project=T").json["items"]}
+
+        self.assertEqual(list(request_log()), [request_key])
+        opened = request_log()[request_key]
+        self.assertEqual((opened["requester"], opened["recipient"], opened["next_owner"], opened["phase"]),
+                         (owner_id, owner_id, owner_id, "asked"))
+        self.action(owner, "advance-task", {"id": request_key, "transition": "start", "note": "Checking."})
+        self.action(owner, "peer-ask", {"id": request_key, "transition": "result", "note": "The totals match."})
+        returned = request_log()[request_key]
+        self.assertEqual(returned["phase"], "acknowledgment")
+        self.action(owner, "peer-ask", {"id": request_key, "transition": "acknowledge", "note": "Verified."})
+        self.assertEqual(request_log()[request_key]["phase"], "done")
+        self.assertEqual(request_log()[request_key]["response"], returned["response"])
+        self.assertEqual(self.action(owner, "task", query_string={"id": source_key})["task"]["state"], "ready")
+
+        peer_key = self.action(owner, "peer-ask", {**draft, "id": source("Ask another Avery"),
+                                                  "recipient": peer_id, "force_delivery": True})["receipt"].split()[0]
+        self.assertEqual(set(request_log()), {peer_key, request_key})
+        other = request_log()[peer_key]
+        self.assertEqual((other["requester"], other["recipient"]), (owner_id, peer_id))
+        self.assertEqual(other["requester_profile"]["name"], other["recipient_profile"]["name"])
+
     def test_linked_peer_request_lifecycle_returns_the_next_action_to_the_requester(self):
         app = self.app(portal_reader=True)
         avery, avery_id = self.login(app, "Avery")

@@ -5,7 +5,7 @@ const path = '/notifications/browser-push'
 const alertCategories = [
   ['question', 'Questions'],
   ['fyi', 'FYI'],
-  ['watched', 'Watched tickets'],
+  ['watched', 'Watched work'],
 ]
 
 function applicationKey(value) {

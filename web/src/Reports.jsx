@@ -192,16 +192,18 @@ function WatchedTickets({ owner, name, project, initial, revision, projectNames,
   const tasks = page.data?.items || initial.items
   return (
     <div className="report-owner-section report-owner-watched">
-      <h3>Watched tickets</h3>
-      <TaskRows items={tasks} owner={false} label={`Watched tickets for ${name}`} report="summary"
-        revision={revision} projectNames={projectNames} rowActions={onWatchChanged && (task => {
+      <h3>Watched work</h3>
+      <TaskRows items={tasks} owner={false} label={`Watched work for ${name}`} report="summary"
+        revision={revision} projectNames={projectNames}
+        rowHref={task => task.goal_kind && task.key ? goalTicketHref(task.key, project) : undefined}
+        rowActions={onWatchChanged && (task => {
           const label = taskLabel(task.id, task.key)
           return <TicketWatchControl path={`/tasks/${encodeURIComponent(task.key ?? task.id)}/watch`}
             label={`Watch delivery for ${label}`} mode={ticketWatchMode({ watch_mode: task.watch_mode, watching: true })}
             onChanged={(mode, control) => onWatchChanged(control, label, mode)} />
         })} />
-      <ResourceStatus resource={page} label={`watched tickets for ${name}`} />
-      <LoadMore page={page} label={`watched tickets for ${name}`} />
+      <ResourceStatus resource={page} label={`watched work for ${name}`} />
+      <LoadMore page={page} label={`watched work for ${name}`} />
     </div>
   )
 }
@@ -520,7 +522,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     retryFocus.current = null
   }, [heading, page.error, page.pending])
   const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Active assignees'
-  const empty = watching ? 'Watch a person, DRI, or ticket to see their work here.' : view === 'all' ? 'No assignees.'
+  const empty = watching ? 'Watch a person, DRI, ticket, or goal to see updates here.' : view === 'all' ? 'No assignees.'
     : 'No active assignees.'
 
   function onWatchChanged(control, name, mode = 'off') {

@@ -6,6 +6,7 @@ import DateCountStrip from './DateCountStrip.jsx'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
+import TicketWatchControl, { ticketWatchMode } from './TicketWatchControl.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './projectScope.js'
@@ -609,6 +610,11 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
   const title = <MarkdownInline text={goal.title} links={false} />
+  const watchPath = signedIn && goal.ticket ? `/tasks/${encodeURIComponent(goal.ticket)}/watch` : null
+  const watch = watchPath && <div className="ticket-heading-actions">
+    <TicketWatchControl key={watchPath} path={watchPath} label={`Watch delivery for ${goal.ticket}`}
+      mode={ticketWatchMode(goal)} pending={refreshing} onChanged={() => onChanged()} />
+  </div>
   const body = <div className="goal-detail">
     <div className="goal-detail-primary">
       <section className="goal-section schedule-panel" aria-label="Goal outcome">
@@ -662,7 +668,8 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
     </aside>}
   </div>
   return goal.ticket ? <>
-    <TicketDetailHeading ticket={goal.ticket} backLink={backLink} titleId={path.startsWith('/tasks/') ? `task-${goal.ticket}` : 'reports'}
+    <TicketDetailHeading ticket={goal.ticket} backLink={backLink} actions={watch}
+      titleId={path.startsWith('/tasks/') ? `task-${goal.ticket}` : 'reports'}
       longTitle={goal.title.length >= 70}>{title}</TicketDetailHeading>
     {body}
   </> : body
