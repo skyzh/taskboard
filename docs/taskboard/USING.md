@@ -17,7 +17,9 @@ On a ticket or under **Reports → Watching → Watched work**, use the eye for 
 - **Inbox** delivers new watch updates to your Inbox. You can use Inbox alone, and the item stays in Watched work so you can change the setting there.
 - Turning off both removes the item from Watched work and stops watch updates.
 
-A ticket-backed Goal offers the same four combinations and Reports links it to Goal detail. Existing saved watches retain their delivery settings. Turning Inbox back on delivers only new watch events. Inbox History still shows updates you handled. Direct Questions, Decisions, FYIs, and assignments use their own delivery settings.
+For a ticket-backed Goal, use the eye and bell on **Goal** to follow completed Reviews and Advances. Each update opens its exact outcome, and a combined Advance and Review appears once. Use **Ticket** for general Activity on the backing ticket. **Watched work** lets you manage either subscription. When both subscriptions include the same update, it appears once per destination.
+
+Existing subscriptions carry forward as Ticket Watch with their saved settings. Enabling either destination starts with new updates. Inbox History still shows updates you handled. Direct Questions, Decisions, FYIs, and assignments use their own delivery settings.
 
 ## When a ticket is Ready
 

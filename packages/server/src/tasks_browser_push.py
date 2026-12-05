@@ -18,6 +18,7 @@ import tasks_projects as projects
 from tasks_queries import REMINDER_DEFERRED, pacific_day
 import tasks_ring1 as ring1
 import tasks_storage
+import tasks_watch_delivery as watch_delivery
 import watches
 
 
@@ -181,19 +182,25 @@ def is_current_decision(task, ask_id):
 def watched_event(db, owner, ticket, event):
     now = ledger.timestamp()
     return db.execute(f"""
-        SELECT events.note FROM events JOIN task_watches ON task_watches.task_id = events.task_id
-        WHERE events.id = ? AND events.task_id = ? AND task_watches.watcher = ?
-          AND {watches.INBOX_EVENT_SQL}
-          AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
+        SELECT events.note, {watch_delivery.GOAL_COMPLETION_SQL} AS goal_completion
+        FROM events WHERE events.id = ? AND events.task_id = ?
+          AND (EXISTS (
+              SELECT 1 FROM task_watches WHERE task_watches.task_id = events.task_id
+                AND task_watches.watcher = ? AND {watches.INBOX_EVENT_SQL}
+                AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
+          ) OR ({watch_delivery.GOAL_COMPLETION_SQL} AND NOT events.backfill AND EXISTS (
+              SELECT 1 FROM goal_watches WHERE goal_watches.task_id = events.task_id
+                AND goal_watches.watcher = ? AND {watches.GOAL_INBOX_EVENT_SQL}
+          )))
           AND {activity_deletions.visible_sql(db)}
           AND NOT EXISTS (
-              SELECT 1 FROM watched_fyi_receipts WHERE event_id = events.id AND recipient = task_watches.watcher
+              SELECT 1 FROM watched_fyi_receipts WHERE event_id = events.id AND recipient = ?
           )
           AND NOT EXISTS (
               SELECT 1 FROM watched_notification_deferrals
-              WHERE event_id = events.id AND recipient = task_watches.watcher AND {REMINDER_DEFERRED}
+              WHERE event_id = events.id AND recipient = ? AND {REMINDER_DEFERRED}
           )
-    """, (event, ticket, owner, pacific_day(now), now)).fetchone()
+    """, (event, ticket, owner, owner, owner, owner, pacific_day(now), now)).fetchone()
 
 
 def direct_notification(db, kind, ticket, ask_id, task):
@@ -208,9 +215,9 @@ def direct_notification(db, kind, ticket, ask_id, task):
 def pending_notification(db, kind, ticket, ask_id, owner, task):
     if kind == "watched":
         event = watched_event(db, owner, ticket, ask_id)
-        return ("watched", event["note"]) if event is not None else (None, None)
+        return ("watched", event["note"], event["goal_completion"]) if event is not None else (None, None, False)
     recipient, category, content = direct_notification(db, kind, ticket, ask_id, task)
-    return (category, content) if recipient == owner else (None, None)
+    return (category, content, False) if recipient == owner else (None, None, False)
 
 
 def preview_id(value):
@@ -242,17 +249,23 @@ def notification(db, row, owner, kind, ticket, ask_id):
         "SELECT 1 FROM decision_reminders WHERE request_event_id = ?", (ask_id,),
     ).fetchone():
         return None
-    category, request_text = pending_notification(db, kind, ticket, ask_id, owner, task)
+    category, request_text, goal_completion = pending_notification(db, kind, ticket, ask_id, owner, task)
     if not categories(row).get(category):
         return None
-    href = (f"#event-{ask_id}-log" if kind == "watched"
-            else f"#task-{projects.anchor(task)}?{kind}-request={ask_id}")
+    if goal_completion:
+        href = watch_delivery.goal_outcome_href(projects.row_reference(task), projects.row_project(task), ask_id)
+        generic_body = "A Goal you follow has a new outcome."
+    elif kind == "watched":
+        href = f"#event-{ask_id}-log"
+        generic_body = "A ticket you follow has a new update."
+    else:
+        href = f"#task-{projects.anchor(task)}?{kind}-request={ask_id}"
+        generic_body = "You have a new request."
     if includes_details(row):
         title, body = preview_text(task["title"], 120), preview_text(request_text, 220)
         if title and body:
             return {"title": title, "body": body, "href": href}
-    body = "A ticket you follow has a new update." if kind == "watched" else "You have a new request."
-    return {"title": "Taskboard", "body": body, "href": href}
+    return {"title": "Taskboard", "body": generic_body, "href": href}
 
 
 @dataclass(frozen=True)
@@ -339,9 +352,9 @@ class Delivery:
         self.config = config
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="taskboard-browser-push")
 
-    def submit(self, kind, ticket, ask_id):
+    def submit(self, kind, ticket, ask_id, *, goal_only=False):
         try:
-            self.executor.submit(self.deliver, kind, ticket, ask_id).add_done_callback(self.report_failure)
+            self.executor.submit(self.deliver, kind, ticket, ask_id, goal_only=goal_only).add_done_callback(self.report_failure)
         except RuntimeError:
             self.app.logger.warning("Browser push delivery is unavailable.")
 
@@ -349,7 +362,7 @@ class Delivery:
         if result.exception():
             self.app.logger.warning("Browser push delivery failed.")
 
-    def deliver(self, kind, ticket, ask_id):
+    def deliver(self, kind, ticket, ask_id, *, goal_only=False):
         with self.app.app_context():
             db = self.database()
             task = ledger.find_task(db, ticket)
@@ -358,11 +371,13 @@ class Delivery:
             expires_at = int(time() * 1000)
             if kind == "watched":
                 category = "watched"
+                table = "goal_watches" if goal_only else "task_watches"
+                cutoff = watches.inbox_cutoff_sql(table)
+                mode = watches.inbox_mode_sql(table)
                 rows = db.execute(f"""
                     SELECT subscription.* FROM browser_push_subscriptions AS subscription
-                    JOIN task_watches ON task_watches.watcher = subscription.recipient
-                    WHERE task_watches.task_id = ? AND {watches.INBOX_CUTOFF_SQL} < ?
-                      AND {watches.INBOX_MODE_SQL}
+                    JOIN {table} ON {table}.watcher = subscription.recipient
+                    WHERE {table}.task_id = ? AND {cutoff} < ? AND {mode}
                       AND (subscription.expires_at IS NULL OR subscription.expires_at > ?)
                 """, (ticket, ask_id, expires_at)).fetchall()
             else:
@@ -399,7 +414,7 @@ class Delivery:
             task = ledger.find_task(db, ticket)
             if task is None or ring1.private(db, projects.row_project(task)):
                 return
-            category, _ = pending_notification(db, kind, ticket, ask_id, row["recipient"], task)
+            category, _, _ = pending_notification(db, kind, ticket, ask_id, row["recipient"], task)
             if not categories(current).get(category):
                 return
             claimed = db.execute("""

@@ -405,6 +405,14 @@ class ReportsSummaryTest(unittest.TestCase):
                    if row["owner"] == self.waiting_owner)
         self.assertCountEqual([item["key"] for item in items], [goal["ticket"] for goal in row["goals"]])
 
+        board_goal_key = scoped["key"]
+        self.board.call(self.client, f"/api/v1/goals/{board_goal_key}/watch", method="POST", headers=headers,
+                        json={"watch_mode": "summary_only"})
+        self.assertEqual(self.ids(activity(self.waiting_owner, scope="all", watching="true")), [operations_goal])
+        row = next(row for row in self.rows("reports", summary="true", view="watching", scope="all")
+                   if row["owner"] == self.waiting_owner)
+        self.assertCountEqual(self.ids(row["watched_tickets"]["items"]), [watched, board_goal])
+
 
 if __name__ == "__main__":
     unittest.main()

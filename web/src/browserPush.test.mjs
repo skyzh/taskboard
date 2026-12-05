@@ -148,3 +148,28 @@ test('watched notifications link to the exact still-visible Activity event', asy
     assert.deepEqual(stale.notifications, [])
   }
 })
+
+test('Goal Watch alerts link to the signed exact completion and stay inside their project', async () => {
+  const watched = { enrollment, kind: 'watched', ask_id: 43, ticket: 7 }
+  const href = '#task-COURSE-14?view=goal&project=COURSE&goal-event=43'
+  const notification = { title: 'Fictional Goal', body: 'The Review is complete.', href }
+  const detailed = worker({ enrollment, include_details: true, notification }, { focusHref: href })
+  await detailed.push(watched)
+  assert.deepEqual(detailed.notifications, [notification])
+  await detailed.click(href)
+  assert.deepEqual(detailed.navigations, [['focus', scope + href]])
+
+  const generic = worker({ enrollment, include_details: false, notification })
+  await generic.push(watched)
+  assert.deepEqual(generic.notifications, [{ title: 'Taskboard', body: 'A Goal you follow has a new outcome.', href }])
+  await generic.click(href)
+  assert.deepEqual(generic.navigations, [['open', scope + href]])
+
+  for (const invalid of [href.replace('event=43', 'event=44'), href.replace('project=COURSE', 'project=T')]) {
+    const stale = worker({ enrollment, include_details: true, notification: { ...notification, href: invalid } })
+    await stale.push(watched)
+    assert.deepEqual(stale.notifications, [])
+  }
+  await generic.click(href.replace('project=COURSE', 'project=T'))
+  assert.deepEqual(generic.navigations.at(-1), ['open', scope + inbox])
+})

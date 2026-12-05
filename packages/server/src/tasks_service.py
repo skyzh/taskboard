@@ -4282,7 +4282,7 @@ def create_app(
                 result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal["goal_id"])["items"]
             if evidence is not None:
                 if result["ticket"] is not None:
-                    mode = watches.watch_mode(connection, principal, goal["legacy_task_id"])
+                    mode = watches.watch_mode(connection, principal, goal["legacy_task_id"], scope="goal")
                     result.update(watching=mode != watches.WATCH_OFF, watch_mode=mode)
                 result["can_transfer_owner"] = goal["state"] == "open" and project_writer_in_scope(
                     g.get("actor"), goal["project"],
@@ -4576,7 +4576,10 @@ def create_app(
                 raise RequestError(str(error), 409) from error
             if changed:
                 ledger.bump_revision(connection, project)
-            return {**signed_goal_reference(connection, goal, ticket), **receipt}
+            result = {**signed_goal_reference(connection, goal, ticket), **receipt}
+        if changed and stage == "complete" and push_delivery:
+            push_delivery.submit("watched", goal["legacy_task_id"], receipt["event_id"], goal_only=True)
+        return result
 
     @app.post("/api/v1/goals/<goal_id>/runs/<any(start,complete):stage>")
     @app.post("/api/v1/tasks/<ticket>/goal/runs/<any(start,complete):stage>")
@@ -6972,6 +6975,8 @@ def create_app(
             if recovery_at:
                 app_wake_activity.signed_recovery(connection, key, project, event, recovery_at)
             ledger.bump_revision(connection, project)
+        if push_delivery:
+            push_delivery.submit("watched", number, event, goal_only=True)
         return {"receipt": receipt, "occurrence_key": occurrence_key, "event_id": event, "completed_at": at,
                 **({"force_without_assessment": True} if context.get("force_without_assessment") else {})}
 
@@ -7527,10 +7532,14 @@ def create_app(
                     receipt["unblocked_task_key"] = projects.row_reference(task)
         return receipt
 
-    def save_explicit_watch_mode(actor, number, data):
-        mode = data["watch_mode"]
+    def explicit_watch_mode(data):
+        mode = data.get("watch_mode")
         if "watch" in data or mode not in watches.WATCH_MODES:
             raise RequestError("Choose one watch mode: off, summary_only, inbox_only, or summary_and_inbox.")
+        return mode
+
+    def save_explicit_watch_mode(actor, number, data):
+        mode = explicit_watch_mode(data)
         command = "unwatch" if mode == watches.WATCH_OFF else "watch"
         return mutate(command, actor, data, id=number, watch_mode=mode)
 
@@ -7551,6 +7560,28 @@ def create_app(
                 mutate("watch" if selected else "unwatch", actor, {}, id=number)
                 return {"watching": watches.watches_task(db(), actor["ledger_key"], number)}
         mode = watches.watch_mode(db(), actor["ledger_key"], number)
+        return {"watching": mode != watches.WATCH_OFF, "watch_mode": mode}
+
+    @app.get("/api/v1/goals/<ticket>/watch")
+    @app.post("/api/v1/goals/<ticket>/watch")
+    def goal_watch(ticket):
+        change = request.method == "POST"
+        principal = current_actor(write=change, required=True)["ledger_key"]
+        selected = explicit_watch_mode(json_body({"watch_mode"})) if change else None
+        transaction = tasks_storage.write if change else tasks_storage.read
+        with transaction(db()) as connection:
+            goal = visible_outcome_goal(connection, principal, None, ticket=ticket)
+            number = goal["legacy_task_id"]
+            if change:
+                if selected == watches.WATCH_OFF:
+                    saved = watches.unwatch(connection, number, principal, scope="goal")
+                else:
+                    saved = watches.set_watch_mode(connection, number, principal, selected, scope="goal")
+                if saved:
+                    audit.record(connection, scope="private", actor=principal, operation="set-goal-watch-mode",
+                                 record_type="goal_watch", record_id=goal["goal_id"], at=ledger.timestamp())
+                    ledger.bump_revision(connection, goal["project"])
+            mode = watches.watch_mode(connection, principal, number, scope="goal")
         return {"watching": mode != watches.WATCH_OFF, "watch_mode": mode}
 
     def cycle_project_owner(connection, actor, task):

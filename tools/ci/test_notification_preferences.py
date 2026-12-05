@@ -85,6 +85,7 @@ from tasks_storage import Postgres, SCHEMA_REVISION_TABLE, open_sqlite, write
 from tasks_storage_import import copy_table, import_snapshot
 from tasks_wake_subscriptions import OWNED_READY, has_subscription
 from tasks_goal_offers import idle_offer_counts
+import watches
 
 
 PREFERENCE = "/api/v1/notifications/preferences"
@@ -724,6 +725,35 @@ class StorageReplayTest(unittest.TestCase):
         self.assertIsNotNone(next(item for item in resources["items"] if item["key"] == "race")["claim"])
         history = self.board.action(manager, "resource-history", query_string={**project, "key": "bench"})["items"]
         self.assertEqual([row["action"] for row in history], ["release", "claim", "expire", "renew", "claim"])
+
+    def test_sqlite_import_preserves_scoped_watch_preferences_and_accepts_legacy_snapshots(self):
+        source = self.board.app(portal_reader=True)
+        avery, _ = self.board.login(source, "Avery")
+        _, sam = self.board.login(source, "Sam")
+        ticket = self.board.action(avery, "save-goal", {"kind": "standing", "summary": "Sample Goal"})["ticket"]
+        with closing(open_sqlite(self.board.database)) as db, write(db):
+            task = projects.resolve(db, ticket)
+            watches.set_watch_mode(db, task, sam, watches.SUMMARY_ONLY)
+            watches.set_watch_mode(db, task, sam, watches.INBOX_ONLY, scope="goal")
+            ticket_row = tuple(db.execute("SELECT * FROM task_watches").fetchone())
+            goal_row = tuple(db.execute("SELECT * FROM goal_watches").fetchone())
+
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                snapshot = self.board.database.with_name(f"watch-snapshot-{legacy}.sqlite3")
+                with closing(sqlite3.connect(self.board.database)) as current, closing(sqlite3.connect(snapshot)) as backup:
+                    current.backup(backup)
+                    if legacy:
+                        backup.execute("DROP TABLE goal_watches")
+                        backup.commit()
+                dsn = self.postgres_fixture()
+                copied = import_snapshot(snapshot, dsn)
+                self.assertEqual(copied["task_watches"], 1)
+                self.assertEqual(copied.get("goal_watches"), None if legacy else 1)
+                with closing(Postgres(dsn)) as db:
+                    self.assertEqual(tuple(db.execute("SELECT * FROM task_watches").fetchone()), ticket_row)
+                    actual = db.execute("SELECT * FROM goal_watches").fetchone()
+                    self.assertEqual(tuple(actual) if actual else None, None if legacy else goal_row)
 
     def test_sqlite_import_preserves_weighted_reservations_and_receipt(self):
         dsn = self.postgres_fixture()

@@ -411,10 +411,6 @@ test('Watching sign-in preserves the selected Reports scope', () => {
   ]) assert.equal(signInReturn(hash), target)
 })
 
-function watchSelect(markup, ticket) {
-  return markup.match(new RegExp(`<select aria-label="Watch delivery for ${ticket}"[^>]*>.*?<\\/select>`))?.[0]
-}
-
 test('ticket detail offers independent Watch buttons and reads legacy watch status', () => {
   const watchPath = '/tasks/T-7/watch'
   const task = { id: 7, key: 'T-7', title: 'Check the report', state: 'ready' }
@@ -446,7 +442,7 @@ test('ticket detail offers independent Watch buttons and reads legacy watch stat
   }
 })
 
-test('Goal detail reuses the backing ticket watch and retains its saved mode during refresh', () => {
+test('Goal detail retains both Goal Watch controls during refresh', () => {
   const path = '/tasks/T-7/goal'
   const goal = {
     goal_id: 'G-1', ticket: 'T-7', project: 'T', title: 'Watch goal reviews', state: 'open', watch_mode: 'summary_only',
@@ -457,22 +453,29 @@ test('Goal detail reuses the backing ticket watch and retains its saved mode dur
     return renderToStaticMarkup(React.createElement(Goals, { ticket: 'T-7', project: 'T', signedIn }))
   }
   try {
-    const select = watchSelect(render(goal), 'T-7')
-    assert.match(select, /aria-busy="true"/)
-    assert.match(select, /value="summary_only" selected=""/)
-    assert.doesNotMatch(select, /\sdisabled=""/)
-    assert.equal(watchSelect(render(goal, false), 'T-7'), undefined)
-    assert.equal(watchSelect(render({ ...goal, ticket: null }), 'T-7'), undefined)
+    const markup = render(goal)
+    assert.match(markup, /aria-label="Summary watch for Goal T-7" aria-pressed="true" aria-disabled="true"/)
+    assert.match(markup, /aria-label="Inbox delivery for Goal T-7" aria-pressed="false" aria-disabled="true"/)
+    const off = render({ ...goal, watch_mode: 'off' })
+    assert.match(off, /aria-label="Summary watch for Goal T-7" aria-pressed="false"/)
+    assert.match(off, /aria-label="Inbox delivery for Goal T-7" aria-pressed="false"/)
+    assert.doesNotMatch(render(goal, false), /Summary watch for Goal T-7/)
+    assert.doesNotMatch(render({ ...goal, ticket: null }), /Summary watch for Goal T-7/)
   } finally {
     delete fixture.resources[path]
   }
 })
 
-test('Reports Watching offers compact ticket and Goal delivery without changing person watches or section order', () => {
+test('Reports Watching distinguishes Ticket and Goal delivery in the same watched work list', () => {
   const tasks = [
     { id: 7, key: 'T-7', title: 'Quiet watch', state: 'ready', watch_mode: 'summary_only' },
     { id: 8, key: 'T-8', title: 'Legacy watch', state: 'ready' },
-    { id: 10, key: 'T-10', title: 'Watched goal', state: 'ready', goal_kind: 'dated', watch_mode: 'inbox_only' },
+    { id: 10, key: 'T-10', title: 'Watched both', state: 'ready', goal_kind: 'dated',
+      watch_mode: 'summary_only', goal_watch_mode: 'inbox_only' },
+    { id: 11, key: 'T-11', title: 'Watched goal', state: 'ready', goal_kind: 'dated',
+      watch_mode: 'off', goal_watch_mode: 'summary_only' },
+    { id: 12, key: 'T-12', title: 'Watched backing ticket', state: 'ready', goal_kind: 'dated',
+      watch_mode: 'inbox_only', goal_watch_mode: 'off' },
   ]
   const current = { id: 9, key: 'T-9', title: 'Current work', state: 'in_progress' }
   fixture.pages['/reports'] = { data: { items: [{
@@ -484,14 +487,18 @@ test('Reports Watching offers compact ticket and Goal delivery without changing 
     const markup = renderToStaticMarkup(React.createElement(Reports, {
       project: 'T', viewer: { id: 'Sam', kind: 'human' }, assigneeView: 'watching',
     }))
-    for (const [reference, summary, inbox] of [['T-7', true, false], ['T-8', true, true], ['T-10', false, true]]) {
+    for (const [reference, summary, inbox] of [
+      ['T-7', true, false], ['T-8', true, true], ['Ticket T-10', true, false],
+      ['Goal T-10', false, true], ['Goal T-11', true, false], ['Ticket T-12', false, true],
+    ]) {
       assert.match(markup, new RegExp(`<button[^>]*aria-label="Summary watch for ${reference}"[^>]*aria-pressed="${summary}"`))
       assert.match(markup, new RegExp(`<button[^>]*aria-label="Inbox delivery for ${reference}"[^>]*aria-pressed="${inbox}"`))
-      assert.equal(watchSelect(markup, reference), undefined)
     }
-    assert.match(markup, /href="#task-T-10\?view=goal&amp;project=T"[^>]*>.*?Watched goal/)
+    assert.match(markup, /href="#task-T-10\?view=goal&amp;project=T"[^>]*>.*?Watched both/)
+    assert.match(markup, /href="#task-T-11\?view=goal&amp;project=T"[^>]*>.*?Watched goal/)
+    assert.match(markup, /href="#task-12"[^>]*>.*?Watched backing ticket/)
     assert.match(markup, /href="#task-7"[^>]*>.*?Quiet watch/)
-    assert.doesNotMatch(markup, /aria-label="(?:Summary watch|Inbox delivery) for T-9"/)
+    assert.doesNotMatch(markup, /aria-label="(?:Summary watch|Inbox delivery) for (?:T-9|Ticket T-11|Goal T-12)"/)
     assert.match(markup, /<button[^>]*aria-label="Unwatch Avery"[^>]*><svg(?=[^>]*aria-hidden="true")[^>]*class="[^"]*lucide-eye-off[^"]*"/)
     assert.match(markup, /class="report-watching-work".*class="report-owner-section report-owner-watched".*class="report-owner-section report-owner-current"/)
   } finally {
@@ -1864,6 +1871,37 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   }
   ask.choices = ['Today']
   assert.match(render('verbose'), /unified-inbox-message.*Answer options · Today · Other.*unified-inbox-actions.*unified-inbox-reply-toggle.*<span>Answer<\/span>/)
+})
+
+test('Inbox Goal Watch links to the exact completion while Ticket Watch keeps its activity link', () => {
+  const session = { data: { actor: { id: 'sam', kind: 'human' } } }
+  const at = '2026-11-26T12:00:00Z'
+  const ticket = { id: 55, task_id: 8, task_key: 'T-8', task_title: 'Release plan',
+    actor: 'Avery', label: 'Activity logged', note: 'A watched task changed.', at, action: 'log' }
+  const goal = { ...ticket, id: 56, note: 'Completed the Review.',
+    goal_outcome_href: '#task-T-8?view=goal&project=T&goal-event=56' }
+  const rows = [ticket, goal].map(item => ({
+    key: `watched:${item.id}`, id: item.id, type: 'watched', kind: 'watched', state: 'open', at, item,
+  }))
+  fixture.resources = {}
+  fixture.pages = {
+    '/notifications/inbox': filters => ({ data: { items: filters.state === 'history' ? [] : rows } }),
+  }
+  const render = mode => {
+    fixture.state = [mode]
+    return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
+  }
+  try {
+    const compact = render('compact')
+    assert.match(compact, /href="#task-T-8\?view=goal&amp;project=T&amp;goal-event=56"[^>]*>.*?Release plan/)
+    assert.match(compact, /href="[^"]*inbox-event=55&amp;project=T"/)
+    const verbose = render('verbose')
+    assert.match(verbose, /href="#task-T-8\?view=goal&amp;project=T&amp;goal-event=56">View Goal outcome<\/a>/)
+    assert.match(verbose, /href="#event-55-log">View activity<\/a>/)
+    assert.doesNotMatch(verbose, /href="#event-56-log"/)
+  } finally {
+    delete fixture.pages['/notifications/inbox']
+  }
 })
 
 test('an exact canceled request retains its reason and offers no recipient mutation', () => {
@@ -4559,16 +4597,19 @@ test('a lost decision response checks the same request and unlocks a retry only 
   }
 })
 
-test('My activity retains provider timestamps and generic source labels', () => {
+test('My activity retains source metadata and links watched Goal outcomes', () => {
   const historical = { ...selected, action: 'source-event', label: 'Source update',
     context: { source_kind: 'local-file', provider_at: selected.at } }
   const other = { ...historical, id: 19, context: { source_kind: 'other-provider', provider_at: selected.at } }
+  const goal = { ...selected, id: 20, goal_outcome_href: '#task-T-8?view=goal&project=T&goal-event=20' }
   fixture.resources = {}
-  fixture.pages = { '/my-activity': { data: { items: [historical, other], source_errors: [] } } }
+  fixture.pages = { '/my-activity': { data: { items: [historical, other, goal], source_errors: [] } } }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(MyActivity, { revision: 0 }))
   assert.match(markup, /<span>Local file<\/span>/)
   assert.equal((markup.match(/Changed <span class="relative-time">/g) || []).length, 2)
+  assert.match(markup, /href="#task-T-8\?view=goal&amp;project=T&amp;goal-event=20">View Goal outcome<\/a>/)
+  assert.equal(markup.match(/>View Goal outcome<\/a>/g)?.length, 1)
   assert.doesNotMatch(markup, /other-provider/)
 })
 

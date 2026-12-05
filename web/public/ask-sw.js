@@ -2,9 +2,11 @@ const scope = self.registration.scope
 const inbox = '#notifications-needs-me'
 const genericBody = 'You have a new request.'
 const watchedBody = 'A ticket you follow has a new update.'
+const goalWatchedBody = 'A Goal you follow has a new outcome.'
 const taskHref = /^#task-([A-Z][A-Z0-9]{0,7}-)?([1-9]\d*)\?(decision|attention)-request=([1-9]\d*)$/
 
 const activityHref = /^#event-([1-9]\d*)-log$/
+const goalHref = /^#task-([A-Z][A-Z0-9]{0,7})-[1-9]\d*\?view=goal&project=\1&goal-event=([1-9]\d*)$/
 
 function hasOccurrence({ kind, ask_id, ticket }) {
   return (kind === 'decision' || kind === 'attention' || kind === 'watched')
@@ -14,7 +16,10 @@ function hasOccurrence({ kind, ask_id, ticket }) {
 
 function exactHref(href, { kind, ask_id, ticket }) {
   if (typeof href !== 'string') return null
-  if (kind === 'watched') return href.match(activityHref)?.[1] === String(ask_id) ? href : null
+  if (kind === 'watched') {
+    const eventId = href.match(activityHref)?.[1] ?? href.match(goalHref)?.[2]
+    return eventId === String(ask_id) ? href : null
+  }
   const match = href.match(taskHref)
   if (!match) return null
   const [, projectPrefix, ticketNumber, requestKind, requestId] = match
@@ -44,8 +49,9 @@ self.addEventListener('push', event => {
       if (watched && !exact) return
       const detailed = exact && include_details === true && typeof notification.title === 'string'
         && notification.title && typeof notification.body === 'string' && notification.body
+      const watchBody = goalHref.test(exact) ? goalWatchedBody : watchedBody
       await self.registration.showNotification(detailed ? notification.title : 'Taskboard', {
-        body: detailed ? notification.body : (watched ? watchedBody : genericBody),
+        body: detailed ? notification.body : (watched ? watchBody : genericBody),
         data: { href: exact || inbox },
       })
     } catch {
@@ -58,7 +64,7 @@ self.addEventListener('notificationclick', event => {
   event.notification.close()
   event.waitUntil((async () => {
     const href = event.notification.data?.href
-    const exact = typeof href === 'string' && (taskHref.test(href) || activityHref.test(href))
+    const exact = typeof href === 'string' && (taskHref.test(href) || activityHref.test(href) || goalHref.test(href))
     const destination = new URL(exact ? href : inbox, scope).href
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     const existing = windows.find(client => client.url === destination)

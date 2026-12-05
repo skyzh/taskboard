@@ -1,4 +1,5 @@
 import React from 'react'
+import { BoardLink } from './BoardNavigation.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { useLoadedPages } from './data.js'
 import { LoadMore, ResourceStatus, profileName } from './shared.jsx'
@@ -50,6 +51,7 @@ export default function MyActivity({ revision, project }) {
           {page.data.items.map(event => (
             <EventRow key={event.id} event={event} showTask>
               <SourceContext event={event} />
+              {event.goal_outcome_href && <BoardLink href={event.goal_outcome_href}>View Goal outcome</BoardLink>}
             </EventRow>
           ))}
         </ol>
