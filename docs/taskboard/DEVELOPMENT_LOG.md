@@ -131,6 +131,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 5, 06:00–12:00 UTC · Stats reporter health.** Use the existing project, reporter, and slot index to find receipt boundaries and count the selected window. The signed response keeps the same reporter coverage and latest receipt. The warmed weekly replay reduced reporter-health SQL from 178 to 0.94 ms in Project T and from 310 to 2.81 ms across all projects. [Measurement](https://skyzh-raspi-ts.chi-net.skyzh.xyz/tasks/#event-68680-log)
+
 - **Signed Reports Summary.** Load Goal settings and schedules in batches so showing more Goals does not require a separate read for each one. Keep the same Review, assessment, and Advance evidence.
 
 - **Goal Activity on SQLite.** Check prior ownership on the Goal’s own ticket when loading the latest completed Review. Large boards can load the same signed Review evidence without repeatedly searching unrelated Activity.
