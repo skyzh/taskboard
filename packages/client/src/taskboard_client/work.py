@@ -74,7 +74,14 @@ TAG_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*", re.ASCII)
 
 
 STRUCTURED_ACTIVITY = {"log", "wait", "done", "decide"}
-CHECKLIST_EDITS = ("add", "rename", "reopen", "remove")
+CHECKLIST_EDITS = ("add", "rename", "reopen", "remove", "skip", "cancel")
+
+
+def checklist_mark(step):
+    outcome = step["outcome"] if "outcome" in step.keys() else None
+    if outcome:
+        return f"[{outcome}]"
+    return "[x]" if step["checked"] else "[ ]"
 
 
 ACTIVITY_HEADLINE_LIMIT = 180

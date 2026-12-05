@@ -42,7 +42,7 @@ import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import {
   actions, ActivityMark, addFilterName, Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
-  states, TaskLink, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
+  states, TaskLink, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, checklistProgressText, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
 import { activityHeadline, isScheduledReturn, ticketActivityCopy, waitLabel, waitTriggerLabel } from './workCopy.js'
@@ -1041,11 +1041,11 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 onToggle={event => setChecklistOpen(event.currentTarget.open)}>
                 <summary>
                   <span>Checklist</span>
-                  <span>{task.checklist_completed} of {task.checklist_total} complete</span>
+                  <span>{checklistProgressText(task)}</span>
                 </summary>
                 {record.checklist.length > 0 && <ChecklistSteps steps={record.checklist} relatedTasks={inlineRelatedTasks}
                   showMissingTimes
-                  editStep={canEditChecklistText ? step => <div hidden={!showActions}>
+                  editStep={canEditChecklistText ? step => <div className="checklist-step-editor" hidden={!showActions}>
                     <ChecklistEdit task={task} step={step} canManageStep={canEditChecklist} onChanged={onChanged} />
                   </div> : undefined} />}
                 {canEditChecklistText && <div hidden={!showActions}><ChecklistEdit task={task} onChanged={onChanged} /></div>}

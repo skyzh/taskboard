@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { Reply } from 'lucide-react'
 import { useResource } from './data.js'
-import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, ResourceStatus, Status, TaskLink, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
+import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, ResourceStatus, Status, TaskLink, checklistProgressText, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { reportTaskCue } from './workCopy.js'
 import { Markdown, MarkdownExcerpt, MarkdownInline } from './Markdown.jsx'
@@ -12,18 +12,18 @@ import PriorityCue from './PriorityCue.jsx'
 
 export function ChecklistProgress({ task }) {
   const total = task.checklist_total
-  const completed = task.checklist_completed
+  const resolved = task.checklist_resolved ?? task.checklist_completed
   if (!total) return null
-  const scanning = completed > 0 && completed < total
+  const scanning = resolved > 0 && resolved < total
   return (
     <span className="task-progress">
       <span className="task-progress-bar">
-        <progress value={completed} max={total} aria-label={`Checklist for ${taskLabel(task.id, task.key)}`}
-          aria-valuetext={`${completed} of ${total} complete`} />
+        <progress value={resolved} max={total} aria-label={`Checklist for ${taskLabel(task.id, task.key)}`}
+          aria-valuetext={checklistProgressText(task)} />
         {scanning && <span className="task-progress-glow" aria-hidden="true"
-          style={{ width: `${completed / total * 100}%` }} />}
+          style={{ width: `${resolved / total * 100}%` }} />}
       </span>
-      <span aria-hidden="true">{completed}/{total}</span>
+      <span aria-hidden="true">{resolved}/{total}{resolved !== task.checklist_completed && ' resolved'}</span>
     </span>
   )
 }
@@ -175,7 +175,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
       {report && !publicPreview && task.checklist_total > 0 ? (
         <>
           <button type="button" className="task-checklist" aria-expanded={showChecklist} aria-controls={checklistId}
-            aria-label={`Checklist for ${taskLabel(task.id, task.key)}, ${task.checklist_completed} of ${task.checklist_total} complete`}
+            aria-label={`Checklist for ${taskLabel(task.id, task.key)}, ${checklistProgressText(task)}`}
             onClick={() => setShowChecklist(open => !open)}>
             <ChecklistProgress task={task} />
           </button>

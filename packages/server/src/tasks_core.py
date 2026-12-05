@@ -22,7 +22,7 @@ from taskboard_client.work import (
     CHECKLIST_EDITS, STATES, PRIORITIES, DEFAULT_PRIORITY, WORKER_WRITES, OWNERSHIP_ACTIONS, STRUCTURED_ACTIVITY,
     PROJECT_WRITER_TRANSITIONS, WORKER_RUNTIME_FIELDS, worker_runtime_lines,
     TEXT_CONFIRMATION_CODE, TEXT_RECOMMENDATION, TextLengthConfirmationRequired, check_text_length,
-    parse_eta, local_eta, activity_details, task_title,
+    parse_eta, local_eta, activity_details, task_title, checklist_mark,
     review_after_text, tag_name, blocker_key, blocker_lines, related_task_lines, readiness_line,
 )
 
@@ -85,13 +85,19 @@ ACTIVITY_ICONS = {
     "park": "‖", "unpark": "↻", "transfer": "↪", "source-event": "↗", "log": "•",
 }
 ROUTINE_AUDIT_ACTIONS = (
-    "checklist-add", "checklist-start", "checklist-complete", "milestone-save", "source-attach",
+    "checklist-add", "checklist-start", "checklist-complete", "checklist-skip", "checklist-cancel",
+    "milestone-save", "source-attach",
     "reference-add", "reference-relabel", "reference-icon", "reference-remove", "source-detach", "related-remove",
 )
-CHECKLIST_LIFECYCLE_COLUMNS = ("started_at", "started_by", "completed_at", "completed_by")
+CHECKLIST_LIFECYCLE_COLUMNS = (
+    "started_at", "started_by", "completed_at", "completed_by", "outcome", "resolved_at", "resolved_by",
+)
+CHECKLIST_OUTCOMES = {"skip": "skipped", "cancel": "canceled"}
+CHECKLIST_OUTCOME_CHECK = "CHECK (outcome IS NULL OR (checked = 0 AND outcome IN ('skipped', 'canceled')))"
 CHECKLIST_ACTION_TEXT = {
     "add": "Added", "start": "Started", "complete": "Completed",
     "rename": "Renamed", "reopen": "Reopened", "remove": "Removed",
+    "skip": "Skipped", "cancel": "Canceled",
 }
 SUMMARY_LABELS = {
     "human_review": "Decision needed",
@@ -156,7 +162,7 @@ SCHEMA = (
     activity_deletions.SCHEMA,
     "CREATE INDEX IF NOT EXISTS events_task ON events (task_id, id)",
     CURRENT_STATE_INDEX,
-    """
+    f"""
     CREATE TABLE IF NOT EXISTS task_steps (
         task_id INTEGER NOT NULL REFERENCES tasks (id),
         position INTEGER NOT NULL,
@@ -166,6 +172,9 @@ SCHEMA = (
         started_by TEXT,
         completed_at TEXT,
         completed_by TEXT,
+        outcome TEXT {CHECKLIST_OUTCOME_CHECK},
+        resolved_at TEXT,
+        resolved_by TEXT,
         removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
         PRIMARY KEY (task_id, position)
     )
@@ -1082,10 +1091,13 @@ def change_checklist(db, number, additions, starts, checks, *, actor, state):
     for position in dict.fromkeys([*starts, *checks]):
         key = (number, position)
         step = db.execute(
-            "SELECT label, checked, started_at FROM task_steps WHERE task_id = ? AND position = ? AND removed = 0", key,
+            "SELECT label, checked, started_at, outcome FROM task_steps WHERE task_id = ? AND position = ? AND removed = 0",
+            key,
         ).fetchone()
         if step is None:
             raise ValueError(f"{projects.for_task(db, number)} has no checklist step {position}.")
+        if step["outcome"]:
+            raise ValueError(f"Reopen checklist step {position} before changing its outcome.")
         if step["checked"]:
             continue
         if position in requested_starts and step["started_at"] is None:
@@ -1114,9 +1126,9 @@ def edit_checklist(db, args):
     ):
         raise PermissionError("You do not have permission to make this checklist change.")
     if action not in CHECKLIST_EDITS:
-        raise ValueError("Choose add, rename, reopen, or remove.")
+        raise ValueError("Choose add, rename, reopen, remove, skip, or cancel.")
     if (position is None) != (action == "add"):
-        raise ValueError("Supply the step number for rename, reopen, or remove.")
+        raise ValueError("Supply the step number only when editing an existing step.")
     if position is not None and not 1 <= position <= 2**63 - 1:
         raise ValueError("Step number must be a positive integer.")
     if action in ("add", "rename"):
@@ -1124,33 +1136,45 @@ def edit_checklist(db, args):
             raise ValueError("Provide a step label of up to 240 characters.")
         label = label.strip()
     elif label is not None:
-        raise ValueError("Omit the step label for reopen or remove.")
+        raise ValueError("Supply a label only when adding or renaming a step.")
     reference = projects.row_reference(task)
     if action == "add":
         change_checklist(db, args.id, (label,), (), (), actor=args.by, state=task["state"])
         return f"{reference} · Checklist step added"
     key = (args.id, position)
     step = db.execute(
-        "SELECT label, checked FROM task_steps WHERE task_id=? AND position=? AND removed=0", key,
+        "SELECT label, checked, outcome FROM task_steps WHERE task_id=? AND position=? AND removed=0", key,
     ).fetchone()
     if step is None:
         raise ValueError(f"{reference} has no checklist step {position}.")
+    at = timestamp()
+    fields = {}
     if action == "rename":
         if label == step["label"]:
             return f"{reference} · Checklist step unchanged"
         db.execute("UPDATE task_steps SET label=? WHERE task_id=? AND position=?", (label, *key))
         fields = {"previous_label": step["label"]}
     elif action == "reopen":
-        if not step["checked"]:
+        if not (step["checked"] or step["outcome"]):
             return f"{reference} · Checklist step is already open"
-        db.execute(
-            "UPDATE task_steps SET checked=0, completed_at=NULL, completed_by=NULL WHERE task_id=? AND position=?", key,
-        )
-        fields = {}
+        db.execute("""
+            UPDATE task_steps SET checked=0, completed_at=NULL, completed_by=NULL,
+                outcome=NULL, resolved_at=NULL, resolved_by=NULL
+            WHERE task_id=? AND position=?
+        """, key)
+    elif action in CHECKLIST_OUTCOMES:
+        outcome = CHECKLIST_OUTCOMES[action]
+        if step["outcome"] == outcome:
+            return f"{reference} · Checklist step is already {outcome}"
+        if step["checked"] or step["outcome"]:
+            raise ValueError(f"Reopen checklist step {position} before changing its outcome.")
+        db.execute("""
+            UPDATE task_steps SET outcome=?, resolved_at=?, resolved_by=?
+            WHERE task_id=? AND position=?
+        """, (outcome, at, args.by, *key))
     else:
         db.execute("UPDATE task_steps SET removed=1 WHERE task_id=? AND position=?", key)
-        fields = {}
-    record_checklist(db, args.id, args.by, task["state"], action, position, label or step["label"], timestamp(), **fields)
+    record_checklist(db, args.id, args.by, task["state"], action, position, label or step["label"], at, **fields)
     return f"{reference} · {CHECKLIST_ACTION_TEXT[action]} checklist step {position}"
 
 
@@ -1841,7 +1865,13 @@ def checklist_rows(db, number=None):
 
 
 def checklist_progress(steps):
-    return f"{sum(step['checked'] for step in steps)} of {len(steps)} complete"
+    completed = sum(step["checked"] for step in steps)
+    skipped = sum(step["outcome"] == "skipped" for step in steps)
+    canceled = sum(step["outcome"] == "canceled" for step in steps)
+    if skipped or canceled:
+        resolved = completed + skipped + canceled
+        return f"{resolved} of {len(steps)} resolved · {completed} complete · {skipped} skipped · {canceled} canceled"
+    return f"{completed} of {len(steps)} complete"
 
 
 def reference_fields(task, steps, history):
@@ -2110,8 +2140,7 @@ def show_task(db, path, number):
     if steps:
         lines.extend(("", f"Checklist · {checklist_progress(steps)}"))
         for step in steps:
-            mark = "x" if step["checked"] else " "
-            lines.append(f"  [{mark}] {step['position']}. {step['label']}")
+            lines.append(f"  {checklist_mark(step)} {step['position']}. {step['label']}")
     history = list(activity(db, number))
     excluded = link_exclusions(db, number)
     related, sources = task_links(db, task, steps, board_url, history, excluded=excluded)
@@ -2272,7 +2301,9 @@ def checklist_html(steps):
         return ""
     items = []
     for step in steps:
-        mark, label = ("✓", "Complete") if step["checked"] else ("○", "Open")
+        mark, label = {
+            "skipped": ("–", "Skipped"), "canceled": ("×", "Canceled"),
+        }.get(step["outcome"], ("✓", "Complete") if step["checked"] else ("○", "Open"))
         items.append(
             f'<li><span role="img" aria-label="{label}">{mark}</span> {escape(step["label"])}</li>'
         )
@@ -2648,7 +2679,8 @@ def ensure_checklist_schema(db):
     step_columns = tasks_storage.table_columns(db, "task_steps")
     for name in CHECKLIST_LIFECYCLE_COLUMNS:
         if name not in step_columns:
-            db.execute(f"ALTER TABLE task_steps ADD COLUMN {name} TEXT")
+            check = f" {CHECKLIST_OUTCOME_CHECK}" if name == "outcome" else ""
+            db.execute(f"ALTER TABLE task_steps ADD COLUMN {name} TEXT{check}")
     if "removed" not in step_columns:
         db.execute("ALTER TABLE task_steps ADD COLUMN removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1))")
 

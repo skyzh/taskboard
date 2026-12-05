@@ -947,6 +947,11 @@ class InboxBatchTest(service.BackendTestCase):
         advance(fixture.board, waiting, "start")
         advance(fixture.board, waiting, "wait", blocked_by=blocker, blocked_by_step=1)
         wait = fixture.service.task_event(fixture.board.client, waiting)["event"]
+        for outcome in ("skip", "cancel"):
+            maintainer.invoke("edit-checklist", {"id": blocker, "action": outcome, "position": 1}, write=True)
+            still_waiting = fixture.board.invoke("task", {"id": waiting})["task"]
+            self.assertEqual((still_waiting["state"], still_waiting["event_id"]), ("waiting", wait))
+            maintainer.invoke("edit-checklist", {"id": blocker, "action": "reopen", "position": 1}, write=True)
         advance(maintainer, blocker, "update", checked="[1]")
         ready = fixture.board.invoke("task", {"id": waiting})["task"]
         completion = ready["context"]["blocker_completion_event"]

@@ -1032,11 +1032,11 @@ def build_server(board: SharedBoard) -> MCPServer:
 
     @server.tool(annotations=write)
     def taskboard_edit_checklist(
-        ticket: Ticket, action: Literal["add", "rename", "reopen", "remove"],
+        ticket: Ticket, action: Literal["add", "rename", "reopen", "remove", "skip", "cancel"],
         position: ChecklistPosition | None = None,
         label: Annotated[str, Field(description="Step wording required for add or rename.")] | None = None,
     ) -> dict[str, Any]:
-        """Add, rename, reopen, or remove a checklist step under the signed ticket permissions.
+        """Add, rename, reopen, remove, skip, or cancel a checklist step under the signed ticket permissions.
 
         For edits to an existing step, pass the stable position from taskboard_ticket.
         """

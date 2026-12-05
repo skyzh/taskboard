@@ -464,7 +464,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     edit.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     add_link_flag(edit)
 
-    checklist = commands.add_parser("checklist", help="Add, rename, reopen, or remove a checklist step.")
+    checklist = commands.add_parser("checklist", help="Add, rename, reopen, remove, skip, or cancel a checklist step.")
     checklist.add_argument("id", type=task_id)
     checklist.add_argument("change", choices=CHECKLIST_EDITS)
     checklist.add_argument("--position", type=int, help="The stable number shown beside an existing step.")

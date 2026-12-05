@@ -161,7 +161,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         edit_checklist = tools["taskboard_edit_checklist"]
         self.assertEqual(edit_checklist.input_schema["required"], ["ticket", "action"])
         self.assertEqual(edit_checklist.input_schema["properties"]["action"]["enum"],
-                         ["add", "rename", "reopen", "remove"])
+                         ["add", "rename", "reopen", "remove", "skip", "cancel"])
         self.assertFalse(edit_checklist.annotations.idempotent_hint)
         priority = tools["taskboard_set_priority"]
         self.assertEqual(priority.input_schema["required"], ["ticket", "priority"])
@@ -812,6 +812,15 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(level=level), patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
                 await server.call_tool("taskboard_set_priority", {"ticket": "T-1", "priority": level})
                 invoke.assert_called_once_with("set-priority", {"id": "T-1", "priority": level}, write=True)
+
+    async def test_checklist_outcomes_route_the_existing_signed_action(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        for action in ("skip", "cancel"):
+            with self.subTest(action=action), patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
+                await server.call_tool("taskboard_edit_checklist", {"ticket": "T-1", "action": action, "position": 2})
+                invoke.assert_called_once_with("edit-checklist", {"id": "T-1", "action": action, "position": 2},
+                                               write=True)
 
     async def test_transfer_uses_the_board_recipient_capability(self):
         board = SharedBoard("tasks-board")
