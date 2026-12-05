@@ -40,12 +40,13 @@ function rowEvidence(goal) {
 
 function GoalRowEvidence({ evidence, label, note, pendingDone, reviewed, fallbackHref }) {
   if (!evidence.at && !pendingDone) return null
-  const Evidence = reviewed || note ? 'p' : 'div'
-  return <Evidence className="goal-row-evidence" data-reviewed={reviewed || undefined}>
-    <GoalEvidenceDate evidence={evidence} label={label} fallbackHref={fallbackHref} />{' '}
-    {note ? <span className="goal-row-evidence-note"><MarkdownInline text={note} links={false} /></span>
-      : pendingDone && <span className="goal-row-evidence-note">{pendingDoneExplanation}</span>}
-  </Evidence>
+  const explanation = note || (pendingDone ? pendingDoneExplanation : null)
+  return <p className="goal-row-evidence" data-reviewed={reviewed || undefined}>
+    <GoalEvidenceDate evidence={evidence} label={label} fallbackHref={fallbackHref} />
+    {explanation && <>{' '}
+      <span className="goal-row-evidence-note"><MarkdownInline text={explanation} links={false} /></span>
+    </>}
+  </p>
 }
 
 function shortenTitle(title, length) {
