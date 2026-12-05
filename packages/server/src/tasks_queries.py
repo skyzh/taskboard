@@ -1160,12 +1160,18 @@ class BoardQueries:
         deleted = activity_deletions.deleted_ids(self.db, (row["event_id"] for row in rows))
         placeholders = ", ".join("?" for _ in ids)
         requests = peer_asks.source_links(self.db, ids) if watches.has_table(self.db, "peer_asks") else {}
-        visible_steps = "AND removed = 0" if "removed" in tasks_storage.table_columns(self.db, "task_steps") else ""
+        step_columns = tasks_storage.table_columns(self.db, "task_steps")
+        visible_steps = "AND removed = 0" if "removed" in step_columns else ""
+        outcomes = (
+            "COUNT(CASE WHEN outcome = 'skipped' THEN 1 END) AS skipped, "
+            "COUNT(CASE WHEN outcome = 'canceled' THEN 1 END) AS canceled"
+            if "outcome" in step_columns else "0 AS skipped, 0 AS canceled"
+        )
         progress = {
-            row["task_id"]: (row["completed"], row["total"])
+            row["task_id"]: (row["completed"], row["skipped"], row["canceled"], row["total"])
             for row in self.db.execute(
                 f"""
-                SELECT task_id, CAST(SUM(checked) AS BIGINT) AS completed, COUNT(*) AS total
+                SELECT task_id, CAST(SUM(checked) AS BIGINT) AS completed, {outcomes}, COUNT(*) AS total
                 FROM task_steps WHERE task_id IN ({placeholders}) {visible_steps} GROUP BY task_id
                 """, ids,
             )
@@ -1232,7 +1238,8 @@ class BoardQueries:
                 guidance = goals.parked_guidance(goal, note, self.standing_exploration)
                 if guidance is not None:
                     label, note = guidance
-            complete, total = progress.get(row["id"], (0, 0))
+            complete, skipped, canceled, total = progress.get(row["id"], (0, 0, 0, 0))
+            resolved = complete + skipped + canceled
             context = ledger.event_context(row)
             details = context.get("activity_details")
             blocker = ledger.ticket_blocker(row)
@@ -1289,6 +1296,10 @@ class BoardQueries:
                 "action": row["current_action"],
                 "event_id": row["event_id"],
                 "checklist_completed": complete,
+                "checklist_skipped": skipped,
+                "checklist_canceled": canceled,
+                "checklist_resolved": resolved,
+                "checklist_remaining": total - resolved,
                 "checklist_total": total,
                 **release_fields.get(row["id"], {}),
             }
@@ -1938,7 +1949,7 @@ class BoardQueries:
         link_revision = ledger.link_removal_revision(self.db, number) if link_editor else None
         excluded = ledger.link_exclusions(self.db, number)
         steps = [dict(step) for step in ledger.checklist_rows(self.db, number)]
-        attribution = ("started_by", "completed_by")
+        attribution = ("started_by", "completed_by", "resolved_by")
         actors = profiles.visible_by_keys(
             self.db, [step[field] for step in steps for field in attribution if step[field]], self.base,
         )

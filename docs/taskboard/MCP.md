@@ -83,7 +83,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_worker_checkpoint` | Read a worker run's wake checkpoint as its worker or ticket owner. |
 | `taskboard_create_ticket` | Create a Ready ticket under your signed identity. |
 | `taskboard_edit_ticket` | Correct a work ticket or Knowledge entry's title or brief and record the reason. |
-| `taskboard_edit_checklist` | Add, rename, reopen, or remove a checklist step with signed ticket permissions. |
+| `taskboard_edit_checklist` | Add, rename, reopen, remove, skip, or cancel a checklist step with signed ticket permissions. |
 | `taskboard_log` | Record a contribution without advancing the ticket. |
 | `taskboard_checkpoint` | Record findings, evidence and open questions in Activity, keeping the current handoff. |
 | `taskboard_record_decision` | Record a concrete choice, its rationale and what changes next. Cite an existing Inbox answer when it already records the choice. |
@@ -278,9 +278,12 @@ Read back the schedule with `taskboard_recurring_schedule`. Use
 ## Work with checklists
 
 Pass `ticket` and `action` to `taskboard_edit_checklist`. Use `label` for an
-`add`, `position` and `label` for a `rename`, and `position` for `reopen`
-or `remove`. Read the stable integer `position` with `taskboard_ticket`.
-Removing a step preserves the positions of the other steps.
+`add`, `position` and `label` for a `rename`, and `position` for `reopen`,
+`remove`, `skip`, or `cancel`. Read the stable integer `position` with
+`taskboard_ticket`. Skip and Cancel keep the step visible and resolve it for
+remaining-work counts. Reopen a resolved step before changing its outcome.
+Only completion releases a checklist completion wait. Removing a step
+preserves the positions of the other steps.
 
 Pass an array of new labels in `steps`. Pass arrays of stable positions in
 `started` to start steps and in `checked` to complete them. For an In progress

@@ -181,6 +181,16 @@ test('checklist counts remain visible and the report checklist remains an access
   assert.doesNotMatch(empty, /<progress|class="task-checklist"/)
 })
 
+test('checklist progress counts resolved outcomes without counting them as complete', () => {
+  const row = renderToStaticMarkup(React.createElement(TaskRow, {
+    task: { ...task, checklist_resolved: 4, checklist_skipped: 1, checklist_canceled: 1 },
+    owner: false, report: true,
+  }))
+  assert.match(row, /aria-label="Checklist for COURSE-4, 2 of 5 complete, 1 skipped, 1 canceled"/)
+  assert.match(row, /<progress[^>]+value="4"[^>]+max="5"[^>]+aria-valuetext="2 of 5 complete, 1 skipped, 1 canceled"/)
+  assert.match(row, />4\/5 resolved</)
+})
+
 test('Reports shows the exact receipt and prompts only the owner of an older step', () => {
   const result = {
     ...task, at: '2026-11-21T07:42:10Z', release_after_step: true,

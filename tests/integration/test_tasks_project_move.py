@@ -22,6 +22,7 @@ def replay_move(test, board, app, open_board):
     action(owner, "create-task", {"title": "Measure the sample", "step": "Collect the data.", "brief": "Use the test rig."})
     action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Collect the samples."})
     action(owner, "edit-checklist", {"id": "T-1", "action": "add", "label": "Save the results"})
+    action(owner, "edit-checklist", {"id": "T-1", "action": "skip", "position": 1})
     action(owner, "link-reference", {"id": "T-1", "url": "https://example.test/samples", "label": "Sample data"})
     action(owner, "task-tag", {"id": "T-1", "action": "add", "tag": "measurement"})
     call(watcher, "/api/v1/tasks/T-1/watch", method="POST", json={"watch": True})
@@ -112,6 +113,8 @@ def replay_move(test, board, app, open_board):
     test.assertEqual(current["task"]["dri"], owner_id)
     for field in ("brief", "checklist"):
         test.assertEqual(current[field], before[field])
+    test.assertEqual(current["checklist"][0]["outcome"], "skipped")
+    test.assertEqual(current["task"]["checklist_resolved"], 1)
     test.assertEqual(
         [{key: value for key, value in row.items() if key != "removal_key"} for row in current["sources"]],
         [{key: value for key, value in row.items() if key != "removal_key"} for row in before["sources"]],

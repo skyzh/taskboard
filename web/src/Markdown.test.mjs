@@ -249,6 +249,19 @@ test('expanded checklist names the starter and completer without inventing legac
   assert.match(checklist, /Archived check<small[^>]*><span[^>]*> · <\/span>Completed <span class="relative-time">.*?2026-11-21T02:00:00Z.*?<\/span><\/small>/)
 })
 
+test('skipped and canceled checklist rows preserve their number, wording and attribution', () => {
+  const resolved = '2026-11-21T02:00:00Z'
+  const checklist = render(shared.ChecklistSteps, { steps: [
+    { position: 2, label: 'Check the optional fixture', checked: 0, outcome: 'skipped',
+      resolved_at: resolved, resolved_by: 'Avery', resolved_by_name: 'Avery Reader' },
+    { position: 3, label: 'Check the retired fixture', checked: 0, outcome: 'canceled',
+      resolved_at: resolved, resolved_by: 'Blake', resolved_by_name: 'Blake Writer' },
+  ] })
+  assert.match(checklist, /aria-label="Skipped".*checklist-step-number">2.*Check the optional fixture.*Skipped .*2026-11-21T02:00:00Z.*by Avery Reader/)
+  assert.match(checklist, /aria-label="Canceled".*checklist-step-number">3.*Check the retired fixture.*Canceled .*2026-11-21T02:00:00Z.*by Blake Writer/)
+  assert.doesNotMatch(checklist, /aria-label="Complete"|Completed /)
+})
+
 test('links known ticket text without altering existing links or code', () => {
   const relatedTasks = [
     { key: 'T-2', url: 'https://board.example/tasks/#task-2' },

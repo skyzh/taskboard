@@ -658,9 +658,9 @@ _ACTIONS = {
     "move-task": _Action("POST", "Move a work ticket as a manager of both projects.", {
         **_TASK, "project": "Destination project prefix.",
     }),
-    "edit-checklist": _Action("POST", "Add or rename steps with project write access. Reopen or remove as the owner or manager.", {
-        **_TASK, "action": "Choose add, rename, reopen, or remove.",
-    }, {"position": "Stable step number for rename, reopen, or remove.", "label": "Step wording for add or rename."}),
+    "edit-checklist": _Action("POST", "Add or rename with project write access. Reopen, remove, skip, or cancel as the owner or manager.", {
+        **_TASK, "action": "Choose add, rename, reopen, remove, skip, or cancel.",
+    }, {"position": "Stable step number for an existing step.", "label": "Step wording for add or rename."}),
     "set-priority": _Action("POST", "Set the priority of a task you own.", {
         **_TASK, "priority": "Set high, normal, or low priority.",
     }),

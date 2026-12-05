@@ -60,6 +60,8 @@ const activityAudits = {
   'checklist-add': ['Checklist step added', ListChecks],
   'checklist-start': ['Checklist step started', ListChecks],
   'checklist-complete': ['Checklist step completed', ListChecks],
+  'checklist-skip': ['Checklist step skipped', ListChecks],
+  'checklist-cancel': ['Checklist step canceled', ListChecks],
   'checklist-rename': ['Checklist step renamed', ListChecks],
   'checklist-reopen': ['Checklist step reopened', ListChecks],
   'checklist-remove': ['Checklist step removed', ListChecks],
@@ -630,11 +632,24 @@ export function Options({ options }) {
   ) : null
 }
 
+const checklistOutcomes = {
+  skipped: [CornerUpRight, 'Skipped'],
+  canceled: [Ban, 'Canceled'],
+}
+
+export function checklistProgressText(task) {
+  const parts = [`${task.checklist_completed} of ${task.checklist_total} complete`]
+  if (task.checklist_skipped) parts.push(`${task.checklist_skipped} skipped`)
+  if (task.checklist_canceled) parts.push(`${task.checklist_canceled} canceled`)
+  return parts.join(', ')
+}
+
 export function ChecklistSteps({ steps, relatedTasks, editStep, showMissingTimes = false }) {
   return (
     <ol className="context-list checklist-steps" role="list">
       {steps.map(step => {
-        const [Icon, status] = step.checked ? [Check, 'Complete'] : step.started_at ? [Play, 'In progress'] : [Circle, 'Pending']
+        const outcome = Object.hasOwn(checklistOutcomes, step.outcome) ? checklistOutcomes[step.outcome] : null
+        const [Icon, status] = outcome ?? (step.checked ? [Check, 'Complete'] : step.started_at ? [Play, 'In progress'] : [Circle, 'Pending'])
         return (
           <li className="checklist-step" key={step.position}>
             <span className="checklist-step-mark" role="img" aria-label={status}>
@@ -650,6 +665,11 @@ export function ChecklistSteps({ steps, relatedTasks, editStep, showMissingTimes
               {step.completed_at && <small className="checklist-step-history">
                 <span aria-hidden="true"> · </span>Completed <ReportTime at={step.completed_at} />
                 {step.completed_by && <> by {profileName(step.completed_by, { name: step.completed_by_name })}</>}
+              </small>}
+              {outcome && <small className="checklist-step-history">
+                <span aria-hidden="true"> · </span>{status}
+                {step.resolved_at && <> <ReportTime at={step.resolved_at} /></>}
+                {step.resolved_by && <> by {profileName(step.resolved_by, { name: step.resolved_by_name })}</>}
               </small>}
               {showMissingTimes && Boolean(step.checked) && !step.completed_at &&
                 <small className="checklist-step-history">Completion time was not recorded.</small>}

@@ -8420,6 +8420,74 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn("started_by_name", record)
         self.assertNotIn("completed_by_name", record)
 
+    def test_checklist_skip_and_cancel_count_as_resolved_and_preserve_history(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        member, _ = self.login(app, "Blake")
+        manager, manager_id = self.login(app, "Sam")
+        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.action(owner, "create-task", {"title": "Measure samples", "step": "Prepare the fixture."})
+        task = "/api/v1/tasks/T-1"
+        self.action(owner, "advance-task", {
+            "id": "T-1", "transition": "start", "note": "Measure the samples.",
+            "steps": '["Read", "Measure", "File", "Publish"]', "started": "[2]", "checked": "[4]",
+        })
+
+        def edit(actor, action, position, *, status=200):
+            return self.call(actor, f"{task}/checklist", method="POST",
+                             json={"action": action, "position": position}, status=status)
+
+        for action in ("skip", "cancel"):
+            edit(member, action, 1, status=403)
+            edit(owner, action, 4, status=409)
+
+        code, output, error = self.shared_cli(owner, "checklist", "T-1", "skip", "--position", "1")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Skipped checklist step 1", output)
+        edit(manager, "cancel", 2)
+        before = self.call(owner, task).get_json()
+        edit(owner, "skip", 1)
+        edit(manager, "cancel", 2)
+        edit(owner, "cancel", 1, status=409)
+        for field, positions in (("started", "[1]"), ("checked", "[2]")):
+            self.action(owner, "advance-task", {
+                "id": "T-1", "transition": "update", "note": "Invalid change.", field: positions,
+            }, status=409)
+        self.assertEqual(self.call(owner, task).get_json(), before)
+        code, output, error = self.shared_cli(owner, "show", "T-1")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("1. [skipped] Read", output)
+        self.assertIn("2. [canceled] Measure", output)
+        read, measure, _, _ = before["checklist"]
+        self.assertEqual((read["position"], read["label"], read["checked"], read["outcome"], read["resolved_by"]),
+                         (1, "Read", 0, "skipped", owner_id))
+        self.assertEqual((measure["checked"], measure["outcome"], measure["started_by"], measure["resolved_by"]),
+                         (0, "canceled", owner_id, manager_id))
+        self.assertEqual((read["resolved_by_name"], measure["resolved_by_name"]), ("Avery", "Sam"))
+        counts = ("completed", "skipped", "canceled", "resolved", "remaining", "total")
+        self.assertEqual([before["task"][f"checklist_{count}"] for count in counts], [1, 1, 1, 3, 1, 4])
+
+        edit(member, "reopen", 2, status=403)
+        edit(manager, "reopen", 2)
+        reopened = self.call(owner, task).get_json()["checklist"][1]
+        self.assertEqual((reopened["outcome"], reopened["resolved_at"], reopened["resolved_by"]), (None, None, None))
+        self.assertEqual(reopened["started_by"], owner_id)
+        self.action(owner, "advance-task", {
+            "id": "T-1", "transition": "done", "note": "Finish the sample.", "checked": "[2, 3]",
+        })
+        after = self.call(owner, task).get_json()
+        self.assertEqual([after["task"][f"checklist_{count}"] for count in counts], [3, 1, 0, 4, 0, 4])
+        self.assertEqual(after["task"]["state"], "done")
+        history = self.call(owner, f"{task}/activity").get_json()["items"]
+        events = {event["context"].get("audit", {}).get("action"): event for event in history}
+        for action in ("checklist-skip", "checklist-cancel"):
+            matches = [event for event in history if event["context"].get("audit", {}).get("action") == action]
+            self.assertEqual(matches, [events[action]])
+        self.assertEqual((events["checklist-skip"]["actor"], events["checklist-skip"]["at"]), (owner_id, read["resolved_at"]))
+        self.assertEqual((events["checklist-cancel"]["actor"], events["checklist-cancel"]["at"]),
+                         (manager_id, measure["resolved_at"]))
+        self.assertEqual(events["checklist-cancel"]["context"]["audit"]["label"], "Measure")
+
     def test_shared_cli_done_checks_final_steps_atomically(self):
         app = self.app(portal_reader=True)
         avery, actor = self.login(app, "Avery")

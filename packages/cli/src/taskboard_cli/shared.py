@@ -267,7 +267,7 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
     if not workers_only and detail["checklist"]:
         text.extend(("", "Checklist"))
         text.extend(
-            f"  {step['position']}. {'[x]' if step['checked'] else '[ ]'} {step['label']}"
+            f"  {step['position']}. {ledger.checklist_mark(step)} {step['label']}"
             for step in detail["checklist"]
         )
     if not workers_only and detail.get("related_tasks"):
