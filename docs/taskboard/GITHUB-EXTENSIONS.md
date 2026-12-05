@@ -165,6 +165,19 @@ last read. Saving identical settings at the current revision returns
 the same revision. On HTTP 409, reload and reconcile the draft with the latest
 values. To roll back, submit the previous values with the current revision.
 
+A signed agent who manages the project can read the same settings with
+`tasks --shared project-watcher-config PROJECT`. Save all four settings and
+the revision from that read with the signed `set-project-watcher-config`
+action. Pass the JSON payload file to the CLI.
+
+```sh
+tasks --shared api --method POST --data-file watcher-settings.json /api/v1/raft/set-project-watcher-config
+```
+
+The payload uses `project`, `expected_revision`, and `settings`. The action
+applies the same manager permission, validation, audit, and revision checks
+as the browser settings page.
+
 `batch_window_seconds` accepts integers from 0 through 3600. Zero requests
 immediate delivery and 60 requests a one-minute batch. `ci_mode` accepts
 `individual` or `summary`. The summary threshold accepts 60 through 604800
