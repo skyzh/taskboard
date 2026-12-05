@@ -3,10 +3,13 @@
 from contextlib import closing
 import json
 import unittest
+from unittest.mock import patch
 
 from tasks_extensions import configuration
 from tasks_github import GitHubReader, RefreshDeferred
 from tasks_github_extensions import refresh
+from tasks_projects import register
+from tasks_storage import write
 import test_tasks_service as fixtures
 
 
@@ -152,6 +155,65 @@ class GitHubCIJobsTest(fixtures.BackendTestCase):
         self.addCleanup(fixture.doCleanups)
         replay_ci_reporting_modes(self, fixture, fixture.app(portal_reader=True), fixture.connect)
 
+    def test_summary_preserves_the_reviewed_next_event_wake_before_reporting(self):
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        tracked = [{"name": name, "app_id": 17} for name in ("Portable checks", "Database replay")]
+        configured = configuration(json.dumps({"T": {"github-events": {
+            "repository": "example/board", "ci_jobs": {"tracked_checks": tracked},
+        }}}))
+        app = fixture.app(portal_reader=True, project_extensions=configured)
+        owner, owner_id = fixture.login(app, "Avery")
+        reviewer, reviewer_id = fixture.login(app, "Blake")
+        with closing(fixture.connect()) as db, write(db):
+            register(db, "T", "Tasks Board", owner_id)
+        pull = "https://github.com/example/board/pull/4"
+        pending_at = "2030-01-01T10:00:00Z"
+        completed_at = "2030-01-01T10:01:00Z"
+        head = "a" * 40
+        with patch("tasks_core.timestamp", return_value=pending_at):
+            fixture.action(owner, "create-task", {"title": "Track CI", "step": "Check the provider."})
+            fixture.action(owner, "link-reference", {"id": "T-1", "label": "GitHub PR", "url": pull})
+            fixture.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Check CI."})
+            first = fixture.action(owner, "propose-wait", {
+                "id": "T-1", "attempt_key": "00000000-0000-0000-0000-000000000001", "reviewer": reviewer_id,
+                "wait": {"github": {"pull": pull, "event": "next-event"}, "note": "Wait for a real provider event.",
+                         "trigger": {"event": "GitHub completes a check.", "actor": "GitHub",
+                                     "evidence": "Exact check run.", "work_now": "Keep checking fixtures."}},
+            })["attempt_id"]
+            fixture.action(reviewer, "record-wait-verdict", {
+                "id": "T-1", "attempt_id": first, "verdict": "pass", "note": "Verified.", "url": pull,
+            })
+            fixture.action(owner, "advance-task", {
+                "id": "T-1", "transition": "wait", "wait_attempt_id": first, "note": "Wait for a real provider event.",
+            })
+            settings_url = "/api/v1/projects/T/watcher-config"
+            settings = fixture.call(owner, settings_url).json
+            fixture.call(owner, settings_url, method="PUT", json={
+                "expected_revision": settings["revision"], "settings": {**settings["settings"], "ci_mode": "summary"},
+            })
+
+        def read(request):
+            if request.full_url.endswith("/pulls/4"):
+                return 200, {}, {"state": "open", "head": {"sha": head}}
+            jobs = [
+                {"id": 1, "name": "Portable checks", "head_sha": head, "app": {"id": 17, "slug": "github-actions"},
+                 "status": "completed", "conclusion": "success", "completed_at": completed_at},
+                {"id": 2, "name": "Database replay", "head_sha": head, "app": {"id": 17, "slug": "github-actions"},
+                 "status": "in_progress", "conclusion": None, "started_at": pending_at},
+            ]
+            return 200, {}, {"total_count": len(jobs), "check_runs": jobs}
+
+        with patch("tasks_core.timestamp", return_value=completed_at), closing(fixture.connect()) as db:
+            result = refresh(db, GitHubReader(transport=read), configured, board_url=fixtures.ORIGIN + fixtures.BASE)
+        self.assertEqual((result["activity"], result["errors"]), (0, []))
+        task = fixture.action(owner, "task", query_string={"id": "T-1"})["task"]
+        self.assertEqual((task["state"], task["dri"]), ("ready", owner_id))
+        proof = task["context"]["verified_github_wait"]
+        self.assertEqual((proof["event"], proof["provider_receipt"], proof["provider_at"]),
+                         ("ci-job", f"github:ci-job:1:{completed_at}", completed_at))
+
 
 
 class GitHubCISettingsTest(unittest.TestCase):
@@ -161,14 +223,11 @@ class GitHubCISettingsTest(unittest.TestCase):
 
 
 def replay_ci_reporting_modes(test, fixture, app, open_board):
-    from unittest.mock import patch
     from urllib.parse import parse_qs, urlsplit
 
     from taskboard_server.watcher_config import DEFAULTS
     from tasks_extensions import ensure_schema
     from tasks_github_webhooks import enqueue, pending
-    from tasks_projects import register
-    from tasks_storage import write
 
     owner, owner_id = fixture.login(app, "Avery")
     with closing(open_board()) as db, write(db):
@@ -253,7 +312,10 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
     missing = True
     test.assertEqual(tick("2030-01-01T10:03:00Z", ["pull", 1, 2])["activity"], 0)
     missing = False
-    test.assertEqual(tick("2030-01-01T10:04:00Z", ["pull", 1, 2])["activity"], 1)
+    jobs[-2].update(status="in_progress", conclusion=None, completed_at=None)
+    test.assertEqual(tick("2030-01-01T10:03:15Z", ["pull", 1, 2])["activity"], 0)
+    jobs[-2].update(status="completed", conclusion="success", completed_at="2030-01-01T10:03:30Z")
+    test.assertEqual(tick("2030-01-01T10:03:30Z", ["pull", 1, 2])["activity"], 1)
     test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "failed")
     test.assertEqual(tick("2030-01-01T10:05:00Z", ["pull", 1, 2])["activity"], 0)
 
@@ -261,17 +323,21 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
     jobs.append(newer)
     test.assertEqual(tick("2030-01-01T10:06:00Z", ["pull", 1, 2])["activity"], 0)
     jobs.pop(-2)
-    test.assertEqual(tick("2030-01-01T10:07:00Z", ["pull", 1, 2])["activity"], 1)
-    test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "passed")
+    test.assertEqual(tick("2030-01-01T10:07:00Z", ["pull", 1, 2])["activity"], 0)
+    test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "failed")
 
     head = next_head
     jobs = [{**check(number), "id": number + 200} for number in range(1, 114)]
-    jobs[-1].update(status="queued", conclusion=None)
+    jobs[-1].update(status="in_progress", conclusion=None, completed_at=None)
+    jobs[-2]["conclusion"] = "failure"
     test.assertEqual(tick("2030-01-01T10:08:00Z", ["pull", 1, 2])["activity"], 0)
-    test.assertEqual(tick("2030-01-01T10:09:00Z", ["pull", 1, 2])["activity"], 0)
-    test.assertEqual(tick("2030-01-01T10:09:01Z", ["pull", 1, 2])["activity"], 1)
-    latest = activity("T-1")[0]["context"]
+    test.assertEqual(tick("2030-01-01T10:08:59Z", ["pull", 1, 2])["activity"], 0)
+    test.assertEqual(tick("2030-01-01T10:09:00Z", ["pull", 1, 2])["activity"], 1)
+    timeout = activity("T-1")[0]
+    latest = timeout["context"]
     test.assertEqual((latest["head_sha"], latest["conclusion"]), (next_head, "pending_overdue"))
+    for status in ("Matrix 111 — success", "Matrix 112 — failure", "Matrix 113 — in_progress"):
+        test.assertIn(status, timeout["details"])
     test.assertEqual(tick("2030-01-01T10:10:00Z", ["pull", 1, 2])["activity"], 0)
     test.assertEqual(activity("LAB-1"), [])
 
@@ -296,8 +362,13 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
     test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "pending_overdue")
     with closing(open_board()) as db:
         test.assertEqual([cue["delivery"] for cue in pending(db, 10)], [delivery])
-    jobs[-1].update(status="completed", conclusion="success")
-    test.assertEqual(tick("2030-01-01T10:20:00Z", ["pull", 1, 2])["activity"], 1)
-    test.assertEqual(activity("T-1")[0]["context"]["conclusion"], "passed")
+    jobs[-1].update(status="completed", conclusion="success", completed_at="2030-01-01T10:15:00Z")
+    test.assertEqual(tick("2030-01-01T10:20:00Z", ["pull", 1, 2])["activity"], 0)
+    test.assertEqual(activity("T-1")[0]["id"], timeout["id"])
     with closing(open_board()) as db:
         test.assertEqual(list(pending(db, 10)), [])
+        evidence = db.execute(
+            "SELECT evidence FROM github_ci_evidence WHERE receipt_key = ?",
+            ("github:ci-job:313:2030-01-01T10:15:00Z",),
+        ).fetchone()
+        test.assertEqual(json.loads(evidence["evidence"])["context"]["conclusion"], "success")

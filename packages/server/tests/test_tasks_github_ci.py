@@ -90,7 +90,7 @@ class GitHubCISummaryTest(unittest.TestCase):
 
     def summary(self, attempts, *, complete=True, now=AT, scope=SCOPE, tracked=None):
         return summarize_ci(scope, tracked=self.tracked if tracked is None else tracked, attempts=attempts,
-                            complete=complete, now=now, pending_threshold_seconds=3600)
+                            complete=complete, now=now, deadline=AT + timedelta(hours=1))
 
     def test_more_than_one_page_requires_verified_coverage_of_every_tracked_job(self):
         first, second = self.attempts[:100], self.attempts[100:]
@@ -114,12 +114,12 @@ class GitHubCISummaryTest(unittest.TestCase):
         failure = self.summary(earlier + [old])
         self.assertEqual(failure.state, "failed")
         self.assertEqual(failure.attempts[-1], old)
-        self.assertEqual(self.summary([old], complete=False).state, "failed")
+        self.assertEqual(self.summary([old], complete=False).state, "unknown")
         self.assertEqual(self.summary(earlier + [old, rerun]).state, "unknown")
         recovery = self.summary(earlier + [rerun])
         self.assertEqual(recovery.state, "passed")
         self.assertEqual(recovery.attempts[-1], rerun)
-        self.assertNotEqual(failure.delivery_key, recovery.delivery_key)
+        self.assertEqual(failure.delivery_key, recovery.delivery_key)
         self.assertEqual(recovery.delivery_key, self.summary(self.attempts).delivery_key)
 
     def test_old_head_and_untracked_app_never_satisfy_current_check(self):
@@ -132,22 +132,39 @@ class GitHubCISummaryTest(unittest.TestCase):
         self.assertEqual(replacement.attempts, tuple(current))
         self.assertNotEqual(replacement.delivery_key, self.summary(self.attempts).delivery_key)
 
-    def test_pending_alert_is_strictly_after_threshold_and_ignores_unverified_timing(self):
-        pending = replace(self.attempts[-1], status="queued", conclusion=None, pending_since=AT)
-        checks = self.attempts[:-1] + [pending]
+    def test_timeout_preserves_pass_fail_and_pending_checks_at_the_boundary(self):
+        pending = replace(self.attempts[-1], status="queued", conclusion=None, started_at=AT)
+        failed = replace(self.attempts[-2], conclusion="failure")
+        checks = self.attempts[:-2] + [failed, pending]
         boundary = AT + timedelta(hours=1)
-        self.assertEqual(self.summary(checks, now=boundary).state, "pending")
-        overdue = self.summary(checks, now=boundary + timedelta(seconds=1))
+        self.assertEqual(self.summary(checks, now=boundary - timedelta(seconds=1)).state, "pending")
+        overdue = self.summary(checks, now=boundary)
         self.assertEqual(overdue.state, "pending_overdue")
+        self.assertEqual(overdue.attempts[-3:], (self.attempts[-3], failed, pending))
         self.assertEqual(overdue.delivery_key, self.summary(checks, now=boundary + timedelta(days=1)).delivery_key)
-        no_time = self.attempts[:-1] + [replace(pending, pending_since=None)]
-        self.assertEqual(self.summary(no_time, now=boundary + timedelta(days=1)).state, "pending")
+        incomplete = self.summary(checks[:-1], complete=False, now=boundary)
+        self.assertEqual(incomplete.state, "pending_overdue")
+        self.assertFalse(incomplete.coverage_complete)
+        self.assertEqual(incomplete.unverified_checks, (pending.check,))
+
+    def test_first_poll_after_deadline_distinguishes_late_and_on_time_completion(self):
+        deadline = AT + timedelta(hours=1)
+        after = deadline + timedelta(minutes=1)
+        finished = self.attempts[:-1] + [replace(self.attempts[-1], completed_at=deadline)]
+        self.assertEqual(self.summary(finished, now=after).state, "passed")
+        late = finished[:-1] + [replace(finished[-1], completed_at=after)]
+        timed_out = self.summary(late, now=after)
+        self.assertEqual(timed_out.state, "pending_overdue")
+        self.assertIsNone(timed_out.attempts[-1].conclusion)
+        self.assertEqual(timed_out.attempts[-1].status, "pending")
 
     def test_nonpassing_terminal_conclusions_never_produce_green(self):
-        for conclusion in ("skipped", "neutral", "stale", None):
+        for conclusion in ("skipped", "neutral", "stale"):
             with self.subTest(conclusion=conclusion):
                 checks = self.attempts[:-1] + [replace(self.attempts[-1], conclusion=conclusion)]
-                self.assertEqual(self.summary(checks).state, "unknown")
+                self.assertEqual(self.summary(checks).state, "completed")
+        unknown = self.attempts[:-1] + [replace(self.attempts[-1], conclusion=None)]
+        self.assertEqual(self.summary(unknown).state, "unknown")
 
 
 class GitHubCICheckSnapshotTest(unittest.TestCase):
@@ -172,7 +189,7 @@ class GitHubCICheckSnapshotTest(unittest.TestCase):
 
     def summary(self, snapshot):
         return summarize_ci(SCOPE, tracked=self.tracked, attempts=snapshot.attempts,
-                            complete=snapshot.complete, now=AT, pending_threshold_seconds=3600)
+                            complete=snapshot.complete, now=AT, deadline=AT + timedelta(hours=1))
 
     def test_requires_verified_final_page_and_preserves_all_provider_jobs(self):
         complete = self.collect()
@@ -190,7 +207,7 @@ class GitHubCICheckSnapshotTest(unittest.TestCase):
                 self.assertEqual(self.calls, pages)
                 self.assertFalse(partial.complete)
                 self.assertEqual(partial.jobs[:100], tuple(self.jobs[:100]))
-                self.assertEqual(partial.attempts, ())
+                self.assertEqual(partial.attempts[:100], complete.attempts[:100])
                 self.assertEqual(self.summary(partial).state, "unknown")
 
     def test_ambiguous_rerun_and_head_change_cannot_pass(self):
