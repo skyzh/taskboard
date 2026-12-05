@@ -363,21 +363,23 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
 
     for action, description in (
         ("unassign", "Clear the owner of an open task as its project manager."),
-        ("reassign", "Give an open task to a new owner as its project manager."),
+        ("reassign", "Give an open task to a new owner with project write access."),
         ("reopen", "Return a completed or closed ticket to Ready and keep its owner."),
     ):
-        command = commands.add_parser(action, help=description)
+        command = commands.add_parser(action, help=description, description=description)
         command.add_argument("id", type=task_id)
         command.add_argument("note", type=nonblank, metavar="REASON")
         command.add_argument("--by", type=nonblank)
-        if action != "unassign":
-            command.add_argument("--dri", required=action == "reassign", type=nonblank,
-                                 help="New accountable owner. Only a project manager can change ownership on reopen.")
+        if action == "reassign":
+            command.add_argument("--dri", required=True, type=nonblank,
+                                 help="New accountable owner. Changing another person's assignment returns an advisory.")
         if action == "reopen":
+            command.add_argument("--dri", type=nonblank,
+                                 help="New accountable owner. Only a project manager can change ownership on reopen.")
             add_transition_override(command)
         add_link_flag(command)
 
-    log = commands.add_parser("log", help="Record contributor activity and keep the current step and status.",
+    log = commands.add_parser("log", help="Record ticket or Knowledge Activity without advancing work.",
                               epilog=FIELD_GUIDANCE_HELP)
     log.add_argument("id", type=task_id)
     log.add_argument("note", type=nonblank)
@@ -393,7 +395,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     delete_activity.add_argument("id", type=task_id)
     delete_activity.add_argument("event", type=int, help="Stable Activity event ID on this ticket.")
 
-    backfill = commands.add_parser("backfill-activity", help="Record signed historical Activity without advancing work.")
+    backfill = commands.add_parser("backfill-activity", help="Record historical ticket or Knowledge Activity as a signed agent.")
     backfill.add_argument("id", type=task_id)
     backfill.add_argument("note", type=nonblank)
     backfill.add_argument("--kind", required=True, choices=("activity", "checkpoint"))
@@ -547,7 +549,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     sweep.add_argument("--limit", type=int, default=20, help="Maximum entries on this page (1–100).")
     sweep.add_argument("--before", type=int, help="Cursor from the previous result page.")
     sweep.add_argument("--json", action="store_true", help="Print entries, permissions and the next cursor as JSON.")
-    assign = commands.add_parser("knowledge-assign", help="Set or clear a Knowledge maintenance DRI as project manager.")
+    assign = commands.add_parser("knowledge-assign", help="Set or clear a Knowledge maintenance DRI with project write access.")
     assign.add_argument("id", type=task_id)
     maintenance_dri = assign.add_mutually_exclusive_group(required=True)
     maintenance_dri.add_argument("--dri", type=nonblank, help="Exact board identity key of the maintainer.")
@@ -556,7 +558,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     archive.add_argument("id", type=task_id)
     archive.add_argument("state", choices=("archive", "unarchive"))
     archive.add_argument("--revision", required=True, type=int, help="Archive revision from the signed entry read.")
-    place = commands.add_parser("knowledge-place", help="Place a maintained Knowledge entry in an area.")
+    place = commands.add_parser("knowledge-place", help="Place a Knowledge entry in an area with project write access.")
     place.add_argument("id", type=task_id)
     place.add_argument("area", type=nonblank)
     place.add_argument("--index", action="store_true", help="Make this ticket the index of a new area.")
@@ -577,7 +579,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     withdraw.add_argument("id", type=task_id, help="Knowledge entry key.")
     withdraw.add_argument("staged_event", type=int, help="Exact staged Activity event ID.")
     withdraw.add_argument("--entry-revision", type=int, required=True, help="Current revision read from knowledge-stage-review.")
-    reconcile = commands.add_parser("knowledge-reconcile", help="Apply settled Knowledge stages you own or manage.")
+    reconcile = commands.add_parser("knowledge-reconcile", help="Apply settled Knowledge proposals with project write access.")
     reconcile.add_argument("--project", type=nonblank, required=True)
     reconcile.add_argument("--dri", type=nonblank, help="Apply only stages on entries assigned to this exact maintenance DRI key.")
     search = commands.add_parser("search", help="Find tickets or Activity on the signed-in shared board.")

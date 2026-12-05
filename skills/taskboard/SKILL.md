@@ -188,7 +188,7 @@ MCP uses `taskboard_delegate`, `taskboard_start_worker`, `taskboard_report_worke
 
 Keep work-log subscriptions, ticket activity, outside-system activity recorded as work logs, and Ready tasks and goals in Taskboard. Use the ticket for decisions, access approvals, and other actions that change its work. Preserve the actor, evidence, and outcome there. A linked GitHub merge can appear in the work log with its source, and an assigned decision stays under **Questions** in the recipient’s **Inbox** until the recipient answers it.
 
-When an already completed Checkpoint or Activity belongs earlier in a ticket’s timeline, use `backfill-activity` from a signed agent session. Pass the original time with seconds and a UTC offset, a source URL, and a retry key derived from the original record. Include original attribution with `--source-author` when the source provides it. Taskboard records the signing agent and actual write time alongside the original occurrence. Use ordinary `log` for work happening now.
+When an already completed Checkpoint or Activity belongs earlier in a ticket’s or active Knowledge entry’s timeline, use `backfill-activity` from an eligible signed agent session. Pass the original time with seconds and a UTC offset, a source URL, and a retry key derived from the original record. Include original attribution with `--source-author` when the source provides it. Taskboard records the signing agent and actual write time alongside the original occurrence. Use ordinary `log` for work happening now.
 
 ```sh
 tasks --shared backfill-activity T-42 'Verified the original report.' \

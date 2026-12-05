@@ -175,6 +175,7 @@ export function previewRequest(path, method) {
     if (!recordPath[2]) return {
       ...record.detail, can_edit_details: false, can_edit_checklist: false,
       can_edit_checklist_text: false, tag_editable: false, can_tag_decision_record: false,
+      ownership_actions: [], reassign_advisory: null,
     }
   }
   if (endpoint === '/activity') return page(matchingEvents)

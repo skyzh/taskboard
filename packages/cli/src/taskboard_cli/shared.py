@@ -1476,7 +1476,7 @@ def shared_command(args):
         lines = []
         for entry in result["items"]:
             owner = entry["maintenance_dri"]
-            permission = "Can reconcile" if entry["can_reconcile"] else "Route changes to the project manager"
+            permission = "Can reconcile" if entry["can_reconcile"] else "Route changes to a project writer"
             lines.append(f"{entry['key']} · {entry['title']}")
             lines.append(f"  {owner['name'] if owner else 'Unassigned'} · {permission}")
             lines.append(f"  {url}#knowledge?entry={entry['key']}")
@@ -1505,6 +1505,8 @@ def shared_command(args):
         output = "Committed · " + receipt
         if feedback := result.get("feedback"):
             output = "\n".join((output, *feedback_lines(feedback)))
+        if command == "reassign" and (advisory := result.get("assignment_advisory")):
+            output += f"\nAdvisory · {advisory}"
         if command == "start":
             if (start_event := result.get("start_event_id")) is not None:
                 output += f"\nSigned Start event: {start_event}"

@@ -57,8 +57,8 @@ class LocalDRIRoutingTest(unittest.TestCase):
                 self.assertEqual(activity[0]["actor"], actor_id)
                 action(client, "edit-task-details", {"id": note, "brief": "Keep the verified baseline.",
                        "reason": "Clarify the rule."}, headers=headers)
-                action(client, "knowledge-place", {"id": note, "area": "Ops", "index": "true"},
-                       headers=headers, status=403)
+                area = "Team operations" if actor_id == human_id else "Local operations"
+                action(client, "knowledge-place", {"id": note, "area": area, "index": "true"}, headers=headers)
                 owned = action(client, "create-task", {"project": "OPS", "title": "Check a sample",
                                "step": "Measure the baseline."}, headers=headers)["receipt"].split()[0]
                 for transition in ("start", "update", "done"):
@@ -75,6 +75,12 @@ class LocalDRIRoutingTest(unittest.TestCase):
                 }, headers=headers)["items"]
                 entry = next(item["decision"] for item in staged if item["key"] == note)
                 self.assertEqual(entry["staged_work"][0]["source_event_id"], source_event)
+                proposal = {"id": note, "staged_event": entry["staged_work"][0]["staged_event_id"]}
+                review = action(client, "knowledge-stage-review", query_string=proposal, headers=headers)
+                applied = action(client, "knowledge-stage-reconcile", {
+                    **proposal, "entry_revision": review["entry_revision"],
+                }, headers=headers)
+                self.assertEqual(applied["source_event_id"], source_event)
                 peer = action(manager, "create-task", {"project": "OPS", "title": "Handoff a sample",
                               "step": "Check the result."})["receipt"].split()[0]
                 visible = action(client, "task", query_string={"id": peer}, headers=headers)["task"]
@@ -104,10 +110,10 @@ class LocalDRIRoutingTest(unittest.TestCase):
                 activity = action(manager, "task-activity", query_string={"id": peer})["items"]
                 self.assertEqual(activity[0]["actor"], actor_id)
                 self.assertEqual(activity[0]["context"]["transition_override"]["reason"], forced["force_reason"])
-                action(client, "change-ownership", {"id": peer, "action": "reassign", "owner": recipient,
-                       "reason": "Manager action."}, headers=headers, status=403)
-                action(client, "handoff", {"id": peer, "owner_name": "@quinn", "note": "Read the result."},
-                       headers=headers)
+                reassigned = action(client, "change-ownership", {
+                    "id": peer, "action": "reassign", "owner": recipient, "reason": "Read the result.",
+                }, headers=headers)
+                self.assertIn("assigned to someone else", reassigned["assignment_advisory"])
                 self.assertEqual(call(manager, f"/api/v1/tasks/{peer}").json["task"]["dri"], recipient)
 
         call(manager, f"/api/v1/tasks/{peer}/ownership", method="POST",
@@ -119,6 +125,15 @@ class LocalDRIRoutingTest(unittest.TestCase):
         action(client, "handoff", {"id": core, "owner": human_id, "note": "Read."}, headers=local, status=409)
         action(client, "advance-task", {"id": core, "transition": "start", "note": "Read.", **forced},
                headers=local, status=409)
+        action(client, "change-ownership", {
+            "id": core, "action": "reassign", "owner": human_id, "reason": "Read the result.",
+        }, headers=local, status=403)
+        fixture.cli("register-project", "LAB", "Separate operations", "--dri", manager_id)
+        other = action(manager, "create-task", {"project": "LAB", "title": "Other operations",
+                       "step": "Read the sample."})["receipt"].split()[0]
+        action(client, "change-ownership", {
+            "id": other, "action": "reassign", "owner": human_id, "reason": "Read the result.",
+        }, headers=local, status=403)
         outside = {"project": "T", "title": "Outside note", "brief": "Use the sample."}
         self.assertEqual(action(client, "create-knowledge", outside, headers=local, status=403),
                          action(foreign_agent, "create-knowledge", outside, status=403))
@@ -435,7 +450,16 @@ class LocalDRIRoutingTest(unittest.TestCase):
         referenced = local("task", query_string={"id": peer_note})
         self.assertIn("replay", referenced["task"]["tags"])
         self.assertIn(source["url"], [link["url"] for link in referenced["sources"]])
-        local("knowledge-place", {"id": note, "area": "Review", "index": "true"}, status=403)
+        local("knowledge-place", {"id": note, "area": "Review", "index": "true"})
+        local("knowledge-place", {"id": foreign_note, "area": "Review", "index": "true"}, status=403)
+        local("knowledge-assign", {"id": note, "dri": team_id})
+        local("knowledge-assign", {"id": foreign_note, "dri": team_id}, status=403)
+        local("record-activity", {"id": note, "note": "Verified the sample in Operations."})
+        local("record-checkpoint", {"id": foreign_note, "note": "This entry belongs to a different project."}, status=403)
+        backfill = {"kind": "checkpoint", "note": "Imported example.", "occurred_at": "2025-06-02T00:00:00Z",
+                    "source_url": "https://example.test/operations", "request_key": "operations:checkpoint"}
+        self.assertTrue(local("backfill-activity", {"id": note, **backfill})["backfill"])
+        local("backfill-activity", {"id": foreign_note, **backfill}, status=403)
         local("knowledge-stage", {"id": note, "source": foreign})
         shared_page = call(team, "/api/v1/knowledge", query_string={
             "project": "OPS", "order": "updated", "limit": 1,
@@ -444,7 +468,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertEqual(shared_page["items"][0]["last_activity"]["label"], "Staged work")
         local_page = local("knowledge-sweep")
         self.assertIn(foreign, {stage["source"] for item in local_page["items"] for stage in item.get("staged_work", [])})
-        self.assertEqual(local("knowledge-reconcile", {"project": "ALT"})["applied"], [])
+        local("knowledge-reconcile", {"project": "ALT"}, status=403)
         core = local("create-task", {"project": "ALT", "title": "Explicit project", "step": "Check the scope."})["receipt"].split()[0]
         self.assertTrue(core.startswith("ALT-"))
         default_queue = local("my-queue")["items"]

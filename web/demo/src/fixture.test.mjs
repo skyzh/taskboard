@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { capturedAt, previewRequest } from './fixture.js'
+import workflow from './workflow.json' with { type: 'json' }
 
 const get = path => previewRequest(path, 'GET')
 
@@ -95,6 +96,18 @@ test('the read-only demo suppresses content editing for both tickets and Knowled
     assert.equal(detail.tag_editable, false)
     assert.equal(get('/tasks/' + detail.task.id).can_edit_details, false)
     assert.throws(() => previewRequest(path + '/details', 'POST'), { status: 403 })
+  }
+})
+
+test('the read-only demo hides ownership controls even when the snapshot allows Reassign', () => {
+  const source = workflow.records['FLOW-1'].detail
+  assert.ok(source.ownership_actions.includes('reassign'))
+  assert.ok(source.reassign_advisory)
+  for (const id of [source.task.key, source.task.id]) {
+    const detail = get('/tasks/' + id)
+    assert.deepEqual(detail.ownership_actions, [])
+    assert.equal(detail.reassign_advisory, null)
+    assert.throws(() => previewRequest('/tasks/' + id + '/ownership', 'POST'), { status: 403 })
   }
 })
 

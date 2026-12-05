@@ -1359,8 +1359,7 @@ class StorageReplayTest(unittest.TestCase):
         directory = self.board.call(signed, "/api/v1/knowledge/areas").json["areas"]
         self.assertEqual(directory[0]["index"], "T-1")
         self.assertEqual(self.board.action(signed, "task", query_string={"id": "T-1"})["task"]["record_kind"], "knowledge")
-        self.assertEqual(self.board.action(former_author, "knowledge-reconcile", {"project": "T"})["applied"], [])
-        applied = self.board.action(signed, "knowledge-reconcile", {"project": "T"})["applied"]
+        applied = self.board.action(former_author, "knowledge-reconcile", {"project": "T"})["applied"]
         results = {row["entry"]: row for row in applied}
         self.assertEqual(results["T-1"]["source_event_id"], event["id"])
         self.assertEqual(results[review_entry]["review_event_id"], review["id"])

@@ -404,7 +404,7 @@ _ACTIONS = {
     "knowledge-sweep": _Action("GET", "List all accessible Knowledge or entries assigned to you for maintenance.",
                               optional={"scope": "Choose board (default) or assigned.", "q": "Search Knowledge text.",
                                         **_PROJECT, **_PAGINATION}),
-    "knowledge-assign": _Action("POST", "Set or clear an entry's maintenance DRI as project manager.", _TASK, {
+    "knowledge-assign": _Action("POST", "Set or clear an entry's maintenance DRI with project write access.", _TASK, {
         "dri": "Exact verified ledger key of a DRI. Omit to clear the assignment.",
     }),
     "knowledge-archive": _Action("POST", "Archive or unarchive one visible Knowledge entry.", {
@@ -414,7 +414,7 @@ _ACTIONS = {
     "create-knowledge": _Action("POST", "Create an unassigned Knowledge entry in a project where you can publish.", {
         "project": "Project prefix.", "title": "Knowledge entry title.", "brief": "Current note and source links.",
     }, _TEXT_OVERRIDE),
-    "knowledge-place": _Action("POST", "Place an owned maintained entry in its project's Knowledge area.", {
+    "knowledge-place": _Action("POST", "File a maintained entry in a Knowledge area with project write access.", {
         **_TASK, "area": "Named area path, for example Storage performance/Latency.",
     }, {"index": "Set true when this entry is the index of a new area."}),
     "knowledge-stage": _Action("POST", "Link work that may change a maintained Knowledge entry.", {
@@ -429,7 +429,7 @@ _ACTIONS = {
         **_TASK, "staged_event": "Exact staged_event_id from knowledge-stage-review.",
         "entry_revision": "Exact entry_revision returned when reviewing this proposal.",
     }, {"note": "Why the current brief already covers this proposal.", **_TEXT_OVERRIDE}),
-    "knowledge-stage-reconcile": _Action("POST", "Apply one exact settled proposal as its current Knowledge maintainer or entry owner.", {
+    "knowledge-stage-reconcile": _Action("POST", "Apply one exact settled proposal with project write or maintenance access.", {
         **_TASK, "staged_event": "Exact staged_event_id from knowledge-stage-review.",
         "entry_revision": "Exact entry_revision returned when reviewing this proposal.",
     }),
@@ -437,7 +437,7 @@ _ACTIONS = {
         **_TASK, "staged_event": "Exact staged_event_id from knowledge-stage-review.",
         "entry_revision": "Exact entry_revision returned when reviewing this proposal.",
     }),
-    "knowledge-reconcile": _Action("POST", "Apply settled stages to Knowledge entries you own or manage.", {
+    "knowledge-reconcile": _Action("POST", "Apply eligible settled proposals in a project where you have write access.", {
         "project": "Project whose Knowledge entries to reconcile.",
     }, {"dri": "Limit the pass to entries assigned to this exact maintenance DRI key."}),
     "recurring-add": _Action("POST", "Define recurring work you own in the selected or default project.", {
@@ -615,7 +615,7 @@ _ACTIONS = {
         "owner_name": "New owner's exact handle or display name. Supply this or owner.",
         **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
-    "change-ownership": _Action("POST", "Reopen an ordinary ticket or manage its assignment.", {
+    "change-ownership": _Action("POST", "Reopen a ticket, reassign it with project write access, or clear its owner as project manager.", {
         **_TASK, "action": "Choose unassign, reassign, or reopen.", "reason": "Reason for the change.",
     }, {"owner": "New owner's stable ID for reassign or manager reassignment during reopen. Omit to keep the owner.",
         **_EVIDENCE, **_TRANSITION_OVERRIDE}),
@@ -657,10 +657,10 @@ _ACTIONS = {
     "delete-activity": _Action("POST", "Replace a visible Activity record with a deletion marker.", {
         **_TASK, "event": "The exact Activity event ID on the ticket.",
     }),
-    "record-activity": _Action("POST", "Record your contribution to a task.", {
+    "record-activity": _Action("POST", "Record your contribution to a ticket or to Knowledge where you have write access.", {
         **_TASK, "note": _NOTE,
     }, {"details": _DETAILS, **_EVIDENCE}),
-    "backfill-activity": _Action("POST", "Append signed historical narrative without advancing work.", {
+    "backfill-activity": _Action("POST", "Append signed historical narrative to a ticket or writable Knowledge without advancing work.", {
         **_TASK, "kind": "Choose activity or checkpoint.", "note": _NOTE,
         "occurred_at": "Original occurrence time with seconds and a UTC offset.",
         "source_url": "Web URL of the original record.",
@@ -671,7 +671,7 @@ _ACTIONS = {
         **_TASK, "note": "The concrete choice.",
         "details": "Rationale and what changes next. Do not duplicate an Inbox answer.",
     }, _EVIDENCE),
-    "record-checkpoint": _Action("POST", "Record a Checkpoint in Activity without changing the ticket's current handoff.", {
+    "record-checkpoint": _Action("POST", "Record a Checkpoint on a ticket or writable Knowledge without changing current work.", {
         **_TASK, "note": "Short, one-line Checkpoint headline.",
     }, {"details": "Findings, evidence, working references and open questions. See field-guidance.",
         "wait_review_key": "Exact signed Inbox cue key when the reviewed wait remains open.", **_EVIDENCE}),
