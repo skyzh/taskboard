@@ -1792,6 +1792,8 @@
     "state": "open",
     "ticket": "FLOW-16",
     "title": "Keep the selected project when following Reports links",
+    "watch_mode": "off",
+    "watching": false,
     "work_setup": {
       "advance_mode": "idle",
       "advance_owner": "agent",
