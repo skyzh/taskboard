@@ -117,6 +117,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **Goal Activity on SQLite.** Check prior ownership on the Goal’s own ticket when loading the latest completed Review. Large boards can load the same signed Review evidence without repeatedly searching unrelated Activity.
+
 - **Inbox work priority.** The Next actionable work row shows the selected ticket's High, Normal, or Low priority. Questions continue to show the Ask's effective priority.
 
 - **Inbox at larger text sizes.** The type filter, acknowledgment actions, and Defer picker fit narrow screens at double text size in Compact and Verbose.
