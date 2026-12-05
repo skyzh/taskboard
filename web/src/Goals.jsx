@@ -447,18 +447,18 @@ function GoalRunTiming({ run, includeDue = false, omitCompletion = false }) {
   </dl>
 }
 
-function AdvanceWeek({ runs, finished }) {
+function GoalRunWeek({ runs, finished }) {
   const today = useReportDay()
   const { formatDay } = useTimeZone()
   const counts = new Map()
   let latest = ''
   for (const run of runs) {
-    if (run.action !== 'advance') continue
-    const at = run.started_at || run.completed_at || run.missed_at || run.delivered_at
+    const activity = run.action === 'review' ? run.completed_at : run.started_at || run.completed_at
+    const at = activity || run.missed_at || run.delivered_at
     if (!at) continue
     const day = formatDay(at)
     if (day > latest) latest = day
-    if (run.started_at || run.completed_at) counts.set(day, (counts.get(day) || 0) + 1)
+    if (activity) counts.set(day, (counts.get(day) || 0) + 1)
   }
   if (!latest) return null
   const end = new Date(finished || latest > today ? latest : today)
@@ -468,24 +468,24 @@ function AdvanceWeek({ runs, finished }) {
     const day = date.toISOString().slice(0, 10)
     return { day, count: counts.get(day) || 0 }
   })
-  return <DateCountStrip days={days} label="Advance runs by day" countName="advance run" />
+  return <DateCountStrip days={days} label="Review and Advance runs by day" countName="goal run" />
 }
 
-function GoalRuns({ runs, path, onChanged, advanceOnly, finished }) {
-  if (!runs.length) return null
+export function GoalRuns({ runs, path, onChanged, separateReviews, finished }) {
+  const listedRuns = separateReviews ? runs.filter(run => run.action !== 'review') : runs
   return <section className="goal-section schedule-panel" aria-label="Goal run history">
-    <h2>{advanceOnly ? 'Advance run history' : 'Run history'}</h2>
-    <AdvanceWeek runs={runs} finished={finished} />
-    <details className="goal-run-details">
-      <summary>Run details</summary>
+    <h2>Run history</h2>
+    <GoalRunWeek runs={runs} finished={finished} />
+    {listedRuns.length > 0 && <details className="goal-run-details">
+      <summary>{separateReviews ? 'Advance run details' : 'Run details'}</summary>
       <ol className="event-list" role="list">
-        {runs.map(run => <li className="event-row" key={run.key}>
+        {listedRuns.map(run => <li className="event-row" key={run.key}>
           <h3>{scheduleActions[run.action]}{run.due_at && <> due <Timestamp at={run.due_at} /></>}</h3>
           <GoalRunTiming run={run} />
           <FinalReportDecision decision={run.final_report_decision} path={path} runKey={run.key} onChanged={onChanged} />
         </li>)}
       </ol>
-    </details>
+    </details>}
   </section>
 }
 
@@ -626,7 +626,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   const finalReport = goal.outcome?.report
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
-  const otherRuns = goal.reviews ? runs.filter(run => run.action !== 'review') : runs
+  const showRunHistory = runs.some(run => !goal.reviews || run.action !== 'review' || run.completed_at)
   const showSchedules = Boolean(goal.schedules?.length || goal.idle_advance?.enabled || goal.work_setup || goal.can_edit)
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
@@ -687,9 +687,10 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
         </ul>
       </section>}
     </div>
-    {(showSchedules || otherRuns.length > 0) && <aside className="goal-detail-context record-context-panel" aria-label="Goal scheduling and runs">
+    {(showSchedules || showRunHistory) && <aside className="goal-detail-context record-context-panel" aria-label="Goal scheduling and runs">
       {showSchedules && <GoalSchedules goal={goal} path={mutationPath} onChanged={onChanged} signedIn={signedIn} />}
-      <GoalRuns runs={otherRuns} path={mutationPath} onChanged={onChanged} advanceOnly={Boolean(goal.reviews)} finished={goal.state !== 'open'} />
+      {showRunHistory && <GoalRuns runs={runs} path={mutationPath} onChanged={onChanged}
+        separateReviews={Boolean(goal.reviews)} finished={goal.state !== 'open'} />}
     </aside>}
   </div>
   return goal.ticket ? <>

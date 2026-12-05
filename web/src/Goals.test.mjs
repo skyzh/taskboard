@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
 let vite
+let GoalRuns
 let GoalSchedules
 
 before(async () => {
@@ -15,10 +16,31 @@ before(async () => {
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, ws: false, hmr: false, watch: null },
   })
-  ;({ GoalSchedules } = await vite.ssrLoadModule('/src/Goals.jsx'))
+  ;({ GoalRuns, GoalSchedules } = await vite.ssrLoadModule('/src/Goals.jsx'))
 })
 
 after(() => vite?.close())
+
+test('Goal run history counts Review and Advance by day with a single count for a combined run', () => {
+  const completed = '2030-04-03T12:00:00Z'
+  const runs = [
+    { key: 'advance', action: 'advance', started_at: completed, completed_at: completed },
+    { key: 'review', action: 'review', completed_at: completed },
+    { key: 'combined', action: 'review', includes_advance: true, completed_at: completed },
+    { key: 'missed', action: 'review', missed_at: '2030-04-04T12:00:00Z' },
+  ]
+  const html = renderToStaticMarkup(React.createElement(GoalRuns, { runs, finished: true, separateReviews: true }))
+  assert.match(html, /aria-label="Review and Advance runs by day"/)
+  assert.match(html, /aria-label="Apr 3, 2030, 3 goal runs"/)
+  assert.match(html, /aria-label="Apr 4, 2030, 0 goal runs"/)
+  assert.match(html, /<summary>Advance run details<\/summary>/)
+  assert.doesNotMatch(html, /<h3>Review/)
+  const reviewOnly = renderToStaticMarkup(React.createElement(GoalRuns, {
+    runs: [runs[1]], finished: true, separateReviews: true,
+  }))
+  assert.match(reviewOnly, /aria-label="Apr 3, 2030, 1 goal run"/)
+  assert.doesNotMatch(reviewOnly, /<summary>/)
+})
 
 const review = {
   schedule_id: 'G-1-review', action: 'review', state: 'active', cadence: 'daily',
