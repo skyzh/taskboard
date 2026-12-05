@@ -51,6 +51,7 @@ import tasks_goal_cadence as goal_cadence
 import tasks_goal_list_evidence as goal_list_evidence
 import tasks_goal_conversion as goal_conversion
 import tasks_goal_outcomes as goal_outcomes
+import tasks_goal_review_receipts as goal_review_receipts
 import tasks_goal_work_setup as goal_work_setup
 import tasks_goals as goals
 import tasks_goal_offers as goal_offers
@@ -357,6 +358,8 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     goal_outcomes.ensure_schema(db)
     db.execute(review_clock_handoff.SCHEMA)
     goal_list_evidence.ensure_indexes(db)
+    db.execute(goal_review_receipts.SCHEMA)
+    goal_review_receipts.upgrade(db)
     db.execute(watcher_health.SCHEMA)
     runtime_observations.ensure_schema(db)
     db.execute(cue_pauses.SCHEMA)
@@ -481,6 +484,8 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         goal_outcomes.ensure_schema(db)
         db.execute(review_clock_handoff.SCHEMA)
         goal_list_evidence.ensure_indexes(db)
+        db.execute(goal_review_receipts.SCHEMA)
+        goal_review_receipts.upgrade(db)
         db.execute(watcher_health.SCHEMA)
         runtime_observations.ensure_schema(db)
         db.execute(cue_pauses.SCHEMA)
@@ -6900,6 +6905,8 @@ def create_app(
                            if native_signed_work("complete-goal-occurrence", g.actor) else None)
             event = ledger.record(connection, number, "log", key, task["state"], fields["note"],
                                   task["waiting_on"], links, context, at=at)
+            if review:
+                goal_review_receipts.record(connection, task, event, occurrence_key)
             if recovery_at:
                 app_wake_activity.signed_recovery(connection, key, project, event, recovery_at)
             ledger.bump_revision(connection, project)
