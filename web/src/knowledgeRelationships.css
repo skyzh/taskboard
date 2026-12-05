@@ -1,0 +1,76 @@
+.knowledge-relationships {
+  --graph-background: #faf8f8;
+  --graph-line: #e5e5e5;
+  --graph-neighbor: #727272;
+  --graph-text: #2b2b2b;
+  --graph-current: #284b63;
+  --graph-ring: #587971;
+  margin-block: 1rem;
+}
+:root[data-color-scheme="dark"] .knowledge-relationships {
+  --graph-background: #161618;
+  --graph-line: #393639;
+  --graph-neighbor: #7f7f7f;
+  --graph-text: #ebebec;
+  --graph-current: #7b97aa;
+  --graph-ring: #84a59d;
+}
+.knowledge-relationship-graph {
+  position: relative;
+  max-inline-size: 18rem;
+  margin-block: .5em;
+}
+.knowledge-graph-stage {
+  position: relative;
+  block-size: 250px;
+  border: 1px solid var(--graph-line);
+  border-radius: 5px;
+  background: var(--graph-background);
+  overflow: hidden;
+}
+.knowledge-graph-surface { position: absolute; inset: 0; }
+.knowledge-graph-surface canvas { display: block; touch-action: none; }
+.knowledge-graph-links { list-style: none; padding: 0; }
+.knowledge-graph-stage[data-failed="false"] .knowledge-graph-links a {
+  position: absolute;
+  display: block;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.knowledge-graph-stage[data-failed="true"] {
+  block-size: auto;
+  padding: .75rem;
+}
+.knowledge-graph-stage[data-failed="true"] .knowledge-graph-surface { display: none; }
+.knowledge-graph-expand {
+  position: absolute;
+  display: grid;
+  top: .25rem;
+  right: .25rem;
+  place-items: center;
+  min-inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  padding: 0;
+  border: 0;
+  color: var(--graph-neighbor);
+  background: transparent;
+}
+.knowledge-graph-expand:hover { background: var(--graph-line); }
+.knowledge-graph-dialog {
+  position: fixed;
+  inline-size: min(80vw, 70rem);
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  color: var(--graph-text);
+  background: transparent;
+}
+.knowledge-graph-dialog::backdrop { background: rgb(0 0 0 / .25); backdrop-filter: blur(4px); }
+.knowledge-graph-stage[data-expanded="true"] { block-size: min(80vh, 50rem); }
+@media (max-width: 48rem) {
+  .knowledge-graph-dialog { inline-size: 90vw; }
+}

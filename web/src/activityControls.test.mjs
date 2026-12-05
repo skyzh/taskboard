@@ -121,7 +121,7 @@ before(async () => {
         plugin.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
           contents: path === 'react' ? `
             import { useContext as reactContext, useEffect as reactEffect, useId as reactId, useRef as reactRef } from ${JSON.stringify(require.resolve('react'))}
-            export { default, cloneElement, createContext, useLayoutEffect, useMemo } from ${JSON.stringify(require.resolve('react'))}
+            export { default, cloneElement, createContext, lazy, Suspense, useLayoutEffect, useMemo, useSyncExternalStore } from ${JSON.stringify(require.resolve('react'))}
             export function useContext(context) { return ${fixtureLookup}.directContext ?? reactContext(context) }
             export function useCallback(callback) { return callback }
             export function useId() { return ${fixtureLookup}.directIds?.shift() ?? reactId() }

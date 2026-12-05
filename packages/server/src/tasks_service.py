@@ -60,6 +60,7 @@ import tasks_extensions as extensions
 import tasks_history as history
 import tasks_integration_stats as integration_stats
 import tasks_knowledge as knowledge_records
+import tasks_knowledge_relationships as knowledge_relationships
 import tasks_merges as merges
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_wake_receipts
@@ -5982,6 +5983,19 @@ def create_app(
         if not isinstance(index, bool):
             raise RequestError("Use true or false for index.")
         return place_knowledge(actor, identifier, text(data, "area", maximum=240), index=index)
+
+    @app.get("/api/v1/knowledge/<identifier>/relationships")
+    def knowledge_graph(identifier):
+        current_actor(required=True)
+        with tasks_storage.read(db()) as connection:
+            entry = ledger.find_task(connection, task_number(identifier))
+            if entry is None or not knowledge_records.is_maintained(connection, entry):
+                raise NotFound()
+            external = g.get("external_agent")
+            graph = knowledge_relationships.relationships(
+                connection, entry, base, actor_key(), project=external["project"] if external else None,
+            )
+        return jsonify(graph), {"Cache-Control": "private, no-store"}
 
     @app.get("/api/v1/knowledge/<identifier>/stages/<event>")
     def knowledge_proposal(identifier, event):
