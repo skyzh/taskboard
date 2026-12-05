@@ -143,11 +143,10 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     actionFocus.current = document.activeElement
     return mutation.submit(`/notifications/requests/${id}/answer`, body)
   }
-  const opensQuestion = kind !== 'decision' && (compact || verboseQuestion)
   const primary = navigating => type === 'question'
     ? <BoardLink className="acknowledgment-action" href={href}>
-      {opensQuestion ? <ArrowRight size={19} aria-hidden="true" /> : <Reply size={19} aria-hidden="true" />}
-      <span>{verboseQuestion ? 'Go to Ticket' : opensQuestion ? 'Open question' : 'Answer'}</span>
+      {verboseQuestion ? <ArrowRight size={19} aria-hidden="true" /> : <Reply size={19} aria-hidden="true" />}
+      <span>{verboseQuestion ? 'Go to Ticket' : 'Answer'}</span>
     </BoardLink>
     : <MarkReadButton className={history ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
       label={history ? 'Read' : 'Mark read'} showLabel busy={reading}
@@ -167,7 +166,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       aria-expanded={replyOpen} aria-controls={replyRegion} disabled={reading || savingDate}
       onClick={() => setReplyOpen(open => !open)}>
       <Reply size={19} aria-hidden="true" />
-      <span>Reply</span>
+      <span>Answer</span>
     </button>}
     {primary(false)}
     <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />

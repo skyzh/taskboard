@@ -38,7 +38,6 @@
   color: var(--muted);
   font-size: .82rem;
 }
-.unified-inbox-meta [data-request-kind="question"] { color: var(--ink); }
 .unified-inbox-sender-time { display: inline-flex; align-items: baseline; gap: .4rem; min-inline-size: 0; }
 .unified-inbox-sender { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .unified-inbox-age { flex: none; white-space: nowrap; }
