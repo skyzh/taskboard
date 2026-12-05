@@ -26,23 +26,25 @@ const phases = {
   closed: [peerRequestLabels.closed, CircleX, true],
 }
 
-function RequestParticipants({ item, verbose, nextOwner }) {
+function RequestParticipants({ item, verbose, nextOwner, selfRequest }) {
   const asker = profileName(item.requester, item.requester_profile) || 'Asker unavailable'
   const responder = profileName(item.recipient, item.recipient_profile) || 'Responder unavailable'
   const responded = Boolean(item.response || item.responded)
   const Arrow = responded ? ArrowLeft : ArrowRight
   const nameClassName = verbose ? undefined : 'request-person-name'
+  let description = responded ? `Response from ${responder} to ${asker}` : `Request from ${asker} to ${responder}`
+  if (selfRequest) description = responded ? `Response to self-request by ${asker}` : `Self-request by ${asker}`
   return (
     <div className="request-participants">
-      <span className="visually-hidden">
-        {responded ? `Response from ${responder} to ${asker}` : `Request from ${asker} to ${responder}`}
-      </span>
+      <span className="visually-hidden">{description}</span>
       <span className="request-participant-pair" aria-hidden="true" title={nextOwner}>
         <RequestParticipant className="request-person" nameClassName={nameClassName} fallback={asker}
           identity={item.requester} profile={item.requester_profile} showAvatar={!verbose || Boolean(item.requester)} />
-        <Arrow size={13} />
-        <RequestParticipant className="request-person" nameClassName={nameClassName} fallback={responder}
-          identity={item.recipient} profile={item.recipient_profile} showAvatar={!verbose || Boolean(item.recipient)} />
+        {!selfRequest && <>
+          <Arrow size={13} />
+          <RequestParticipant className="request-person" nameClassName={nameClassName} fallback={responder}
+            identity={item.recipient} profile={item.recipient_profile} showAvatar={!verbose || Boolean(item.recipient)} />
+        </>}
       </span>
     </div>
   )
@@ -53,6 +55,9 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
   const responseHref = item.response ? eventHref(item.response.id) : null
   const canReviewResponse = item.phase === 'acknowledgment' && item.next_owner && viewer?.id === item.next_owner
   const rowClass = terminal ? 'request-row request-terminal' : 'request-row'
+  const selfRequest = !publicPreview && Boolean(item.requester && item.requester === item.recipient)
+  const nextOwner = item.next_owner && (!selfRequest || item.next_owner !== item.requester)
+    ? `Next for ${profileName(item.next_owner, item.next_owner_profile)}` : undefined
   if (verbose) {
     const pulls = item.pull_urls || []
     const canceled = ['canceled', 'closed_without_response'].includes(item.phase)
@@ -67,7 +72,7 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
             {projectLabel && <span className="report-project-label">{projectLabel}</span>}
             {item.at && <ReportTime at={item.at} />}
           </div>
-          <RequestParticipants item={item} verbose />
+          <RequestParticipants item={item} verbose selfRequest={selfRequest} />
           {item.request_key && (
             <div className="request-row-line">
               <BoardLink href={taskHref(item.request_key, item.request_key)}>
@@ -79,9 +84,7 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
             <TaskLink id={item.source_id} reference={item.source_key} title={item.source_title}
               publicHref={publicPreview ? item.public_url || null : undefined} />
           </div>
-          {item.next_owner && (
-            <span className="request-owner">Next for {profileName(item.next_owner, item.next_owner_profile)}</span>
-          )}
+          {nextOwner && <span className="request-owner">{nextOwner}</span>}
           {(pulls.length > 0 || responseHref || item.resolution) && (
             <div className="request-row-line">
               {pulls.map(url => (
@@ -102,7 +105,6 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
   const label = summary || (item.request_key ? <span className="ticket-id">{item.request_key}</span> : 'Request')
   const requestHref = publicPreview ? item.public_url
     : taskHref(item.request_key ?? item.source_id, item.request_key ?? item.source_key)
-  const nextOwner = item.next_owner ? `Next for ${profileName(item.next_owner, item.next_owner_profile)}` : undefined
   return (
     <li className={rowClass}>
       <div className="request-summary">
@@ -114,7 +116,7 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
         </div>
         <div className="request-summary-meta">
-          <RequestParticipants item={item} nextOwner={nextOwner} />
+          <RequestParticipants item={item} nextOwner={nextOwner} selfRequest={selfRequest} />
           {item.at && <span className="request-summary-age"><ReportTime at={item.at} linked /></span>}
         </div>
         <span className="relative-time-accessible">{status}</span>

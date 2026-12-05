@@ -359,8 +359,10 @@ def create(db, args, links, *, named_wait=None):
         raise PermissionError("Only the source task owner can request peer work.")
     if source["display_state"] == "closed":
         raise ValueError("Reopen the source task before asking a peer.")
-    if args.recipient == args.by:
-        raise ValueError("Choose another agent for the peer request.")
+    if args.recipient == args.by and (
+        args.review_run or getattr(args, "manual_review", None) or getattr(args, "stamp_review", None)
+    ):
+        raise ValueError("Choose another agent for the review.")
     project = projects.row_project(source)
     explicit = getattr(args, "prerequisite_ticket", None)
     prerequisite = {}

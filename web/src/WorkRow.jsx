@@ -71,7 +71,7 @@ function ReportPeerRequester({ ask }) {
 }
 
 export function TaskRow({ task, owner = true, selected = false, report = false, ownReport = false, revision,
-  compactQueue = false, searchQuery, publicPreview = false, projectLabel, showStatus = true, profileReady = false, actions }) {
+  compactQueue = false, searchQuery, publicPreview = false, projectLabel, showStatus = true, profileReady = false, actions, detailHref }) {
   const [showChecklist, setShowChecklist] = useState(false)
   const checklistId = `row-checklist-${task.id}`
   const reportSummary = report === 'summary'
@@ -155,7 +155,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
       {showLeadingStatus && <div className="report-work-status"><Status state={state} /></div>}
       <div className="task-row-heading">
         <TaskLink reference={task.key} id={task.id} title={task.title} current={selected} searchQuery={searchQuery}
-          publicHref={publicPreview ? task.public_url || null : undefined} />
+          detailHref={detailHref} publicHref={publicPreview ? task.public_url || null : undefined} />
         <PriorityCue priority={task.priority} />
         <div className="task-row-meta">
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
@@ -189,7 +189,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
 }
 
 export function TaskRows({ items, owner = true, selected, label, report, ownReport, revision, compactQueue = false,
-  listRef, onClickCapture, searchQuery, publicPreview = false, projectNames, showStatus = true, profileReady = false, rowActions }) {
+  listRef, onClickCapture, searchQuery, publicPreview = false, projectNames, showStatus = true, profileReady = false, rowActions, rowHref }) {
   if (!items?.length) return null
   return (
     <ol ref={listRef} onClickCapture={onClickCapture} className={compactQueue ? 'task-rows compact-queue-rows' : 'task-rows'}
@@ -198,7 +198,7 @@ export function TaskRows({ items, owner = true, selected, label, report, ownRepo
         <TaskRow key={task.id} task={task} owner={owner} selected={task.id === selected || task.key === selected}
           report={report} ownReport={ownReport} revision={revision} compactQueue={compactQueue} searchQuery={searchQuery}
           publicPreview={publicPreview} projectLabel={projectNames?.get(task.key?.split('-')[0])}
-          showStatus={showStatus} profileReady={profileReady} actions={rowActions?.(task)} />
+          showStatus={showStatus} profileReady={profileReady} actions={rowActions?.(task)} detailHref={rowHref?.(task)} />
       ))}
     </ol>
   )

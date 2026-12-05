@@ -28,7 +28,7 @@ import { activityExtraText, activityHeadline } from './workCopy.js'
 import './inbox.css'
 
 const inboxPath = '/notifications/inbox'
-const types = { '': 'All types', question: 'Questions', fyi: 'FYI', watched: 'Watched tickets' }
+const types = { '': 'All types', question: 'Questions', fyi: 'FYI', watched: 'Watched work' }
 const states = { open: 'Open', deferred: 'Deferred', history: 'History' }
 const modes = [{ value: 'compact', label: 'Compact' }, { value: 'verbose', label: 'Verbose' }]
 const receiptDisplay = new Map([
@@ -191,7 +191,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
         {deferred && <p className="unified-inbox-deferral">{deferred}</p>}
       </> : <div className="unified-inbox-line">
         <div className="unified-inbox-title">
-          <span className="unified-inbox-type">{kind === 'watched' ? 'Watched ticket'
+          <span className="unified-inbox-type">{kind === 'watched' ? 'Watch update'
             : <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />}</span>
           {title}<PriorityCue priority={row.effective_priority} />
           <span className="event-meta unified-inbox-meta">

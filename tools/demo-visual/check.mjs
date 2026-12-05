@@ -224,7 +224,7 @@ async function capture(pageURL, directory) {
           const reportViews = page.getByRole('radiogroup', { name: 'Assignees' })
           await reportViews.getByRole('radio', { name: 'Watching', exact: true }).click()
           await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('view') === 'watching')
-          const empty = page.getByText('Watch a person, DRI, or ticket to see their work here.', { exact: true })
+          const empty = page.getByText('Watch a person, DRI, ticket, or goal to see updates here.', { exact: true })
           await empty.waitFor()
           await page.reload()
           await empty.waitFor()

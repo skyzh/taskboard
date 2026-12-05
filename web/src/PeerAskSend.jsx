@@ -20,7 +20,7 @@ export default function PeerAskSend({ ticket, allowed, actor, project, revision,
   })
   const page = useLoadedPages(open && allowed ? '/assignees' : null, { project, query: query.trim() }, revision)
   const agents = (page.data?.items || []).filter(person =>
-    person.kind === 'agent' && person.id && person.id !== actor && person.accepts_agent_asks === true)
+    person.kind === 'agent' && person.id && person.accepts_agent_asks === true)
   const ready = agents.some(person => person.id === recipient) && note.trim()
   const [reference] = receipt.split(' · ')
   const linked = reference !== receipt
@@ -54,7 +54,9 @@ export default function PeerAskSend({ ticket, allowed, actor, project, revision,
             mutation.clear()
           }} disabled={mutation.blocked || !agents.length}>
             <option value="">Choose an agent</option>
-            {agents.map(person => <option key={person.id} value={person.id}>{profileName(person.id, person)}</option>)}
+            {agents.map(person => <option key={person.id} value={person.id}>
+              {profileName(person.id, person)}{person.id === actor ? ' (you)' : ''}
+            </option>)}
           </select>
         </label>
         <ResourceStatus resource={page} label="agents" />
