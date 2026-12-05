@@ -33,6 +33,12 @@ def add_transition_override(parser, *, help_text="Confirm a shared project-write
     parser.add_argument("--force-reason", type=nonblank, help="Reason to record with the explicit override.")
 
 
+def add_advisory_confirmation(parser, flag, help_text):
+    reason = f"{flag}-reason"
+    parser.add_argument(flag, action="store_true", help=f"{help_text} Agents also supply {reason}.")
+    parser.add_argument(reason, type=nonblank, help=f"Specific reason for confirming with {flag}.")
+
+
 def task_id(value):
     try:
         project, number = projects.identifier(value)
@@ -96,10 +102,8 @@ def add_review_assessment_flags(command):
         help=("Provide on_track or at_risk, a reason, and the next action for a Review. "
               "Pass an empty string for each missing field to see which fields need confirmation."),
     )
-    command.add_argument(
-        "--force-without-assessment", action="store_true",
-        help="Confirm completing a Review when its assessment is missing fields.",
-    )
+    add_advisory_confirmation(command, "--force-without-assessment",
+                              "Confirm completing a Review when its assessment is missing fields.")
 
 
 SQLITE_OPERATORS = {
@@ -140,8 +144,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     options.add_argument("--on", dest="review_after", type=review_date, metavar="YYYY-MM-DD",
                          help="For shared ordinary work, schedule the start of this Pacific date.")
     options.add_argument("--clear", action="store_true", help="Clear the reminder from a parked task.")
-    reminder.add_argument("--confirm-long-park", action="store_true",
-                          help="Confirm an exact reminder beyond the project Park advisory.")
+    add_advisory_confirmation(reminder, "--confirm-long-park",
+                              "Confirm an exact reminder beyond the project Park advisory.")
     reminder.add_argument("--by", type=nonblank)
     add_transition_override(reminder)
     reminder.set_defaults(note="Update the task reminder.")
@@ -322,8 +326,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                                  help="For shared ordinary work, schedule the start of this Pacific date.")
             revisit.add_argument("--until", dest="defer_until", metavar="DATETIME",
                                  help="Return the task to Ready at the given time with a UTC offset.")
-            command.add_argument("--confirm-long-park", action="store_true",
-                                 help="Confirm a later revisit after the project Park advisory.")
+            add_advisory_confirmation(command, "--confirm-long-park",
+                                      "Confirm a later revisit after the project Park advisory.")
             command.add_argument(
                 "--review-on", type=nonblank, metavar="T-ID",
                 help="Prompt after the dependency records completion, an accepted squash, or a feature deferral. "
@@ -388,6 +392,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     activity_type.add_argument("--decision", action="store_true", help="Record a Decision with rationale and next change in --details.")
     activity_type.add_argument("--checkpoint", action="store_true", help="Record a Checkpoint without changing the current handoff.")
     log.add_argument("--wait-review-key", help="Exact signed Inbox cue key when the wait remains open.")
+    add_transition_override(log, help_text="Confirm an advisory for manual Activity or Checkpoints on a record you do not own.")
     add_details_flag(log)
     add_link_flag(log)
 
@@ -462,6 +467,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     edit.add_argument("--title")
     edit.add_argument("--brief", help="Use an empty value to clear the brief.")
     edit.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
+    add_transition_override(edit, help_text="Confirm an advisory for editing a record you do not own.")
     add_link_flag(edit)
 
     checklist = commands.add_parser("checklist", help="Add, rename, reopen, remove, skip, or cancel a checklist step.")
@@ -610,7 +616,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     escalation.add_argument("--prerequisite-ticket", type=task_id, required=True)
     escalation.add_argument("--source-event", type=int, required=True)
     escalation.add_argument("--note", type=nonblank)
-    escalation.add_argument("--force-delivery", action="store_true", help="Confirm the watcher delivery warning.")
+    add_advisory_confirmation(escalation, "--force-delivery", "Confirm the watcher delivery warning.")
 
     peer = commands.add_parser(PEER_ASK, help="Open, return, acknowledge, cancel, or correct a linked peer request.")
     peer.add_argument("change", choices=PEER_ASK_TRANSITIONS)
@@ -624,7 +630,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                              help="Pin a linked PR on projects with configured Stamp import.")
     peer_review.add_argument("--manual-review", nargs=3, metavar=("PR_URL", "HEAD", "BASE"),
                              help="Open or refresh a manual PR review, or return the result for that exact revision.")
-    peer.add_argument("--force-delivery", action="store_true", help="Confirm the watcher delivery warning.")
+    add_advisory_confirmation(peer, "--force-delivery", "Confirm the watcher delivery warning.")
     peer.add_argument("--prerequisite-ticket", type=task_id, help="Exact prerequisite when this request creates a wait.")
     peer_source = peer.add_mutually_exclusive_group()
     peer_source.add_argument("--resume-source", action="store_true", help="Continue the source when acknowledging a manual review.")
@@ -1068,12 +1074,11 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "propose-wait", "record-wait-verdict", "confirm-external-wait",
         "redirect-decision", "withdraw-decision", "reassign", "unassign", "reopen",
         "recurring-add", "ticket-recurrence", "complete-recurring-review", "peer-ask", "delegate", "worker-start", "worker-report",
-        "worker-collect", "worker-stop", "knowledge-add", "knowledge-stage", "transfer-goal-owner",
+        "worker-collect", "worker-stop", "knowledge-add", "knowledge-stage", "transfer-goal-owner", "backfill-activity",
+        "escalate-wait-cycle",
     ):
-        commands.choices[name].add_argument(
-            "--force-text", action="store_true",
-            help="Confirm saving text longer than the project's recommendation.",
-        )
+        add_advisory_confirmation(commands.choices[name], "--force-text",
+                                  "Confirm saving text longer than the project's recommendation.")
     args = parser.parse_args(argv)
     if args.local_dri is not None:
         args.board_url = args.board_url or os.environ.get("TASKBOARD_URL")

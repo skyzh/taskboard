@@ -115,7 +115,7 @@ def replay_handoff(test, board, app, connect, *, reusable):
         started = board.action(owner, "start-goal-run", native)
         test.assertEqual(started["started_at"], NEXT)
         completed = board.action(owner, "complete-goal-run", {
-            **native, "note": "Verified.", "force_without_assessment": True,
+            **native, "note": "Verified.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         })
         test.assertNotEqual(completed["event_id"], applied["event_id"])
 

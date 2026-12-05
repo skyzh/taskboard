@@ -236,9 +236,11 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
     } catch (error) {
       const conflict = error.status === 409
       advanceFocus.current = null
-      const warning = answer && !answer.force_text && textLengthWarning(error)
+      const needsReason = error.reasonedOverride?.flag === 'force_text'
+      const warning = answer && (needsReason ? textLengthWarning(error) || error.message
+        : !answer.force_text && textLengthWarning(error))
       setNotice({ error: warning || error.message, id, ...(ticketFyi && { kind, conflict }),
-        ...(warning && { confirmation: { answer, advance } }) })
+        ...(warning && { confirmation: { answer, advance, needsReason, reason: '' } }) })
       if (conflict) {
         if (ticketFyi) onChanged()
         else requestsChanged()
@@ -349,8 +351,17 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
                 onAnswer={(answer, advance) => handle(item, answer, advance)} actions={questionActions} />}
               {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
               {canReply && notice?.id === item.id && notice.confirmation && <>
-                <button type="button" disabled={pending !== null} onClick={() =>
-                  handle(item, { ...notice.confirmation.answer, force_text: true }, notice.confirmation.advance)}>
+                {notice.confirmation.needsReason && <label>Reason for keeping the full text
+                  <textarea rows={2} value={notice.confirmation.reason} onChange={event => {
+                    const reason = event.target.value
+                    setNotice(previous => ({ ...previous, confirmation: { ...previous.confirmation, reason } }))
+                  }} />
+                </label>}
+                <button type="button" disabled={pending !== null
+                  || (notice.confirmation.needsReason && !notice.confirmation.reason.trim())} onClick={() =>
+                  handle(item, { ...notice.confirmation.answer, force_text: true,
+                    ...(notice.confirmation.needsReason && { force_text_reason: notice.confirmation.reason.trim() }),
+                  }, notice.confirmation.advance)}>
                   Keep full text
                 </button>
                 <button type="button" disabled={pending !== null} onClick={event => {

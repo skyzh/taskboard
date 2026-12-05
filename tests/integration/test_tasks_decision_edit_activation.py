@@ -200,7 +200,7 @@ class DecisionEditActivationTest(DecisionBackendTest):
             "title": "Source work", "step": "Prepare the export.",
         })["receipt"].split()[0]
         ticket = self.board.action(fixture.owner, "peer-ask", {
-            "id": source, "transition": "create", "force_delivery": True, "recipient": reviewer_id,
+            "id": source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": reviewer_id,
             "note": "Review the export.",
         })["receipt"].split()[0]
         request_id = open_question(fixture, ticket, owner=reviewer)

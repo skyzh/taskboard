@@ -208,8 +208,8 @@ Read the returned attempt with `taskboard_wait_verification`. The designated
 reviewer calls `taskboard_record_wait_verdict` with that exact `attempt_id`, a
 verdict and note, and an evidence URL for `pass`. The owner commits a passing
 attempt with `taskboard_wait` using `wait_attempt_id` and the original `note`.
-Keep the same fields and identifiers when retrying. Use `force_text` when the
-board requests confirmation for a long note. The project manager sets the
+Keep the same fields and identifiers when retrying. Use `force_text` with
+`force_text_reason` when the board requests confirmation for a long note. The project manager sets the
 policy through the separate signed `set-wait-review-policy` action.
 
 The shared CLI returns the full signed response as JSON for `propose-wait`,

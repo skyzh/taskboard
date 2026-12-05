@@ -11,7 +11,7 @@ from flask import Flask, g, jsonify, request
 from taskboard_client.connection import WORK_TICKET_PARAMETER
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
 from taskboard_server.local_dri import DELIVERY_ACTION as LOCAL_DRI_DELIVERY_ACTION
-from taskboard_server.request_fields import action_feedback
+from taskboard_server.request_fields import action_feedback, advisory_reason_fields
 
 _ACTION_PREFIX = "/api/v1/raft"
 ACTION_MANIFEST_PATH = "/.well-known/raft-agent-manifest.json"
@@ -23,9 +23,12 @@ _SCOPE = {"scope": "Use all to read across projects. Omit scope and project for 
 _PAGINATION = {"before": "Cursor from the previous page.", "limit": "Maximum records to return."}
 _EVIDENCE = {"url": "HTTP(S) evidence link.", "label": "Display label for the evidence link."}
 _TEXT_OVERRIDE = {"force_text": "Use true to confirm saving text longer than the project's recommendation."}
-_TRANSITION_OVERRIDE = {
+_FORCE_OVERRIDE = {
     "force": "Use true when retrying a project-writer transition that requires confirmation.",
     "force_reason": "Reason to record for the explicit override. Supply with force=true.",
+}
+_TRANSITION_OVERRIDE = {
+    **_FORCE_OVERRIDE,
     **_TEXT_OVERRIDE,
 }
 _ASK_OVERRIDE = {
@@ -56,10 +59,14 @@ class _Action:
     required: dict[str, str] = field(default_factory=dict)
     optional: dict[str, str] = field(default_factory=dict)
 
+    @property
+    def parameters(self):
+        return self.required | self.optional | advisory_reason_fields(self.optional)
+
     def manifest_entry(self, name, mount):
         parameters = {
             key: {"type": "string", "description": description, "required": key in self.required}
-            for key, description in (self.required | self.optional).items()
+            for key, description in self.parameters.items()
         }
         return {
             "name": name,
@@ -658,7 +665,7 @@ _ACTIONS = {
     "edit-task-details": _Action("POST", "Edit the title or brief of a work ticket or Knowledge entry with project write access.", {
         **_TASK, "reason": "Reason for correcting the ticket.",
     }, {"title": "Short, actionable replacement title. Read field-guidance for the project’s wording and example.",
-        "brief": "Replacement brief. Empty clears it.", **_EVIDENCE, **_TEXT_OVERRIDE}),
+        "brief": "Replacement brief. Empty clears it.", **_EVIDENCE, **_TRANSITION_OVERRIDE}),
     "move-task": _Action("POST", "Move a work ticket as a manager of both projects.", {
         **_TASK, "project": "Destination project prefix.",
     }),
@@ -673,7 +680,7 @@ _ACTIONS = {
     }),
     "record-activity": _Action("POST", "Record your contribution to a ticket or to Knowledge where you have write access.", {
         **_TASK, "note": _NOTE,
-    }, {"details": _DETAILS, **_EVIDENCE}),
+    }, {"details": _DETAILS, **_EVIDENCE, **_FORCE_OVERRIDE}),
     "backfill-activity": _Action("POST", "Append signed historical narrative to a ticket or writable Knowledge without advancing work.", {
         **_TASK, "kind": "Choose activity or checkpoint.", "note": _NOTE,
         "occurred_at": "Original occurrence time with seconds and a UTC offset.",
@@ -688,7 +695,7 @@ _ACTIONS = {
     "record-checkpoint": _Action("POST", "Record a Checkpoint on a ticket or writable Knowledge without changing current work.", {
         **_TASK, "note": "Short, one-line Checkpoint headline.",
     }, {"details": "Findings, evidence, working references and open questions. See field-guidance.",
-        "wait_review_key": "Exact signed Inbox cue key when the reviewed wait remains open.", **_EVIDENCE}),
+        "wait_review_key": "Exact signed Inbox cue key when the reviewed wait remains open.", **_EVIDENCE, **_FORCE_OVERRIDE}),
     "delegate": _Action("POST", "Give a worker a build or review brief for a task you own.", {
         **_TASK, "worker": "Worker's stable ID from assignees.",
         "role": "Worker role, build or review.", "brief": "Scoped work for the worker to perform.",
@@ -806,11 +813,11 @@ def _invoke(name, action, dispatch):
             return _error("INVALID_PARAMETERS", "Send a valid JSON object.")
         # Raft CLI mirrors a body id in the query when the endpoint has no {id}.
         if request.args and (
-            "id" not in (action.required.keys() | action.optional.keys()) or "id" not in data
+            "id" not in action.parameters or "id" not in data
             or request.args.to_dict() != {"id": str(data["id"])}
         ):
             return _error("INVALID_PARAMETERS", "Send POST parameters in the JSON body.")
-    if data.keys() - (action.required.keys() | action.optional.keys()):
+    if data.keys() - action.parameters.keys():
         return _error("UNKNOWN_PARAMETER", "Use the parameters declared for this action.")
     missing = [key for key in action.required if data.get(key) is None]
     if missing:

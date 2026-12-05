@@ -280,6 +280,7 @@ class TicketWatchModesTest(fixture.BackendTestCase):
                 outcome = {**args, "note": f"Completed the signed {action}."}
                 if action == "review":
                     outcome["force_without_assessment"] = True
+                    outcome["force_without_assessment_reason"] = "Verify watching a Review completed without an assessment."
                 completed = board.action(owner, "complete-goal-run", outcome)["event_id"]
             return {started, completed}
 

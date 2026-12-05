@@ -246,9 +246,13 @@ def checkpoint(board, owner, handle_offer, *, idle_handoff=None):
     if not current:
         raise RuntimeError("The offer changed before deferral. Recheck the queue.")
 
-    receipt = board.invoke("record-activity", {
-        "id": offer["task"], "note": f"Deferred Ready checkpoint for {offer_reference(offer)}.", "details": reason.strip(),
-    }, write=True)["receipt"]
+    reason = reason.strip()
+    fields = {"id": offer["task"], "note": f"Deferred Ready checkpoint for {offer_reference(offer)}.",
+              "details": reason}
+    if offer["kind"] == "review" and detail["task"]["dri"] != actor["id"]:
+        # The named reviewer explicitly deferred this offer and supplied its reason.
+        fields.update(force=True, force_reason=reason)
+    receipt = board.invoke("record-activity", fields, write=True)["receipt"]
     return {"outcome": "deferred", **offer, "receipt": receipt}
 
 

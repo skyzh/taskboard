@@ -107,7 +107,7 @@ class BareOnlineReplay(service.BackendTestCase):
         client, recipient = self.fixture.service.login(self.fixture.service.app(portal_reader=True), "Blake")
         receiver = SignedBoard(self.fixture.service, client)
         created = self.signed("peer-ask", {
-            "id": source, "transition": "create", "recipient": recipient, "force_delivery": True,
+            "id": source, "transition": "create", "recipient": recipient, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
             "note": "Review the signed fixture.",
         }, write=True)
         ticket = created["receipt"].split()[0]

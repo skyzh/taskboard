@@ -146,6 +146,7 @@ class PublicKnowledgeTest(fixtures.BackendTestCase):
         ticket = route.split("/")[-2]
         self.board.call(self.avery, f"/api/v1/tasks/{ticket}/details", method="POST", json={
             "reason": "Revise the private draft", "brief": "Changed private draft.",
+            "force": True, "force_reason": "Record a private draft revision for the next review.",
         })
         self.assertEqual(self.board.call(self.anonymous, entry).json["body"], "Reviewed body.")
         self.board.call(self.avery, route, method="DELETE")

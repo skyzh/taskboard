@@ -91,6 +91,13 @@ def response_feedback(body):
             override = item.get("override")
             if item["level"] == "advisory" and isinstance(override, str) and re.fullmatch(r"[a-z][a-z0-9_]*", override):
                 entry["override"] = override
+                reason = item.get("reason_field")
+                if isinstance(reason, str) and re.fullmatch(r"[a-z][a-z0-9_]*", reason):
+                    entry["reason_field"] = reason
+                    example = item.get("retry_example")
+                    if (isinstance(example, dict) and set(example) == {override, reason}
+                            and example[override] is True and isinstance(example[reason], str)):
+                        entry["retry_example"] = example
             feedback.append(entry)
     return feedback
 
@@ -372,7 +379,7 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
             reason = f"Suggested latest revisit: {advisory[1]}. Choose an earlier time or confirm the longer Park."
             return reason, 409, None, [{
                 "level": "advisory", "code": PARK_ADVISORY_CODE, "message": reason,
-                "field": "defer_until", "override": "confirm_long_park",
+                "field": "defer_until", "override": "confirm_long_park", "reason_field": "confirm_long_park_reason",
             }]
     carrier_message = message if failure else result.stderr.partition("\n")[0]
     if code == SESSION_HANDOFF_FAILED and HANDOFF_BINDING_RESPONSE.fullmatch(str(carrier_message).strip()):
@@ -439,7 +446,7 @@ class SharedBoard:
 
     def raise_attention(self, ticket, reason, *, recipient=None, request_key=None, unblocks=None, intent=None, options=None,
                         url=None, label=None, force_text=False, selection_mode=None, force=False, force_reason=None,
-                        priority=None):
+                        priority=None, force_text_reason=None):
         params = {"id": ticket, "reason": reason, "request_key": request_key if request_key is not None else str(uuid4())}
         if recipient is not None:
             field = "recipient" if is_stable_person_id(recipient, "human") else "recipient_name"
@@ -454,6 +461,8 @@ class SharedBoard:
             params["priority"] = priority
         if force_text:
             params["force_text"] = True
+        if force_text_reason is not None:
+            params["force_text_reason"] = force_text_reason
         if force:
             params["force"] = True
         if force_reason is not None:
@@ -478,7 +487,8 @@ class SharedBoard:
             params["before"] = before
         return self.invoke("my-sent-requests", params)
 
-    def edit_fyi(self, ticket, request_id, expected_revision, reason, *, url=None, label=None, force_text=False):
+    def edit_fyi(self, ticket, request_id, expected_revision, reason, *, url=None, label=None,
+                 force_text=False, force_text_reason=None):
         params = {"id": ticket, "request_id": request_id, "expected_revision": expected_revision, "reason": reason}
         if url is not None:
             params["url"] = url
@@ -486,6 +496,8 @@ class SharedBoard:
             params["label"] = label
         if force_text:
             params["force_text"] = True
+        if force_text_reason is not None:
+            params["force_text_reason"] = force_text_reason
         return self.invoke("edit-fyi", params, write=True)
 
     def set_ticket_field(self, ticket, field, method, basis, *, value=None, currency=None, coverage=None, url=None,
