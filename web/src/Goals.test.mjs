@@ -58,13 +58,15 @@ test('native Advance implies Advance and Review and only active schedules show N
   const advance = { ...native, action: 'advance', next_at: next }
   const paused = { ...native, schedule_id: 'S-2', state: 'paused', cadence: 'interval',
     time_zone: 'America/New_York', cadence_hours: 6, anchor_at: anchor, next_at: next }
-  const html = content([advance, paused], false, true, { owner: 'Avery' })
+  const interval = { ...paused, schedule_id: 'S-3', state: 'active' }
+  const html = content([advance, paused, interval], false, true, { owner: 'Avery' })
   assert.match(html, /Saved schedule<\/dt><dd>Advance and Review<\/dd>/)
   assert.doesNotMatch(html, /Who advances the goal/)
   assert.match(html, /Advance · Active.*Next run<\/dt><dd><time dateTime="2030-04-02T18:00:00Z"/)
-  assert.match(html, /Review · Paused.*Every 6 hours<\/dd>.*First run<\/dt><dd><time dateTime="2030-04-01T18:00:00Z"/)
-  assert.doesNotMatch(html, /<dt>Time zone<\/dt>/)
-  assert.equal((html.match(/Next run<\/dt>/g) || []).length, 1)
+  assert.match(html, /Review · Paused.*?Every 6 hours<div class="schedule-muted">\(since <time dateTime="2030-04-01T18:00:00Z"/)
+  assert.match(html, /Review · Active.*?Next run<\/dt><dd><time dateTime="2030-04-02T18:00:00Z"[^>]*>[^<]+<\/time><div class="schedule-muted">\(since <time dateTime="2030-04-01T18:00:00Z"/)
+  assert.doesNotMatch(html, /<dt>(Time zone|First run)<\/dt>/)
+  assert.equal((html.match(/Next run<\/dt>/g) || []).length, 2)
 
   const idle = content([], false, true, { owner: 'Avery', idle_advance: { enabled: true } })
   assert.match(idle, /Saved schedule<\/dt><dd>Advance and Review<\/dd>.*Advance cadence<\/dt><dd>Keep exploring when idle<\/dd>/)
