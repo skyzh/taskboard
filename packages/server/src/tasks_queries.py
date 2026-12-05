@@ -21,6 +21,7 @@ import tasks_goal_list_evidence as goal_list_evidence
 import tasks_goal_offers as goal_offers
 import tasks_goal_outcomes as goal_outcomes
 import tasks_goal_work_setup as goal_work_setup
+import tasks_history as history
 import tasks_cue_pauses as cue_pauses
 import tasks_goals as goals
 import tasks_knowledge as knowledge
@@ -971,8 +972,10 @@ class BoardQueries:
                                       self.project_visibility("ticket.project_prefix")),
         }
 
-    def ticket_activity(self, number, owner, *, limit, before, progression=False, answer_projection=None):
-        result = self.events(number=number, limit=limit, before=before, answer_projection=answer_projection)
+    def ticket_activity(self, number, owner, *, limit, before, progression=False, brief_changes=False,
+                        answer_projection=None):
+        result = self.events(number=number, limit=limit, before=before, brief_changes=brief_changes,
+                             answer_projection=answer_projection)
         if progression and result["items"] and tasks_storage.table_columns(self.db, "task_goals"):
             is_goal = self.db.execute("SELECT 1 FROM task_goals WHERE task_id = ?", (number,)).fetchone()
             if is_goal:
@@ -982,7 +985,7 @@ class BoardQueries:
                 for event in result["items"]:
                     if event["action"] != "deleted" and event["id"] in outcomes:
                         event["goal_review_completed"] = True
-        if progression:
+        if progression or brief_changes:
             return result
         if before is None and owner is not None:
             task = ledger.get_task(self.db, number)
@@ -2365,12 +2368,15 @@ class BoardQueries:
     def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
-               newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False):
+               newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False,
+               brief_changes=False):
         scope, bindings = self.project_visibility()
         joins, terms, args = "", [scope], list(bindings)
         visible_activity = activity_deletions.visible_sql(self.db)
-        if omit_deleted or outcomes or feed in ("outcomes", "reports") or actor is not None:
+        if omit_deleted or brief_changes or outcomes or feed in ("outcomes", "reports") or actor is not None:
             terms.append(visible_activity)
+        if brief_changes:
+            terms.append(history.BRIEF_CHANGE_SQL)
         historical = watcher is None and owner_or_watcher is None and dri is None and not outcomes and feed not in (
             "outcomes", "reports",
         )
@@ -2458,8 +2464,8 @@ class BoardQueries:
                 f"AND COALESCE(json_extract(events.context, '$.audit.action'), '') NOT IN ({routine})"
             )
             args.extend(ledger.ROUTINE_AUDIT_ACTIONS)
-        occurrence_order = False
-        if historical and event_id is None:
+        occurrence_order = brief_changes
+        if historical and event_id is None and not occurrence_order:
             scope = " AND ".join(terms)
             occurrence_order = self.db.execute(f"""
                 SELECT 1 FROM events JOIN tasks ON tasks.id = events.task_id{joins}

@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
-import { Eye } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 import { request } from './data.js'
 
 const watchModes = {
@@ -14,6 +14,19 @@ export function ticketWatchMode(data) {
   if (data.watching === true) return 'summary_and_inbox'
   if (data.watching === false) return 'off'
   return undefined
+}
+
+function WatchIcon({ watching = false }) {
+  const Icon = watching ? EyeOff : Eye
+  return <Icon size={16} aria-hidden="true" />
+}
+
+export function WatchIconButton({ name, watching, busy, onClick }) {
+  const label = `${watching ? 'Unwatch' : 'Watch'} ${name}`
+  return <button type="button" className="watch-icon-button" aria-label={label} title={label}
+    aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={onClick}>
+    <WatchIcon watching={watching} />
+  </button>
 }
 
 export default function TicketWatchControl({ path, label, mode, pending = false, error, onRetry, onChanged }) {
@@ -47,7 +60,7 @@ export default function TicketWatchControl({ path, label, mode, pending = false,
 
   return <div className="ticket-watch-control">
     <label className="ticket-watch-setting">
-      <Eye size={16} aria-hidden="true" />
+      <WatchIcon />
       <select aria-label={label} aria-busy={busy || undefined} aria-disabled={busy || undefined}
         disabled={current == null} value={current ?? ''} onChange={change}>
         {current == null && <option value="">Watch</option>}

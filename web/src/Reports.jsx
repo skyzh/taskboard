@@ -22,7 +22,7 @@ import { useTimeZone } from './timeZone.js'
 import { briefSourceText } from './workCopy.js'
 import QueuedAsks from './QueuedAsks.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import TicketWatchControl, { ticketWatchMode } from './TicketWatchControl.jsx'
+import TicketWatchControl, { ticketWatchMode, WatchIconButton } from './TicketWatchControl.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 import { ownerWorkSections } from './TicketStateSection.jsx'
 
@@ -180,8 +180,7 @@ function ReportUnwatch({ path, name, onUnwatched }) {
   }
 
   return <div className="report-unwatch">
-    <button type="button" aria-label={`Unwatch ${name}`} aria-disabled={saving || undefined}
-      aria-busy={saving || undefined} onClick={unwatch}>Unwatch</button>
+    <WatchIconButton name={name} watching busy={saving} onClick={unwatch} />
     {failure && <p role="alert">{failure}</p>}
   </div>
 }

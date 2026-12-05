@@ -7,6 +7,15 @@ import tasks_projects as projects
 import watches
 
 
+BRIEF_CHANGE_SQL = """(
+    events.action = 'log'
+    AND json_extract(events.context, '$.audit.action') = 'edit-task-details'
+    AND json_type(events.context, '$.audit.previous.brief') = 'text'
+    AND json_type(events.context, '$.audit.current.brief') = 'text'
+    AND json_extract(events.context, '$.audit.previous.brief') <> json_extract(events.context, '$.audit.current.brief')
+)"""
+
+
 def previous_content(db, task, event_id, *, has_backfill=False):
     fields = {"title": task["title"], "brief": task["brief"]}
     if not ledger.has_event_context(db):
@@ -53,32 +62,33 @@ def previous_content(db, task, event_id, *, has_backfill=False):
     return fields
 
 
-def neighbor(db, task_id, event_id, *, newer, chronological):
+def neighbor(db, task_id, event_id, *, newer, chronological, brief_changes=False):
     comparison, order = (">", "ASC") if newer else ("<", "DESC")
+    brief_filter = (f"AND {BRIEF_CHANGE_SQL} AND {activity_deletions.visible_sql(db)}" if brief_changes else "")
     if chronological:
         effective_at = "COALESCE(occurred_at, at)"
         event_time = ledger.event_time_sql(effective_at, trim_fractional_zeros=True)
         row = db.execute(f"""
-            SELECT id, {effective_at} AS at FROM events WHERE task_id = ?
+            SELECT id, {effective_at} AS at FROM events WHERE task_id = ? {brief_filter}
               AND ({event_time}, id) {comparison} (SELECT {event_time}, id FROM events WHERE id = ?)
             ORDER BY {event_time} {order}, id {order} LIMIT 1
         """, (task_id, event_id)).fetchone()
     else:
         row = db.execute(
-            f"SELECT id, at FROM events WHERE task_id = ? AND id {comparison} ? ORDER BY id {order} LIMIT 1",
+            f"SELECT id, at FROM events WHERE task_id = ? {brief_filter} AND id {comparison} ? ORDER BY id {order} LIMIT 1",
             (task_id, event_id),
         ).fetchone()
     return dict(row) if row is not None else None
 
 
-def version(db, task, event_id, *, answer_projection=None):
+def version(db, task, event_id, *, brief_changes=False, answer_projection=None):
     event = db.execute("SELECT * FROM events WHERE task_id = ? AND id = ?",
                        (task["id"], event_id)).fetchone()
     if event is None:
         return None
     has_backfill = "backfill" in event.keys()
     historic = has_backfill and event["backfill"]
-    chronological = historic or (has_backfill and db.execute(
+    chronological = brief_changes or historic or (has_backfill and db.execute(
         "SELECT 1 FROM events WHERE task_id = ? AND backfill LIMIT 1", (task["id"],),
     ).fetchone() is not None)
     snapshot = event_id
@@ -108,8 +118,10 @@ def version(db, task, event_id, *, answer_projection=None):
             "actor": visible["actor"],
             "label": ledger.event_label(visible["action"], ledger.event_context(visible)),
         },
-        "previous": neighbor(db, task["id"], event_id, newer=False, chronological=chronological),
-        "next": neighbor(db, task["id"], event_id, newer=True, chronological=chronological),
+        "previous": neighbor(db, task["id"], event_id, newer=False, chronological=chronological,
+                             brief_changes=brief_changes),
+        "next": neighbor(db, task["id"], event_id, newer=True, chronological=chronological,
+                         brief_changes=brief_changes),
     }
     if event_id in deleted:
         result["event"].update(actor="", action="deleted", label="Deleted", note=activity_deletions.MESSAGE)

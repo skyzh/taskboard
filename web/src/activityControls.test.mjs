@@ -458,7 +458,7 @@ test('Reports Watching offers ticket delivery without changing person watches or
     assert.match(watchSelect(markup, 'T-7'), /value="summary_only" selected=""/)
     assert.match(watchSelect(markup, 'T-8'), /value="summary_and_inbox" selected=""/)
     assert.equal(watchSelect(markup, 'T-9'), undefined)
-    assert.match(markup, /<button[^>]*aria-label="Unwatch Avery"[^>]*>Unwatch<\/button>/)
+    assert.match(markup, /<button[^>]*aria-label="Unwatch Avery"[^>]*><svg(?=[^>]*aria-hidden="true")[^>]*class="[^"]*lucide-eye-off[^"]*"/)
     assert.match(markup, /class="report-watching-work".*class="report-owner-section report-owner-watched".*class="report-owner-section report-owner-current"/)
   } finally {
     delete fixture.pages['/reports']
@@ -507,13 +507,16 @@ test('ticket views keep one order, scope and return context', () => {
 
 test('ticket history shows the latest snapshot and reads details for an older selected event', () => {
   const props = { record: 'T-12', currentHref: '#task-T-12?project=T' }
-  const latest = { id: 54, label: 'Checkpoint', at: '2026-11-23T19:25:43Z', actor: 'Sam',
+  const latest = { id: 54, label: 'Details updated', at: '2026-11-23T19:25:43Z', actor: 'Sam',
     actor_profile: { name: 'Sam', avatar_url: '/tasks/api/v1/avatars/sam/example' }, details: 'Latest event evidence.' }
   const older = { id: 50, label: 'Checkpoint', at: '2026-11-23T19:25:07Z', actor: 'Sam' }
   const noProfile = { id: 53, label: 'Changed', at: '2026-11-23T19:25:25Z', actor: 'Raft agent', actor_profile: null }
-  fixture.pages['/tasks/T-12/activity'] = { data: { items: [latest, noProfile], next_cursor: 54 } }
-  fixture.resources['/tasks/T-12/history/54'] = { data: { title: 'Latest title', brief: 'Latest brief.', event: latest } }
-  fixture.resources['/tasks/T-12/history/50'] = { data: { title: null, brief: null, event: older } }
+  fixture.pages['/tasks/T-12/activity'] = filters => {
+    assert.deepEqual(filters, { view: 'brief-history' })
+    return { data: { items: [latest, noProfile], next_cursor: 54 } }
+  }
+  fixture.resources['/tasks/T-12/history/54?view=brief-history'] = { data: { title: 'Latest title', brief: 'Latest brief.', event: latest } }
+  fixture.resources['/tasks/T-12/history/50?view=brief-history'] = { data: { title: null, brief: null, event: older } }
   fixture.resources['/activity/50'] = { data: { ...older, details: 'Older event evidence.' } }
   fixture.resourceReads = []
   try {
@@ -532,8 +535,8 @@ test('ticket history shows the latest snapshot and reads details for an older se
     assert.ok(!fixture.resourceReads.includes('/activity/99'))
   } finally {
     delete fixture.pages['/tasks/T-12/activity']
-    delete fixture.resources['/tasks/T-12/history/54']
-    delete fixture.resources['/tasks/T-12/history/50']
+    delete fixture.resources['/tasks/T-12/history/54?view=brief-history']
+    delete fixture.resources['/tasks/T-12/history/50?view=brief-history']
     delete fixture.resources['/activity/50']
     delete fixture.resourceReads
   }
@@ -574,6 +577,17 @@ test('agent report headings follow its section links and retain a directly linke
     ...options, section, owner: 'Avery', project: 'T', profileResource: { data },
   }))
   assert.deepEqual(Array.from(markup.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), links)
+})
+
+test('signed agent detail labels the compact Watch and Unwatch buttons', () => {
+  const data = { profile: { name: 'Avery', kind: 'agent' }, pending_reports: [] }
+  const render = (watching, viewer = { id: 'Sam', kind: 'human' }) => renderToStaticMarkup(
+    React.createElement(AssigneePage, { owner: 'Avery', project: 'T', viewer,
+      profileResource: { data: { ...data, watching } } }),
+  )
+  assert.match(render(false), /<h1>Avery.*<button[^>]*aria-label="Watch Avery"[^>]*><svg[^>]*class="[^"]*lucide-eye(?:[ "])/)
+  assert.match(render(true), /<h1>Avery.*<button[^>]*aria-label="Unwatch Avery"[^>]*><svg[^>]*class="[^"]*lucide-eye-off/)
+  assert.doesNotMatch(render(true, null), /watch-icon-button/)
 })
 
 test('human reports share the activity section and use the selected project scope', () => {
