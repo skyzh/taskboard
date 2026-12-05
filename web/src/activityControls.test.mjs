@@ -3076,7 +3076,7 @@ test('the named decision recipient can answer from ticket reading mode', () => {
   assert.match(assigned, /name="decision-choice" value="CSV"/)
   assert.match(assigned, /aria-describedby="decision-answer-format-41".*Supports multiline text and Markdown\./)
   assert.match(assigned, /aria-describedby="decision-details-format-41".*Block Markdown, including fenced Mermaid diagrams\./)
-  assert.match(assigned, /class="acknowledgment-actions"[^>]+aria-label="Inbox actions".*>Reply</)
+  assert.match(assigned, /role="group" aria-label="Inbox actions".*>Reply</)
   assert.doesNotMatch(assigned, /Select Edit to answer/)
   for (const readOnly of [render(sam, null), render({ kind: 'human', id: 'other' }, null),
     render({ kind: 'agent', id: 'sam' }, null)]) {

@@ -172,26 +172,34 @@ export default function InboxReceiptActions({
 
   if (actionBar) {
     const { primary, defer, advance } = actionBar
+    const replyActions = showNext && Boolean(advance?.form)
+    const offerNext = showNext && (!replyActions || Boolean(next))
     const tooltip = queue.data && !next && !queue.lastError && !queue.pending ? empty : undefined
     const advanceDisabled = Boolean(advance?.disabled || checking || disabled
       || (pass && queue.data?.actionable_count === 0))
     const AdvanceIcon = advance?.form ? Reply : MailCheck
+    const advanceButton = offerNext && advance && (
+      <button className="acknowledgment-action acknowledgment-advance" type={advance.form ? 'submit' : 'button'}
+        form={advance.form} data-inbox-advance="true" aria-disabled={advanceDisabled || undefined}
+        onClick={advanceDisabled ? event => event.preventDefault() : advance.onClick}>
+        <AdvanceIcon size={19} aria-hidden="true" />
+        <span>{advance.label}</span>
+      </button>
+    )
     return <footer className="acknowledgment-footer">
-      <div className="acknowledgment-actions" role="group" aria-label="Inbox actions">
+      <div className={replyActions ? 'acknowledgment-actions acknowledgment-actions--reply' : 'acknowledgment-actions'}
+        role="group" aria-label="Inbox actions">
         {primary?.(checking)}
+        {replyActions && advanceButton}
         {defer && <ReminderDate key={defer.path} {...defer} deferAsk acknowledgment disabled={defer.disabled || checking} />}
-        {showNext && <button className="acknowledgment-action acknowledgment-next" type="button" aria-label="Next inbox item"
+        {offerNext && <button className="acknowledgment-action acknowledgment-next" type="button"
+          aria-label={replyActions ? 'Skip to next Inbox item' : 'Next inbox item'}
           data-tooltip={tooltip} aria-disabled={!next || checking || disabled ? true : undefined}
           aria-busy={checking || undefined} onClick={next ? openNext : undefined}>
           <ArrowRight size={19} aria-hidden="true" />
-          <span>Next</span>
+          <span>{replyActions ? 'Skip' : 'Next'}</span>
         </button>}
-        {showNext && advance && <button className="acknowledgment-action acknowledgment-advance" type={advance.form ? 'submit' : 'button'}
-          form={advance.form} data-inbox-advance="true" aria-disabled={advanceDisabled || undefined}
-          onClick={advanceDisabled ? event => event.preventDefault() : advance.onClick}>
-          <AdvanceIcon size={19} aria-hidden="true" />
-          <span>{advance.label}</span>
-        </button>}
+        {!replyActions && advanceButton}
       </div>
       {count !== undefined && <p className="event-meta acknowledgment-count" aria-live="polite">
         {count != null ? `${count} in inbox` : ''}
