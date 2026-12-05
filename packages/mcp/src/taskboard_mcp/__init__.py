@@ -586,6 +586,21 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Read a visible Goal and its evidence. Provide its ticket or historical Goal ID."""
         return board.invoke("goal-outcome", read_reference(ticket, goal_id, "goal_id"))
 
+    @server.tool(annotations=write)
+    def taskboard_transfer_goal_owner(
+        owner: Annotated[str, Field(min_length=1, description="New owner's Taskboard ID.")],
+        expected_owner: Annotated[str, Field(min_length=1, description="Exact current owner ID from taskboard_goal_outcome.")],
+        note: Annotated[str, Field(min_length=1, description="Reason to record in the Goal's Activity.")],
+        goal_id: Goal | None = None, ticket: Ticket | None = None, force_text: ForceText = False,
+    ) -> dict[str, Any]:
+        """Transfer an open Goal in a project where you can write. Provide its ticket or historical Goal ID.
+
+        The result names both owners and includes the advisory when the Goal belonged to another person.
+        """
+        return ticket_write("transfer-goal-owner", owner=owner, expected_owner=expected_owner, note=note,
+                            force_text=force_text or None,
+                            **read_reference(ticket, goal_id, "goal_id"))
+
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_change_ticket_goal(
         ticket: Ticket, change: Literal["enable", "disable"], deadline: str | None = None,
@@ -772,6 +787,14 @@ def build_server(board: SharedBoard) -> MCPServer:
             key: value for key, value in {"project": project, "scope": scope, "limit": limit, "before": before, "q": query}.items()
             if value is not None
         })
+
+    @server.tool(annotations=write)
+    def taskboard_knowledge_assign(entry: Ticket, dri: TicketOwner | None = None) -> dict[str, Any]:
+        """Set an active Knowledge entry's maintenance DRI in a project where you can write.
+
+        Omit dri to clear it. Replacing another person's assignment returns an advisory.
+        """
+        return ticket_write("knowledge-assign", id=entry, dri=dri)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_knowledge_archive(

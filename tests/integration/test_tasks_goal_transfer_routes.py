@@ -60,6 +60,7 @@ class GoalOwnerTransferRoutesTest(fixture.BackendTestCase):
         board.call(app.test_client(), path, method="POST", json=change, status=401)
         saved = board.call(writer, path, method="POST", json=change).json
         self.assertTrue(saved["changed"])
+        self.assertEqual(saved["receipt"], f"{goal} · Goal owner transferred")
         self.assertEqual((saved["previous_owner"], saved["owner"]), (creator_id, recipient_id))
         self.assertEqual(saved["advisory"], before["owner_transfer_advisory"])
 

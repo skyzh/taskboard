@@ -62,7 +62,7 @@ WRITES = ADVANCES | {
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage", "knowledge-archive",
     "knowledge-stage-withdraw", "knowledge-reconcile", "change-goal-work", "save-goal-assessment", "start-goal-run", "complete-goal-run", "save-goal-schedule",
-    "save-goal-work-setup", "change-ticket-goal",
+    "save-goal-work-setup", "change-ticket-goal", "transfer-goal-owner",
     "worker-check", "recurring-tick", "complete-recurring-review", "ticket-recurrence", ledger.WRITE, PEER_ASK,
 } | ledger.OWNERSHIP_ACTIONS.keys() | ledger.WORKER_WRITES.keys() | ledger.EDITS | attachments.WRITES | WAIT_VERIFICATION_WRITES
 
@@ -1336,6 +1336,12 @@ def shared_command(args):
         data = {"goal_ticket": task_ref(args.goal_ticket)} if args.goal_ticket is not None else {"goal_id": args.goal_id}
         data.update(ticket=args.ticket, change=args.change)
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
+    if command == "transfer-goal-owner":
+        data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"goal_id": args.goal_id}
+        data.update(owner=args.owner, expected_owner=args.expected_owner, note=args.note)
+        if args.force_text:
+            data["force_text"] = True
+        return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "change-ticket-goal":
         data = {"ticket": task_ref(args.id), "change": args.change}
         if args.deadline is not None:
@@ -1505,7 +1511,7 @@ def shared_command(args):
         output = "Committed · " + receipt
         if feedback := result.get("feedback"):
             output = "\n".join((output, *feedback_lines(feedback)))
-        if command == "reassign" and (advisory := result.get("assignment_advisory")):
+        if command in {"reassign", "knowledge-assign"} and (advisory := result.get("assignment_advisory")):
             output += f"\nAdvisory · {advisory}"
         if command == "start":
             if (start_event := result.get("start_event_id")) is not None:

@@ -953,6 +953,16 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
     } for row in rows]
 
 
+def _receipt_before_transfer(goal_id):
+    return f"""EXISTS (
+        SELECT 1 FROM events AS transfer
+        WHERE transfer.task_id = receipt.task_id AND transfer.action = 'log'
+          AND json_extract(transfer.context, '$.goal_owner_transfer.goal_id') = {goal_id}
+          AND json_extract(transfer.context, '$.goal_owner_transfer.previous_owner') = receipt.recipient
+          AND {ledger.event_time_sql("receipt.observed_at")} <= {ledger.event_time_sql("transfer.at")}
+    )"""
+
+
 def _run_history(db, goal, principal, legacy_ticket):
     goal_id = goal["goal_id"]
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal_id
@@ -1002,17 +1012,18 @@ def _run_history(db, goal, principal, legacy_ticket):
         return f"SELECT history.*, NULL AS app_accepted_at FROM ({history}) AS history", parameters
     visible, visible_args = ring1.visibility(db, "anchor.project_prefix", principal)
     return f"""
-        SELECT history.*, receipt.observed_at AS app_accepted_at
-        FROM ({history}) AS history
+        WITH history AS ({history})
+        SELECT history.*, (
+            SELECT MIN(receipt.observed_at) FROM goal_wake_receipts AS receipt
+            JOIN tasks AS anchor ON anchor.id = receipt.task_id
+            WHERE receipt.occurrence_key = history.key AND receipt.task_id = ?
+              AND receipt.acceptance = 'accepted' AND receipt.attempts > 0
+              AND (receipt.recipient = COALESCE(completion.actor, ?) OR {_receipt_before_transfer("history.goal_id")})
+              AND anchor.project_prefix = ? AND {visible}
+        ) AS app_accepted_at
+        FROM history
         LEFT JOIN events AS completion ON completion.id = history.completed_event_id
-        LEFT JOIN goal_wake_receipts AS receipt
-            ON receipt.occurrence_key = history.key AND receipt.recipient = COALESCE(completion.actor, ?)
-            AND receipt.task_id = ? AND receipt.acceptance = 'accepted' AND receipt.attempts > 0
-            AND EXISTS (
-                SELECT 1 FROM tasks AS anchor
-                WHERE anchor.id = receipt.task_id AND anchor.project_prefix = ? AND {visible}
-            )
-    """, (*parameters, goal["owner"], goal["legacy_task_id"], goal["project"], *visible_args)
+    """, (*parameters, goal["legacy_task_id"], goal["owner"], goal["project"], *visible_args)
 
 
 def _present_run(db, goal, row, principal):
@@ -1137,13 +1148,14 @@ def _review_history(db, goal, principal):
     prefix = f"review:{legacy_ticket}:"
     interval_key = intervals.occurrence_pattern(legacy_ticket)
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal["goal_id"]
-    # A prior owner needs saved expiry evidence. The current clock and its
-    # receipts can only establish supersession for the current recipient.
+    # Only the current recipient and verified deliveries made before a transfer
+    # can use the current clock to establish supersession.
     return f"""
         WITH history_rows AS MATERIALIZED ({history}),
         accepted_intervals AS MATERIALIZED (
             SELECT receipt.occurrence_key AS key, receipt.recipient, receipt.observed_at,
-                   edit.disposition, cutoff.value AS elapsed_before
+                   edit.disposition, cutoff.value AS elapsed_before,
+                   (receipt.recipient = ? OR {_receipt_before_transfer("?")}) AS current_chain
             FROM goal_wake_receipts AS receipt
             JOIN tasks AS anchor ON anchor.id = receipt.task_id AND anchor.project_prefix = ?
             LEFT JOIN goal_interval_review_history AS edit
@@ -1155,7 +1167,7 @@ def _review_history(db, goal, principal):
         ),
         successor AS (
             SELECT MAX(key) AS key FROM (
-                SELECT key FROM accepted_intervals WHERE recipient = ?
+                SELECT key FROM accepted_intervals WHERE current_chain
                 UNION ALL
                 SELECT key FROM history_rows WHERE completed_at IS NOT NULL AND key LIKE ?
             ) AS observed
@@ -1168,7 +1180,7 @@ def _review_history(db, goal, principal):
             WHERE receipt.key <> ?
               AND (receipt.disposition = 'expired'
                    OR (receipt.disposition IS NULL AND receipt.key < receipt.elapsed_before)
-                   OR (receipt.recipient = ? AND COALESCE(receipt.disposition, '') <> 'interrupted'
+                   OR (receipt.current_chain AND COALESCE(receipt.disposition, '') <> 'interrupted'
                        AND (receipt.key < ? OR receipt.key < successor.key)))
               AND NOT EXISTS (SELECT 1 FROM history_rows WHERE history_rows.key = receipt.key)
         )
@@ -1185,9 +1197,9 @@ def _review_history(db, goal, principal):
           ON schedule.schedule_id = ? AND schedule.legacy = 1
         WHERE receipt.position = 1
     """, (
-        *parameters, goal["project"], intervals.history_cutoff_prefix(task_id), task_id, interval_key,
-        goal["owner"], interval_key,
-        current_key, goal["owner"], current_key, goal["goal_id"], len(prefix) + 1,
+        *parameters, goal["owner"], stored_goal_id, goal["project"], intervals.history_cutoff_prefix(task_id),
+        task_id, interval_key, interval_key,
+        current_key, current_key, goal["goal_id"], len(prefix) + 1,
         f"{stored_goal_id}-review" if stored_goal_id is not None else None,
     )
 

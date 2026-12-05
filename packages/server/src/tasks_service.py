@@ -4353,7 +4353,9 @@ def create_app(
                 audit.record(connection, scope="private", actor=principal, operation="transfer-goal-owner",
                              record_type="goal", record_id=receipt["goal_id"], at=now)
                 ledger.bump_revision(connection, project)
-            return {**signed_goal_reference(connection, goal, ticket), **receipt}
+            reference = signed_goal_reference(connection, goal, ticket)
+            label = reference.get("ticket", receipt["goal_id"])
+            return {**reference, **receipt, "receipt": f"{label} · Goal owner transferred"}
 
     @app.post("/api/v1/goals/<goal_id>/ownership")
     @app.post("/api/v1/tasks/<ticket>/goal/ownership")
