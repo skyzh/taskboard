@@ -1,7 +1,7 @@
 """Decide what to report from already-collected GitHub CI observations."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 
@@ -80,7 +80,8 @@ class CheckAttempt:
     run_id: int
     status: str
     conclusion: str | None
-    pending_since: datetime | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -95,10 +96,12 @@ class CISummary:
 
 _PENDING = {"queued", "in_progress", "requested", "waiting", "pending"}
 _FAILURES = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
-_REPORTABLE = {"passed", "failed", "pending_overdue"}
+_FINISHED = _FAILURES | {"success", "skipped", "neutral", "stale"}
+LEGACY_SUMMARY_STATES = ("passed", "failed", "pending_overdue")
+_REPORTABLE = {*LEGACY_SUMMARY_STATES, "completed"}
 
 
-def summarize_ci(scope, *, tracked, attempts, complete, now, pending_threshold_seconds):
+def summarize_ci(scope, *, tracked, attempts, complete, now, deadline):
     """Reduce an explicit current-attempt snapshot without making provider reads.
 
     The observer supplies the current head and only current attempts. If the
@@ -111,7 +114,8 @@ def summarize_ci(scope, *, tracked, attempts, complete, now, pending_threshold_s
         if attempt.head_sha == scope.head_sha and attempt.check in expected:
             matches[attempt.check].add(attempt)
 
-    verified, unverified, pending, failed = [], [], [], []
+    verified, unverified, unfinished = [], [], []
+    timed_out = now >= deadline
     for check in sorted(expected):
         candidates = matches[check]
         if len(candidates) != 1:
@@ -119,28 +123,32 @@ def summarize_ci(scope, *, tracked, attempts, complete, now, pending_threshold_s
             continue
 
         attempt = next(iter(candidates))
-        verified.append(attempt)
-        if attempt.status in _PENDING and attempt.conclusion is None:
-            pending.append(attempt)
-        elif attempt.status == "completed" and attempt.conclusion in _FAILURES:
-            failed.append(attempt)
-        elif (attempt.status, attempt.conclusion) != ("completed", "success"):
+        if attempt.status == "completed" and attempt.conclusion in _FINISHED:
+            if timed_out and attempt.completed_at is not None and attempt.completed_at > deadline:
+                attempt = replace(attempt, status="pending", conclusion=None)
+                unfinished.append(attempt)
+        elif attempt.status in _PENDING and attempt.conclusion is None:
+            unfinished.append(attempt)
+        else:
             unverified.append(check)
+            continue
+        verified.append(attempt)
 
     coverage_complete = bool(expected and complete and not unverified)
-    threshold = timedelta(seconds=pending_threshold_seconds)
-    if failed:
-        state = "failed"
-    elif any(attempt.pending_since is not None and now - attempt.pending_since > threshold for attempt in pending):
+    if coverage_complete and not unfinished:
+        conclusions = {attempt.conclusion for attempt in verified}
+        if conclusions & _FAILURES:
+            state = "failed"
+        else:
+            state = "passed" if conclusions == {"success"} else "completed"
+    elif expected and timed_out:
         state = "pending_overdue"
     elif not coverage_complete:
         state = "unknown"
-    elif pending:
-        state = "pending"
     else:
-        state = "passed"
+        state = "pending"
 
-    key = f"ci-summary:{scope.head_sha}:{state}" if state in _REPORTABLE else None
+    key = f"ci-summary:{scope.head_sha}" if state in _REPORTABLE else None
     return CISummary(scope, state, key, tuple(verified), tuple(unverified), coverage_complete)
 
 
@@ -154,8 +162,7 @@ class CheckSnapshot:
     first_page: tuple[dict, ...]
 
 
-def _pending_since(check):
-    at = check.get("started_at")
+def _check_time(at):
     if isinstance(at, str):
         try:
             observed = datetime.fromisoformat(at)
@@ -208,19 +215,19 @@ def read_check_snapshot(read_page, *, head_sha, tracked, page_limit):
         break
 
     attempts = []
-    if complete:
-        for job in jobs.values():
-            app = job.get("app")
-            name = job.get("name")
-            status = job.get("status")
-            conclusion = job.get("conclusion")
-            if (not isinstance(app, dict) or type(app.get("id")) is not int
-                    or not isinstance(name, str) or not isinstance(status, str)
-                    or conclusion is not None and not isinstance(conclusion, str)):
-                # A malformed job could be a tracked rerun.
-                complete = False
-                break
-            check = TrackedCheck(name, app["id"])
-            if check in tracked:
-                attempts.append(CheckAttempt(check, head_sha, job["id"], status, conclusion, _pending_since(job)))
-    return CheckSnapshot(tuple(jobs.values()), tuple(attempts) if complete else (), complete, first_page)
+    for job in jobs.values():
+        app = job.get("app")
+        name = job.get("name")
+        status = job.get("status")
+        conclusion = job.get("conclusion")
+        if (not isinstance(app, dict) or type(app.get("id")) is not int
+                or not isinstance(name, str) or not isinstance(status, str)
+                or conclusion is not None and not isinstance(conclusion, str)):
+            # A malformed job could be a tracked rerun.
+            complete = False
+            continue
+        check = TrackedCheck(name, app["id"])
+        if check in tracked:
+            attempts.append(CheckAttempt(check, head_sha, job["id"], status, conclusion,
+                                         _check_time(job.get("started_at")), _check_time(job.get("completed_at"))))
+    return CheckSnapshot(tuple(jobs.values()), tuple(attempts), complete, first_page)

@@ -309,15 +309,19 @@ def already_recorded(db, task_id, source_id, observation):
     ).fetchone() is not None
 
 
+def accept_delivery(db, task_id, source_id, observation):
+    return bool(db.execute(
+        "INSERT INTO extension_deliveries VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        (task_id, source_id, observation),
+    ).rowcount)
+
+
 def record_observation(db, task_id, source_id, observation, actor, note, links, context):
     from tasks_knowledge import is_archived
 
     if is_archived(db, task_id):
         return None
-    if not db.execute(
-        "INSERT INTO extension_deliveries VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-        (task_id, source_id, observation),
-    ).rowcount:
+    if not accept_delivery(db, task_id, source_id, observation):
         return None
     task = ledger.get_task(db, task_id)
     event = ledger.record(db, task_id, "log", actor, task["state"], note, None, links, context)

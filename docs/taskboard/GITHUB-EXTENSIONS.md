@@ -33,7 +33,7 @@ the credential from the private file and send it only to the GitHub REST API.
 
 - **GitHub status** adds the saved state to explicitly attached GitHub issue and PR links. A failed refresh or data older than one hour marks the last state stale. A link that has never been checked has unavailable status.
 - **GitHub events** records verified merges and deployments on the work log for explicitly linked PRs in the configured repository. The default rule records evidence. Set `complete` to true to complete eligible in-progress tasks under the normal task rules. Set `notify_dri` to true to show the work-log update in the assigned agent's Taskboard Inbox.
-- **Linked activity** uses the optional `activity` map. Each selected event records a work-log entry when Taskboard first observes it. An empty policy records the event. Add `notify_dri` or `complete` to opt into the corresponding action for that event. Use `commented` for issue and PR conversation comments, `review_comment` for inline PR review comments, and `review-approved`, `review-changes-requested`, `review-commented` or `review-dismissed` for submitted reviews. Timeline event names include `opened`, `closed`, `reopened`, `labeled` and `assigned`. The existing manual fetch still records ordinary source updates. A source event already seen through either path does not run the same rule again.
+- **Linked activity** uses the optional `activity` map. Each selected event records a work-log entry when Taskboard first observes it. An empty policy records the event. Add `notify_dri` or `complete` to opt into the corresponding action for that event. Use `commented` for issue and PR conversation comments, `review_comment` for inline PR review comments, and `review-approved`, `review-changes-requested`, `review-commented` or `review-dismissed` for submitted reviews. Inline comments observed through either fetch path share one Activity per GitHub review ID. Later observations add ordered comments and their anchors to that same Activity. Existing individual Activity and provider receipts remain in place. Collection uses the existing recent read budget. Timeline event names include `opened`, `closed`, `reopened`, `labeled` and `assigned`. The existing manual fetch still records ordinary source updates. A source event already seen through either path does not run the same rule again.
 - **Pi evidence** comes from the operator's active release directory and matching manifest receipt. **GitHub deployment evidence** comes from the latest deployment's successful status for the configured environment. For either provider, a deployment covers a PR only if the deployed commit is the merge commit or contains it. Repeating a refresh does not repeat the task event or the notification. Each refresh can make up to ten ancestry comparisons across projects. The next refresh reuses completed comparisons for the same deployment.
 - **Stamp approvals** use the configured GitHub repository and the operator's existing Stamp read access. They add one work-log entry per formal approval on a linked ticket. A current approval with passing required checks can return a matching pinned peer request to the ticket owner for acknowledgment.
 
@@ -108,13 +108,22 @@ For CI summary, the operator lists explicit identities under
 `github-events.ci_jobs.tracked_checks`, for example
 `[{"name": "Portable checks", "app_id": 12345}]`. The existing tick reads
 additional pages within its budget only when summary has tracked checks.
-The watcher reports all tracked checks passing only from complete current-head
-coverage. Repeated outcome receipts deduplicate by head. An incomplete
-collection, an absent tracked check, or ambiguous reruns leave coverage unknown.
-Completed job receipts remain stored separately from the summary. If an extra
-read is deferred or rate-limited, saved first-page receipts remain available
-and the webhook cue stays pending for retry. An upgraded watcher continues
-individual delivery until the app initializes the new evidence table.
+The watcher posts one Activity per linked pull request revision. It posts when
+all tracked checks finish or the summary timeout elapses, whichever comes first.
+The timeout defaults to 3,600 seconds and uses the first tracked start time
+available when the watcher first observes the revision, or the first observation
+itself. The timeout snapshot lists completed and unfinished checks and identifies
+checks whose current status could not be verified. A final result requires
+complete coverage of current attempts. A review of incomplete coverage can use
+the exact job links in the snapshot.
+
+Reruns and later completions retain their individual evidence and do not post
+another summary for the revision. A newly observed completed job still supplies
+evidence for an existing reviewed next-event wait. A summary or timeout does not
+stand in for a merge or deployment receipt. If an extra read is deferred or
+rate-limited, saved first-page receipts remain available and the webhook cue
+stays pending for retry. An upgraded watcher continues individual delivery until
+the app initializes the new evidence table.
 
 For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside `repository` in `github-events`. Leaving `merge` out still records merge observations by default. An explicit deployment or activity rule retains its behavior, as does a manual GitHub refresh.
 

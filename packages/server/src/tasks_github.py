@@ -13,6 +13,7 @@ import tasks_extensions as extensions
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token, shared_github_rest_budget
 from tasks_github_ci import read_check_snapshot
 import tasks_storage
+import tasks_wait_verifier as wait_verifier
 import watches
 
 
@@ -59,6 +60,12 @@ class _Update:
     kind: str
     message: str
     url: str
+
+
+@dataclass(frozen=True)
+class _ReviewComment(_Update):
+    review_id: int
+    comment_id: int
 
 
 class _ReadError(Exception):
@@ -237,8 +244,15 @@ def _update(item, document, *, review=False):
     actor = _word(document.get("user"), "login") or _word(document.get("actor"), "login") or "GitHub"
     fallback = kind.replace("_", " ").replace("-", " ").capitalize()
     message = _message(document.get("body"), fallback)
-    return _Update(f"github:{'review' if review else kind}:{provider_id}", date, actor, kind, message,
-                   _event_url(item, document.get("html_url"), document.get("url"), provider_id))
+    key = f"github:{'review' if review else kind}:{provider_id}"
+    url = _event_url(item, document.get("html_url"), document.get("url"), provider_id)
+    review_id = document.get("pull_request_review_id")
+    if (item.kind == "pull" and kind == "review_comment" and type(review_id) is int and review_id > 0
+            and type(provider_id) is int):
+        if url == item.url:
+            url = f"{item.url}#discussion_r{provider_id}"
+        return _ReviewComment(key, date, actor, kind, message, url, review_id, provider_id)
+    return _Update(key, date, actor, kind, message, url)
 
 
 def _names(document, field, key):
@@ -495,7 +509,10 @@ class GitHubReader:
                 metadata = read_metadata(item)
             except _ReadError as error:
                 errors.append(("status", str(error)))
-        recent = sorted(updates.values(), key=lambda update: (update.provider_at, update.delivery_key), reverse=True)[:_PAGE_SIZE]
+        ordered = sorted(updates.values(), key=lambda update: (update.provider_at, update.delivery_key), reverse=True)
+        ordinary = [update.delivery_key for update in ordered if not isinstance(update, _ReviewComment)]
+        retained = set(ordinary[:_PAGE_SIZE])
+        recent = [update for update in ordered if update.delivery_key in retained or isinstance(update, _ReviewComment)]
         if opening is not None:
             recent.append(opening)
         return recent, review_state, errors, metadata
@@ -632,6 +649,97 @@ def report_source_success(db, configured, projects, item, metadata, errors, *, u
             extensions.report_success(db, project, extensions.EVENTS, accepted_at, applied_revision=applied_revision)
 
 
+def _review_comment_details(comments):
+    def plain(text):
+        return re.sub(r"([\\`*_{}\[\]()#+.!<>|~])", r"\\\1", text)
+
+    return "\n".join(
+        f"- {plain(comment['actor'])} ([comment {comment['comment_id']}]({comment['url']})) "
+        f"wrote {plain(comment['message'])}"
+        for comment in comments
+    )
+
+
+def _save_review_comments(db, source, item, review_id, updates, linked, rules, *, manual, has_extensions):
+    """Keep the first Activity and its delivery effects, then append new comment evidence."""
+    source_id, source_key = source["id"], source["source_key"]
+    group_key = f"github:review-inline:{review_id}"
+    observation = f"activity:{group_key}"
+    accepted = [update for update in updates if _accept_update(db, source_id, update.delivery_key, manual)]
+    if not accepted:
+        return 0
+    links = [(watches.source_label(source), item.url), ("GitHub review", f"{item.url}#pullrequestreview-{review_id}")]
+    saved = 0
+    for number in linked:
+        policy = rules.get(number, {}).get("review_comment")
+        if policy is None and not manual:
+            continue
+        # Pre-grouping deliveries are historical Activity. Receipt keys also
+        # let a previous watcher version skip comments already in a group.
+        eligible = [update for update in accepted if not (
+            (policy is not None or has_extensions)
+            and extensions.already_recorded(db, number, source_id, f"activity:{update.delivery_key}")
+        )]
+        if not eligible:
+            continue
+        previous = db.execute(
+            """SELECT id, context FROM events WHERE task_id = ? AND action IN ('log', 'source-event')
+               AND json_extract(context, '$.source_key') = ?
+               AND json_extract(context, '$.github_activity_id') = ? ORDER BY id LIMIT 1""",
+            (number, source_key, group_key),
+        ).fetchone()
+        context = tasks_core.event_context(previous) if previous is not None else {}
+        comments = {comment["comment_id"]: comment for comment in context.get("github_review_comments", [])}
+        new = [update for update in eligible if update.comment_id not in comments]
+        if not new:
+            continue
+        for update in new:
+            comments[update.comment_id] = {
+                "comment_id": update.comment_id, "delivery_key": update.delivery_key, "provider_at": update.provider_at,
+                "actor": update.actor, "message": update.message, "url": update.url,
+            }
+        ordered = sorted(comments.values(), key=lambda comment: (comment["provider_at"], comment["comment_id"]))
+        first = ordered[0]
+        context.update(
+            source_kind="github", source_key=source_key, provider_at=first["provider_at"],
+            event_kind="review_comment", provider_actor=first["actor"], github_repository=repository(item),
+            github_activity_id=group_key, github_review_id=review_id, github_review_comments=ordered,
+            activity_details=_review_comment_details(ordered),
+        )
+        noun = "comment" if len(ordered) == 1 else "comments"
+        note = f"GitHub review #{review_id} has {len(ordered)} inline {noun}."
+        latest = max(new, key=lambda update: (update.provider_at, update.comment_id))
+        evidence = {"kind": "review_comment", "at": latest.provider_at, "note": note,
+                    "links": links, "context": context}
+        if previous is not None:
+            db.execute("UPDATE events SET note = ?, context = ? WHERE id = ?", (note, json.dumps(context), previous["id"]))
+            if policy is not None:
+                wait_verifier.release_github_wait(
+                    db, tasks_core.get_task(db, number), source_id, previous["id"],
+                    {**evidence, "links": [*links, ("GitHub inline comment", latest.url)]},
+                )
+        elif policy is not None:
+            if not extensions.record(db, number, source_id, observation, evidence, policy):
+                continue
+            saved += 1
+        else:
+            status = tasks_core.get_task(db, number)["state"]
+            tasks_core.record(db, number, "source-event", "GitHub", status, note, None, links, context)
+            saved += 1
+        if policy is not None:
+            for update in new:
+                extensions.accept_delivery(db, number, source_id, f"activity:{update.delivery_key}")
+    return saved
+
+
+def _accept_update(db, source_id, key, manual):
+    if manual:
+        return watches.accept_delivery(db, source_id, key)
+    return db.execute(
+        "SELECT 1 FROM source_deliveries WHERE source_id = ? AND delivery_key = ?", (source_id, key),
+    ).fetchone() is None
+
+
 def save_updates(db, source, item, updates, linked, rules, *, manual=False, review_state=None, merged=()):
     from tasks_knowledge import archive_states
 
@@ -640,22 +748,21 @@ def save_updates(db, source, item, updates, linked, rules, *, manual=False, revi
     if not linked:
         return 0
     inserted = 0
+    review_groups = {}
     has_extensions = manual and tasks_storage.has_table(db, "extension_deliveries")
     for update in reversed(updates):
+        if isinstance(update, _ReviewComment):
+            review_groups.setdefault(update.review_id, []).append(update)
+            continue
+        if not _accept_update(db, source["id"], update.delivery_key, manual):
+            continue
         if manual:
-            if not watches.accept_delivery(db, source["id"], update.delivery_key):
-                continue
             # Older ledgers already saved opening events with the timeline's delivery key.
             if update.delivery_key.startswith("github:pull-opened:") and db.execute(
                 "SELECT 1 FROM source_deliveries WHERE source_id = ? AND delivery_key LIKE 'github:opened:%' LIMIT 1",
                 (source["id"],),
             ).fetchone():
                 continue
-        elif db.execute(
-            "SELECT 1 FROM source_deliveries WHERE source_id = ? AND delivery_key = ?",
-            (source["id"], update.delivery_key),
-        ).fetchone():
-            continue
         links = [(watches.source_label(source), item.url)]
         if update.url != item.url:
             links.append(("GitHub event", update.url))
@@ -685,6 +792,10 @@ def save_updates(db, source, item, updates, linked, rules, *, manual=False, revi
                 tasks_core.record(db, number, "source-event", "GitHub", status, note, None, links, context)
                 effect = True
         inserted += int(manual or effect)
+    for review_id, comments in review_groups.items():
+        inserted += _save_review_comments(
+            db, source, item, review_id, comments, linked, rules, manual=manual, has_extensions=has_extensions,
+        )
     return inserted
 
 
