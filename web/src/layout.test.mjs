@@ -140,8 +140,23 @@ test('the demo starts with the full welcome banner even when a real-board dismis
   assert.match(demo, /With your own session/)
   assert.match(demo, /With a watcher/)
   assert.match(demo, /With a team of agents/)
+  const actions = demo.match(/class="reports-welcome-actions">(.*?)<\/div>/s)?.[1]
+  assert.match(actions, /^<button[^>]*class="reports-tour-trigger reports-welcome-primary"[^>]*>Take the tour<\/button><a href="https:\/\/github\.com\/skyzh\/taskboard\/blob\/main\/docs\/taskboard\/SETUP\.md">Setup Your Own<\/a>$/)
+  assert.doesNotMatch(demo, /Onboard your agent|Configure this way/)
   assert.match(demo, /aria-label="Dismiss welcome banner"/)
   assert.doesNotMatch(demo, /reports-welcome-toggle/)
+})
+
+test('the signed board keeps its existing onboarding actions', () => {
+  const board = render('#reports', { readResource(path) {
+    if (path === '/session') return { data: { actor: { id: 'Avery', name: 'Avery', kind: 'human' } } }
+    if (path === '/projects') return { data: { items: [{ prefix: 'T', title: 'Taskboard' }], default_project: 'T' } }
+    return {}
+  } })
+  assert.match(board, /class="reports-welcome-primary" href="#integrations\?project=T">Onboard your agent<\/a>.*class="reports-tour-trigger"[^>]*>Take the tour<\/button>/s)
+  assert.match(board, /aria-label="Configure this way for task sessions"/)
+  assert.match(board, /See the demo \(opens the public example in a new tab\)/)
+  assert.doesNotMatch(board, /Setup Your Own/)
 })
 
 test('the home URL and combined Reports link wait for the project list', () => {

@@ -46,6 +46,7 @@ import {
 
 const welcomeBannerKey = 'tasks-board.reports-welcome-hidden'
 const demoUrl = 'https://skyzh.github.io/taskboard/'
+const taskboardSetupUrl = 'https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md'
 
 function readWelcomeBannerPreference() {
   try {
@@ -778,10 +779,11 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 <h2 id="reports-welcome-title">Give every agent the context to keep going with Taskboard</h2>
                 <p>Start with an agent session you already use. Keep work, decisions, and reusable knowledge on one board.</p>
                 <div className="reports-welcome-actions">
-                  {reportsScopeReady && <BoardLink className="reports-onboard-link" href={integrationsHref}>Onboard your agent</BoardLink>}
-                  <button type="button" ref={tourTrigger} className="reports-tour-trigger" disabled={projectsPending || Boolean(tourStep)}
+                  {!preview && reportsScopeReady && <BoardLink className="reports-welcome-primary" href={integrationsHref}>Onboard your agent</BoardLink>}
+                  <button type="button" ref={tourTrigger}
+                    className={`reports-tour-trigger${preview ? ' reports-welcome-primary' : ''}`} disabled={projectsPending || Boolean(tourStep)}
                     onClick={preview ? demoTour.start : startTour}>Take the tour</button>
-                  {!preview && <a href={demoUrl} target="_blank" rel="noreferrer"
+                  {preview ? <a href={taskboardSetupUrl}>Setup Your Own</a> : <a href={demoUrl} target="_blank" rel="noreferrer"
                     aria-label="See the demo (opens the public example in a new tab)">
                     See the demo <ArrowUpRight size={16} aria-hidden="true" />
                   </a>}
@@ -807,7 +809,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                         <h3>{heading}</h3>
                         <p>
                           {text}
-                          {reportsScopeReady && <> <BoardLink className="reports-welcome-configure"
+                          {!preview && reportsScopeReady && <> <BoardLink className="reports-welcome-configure"
                             href={projectHref(`#integrations?workflow=${workflow}`, allProjectRead ? null : project)}
                             aria-label={`Configure this way for ${label}`}>
                             Configure this way <ArrowUpRight size={14} aria-hidden="true" />
