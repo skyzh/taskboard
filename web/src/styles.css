@@ -2046,6 +2046,24 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .acknowledgment-action:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash); }
 .acknowledgment-reply:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
 .acknowledgment-reply:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
+.acknowledgment-actions--reply {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  max-inline-size: 36rem;
+}
+.acknowledgment-actions--reply :is(.acknowledgment-advance, .acknowledgment-next) { grid-area: auto; }
+.acknowledgment-actions--reply:has(.acknowledgment-advance) .acknowledgment-reply:not([aria-disabled="true"]) {
+  background: var(--paper);
+  color: var(--ink);
+}
+.acknowledgment-actions--reply:has(.acknowledgment-advance) .acknowledgment-reply:not([aria-disabled="true"]):is(:hover, :focus-visible) {
+  background: var(--wash);
+}
+.acknowledgment-actions--reply .acknowledgment-advance:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
+.acknowledgment-actions--reply .acknowledgment-advance:not([aria-disabled="true"]):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--green) 87%, var(--ink));
+}
+.ask-reply-form .acknowledgment-reply { justify-self: start; padding-inline: .8rem; }
+.ask-reply-form .acknowledgment-reply:disabled { background: var(--paper); color: var(--muted); }
 .acknowledgment-action[data-tooltip]:is(:hover, :focus-visible)::after {
   content: attr(data-tooltip);
   position: absolute;
@@ -2098,6 +2116,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .acknowledgment-count { min-block-size: 1lh; margin-block: .25rem 0; }
 @media (max-width: 40rem) {
   .acknowledgment-action { flex-direction: column; min-block-size: 3.75rem; }
+  .acknowledgment-actions--reply { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ask-reply-form .acknowledgment-reply { min-block-size: 2.75rem; }
 }
 
 .schedule-panel { display: grid; gap: .65rem; }
