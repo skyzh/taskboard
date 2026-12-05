@@ -431,11 +431,12 @@ def maintenance_assignments(db, numbers):
 def set_maintenance_dri(db, note, actor, dri):
     number = note["id"]
     require_unarchived(db, number)
-    current = maintenance_assignments(db, (number,)).get(number)
-    previous = current["id"] if current else None
+    prior = maintenance_assignments(db, (number,)).get(number)
+    previous = prior["id"] if prior else None
+    change = {"previous_knowledge_dri": previous, "knowledge_dri": dri}
+    result = {"id": projects.row_reference(note), **change}
     if previous == dri:
-        return {"id": projects.row_reference(note), "maintenance_dri": current,
-                "receipt": "Knowledge DRI unchanged."}
+        return {**result, "maintenance_dri": prior, "receipt": "Knowledge DRI unchanged."}
     if dri is None:
         db.execute("DELETE FROM knowledge_maintenance_assignments WHERE task_id = ?", (number,))
     else:
@@ -444,11 +445,19 @@ def set_maintenance_dri(db, note, actor, dri):
                ON CONFLICT (task_id) DO UPDATE SET dri = excluded.dri""", (number, dri),
         )
     current = maintenance_assignments(db, (number,)).get(number)
-    message = f"Assigned Knowledge maintenance to {current['name']}." if current else "Cleared the Knowledge DRI."
-    ledger.record(db, number, "log", actor, note["state"], message, None, [],
-                  {"previous_knowledge_dri": previous, "knowledge_dri": dri})
+    if current and prior:
+        message = f"Changed Knowledge maintenance from {prior['name']} to {current['name']}."
+        if previous != actor:
+            result["assignment_advisory"] = (
+                "This entry is maintained by someone else. Reassigning it changes its maintenance DRI."
+            )
+    elif current:
+        message = f"Assigned Knowledge maintenance to {current['name']}."
+    else:
+        message = "Cleared the Knowledge DRI."
+    ledger.record(db, number, "log", actor, note["state"], message, None, [], change)
     ledger.bump_revision(db, projects.row_project(note))
-    return {"id": projects.row_reference(note), "maintenance_dri": current, "receipt": message}
+    return {**result, "maintenance_dri": current, "receipt": message}
 
 
 def place(db, note, actor, area, *, index=False, writer=False):

@@ -1626,6 +1626,7 @@
     },
     "can_edit": false,
     "can_edit_work_setup": false,
+    "can_transfer_owner": true,
     "completion_check": null,
     "deadline": null,
     "deadline_missed": false,
@@ -1685,6 +1686,7 @@
       "name": "Avery",
       "username": "avery"
     },
+    "owner_transfer_advisory": "This Goal belongs to someone else. Transferring it changes its owner.",
     "project": "FLOW",
     "reviews": {
       "items": [

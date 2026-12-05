@@ -691,10 +691,17 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_outcome = commands.add_parser("goal-outcome", help="Read a visible Goal outcome and its signed evidence as JSON.")
     goal_reviews = commands.add_parser("goal-reviews", help="Read a page of signed Goal Reviews as JSON.")
     goal_assess = commands.add_parser("save-goal-assessment", help="Record health evidence for an open Goal you own.")
-    for command in (goal_outcome, goal_reviews, goal_assess):
+    goal_transfer = commands.add_parser(
+        "transfer-goal-owner", help="Transfer an open Goal with project write access and return the signed result as JSON.",
+    )
+    for command in (goal_outcome, goal_reviews, goal_assess, goal_transfer):
         reference = command.add_mutually_exclusive_group(required=True)
         reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
         reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
+    goal_transfer.add_argument("--owner", type=nonblank, required=True, help="New owner's Taskboard ID.")
+    goal_transfer.add_argument("--expected-owner", type=nonblank, required=True,
+                               help="Exact current owner ID from goal-outcome.")
+    goal_transfer.add_argument("note", type=nonblank, help="Reason for the transfer to record in Activity.")
     goal_assess.add_argument(
         "--assessment", nargs=3, metavar=("STATUS", "REASON", "NEXT_ACTION"), required=True,
         help="Record on_track or at_risk with a reason and next action.",
@@ -1061,7 +1068,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "propose-wait", "record-wait-verdict", "confirm-external-wait",
         "redirect-decision", "withdraw-decision", "reassign", "unassign", "reopen",
         "recurring-add", "ticket-recurrence", "complete-recurring-review", "peer-ask", "delegate", "worker-start", "worker-report",
-        "worker-collect", "worker-stop", "knowledge-add", "knowledge-stage",
+        "worker-collect", "worker-stop", "knowledge-add", "knowledge-stage", "transfer-goal-owner",
     ):
         commands.choices[name].add_argument(
             "--force-text", action="store_true",
@@ -1214,7 +1221,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "knowledge-stage", "knowledge-stage-review", "knowledge-stage-withdraw", "knowledge-reconcile",
         "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
-        "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal",
+        "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal", "transfer-goal-owner",
         "ready-wake-history", "recurring-list", "reminder-list",
         "resolve-ask", "resolve-question", "requested-asks", "ask-recheck-ack", "ask-recheck-defer",
         "sent-requests", "cancel-attention", "edit-fyi",

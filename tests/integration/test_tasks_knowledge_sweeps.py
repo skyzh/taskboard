@@ -876,7 +876,9 @@ class KnowledgeSweepTest(unittest.TestCase):
     def test_project_writers_maintain_knowledge_on_signed_and_browser_routes(self):
         board = self.board
         board.provider.people["Quinn"]["type"] = "agent"
-        app = board.app(portal_reader=True, project_roster={board.provider.people["Blake"]["sub"]: "Blake"})
+        app = board.app(portal_reader=True, project_roster={
+            board.provider.people[name]["sub"]: name for name in ("Avery", "Blake")
+        })
         manager, manager_id = board.login(app, "Avery")
         writer, writer_id = board.login(app, "Blake")
         reader, _ = board.login(app, "Quinn")
@@ -910,14 +912,46 @@ class KnowledgeSweepTest(unittest.TestCase):
                 action(reader, name, fields, status=403)
 
         action(reader, "record-activity", {**log, "id": private}, status=404)
+        action(reader, "knowledge-assign", {"id": private, "dri": writer_id}, status=404)
         action(writer, "record-activity", {**log, "id": private})
         action(writer, "record-activity", log)
         action(writer, "record-checkpoint", log)
         board.call(browser, f"/api/v1/tasks/{entry}/activity/checkpoint", method="POST", json={"note": log["note"]})
-        board.call(browser, path + "/maintenance-dri", method="POST", json={"dri": writer_id})
-        assigned = action(writer, "knowledge-assign", {**query, "dri": browser_id})
-        self.assertEqual(assigned["maintenance_dri"]["id"], browser_id)
-        self.assertIsNone(action(writer, "knowledge-assign", query)["maintenance_dri"])
+        assignment = path + "/maintenance-dri"
+        initial = board.call(browser, assignment, method="POST", json={"dri": writer_id}).json
+        self.assertIsNone(initial["previous_knowledge_dri"])
+        self.assertEqual(initial["knowledge_dri"], writer_id)
+        self.assertNotIn("assignment_advisory", initial)
+
+        own_transfer = action(writer, "knowledge-assign", {**query, "dri": browser_id})
+        self.assertEqual((own_transfer["previous_knowledge_dri"], own_transfer["knowledge_dri"]),
+                         (writer_id, browser_id))
+        self.assertNotIn("assignment_advisory", own_transfer)
+
+        other_transfer = action(writer, "knowledge-assign", {**query, "dri": manager_id})
+        self.assertEqual((other_transfer["previous_knowledge_dri"], other_transfer["knowledge_dri"]),
+                         (browser_id, manager_id))
+        self.assertEqual(other_transfer["maintenance_dri"]["id"], manager_id)
+        self.assertIn("maintained by someone else", other_transfer["assignment_advisory"])
+        self.assertIn("from Sam to Avery", other_transfer["receipt"])
+        latest = action(writer, "task-activity", query_string=query)["items"][0]
+        self.assertEqual((latest["actor"], latest["note"]), (writer_id, other_transfer["receipt"]))
+        self.assertEqual((latest["context"]["previous_knowledge_dri"], latest["context"]["knowledge_dri"]),
+                         (browser_id, manager_id))
+
+        repeated = action(writer, "knowledge-assign", {**query, "dri": manager_id})
+        self.assertEqual(repeated["receipt"], "Knowledge DRI unchanged.")
+        self.assertNotIn("assignment_advisory", repeated)
+        self.assertEqual(action(writer, "task-activity", query_string=query)["items"][0], latest)
+
+        browser_transfer = board.call(browser, assignment, method="POST", json={"dri": writer_id}).json
+        self.assertEqual((browser_transfer["previous_knowledge_dri"], browser_transfer["knowledge_dri"]),
+                         (manager_id, writer_id))
+        self.assertEqual(browser_transfer["assignment_advisory"], other_transfer["assignment_advisory"])
+        cleared = action(writer, "knowledge-assign", query)
+        self.assertIsNone(cleared["maintenance_dri"])
+        self.assertNotIn("assignment_advisory", cleared)
+
         action(writer, "knowledge-place", {"id": index, "area": "Examples", "index": "true"})
         board.call(browser, path + "/placement", method="POST", json={"area": "Examples"})
         action(writer, "knowledge-place", {**query, "area": "Examples", "index": "true"}, status=409)
@@ -965,6 +999,7 @@ class KnowledgeSweepTest(unittest.TestCase):
         self.assertFalse(action(writer, "task", query_string=query)["can_log_activity"])
         action(writer, "record-activity", log, status=409)
         action(writer, "backfill-activity", backfill, status=409)
+        action(writer, "knowledge-assign", {**query, "dri": writer_id}, status=409)
         board.call(writer, path + "/placement", method="POST", json={"area": "Examples"}, status=409)
 
     def test_signed_recurring_knowledge_stage(self):

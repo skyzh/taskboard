@@ -135,6 +135,12 @@ test('the fictional Goal links work, Explore and a scheduled Review and stays re
   const path = '/tasks/' + goal.ticket + '/goal'
   const detail = get(path)
   assert.equal(detail.can_edit, false)
+  assert.equal(workflow.goal.can_transfer_owner, true)
+  for (const goalPath of [path, '/goals/' + goal.goal_id]) {
+    assert.equal(get(goalPath).can_transfer_owner, false)
+    assert.equal(get(goalPath).owner_transfer_advisory, null)
+    assert.throws(() => previewRequest(goalPath + '/ownership', 'POST'), { status: 403 })
+  }
   assert.ok(get('/tasks/' + detail.linked_work[0].ticket).task)
   const explore = detail.runs.find(run => run.action === 'advance')
   assert.match(get('/activity/' + explore.completed_event_id).event.note, /^Explore reproduced/)

@@ -5,6 +5,40 @@ import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.j
 
 const labels = { unassign: 'Unassign', reassign: 'Reassign', reopen: 'Reopen' }
 
+export function useOwnershipOptions(enabled, project, revision, currentOwner) {
+  const assignees = useLoadedPages(enabled ? '/assignees' : null, { project }, revision)
+  const people = (assignees.data?.items || []).flatMap(person => {
+    if (!person.id || person.id === currentOwner) return []
+    const name = [person.name, person.username].find(value => value && !value.startsWith('raft:'))
+    return name ? [{ id: person.id, name, kind: person.kind }] : []
+  })
+  return { assignees, people }
+}
+
+export function OwnershipOwnerPicker({ options, owner, onOwnerChange, disabled, emptyLabel = 'Choose a person or DRI',
+  optional = false }) {
+  const { assignees, people } = options
+  return <>
+    <label>
+      {optional ? 'New owner (optional)' : 'New owner'}
+      <select value={owner} onChange={event => onOwnerChange(event.target.value)}
+        disabled={disabled || !people.length} required={!optional}>
+        <option value="">{emptyLabel}</option>
+        {people.map(person => (
+          <option key={person.id} value={person.id}>
+            {person.name} ({person.kind === 'human' ? 'Person' : 'DRI'})
+          </option>
+        ))}
+      </select>
+    </label>
+    <ResourceStatus resource={assignees} label="eligible owners" />
+    {assignees.data && !people.length && assignees.data.next_cursor == null && (
+      <p className="section-message">No eligible owners are available.</p>
+    )}
+    <LoadMore page={assignees} label="eligible owners" />
+  </>
+}
+
 export default function TaskOwnership({ task, actions, project, revision, canAssignOnReopen = true, reassignAdvisory, onChanged }) {
   const advisoryId = `reassign-advisory-${task.key || task.id}`
   const [open, setOpen] = useState(false)
@@ -23,16 +57,11 @@ export default function TaskOwnership({ task, actions, project, revision, canAss
   const advisory = action === 'reassign' && reassignAdvisory
   const reopening = action === 'reopen'
   const canChooseOwner = action === 'reassign' || (reopening && canAssignOnReopen)
-  const assignees = useLoadedPages(open && canChooseOwner ? '/assignees' : null, { project }, revision)
+  const options = useOwnershipOptions(open && canChooseOwner, project, revision, task.dri)
   if (!allowed.length) return null
 
-  const people = (assignees.data?.items || []).flatMap(person => {
-    if (!person.id || person.id === task.dri) return []
-    const name = [person.name, person.username].find(value => value && !value.startsWith('raft:'))
-    return name ? [{ id: person.id, name, kind: person.kind }] : []
-  })
   const selectedOwner = canChooseOwner && owner
-  const validOwner = selectedOwner ? people.some(person => person.id === selectedOwner) : action !== 'reassign'
+  const validOwner = selectedOwner ? options.people.some(person => person.id === selectedOwner) : action !== 'reassign'
   const canSave = Boolean(action && reason.trim() && validOwner)
 
   function submit(event) {
@@ -61,27 +90,9 @@ export default function TaskOwnership({ task, actions, project, revision, canAss
         </label>}
         {action && (reopening || task.state === 'in_progress') && <p>This returns the task to Ready.</p>}
         {advisory && <p id={advisoryId} role="note">{advisory}</p>}
-        {canChooseOwner && (
-          <>
-            <label>
-              {reopening ? 'New owner (optional)' : 'New owner'}
-              <select value={owner} onChange={event => setOwner(event.target.value)}
-                disabled={mutation.blocked || !people.length} required={!reopening}>
-                <option value="">{reopening ? (task.dri ? 'Keep current owner' : 'Keep unassigned') : 'Choose a person or DRI'}</option>
-                {people.map(person => (
-                  <option key={person.id} value={person.id}>
-                    {person.name} ({person.kind === 'human' ? 'Person' : 'DRI'})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <ResourceStatus resource={assignees} label="eligible owners" />
-            {assignees.data && !people.length && assignees.data.next_cursor == null && (
-              <p className="section-message">No eligible owners are available.</p>
-            )}
-            <LoadMore page={assignees} label="eligible owners" />
-          </>
-        )}
+        {canChooseOwner && <OwnershipOwnerPicker options={options} owner={owner} onOwnerChange={setOwner}
+          disabled={mutation.blocked} optional={reopening}
+          emptyLabel={reopening ? (task.dri ? 'Keep current owner' : 'Keep unassigned') : undefined} />}
         <label>
           Reason for the change
           <textarea value={reason} rows={3} onChange={event => setReason(event.target.value)}

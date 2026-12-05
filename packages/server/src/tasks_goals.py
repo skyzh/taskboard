@@ -319,11 +319,24 @@ def review_events(events):
         yield event, review
 
 
+def activity_owner(event, current_owner, goal_id):
+    """Recognize signed evidence from a prior owner without changing its actor."""
+    return f"""({event}.actor = {current_owner} OR EXISTS (
+        SELECT 1 FROM events AS ownership
+        WHERE ownership.task_id = {event}.task_id AND ownership.id > {event}.id
+          AND ownership.action = 'log'
+          AND json_extract(ownership.context, '$.goal_owner_transfer.goal_id') = {goal_id}
+          AND json_extract(ownership.context, '$.goal_owner_transfer.previous_owner') = {event}.actor
+    ))"""
+
+
 def assessment_join(anchor):
+    goal_id = f"(SELECT goal_id FROM goal_outcomes WHERE legacy_task_id = {anchor}.id)"
+    owner = activity_owner("review", f"{anchor}.dri", goal_id)
     return f"""
         LEFT JOIN events AS assessment ON assessment.id = (
             SELECT review.id FROM events AS review
-            WHERE review.task_id = {anchor}.id AND review.action = 'log' AND review.actor = {anchor}.dri
+            WHERE review.task_id = {anchor}.id AND review.action = 'log' AND {owner}
               AND json_type(review.context, '$.goal_assessment') = 'object'
               AND COALESCE(json_extract(review.context, '$.goal_assessment_submission.subject'), 'ticket') = 'ticket'
             ORDER BY {ledger.event_time_sql("review.at")} DESC, review.id DESC LIMIT 1
@@ -595,7 +608,8 @@ def ticket_details(db, task):
     if row is None:
         return None
     result = {"kind": row["kind"], "deadline": row["deadline"],
-              "tickets": tickets(db, projects.row_project(task), task["dri"], json.loads(row["ticket_ids"]))}
+              "tickets": tickets(db, projects.row_project(task), task["dri"], json.loads(row["ticket_ids"]),
+                                 goal_ticket=task["id"])}
     criterion_context = None
     if (criterion := active_exploration_criterion(db, task["id"])) is not None:
         result.update(keep_exploring=True, stopping_criterion=criterion)
@@ -618,17 +632,25 @@ def ticket_details(db, task):
     return result
 
 
-def tickets(db, project, owner, ids):
+def tickets(db, project, owner, ids, *, goal_ticket=None):
     if not ids:
         return []
     placeholders = ", ".join("?" for _ in ids)
+    assignment, bindings = "dri = ?", (owner,)
+    if goal_ticket is not None and tasks_storage.has_table(db, "goal_outcomes"):
+        assignment += """ OR id IN (
+            SELECT link.task_id FROM goal_outcome_work AS link
+            JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
+            WHERE goal.legacy_task_id = ? AND goal.project = tasks.project_prefix AND goal.owner = ?
+        )"""
+        bindings += (goal_ticket, owner)
     rows = db.execute(
         f"""
         SELECT id, title, project_prefix, project_number
         FROM tasks
-        WHERE project_prefix = ? AND dri = ? AND id IN ({placeholders})
+        WHERE project_prefix = ? AND ({assignment}) AND id IN ({placeholders})
         """,
-        (project, owner, *ids),
+        (project, *bindings, *ids),
     )
     by_id = {
         row["id"]: {"id": row["id"], "key": projects.row_reference(row), "title": row["title"]}
@@ -646,7 +668,7 @@ def dated_goal(db, project, owner, row, *, pending_first_review=False):
     return {
         "summary": row["summary"],
         "deadline": row["deadline"],
-        "tickets": tickets(db, project, owner, json.loads(row["ticket_ids"])),
+        "tickets": tickets(db, project, owner, json.loads(row["ticket_ids"]), goal_ticket=row["id"]),
         **({"health_status": "pending_done"} if pending_first_review else {}),
         **({"keep_exploring": True, "stopping_criterion": row["stopping_criterion"]}
            if row["stopping_criterion"] else {}),

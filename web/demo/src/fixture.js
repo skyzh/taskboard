@@ -15,7 +15,9 @@ export const profiles = {
 const reader = { id: 'demo-reader', name: 'Demo reader', kind: 'human' }
 
 export const capturedAt = '2026-11-24T06:35:00Z'
-export const demoGoal = { ...workflow.goal, can_edit: false }
+export const demoGoal = {
+  ...workflow.goal, can_edit: false, can_transfer_owner: false, owner_transfer_advisory: null,
+}
 
 const task = {
   id: 1406, key: 'T-1406', record_kind: 'work', title: 'Open All projects from the Reports home URL',

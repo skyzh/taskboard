@@ -714,6 +714,7 @@ have read access only.
 | Action | Permission |
 | --- | --- |
 | Edit goal content | Goal owner, or project manager through ticket details. |
+| Transfer an open Goal | Project writers can transfer it to an eligible assignee in the same project. The Goal keeps its existing schedule and history. |
 | Start, update, wait, resume, finish, park, remind, or return work to Ready | The ticket owner can use the ordinary workflow. A project writer can perform these transitions on a teammate’s regular ticket after confirming the change. A project writer can also hand off assigned regular work to an eligible human or DRI in its project. |
 | Set priority | Ticket owner or project manager. |
 | Add or rename checklist steps | Project writers can edit wording. The current work and each step's completion record stay in place. |
@@ -1404,7 +1405,10 @@ In the signed browser API, `GET /api/v1/knowledge?project=OPS&area=Storage%20per
 
 Project writers can set, replace, or clear an active entry’s maintenance DRI.
 Choose an eligible DRI from the project’s assignee directory. The assignment
-identifies who is responsible for reviewing the entry.
+identifies the owner responsible for reviewing the entry. When you replace
+another person's assignment, the board shows an informational advisory and
+records the old and new maintenance DRI in Activity. Existing authors and
+Activity keep their attribution.
 
 ```sh
 ./tasks knowledge-assign OPS-2 --dri "$identity"
@@ -1413,7 +1417,9 @@ identifies who is responsible for reviewing the entry.
 ./tasks knowledge-sweep --scope board --json
 ```
 
-Find the exact identity key in the board's assignee directory. The CLI's
+Find the exact identity key in the board's assignee directory. In MCP, call
+`taskboard_knowledge_assign` with the entry and `dri`, or omit `dri` to clear.
+The CLI prints any advisory with the signed receipt. The CLI's
 assigned sweep filters by the current identity. A board sweep includes
 unassigned entries in accessible projects.
 Omit `--project` for those projects and follow `--before` or the JSON

@@ -384,6 +384,7 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit):
     legacy_key = "json_extract(event.context, '$.goal_occurrence')"
     typed_key = "json_extract(event.context, '$.goal_run.key')"
     completed_at = ledger.event_time_sql("at")
+    owner = goals.activity_owner("event", "ticket.dri", "goal.goal_id")
     return db.execute(f"""
         WITH completed AS (
             SELECT event.*, COALESCE(run.due_at, json_extract(event.context, '$.goal_review_due_at')) AS review_due_at,
@@ -396,7 +397,7 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit):
             LEFT JOIN goal_outcomes AS goal ON goal.legacy_task_id = ticket.id AND goal.project = ticket.project_prefix
             LEFT JOIN goal_outcome_runs AS run ON run.goal_id = goal.goal_id AND run.key = {typed_key}
             WHERE ticket.id IN ({placeholders}) AND event.action = 'log' AND (
-                (event.actor = ticket.dri AND {legacy_key} LIKE 'review:' || ticket.project_prefix || '-'
+                ({owner} AND {legacy_key} LIKE 'review:' || ticket.project_prefix || '-'
                     || COALESCE(ticket.project_number, ticket.id) || ':_%')
                 OR (run.action = 'review' AND run.schedule_id IS NOT NULL AND run.due_at IS NOT NULL
                     AND run.completed_at IS NOT NULL

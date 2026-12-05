@@ -194,6 +194,15 @@ _ACTIONS = {
     "goal-outcome": _Action("GET", "Read a visible goal outcome and its exact runs. Provide one reference.", optional={
         "ticket": "Canonical project ticket, such as T-1.", "goal_id": "Historical Goal outcome ID.",
     }),
+    "transfer-goal-owner": _Action("POST", "Transfer an open Goal to an eligible owner with project write access.", {
+        "owner": "Exact ledger key of the new owner.",
+        "expected_owner": "Current owner key from goal-outcome.",
+        "note": _NOTE,
+    }, {
+        "ticket": "Canonical Goal ticket. Supply one Goal reference.",
+        "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
+        "force_text": "Confirm a note beyond the project's writing recommendation.",
+    }),
     "goal-reviews": _Action("GET", "Read a page of signed Goal Review evidence. Provide one reference.", optional={
         "ticket": "Canonical project ticket, such as T-1.", "goal_id": "Historical Goal outcome ID.",
         "before": "Cursor from the previous page for this goal.", "limit": "Page size from 1 to 100.",

@@ -18,7 +18,7 @@ function askPolicyFeedback(policy) {
   return [policy?.ticket?.warning, summary].filter(Boolean).join(' ')
 }
 
-export function useTransitionRequest(onChanged, success) {
+export function useTransitionRequest(onChanged, success, onFailure) {
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState(null)
   const [forceReason, setForceReason] = useState('')
@@ -55,6 +55,7 @@ export function useTransitionRequest(onChanged, success) {
           && failure.code === 'WAIT_DEPENDENCY_CYCLE' && { waitCycle: failure.waitCycle }),
       })
       if (forceReason && !textWarning && !askWarning && !transitionWarning) setForceReason('')
+      onFailure?.(failure)
     } finally {
       setSaving(false)
     }

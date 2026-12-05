@@ -190,6 +190,53 @@ class TasksTest(unittest.TestCase):
                 self.assertIn("only for Review completion", error.getvalue())
                 invoke.assert_not_called()
 
+    def test_goal_owner_transfer_preserves_exact_signed_reference_and_result(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        payload = {"owner": "Sam", "expected_owner": "Avery", "note": "Sam owns the follow-up."}
+        receipt = {
+            "goal_id": "G-1", "previous_owner": "Avery", "owner": "Sam", "event_id": 12,
+            "changed": True, "advisory": "You changed a teammate’s Goal owner.",
+            "receipt": "G-1 · Goal owner transferred.",
+        }
+        for reference, flags, fields in (
+            (("--ticket", "LAB-7"), (), {"ticket": "LAB-7"}),
+            (("G-1",), ("--force-text",), {"goal_id": "G-1", "force_text": True}),
+        ):
+            replies = [subprocess.CompletedProcess(
+                [], 0, stdout=json.dumps({"ok": True, "data": {"result": result}}),
+            ) for result in (context, receipt)]
+            with (
+                self.subTest(reference=reference), redirect_stdout(StringIO()) as output,
+                patch.dict("os.environ", {}, clear=True),
+                patch("taskboard_client.connection.subprocess.run", side_effect=replies) as invoke,
+            ):
+                self.assertEqual(main([
+                    "--shared", "transfer-goal-owner", *reference, payload["note"],
+                    "--owner", payload["owner"], "--expected-owner", payload["expected_owner"], *flags,
+                ]), 0)
+                self.assertEqual(json.loads(output.getvalue()), receipt)
+                self.assertEqual(invoke.call_args.args[0], [
+                    "raft", "integration", "invoke", "--service", "tasks-board",
+                    "--action", "transfer-goal-owner", "--json", "--data-file", "-",
+                ])
+                self.assertEqual(json.loads(invoke.call_args.kwargs["input"]), {**fields, **payload})
+
+    def test_knowledge_assignment_prints_the_signed_advisory_with_the_receipt(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        receipt = {"receipt": "Knowledge maintenance DRI updated.", "knowledge_dri": "Sam"}
+        advisory = "You replaced another person’s Knowledge maintenance DRI."
+        for fields, expected in (({}, []), ({"assignment_advisory": advisory}, [f"Advisory · {advisory}"])):
+            with (
+                self.subTest(fields=fields), redirect_stdout(StringIO()) as output,
+                patch.dict("os.environ", {}, clear=True),
+                patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {**receipt, **fields}]) as invoke,
+            ):
+                self.assertEqual(main(["--shared", "knowledge-assign", "LAB-7", "--dri", "Sam"]), 0)
+                self.assertEqual(output.getvalue().splitlines(), [
+                    f"Committed · {receipt['receipt']}", *expected, "Next: Check the updated record or your Inbox.",
+                ])
+                invoke.assert_called_with("knowledge-assign", {"id": "LAB-7", "dri": "Sam"}, write=True)
+
     def test_scheduled_review_pickup_explains_assessment(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         inbox = {

@@ -47,14 +47,14 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_recurring_schedules", "taskboard_resume_ticket_recurrence", "taskboard_disable_ticket_recurrence",
             "taskboard_set_recurring_schedule_state", "taskboard_complete_recurring_review",
             "taskboard_goal_reminder", "taskboard_complete_goal_occurrence",
-            "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work",
+            "taskboard_goal_outcome", "taskboard_goal_reviews", "taskboard_change_goal_work", "taskboard_transfer_goal_owner",
             "taskboard_change_ticket_goal",
             "taskboard_start_goal_run", "taskboard_complete_goal_run", "taskboard_save_goal_schedule",
             "taskboard_save_goal_work_setup",
             "taskboard_knowledge_areas", "taskboard_knowledge_sweep", "taskboard_worker_checkpoint",
             "taskboard_start_worker", "taskboard_report_worker", "taskboard_collect_worker", "taskboard_stop_worker",
             "taskboard_set_worker_checkpoint",
-            "taskboard_knowledge_stage", "taskboard_knowledge_reconcile", "taskboard_knowledge_archive",
+            "taskboard_knowledge_stage", "taskboard_knowledge_reconcile", "taskboard_knowledge_archive", "taskboard_knowledge_assign",
             "taskboard_knowledge_stage_review", "taskboard_knowledge_stage_withdraw",
             "taskboard_project_access", "taskboard_set_project_access", "taskboard_agent_usage", "taskboard_api_usage",
             "taskboard_delegate", "taskboard_manual_review", "taskboard_ask_agent",
@@ -74,6 +74,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         reconcile = tools["taskboard_knowledge_reconcile"]
         self.assertEqual(reconcile.input_schema["required"], ["project"])
         self.assertTrue(reconcile.annotations.idempotent_hint)
+        self.assertEqual(tools["taskboard_knowledge_assign"].input_schema["required"], ["entry"])
+        self.assertEqual(tools["taskboard_transfer_goal_owner"].input_schema["required"],
+                         ["owner", "expected_owner", "note"])
         worker_check = tools["taskboard_set_worker_checkpoint"]
         self.assertEqual(worker_check.input_schema["required"], ["run", "mode"])
         self.assertTrue(worker_check.annotations.idempotent_hint)
@@ -711,6 +714,9 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                     "local_time": "09:00"}
         for action, fields, ticket_field in (
             ("change-goal-work", {"ticket": "T-2", "change": "link"}, "goal_ticket"),
+            ("transfer-goal-owner", {
+                "owner": "Sam", "expected_owner": "Avery", "note": "Continue the review.", "force_text": True,
+            }, "ticket"),
             ("start-goal-run", {"key": "advance:run"}, "ticket"),
             ("complete-goal-run", {"key": "advance:run", "note": "Verified."}, "ticket"),
             ("save-goal-schedule", schedule, "ticket"),
@@ -727,6 +733,22 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaisesRegex(ToolError, "Provide either the project ticket"):
                         await server.call_tool(tool, {**fields, **reference})
                     invoke.assert_not_called()
+
+    async def test_knowledge_assignment_uses_the_existing_action_and_returns_advisory(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        entry = {"entry": "LAB-7"}
+        receipt = {"receipt": "Knowledge maintenance DRI updated.", "previous_knowledge_dri": "Avery"}
+        advisory = "You replaced another person’s Knowledge maintenance DRI."
+        for assignment, result_fields in (
+            ({}, {"knowledge_dri": None}),
+            ({"dri": "Sam"}, {"knowledge_dri": "Sam", "assignment_advisory": advisory}),
+        ):
+            result = {**receipt, **result_fields}
+            with self.subTest(assignment=assignment), patch.object(board, "invoke", return_value=result) as invoke:
+                response = await server.call_tool("taskboard_knowledge_assign", {**entry, **assignment})
+                self.assertEqual(response.structured_content, result)
+                invoke.assert_called_once_with("knowledge-assign", {"id": entry["entry"], **assignment}, write=True)
 
     async def test_recurrence_writes_route_the_existing_signed_actions(self):
         board = SharedBoard("tasks-board")

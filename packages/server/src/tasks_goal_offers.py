@@ -18,13 +18,15 @@ INDEX = "CREATE INDEX IF NOT EXISTS goal_idle_offers_task ON goal_idle_offers (t
 
 def read_offer(db, owner, handoff_id):
     row = db.execute(
-        """SELECT t.id, t.project_prefix, t.project_number, t.title, o.offered_at
+        """SELECT t.id, t.project_prefix, t.project_number, t.title, t.dri, o.offered_at
            FROM goal_idle_offers o JOIN tasks t ON t.id = o.task_id
            WHERE o.owner = ? AND o.handoff_id = ?""",
         (owner, handoff_id),
     ).fetchone()
     if row is None:
         return None
+    if row["dri"] != owner:
+        raise ValueError("This idle Goal offer is no longer current because its owner changed.")
     return {
         "task": projects.row_reference(row),
         "project": row["project_prefix"],

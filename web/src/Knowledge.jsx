@@ -85,7 +85,8 @@ function KnowledgeCreate({ projects, active, revision, onCreated }) {
   )
 }
 
-function MaintenanceDriForm({ item, revision, onChanged }) {
+function MaintenanceDriForm({ item, revision, viewerId, onChanged }) {
+  const advisoryId = useId()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -95,6 +96,7 @@ function MaintenanceDriForm({ item, revision, onChanged }) {
   const currentId = current?.id || ''
   const selection = draft ?? currentId
   const choices = (people.data?.items || []).filter(person => person.id && person.id !== currentId)
+  const warnBeforeSave = viewerId && currentId && selection && currentId !== viewerId && selection !== currentId
 
   async function submit(event) {
     event.preventDefault()
@@ -102,11 +104,11 @@ function MaintenanceDriForm({ item, revision, onChanged }) {
     setSaving(true)
     setNotice(null)
     try {
-      await request(`/knowledge/${encodeURIComponent(item.key)}/maintenance-dri`, {
+      const result = await request(`/knowledge/${encodeURIComponent(item.key)}/maintenance-dri`, {
         body: { dri: selection || null },
       })
       setDraft(null)
-      setNotice({ text: 'Maintenance DRI updated.' })
+      setNotice({ text: 'Maintenance DRI updated.', advisory: result.assignment_advisory })
       onChanged()
     } catch (error) {
       setNotice({ error: true, text: error.message })
@@ -131,8 +133,16 @@ function MaintenanceDriForm({ item, revision, onChanged }) {
         </label>
         <ResourceStatus resource={people} label="eligible people" />
         <LoadMore page={people} label="eligible people" />
-        <button type="submit" disabled={saving || selection === currentId}>{saving ? 'Saving…' : 'Save maintenance DRI'}</button>
-        {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+        {warnBeforeSave && <p id={advisoryId} role="note">
+          This entry is maintained by someone else. Reassigning it changes its maintenance DRI.
+        </p>}
+        <button type="submit" disabled={saving || selection === currentId} aria-describedby={warnBeforeSave ? advisoryId : undefined}>
+          {saving ? 'Saving…' : 'Save maintenance DRI'}
+        </button>
+        {notice && <div role={notice.error ? 'alert' : 'status'}>
+          <p>{notice.text}</p>
+          {notice.advisory && <p role="note">{notice.advisory}</p>}
+        </div>}
       </form>
     </details>
   )
@@ -450,7 +460,7 @@ function KnowledgeTicket({ ticket, revision }) {
   )
 }
 
-function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision,
+function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, viewerId,
   preview, onChanged, RecordTools, areaOrder, onAreaOrder }) {
   const [editing, setEditing] = useState(false)
   const [savingArchive, setSavingArchive] = useState(false)
@@ -517,7 +527,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
         {maintainer?.name || 'Unassigned'}
       </strong>
     </p>}
-    {editing && canAssignMaintainer && <MaintenanceDriForm item={item} revision={revision} onChanged={onChanged} />}
+    {editing && canAssignMaintainer && <MaintenanceDriForm item={item} revision={revision} viewerId={viewerId} onChanged={onChanged} />}
     {editing && canPlace && <KnowledgePlacement item={item} onChanged={onChanged} />}
     {item.summary && <Markdown text={item.summary} />}
     <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
@@ -569,7 +579,7 @@ function sortedAreaEntries(entries, order) {
 }
 
 function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified, areaOrder, onAreaOrder,
-  revision, preview, onChanged, RecordTools }) {
+  revision, preview, viewerId, onChanged, RecordTools }) {
   const currentHref = entry && entryLink(entry)
   return (
     <section className="knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
@@ -580,7 +590,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
         {item && (history && verified
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
           : <KnowledgeEntry key={item.key} item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
-            ticketLink={ticketLink} verified={verified} revision={revision} preview={preview}
+            ticketLink={ticketLink} verified={verified} revision={revision} preview={preview} viewerId={viewerId}
             onChanged={onChanged} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder} />)}
       </>}
     </section>
@@ -675,7 +685,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
         </aside>
         {showDetail ? <KnowledgeDetail key={selected} item={item} entry={entry} ticket={selectedTicket} listHref={listHref}
           entryLink={entryLink} ticketLink={ticketLink} detail={detail} history={history} verified={verified}
-          revision={revision} preview={preview} onChanged={onChanged} RecordTools={RecordTools}
+          revision={revision} preview={preview} viewerId={session.data?.actor?.id} onChanged={onChanged} RecordTools={RecordTools}
           areaOrder={areaOrder} onAreaOrder={onAreaOrder} />
           : <p className="knowledge-selection" id={selected ? 'knowledge-detail' : undefined} tabIndex={selected ? -1 : undefined}>
             {selected ? 'Ticket unavailable.' : 'Select an entry to read it here.'}

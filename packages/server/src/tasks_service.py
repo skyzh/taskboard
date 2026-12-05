@@ -1377,11 +1377,13 @@ def create_app(
     def activity_text(data, command):
         return parse_activity_text(data, command, recommendation=writing_recommendation(data))
 
-    def require_person(key, kind=None, task_id=None):
+    def require_person(key, kind=None, task_id=None, *, project=None):
         person = profiles.get(db(), key)
         if person is None or (kind is not None and person["kind"] != kind):
             raise RequestError("Choose a known assignee who has signed in to this board.", 404)
-        if task_id is not None and (project := require_visible_task(db(), task_id)) is not None:
+        if task_id is not None:
+            project = require_visible_task(db(), task_id)
+        if project is not None:
             require_ring_member(db(), project, person["ledger_key"])
             if person["kind"] == "agent" and not project_agent(person, project):
                 raise RequestError("Choose an agent from this project's roster.")
@@ -4206,6 +4208,11 @@ def create_app(
             if result["linked_work"] and "legacy_work_ids" not in goal.keys():
                 result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal["goal_id"])["items"]
             if evidence is not None:
+                result["can_transfer_owner"] = goal["state"] == "open" and project_writer_in_scope(
+                    g.get("actor"), goal["project"],
+                )
+                if result["can_transfer_owner"]:
+                    result["owner_transfer_advisory"] = goal_outcomes.owner_transfer_advisory(goal, principal)
                 today = now.astimezone(goals.PACIFIC).date().isoformat()
                 result.update(goal_list_evidence.goal_health(connection, goal, principal, today))
                 result["outcome"] = goal_outcomes.presented_outcome(connection, goal, principal, evidence)
@@ -4321,6 +4328,42 @@ def create_app(
             goal_outcomes.materialize_created_goal(connection, goal["project"], number)
             return goal_outcomes.read_for_ticket(connection, number, principal)
         return goal
+
+    def transfer_outcome_owner(actor, goal_id, data, *, ticket=None):
+        principal = actor["ledger_key"]
+        expected_owner = text(data, "expected_owner", maximum=160)
+        new_owner = text(data, "owner", maximum=160)
+        with tasks_storage.write(db()) as connection:
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            project = goal["project"]
+            if not project_writer_in_scope(actor, project):
+                raise RequestError("Goal transfer requires write access to this project.", 403)
+            owner = require_person(new_owner, project=project)
+            note = parse_writing_text(data, "note", recommendation=workflow_settings.effective(
+                connection, project,
+            )["writing_recommendation"])
+            now = ledger.timestamp()
+            try:
+                receipt = goal_outcomes.transfer_owner(
+                    connection, goal, principal, owner, expected_owner=expected_owner, note=note, at=now,
+                )
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if receipt["changed"]:
+                audit.record(connection, scope="private", actor=principal, operation="transfer-goal-owner",
+                             record_type="goal", record_id=receipt["goal_id"], at=now)
+                ledger.bump_revision(connection, project)
+            reference = signed_goal_reference(connection, goal, ticket)
+            label = reference.get("ticket", receipt["goal_id"])
+            return {**reference, **receipt, "receipt": f"{label} · Goal owner transferred"}
+
+    @app.post("/api/v1/goals/<goal_id>/ownership")
+    @app.post("/api/v1/tasks/<ticket>/goal/ownership")
+    def outcome_owner_transfer(goal_id=None, ticket=None):
+        actor = current_actor(required=True, write=True)
+        return transfer_outcome_owner(
+            actor, goal_id, json_body({"owner", "expected_owner", "note", "force_text"}), ticket=ticket,
+        )
 
     def change_outcome_work(principal, goal_id, data, *, goal_ticket=None):
         change = text(data, "change", maximum=6)
@@ -8982,7 +9025,11 @@ def create_app(
         project = project_filter(data)
         with tasks_storage.write(db()) as connection:
             explore_paused = cache(partial(workflow_settings.routine_explore_paused, connection))
-            if offer := goal_offers.read_offer(connection, owner, handoff_id):
+            try:
+                offer = goal_offers.read_offer(connection, owner, handoff_id)
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if offer:
                 require_visible_project(connection, offer["project"])
                 if explore_paused(offer["project"]):
                     raise RequestError(
@@ -9652,6 +9699,9 @@ def create_app(
         if name == "goal-outcome":
             ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             return show_outcome_goal(key, goal_id, ticket=ticket, answer_projection=answer_projection)
+        if name == "transfer-goal-owner":
+            ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
+            return transfer_outcome_owner(actor, goal_id, data, ticket=ticket)
         if name == "goal-reviews":
             ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             return show_outcome_goal_reviews(key, goal_id, data, ticket=ticket)

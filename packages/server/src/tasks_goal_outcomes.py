@@ -382,6 +382,81 @@ def can_edit(db, goal, principal):
     return principal is not None and (principal == goal["owner"] or projects.manages(db, goal["project"], principal))
 
 
+def owner_transfer_advisory(goal, actor):
+    if goal["owner"] != actor:
+        return "This Goal belongs to someone else. Transferring it changes its owner."
+    return None
+
+
+def _goal_evidence_anchor(db, goal):
+    if goal["legacy_task_id"] is not None:
+        return _activity_anchor(db, goal)
+    creation = db.execute("SELECT task_id FROM events WHERE id = ?", (goal["creation_event_id"],)).fetchone()
+    anchor = ledger.find_task(db, creation["task_id"]) if creation else None
+    if anchor is None or projects.row_project(anchor) != goal["project"] or ledger.is_knowledge(anchor):
+        raise ValueError("This Goal needs an Activity anchor in its project to record signed evidence.")
+    return anchor
+
+
+def _check_transfer_destination(db, anchor, kind, recipient):
+    if kind is None:
+        raise ValueError("Choose an active Goal with a current source ticket.")
+    for row in goals.goal_rows(db, [recipient], projects.row_project(anchor), kind):
+        if kind != "milestone" or row["summary"] == anchor["title"]:
+            raise ValueError("The recipient already has a Goal in this project of the same kind and name."
+                             if kind == "milestone" else f"The recipient already has a {kind} Goal in this project.")
+
+
+def transfer_owner(db, goal, actor, recipient, *, expected_owner, note, at):
+    """Change live Goal responsibility within the caller's signed write transaction."""
+    goal_id = goal["goal_id"]
+    if goal["state"] != "open" or returned_to_work(db, goal):
+        raise ValueError("Choose an open Goal to transfer.")
+    if recipient == expected_owner:
+        raise ValueError("Choose a different Goal owner.")
+    anchor = _goal_evidence_anchor(db, goal)
+    transfer = {"goal_id": goal_id, "previous_owner": expected_owner, "owner": recipient}
+    advisory = owner_transfer_advisory({"owner": expected_owner}, actor)
+    if goal["owner"] != expected_owner:
+        event = db.execute("""
+            SELECT id, actor, context FROM events WHERE task_id = ? AND action = 'log'
+              AND json_extract(context, '$.goal_owner_transfer.goal_id') = ?
+            ORDER BY id DESC LIMIT 1
+        """, (anchor["id"], goal_id)).fetchone()
+        if (goal["owner"] == recipient and event is not None and event["actor"] == actor
+                and ledger.event_context(event).get("goal_owner_transfer") == transfer
+                and ledger.event_context(event).get("activity_details") == note):
+            return {**transfer, "event_id": event["id"], "advisory": advisory, "changed": False}
+        raise ValueError("This Goal's owner changed. Refresh the Goal before transferring it.")
+    if goal["legacy_task_id"] is not None:
+        number = anchor["id"]
+        if anchor["dri"] != expected_owner or anchor["state"] in ("done", "closed"):
+            raise ValueError("The Goal and its source ticket must have the same owner and be open.")
+        _check_transfer_destination(db, anchor, ledger.task_goal_kind(db, number), recipient)
+        if "legacy_work_ids" in goal.keys():
+            materialize_created_goal(db, goal["project"], number)
+            goal = bound_to_ticket(db, number)
+            goal_id = goal["goal_id"]
+            transfer["goal_id"] = goal_id
+        # Keep the original signed receipts when the legacy reader begins sourcing new receipts
+        # from the new owner. Preserve elapsed interval history without retiring its current slot.
+        retain_legacy_runs(db, goal)
+        if not (goals.read_work_setup(db, goal_id) or {}).get("review_schedule_id"):
+            schedule = intervals.read(db, number)
+            intervals.preserve_history(db, expected_owner, number, projects.row_reference(anchor),
+                                       schedule, schedule, utc(at))
+        db.execute("UPDATE tasks SET dri = ? WHERE id = ?", (recipient, number))
+    db.execute("UPDATE goal_outcomes SET owner = ? WHERE goal_id = ?", (recipient, goal_id))
+    event_id = ledger.record(
+        db, anchor["id"], "log", actor, anchor["state"], "Goal ownership transferred.",
+        anchor["waiting_on"], [], {
+            "goal_owner_transfer": transfer, "previous_dri": expected_owner, "next_dri": recipient,
+            "activity_details": note,
+        }, at=at,
+    )
+    return {**transfer, "event_id": event_id, "advisory": advisory, "changed": True}
+
+
 def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=None):
     if legacy_work_ids is None:
         selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal_id,)
@@ -643,10 +718,7 @@ def record_assessment(db, goal, assessment, links, request_key, at):
             raise ValueError("The Goal and its source ticket must have the same owner and be open.")
         subject = "ticket"
     else:
-        creation = db.execute("SELECT task_id FROM events WHERE id = ?", (goal["creation_event_id"],)).fetchone()
-        anchor = ledger.find_task(db, creation["task_id"]) if creation else None
-        if anchor is None or projects.row_project(anchor) != goal["project"] or ledger.is_knowledge(anchor):
-            raise ValueError("This goal needs an Activity anchor in its project to record signed evidence.")
+        anchor = _goal_evidence_anchor(db, goal)
         subject = "goal:" + goal["goal_id"]
 
     marker = {"subject": subject, "request_key": request_key}
@@ -881,6 +953,16 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
     } for row in rows]
 
 
+def _receipt_before_transfer(goal_id):
+    return f"""EXISTS (
+        SELECT 1 FROM events AS transfer
+        WHERE transfer.task_id = receipt.task_id AND transfer.action = 'log'
+          AND json_extract(transfer.context, '$.goal_owner_transfer.goal_id') = {goal_id}
+          AND json_extract(transfer.context, '$.goal_owner_transfer.previous_owner') = receipt.recipient
+          AND {ledger.event_time_sql("receipt.observed_at")} <= {ledger.event_time_sql("transfer.at")}
+    )"""
+
+
 def _run_history(db, goal, principal, legacy_ticket):
     goal_id = goal["goal_id"]
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal_id
@@ -930,16 +1012,18 @@ def _run_history(db, goal, principal, legacy_ticket):
         return f"SELECT history.*, NULL AS app_accepted_at FROM ({history}) AS history", parameters
     visible, visible_args = ring1.visibility(db, "anchor.project_prefix", principal)
     return f"""
-        SELECT history.*, receipt.observed_at AS app_accepted_at
-        FROM ({history}) AS history
-        LEFT JOIN goal_wake_receipts AS receipt
-            ON receipt.occurrence_key = history.key AND receipt.recipient = ?
-            AND receipt.task_id = ? AND receipt.acceptance = 'accepted' AND receipt.attempts > 0
-            AND EXISTS (
-                SELECT 1 FROM tasks AS anchor
-                WHERE anchor.id = receipt.task_id AND anchor.project_prefix = ? AND {visible}
-            )
-    """, (*parameters, goal["owner"], goal["legacy_task_id"], goal["project"], *visible_args)
+        WITH history AS ({history})
+        SELECT history.*, (
+            SELECT MIN(receipt.observed_at) FROM goal_wake_receipts AS receipt
+            JOIN tasks AS anchor ON anchor.id = receipt.task_id
+            WHERE receipt.occurrence_key = history.key AND receipt.task_id = ?
+              AND receipt.acceptance = 'accepted' AND receipt.attempts > 0
+              AND (receipt.recipient = COALESCE(completion.actor, ?) OR {_receipt_before_transfer("history.goal_id")})
+              AND anchor.project_prefix = ? AND {visible}
+        ) AS app_accepted_at
+        FROM history
+        LEFT JOIN events AS completion ON completion.id = history.completed_event_id
+    """, (*parameters, goal["legacy_task_id"], goal["owner"], goal["project"], *visible_args)
 
 
 def _present_run(db, goal, row, principal):
@@ -1064,13 +1148,14 @@ def _review_history(db, goal, principal):
     prefix = f"review:{legacy_ticket}:"
     interval_key = intervals.occurrence_pattern(legacy_ticket)
     stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal["goal_id"]
-    # A prior owner needs saved expiry evidence. The current clock and its
-    # receipts can only establish supersession for the current recipient.
+    # Only the current recipient and verified deliveries made before a transfer
+    # can use the current clock to establish supersession.
     return f"""
         WITH history_rows AS MATERIALIZED ({history}),
         accepted_intervals AS MATERIALIZED (
             SELECT receipt.occurrence_key AS key, receipt.recipient, receipt.observed_at,
-                   edit.disposition, cutoff.value AS elapsed_before
+                   edit.disposition, cutoff.value AS elapsed_before,
+                   (receipt.recipient = ? OR {_receipt_before_transfer("?")}) AS current_chain
             FROM goal_wake_receipts AS receipt
             JOIN tasks AS anchor ON anchor.id = receipt.task_id AND anchor.project_prefix = ?
             LEFT JOIN goal_interval_review_history AS edit
@@ -1082,7 +1167,7 @@ def _review_history(db, goal, principal):
         ),
         successor AS (
             SELECT MAX(key) AS key FROM (
-                SELECT key FROM accepted_intervals WHERE recipient = ?
+                SELECT key FROM accepted_intervals WHERE current_chain
                 UNION ALL
                 SELECT key FROM history_rows WHERE completed_at IS NOT NULL AND key LIKE ?
             ) AS observed
@@ -1095,7 +1180,7 @@ def _review_history(db, goal, principal):
             WHERE receipt.key <> ?
               AND (receipt.disposition = 'expired'
                    OR (receipt.disposition IS NULL AND receipt.key < receipt.elapsed_before)
-                   OR (receipt.recipient = ? AND COALESCE(receipt.disposition, '') <> 'interrupted'
+                   OR (receipt.current_chain AND COALESCE(receipt.disposition, '') <> 'interrupted'
                        AND (receipt.key < ? OR receipt.key < successor.key)))
               AND NOT EXISTS (SELECT 1 FROM history_rows WHERE history_rows.key = receipt.key)
         )
@@ -1112,9 +1197,9 @@ def _review_history(db, goal, principal):
           ON schedule.schedule_id = ? AND schedule.legacy = 1
         WHERE receipt.position = 1
     """, (
-        *parameters, goal["project"], intervals.history_cutoff_prefix(task_id), task_id, interval_key,
-        goal["owner"], interval_key,
-        current_key, goal["owner"], current_key, goal["goal_id"], len(prefix) + 1,
+        *parameters, goal["owner"], stored_goal_id, goal["project"], intervals.history_cutoff_prefix(task_id),
+        task_id, interval_key, interval_key,
+        current_key, current_key, goal["goal_id"], len(prefix) + 1,
         f"{stored_goal_id}-review" if stored_goal_id is not None else None,
     )
 
