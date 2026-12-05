@@ -319,10 +319,11 @@ def review_events(events):
         yield event, review
 
 
-def activity_owner(event, current_owner, goal_id):
+def activity_owner(event, current_owner, goal_id, *, index_by_task=False):
     """Recognize signed evidence from a prior owner without changing its actor."""
+    ownership = "events AS ownership INDEXED BY events_task" if index_by_task else "events AS ownership"
     return f"""({event}.actor = {current_owner} OR EXISTS (
-        SELECT 1 FROM events AS ownership
+        SELECT 1 FROM {ownership}
         WHERE ownership.task_id = {event}.task_id AND ownership.id > {event}.id
           AND ownership.action = 'log'
           AND json_extract(ownership.context, '$.goal_owner_transfer.goal_id') = {goal_id}

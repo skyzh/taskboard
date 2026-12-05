@@ -10,6 +10,7 @@ import tasks_goals as goals
 import tasks_goal_intervals as intervals
 import tasks_projects as projects
 import tasks_ring1 as ring1
+import tasks_storage
 from tasks_workflow_settings import routine_explore_paused
 from tasks_recurring import checked_slot, utc, utc_text
 
@@ -384,7 +385,11 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit):
     legacy_key = "json_extract(event.context, '$.goal_occurrence')"
     typed_key = "json_extract(event.context, '$.goal_run.key')"
     completed_at = ledger.event_time_sql("at")
-    owner = goals.activity_owner("event", "ticket.dri", "goal.goal_id")
+    # SQLite otherwise repeats a board-wide scan of log actions for each
+    # older owner's receipt. The existing task index bounds each lookup.
+    owner = goals.activity_owner(
+        "event", "ticket.dri", "goal.goal_id", index_by_task=not isinstance(db, tasks_storage.Postgres),
+    )
     return db.execute(f"""
         WITH completed AS (
             SELECT event.*, COALESCE(run.due_at, json_extract(event.context, '$.goal_review_due_at')) AS review_due_at,
