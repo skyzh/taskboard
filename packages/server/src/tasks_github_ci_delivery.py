@@ -73,10 +73,10 @@ def _summarize(db, project, task_id, source_id, item, rule, checked_at, snapshot
     deadline = datetime.fromisoformat(clock["observed_at"]) + timedelta(seconds=threshold)
     summary = summarize_ci(CIScope(project, task_id, source_id, head), tracked=tracked,
                            attempts=observed.attempts, complete=observed.complete, now=now, deadline=deadline)
-    if summary.delivery_key is None or any(
-        extensions.already_recorded(db, task_id, source_id, f"{summary.delivery_key}:{state}")
-        for state in LEGACY_SUMMARY_STATES
-    ):
+    if summary.delivery_key is None:
+        return 0
+    legacy_keys = [f"{summary.delivery_key}:{state}" for state in LEGACY_SUMMARY_STATES]
+    if any(extensions.already_recorded(db, task_id, source_id, key) for key in legacy_keys):
         return 0
     title = {
         "passed": "All tracked GitHub CI checks passed.",
@@ -92,12 +92,17 @@ def _summarize(db, project, task_id, source_id, item, rule, checked_at, snapshot
     details.extend(f"- {check.name} — current status unverified" for check in summary.unverified_checks)
     if not summary.coverage_complete:
         details[:0] = ["The watcher could not verify complete coverage of the tracked checks.", ""]
-    return int(extensions.record(db, task_id, source_id, summary.delivery_key, {
+    saved = extensions.record(db, task_id, source_id, summary.delivery_key, {
         "kind": "ci-summary", "at": checked_at, "note": title,
         "links": [("GitHub pull request", item.url)],
         "context": {"github_source": item.url, "head_sha": head, "conclusion": summary.state,
                     "coverage_complete": summary.coverage_complete, "activity_details": "\n".join(details)},
-    }, rule.ci_jobs, release_wait=False))
+    }, rule.ci_jobs, release_wait=False)
+    if saved:
+        # A watcher rolled back to the previous delivery format must not repost this revision.
+        for key in legacy_keys:
+            extensions.accept_delivery(db, task_id, source_id, key)
+    return int(saved)
 
 
 def deliver_ci(db, project, task_id, source_id, item, rule, config, checked_at, checks, snapshot):

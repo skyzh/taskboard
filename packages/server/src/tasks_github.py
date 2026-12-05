@@ -728,11 +728,7 @@ def _save_review_comments(db, source, item, review_id, updates, linked, rules, *
             saved += 1
         if policy is not None:
             for update in new:
-                db.execute(
-                    """INSERT INTO extension_deliveries (task_id, source_id, observation)
-                       VALUES (?, ?, ?) ON CONFLICT DO NOTHING""",
-                    (number, source_id, f"activity:{update.delivery_key}"),
-                )
+                extensions.accept_delivery(db, number, source_id, f"activity:{update.delivery_key}")
     return saved
 
 

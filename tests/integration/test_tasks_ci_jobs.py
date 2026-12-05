@@ -367,6 +367,12 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
     test.assertEqual(activity("T-1")[0]["id"], timeout["id"])
     with closing(open_board()) as db:
         test.assertEqual(list(pending(db, 10)), [])
+        receipts = {row["observation"] for row in db.execute(
+            "SELECT observation FROM extension_deliveries WHERE observation LIKE 'ci-summary:%'"
+        )}
+        test.assertEqual(receipts, {f"ci-summary:{revision}{suffix}"
+                                   for revision in ("a" * 40, next_head)
+                                   for suffix in ("", ":passed", ":failed", ":pending_overdue")})
         evidence = db.execute(
             "SELECT evidence FROM github_ci_evidence WHERE receipt_key = ?",
             ("github:ci-job:313:2030-01-01T10:15:00Z",),
