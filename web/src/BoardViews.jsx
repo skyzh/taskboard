@@ -70,7 +70,7 @@ export default function BoardViews({ current, child, reportsHref, projectScope, 
     ['reports', 'Reports'],
     ['board', 'Tasks'],
     ['activity', 'Activity'],
-    ['knowledge', 'Knowledge'],
+    ['knowledge', 'Brain'],
     ['stats', 'Stats'],
     ...(showNotifications ? [['notifications', 'Inbox', 'inbox']] : []),
   ]
