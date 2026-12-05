@@ -8168,9 +8168,25 @@ def create_app(
             avatar=avatar.stream.read(profiles.MAX_AVATAR_BYTES + 1),
         )
 
-    def profile_image(contents, digest):
+    def has_cacheable_profile(owner):
+        principal = actor_key()
+        if principal is None or request.headers.get("Authorization"):
+            return False
+        connection = db()
+        public, public_args = ring1.visibility(connection, "tasks.project_prefix", None)
+        visible, visible_args = ring1.visibility(connection, "tasks.project_prefix", principal)
+        # Restrict freshness to profiles already exposed by ordinary board work.
+        return connection.execute(
+            f"""SELECT 1 FROM tasks WHERE dri = ? AND {ledger.work_records_sql(connection)}
+                AND {public} AND {visible} LIMIT 1""", (owner, *public_args, *visible_args),
+        ).fetchone() is not None
+
+    def profile_image(contents, digest, *, owner=None):
         mimetype = profiles.imported_avatar_mimetype(contents)
         response = send_file(BytesIO(contents), mimetype=mimetype, etag=digest)
+        if owner is not None and has_cacheable_profile(owner):
+            response.headers["Cache-Control"] = "private, max-age=300"
+            response.vary.update(("Cookie", "Authorization"))
         if mimetype == "image/svg+xml":
             response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
         return response
@@ -8191,14 +8207,14 @@ def create_app(
         current_actor()
         row = db().execute(
             """
-            SELECT CASE WHEN avatar_digest = :digest THEN avatar ELSE provider_avatar END AS contents
+            SELECT ledger_key, CASE WHEN avatar_digest = :digest THEN avatar ELSE provider_avatar END AS contents
             FROM board_principals WHERE subject = :subject
                 AND (avatar_digest = :digest OR provider_avatar_digest = :digest)
             """, {"subject": subject, "digest": digest},
         ).fetchone()
         if row is None:
             raise RequestError("Avatar not found.", 404)
-        return profile_image(row["contents"], digest)
+        return profile_image(row["contents"], digest, owner=row["ledger_key"])
 
     def assignee_goal_rows(connection, board, info, owner, project, principal, projection):
         prefixes = {project} if project is not None else set(info["projects"])
@@ -8403,12 +8419,12 @@ def create_app(
     def assignee_avatar(subject, digest):
         current_actor()
         row = db().execute(
-            "SELECT avatar FROM board_assignee_imports WHERE subject = ? AND avatar_digest = ?",
+            "SELECT ledger_key, avatar FROM board_assignee_imports WHERE subject = ? AND avatar_digest = ?",
             (subject, digest),
         ).fetchone()
         if row is None:
             raise NotFound()
-        return profile_image(row["avatar"], digest)
+        return profile_image(row["avatar"], digest, owner=row["ledger_key"])
 
     def assignees(data, *, requester=None):
         paging = page_args(data)
