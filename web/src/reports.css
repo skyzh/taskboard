@@ -613,20 +613,20 @@
 .goal-review-note-empty { color: var(--muted); }
 .recent-goal-activity .event-list { margin-block-end: .65rem; }
 .recent-goal-activity > h2 { padding-block: 0; }
-.goal-activity-row > .inline-media {
+.recent-goal-activity .goal-activity-row > .inline-media {
   align-self: start;
   align-items: center;
   block-size: 1lh;
   margin-block: 0;
 }
-.goal-activity-row h3 { font-size: inherit; }
-.goal-activity-row h3 > a {
+.recent-goal-activity .goal-activity-row h3 { font-size: inherit; }
+.recent-goal-activity .goal-activity-row h3 > a {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.goal-activity-row .event-meta { flex-wrap: nowrap; white-space: nowrap; }
+.recent-goal-activity .goal-activity-row .event-meta { flex-wrap: nowrap; white-space: nowrap; }
 .goal-activity-actor { overflow: hidden; text-overflow: ellipsis; }
 .request-summary-text { font: inherit; }
 .request-summary-meta {
