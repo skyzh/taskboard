@@ -133,7 +133,8 @@ function useFragment(preview) {
         // An empty target can be too close to the initial bottom of the page to align.
         if (loadingSections.length && !anchorFits(scrollTarget)) return false
       }
-      if (target.tabIndex >= 0 || target.hasAttribute('tabindex')) {
+      const directSchedules = id === 'schedules' && !explicitAnchor && navigationKey === 'default'
+      if (!directSchedules && (target.tabIndex >= 0 || target.hasAttribute('tabindex'))) {
         target.focus({ preventScroll: true })
       }
       if (welcome || (base === 'knowledge' && !explicitAnchor)) window.scrollTo(0, 0)

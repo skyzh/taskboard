@@ -413,6 +413,10 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 :is(.board-section-views, .section-index, .back-navigation-link) .navigation-label { text-align: center; }
 .board-section-views a:is(:hover, :focus-visible),
 .board-section-views [aria-current="page"] { color: var(--ink); background: var(--wash); }
+@media (max-width: 44rem) {
+  .tasks-section-views { flex-wrap: nowrap; column-gap: .2rem; overflow-x: auto; }
+  .tasks-section-views a { flex: none; padding-inline: .4rem; white-space: nowrap; }
+}
 .ticket-detail-navigation { margin-block: .55rem 1rem; }
 .task-search-toggle { display: none; }
 .task-search {
@@ -2098,7 +2102,11 @@ p.ticket-heading-kind { margin: .25rem 0; }
 }
 
 .schedule-panel { display: grid; gap: .65rem; }
-.schedule-overview-list { display: grid; min-width: 0; gap: 1rem; }
+.schedule-overview-list { display: grid; align-self: start; min-width: 0; gap: .45rem; }
+.schedule-overview-list .overview-list-row > h2 > a { color: var(--ink); font-weight: var(--weight-emphasis); text-decoration: none; }
+.schedule-overview-list .overview-list-row > h2 > a:is(:hover, :focus-visible) { color: var(--green); }
+.schedule-timing strong { color: var(--ink); }
+.schedule-timing strong time { color: inherit; }
 .schedule-overview-activity { align-self: start; min-width: 0; }
 .schedule-description {
   display: -webkit-box;

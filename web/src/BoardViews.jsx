@@ -22,10 +22,22 @@ const defaultChildren = { board: 'queue', reports: 'summary' }
 
 export function BoardSectionViews({ current, child, reportsHref, projectScope, defaultProject, project,
   sharedProjectViewsAvailable, goalsAvailable = sharedProjectViewsAvailable }) {
+  const navigation = useRef(null)
+  const tasks = current === 'board'
+  useEffect(() => {
+    if (!tasks) return
+    const row = navigation.current
+    const active = row?.querySelector('[aria-current]')
+    if (active) revealLink(row, active)
+  }, [tasks, child, sharedProjectViewsAvailable])
   const links = sectionChildren[current]?.filter(([id, , , access]) => !access || (id === 'goals' ? goalsAvailable : sharedProjectViewsAvailable))
   if (!links) return null
   return (
-    <nav className="board-section-views" aria-label={`${sectionNames[current]} views`}>
+    <nav ref={navigation} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}
+      onFocus={tasks ? event => {
+        const link = event.target.closest('a')
+        if (link) revealLink(event.currentTarget, link)
+      } : undefined}>
       {links.map(([id, label, route, access]) => {
         const scope = access === 'project'
           ? (projectScope === 'all' ? defaultProject : projectScope || project)

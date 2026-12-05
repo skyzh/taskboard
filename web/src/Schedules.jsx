@@ -292,28 +292,30 @@ export function GoalReviewTime({ goal, onChanged }) {
   )
 }
 
-function ScheduleRowIdentity({ schedule, projectName, state }) {
+function ScheduleRowIdentity({ schedule, projectName, state, children }) {
   const owner = scheduleOwner(schedule)
   return <div className="goal-list-meta">
     {state && <strong>{scheduleStates[state]}</strong>}
     <InlineProfile name={owner.name} avatarUrl={owner.profile?.avatar_url} showAvatar={Boolean(owner.id)} />
     <span>{projectName}</span>
+    {children}
   </div>
 }
 
 function GoalScheduleRow({ goal, project, projects, onChanged }) {
   const title = <BoardLink href={goalTicketHref(goal.ticket, project)}>
-    {goal.ticket} · <MarkdownInline text={goal.title} links={false} />
+    <span className="ticket-id">{goal.ticket}</span> <MarkdownInline text={goal.title} links={false} />
   </BoardLink>
   return (
     <OverviewListRow title={title}>
-      <ScheduleRowIdentity schedule={goal} projectName={projectTitle(projects, goal.project)} state={goal.review_schedule?.state} />
-      <div className="goal-list-meta">
+      <div className="goal-list-meta schedule-timing">
+        {goal.review_schedule?.next_at && <strong>Next review <ScheduleDate value={goal.review_schedule.next_at} /></strong>}
         <span>Review schedule <GoalReviewCadence schedule={goal.review_schedule} reviewTime={goal.review_time} showState={false} /></span>
-        {goal.review_schedule?.next_at && <span>Next review <ScheduleDate value={goal.review_schedule.next_at} /></span>}
+      </div>
+      <ScheduleRowIdentity schedule={goal} projectName={projectTitle(projects, goal.project)} state={goal.review_schedule?.state}>
         {goal.recent_reviews?.[0]?.at && <span>Last reviewed <ScheduleDate value={goal.recent_reviews[0].at} /></span>}
         {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time></span>}
-      </div>
+      </ScheduleRowIdentity>
       <ScheduleDescription value={goal.description} />
       {goal.editable === true && <GoalReviewTime goal={goal} onChanged={onChanged} />}
     </OverviewListRow>
@@ -415,16 +417,17 @@ function RecurringScheduleRow({ row, project, projects, allProjects, maintenance
   const lastActivity = schedule.last_reviewed_at ? null : latestRecurringActivity(schedule.recent_occurrences)
   return (
     <OverviewListRow title={title}>
-      <ScheduleRowIdentity schedule={schedule} projectName={projectTitle(projects, scheduleProject)} state={schedule.state} />
-      <div className="goal-list-meta">
+      <div className="goal-list-meta schedule-timing">
+        {schedule.state === 'active' && <strong>Next run <ScheduleDate value={schedule.next_at} /></strong>}
         <span>Cadence {scheduleCadence(schedule.cadence_hours)}</span>
-        {schedule.state === 'active' && <span>Next run <ScheduleDate value={schedule.next_at} /></span>}
+      </div>
+      <ScheduleRowIdentity schedule={schedule} projectName={projectTitle(projects, scheduleProject)} state={schedule.state}>
         {managed && schedule.reusable_ticket && <span>
           Recurring ticket <TaskLink id={schedule.reusable_ticket.id} reference={schedule.reusable_ticket.key} />
         </span>}
         {schedule.last_reviewed_at && <span>Last reviewed <ScheduleDate value={schedule.last_reviewed_at} /></span>}
         {lastActivity && <span>Last activity <ScheduleDate value={lastActivity} /></span>}
-      </div>
+      </ScheduleRowIdentity>
       <ScheduleDescription value={schedule.step} />
       {showHistory && <OccurrenceHistory occurrences={schedule.recent_occurrences} />}
       {editable && <ScheduleControls project={scheduleProject} schedule={schedule}
