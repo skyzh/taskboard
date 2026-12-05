@@ -245,7 +245,7 @@ class TasksServiceTest(BackendTestCase):
 
     def app(self, github=None, session_dir=None, api_origin="https://raft.example.test",
             human_session_installation_id=None, **kwargs):
-        kwargs.setdefault("initial_project", ("T", "Tasks Board"))
+        kwargs.setdefault("initial_project", ("T", "Taskboard"))
         kwargs.setdefault("postgres_dsn", self.postgres_dsn)
         app = create_app(
             None if self.postgres_dsn else self.database,
@@ -1338,7 +1338,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
         browser, owner = self.login(app, "Sam")
         _, project_owner = self.login(app, "Avery")
-        self.cli("register-project", "T", "Tasks Board", "--dri", project_owner)
+        self.cli("register-project", "T", "Taskboard", "--dri", project_owner)
         unsigned = app.test_client()
         origin = {"Origin": ORIGIN}
         settings = "/api/v1/personal-agents"
@@ -3376,7 +3376,7 @@ class TasksServiceTest(BackendTestCase):
         blake, blake_key = self.login(app, "Blake")
         manager, manager_key = self.login(app, "Sam")
         other, other_key = self.login(app, "Quinn")
-        self.cli_in_process("register-project", "T", "Tasks Board", "--dri", manager_key)
+        self.cli_in_process("register-project", "T", "Taskboard", "--dri", manager_key)
         self.cli_in_process("register-project", "COURSE", "Course", "--dri", other_key)
         receipt_file = self.scratch.joinpath("notification-fixture.json")
         path = "/api/v1/notifications/log"
@@ -3506,7 +3506,7 @@ class TasksServiceTest(BackendTestCase):
         blake, blake_key = self.login(app, "Blake")
         manager, manager_key = self.login(app, "Sam")
         other, other_key = self.login(app, "Quinn")
-        self.cli_in_process("register-project", "T", "Tasks Board", "--dri", manager_key)
+        self.cli_in_process("register-project", "T", "Taskboard", "--dri", manager_key)
         self.cli_in_process("register-project", "COURSE", "Course", "--dri", other_key)
         path = "/api/v1/notifications/log"
         receipt_file = self.scratch.joinpath("wake-fixture.json")
@@ -3617,7 +3617,7 @@ class TasksServiceTest(BackendTestCase):
         blake, blake_key = self.login(app, "Blake")
         manager, manager_key = self.login(app, "Sam")
         other, other_key = self.login(app, "Quinn")
-        self.cli_in_process("register-project", "T", "Tasks Board", "--dri", manager_key)
+        self.cli_in_process("register-project", "T", "Taskboard", "--dri", manager_key)
         self.cli_in_process("register-project", "COURSE", "Course", "--dri", other_key)
         path = "/api/v1/notifications/log"
 
@@ -5875,7 +5875,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True)
         avery, owner = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", owner)
+        self.cli("register-project", "T", "Taskboard", "--dri", owner)
         self.cli("register-project", "COURSE", "Example course", "--dri", owner)
         self.action(avery, "create-task", {"title": "Own Ready", "step": "Take the ticket."})
         self.action(avery, "create-task", {"title": "Shared Ready", "step": "Find the owner."})
@@ -6463,7 +6463,7 @@ class TasksServiceTest(BackendTestCase):
         avery, _ = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
         viewer = app.test_client()
-        self.cli("register-project", "T", "Tasks Board", "--dri", "Avery")
+        self.cli("register-project", "T", "Taskboard", "--dri", "Avery")
         self.cli("register-project", "course", "Synthetic course", "--dri", "Blake")
 
         with closing(sqlite3.connect(self.database)) as db:
@@ -7032,7 +7032,7 @@ class TasksServiceTest(BackendTestCase):
     def test_staged_knowledge_moves_before_pagination_only_when_the_proposal_changes(self):
         app = self.app(portal_reader=True)
         writer, writer_id = self.login(app, "Avery")
-        self.cli("register-project", "T", "Tasks Board", "--dri", writer_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", writer_id)
         route = "/api/v1/knowledge"
 
         def page(**filters):
@@ -7097,7 +7097,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True, project_roster=roster)
         manager, manager_id = self.login(app, "Avery")
         agent, agent_id = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
 
         def tag(ticket):
             self.action(agent, "task-tag", {"id": ticket, "action": "add", "tag": "decision-record"})
@@ -7481,7 +7481,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True)
         reader, _ = self.login(app, "Avery")
         manager, manager_key = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_key)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_key)
         self.action(manager, "create-task", {
             "title": "Operations procedure", "step": "Prepare the rule.",
             "brief": "Use sudo only for approved maintenance.",
@@ -7837,7 +7837,7 @@ class TasksServiceTest(BackendTestCase):
         outside_roster, outside_roster_id = self.login(app, "Blake")
         writer, writer_id = self.login(app, "Sam")
         recipient, recipient_id = self.login(app, "Quinn")
-        self.cli("register-project", "T", "Tasks Board", "--dri", owner_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", owner_id)
         self.cli("register-project", "LAB", "Restricted samples", "--dri", owner_id)
         with closing(self.connect()) as db, write(db):
             mark_private(db, "LAB", [owner_id, writer_id, outside_roster_id])
@@ -7905,7 +7905,7 @@ class TasksServiceTest(BackendTestCase):
         blake, blake_id = self.login(app, "Blake")
         reader, _ = self.login(app, "Sam")
         portal = app.test_client()
-        self.cli("register-project", "T", "Tasks Board", "--dri", blake_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", blake_id)
         self.cli("register-project", "COURSE", "Course Board", "--dri", avery_id)
         self.action(avery, "create-task", {"title": "Pilot export", "step": "Collect samples."})
         self.action(avery, "create-task", {
@@ -8069,7 +8069,7 @@ class TasksServiceTest(BackendTestCase):
         avery, avery_id = self.login(app, "Avery")
         blake, blake_id = self.login(app, "Blake")
         sam, sam_id = self.login(app, "Sam")
-        self.cli("register-project", "T", "Tasks Board", "--dri", blake_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", blake_id)
         for kind in ("parked", "decision", "waiting"):
             self.action(avery, "create-task", {"title": kind.capitalize(), "step": "Read the notes."})
         self.action(avery, "advance-task", {
@@ -8355,7 +8355,7 @@ class TasksServiceTest(BackendTestCase):
         avery, avery_id = self.login(app, "Avery")
         blake, blake_id = self.login(app, "Blake")
         manager, manager_id = self.login(app, "Sam")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
         self.action(avery, "create-task", {"title": "Verify samples", "step": "Read the plan."})
         self.action(avery, "advance-task", {
             "id": "T-1", "transition": "start", "note": "Check the samples.",
@@ -8425,7 +8425,7 @@ class TasksServiceTest(BackendTestCase):
         owner, owner_id = self.login(app, "Avery")
         member, _ = self.login(app, "Blake")
         manager, manager_id = self.login(app, "Sam")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
         self.action(owner, "create-task", {"title": "Measure samples", "step": "Prepare the fixture."})
         task = "/api/v1/tasks/T-1"
         self.action(owner, "advance-task", {
@@ -8558,7 +8558,7 @@ class TasksServiceTest(BackendTestCase):
             app = self.app(**options)
             avery, avery_id = self.login(app, "Avery")
             human, human_id = self.login(app, "Sam")
-            self.cli("register-project", "T", "Tasks Board", "--dri", human_id)
+            self.cli("register-project", "T", "Taskboard", "--dri", human_id)
             cookie = human.get_cookie("raft_board_session", domain=urlsplit(ORIGIN).hostname, path=BASE + "/")
             self.assertEqual(cookie.max_age, 604800)
             self.assertEqual(avery.get_cookie(
@@ -10047,7 +10047,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("`./tasks --shared capabilities`", self.shared_cli(owner, "context")[1])
         teammate, teammate_key = self.login(app, "Blake")
         self.cli("register-project", "COURSE", "Example course", "--dri", owner_key)
-        self.cli("register-project", "T", "Tasks Board", "--dri", teammate_key)
+        self.cli("register-project", "T", "Taskboard", "--dri", teammate_key)
         for project, client in (("COURSE", owner), ("T", teammate)):
             created = self.action(client, "create-task", {
                 "title": f"{project} work", "step": "Read the fixture.", "project": project,
@@ -10267,7 +10267,7 @@ class TasksServiceTest(BackendTestCase):
     def test_shared_cli_read_guidance_preserves_plain_and_json_results(self):
         app = self.app(portal_reader=True)
         owner, owner_key = self.login(app, "Avery")
-        self.cli("register-project", "T", "Tasks Board", "--dri", owner_key)
+        self.cli("register-project", "T", "Taskboard", "--dri", owner_key)
         self.cli("register-project", "COURSE", "Example course", "--dri", owner_key)
         self.action(owner, "create-task", {"title": "Sample work", "step": "Read the fixture."})
         self.action(owner, "recurring-add", {
@@ -10460,7 +10460,7 @@ class TasksServiceTest(BackendTestCase):
         manager, manager_id = self.login(app, "Sam")
         agent, _ = self.login(app, "Avery")
         other, _ = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
         self.cli("register-project", "LAB", "Sample lab", "--dri", manager_id)
         path = "/api/v1/projects/T/field-guidance"
         default = self.call(agent, path).json["prompts"]["goal-review"]
@@ -10747,7 +10747,7 @@ class TasksServiceTest(BackendTestCase):
     def test_review_only_offer_uses_review_guidance_for_a_keep_exploring_goal(self):
         app = self.app(portal_reader=True)
         owner, owner_id = self.login(app, "Avery")
-        self.cli("register-project", "T", "Tasks Board", "--dri", owner_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", owner_id)
         scope = {"project": "T"}
         ticket, day = "T-1", "2030-04-01"
         review_prompt = "Review the sample evidence and save the assessment."
@@ -11040,7 +11040,7 @@ class TasksServiceTest(BackendTestCase):
         manager, manager_id = self.login(app, "Sam")
         owner, _ = self.login(app, "Avery")
         reviewer, reviewer_id = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
         self.cli("register-project", "LAB", "Sample lab", "--dri", manager_id)
         path = "/api/v1/projects/T/field-guidance"
         prompts = {
@@ -11100,7 +11100,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True, agent_guidance=load(configuration))
         manager, manager_id = self.login(app, "Sam")
         agent, _ = self.login(app, "Avery")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
         self.cli("register-project", "COURSE", "Sample course", "--dri", manager_id)
         path = "/api/v1/projects/T/field-guidance"
         self.call(app.test_client(), path, status=401)
@@ -11195,7 +11195,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True, agent_guidance=load(configuration))
         manager, manager_id = self.login(app, "Sam")
         reader, _ = self.login(app, "Avery")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
         self.cli("register-project", "LAB", "Sample lab", "--dri", manager_id)
         path = "/api/v1/projects/T/field-guidance"
         baseline = self.call(reader, path).json
@@ -11261,7 +11261,7 @@ class TasksServiceTest(BackendTestCase):
         board_manager, board_manager_id = self.login(app, "Sam")
         project_manager, project_manager_id = self.login(app, "Avery")
         member, _ = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", project_manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", project_manager_id)
         self.cli("register-project", "LAB", "Sample lab", "--dri", board_manager_id)
         self.cli("register-project", "SECRET", "Private fixture", "--dri", project_manager_id)
         with closing(self.connect()) as db, write(db):
@@ -11332,7 +11332,7 @@ class TasksServiceTest(BackendTestCase):
         manager, manager_id = self.login(app, "Sam")
         avery, avery_id = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
         self.cli("register-project", "LAB", "Sample lab", "--dri", manager_id)
         guidance = "/api/v1/projects/T/field-guidance"
         name = "inbox-follow-up"
@@ -11383,7 +11383,7 @@ class TasksServiceTest(BackendTestCase):
         manager, manager_id = self.login(app, "Sam")
         avery, avery_id = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager_id)
         guidance_path = "/api/v1/projects/T/field-guidance"
         settings = {"prompt": "inbox-follow-up", "guidance": "Use the original sample thread."}
         self.call(manager, guidance_path, method="PUT", json=settings)
@@ -13325,7 +13325,7 @@ class TasksServiceTest(BackendTestCase):
         events = self.action(blake, "task-activity", query_string={"id": "T-2"})["items"]
         followups = [event for event in events if event["action"] == "resume"]
         self.assertEqual(len(followups), 1)
-        self.assertEqual((followups[0]["actor"], followups[0]["context"]), ("Tasks Board", {}))
+        self.assertEqual((followups[0]["actor"], followups[0]["context"]), ("Taskboard", {}))
         public = json.dumps(events)
         self.assertNotIn(reply["answer"], public)
         self.assertNotIn(sam_id, public)
@@ -17299,7 +17299,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True)
         owner, owner_id = self.login(app, "Avery")
         peer, peer_id = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", owner_id)
+        self.cli("register-project", "T", "Taskboard", "--dri", owner_id)
         self.cli("register-project", "COURSE", "Example course", "--dri", owner_id)
         self.allow_long_parks("T", "COURSE")
 
@@ -17774,7 +17774,7 @@ class TasksServiceTest(BackendTestCase):
         avery, owner = self.login(app, "Avery")
         sam, manager = self.login(app, "Sam")
         blake, _ = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", manager)
+        self.cli("register-project", "T", "Taskboard", "--dri", manager)
         self.call(sam, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Restricted examples", "visibility": "ring1",
         })
@@ -18977,7 +18977,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True, raft_channel_lookup=lookup)
         manager, owner = self.login(app, "Avery")
         teammate, _ = self.login(app, "Blake")
-        self.cli("register-project", "T", "Tasks Board", "--dri", owner)
+        self.cli("register-project", "T", "Taskboard", "--dri", owner)
         path = "/api/v1/projects/T/raft-channel"
         unconfigured = {"project": "T", "state": "unconfigured", "channel": None}
         self.assertEqual(self.call(manager, path).get_json(), unconfigured)
@@ -19010,7 +19010,7 @@ class TasksServiceTest(BackendTestCase):
     def test_project_channel_is_unavailable_without_raft_verification(self):
         app = self.app(portal_reader=True)
         manager, owner = self.login(app, "Avery")
-        self.cli("register-project", "T", "Tasks Board", "--dri", owner)
+        self.cli("register-project", "T", "Taskboard", "--dri", owner)
         path = "/api/v1/projects/T/raft-channel"
         self.assertEqual(self.call(manager, path).get_json(), {"project": "T", "state": "unavailable", "channel": None})
         self.call(manager, path, method="PUT", json={"channel_id": str(UUID(int=65))}, status=503)
@@ -19026,7 +19026,7 @@ class TasksServiceTest(BackendTestCase):
         teammate, _ = self.login(app, "Blake")
         human, _ = self.login(app, "Sam")
         unsigned = app.test_client()
-        self.cli("register-project", "T", "Tasks Board", "--dri", owner)
+        self.cli("register-project", "T", "Taskboard", "--dri", owner)
         action = "raft-channel-show"
         project = {"project": "T"}
         direct_path = "/api/v1/projects/T/raft-channel"
@@ -19070,7 +19070,7 @@ class TasksServiceTest(BackendTestCase):
         manager, identity = self.login(app, "Avery")
         teammate, _ = self.login(app, "Blake")
         portal = app.test_client()
-        self.cli("register-project", "T", "Tasks Board", "--dri", identity)
+        self.cli("register-project", "T", "Taskboard", "--dri", identity)
         self.cli("register-project", "COURSE", "Fixture course", "--dri", identity)
         path, course = "/api/v1/projects/T/links", "/api/v1/projects/COURSE/links"
         github = {"kind": "github", "url": "https://github.com/example/source", "name": "example/source"}
@@ -19113,7 +19113,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True, public_raft_channel_urls=configured)
         manager, identity = self.login(app, "Avery")
         reader = app.test_client()
-        self.cli("register-project", "T", "Tasks Board", "--dri", identity)
+        self.cli("register-project", "T", "Taskboard", "--dri", identity)
         self.cli("register-project", "COURSE", "Fixture course", "--dri", identity)
         path = "/api/v1/projects/T/links"
         raft = {"kind": "raft", "url": url, "name": "fixture/proj-fixture"}

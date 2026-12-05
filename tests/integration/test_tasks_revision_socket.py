@@ -30,7 +30,7 @@ class RevisionWebSocketTest(unittest.TestCase):
             reserved.bind(("127.0.0.1", 0))
             self.port = reserved.getsockname()[1]
         config = Path(state.name) / "server.toml"
-        config.write_text("[initial_project]\nprefix = 'T'\ntitle = 'Tasks Board'\n", encoding="utf-8")
+        config.write_text("[initial_project]\nprefix = 'T'\ntitle = 'Taskboard'\n", encoding="utf-8")
         env = {key: value for key, value in os.environ.items() if not key.startswith("TASKS_")}
         env.update(TASKS_PUBLIC_URL=ORIGIN + "/tasks", TASKS_PORTAL_UPSTREAM_TOKEN=PORTAL.decode())
         self.process = subprocess.Popen(

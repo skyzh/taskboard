@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run selected Tasks Board fixtures from a pinned, disposable artifact copy."""
+"""Run selected Taskboard fixtures from a pinned, disposable artifact copy."""
 
 import argparse
 import hashlib
@@ -228,7 +228,7 @@ def main():
     parser.add_argument("--artifact", type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--suite", action="append", choices=(*PYTHON_TESTS, "revision", "tls-restart"), required=True)
-    parser.add_argument("--python", default=sys.executable, help="Interpreter with Tasks Board test dependencies")
+    parser.add_argument("--python", default=sys.executable, help="Interpreter with Taskboard test dependencies")
     parser.add_argument("--node", default="node")
     parser.add_argument("--node-modules", type=Path, help="Installed dependencies for the revision fixture")
     parser.add_argument("--tls-launcher", type=Path, help="Trusted disposable restart launcher")

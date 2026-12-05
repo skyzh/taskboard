@@ -28,7 +28,7 @@ class Ring1Test(service.BackendTestCase):
         shared, shared_id = fixture.login(app, "Blake")
         member, member_id = fixture.login(app, "Avery")
         with closing(open_board()) as db, write(db):
-            register(db, "T", "Tasks Board", shared_id)
+            register(db, "T", "Taskboard", shared_id)
         call(sam, PROJECTS, method="POST", json={
             "prefix": "LAB", "title": "Fictional restricted project", "visibility": "ring1",
         })

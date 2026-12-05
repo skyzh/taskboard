@@ -127,7 +127,7 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
     outsider, _ = fixture.login(app, "Casey")
     human, _ = fixture.login(app, "Quinn")
     with open_board() as db, write(db):
-        register(db, "T", "Tasks Board", manager_key)
+        register(db, "T", "Taskboard", manager_key)
         register(db, "QUIET", "Unprocessed sample", manager_key)
         register(db, "LAB", "Restricted sample", teammate_key)
         mark_private(db, "LAB", [manager_key, teammate_key])
@@ -231,7 +231,7 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
 def link_projects_to_pull(fixture, app, open_board, other_projects):
     manager, key = fixture.login(app, "Avery")
     with open_board() as db, write(db):
-        register(db, "T", "Tasks Board", key)
+        register(db, "T", "Taskboard", key)
         for project in other_projects:
             register(db, project, project, key)
     for project in ("T", *other_projects):
@@ -380,7 +380,7 @@ class ExtensionHealthTest(fixtures.BackendTestCase):
         app = self.board.app(portal_reader=True, personal_agent_tailnet_subject=subject)
         manager, key = self.board.login(app, "Sam")
         with self.open_board() as db, write(db):
-            register(db, "T", "Tasks Board", key)
+            register(db, "T", "Taskboard", key)
         browser_path = "/api/v1/projects/T/extension-health"
         self.board.call(manager, browser_path)
 

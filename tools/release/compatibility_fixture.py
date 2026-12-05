@@ -145,7 +145,7 @@ def serve_fixture(source, database, certificate, key, browser):
         provider.callback_url = origin + MOUNT + "/auth/callback"
     options = {"dist": Path(browser) / "web" / "dist"} if browser else {}
     if "initial_project" in signature(create_app).parameters:
-        options["initial_project"] = ("T", "Tasks Board")
+        options["initial_project"] = ("T", "Taskboard")
     if os.environ.get("TASKBOARD_COMPAT_PROJECT_ADMIN") == "1":
         options["project_admin_subject"] = provider.people["Sam"]["sub"]
     if os.environ.get("TASKBOARD_COMPAT_RAFT_CHANNEL") == "1":

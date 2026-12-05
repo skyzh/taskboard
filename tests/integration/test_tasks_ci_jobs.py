@@ -167,7 +167,7 @@ class GitHubCIJobsTest(fixtures.BackendTestCase):
         owner, owner_id = fixture.login(app, "Avery")
         reviewer, reviewer_id = fixture.login(app, "Blake")
         with closing(fixture.connect()) as db, write(db):
-            register(db, "T", "Tasks Board", owner_id)
+            register(db, "T", "Taskboard", owner_id)
         pull = "https://github.com/example/board/pull/4"
         pending_at = "2030-01-01T10:00:00Z"
         completed_at = "2030-01-01T10:01:00Z"
@@ -231,7 +231,7 @@ def replay_ci_reporting_modes(test, fixture, app, open_board):
 
     owner, owner_id = fixture.login(app, "Avery")
     with closing(open_board()) as db, write(db):
-        register(db, "T", "Tasks Board", owner_id)
+        register(db, "T", "Taskboard", owner_id)
         register(db, "LAB", "Separate Board", owner_id)
     pull = "https://github.com/example/board/pull/4"
     for project in ("T", "LAB"):
