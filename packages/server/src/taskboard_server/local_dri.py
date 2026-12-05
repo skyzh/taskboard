@@ -35,6 +35,7 @@ SCHEMA = (
 LEASE = timedelta(minutes=6)
 WATCHER_REQUIRED = "local_dri_watcher_required"
 QUESTION_REQUIRED = "Use the local question prompt for a Local DRI's human questions."
+DELIVERY_ACTION = "local-dri-delivery"
 
 
 def ensure_schema(db):
@@ -105,6 +106,26 @@ def owned(db, owner, *, project=None):
          "human_questions": row["human_questions"], "watcher_ready": bool(row["expires_at"] and row["expires_at"] > instant)}
         for row in rows
     ]
+
+
+def delivery_registrations(db, project, server, *, actor=None, before=None, limit=20):
+    rows = db.execute("""
+        SELECT local.actor AS id, local.name
+        FROM local_dris AS local
+        JOIN board_principals AS profile ON profile.ledger_key = local.actor
+        WHERE local.project = ? AND profile.server_id = ? AND profile.kind = 'agent'
+          AND local.actor = COALESCE(?, local.actor) AND local.actor > ?
+          AND NOT EXISTS (SELECT 1 FROM project_dri_removals AS removal
+                          WHERE removal.project = local.project AND removal.principal = local.actor)
+          AND (NOT EXISTS (SELECT 1 FROM project_ring1 WHERE project = local.project)
+               OR EXISTS (SELECT 1 FROM project_ring1_members AS membership
+                          WHERE membership.project = local.project AND membership.principal = local.actor))
+        ORDER BY local.actor LIMIT ?
+    """, (project, server, actor, before or "", limit + 1)).fetchall()
+    return {
+        "items": [dict(row) for row in rows[:limit]],
+        "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
+    }
 
 
 def mark_watcher(db, actor, watcher, requester):

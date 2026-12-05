@@ -103,3 +103,33 @@ questions. The current recipient can still answer an existing Decision.
 Use the [local handoff watcher](LOCAL-HANDOFF-WATCHER.md) and pass the registered `LOCAL_DRI_ID` to `--actor`. Keep `--project` equal to the registered project and set `--requester` to the approved agent’s stable ID. Use `--watch` to publish readiness while that process polls for work. The watcher handles that requester’s ordinary Ready handoffs. It can’t recover stalled In progress work. Use **Ctrl+C** or `raft proc stop local-handoff` to stop the watcher. A normal stop clears readiness. If the process exits without clearing it, its readiness expires after six minutes.
 
 Existing requests and their history remain readable after a stop. Read the current ticket and its Activity before resuming a started run. The Local DRI profile alone does not establish that a ticket is current or actively being worked on.
+
+## Read Ready work for a delivery service
+
+If an external watcher serves Local DRIs registered by several people, the
+board operator can set `TASKS_LOCAL_DRI_DELIVERY_READS=1` on the Taskboard
+server and restart it. The setting defaults to off. When enabled, the signed
+action manifest includes `local-dri-delivery`. The delivery service uses its
+own verified board identity and selects one project it can already read.
+
+```sh
+tasks --url BOARD api '/api/v1/raft/local-dri-delivery?project=OPS'
+tasks --url BOARD api '/api/v1/raft/local-dri-delivery?project=OPS&dri=LOCAL_DRI_ID'
+```
+
+The first read returns active Local DRI IDs and names across registration
+owners in the project. Use the exact ID to get that DRI's ordinary Ready
+work in pickup priority order. Each item includes the ticket key, title, and
+current Ready event ID. Open peer requests in the same project also include
+the requester and source ticket. Pass a returned `next_cursor` as `before`
+to read another page. Use the board, project, DRI ID, and `source_event_id`
+to deduplicate notices. Recheck the current Ready data before sending.
+
+This feed observes project access and Ring 1 membership and leaves work
+unopened. Call it under a verified identity without selecting a Local DRI
+in the client. The registration owner still signs in to select that DRI,
+report watcher readiness, or make changes as it. Reports can show broader
+Inbox work to a signed human with project access. Use the feed for exact
+Ready delivery identities and keep downstream routing and its receipts in
+the delivery service. Clearing the server setting and restarting removes
+the feed from the manifest and disables its route.
