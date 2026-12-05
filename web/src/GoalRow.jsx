@@ -38,13 +38,14 @@ function rowEvidence(goal) {
   return [updated, 'Updated']
 }
 
-function GoalRowEvidence({ evidence, label, note, pendingDone, reviewed }) {
+function GoalRowEvidence({ evidence, label, note, pendingDone, reviewed, fallbackHref }) {
   if (!evidence.at && !pendingDone) return null
-  return <div className="goal-row-evidence" data-reviewed={reviewed || undefined}>
-    <GoalEvidenceDate evidence={evidence} label={label} />
+  const Evidence = reviewed ? 'p' : 'div'
+  return <Evidence className="goal-row-evidence" data-reviewed={reviewed || undefined}>
+    <GoalEvidenceDate evidence={evidence} label={label} fallbackHref={fallbackHref} />{' '}
     {note ? <span className="goal-row-evidence-note"><MarkdownInline text={note} links={false} /></span>
       : pendingDone && <span className="goal-row-evidence-note">{pendingDoneExplanation}</span>}
-  </div>
+  </Evidence>
 }
 
 export default function GoalRow({ goal, href, projectName, showCreated, summary = false, heading: Heading = 'h2' }) {
@@ -55,11 +56,12 @@ export default function GoalRow({ goal, href, projectName, showCreated, summary 
   const mode = goal.advance_mode === 'idle' && ticket ? 'Keep exploring' : advanceModes[goal.advance_mode]
   const profile = goal.owner_profile || goal.profile
   const [evidence, label, note] = rowEvidence(goal)
+  const evidenceHref = label === 'Updated' ? href : undefined
   return <li className="goal-summary-row">
     <Heading className="goal-row-heading">
       {ticket && <><BoardLink className="goal-row-ticket" href={taskHref(ticket)}
         aria-label={`Open goal ticket ${ticket}`}>{ticket}</BoardLink>{' '}</>}
-      {href ? <BoardLink href={href}>{title}</BoardLink> : title}{' '}
+      {href ? <BoardLink className="goal-row-title" href={href}>{title}</BoardLink> : title}{' '}
       <PriorityCue priority={goal.priority} />
     </Heading>
     <div className="goal-list-meta goal-row-meta">
@@ -70,9 +72,9 @@ export default function GoalRow({ goal, href, projectName, showCreated, summary 
       {mode && <span>{mode}</span>}
       {projectName && <span>{projectName}</span>}
       {showCreated && goal.created_at && <span>Created <ReportTime at={goal.created_at} /></span>}
-      {summary && <GoalEvidenceDate evidence={evidence} label={label} fallbackHref={href} />}
+      {summary && <GoalEvidenceDate evidence={evidence} label={label} fallbackHref={evidenceHref} />}
     </div>
     {!summary && <GoalRowEvidence evidence={evidence} label={label} note={note}
-      pendingDone={goal.health_status === 'pending_done'} reviewed={Boolean(goal.latest_review?.at)} />}
+      pendingDone={goal.health_status === 'pending_done'} reviewed={Boolean(goal.latest_review?.at)} fallbackHref={evidenceHref} />}
   </li>
 }
