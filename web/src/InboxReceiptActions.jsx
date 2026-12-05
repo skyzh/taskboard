@@ -172,8 +172,8 @@ export default function InboxReceiptActions({
 
   if (actionBar) {
     const { primary, defer, advance } = actionBar
-    const replyActions = showNext && Boolean(advance?.form)
-    const offerNext = showNext && (!replyActions || Boolean(next))
+    const groupedActions = showNext && Boolean(advance)
+    const offerNext = showNext && (!groupedActions || Boolean(next))
     const tooltip = queue.data && !next && !queue.lastError && !queue.pending ? empty : undefined
     const advanceDisabled = Boolean(advance?.disabled || checking || disabled
       || (pass && queue.data?.actionable_count === 0))
@@ -187,19 +187,18 @@ export default function InboxReceiptActions({
       </button>
     )
     return <footer className="acknowledgment-footer">
-      <div className={replyActions ? 'acknowledgment-actions acknowledgment-actions--reply' : 'acknowledgment-actions'}
+      <div className={groupedActions ? 'acknowledgment-actions acknowledgment-actions--advance' : 'acknowledgment-actions'}
         role="group" aria-label="Inbox actions">
         {primary?.(checking)}
-        {replyActions && advanceButton}
+        {advanceButton}
         {defer && <ReminderDate key={defer.path} {...defer} deferAsk acknowledgment disabled={defer.disabled || checking} />}
         {offerNext && <button className="acknowledgment-action acknowledgment-next" type="button"
-          aria-label={replyActions ? 'Skip to next Inbox item' : 'Next inbox item'}
+          aria-label={groupedActions ? 'Skip to next Inbox item' : 'Next inbox item'}
           data-tooltip={tooltip} aria-disabled={!next || checking || disabled ? true : undefined}
           aria-busy={checking || undefined} onClick={next ? openNext : undefined}>
           <ArrowRight size={19} aria-hidden="true" />
-          <span>{replyActions ? 'Skip' : 'Next'}</span>
+          <span>{groupedActions ? 'Skip' : 'Next'}</span>
         </button>}
-        {!replyActions && advanceButton}
       </div>
       {count !== undefined && <p className="event-meta acknowledgment-count" aria-live="polite">
         {count != null ? `${count} in inbox` : ''}
