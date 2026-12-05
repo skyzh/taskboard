@@ -1136,6 +1136,26 @@ function renderLog(items, linked, fragment = 'event-18-log') {
   return renderToStaticMarkup(React.createElement(WorkLog, { requested: 18, fragment }))
 }
 
+test('Activity shows routine events by default and treats the old detail option as redundant', () => {
+  const creation = { ...selected, id: 19, action: 'create', label: 'Created', note: '', headline: '' }
+  const started = { ...selected, id: 20, action: 'start', label: 'Started', note: '', headline: '' }
+  for (const fragment of ['activity?project=T', 'activity?project=T&detail=all']) {
+    fixture.state = []
+    fixture.resources = {}
+    fixture.pages = { '/activity': (filters, options) => {
+      assert.deepEqual(filters, { project: 'T', actor: '', action: '', detail: 'all', omit_deleted: true, remaining_count: true })
+      assert.deepEqual(options, { limit: 100, moreLimit: 20 })
+      return { data: { items: [started, creation], next_cursor: 19 }, loadMore() {} }
+    } }
+    const markup = renderToStaticMarkup(React.createElement(WorkLog, { fragment, project: 'T' }))
+    assert.match(markup, /id="event-20-log".*?>Started<\/span>.*?href="#event-20-log"/s)
+    assert.match(markup, /id="event-19-log".*?>Created<\/span>.*?href="#event-19-log"/s)
+    assert.match(markup, /data-active="false">Filters<\/button>/)
+    assert.match(markup, /aria-label="Load more activity"/)
+    assert.doesNotMatch(markup, /Include routine activity|Clear filters/)
+  }
+})
+
 test('the directly linked event stays visible when filters return no rows', () => {
   const markup = renderLog([], { data: selected }, 'event-18-log?actor=Taylor&action=done')
   assert.match(markup, /Linked event/)
@@ -1149,7 +1169,7 @@ test('the directly linked event stays visible when filters return no rows', () =
 
 test('the Checkpoint filter writes to the URL and restores the Activity request', () => {
   const changes = []
-  const fragment = 'event-18-log?actor=Morgan'
+  const fragment = 'event-18-log?actor=Morgan&hide_requests=true&detail=all'
   fixture.state = []
   fixture.pages = { '/activity': { data: { items: [selected] } } }
   fixture.resources = {}
@@ -1163,13 +1183,15 @@ test('the Checkpoint filter writes to the URL and restores the Activity request'
   }
   const initial = renderToStaticMarkup(React.createElement(ChangeFilter))
   assert.match(initial, /<option value="checkpoint">Checkpoint<\/option>/)
-  assert.deepEqual(changes, [['event-18-log?actor=Morgan&action=checkpoint', false]])
+  assert.deepEqual(changes, [['event-18-log?actor=Morgan&action=checkpoint&hide_requests=true', false]])
   const hash = '#' + changes[0][0]
-  assert.equal(signInReturn(hash), '/activity/events/18?actor=Morgan&action=checkpoint')
+  assert.equal(signInReturn(hash), '/activity/events/18?actor=Morgan&action=checkpoint&hide_requests=true')
 
   fixture.pages = {
     '/activity': filters => {
-      assert.deepEqual(filters, { scope: 'all', actor: 'Morgan', action: 'checkpoint', detail: 'all', omit_deleted: true })
+      assert.deepEqual(filters, {
+        scope: 'all', actor: 'Morgan', action: 'checkpoint', detail: 'all', omit_deleted: true, hide_requests: true,
+      })
       return { data: { items: [] } }
     },
   }
