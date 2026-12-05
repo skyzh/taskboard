@@ -440,10 +440,33 @@ test('ticket watch offers three modes and reads legacy watch status', () => {
   }
 })
 
+test('Goal detail reuses the backing ticket watch and retains its saved mode during refresh', () => {
+  const path = '/tasks/T-7/goal'
+  const goal = {
+    goal_id: 'G-1', ticket: 'T-7', project: 'T', title: 'Watch goal reviews', state: 'open', watch_mode: 'summary_only',
+  }
+  const render = (data, signedIn = true) => {
+    fixture.resources[path] = { data: { goal: data }, pending: true }
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(Goals, { ticket: 'T-7', project: 'T', signedIn }))
+  }
+  try {
+    const select = watchSelect(render(goal), 'T-7')
+    assert.match(select, /aria-busy="true"/)
+    assert.match(select, /value="summary_only" selected=""/)
+    assert.doesNotMatch(select, /\sdisabled=""/)
+    assert.equal(watchSelect(render(goal, false), 'T-7'), undefined)
+    assert.equal(watchSelect(render({ ...goal, ticket: null }), 'T-7'), undefined)
+  } finally {
+    delete fixture.resources[path]
+  }
+})
+
 test('Reports Watching offers ticket delivery without changing person watches or section order', () => {
   const tasks = [
     { id: 7, key: 'T-7', title: 'Quiet watch', state: 'ready', watch_mode: 'summary_only' },
     { id: 8, key: 'T-8', title: 'Legacy watch', state: 'ready' },
+    { id: 10, key: 'T-10', title: 'Watched goal', state: 'ready', goal_kind: 'dated', watch_mode: 'summary_only' },
   ]
   const current = { id: 9, key: 'T-9', title: 'Current work', state: 'in_progress' }
   fixture.pages['/reports'] = { data: { items: [{
@@ -457,6 +480,9 @@ test('Reports Watching offers ticket delivery without changing person watches or
     }))
     assert.match(watchSelect(markup, 'T-7'), /value="summary_only" selected=""/)
     assert.match(watchSelect(markup, 'T-8'), /value="summary_and_inbox" selected=""/)
+    assert.match(watchSelect(markup, 'T-10'), /value="summary_only" selected=""/)
+    assert.match(markup, /href="#task-T-10\?view=goal&amp;project=T"[^>]*>.*?Watched goal/)
+    assert.match(markup, /href="#task-7"[^>]*>.*?Quiet watch/)
     assert.equal(watchSelect(markup, 'T-9'), undefined)
     assert.match(markup, /<button[^>]*aria-label="Unwatch Avery"[^>]*><svg(?=[^>]*aria-hidden="true")[^>]*class="[^"]*lucide-eye-off[^"]*"/)
     assert.match(markup, /class="report-watching-work".*class="report-owner-section report-owner-watched".*class="report-owner-section report-owner-current"/)
@@ -2846,6 +2872,39 @@ test('both request modes keep participants in place when the same ask receives a
     assert.match(legacy, /Request from Raft agent to Responder unavailable/)
     assert.match(legacy, /lucide-arrow-right/)
     assert.doesNotMatch(legacy, /lucide-arrow-left|123456789abc/)
+  }
+})
+
+test('both request modes show one participant only for matching signed identities', () => {
+  const requester = 'raft:agent:12345678-1234-1234-1234-123456789abc'
+  const other = 'raft:agent:12345678-1234-1234-1234-123456789abd'
+  const profile = { name: 'Avery', avatar_url: '/avatar/avery' }
+  const ask = {
+    id: 'peer:1', source_key: 'T-1', request_key: 'T-2', request_title: 'Check the exported totals',
+    requester, recipient: requester, requester_profile: profile, recipient_profile: profile,
+    next_owner: requester, next_owner_profile: profile, phase: 'asked',
+  }
+  const render = (item, mode) => {
+    fixture.state = [mode]
+    fixture.pages = { '/reports/request-log': { data: { items: [item] } } }
+    return renderToStaticMarkup(React.createElement(QueuedAsks, { project: 'T', viewer: { id: requester } }))
+  }
+
+  for (const mode of ['compact', 'verbose']) {
+    const opened = render(ask, mode)
+    assert.match(opened, /Self-request by Avery/)
+    assert.equal((opened.match(/class="inline-profile request-person"/g) || []).length, 1)
+    assert.doesNotMatch(opened, /lucide-arrow-(left|right)|Next for Avery/)
+
+    const returned = render({ ...ask, phase: 'acknowledgment', response: { id: 42 } }, mode)
+    assert.match(returned, /Response to self-request by Avery/)
+    assert.equal((returned.match(/class="inline-profile request-person"/g) || []).length, 1)
+    assert.match(returned, /href="#event-42-log">Review response<\/a>/)
+
+    const namesakes = render({ ...ask, recipient: other, next_owner: other }, mode)
+    assert.match(namesakes, /Request from Avery to Avery/)
+    assert.equal((namesakes.match(/class="inline-profile request-person"/g) || []).length, 2)
+    assert.match(namesakes, /lucide-arrow-right/)
   }
 })
 
