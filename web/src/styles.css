@@ -410,7 +410,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   font-size: .85rem;
   text-decoration: none;
 }
-.board-section-views .navigation-label { text-align: center; }
+:is(.board-section-views, .section-index, .back-navigation-link) .navigation-label { text-align: center; }
 .board-section-views a:is(:hover, :focus-visible),
 .board-section-views [aria-current="page"] { color: var(--ink); background: var(--wash); }
 .ticket-detail-navigation { margin-block: .55rem 1rem; }

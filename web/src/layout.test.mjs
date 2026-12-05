@@ -197,7 +197,7 @@ test('the ticket heading puts the Goal label between its ID and Back to Tasks', 
   for (const [kind, label] of [['standing', 'Standing goal'], ['dated', 'Milestone']]) {
     const markup = ticket({ goal: { kind, tickets: [] } })
     assert.match(markup, new RegExp(
-      `class="ticket-id">T-42</span><span class="ticket-heading-kind">${label}</span></p><a [^>]*class="navigation-link back-link">`,
+      `class="ticket-id">T-42</span><span class="ticket-heading-kind">${label}</span></p><a [^>]*class="navigation-link back-navigation-link back-link">`,
     ))
     assert.match(markup, /<span>Back to Tasks<\/span>.*<h1 id="task-heading-/)
     assert.equal((markup.match(/class="ticket-heading-kind"/g) || []).length, 1)
@@ -283,14 +283,14 @@ test('a search result ticket returns to the exact query and keeps its project ti
   const query = 'Inventory & taxes 50%?'
   const ticket = render(`#task-COURSE-1?${new URLSearchParams({ 'from-search': query })}`)
   assert.match(ticket, /<article id="task-COURSE-1"/)
-  const back = ticket.match(/<a href="([^"]+)" class="navigation-link back-link">/)?.[1]
+  const back = ticket.match(/<a href="([^"]+)" class="navigation-link back-navigation-link back-link">/)?.[1]
   assert.equal(new URLSearchParams(back.slice(1)).get('search'), query)
   assert.doesNotMatch(ticket, /Back to Tasks/)
   assert.match(render(back), /<h1 id="search-results">Results for/)
   const scoped = render(`#task-COURSE-1?${new URLSearchParams({
     'from-search': query, 'search-type': 'ticket', 'search-project': 'COURSE',
   })}`)
-  const scopedBack = scoped.match(/<a href="([^"]+)" class="navigation-link back-link">/)?.[1]?.replaceAll('&amp;', '&')
+  const scopedBack = scoped.match(/<a href="([^"]+)" class="navigation-link back-navigation-link back-link">/)?.[1]?.replaceAll('&amp;', '&')
   assert.deepEqual(Object.fromEntries(new URLSearchParams(scopedBack.slice(1))),
     { search: query, type: 'ticket', project: 'COURSE' })
 })
@@ -309,7 +309,7 @@ test('a Taskboard ticket returns to Taskboard from a course queue', () => {
   const ticket = renderToStaticMarkup(React.createElement(TaskDetail, {
     id: 42, preferredProject: 'COURSE', session: {},
   }))
-  const backLink = ticket.match(/<a href="([^"]+)" class="navigation-link back-link">/)?.[1]
+  const backLink = ticket.match(/<a href="([^"]+)" class="navigation-link back-navigation-link back-link">/)?.[1]
   assert.equal(backLink, '#project=T')
   assert.match(render(backLink), /Loading projects…/)
 })

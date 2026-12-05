@@ -1,6 +1,6 @@
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
+import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
@@ -802,7 +802,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const loadingAttention = decisionRequest === undefined && ((session.pending && !session.data)
     || (attention.pending && !attention.data && !attention.error))
   const decisionsReturnHref = decisionPass ? askInboxReturnHref(decisionProject, decisionPass) : decisionsHref(decisionProject)
-  const returnToDecisions = <BoardLink className="decision-return" href={decisionsReturnHref}>Return to Inbox</BoardLink>
+  const returnToDecisions = <BackLink className="decision-return" href={decisionsReturnHref}>Return to Inbox</BackLink>
   const decisionReceipt = <InboxReceiptActions project={decisionProject} revision={revision} showReturn={false} actionBar={{}}
     pass={decisionPass} after={decisionPass && { kind: 'decision', id: decisionRequest }} showAskCount />
   const viewerId = session.data?.actor?.id
@@ -897,7 +897,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} longTitle={longTicketTitle}
         goalLabel={!knowledge && record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
         kind={knowledge ? 'Knowledge' : undefined}
-        backLink={<NavigationLink className="back-link" href={backHref}><NavigationLabel>{backLabel}</NavigationLabel></NavigationLink>}
+        backLink={knowledge && !fromSearch && !fromDecision
+          ? <NavigationLink className="back-link" href={backHref}><NavigationLabel>{backLabel}</NavigationLabel></NavigationLink>
+          : <BackLink className="back-link" href={backHref}>{backLabel}</BackLink>}
         actions={<>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
           <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
