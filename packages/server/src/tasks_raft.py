@@ -921,7 +921,7 @@ def register_actions(app: Flask, *, public_url: str, client_id: str,
     public_base = f"{origin}{mount}"
     manifest = {
         "schema": "raft-agent-manifest.v0",
-        "name": "Tasks Board",
+        "name": "Taskboard",
         "description": ("Manage your tasks, worker runs, watches, and assignee profile. "
                         "Local DRI context reports its project and identity-specific action limits."),
         "service": client_id,

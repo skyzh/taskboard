@@ -49,7 +49,7 @@ class InboxWakeTest(service.BackendTestCase):
         return self.avery.invoke("my-inbox-wake", {"scope": "all", "include_occurrences": "true"})
 
     def test_app_delivery_prompt_validation_and_project_inheritance(self):
-        self.fixture.cli("register-project", "T", "Tasks Board", "--dri", self.sam_id)
+        self.fixture.cli("register-project", "T", "Taskboard", "--dri", self.sam_id)
         self.fixture.cli("register-project", "OPS", "Fixture operations", "--dri", self.sam_id)
         path = "/api/v1/projects/T/field-guidance"
         payload = {"prompt": "app-delivery", "guidance": "Verify the signed sample.\nCheck Inbox."}

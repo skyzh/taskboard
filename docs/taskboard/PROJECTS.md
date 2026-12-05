@@ -1,11 +1,11 @@
-# Register a project in Tasks Board
+# Register a project in Taskboard
 
 A project gives its tasks a stable prefix and one accountable project DRI. The assignee of an individual task and each assigned review worker remain independent of that DRI. The original board is project `T`. Its saved task numbers, links, citations, event IDs and subscriptions retain their original meaning.
 
 Register a project on a disposable copy first. Run the operator command against the initialized ledger, with the exact ledger key of a verified DRI for a shared board:
 
 ```sh
-./tasks --db /path/to/disposable.sqlite3 register-project T "Tasks Board" --dri "Existing Ledger Key"
+./tasks --db /path/to/disposable.sqlite3 register-project T "Taskboard" --dri "Existing Ledger Key"
 ./tasks --db /path/to/disposable.sqlite3 register-project COURSE "Synthetic Course" --dri "Existing Ledger Key"
 ```
 

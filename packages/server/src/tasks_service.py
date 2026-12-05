@@ -7440,7 +7440,7 @@ def create_app(
                     note = ("Continue now that the request was canceled." if cancel
                             else "Continue now that the request is handled.")
                     ready_event = ledger.record(
-                        connection, linked_task, "resume", "Tasks Board", "ready", note, None, [], at=settled_at,
+                        connection, linked_task, "resume", "Taskboard", "ready", note, None, [], at=settled_at,
                     )
                     connection.execute(
                         "UPDATE attention_wait_links SET ready_event_id = ? WHERE request_id = ?",
@@ -10914,7 +10914,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             return app
         if witness is not None:
             app.wsgi_app = witness.wrap(app.wsgi_app)
-        print(f"Tasks board at {url.rstrip('/')}/", flush=True)
+        print(f"Taskboard at {url.rstrip('/')}/", flush=True)
         if websocket_revisions:
             serve_revision_socket(app, listener, witness=witness, runtime_stage_probe=stage_probe)
         else:

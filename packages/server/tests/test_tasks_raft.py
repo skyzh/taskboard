@@ -42,6 +42,7 @@ class RaftActionRoutesTest(unittest.TestCase):
         self.assertEqual(response.mimetype, "application/json")
         manifest = response.json
         self.assertEqual(manifest["schema"], "raft-agent-manifest.v0")
+        self.assertEqual(manifest["name"], "Taskboard")
         self.assertEqual(manifest["service"], CLIENT_ID)
         self.assertEqual(manifest["app_origin"], ORIGIN)
         self.assertEqual(manifest["execution"], {"mode": "http_api", "base_url": ORIGIN})

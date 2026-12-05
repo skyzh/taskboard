@@ -35,7 +35,7 @@ def replay_settings(test, board, app, open_board):
     viewer, viewer_key = board.login(app, "Blake")
     anonymous = app.test_client()
     with open_board() as db, write(db):
-        register(db, "T", "Tasks Board", manager_key)
+        register(db, "T", "Taskboard", manager_key)
         register(db, "LAB", "Restricted fixture", viewer_key)
         mark_private(db, "LAB", [viewer_key])
 
@@ -107,7 +107,7 @@ def replay_settings(test, board, app, open_board):
 def replay_bundled_revision(test, board, app, open_board):
     manager, manager_key = board.login(app, "Avery")
     with open_board() as db, write(db):
-        register(db, "T", "Tasks Board", manager_key)
+        register(db, "T", "Taskboard", manager_key)
     link_ticket(board, manager, "T")
     requests = []
     mergeable = True
@@ -292,7 +292,7 @@ def replay_health_upgrade(test, board, open_app, open_board):
 def replay_inherited_config_restart(test, board, open_app, open_board):
     manager, manager_key = board.login(open_app(BUNDLED), "Avery")
     with open_board() as db, write(db):
-        register(db, "T", "Tasks Board", manager_key)
+        register(db, "T", "Taskboard", manager_key)
     draft = board.call(manager, CONFIG).json
     test.assertEqual((draft["revision"], draft["settings"]), (0, DEFAULTS))
 

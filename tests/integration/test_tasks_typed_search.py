@@ -21,7 +21,7 @@ def replay_typed_search(case, fixture, app, open_board):
     reader, _ = fixture.login(app, "Blake")
     anonymous = app.test_client()
     with closing(open_board()) as db, write(db):
-        register(db, "T", "Tasks Board", author_id)
+        register(db, "T", "Taskboard", author_id)
         register(db, "OPS", "Fictional operations", author_id)
     call(admin, "/api/v1/projects", method="POST", json={
         "prefix": "LAB", "title": "Fictional restricted project", "visibility": "ring1",

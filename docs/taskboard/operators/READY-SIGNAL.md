@@ -1,6 +1,6 @@
 # Ticket-linked Ready signal
 
-The one-shot command finds newly eligible work for one exact Tasks Board owner and keeps its delivery state in a private local outbox. It uses the same current-state rule as the Ready queue. Each signal carries the existing ledger event ID and a direct task link.
+The one-shot command finds newly eligible work for one exact Taskboard owner and keeps its delivery state in a private local outbox. It uses the same current-state rule as the Ready queue. Each signal carries the existing ledger event ID and a direct task link.
 
 ## Exercise a disposable fixture
 

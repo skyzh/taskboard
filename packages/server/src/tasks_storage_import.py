@@ -105,7 +105,10 @@ def copy_snapshot(source, tables, settings, connection):
             if destination.execute(f"SELECT 1 FROM {identifier(table)} LIMIT 1").fetchone():
                 raise ValueError("Use an empty PostgreSQL Taskboard schema.")
     existing = destination.execute("SELECT prefix, title, dri FROM projects").fetchall()
-    if [tuple(row) for row in existing] not in ([], [(projects.DEFAULT, projects.LEGACY_TITLE, None)]):
+    empty_projects = [
+        [(projects.DEFAULT, title, None)] for title in (projects.DEFAULT_TITLE, projects.LEGACY_TITLE)
+    ]
+    if existing and [tuple(row) for row in existing] not in empty_projects:
         raise ValueError("Use an empty PostgreSQL Taskboard schema.")
     if "projects" in tables:
         destination.execute("DELETE FROM projects")

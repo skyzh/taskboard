@@ -50,7 +50,7 @@ def parse_board_url(value):
     url = urlsplit(value)
     if (url.scheme != "https" or not url.hostname or url.username is not None
             or "?" in value or "#" in value or any(character.isspace() for character in value)):
-        raise argparse.ArgumentTypeError("use the exact credential-free HTTPS Tasks Board URL")
+        raise argparse.ArgumentTypeError("use the exact credential-free HTTPS Taskboard URL")
     return value.rstrip("/")
 
 

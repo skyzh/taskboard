@@ -2753,7 +2753,7 @@ test('Summary uses the route’s assignee filter, including when the project has
 
 test('All projects shows one assignee and one request log with project-specific links', () => {
   const projects = [
-    { prefix: 'T', title: 'Tasks Board' },
+    { prefix: 'T', title: 'Taskboard' },
     { prefix: 'DEMO', title: 'Demo project' },
     { prefix: 'EMPTY', title: 'Empty project' },
   ]
@@ -2794,9 +2794,9 @@ test('All projects shows one assignee and one request log with project-specific 
   assert.equal((markup.match(/class="report-owner"/g) || []).length, 1)
   assert.equal((markup.match(/id="request-log-title"/g) || []).length, 1)
   assert.equal((markup.match(/<h1 id="reports">Reports<\/h1>/g) || []).length, 1)
-  assert.match(markup, /class="report-project-label">Tasks Board<\/span>/)
+  assert.match(markup, /class="report-project-label">Taskboard<\/span>/)
   assert.match(markup, /class="report-project-label">Demo project<\/span>/)
-  assert.match(markup, /href="#project=T&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Tasks Board \(3\)/)
+  assert.match(markup, /href="#project=T&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Taskboard \(3\)/)
   assert.match(markup, /href="#project=DEMO&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Demo project \(4\)/)
   assert.match(markup, /href="#task-DEMO-1"/)
   assert.match(markup, /href="#task-DEMO-2"[^>]*>Review the sample/)

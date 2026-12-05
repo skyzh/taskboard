@@ -1120,7 +1120,7 @@ class RecurringFixtureTest(unittest.TestCase):
 
     def test_project_setup_retry_and_schedule_edits_preserve_occurrence_ids(self):
         self.command("add", "Existing backlog", "--dri", "Avery", "--step", "Check the backlog.")
-        self.command("register-project", "T", "Tasks Board", "--dri", "Avery")
+        self.command("register-project", "T", "Taskboard", "--dri", "Avery")
         fallback = json.loads(self.command("maintenance-show", "T", "--by", "Avery"))
         self.assertIsNone(fallback["schedule"])
         registration = (

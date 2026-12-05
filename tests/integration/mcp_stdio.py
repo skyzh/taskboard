@@ -2458,7 +2458,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn((params["label"], params["url"]),
                                   [(link["label"], link["url"]) for link in event["links"]])
                     subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
-                                    "register-project", "T", "Tasks Board", "--dri", actor],
+                                    "register-project", "T", "Taskboard", "--dri", actor],
                                    check=True, capture_output=True, timeout=15)
                     entry = io_action(origin, "create-knowledge", cookie=cookie, data={
                         "project": "T", "title": "Sample policy", "brief": "Use the previous threshold.",
@@ -3031,7 +3031,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 origin, cookie, database, environment = mounted
                 actor = seed(python, ROOT, origin, cookie, database)
                 subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
-                                "register-project", "T", "Tasks Board", "--dri", actor],
+                                "register-project", "T", "Taskboard", "--dri", actor],
                                check=True, capture_output=True, timeout=15)
                 with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
                     blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]

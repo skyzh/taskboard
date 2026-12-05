@@ -51,7 +51,7 @@ def replay_ask_policy(test, board, app, open_board):
     recipient, sam = board.login(app, "Sam")
     _, quinn = board.login(app, "Quinn")
     with closing(open_board()) as db, write(db):
-        projects.register(db, "T", "Tasks Board", peer_key)
+        projects.register(db, "T", "Taskboard", peer_key)
         projects.register(db, "LAB", "Other fixtures", peer_key)
         for prefix in ("T", "LAB"):
             save(db, prefix, 0, POLICY)
