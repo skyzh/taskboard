@@ -651,7 +651,6 @@ def record_due(db, as_of, *, recorded_at, project=None):
         includes_advance = (
             schedule["action"] == "review"
             and setup.get("advance_mode") == "with_review"
-            and setup.get("review_schedule_id") == schedule_id
         )
         due = None if schedule["combined_pending"] else next_at(schedule, start)
         while due is not None and utc(due) <= as_of and (stop_after is None or utc(due) < stop_after):
@@ -1361,9 +1360,13 @@ def presented_schedules(db, goal, now, *, legacy_ticket, legacy_completions=None
     return schedules
 
 
+def visible_schedules(db, goal, principal, now):
+    return presented_schedules(db, goal, now, legacy_ticket=_legacy_ticket(db, goal, principal))
+
+
 def presented_schedule(db, goal, principal, schedule_id, now):
-    schedules = presented_schedules(db, goal, now, legacy_ticket=_legacy_ticket(db, goal, principal))
-    return next((schedule for schedule in schedules if schedule["schedule_id"] == schedule_id), None)
+    return next((schedule for schedule in visible_schedules(db, goal, principal, now)
+                 if schedule["schedule_id"] == schedule_id), None)
 
 
 def work_setup_review_summary(db, task_id, schedule_id, *, now=None):

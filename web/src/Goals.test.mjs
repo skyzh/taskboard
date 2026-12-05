@@ -43,7 +43,7 @@ test('links a ticket-owned Review to its schedule control and keeps native sched
   assert.doesNotMatch(content([review]), /<summary>Edit schedule<\/summary>/)
   const reader = content([review, native], false)
   assert.match(reader, /href="#task-T-1">Review schedule on T-1<\/a>/)
-  assert.doesNotMatch(reader, /Who advances the goal|Continuously when idle/)
+  assert.doesNotMatch(reader, /Who advances the goal|Keep exploring when idle/)
   assert.doesNotMatch(reader, /<summary>(Edit|Add) schedule<\/summary>/)
   const publicGoal = content([review, native], false, false)
   assert.match(publicGoal, /Daily at <time dateTime="09:30">09:30<\/time>/)
@@ -64,7 +64,7 @@ test('native Advance implies Advance and Review and paused intervals keep their 
   assert.equal((html.match(/Next run<\/dt>/g) || []).length, 1)
 
   const idle = content([], false, true, { owner: 'Avery', idle_advance: { enabled: true } })
-  assert.match(idle, /Saved schedule<\/dt><dd>Advance and Review<\/dd>.*Advance cadence<\/dt><dd>Continuously when idle<\/dd>/)
+  assert.match(idle, /Saved schedule<\/dt><dd>Advance and Review<\/dd>.*Advance cadence<\/dt><dd>Keep exploring when idle<\/dd>/)
   assert.doesNotMatch(idle, /No schedules yet|Next run|<summary>Add schedule<\/summary>/)
 })
 
@@ -114,15 +114,15 @@ test('idle setup distinguishes bounded and unbounded choices in the saved schedu
   const setup = { advance_owner: 'agent', advance_mode: 'idle', stopping_criterion: null }
   const goal = { owner: 'Avery', legacy_ticket: 'T-1', work_setup: setup, can_edit_work_setup: true }
   const unbounded = content([review], false, true, goal)
-  assert.match(unbounded, /Saved schedule<\/dt><dd>Advance and Review<\/dd>.*Advance cadence<\/dt><dd>Continuously when idle<\/dd>/)
-  assert.match(unbounded, /<option value="idle" selected="">Continuously when idle<\/option>/)
+  assert.match(unbounded, /Saved schedule<\/dt><dd>Advance and Review<\/dd>.*Advance cadence<\/dt><dd>Keep exploring when idle<\/dd>/)
+  assert.match(unbounded, /<option value="idle" selected="">Keep exploring when idle<\/option>/)
   assert.doesNotMatch(unbounded, /name="stopping_criterion"/)
 
   const bounded = { ...goal, work_setup: { ...setup, stopping_criterion: 'Verify all three results.' } }
   const editor = content([review], false, true, bounded)
-  assert.match(editor, /Advance cadence<\/dt><dd>Continuously when idle with a stop condition<\/dd>/)
+  assert.match(editor, /Advance cadence<\/dt><dd>Keep exploring when idle with a stop condition<\/dd>/)
   assert.match(editor, /Keep exploring until<\/dt><dd>Verify all three results\.<\/dd>/)
-  assert.match(editor, /<option value="idle_with_condition" selected="">Continuously when idle with a stop condition<\/option>/)
+  assert.match(editor, /<option value="idle_with_condition" selected="">Keep exploring when idle with a stop condition<\/option>/)
   const conditionInput = editor.match(/<input[^>]*name="stopping_criterion"[^>]*>/)?.[0] || ''
   assert.match(conditionInput, /required=""/)
   assert.match(conditionInput, /value="Verify all three results\."/)
@@ -131,6 +131,18 @@ test('idle setup distinguishes bounded and unbounded choices in the saved schedu
   assert.doesNotMatch(reader, /Edit Goal schedule|name="stopping_criterion"/)
 
   const standalone = content([review], false, true, { ...goal, legacy_ticket: null })
-  assert.match(standalone, /<option value="idle" selected="">Continuously when idle<\/option>/)
+  assert.match(standalone, /<option value="idle" selected="">Keep exploring when idle<\/option>/)
   assert.doesNotMatch(standalone, /idle_with_condition|name="stopping_criterion"/)
+})
+
+test('additional timed schedules use the primary Review time zone', () => {
+  const secondReview = { ...native, schedule_id: 'S-2', local_time: '16:00' }
+  const setup = { advance_owner: 'agent', advance_mode: 'with_review',
+    review: { local_time: '09:30', time_zone: 'America/New_York' } }
+  const html = content([review, secondReview], true, true, {
+    work_setup: setup, can_edit_work_setup: true, legacy_ticket: 'T-1',
+  })
+  assert.match(html, /Add a schedule for each extra daily Review or Advance time, or for a fixed interval/)
+  assert.match(html, /<summary>Add schedule<\/summary>.*name="time_zone"[^>]+value="America\/New_York"/)
+  assert.match(html, /Daily at <time dateTime="16:00">16:00<\/time>/)
 })

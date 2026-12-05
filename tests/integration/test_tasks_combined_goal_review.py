@@ -60,9 +60,9 @@ def replay_combined_review(test, board, app, connect):
 
     # The owner may be busy when the next scheduled slot arrives.
     later_due = "2030-04-01T22:00:00Z"
-    ordinary, = tick(later_due)
+    secondary, = tick(later_due)
     test.assertEqual({row["key"]: row["includes_advance"] for row in actionable(later_due)}, {
-        key: True, ordinary["key"]: False,
+        key: True, secondary["key"]: True,
     })
     with patch("tasks_core.timestamp", return_value=later_due):
         board.action(peer, "start-goal-run", params, status=403)
@@ -70,9 +70,9 @@ def replay_combined_review(test, board, app, connect):
         test.assertEqual(started["started_at"], later_due)
 
     third_due = "2030-04-02T02:00:00Z"
-    ordinary, = tick(third_due)
+    test.assertEqual(tick(third_due), [])
     test.assertEqual({row["key"]: row["includes_advance"] for row in actionable(third_due)}, {
-        key: True, ordinary["key"]: False,
+        key: True, secondary["key"]: True,
     })
     completed_at = "2030-04-02T02:10:00Z"
     assessment = {"status": "on_track", "reason": "Advance and Review verified the sample.",
@@ -86,10 +86,10 @@ def replay_combined_review(test, board, app, connect):
         detail = board.action(owner, "goal-outcome", query_string=schedule_ref)
         test.assertEqual(detail["assessment"]["event_id"], receipt["event_id"])
         test.assertEqual(detail["assessment"]["at"], completed_at)
-        run, = (row for row in detail["runs"] if row["includes_advance"])
+        run, = (row for row in detail["runs"] if row["key"] == key and row["includes_advance"])
         test.assertEqual((run["key"], run["completed_event_id"]), (key, receipt["event_id"]))
         reviews = board.action(owner, "goal-reviews", query_string=schedule_ref)["items"]
-        review, = (row for row in reviews if row["includes_advance"])
+        review, = (row for row in reviews if row["key"] == key and row["includes_advance"])
         test.assertEqual(review["result"]["event_id"], receipt["event_id"])
         test.assertEqual(review["result"]["assessment"], assessment)
     test.assertEqual(tick(completed_at), [])
@@ -113,3 +113,35 @@ class CombinedGoalReviewTest(fixtures.BackendTestCase):
         self.addCleanup(board.doCleanups)
         replay_combined_review(self, board, board.app(portal_reader=True),
                                board.connect)
+
+    def test_simultaneous_review_schedules_have_distinct_idempotent_occurrences(self):
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        owner, _ = board.login(board.app(portal_reader=True), "Avery")
+        schedule = {
+            "action": "review", "state": "active", "cadence": "daily",
+            "time_zone": "America/Los_Angeles", "local_time": "09:00",
+        }
+        with patch("tasks_core.timestamp", return_value="2030-04-01T15:00:00Z"):
+            ticket = board.action(owner, "save-goal", {
+                "kind": "standing", "summary": "Advance and review the fictional outcome.",
+                "initial_advance": "with_review",
+            })["ticket"]
+            first = board.action(owner, "save-goal-schedule", {"ticket": ticket, **schedule})
+            second = board.action(owner, "save-goal-schedule", {"ticket": ticket, **schedule})
+
+        self.assertNotEqual(first["schedule_id"], second["schedule_id"])
+        self.assertEqual(first["goal_id"], second["goal_id"])
+        due = "2030-04-01T16:00:00Z"
+        expected = {f"review:{item['goal_id']}:{item['schedule_id']}:{due}" for item in (first, second)}
+        with closing(board.connect()) as db, tasks_storage.write(db):
+            issued = outcomes.record_due(db, due, recorded_at=due, project="T")
+            self.assertEqual(len(issued), 2)
+            self.assertEqual({row["key"] for row in issued}, expected)
+            self.assertEqual(outcomes.record_due(db, due, recorded_at=due, project="T"), [])
+
+        with patch("tasks_core.timestamp", return_value=due):
+            detail = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual({run["key"]: run["includes_advance"] for run in detail["runs"]},
+                             dict.fromkeys(expected, True))
