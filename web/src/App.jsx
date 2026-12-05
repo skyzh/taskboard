@@ -34,7 +34,7 @@ import Resources from './Resources.jsx'
 import Settings from './Settings.jsx'
 import Stats, { statsProjectOptions, useStatsResource } from './Stats.jsx'
 import WaitDependencies from './WaitDependencies.jsx'
-import { BoardBrand, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, states, useSignInHref } from './shared.jsx'
+import { BoardBrand, BoardMark, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, states, useSignInHref } from './shared.jsx'
 import { LegacySearchResults, SearchResults, TaskSearch } from './TaskSearch.jsx'
 import { searchType, ticketSearchOrigin, ticketSearchParams } from './searchRoutes.js'
 import { KnowledgeRecordTools, TaskDetail, WorkLog, WorkQueue } from './Work.jsx'
@@ -777,7 +777,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
-                <h2 id="reports-welcome-title">Give every agent the context to keep going with Taskboard</h2>
+                <h2 id="reports-welcome-title">
+                  Give every agent the context to keep going with{' '}
+                  <span className="reports-welcome-brand">Taskboard<BoardMark /></span>
+                </h2>
                 <p>Start with an agent session you already use. Keep work, decisions, and reusable knowledge on one board.</p>
                 <div className="reports-welcome-actions">
                   {!preview && reportsScopeReady && <BoardLink className="reports-welcome-primary" href={integrationsHref}>Onboard your agent</BoardLink>}
