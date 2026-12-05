@@ -613,6 +613,12 @@
 .goal-review-note-empty { color: var(--muted); }
 .recent-goal-activity .event-list { margin-block-end: .65rem; }
 .recent-goal-activity > h2 { padding-block: 0; }
+.goal-activity-row > .inline-media {
+  align-self: start;
+  align-items: center;
+  block-size: 1lh;
+  margin-block: 0;
+}
 .goal-activity-row h3 { font-size: inherit; }
 .goal-activity-row h3 > a {
   display: block;
