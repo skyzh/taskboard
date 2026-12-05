@@ -95,7 +95,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "transfer-goal-owner": ("POST", "expected_owner note owner", "force_text goal_id ticket"),
             "change-ticket-goal": ("POST", "ticket change", "deadline completion_check"),
             "save-goal-assessment": ("POST", "assessment url", "ticket goal_id label request_key"),
-            "goal-reviews": ("GET", "", "goal_id ticket before limit"),
+            "goal-reviews": ("GET", "", "goal_id ticket before limit event_id"),
             "change-goal-work": ("POST", "ticket change", "goal_id goal_ticket"),
             "save-goal-work-setup": ("POST", "review", "goal_id ticket advance_owner advance_mode advance_schedule stopping_criterion"),
             "start-goal-run": ("POST", "key", "goal_id ticket"),

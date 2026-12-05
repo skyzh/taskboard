@@ -567,6 +567,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const reportsScopeReady = allReports || !requestedReportsProject || Boolean(visibleProjects)
   const showAllReports = view === 'reports' && hasProjectChoices && allProjectRead
   const reportsPending = Boolean((allReports || requestedReportsProject) && projectsPending)
+  const goalsSessionPending = showGoals && !preview && !hasSession && sessionResource.pending
   const pageLoading = sessionResource.pending || (projectsPending && (scopePending || (view === 'reports' && reportsPending)))
   const reportsMode = reportsPending ? (fragment || 'reports-all')
     : reportFragment(allProjectRead ? 'all' : reportsProject,
@@ -842,7 +843,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               ? <ResourceStatus resource={sessionResource} label="your session" />
               : <p className="section-message" role="status">This view is available on shared boards.</p>}
           </>}
-          {view === 'reports' && !unavailableProjectView && (reportsPending
+          {view === 'reports' && !unavailableProjectView && (reportsPending || goalsSessionPending
             ? <section className="reports" aria-labelledby="reports">
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="Reports" />
