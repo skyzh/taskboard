@@ -1,13 +1,12 @@
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
-import { Eye, EyeOff, ListFilter } from 'lucide-react'
+import { ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate } from './Overview.jsx'
 import { entryHref, StagedWork, StageKnowledgeForm, TicketKnowledgeLinks } from './Knowledge.jsx'
 import { AttentionRequestRows, useAttentionRequestsPage } from './AttentionRequests.jsx'
-import ButtonTooltip from './ButtonTooltip.jsx'
 import ChecklistEdit from './ChecklistEdit.jsx'
 import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer, QuestionPrompt } from './DecisionForm.jsx'
@@ -37,6 +36,7 @@ import TaskTags from './TaskTags.jsx'
 import TaskTransition from './TaskTransition.jsx'
 import TaskWaitReview from './TaskWaitReview.jsx'
 import TicketFields from './TicketFields.jsx'
+import TicketWatchControl, { ticketWatchMode } from './TicketWatchControl.jsx'
 import RolloutStatus from './RolloutStatus.jsx'
 import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
@@ -464,51 +464,16 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
   )
 }
 
-function TicketHeadingActions({ watchId, revision, onChanged, children }) {
-  const path = watchId == null ? null : `/tasks/${watchId}/watch`
+function TicketHeadingActions({ watchId, watchLabel, revision, onChanged, children }) {
+  const path = watchId == null ? null : `/tasks/${encodeURIComponent(watchId)}/watch`
   const state = useResource(path, revision)
-  const [saving, setSaving] = useState(false)
-  const [failure, setFailure] = useState(null)
-  const watching = state.data?.watching
-  const busy = saving || state.pending
   if (!path && !children) return null
-
-  async function toggle() {
-    if (busy) return
-    if (state.error) {
-      state.retry()
-      return
-    }
-    if (watching == null) return
-    setSaving(true)
-    setFailure(null)
-    try {
-      await request(path, { body: { watch: !watching } })
-      onChanged()
-    } catch (error) {
-      setFailure(error.message)
-    } finally {
-      setSaving(false)
-    }
-  }
-  const label = state.lastError ? 'Retry watch status' : watching ? 'Unwatch' : 'Watch'
   return (
-    <>
-      <div className="ticket-heading-actions">
-        {path && <ButtonTooltip content="New ticket updates appear in Inbox, where you can mark them read.">
-          <button type="button" className="ticket-watch-toggle" aria-label={label}
-            aria-pressed={state.lastError ? undefined : watching} aria-disabled={busy || undefined}
-            aria-busy={busy || undefined} onClick={toggle}>
-            {watching ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
-          </button>
-        </ButtonTooltip>}
-        {children}
-      </div>
-      {state.lastError && <p className="ticket-watch-error" role="alert">
-        Unable to load watch status. {state.lastError.message}
-      </p>}
-      {failure && <p className="ticket-watch-error" role="alert">{failure}</p>}
-    </>
+    <div className="ticket-heading-actions">
+      {path && <TicketWatchControl key={path} path={path} label={watchLabel} mode={ticketWatchMode(state.data)}
+        pending={state.pending} error={state.lastError} onRetry={state.retry} onChanged={() => onChanged()} />}
+      {children}
+    </div>
   )
 }
 
@@ -923,6 +888,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         actions={<>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
           <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
+            watchLabel={`Watch delivery for ${taskLabel(id, task?.key)}`}
             revision={revision} onChanged={onChanged}>
             {canShowEdit && <EditToggle label={knowledge ? 'Edit knowledge entry' : 'Edit ticket'} active={showActions}
               onToggle={() => setActionsOpen(open => !open)} />}
