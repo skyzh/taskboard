@@ -26,10 +26,6 @@ def trim_url(value):
     return value.rstrip(".,;!?:。；，！")
 
 
-def urls(text):
-    return (trim_url(match["url"]) for match in TOKEN.finditer(text) if match["url"])
-
-
 def web_url(url):
     try:
         parts = urlsplit(url)
@@ -40,13 +36,16 @@ def web_url(url):
     return None
 
 
-def ticket_keys(text, board):
+def ticket_keys(text, board, *, pasted_urls=None):
     for token in TOKEN.finditer(text):
         if token["project"]:
             yield token["project"].upper(), int(token["number"])
             continue
         if token["url"]:
-            link = web_url(trim_url(token["url"]))
+            url = trim_url(token["url"])
+            if pasted_urls is not None:
+                pasted_urls.append(url)
+            link = web_url(url)
             if link is None or (
                 link.scheme, link.netloc.lower(), link.path.rstrip("/")
             ) != (board.scheme, board.netloc.lower(), board.path.rstrip("/")):
