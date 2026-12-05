@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 5, 12:00–18:00 UTC · Global Knowledge graph.** Sign in, enable **Show Knowledge graph on this browser** under **Settings → Appearance**, and open **Global graph** in **Brain**. Check the graph in the current project, then choose **All projects** to see the entries and linked tickets you can access across projects. Focus a node link to hear its connections. [Change](https://github.com/skyzh/taskboard/pull/1078)
+
 - **December 5, 12:00–18:00 UTC · Knowledge graph.** Sign in and open **Settings → Appearance** to enable **Show Knowledge graph on this browser**. The setting starts off and is saved in the current browser. Open a Knowledge entry with relationships and look for **Graph view** after the entry content and before **Activity**. Use the graph links to open related entries and tickets. [Change](https://github.com/skyzh/taskboard/pull/1075)
 
 - **December 5, 12:00–18:00 UTC · Reports Peer Asks.** Open **Reports → Peer Asks**, formerly **Request log**. In Compact or Verbose, verify that ongoing requests use the primary text color and completed requests appear gray. In **Needs you**, check that the request type, sender, and age stay together. [Change](https://github.com/skyzh/taskboard/pull/1077)
