@@ -359,7 +359,7 @@
 .report-unwatch { max-inline-size: 100%; }
 .report-unwatch > button { min-block-size: 2rem; font-size: .83rem; }
 .report-unwatch > [role="alert"] { margin-block-start: .25rem; color: var(--field-error); overflow-wrap: anywhere; }
-.task-row-heading > .report-unwatch { margin-block-start: .3rem; }
+.task-row-heading > .ticket-watch-control { margin-block-start: .3rem; }
 @media (pointer: coarse), (max-width: 44rem) {
   .report-unwatch > button { min-block-size: 2.75rem; }
 }

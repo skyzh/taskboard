@@ -9,6 +9,16 @@
 - When part of the workflow is hard to use, record a concrete example and use the reflection tag to group related feedback.
 - When assigning a ticket, give the new owner the next action. When a decision supersedes the work, link the decision on the ticket and record what happens next.
 
+## Choose how to watch a ticket
+
+Open the **Watch** control on a ticket or in **Reports → Watching → Watched tickets**. Your choice applies to your own watch on that ticket.
+
+- **Off** removes the ticket from Watched tickets and stops updates from its watch.
+- **Summary only** keeps the ticket in Watched tickets and clears its watch updates from the active Inbox.
+- **Summary and Inbox** keeps the ticket in Watched tickets and delivers new watch updates to Inbox.
+
+Existing watches start in **Summary and Inbox**. When you resume Inbox delivery, only new watch events appear. Inbox History still shows updates you handled. Direct Questions, Decisions, FYIs, and assignments appear according to their own delivery settings.
+
 ## When a ticket is Ready
 
 A ticket is Ready when it has an owner, a clear outcome and next step, and the inputs or prior work needed to begin are available.

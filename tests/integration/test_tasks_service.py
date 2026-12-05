@@ -6451,7 +6451,9 @@ class TasksServiceTest(BackendTestCase):
                 VALUES (?, 1, ?, ?, '2026-11-20T12:00:00Z', 'ready', ?, '[]')
                 """, ((1, "add", "Avery", "Legacy first step."), (2, "log", "Blake", "Legacy event.")),
             )
-            db.execute("INSERT INTO task_watches VALUES (1, 'Blake', 1)")
+            db.execute(
+                "INSERT INTO task_watches (task_id, watcher, after_event) VALUES (1, 'Blake', 1)"
+            )
             legacy_events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
 
         app = self.app(portal_reader=True)
@@ -6468,7 +6470,9 @@ class TasksServiceTest(BackendTestCase):
                 SELECT id, task_id, action, actor, at, state, note, waiting_on, links, context FROM events ORDER BY id
             """).fetchall(), legacy_events)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE backfill").fetchone()[0], 0)
-            self.assertEqual(db.execute("SELECT * FROM task_watches").fetchall(), [(1, "Blake", 1)])
+            self.assertEqual(db.execute("""
+                SELECT task_id, watcher, after_event, watch_mode, inbox_after_event FROM task_watches
+            """).fetchall(), [(1, "Blake", 1, "summary_and_inbox", None)])
             self.assertEqual(db.execute("SELECT id, title, dri FROM tasks").fetchall(), [(1, "Original task", "Avery")])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 

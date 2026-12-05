@@ -1075,7 +1075,7 @@ button:disabled { opacity: .57; }
   flex: none;
   margin-inline-start: auto;
 }
-.record-edit-toggle, .ticket-watch-toggle {
+.record-edit-toggle {
   display: inline-grid;
   place-items: center;
   width: 2.75rem;
@@ -1083,10 +1083,21 @@ button:disabled { opacity: .57; }
   padding: 0;
   border: 0;
 }
-.record-edit-toggle, .record-edit-toggle:enabled:hover, .ticket-watch-toggle { background: transparent; }
-:is(.record-edit-toggle, .ticket-watch-toggle)[aria-pressed="true"] { color: var(--green); }
-.ticket-watch-toggle[aria-busy="true"] { opacity: .65; cursor: progress; }
-.ticket-watch-error { flex-basis: 100%; margin: 0; color: var(--field-error); font-size: .85rem; }
+.record-edit-toggle, .record-edit-toggle:enabled:hover { background: transparent; }
+.record-edit-toggle[aria-pressed="true"] { color: var(--green); }
+.ticket-watch-control { min-inline-size: 0; max-inline-size: 100%; }
+.ticket-watch-setting { display: inline-flex; align-items: center; gap: .3rem; max-inline-size: 100%; }
+.ticket-watch-setting > svg { flex: none; color: var(--muted); }
+.ticket-watch-setting > select {
+  min-inline-size: 0;
+  height: 2.75rem;
+  font-size: .875rem;
+}
+.ticket-watch-setting > select[aria-busy="true"] { cursor: progress; }
+.ticket-watch-error { margin: .25rem 0 0; color: var(--field-error); font-size: .85rem; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .ticket-watch-setting > select { font-size: 1rem; }
+}
 .history-link { display: inline-flex; min-height: 2.75rem; align-items: center; margin-inline-start: .65rem; }
 .record-history-layout { display: grid; gap: 1rem; }
 .record-history-layout > * { min-width: 0; }

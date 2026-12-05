@@ -205,7 +205,7 @@ class RaftActionRoutesTest(unittest.TestCase):
                                "note handle result model runtime session_id session_url subagent url label force_text"),
             "worker-check-show": ("GET", "run", ""),
             "worker-check": ("POST", "run mode", "at"),
-            "watch-task": ("POST", "id", "watch"),
+            "watch-task": ("POST", "id", "watch watch_mode"),
             "my-watches": ("GET", "", "project scope before limit"),
             "my-activity": ("GET", "", "project scope before limit"),
             "raise-attention": ("POST", "id reason",

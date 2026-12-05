@@ -22,6 +22,7 @@ import { useTimeZone } from './timeZone.js'
 import { briefSourceText } from './workCopy.js'
 import QueuedAsks from './QueuedAsks.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
+import TicketWatchControl, { ticketWatchMode } from './TicketWatchControl.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 import { ownerWorkSections } from './TicketStateSection.jsx'
 
@@ -185,7 +186,7 @@ function ReportUnwatch({ path, name, onUnwatched }) {
   </div>
 }
 
-function WatchedTickets({ owner, name, project, initial, revision, projectNames, hideRequests, onUnwatched }) {
+function WatchedTickets({ owner, name, project, initial, revision, projectNames, hideRequests, onWatchChanged }) {
   const filters = { owner, ...(project ? { project } : { scope: 'all' }), ...(hideRequests && { hide_requests: true }) }
   const page = useLoadedPages('/reports/watched-tickets', filters, revision, { limit: 10, firstPage: initial })
   const tasks = page.data?.items || initial.items
@@ -193,10 +194,12 @@ function WatchedTickets({ owner, name, project, initial, revision, projectNames,
     <div className="report-owner-section report-owner-watched">
       <h3>Watched tickets</h3>
       <TaskRows items={tasks} owner={false} label={`Watched tickets for ${name}`} report="summary"
-        revision={revision} projectNames={projectNames} rowActions={onUnwatched && (task => (
-          <ReportUnwatch path={`/tasks/${encodeURIComponent(task.key ?? task.id)}/watch`}
-            name={taskLabel(task.id, task.key)} onUnwatched={onUnwatched} />
-        ))} />
+        revision={revision} projectNames={projectNames} rowActions={onWatchChanged && (task => {
+          const label = taskLabel(task.id, task.key)
+          return <TicketWatchControl path={`/tasks/${encodeURIComponent(task.key ?? task.id)}/watch`}
+            label={`Watch delivery for ${label}`} mode={ticketWatchMode({ watch_mode: task.watch_mode, watching: true })}
+            onChanged={(mode, control) => onWatchChanged(control, label, mode)} />
+        })} />
       <ResourceStatus resource={page} label={`watched tickets for ${name}`} />
       <LoadMore page={page} label={`watched tickets for ${name}`} />
     </div>
@@ -219,7 +222,7 @@ function compareSummaryGoals(left, right) {
 }
 
 export function AssigneeReport({ entry, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
-  projectNames, reportFilters, onUnwatched }) {
+  projectNames, reportFilters, onWatchChanged }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
     project_unfinished_counts: unfinishedCounts, watched_tickets: watchedTickets } = entry
   const name = owner ? profileName(owner, profile) : 'Unassigned'
@@ -300,7 +303,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
               {watchingPerson !== false && <DriWorkStatus inProgress={inProgress} compact />}
             </OwnerHeading>
             {projectTitle && <span className="report-project-label">{projectTitle}</span>}
-            {onUnwatched && owner && watchingPerson === true && <ReportUnwatch name={name} onUnwatched={onUnwatched}
+            {onWatchChanged && owner && watchingPerson === true && <ReportUnwatch name={name} onUnwatched={onWatchChanged}
               path={queryPath('/assignee/watch', { owner, ...(project ? { project } : { scope: 'all' }) })} />}
           </div>
           {(workCounts || entry.last_activity) && (
@@ -317,7 +320,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
       <WorkSections {...workSectionProps}>
         {watchedTickets?.items.length > 0 && (
           <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
-            revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onUnwatched={onUnwatched} />
+            revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onWatchChanged={onWatchChanged} />
         )}
         {previewTasks.length > 0 && (
           <div className="report-owner-section report-owner-current" id={tourTargets.current}
@@ -359,13 +362,13 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
 }
 
 export function AssigneeReportList({ entries, label, revision, project, projectTitle, publicPreview,
-  tourOwner, tourTargets, activeTarget, projectNames, reportFilters, onUnwatched }) {
+  tourOwner, tourTargets, activeTarget, projectNames, reportFilters, onWatchChanged }) {
   if (!entries?.length) return null
   return (
     <ol className="report-list" aria-label={label} role="list">
       {entries.map(entry => (
         <AssigneeReport key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
-          projectNames={projectNames} reportFilters={reportFilters} onUnwatched={onUnwatched}
+          projectNames={projectNames} reportFilters={reportFilters} onWatchChanged={onWatchChanged}
           publicPreview={publicPreview} tourTargets={entry.owner === tourOwner ? tourTargets : undefined} activeTarget={activeTarget} />
       ))}
     </ol>
@@ -521,22 +524,23 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const empty = watching ? 'Watch a person, DRI, or ticket to see their work here.' : view === 'all' ? 'No assignees.'
     : 'No active assignees.'
 
-  function onUnwatched(button, name) {
-    setWatchStatus(`Stopped watching ${name}.`)
+  function onWatchChanged(control, name, mode = 'off') {
+    setWatchStatus(mode === 'off' ? `Stopped watching ${name}.` : '')
     page.retry()
+    if (mode !== 'off') return
     return () => {
-      if (document.activeElement !== button) return
-      const controls = [...button.closest('.report-list').querySelectorAll('.report-unwatch > button')]
-      const index = controls.indexOf(button)
+      if (document.activeElement !== control) return
+      const controls = [...control.closest('.report-list').querySelectorAll('.report-unwatch > button, .ticket-watch-control select')]
+      const index = controls.indexOf(control)
       const next = [...controls.slice(index + 1), ...controls.slice(0, index).reverse()]
-        .find(control => control.getAttribute('aria-disabled') !== 'true')
+        .find(item => !item.disabled && item.getAttribute('aria-disabled') !== 'true')
       const target = next ?? heading.current
       target?.focus()
     }
   }
 
   function retryWatching() {
-    if (document.activeElement instanceof HTMLButtonElement) retryFocus.current = document.activeElement
+    if (document.activeElement?.matches('button, select')) retryFocus.current = document.activeElement
     page.retry()
   }
   if (initialLoading) return <ResourceStatus resource={{ pending: true }} label="reports" />
@@ -551,7 +555,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
         <ResourceStatus resource={watching ? { ...page, retry: retryWatching } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
         <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
-          projectNames={projectNames} reportFilters={filters} onUnwatched={watching && viewer ? onUnwatched : undefined} />
+          projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>
       {project && <ProjectLinks links={projectLinks?.links} />}
