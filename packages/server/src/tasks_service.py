@@ -4038,7 +4038,7 @@ def create_app(
         rule = project_extensions.get(project, {}).get(extensions.EVENTS)
         return rule.report_conflicts if rule is not None else False
 
-    def project_watcher_settings(project, *, write=False):
+    def project_watcher_settings(project, *, write=False, data=None):
         actor = actor_key()
         options = {"report_conflicts": inherited_conflict_setting(project)}
         transaction = tasks_storage.write if write else tasks_storage.read
@@ -4048,7 +4048,8 @@ def create_app(
             if write:
                 if not editable:
                     raise RequestError("Only this project's manager can update its watcher settings.", 403)
-                data = json_body({"expected_revision", "settings"})
+                if data is None:
+                    data = json_body({"expected_revision", "settings"})
                 try:
                     document, changed = watcher_config.save(connection, project, data, **options)
                 except watcher_config.StaleRevision as error:
@@ -9489,6 +9490,21 @@ def create_app(
             return project_channel(actor, project_filter(data), data if write else None)
         if name == "project-watcher-config":
             return project_watcher_settings(project_filter(data))
+        if name == "set-project-watcher-config":
+            project = project_filter(data)
+            expected_revision = data.get("expected_revision")
+            if isinstance(expected_revision, str) and re.fullmatch(r"[0-9]{1,16}", expected_revision):
+                expected_revision = int(expected_revision)
+            settings = data.get("settings")
+            if isinstance(settings, str):
+                try:
+                    settings = json.loads(settings)
+                except ValueError as error:
+                    raise RequestError("Encode watcher settings as a JSON object.") from error
+            result = project_watcher_settings(project, write=True, data={
+                "expected_revision": expected_revision, "settings": settings,
+            })
+            return {**result, "receipt": f"{project} · Watcher settings saved"}
         if name == "project-advanced-settings":
             return project_advanced_settings(project_filter(data))
         if name == "set-project-advanced-settings":

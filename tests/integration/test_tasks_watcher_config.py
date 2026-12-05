@@ -1,6 +1,7 @@
 """Replay signed watcher settings and project-scoped applied revisions."""
 
 from contextlib import closing
+import json
 
 from taskboard_server import board_watcher_config
 from tasks_extensions import EVENTS, configuration
@@ -81,11 +82,25 @@ def replay_settings(test, board, app, open_board):
         test.assertEqual(signed, expected)
     test.assertEqual(save(2, DEFAULTS), {**base, "revision": 3})
     test.assertEqual(read(viewer, PROJECT_API + "/LAB/watcher-config"), lab)
+    change = {"project": "LAB", "expected_revision": "1",
+              "settings": json.dumps({**lab["settings"], "ci_mode": "summary"})}
+    signed_save = "set-project-watcher-config"
+    board.action(anonymous, signed_save, change, status=401)
+    board.action(agent, signed_save, change, status=404)
+    board.action(viewer, signed_save, {**change, "project": "T", "expected_revision": 3}, status=403)
+    board.action(viewer, signed_save, {**change, "settings": "{"}, status=400)
+    updated_lab = {**lab, "revision": 2, "settings": {**lab["settings"], "ci_mode": "summary"}}
+    for payload in (change, {**change, "expected_revision": 2, "settings": updated_lab["settings"]}):
+        updated = board.action(viewer, signed_save, payload)
+        test.assertEqual({key: updated[key] for key in updated_lab}, updated_lab)
+    board.action(viewer, signed_save, change, status=409)
+    test.assertEqual(read(viewer, PROJECT_API + "/LAB/watcher-config"), updated_lab)
+    test.assertEqual(read(), {**base, "revision": 3})
     with open_board() as db:
         events = db.execute(
             "SELECT actor, record_id FROM audit_events WHERE operation = 'set-project-watcher-config' ORDER BY id",
         ).fetchall()
-        test.assertEqual([tuple(row) for row in events], [(manager_key, "T"), (manager_key, "T")])
+        test.assertEqual([tuple(row) for row in events], [(manager_key, "T"), (manager_key, "T"), (viewer_key, "LAB")])
     return manager
 
 
