@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
+import { BackLink, BoardLink } from './BoardNavigation.jsx'
 import { request, useResource } from './data.js'
 import { ReportTime } from './ReportTime.jsx'
 import { ResourceStatus, useSignInHref, taskHref } from './shared.jsx'
@@ -133,7 +133,7 @@ export default function PersonalCodex({ session, reportsHref }) {
 
   return (
     <section className="settings personal-codex" aria-labelledby="personal-codex">
-      <NavigationLink className="back-link" href={reportsHref}><NavigationLabel>Back to Reports</NavigationLabel></NavigationLink>
+      <BackLink className="back-link" href={reportsHref}>Back to Reports</BackLink>
       <div className="page-heading"><h1 id="personal-codex" tabIndex={-1}>Personal Agents pilot</h1></div>
       {signIn ? <a href={login}>Sign in with Raft</a>
         : awaitingSession || (actor?.kind === 'human' && !unavailable)

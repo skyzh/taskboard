@@ -1,5 +1,5 @@
 import React from 'react'
-import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
+import { BackLink, BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { ReportTime, ReportTimeProvider } from './ReportTime.jsx'
@@ -126,7 +126,7 @@ export default function RecordHistory({ record, currentHref, history, revision, 
       <section className="record-history" aria-labelledby="record-history">
         <div className="page-heading">
           <h1 id="record-history">History for {record}</h1>
-          <NavigationLink href={currentHref}><NavigationLabel>Back to current version</NavigationLabel></NavigationLink>
+          <BackLink href={currentHref}>Back to current version</BackLink>
         </div>
         {history === 'all' ? versionTimeline : (
           <div className="record-history-layout">

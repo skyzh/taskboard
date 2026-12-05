@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { BackLink, BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import DeliveryCoverage, { DeliveryIndicator } from './DeliveryCoverage.jsx'
 import { DeliveryEnrollment } from './DeliveryEnrollment.jsx'
@@ -287,7 +287,7 @@ export default function AgentManagement({ project, revision, signedIn, canViewIn
       <ResourceStatus resource={health} label="project delivery records" />
       {selected && <section className="feed-section" aria-label={`Delivery for ${selected.name}`}>
         <h2>{selected.name}</h2>
-        <BoardLink href={agentDeliveryHref(project)}>Back to agents</BoardLink>
+        <BackLink href={agentDeliveryHref(project)}>Back to agents</BackLink>
         <AppDeliveryHistory project={project} recipient={selected.agent_id} revision={readRevision} />
         <InboxDeliveryPreview project={project} recipient={selected.agent_id} revision={readRevision} />
         <BoardLink href={wakeDiagnosticsHref(project, selected.agent_id)}>Wake diagnostics</BoardLink>

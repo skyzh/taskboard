@@ -43,3 +43,9 @@ export function NavigationLabel({ children }) {
     <span>{children}</span>
   </span>
 }
+
+export function BackLink({ className, children, ...props }) {
+  return <NavigationLink {...props} className={className ? `back-navigation-link ${className}` : 'back-navigation-link'}>
+    <NavigationLabel>{children}</NavigationLabel>
+  </NavigationLink>
+}

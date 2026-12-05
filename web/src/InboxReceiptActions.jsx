@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, MailCheck, Reply } from 'lucide-react'
-import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
+import { BackLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
 import { taskHref } from './shared.jsx'
@@ -196,8 +196,8 @@ export default function InboxReceiptActions({
       {count !== undefined && <p className="event-meta acknowledgment-count" aria-live="polite">
         {count != null ? `${count} in inbox` : ''}
       </p>}
-      {showReturn && <BoardLink className="decision-return" href={returnHref}
-        onClick={cancelNavigation}>Return to Inbox</BoardLink>}
+      {showReturn && <BackLink className="decision-return" href={returnHref}
+        onClick={cancelNavigation}>Return to Inbox</BackLink>}
       {showNext && inboxStatus}
     </footer>
   }
@@ -206,7 +206,7 @@ export default function InboxReceiptActions({
       {next && <button className="decision-return" type="button" disabled={checking || disabled} onClick={openNext}>
         Next inbox item ({queue.data.actionable_count} remaining)
       </button>}
-      {showReturn && <> <BoardLink className="decision-return" href={returnHref} onClick={cancelNavigation}>Return to Inbox</BoardLink></>}
+      {showReturn && <> <BackLink className="decision-return" href={returnHref} onClick={cancelNavigation}>Return to Inbox</BackLink></>}
       {inboxStatus}
     </>
   )

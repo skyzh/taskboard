@@ -1479,7 +1479,7 @@ test('an Ask receipt retains its filtered return and full count at the end of a 
     assert.match(markup, /aria-label="Next inbox item"[^>]*aria-disabled="true"/)
     assert.match(markup, /2 in inbox/)
     assert.match(markup, /No further Questions in this pass\./)
-    assert.match(markup, /href="#inbox\?type=question&amp;project=COURSE">Return to Inbox/)
+    assert.match(markup, /href="#inbox\?type=question&amp;project=COURSE"[^>]*><span class="navigation-label"><span[^>]*>Return to Inbox<\/span><span>Return to Inbox<\/span>/)
   } finally {
     delete fixture.resources[countPath]
     delete fixture.resources[nextPath]
@@ -3044,7 +3044,7 @@ test('the named decision recipient can answer from ticket reading mode', () => {
   assert.doesNotMatch(assigned, /aria-label="Ask"/)
   assert.match(assigned, /aria-label="Edit ticket" aria-pressed="false"/)
   assert.match(assigned, /<form class="ownership-form decision-form"/)
-  assert.match(assigned, /href="#inbox\?type=question">Return to Inbox<\/a>/)
+  assert.match(assigned, /href="#inbox\?type=question"[^>]*><span class="navigation-label"><span[^>]*>Return to Inbox<\/span><span>Return to Inbox<\/span>/)
   assert.match(assigned, /name="decision-choice" value="CSV"/)
   assert.match(assigned, /aria-describedby="decision-answer-format-41".*Supports multiline text and Markdown\./)
   assert.match(assigned, /aria-describedby="decision-details-format-41".*Block Markdown, including fenced Mermaid diagrams\./)

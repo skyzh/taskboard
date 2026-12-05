@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { ReportTime } from './ReportTime.jsx'
-import { BoardLink, NavigationLabel, NavigationLink, useContentTitle } from './BoardNavigation.jsx'
+import { BackLink, BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { ActivityDate, Outcomes } from './Overview.jsx'
 import { NeedsYou, PendingReports } from './Reports.jsx'
@@ -236,7 +236,7 @@ export default function AssigneePage({ owner, section, revision, project, allPro
   }
   return (
     <>
-      <NavigationLink className="back-link" href={reportsHref}><NavigationLabel>Back to Reports</NavigationLabel></NavigationLink>
+      <BackLink className="back-link" href={reportsHref}>Back to Reports</BackLink>
       <header id="assignee-title" className="assignee-page-heading">
         <AssigneeAvatar name={name} url={profile?.avatar_url} large />
         <div>

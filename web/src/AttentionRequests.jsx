@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
-import { BoardLink } from './BoardNavigation.jsx'
+import { BackLink, BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskLabel } from './shared.jsx'
 import { Markdown } from './Markdown.jsx'
@@ -384,8 +384,8 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
     </p>}
     <AttentionAnswer item={notice.receipt} />
   </>
-  const returnToInbox = notice?.advance && pending === null && <BoardLink className="decision-return"
-    href={projectHref('#inbox', project || 'all')}>Return to Inbox</BoardLink>
+  const returnToInbox = notice?.advance && pending === null && <BackLink className="decision-return"
+    href={projectHref('#inbox', project || 'all')}>Return to Inbox</BackLink>
   const context = (
     <>
       {!onTicket && (

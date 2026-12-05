@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react'
-import { BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
+import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance } from './FieldGuidance.jsx'
@@ -583,7 +583,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
   const currentHref = entry && entryLink(entry)
   return (
     <section className="knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
-      <NavigationLink className="knowledge-back" href={listHref}><NavigationLabel>Back to Knowledge</NavigationLabel></NavigationLink>
+      <BackLink className="knowledge-back" href={listHref}>Back to Knowledge</BackLink>
       {ticket ? <KnowledgeTicket ticket={verified ? ticket : null} revision={revision} /> : <>
         <ResourceStatus resource={detail} label="knowledge entry" />
         {detail.data?.items.length === 0 && <p className="section-message">No matching entries.</p>}

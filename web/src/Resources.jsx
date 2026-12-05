@@ -1,5 +1,5 @@
 import React, { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { BackLink, BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
 import ResourceTimeline from './ResourceTimeline.jsx'
 import { LoadMore, ResourceStatus, TaskLink, Timestamp } from './shared.jsx'
@@ -458,7 +458,7 @@ export default function Resources({ project, revision, projectsPending }) {
             refreshedThrough.current = -Infinity
             refreshClaims()
           }}>Refresh claims</button>
-        <BoardLink href={'#' + new URLSearchParams({ project })}>Back to Tasks</BoardLink>
+        <BackLink href={'#' + new URLSearchParams({ project })}>Back to Tasks</BackLink>
       </div>
       <ResourceStatus resource={projectsPending ? { pending: true } : resource} label="project resources" />
       {data?.project === project && <ResourcesContents data={data} revision={`${revision}:${historyRevision}`}
