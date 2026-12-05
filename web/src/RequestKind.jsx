@@ -1,5 +1,5 @@
 import React from 'react'
-import { CircleHelp, ClipboardCheck, Info, MessageCircle } from 'lucide-react'
+import { CircleHelp, ClipboardCheck, Diamond, Info, MessageCircle } from 'lucide-react'
 import InlineMedia from './InlineMedia.jsx'
 
 const kinds = {
@@ -7,7 +7,7 @@ const kinds = {
   ask: [MessageCircle, 'Ask'],
   request: [MessageCircle, 'Request'],
   question: [CircleHelp, 'Question'],
-  decision: [CircleHelp, 'Decision'],
+  decision: [Diamond, 'Decision'],
   review: [ClipboardCheck, 'Review'],
 }
 

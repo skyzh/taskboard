@@ -88,7 +88,16 @@
   text-decoration: none;
 }
 .reports-needs-you li a:is(:hover, :focus-visible) { background: var(--wash); }
-.needs-you-task { min-width: 0; text-decoration: underline; }
+.needs-you-row-title { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.needs-you-task {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: var(--weight-emphasis);
+}
+.reports-needs-you li > a:is(:hover, :focus-visible) .needs-you-task { color: var(--green); }
 .needs-you-action { display: flex; flex-wrap: wrap; column-gap: .6rem; color: var(--muted); font-size: .82rem; }
 .needs-you-age { white-space: nowrap; }
 .needs-you-action .assignee-avatar { width: 1rem; height: 1rem; }
@@ -549,8 +558,7 @@
 .report-outcome-title,
 .report-owner .ask-row > a:has(> .ticket-id),
 .report-owner .pending-report .outcome-title > a,
-.report-owner .report-goals li > :is(a, .report-goal-text):has(> .ticket-id),
-.needs-you-task {
+.report-owner .report-goals li > :is(a, .report-goal-text):has(> .ticket-id) {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

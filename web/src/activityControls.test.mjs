@@ -725,7 +725,9 @@ test('Needs you reads only the selected project on the signed-in human’s own r
     const [decision, dated, ask, review, question] = ownReport.match(/<a href="#task-COURSE-[125][^"]*"[^>]*>.*?<\/a>/g)
     assert.match(decision, /decision-scope=COURSE&amp;decision-request=1".*Choose a date/)
     assert.match(decision, /class="needs-you-task".*Choose a date.*class="needs-you-action".*<\/svg><\/span>Decision<\/span>/)
-    assert.doesNotMatch(decision, /Asked|<time|data-priority|Choose on Friday/)
+    assert.match(decision, /Choose a date.*data-priority="high".*Priority <\/span>High/)
+    assert.match(decision, /lucide-diamond/)
+    assert.doesNotMatch(decision, /Asked|<time|Choose on Friday/)
     assert.match(dated, /attention-request=2&amp;decision-scope=COURSE"/)
     assert.match(dated, /Check the outline.*aria-hidden="true".*<\/svg><\/span>FYI<\/span>.*<time dateTime="2025-11-21T17:15:00Z" title="[^"]+"/)
     assert.doesNotMatch(dated, /<button|Asked/)
@@ -736,6 +738,7 @@ test('Needs you reads only the selected project on the signed-in human’s own r
     assert.match(review, /href="#task-COURSE-5".*Review the evidence/)
     assert.match(review, /<\/svg><\/span>Review<\/span>/)
     assert.match(question, /<\/svg><\/span>Question<\/span>/)
+    assert.match(question, /lucide-circle-question-mark/)
     assert.deepEqual(scopes, [{ project }])
   } finally {
     delete fixture.resources[path]
