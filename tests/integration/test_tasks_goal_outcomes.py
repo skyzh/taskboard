@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from taskboard_server.inbox_wake import inbox_wake_items
+import tasks_activity_deletions as deletions
 import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as wake_receipts
@@ -1669,6 +1670,18 @@ def replay_on_demand_goal_assessment(test, board, app, connect):
             test.assertEqual(projected["health_status"], "overdue")
             test.assertEqual(projected["assessment"]["event_id"], fresh["event_id"])
             test.assertEqual(projected["latest_review"]["event_id"], later_review["event_id"])
+        with closing(connect()) as db, tasks_storage.write(db):
+            deletions.delete(db, fresh["event_id"], owner_id, ledger.timestamp())
+        for scope in ({"project": "T"}, {"scope": "all"}):
+            listed = board.call(viewer, "/api/v1/goals", query_string=scope).json["items"]
+            row = next(row for row in listed if row["ticket"] == "T-1")
+            summary = reports(viewer, **scope)["T-1"]
+            for item in (row, summary, *projections()):
+                test.assertEqual(item["assessment"], {
+                    "status": "on_track", "reason": "", "next_action": "", "source": "on_demand",
+                    "at": ledger.timestamp(), "event_id": fresh["event_id"],
+                })
+                test.assertEqual(item["latest_review"]["event_id"], later_review["event_id"])
         board.action(owner, "close-task", {"id": "T-1", "reason": "Stop the Goal."})
         write(owner, params, status=409)
 

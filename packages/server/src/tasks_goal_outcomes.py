@@ -1391,7 +1391,8 @@ def work_setup_review_summary(db, task_id, schedule_id, *, now=None):
     return None
 
 
-def presented(db, goal, principal, now, *, detail=False, event_evidence=None, legacy_completions=None, include_work=True):
+def presented(db, goal, principal, now, *, detail=False, event_evidence=None, legacy_completions=None,
+              include_work=True, deleted_assessments=()):
     legacy = _legacy_record(db, goal, principal)
     legacy_ticket = projects.row_reference(legacy) if legacy is not None else None
     archived = returned_to_work(db, goal)
@@ -1427,7 +1428,7 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None, le
         result["description"] = (legacy["brief"] or None) if legacy is not None else None
         result["runs"] = presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)
     else:
-        assessment = goals.present_assessment(goal)
+        assessment = goals.present_assessment(goal, deleted=deleted_assessments)
         result.update(
             created_at=goal["created_at"],
             last_activity_at=goal["last_activity_at"],

@@ -1135,6 +1135,9 @@ class BoardQueries:
         assessments = goal_list_evidence.native_assessments(
             self.db, project, self.principal, goal_ids=native_ids,
         ) if native_ids else {}
+        deleted_assessments = activity_deletions.deleted_ids(
+            self.db, (row["assessment_event_id"] for row in records if row["assessment_event_id"] is not None),
+        )
         pending = set()
         if any(row["state"] == "open" and row["deadline"] and row["deadline"] < today for row in records):
             pending, _ = goal_list_evidence.pending_first_review_ids(
@@ -1144,6 +1147,7 @@ class BoardQueries:
         for row in records:
             item = goal_outcomes.presented(
                 self.db, row, self.principal, now, legacy_completions=completions, include_work=include_work,
+                deleted_assessments=deleted_assessments,
             )
             goal_id = row["goal_id"]
             if row["legacy_task_id"] is None:
