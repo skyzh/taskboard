@@ -409,9 +409,13 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit, visible_only=Fals
             JOIN tasks AS ticket ON ticket.id = event.task_id
             LEFT JOIN goal_outcomes AS goal ON goal.legacy_task_id = ticket.id AND goal.project = ticket.project_prefix
             LEFT JOIN goal_outcome_runs AS run ON run.goal_id = goal.goal_id AND run.key = {typed_key}
+            LEFT JOIN goal_review_receipts AS receipt ON receipt.event_id = event.id
+                AND receipt.task_id = ticket.id AND receipt.occurrence_key = {legacy_key}
+                AND (receipt.goal_id IS NULL OR receipt.goal_id = goal.goal_id)
             WHERE ticket.id IN ({placeholders}) AND event.action = 'log' AND (
-                ({owner} AND {legacy_key} LIKE 'review:' || ticket.project_prefix || '-'
-                    || COALESCE(ticket.project_number, ticket.id) || ':_%')
+                ({legacy_key} LIKE 'review:' || ticket.project_prefix || '-'
+                    || COALESCE(ticket.project_number, ticket.id) || ':_%'
+                    AND (receipt.event_id IS NOT NULL OR {owner}))
                 OR (run.action = 'review' AND run.schedule_id IS NOT NULL AND run.due_at IS NOT NULL
                     AND run.completed_at IS NOT NULL
                     AND run.completed_event_id = event.id

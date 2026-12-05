@@ -6,6 +6,7 @@ import sqlite3
 
 from taskboard_server import external_agents, personal_agents, wake_reports
 from tasks_attachments import BYTE_SCHEMA, METADATA_SCHEMA
+from tasks_goal_review_receipts import upgrade as upgrade_goal_review_receipts
 from tasks_goals import migrate_goal_tickets
 from tasks_knowledge import migrate_records
 from tasks_oidc_members import bind_issuer
@@ -26,7 +27,7 @@ TABLES = (
     "release_tasks", "release_changelogs", "merge_candidates", "board_principals", "project_admin_grants", "project_owner_grants", "personal_agent_instructions", "local_dris", "external_agent_enrollments",
     "board_assignee_imports", "board_project_goals", "board_standing_goals", "board_goal_milestones", "task_goals",
     "goal_review_times", "cue_pauses", "stalled_cue_acknowledgments",
-    "goal_outcomes", "goal_outcome_work", "goal_outcome_schedules", "goal_outcome_runs",
+    "goal_outcomes", "goal_outcome_work", "goal_outcome_schedules", "goal_outcome_runs", "goal_review_receipts",
     "goal_recurring_review_imports", "review_clock_handoffs",
     "oidc_members", "audit_events",
     "github_source_status", "github_pull_conflicts", "github_ci_evidence", "extension_deliveries", "extension_notifications",
@@ -131,6 +132,7 @@ def copy_snapshot(source, tables, settings, connection):
         reset_identity(destination, table, column)
     migrate_goal_tickets(destination)
     migrate_records(destination)
+    upgrade_goal_review_receipts(destination)
     return counts
 
 

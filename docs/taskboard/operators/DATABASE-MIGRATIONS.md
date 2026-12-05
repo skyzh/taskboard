@@ -54,6 +54,24 @@ To restore automatic preparation on the next startup, set `startup = "auto"`
 or remove the setting. Keep the existing backup and predecessor checks for
 both startup modes.
 
+## Verify older Goal Reviews
+
+Automatic startup and the configured upgrade attach each unambiguous legacy
+Review to its original Activity event and Goal ticket. Where the ticket already
+has a native Goal, the link also records that Goal ID. An older Goal without a
+native row keeps its ticket identity. The upgrade preserves the original
+Activity, including the signed actor, assessment, timestamp and links.
+
+On a restored copy, run the configured upgrade twice. The
+`goal_review_receipt_upgrade_v1` entry in `board_settings` records the highest
+event ID inspected and cumulative counts by outcome. Compare
+`link_existing_run` and `link_legacy_receipt` with the new rows in
+`goal_review_receipts`. `already_linked` counts Reviews already linked when the
+upgrade encountered them. Inspect the other outcome counts before retiring
+legacy reads. They distinguish missing or mismatched Goal bindings, invalid
+or duplicate receipts, unmatched authors, and conflicting runs. The legacy
+reads continue to serve older evidence while those counts are checked.
+
 ## Rehearse on a restored backup
 
 Restore a verified backup to a separate database. Use the installed server
