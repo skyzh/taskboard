@@ -626,7 +626,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
 
   return (
     <section className={`knowledge${showDetail ? ' has-detail' : ''}`} aria-labelledby="knowledge">
-      <div className="page-heading"><h1 id="knowledge" tabIndex={-1}>Knowledge</h1></div>
+      <div className="page-heading"><h1 id="knowledge" tabIndex={-1}>Brain</h1></div>
       {readable ? <div className="knowledge-layout">
         <aside className="knowledge-browser" aria-label="Knowledge navigation">
           <div className="knowledge-browse-controls">

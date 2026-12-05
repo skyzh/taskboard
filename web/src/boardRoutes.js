@@ -7,7 +7,7 @@ export const boardRoutes = [
   { id: 'activity', path: '/activity', title: 'Activity' },
   { id: 'event', path: '/activity/events/:id', title: 'Activity' },
   { id: 'my-activity', path: '/my-activity', title: 'My activity' },
-  { id: 'knowledge', path: '/knowledge', title: 'Knowledge' },
+  { id: 'knowledge', path: '/knowledge', title: 'Brain' },
   { id: 'entry', path: '/knowledge/:id', title: 'Knowledge' },
   { id: 'schedules', path: '/schedules', title: 'Schedules' },
   { id: 'schedule', path: '/schedules/:id', title: 'Schedule' },
