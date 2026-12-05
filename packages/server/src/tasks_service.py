@@ -7446,7 +7446,7 @@ def create_app(
     def save_explicit_watch_mode(actor, number, data):
         mode = data["watch_mode"]
         if "watch" in data or mode not in watches.WATCH_MODES:
-            raise RequestError("Choose one watch mode: off, summary_only, or summary_and_inbox.")
+            raise RequestError("Choose one watch mode: off, summary_only, inbox_only, or summary_and_inbox.")
         command = "unwatch" if mode == watches.WATCH_OFF else "watch"
         return mutate(command, actor, data, id=number, watch_mode=mode)
 

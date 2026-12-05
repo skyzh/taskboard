@@ -22,7 +22,7 @@ import { useTimeZone } from './timeZone.js'
 import { briefSourceText } from './workCopy.js'
 import QueuedAsks from './QueuedAsks.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { ReportWatchControl, ticketWatchMode, WatchIconButton } from './TicketWatchControl.jsx'
+import { WatchDeliveryButtons, ticketWatchMode, WatchIconButton } from './TicketWatchControl.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 import { ownerWorkSections } from './TicketStateSection.jsx'
 
@@ -197,7 +197,7 @@ function WatchedTickets({ owner, name, project, initial, revision, projectNames,
         rowHref={task => task.goal_kind && task.key ? goalTicketHref(task.key, project) : undefined}
         rowActions={onWatchChanged && (task => {
           const label = taskLabel(task.id, task.key)
-          return <ReportWatchControl path={`/tasks/${encodeURIComponent(task.key ?? task.id)}/watch`}
+          return <WatchDeliveryButtons path={`/tasks/${encodeURIComponent(task.key ?? task.id)}/watch`}
             reference={label} mode={ticketWatchMode({ watch_mode: task.watch_mode, watching: true })}
             onChanged={(mode, control) => onWatchChanged(control, label, mode)} />
         })} />
@@ -531,7 +531,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     if (mode !== 'off') return
     return () => {
       if (document.activeElement !== control) return
-      const controls = [...control.closest('.report-list').querySelectorAll('.report-unwatch > button, .report-watch-buttons button')]
+      const controls = [...control.closest('.report-list').querySelectorAll('.report-unwatch > button, .watch-delivery-buttons button')]
       const index = controls.indexOf(control)
       const removedRow = control.closest('.task-row')
       const next = [...controls.slice(index + 1), ...controls.slice(0, index).reverse()]

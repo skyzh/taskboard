@@ -415,7 +415,7 @@ function watchSelect(markup, ticket) {
   return markup.match(new RegExp(`<select aria-label="Watch delivery for ${ticket}"[^>]*>.*?<\\/select>`))?.[0]
 }
 
-test('ticket watch offers three modes and reads legacy watch status', () => {
+test('ticket detail offers independent Watch buttons and reads legacy watch status', () => {
   const watchPath = '/tasks/T-7/watch'
   const task = { id: 7, key: 'T-7', title: 'Check the report', state: 'ready' }
   const session = { data: { actor: { id: 'Sam', kind: 'human' } } }
@@ -426,14 +426,20 @@ test('ticket watch offers three modes and reads legacy watch status', () => {
   }
   fixture.resources['/tasks/T-7'] = { data: { task, sources: [], workers: [], checklist: [] } }
   try {
-    const explicit = watchSelect(render({ data: { watching: true, watch_mode: 'summary_only' }, pending: true }), task.key)
-    assert.match(explicit, /aria-busy="true"/)
-    assert.doesNotMatch(explicit, /\sdisabled=""/)
-    assert.match(explicit, /value="off">Off<\/option><option value="summary_only" selected="">Summary only<\/option><option value="summary_and_inbox">Summary and Inbox<\/option>/)
-    assert.match(watchSelect(render({ data: { watching: true } }), task.key), /value="summary_and_inbox" selected=""/)
-    assert.match(watchSelect(render({ data: { watching: false } }), task.key), /value="off" selected=""/)
+    const pending = render({ data: { watching: true, watch_mode: 'summary_only' }, pending: true })
+    assert.match(pending, /aria-label="Summary watch for T-7" aria-pressed="true" aria-disabled="true"/)
+    assert.match(pending, /aria-label="Inbox delivery for T-7" aria-pressed="false" aria-disabled="true"/)
+    for (const [data, summary, inbox] of [
+      [{ watching: true }, true, true],
+      [{ watching: false }, false, false],
+      [{ watching: true, watch_mode: 'inbox_only' }, false, true],
+    ]) {
+      const markup = render({ data })
+      assert.match(markup, new RegExp(`aria-label="Summary watch for T-7" aria-pressed="${summary}"`))
+      assert.match(markup, new RegExp(`aria-label="Inbox delivery for T-7" aria-pressed="${inbox}"`))
+    }
     assert.match(render({ lastError: Error('Offline') }), /Unable to load watch settings\. Offline.*Retry watch settings/)
-    assert.equal(watchSelect(render({ data: { watching: true } }, {}), task.key), undefined)
+    assert.doesNotMatch(render({ data: { watching: true } }, {}), /Summary watch for T-7/)
   } finally {
     delete fixture.resources[watchPath]
     delete fixture.resources['/tasks/T-7']
@@ -466,7 +472,7 @@ test('Reports Watching offers compact ticket and Goal delivery without changing 
   const tasks = [
     { id: 7, key: 'T-7', title: 'Quiet watch', state: 'ready', watch_mode: 'summary_only' },
     { id: 8, key: 'T-8', title: 'Legacy watch', state: 'ready' },
-    { id: 10, key: 'T-10', title: 'Watched goal', state: 'ready', goal_kind: 'dated', watch_mode: 'summary_only' },
+    { id: 10, key: 'T-10', title: 'Watched goal', state: 'ready', goal_kind: 'dated', watch_mode: 'inbox_only' },
   ]
   const current = { id: 9, key: 'T-9', title: 'Current work', state: 'in_progress' }
   fixture.pages['/reports'] = { data: { items: [{
@@ -478,8 +484,8 @@ test('Reports Watching offers compact ticket and Goal delivery without changing 
     const markup = renderToStaticMarkup(React.createElement(Reports, {
       project: 'T', viewer: { id: 'Sam', kind: 'human' }, assigneeView: 'watching',
     }))
-    for (const [reference, inbox] of [['T-7', false], ['T-8', true], ['T-10', false]]) {
-      assert.match(markup, new RegExp(`<button[^>]*aria-label="Summary watch for ${reference}"[^>]*aria-pressed="true"`))
+    for (const [reference, summary, inbox] of [['T-7', true, false], ['T-8', true, true], ['T-10', false, true]]) {
+      assert.match(markup, new RegExp(`<button[^>]*aria-label="Summary watch for ${reference}"[^>]*aria-pressed="${summary}"`))
       assert.match(markup, new RegExp(`<button[^>]*aria-label="Inbox delivery for ${reference}"[^>]*aria-pressed="${inbox}"`))
       assert.equal(watchSelect(markup, reference), undefined)
     }

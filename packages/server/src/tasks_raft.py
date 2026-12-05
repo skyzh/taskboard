@@ -708,7 +708,7 @@ _ACTIONS = {
     }),
     "watch-task": _Action("POST", "Follow or unfollow task activity.", _TASK, {
         "watch": "Pass true to follow (the default) or false to unfollow.",
-        "watch_mode": "Choose off, summary_only, or summary_and_inbox. Omit watch when choosing a mode.",
+        "watch_mode": "Choose off, summary_only, inbox_only, or summary_and_inbox. Omit watch when choosing a mode.",
     }),
     "worker-check-show": _Action("GET", "Inspect the wake checkpoint for your worker run.", {"run": "Worker run ID."}),
     "worker-check": _Action("POST", "Set or clear a wake checkpoint for your worker run.", {

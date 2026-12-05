@@ -12,8 +12,11 @@ import tasks_storage
 LOCAL_FILE = "Local file"
 WATCH_OFF = "off"
 SUMMARY_ONLY = "summary_only"
+INBOX_ONLY = "inbox_only"
 SUMMARY_AND_INBOX = "summary_and_inbox"
-WATCH_MODES = (WATCH_OFF, SUMMARY_ONLY, SUMMARY_AND_INBOX)
+WATCH_MODES = (WATCH_OFF, SUMMARY_ONLY, INBOX_ONLY, SUMMARY_AND_INBOX)
+SUMMARY_MODE_SQL = "task_watches.summary_enabled = 1"
+PROJECTED_WATCH_MODE_SQL = f"CASE WHEN {SUMMARY_MODE_SQL} THEN task_watches.watch_mode ELSE '{INBOX_ONLY}' END"
 INBOX_MODE_SQL = f"task_watches.watch_mode = '{SUMMARY_AND_INBOX}'"
 INBOX_CUTOFF_SQL = "COALESCE(task_watches.inbox_after_event, task_watches.after_event)"
 INBOX_EVENT_SQL = f"{INBOX_MODE_SQL} AND events.id > {INBOX_CUTOFF_SQL}"
@@ -21,6 +24,8 @@ WATCH_MODE_COLUMN = (
     f"watch_mode TEXT NOT NULL DEFAULT '{SUMMARY_AND_INBOX}' "
     f"CHECK (watch_mode IN ('{SUMMARY_ONLY}', '{SUMMARY_AND_INBOX}'))"
 )
+# The existing watch_mode column continues to gate Inbox and retains its legacy CHECK constraint.
+SUMMARY_ENABLED_COLUMN = "summary_enabled INTEGER NOT NULL DEFAULT 1 CHECK (summary_enabled IN (0, 1))"
 TICKET_ACTIVITY_EVENT_FILTER = (
     "NOT events.backfill AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')"
 )
@@ -82,6 +87,7 @@ SCHEMA = (
         after_event INTEGER NOT NULL,
         {WATCH_MODE_COLUMN},
         inbox_after_event INTEGER,
+        {SUMMARY_ENABLED_COLUMN},
         PRIMARY KEY (task_id, watcher)
     )
     """,
@@ -138,6 +144,8 @@ def ensure_watch_schema(db):
         db.execute(f"ALTER TABLE task_watches ADD COLUMN {WATCH_MODE_COLUMN}")
     if "inbox_after_event" not in columns:
         db.execute("ALTER TABLE task_watches ADD COLUMN inbox_after_event INTEGER")
+    if "summary_enabled" not in columns:
+        db.execute(f"ALTER TABLE task_watches ADD COLUMN {SUMMARY_ENABLED_COLUMN}")
 
 
 def link_reference(db, task_id, url, label, *, icon=None):
@@ -272,18 +280,24 @@ def watch(db, task_id, watcher):
 
 
 def set_watch_mode(db, task_id, watcher, mode):
-    # Reset only delivery on resume. The original follow still anchors watched Activity.
+    inbox_mode = SUMMARY_ONLY if mode == SUMMARY_ONLY else SUMMARY_AND_INBOX
+    summary_enabled = int(mode != INBOX_ONLY)
     result = db.execute(
-        """
-        INSERT INTO task_watches (task_id, watcher, after_event, watch_mode)
-        SELECT ?, ?, COALESCE(MAX(id), 0), ? FROM events WHERE TRUE
+        f"""
+        INSERT INTO task_watches (task_id, watcher, after_event, watch_mode, summary_enabled)
+        SELECT ?, ?, COALESCE(MAX(id), 0), ?, ? FROM events WHERE TRUE
         ON CONFLICT (task_id, watcher) DO UPDATE SET
+            after_event = CASE WHEN task_watches.summary_enabled = 0 AND excluded.summary_enabled = 1
+                               THEN excluded.after_event ELSE task_watches.after_event END,
             watch_mode = excluded.watch_mode,
-            inbox_after_event = CASE WHEN excluded.watch_mode = ? THEN excluded.after_event
-                                     ELSE task_watches.inbox_after_event END
-        WHERE task_watches.watch_mode <> excluded.watch_mode
+            summary_enabled = excluded.summary_enabled,
+            inbox_after_event = CASE
+                WHEN excluded.watch_mode <> '{SUMMARY_AND_INBOX}' THEN task_watches.inbox_after_event
+                WHEN {INBOX_MODE_SQL} THEN {INBOX_CUTOFF_SQL}
+                ELSE excluded.after_event END
+        WHERE task_watches.watch_mode <> excluded.watch_mode OR task_watches.summary_enabled <> excluded.summary_enabled
         """,
-        (task_id, watcher, mode, SUMMARY_AND_INBOX),
+        (task_id, watcher, inbox_mode, summary_enabled),
     )
     return bool(result.rowcount)
 
@@ -303,7 +317,8 @@ def watches_task(db, watcher, task_id):
 
 def watch_mode(db, watcher, task_id):
     row = db.execute(
-        "SELECT watch_mode FROM task_watches WHERE task_id = ? AND watcher = ?", (task_id, watcher),
+        f"SELECT {PROJECTED_WATCH_MODE_SQL} AS watch_mode FROM task_watches WHERE task_id = ? AND watcher = ?",
+        (task_id, watcher),
     ).fetchone()
     return row["watch_mode"] if row is not None else WATCH_OFF
 
