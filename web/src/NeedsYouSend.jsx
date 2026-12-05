@@ -99,6 +99,7 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
               <option value="">Choose a person</option>
               {people.map(person => <option key={person.id} value={person.id}>
                 {profileName(person.id, person)}
+                {oidcAttention && ` · ${person.id.startsWith('account:') ? person.id.slice(-8) : person.id}`}
               </option>)}
             </select>
           </label>
