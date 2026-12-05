@@ -8,7 +8,6 @@ import { createServer } from 'vite'
 let vite
 let AssigneeReport
 let QueuedAsksContent
-let DriWorkers
 let relativeAge
 let watchReportTime
 let TimeZoneContext
@@ -23,7 +22,6 @@ before(async () => {
   const reportModule = await vite.ssrLoadModule('/src/Reports.jsx')
   AssigneeReport = reportModule.AssigneeReport
   QueuedAsksContent = (await vite.ssrLoadModule('/src/QueuedAsks.jsx')).QueuedAsksContent
-  DriWorkers = (await vite.ssrLoadModule('/src/DriWorkers.jsx')).default
   const reportTime = await vite.ssrLoadModule('/src/ReportTime.jsx')
   relativeAge = reportTime.relativeAge
   watchReportTime = reportTime.watchReportTime
@@ -290,15 +288,12 @@ test('Reports leave legacy receipts and preceding narratives on the ticket while
   assert.doesNotMatch(html, /https:\/\/example\.test\/proof/)
 })
 
-test('Reports leaves the subagent run count on the DRI view', () => {
+test('Reports omits the subagent run count', () => {
   const counts = { recorded: 3, running: 1, running_reviews: 1, launched: 1, launched_reviews: 2 }
   const entry = { owner: 'Avery', tasks: [], task_count: 0, pending_reports: [], report_count: 0, worker_counts: counts }
   const reports = renderToStaticMarkup(React.createElement(AssigneeReport, { entry }))
   assert.doesNotMatch(reports, /Subagent runs|2 running|3 started/)
   assert.doesNotMatch(reports, /aria-label="Tasks in progress"/)
-
-  const workers = renderToStaticMarkup(React.createElement(DriWorkers, { owner: 'Avery', counts }))
-  assert.match(workers, /Subagent runs · 2 running · 3 started/)
 })
 
 test('Reports shows the green work marker when in-progress tickets are outside the visible slice', () => {

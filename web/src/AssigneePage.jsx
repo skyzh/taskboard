@@ -9,7 +9,6 @@ import {
   signInHref, taskLabel, useSignInHref,
 } from './shared.jsx'
 import TicketStateSection, { ownerWorkSections } from './TicketStateSection.jsx'
-import DriWorkers from './DriWorkers.jsx'
 import { NotificationLogEntry, wakeReason } from './NotificationLog.jsx'
 import ProjectPostboard from './ProjectPostboard.jsx'
 import DriGoal, { DriMilestones } from './DriGoal.jsx'
@@ -246,7 +245,6 @@ export default function AssigneePage({ owner, section, revision, project, allPro
               <AssigneeWatch owner={owner} name={name} scope={scope} watching={entry.watching}
                 onChanged={onWatchChanged} />
             )}
-            <DriWorkers owner={owner} project={project} allProjects={allProjects} counts={entry.worker_counts} revision={revision} />
           </div>
           {role && <p>{role}</p>}
           {about && (
