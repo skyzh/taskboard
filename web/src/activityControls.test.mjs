@@ -1154,6 +1154,7 @@ test('Activity shows routine events by default and treats the old detail option 
     assert.match(markup, /id="event-20-log".*?>Started<\/span>.*?href="#event-20-log"/s)
     assert.match(markup, /id="event-19-log".*?>Created<\/span>.*?href="#event-19-log"/s)
     assert.match(markup, /data-active="false">Filters<\/button>/)
+    assert.match(markup, /<option value="all" selected="">All events<\/option><option value="outcomes">Significant events<\/option>/)
     assert.match(markup, /aria-label="Load more activity"/)
     assert.doesNotMatch(markup, /Include routine activity|Clear filters/)
   }
@@ -1170,37 +1171,40 @@ test('the directly linked event stays visible when filters return no rows', () =
   assert.doesNotMatch(markup, /No matching activity/)
 })
 
-test('the Checkpoint filter writes to the URL and restores the Activity request', () => {
-  const changes = []
-  const fragment = 'event-18-log?actor=Morgan&hide_requests=true&detail=all'
-  fixture.state = []
-  fixture.pages = { '/activity': { data: { items: [selected] } } }
-  fixture.resources = {}
+test('the Checkpoint filter preserves significance and restores the exact linked Activity request', () => {
+  for (const detail of ['all', 'outcomes']) {
+    const changes = []
+    const fragment = `event-18-log?actor=Morgan&hide_requests=true&detail=${detail}`
+    fixture.state = []
+    fixture.pages = { '/activity': { data: { items: [selected] } } }
+    fixture.resources = {}
 
-  function ChangeFilter() {
-    const tree = WorkLog({ requested: 18, fragment, onFiltersChange: (...args) => changes.push(args) })
-    const filters = React.Children.toArray(tree.props.children).find(child => child.props.id === 'activity-filters')
-    const action = filters.props.children[1].props.children[1]
-    action.props.onChange({ target: { value: 'checkpoint' } })
-    return tree
-  }
-  const initial = renderToStaticMarkup(React.createElement(ChangeFilter))
-  assert.match(initial, /<option value="checkpoint">Checkpoint<\/option>/)
-  assert.deepEqual(changes, [['event-18-log?actor=Morgan&action=checkpoint&hide_requests=true', false]])
-  const hash = '#' + changes[0][0]
-  assert.equal(signInReturn(hash), '/activity/events/18?actor=Morgan&action=checkpoint&hide_requests=true')
+    function ChangeFilter() {
+      const tree = WorkLog({ requested: 18, fragment, onFiltersChange: (...args) => changes.push(args) })
+      const filters = React.Children.toArray(tree.props.children).find(child => child.props.id === 'activity-filters')
+      const action = filters.props.children[1].props.children[1]
+      action.props.onChange({ target: { value: 'checkpoint' } })
+      return tree
+    }
+    const initial = renderToStaticMarkup(React.createElement(ChangeFilter))
+    assert.match(initial, /<option value="checkpoint">Checkpoint<\/option>/)
+    const query = `actor=Morgan&action=checkpoint${detail === 'outcomes' ? '&detail=outcomes' : ''}&hide_requests=true`
+    assert.deepEqual(changes, [[`event-18-log?${query}`, false]])
+    assert.equal(signInReturn(`#${changes[0][0]}`), `/activity/events/18?${query}`)
 
-  fixture.pages = {
-    '/activity': filters => {
-      assert.deepEqual(filters, {
-        scope: 'all', actor: 'Morgan', action: 'checkpoint', detail: 'all', omit_deleted: true, hide_requests: true,
-      })
-      return { data: { items: [] } }
-    },
+    fixture.pages = {
+      '/activity': filters => {
+        assert.deepEqual(filters, {
+          scope: 'all', actor: 'Morgan', action: 'checkpoint', detail, omit_deleted: true, hide_requests: true,
+        })
+        return { data: { items: [] } }
+      },
+    }
+    const restored = renderToStaticMarkup(React.createElement(WorkLog, { requested: 18, fragment: changes[0][0] }))
+    assert.match(restored, /value="checkpoint" selected/)
+    assert.match(restored, new RegExp(`value="${detail}" selected`))
+    assert.match(restored, /value="Morgan"/)
   }
-  const restored = renderToStaticMarkup(React.createElement(WorkLog, { requested: 18, fragment: changes[0][0] }))
-  assert.match(restored, /value="checkpoint" selected/)
-  assert.match(restored, /value="Morgan"/)
 })
 
 test('task rows distinguish the current wait, decision and Ready states', t => {
@@ -2217,7 +2221,7 @@ test('Activity Wake rows keep a Ready trigger distinct from a recorded wake', ()
   assert.match(markup, /T-23 became Ready/)
   assert.match(markup, /href="#event-91-log">Source activity/)
   assert.match(markup, /The sender has no dispatch record for this event/)
-  assert.doesNotMatch(markup, /<dt>|Unknown|Not observed/)
+  assert.doesNotMatch(markup, /<dt>|Unknown|Not observed|Significant events/)
 })
 
 test('a signed-out Wake activity link returns to the selected scope, agent and wake mode', () => {
