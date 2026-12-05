@@ -102,11 +102,11 @@ function MaintenanceDriForm({ item, revision, onChanged }) {
     setSaving(true)
     setNotice(null)
     try {
-      await request(`/knowledge/${encodeURIComponent(item.key)}/maintenance-dri`, {
+      const result = await request(`/knowledge/${encodeURIComponent(item.key)}/maintenance-dri`, {
         body: { dri: selection || null },
       })
       setDraft(null)
-      setNotice({ text: 'Maintenance DRI updated.' })
+      setNotice({ text: 'Maintenance DRI updated.', advisory: result.assignment_advisory })
       onChanged()
     } catch (error) {
       setNotice({ error: true, text: error.message })
@@ -132,7 +132,10 @@ function MaintenanceDriForm({ item, revision, onChanged }) {
         <ResourceStatus resource={people} label="eligible people" />
         <LoadMore page={people} label="eligible people" />
         <button type="submit" disabled={saving || selection === currentId}>{saving ? 'Saving…' : 'Save maintenance DRI'}</button>
-        {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+        {notice && <div role={notice.error ? 'alert' : 'status'}>
+          <p>{notice.text}</p>
+          {notice.advisory && <p role="note">{notice.advisory}</p>}
+        </div>}
       </form>
     </details>
   )

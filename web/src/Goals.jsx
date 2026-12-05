@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
 import { BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
@@ -18,6 +18,7 @@ import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
+import { OwnershipOwnerPicker, useOwnershipOptions } from './TaskOwnership.jsx'
 import { useTimeZone } from './timeZone.js'
 import { DependencyGraph } from './WaitDependencies.jsx'
 
@@ -540,7 +541,70 @@ function LinkedWorkDetails({ work }) {
   </details>
 }
 
-function GoalDetail({ goal, projectName, path, revision, onChanged, activity, evidence, signedIn, backLink }) {
+function GoalOwnership({ goal, path, revision, refreshing, onChanged, onTransferred }) {
+  const advisoryId = useId()
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState(null)
+  const currentOwner = typeof goal.owner === 'string' ? goal.owner : goal.owner?.id
+  const options = useOwnershipOptions(open, goal.project, revision, currentOwner)
+  const { owner = '', note = '', expectedOwner } = draft || {}
+  const stale = Boolean(draft && expectedOwner !== currentOwner)
+  const busy = saving || (refreshing && notice?.saved)
+  const canSave = !busy && !stale && note.trim() && options.people.some(person => person.id === owner)
+
+  function update(values) {
+    setDraft(previous => ({ expectedOwner: currentOwner, ...previous, ...values }))
+    setNotice(null)
+  }
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!canSave) return
+    setSaving(true)
+    setNotice(null)
+    try {
+      await request(`${path}/ownership`, { body: { owner, expected_owner: expectedOwner, note: note.trim() } })
+      setDraft(null)
+      setNotice({ saved: true, text: 'Goal owner updated.' })
+      onTransferred()
+    } catch (error) {
+      setNotice({ error: true, text: error.message })
+      if (error.status === 409) onChanged()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <details className="task-ownership" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Transfer Goal ownership</summary>
+    <form className="ownership-form" onSubmit={submit} data-reload-blocked={Boolean(saving || owner || note)}>
+      <p>Current owner <GoalPerson person={goal.owner} profile={goal.owner_profile} /></p>
+      {goal.owner_transfer_advisory && <p id={advisoryId} role="note">{goal.owner_transfer_advisory}</p>}
+      {stale && <>
+        <p role="status">The Goal owner changed. Review the current owner before transferring.</p>
+        <button type="button" onClick={() => {
+          setDraft({ expectedOwner: currentOwner, note })
+          setNotice(null)
+        }}>Choose a new owner</button>
+      </>}
+      <OwnershipOwnerPicker options={options} owner={owner} onOwnerChange={value => update({ owner: value })}
+        disabled={busy || stale} />
+      <label>Reason for the transfer
+        <textarea value={note} rows={3} required disabled={busy || stale}
+          onChange={event => update({ note: event.target.value })} />
+      </label>
+      <button type="submit" disabled={!canSave} aria-describedby={goal.owner_transfer_advisory ? advisoryId : undefined}>
+        {saving ? 'Transferring…' : 'Transfer ownership'}
+      </button>
+      {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+    </form>
+  </details>
+}
+
+function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, onTransferred, activity, evidence,
+  signedIn, backLink }) {
   useContentTitle(goal.title)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
   const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
@@ -557,6 +621,8 @@ function GoalDetail({ goal, projectName, path, revision, onChanged, activity, ev
       <section className="goal-section schedule-panel" aria-label="Goal outcome">
         {!goal.ticket && <h1 id="reports">{title}</h1>}
         <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
+        {signedIn && goal.can_transfer_owner && <GoalOwnership key={goal.goal_id} goal={goal} path={path} revision={revision}
+          refreshing={refreshing} onChanged={onChanged} onTransferred={onTransferred} />}
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
           review={goal.latest_review ?? goal.assessment} showPreviousAssessment />
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
@@ -769,6 +835,14 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const loadingTicket = ticket && !unavailable && !showsDetail && !fallbackTicket && showPendingTicketNavigation(detailRead)
   const navigationTicket = (showsDetail && detail.ticket)
     || ((loadingTicket || (fallbackTicket && fallbackTicket.record_kind !== 'knowledge')) && ticket)
+  function refreshTransferredGoal() {
+    page.retry()
+    if (agent) {
+      const unfiltered = { status: requestedStatus, sort: order }
+      const href = detail.ticket ? goalTicketHref(detail.ticket, project, unfiltered) : goalsHref(project, detail.goal_id, unfiltered)
+      navigate?.(href, { replace: true, reveal: false, preserveHash: true })
+    }
+  }
   return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
     {navigationTicket && <TicketDetailNavigation ticket={navigationTicket}
       currentHref={ticketDetailHref(navigationTicket, detailContext, project)}
@@ -785,8 +859,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     {!showsDetail && !(showsList && readRecent && !separateRecent) && <ResourceStatus resource={activity} label="goal activity" />}
     {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
     {showsDetail && <GoalDetail goal={detail} projectName={projectName(detail.project)} path={path}
-      revision={revision} onChanged={page.retry} activity={activity} evidence={evidence} signedIn={signedIn}
-      backLink={backLink} />}
+      revision={revision} refreshing={page.pending} onChanged={page.retry} onTransferred={refreshTransferredGoal}
+      activity={activity} evidence={evidence} signedIn={signedIn} backLink={backLink} />}
     {fallbackTicket && <>
       <TicketDetailHeading ticket={ticket} backLink={backLink} titleId={`task-${ticket}`}
         longTitle={fallbackTicket.title.length >= 70}>
