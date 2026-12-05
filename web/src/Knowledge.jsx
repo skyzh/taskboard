@@ -35,38 +35,56 @@ export function knowledgeListHref(search, { order, project } = {}) {
 function KnowledgeCreate({ projects, active, revision, onCreated }) {
   const navigate = useBoardNavigation()
   const lengthHelpId = useId()
+  const areaHelpId = useId()
+  const [open, setOpen] = useState(false)
   const [selectedProject, setSelectedProject] = useState('')
+  const [selectedArea, setSelectedArea] = useState('')
   const [title, setTitle] = useState('')
   const [brief, setBrief] = useState('')
   const project = projects.find(item => item.prefix === selectedProject)?.prefix ?? projects[0]?.prefix
   const { data: guidance } = useFieldGuidance(active ? project : null, revision)
+  const directory = useResource(active && open && project ? queryPath('/knowledge/areas', { project }) : null, revision)
+  const areas = directory.data?.areas.filter(item => item.available) ?? []
+  const area = areas.find(item => item.path === selectedArea)?.path || ''
   const recommendation = guidance?.knowledge_writing_recommendation
-  const mutation = useTransitionRequest(({ id }) => {
+  const mutation = useTransitionRequest(({ id, placement_advisory }) => {
+    setSelectedArea('')
     setTitle('')
     setBrief('')
-    onCreated()
+    onCreated(id, placement_advisory)
     navigate(entryHref(id))
   })
   const longBrief = recommendation && [...brief.trim()].length > recommendation && !mutation.feedback?.confirmTextLength
   const canCreate = project && title.trim() && brief.trim() && !mutation.blocked
+  const warnUnfiled = !area && Boolean(title.trim() || brief.trim())
 
   function submit(event) {
     event.preventDefault()
     if (!canCreate) return
-    return mutation.submit('/knowledge', { project, title: title.trim(), brief: brief.trim() })
+    return mutation.submit('/knowledge', { project, title: title.trim(), brief: brief.trim(), ...(area && { area }) })
   }
 
   return (
-    <details className="panel knowledge-create">
+    <details className="panel knowledge-create" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>New knowledge entry</summary>
       <form className="ownership-form" onSubmit={submit}
-        data-reload-blocked={Boolean(mutation.blocked || title || brief)}>
+        data-reload-blocked={Boolean(mutation.blocked || title || brief || area)}>
         <label>Project
           <select name="project" value={project} disabled={mutation.blocked}
-            onChange={event => setSelectedProject(event.currentTarget.value)}>
+            onChange={event => {
+              setSelectedProject(event.currentTarget.value)
+              setSelectedArea('')
+            }}>
             {projects.map(project => <option key={project.prefix} value={project.prefix}>{project.title}</option>)}
           </select>
         </label>
+        <label>Area
+          <select name="area" value={area} disabled={mutation.blocked} onChange={event => setSelectedArea(event.target.value)}>
+            <option value="">Unfiled</option>
+            {areas.map(item => <option key={item.path} value={item.path}>{item.path}</option>)}
+          </select>
+        </label>
+        <ResourceStatus resource={directory} label="Knowledge areas" />
         <label>Title
           <input value={title} onChange={event => setTitle(event.target.value)} required disabled={mutation.blocked} />
         </label>
@@ -78,7 +96,8 @@ function KnowledgeCreate({ projects, active, revision, onCreated }) {
         {longBrief && <p className="field-guidance-help" id={lengthHelpId}>
           This brief exceeds the recommended length of {recommendation.toLocaleString()} characters.
         </p>}
-        <button type="submit" disabled={!canCreate}>
+        {warnUnfiled && <p id={areaHelpId} role="note">This entry will be unfiled. You can file it from the entry later.</p>}
+        <button type="submit" disabled={!canCreate} aria-describedby={warnUnfiled ? areaHelpId : undefined}>
           {mutation.saving ? 'Creating…' : 'Create entry'}
         </button>
         <TransitionFeedback mutation={mutation} />
@@ -463,7 +482,7 @@ function KnowledgeTicket({ ticket, revision }) {
 }
 
 function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, viewerId,
-  preview, onChanged, RecordTools, areaOrder, onAreaOrder }) {
+  preview, onChanged, RecordTools, areaOrder, onAreaOrder, creationAdvisory }) {
   const [editing, setEditing] = useState(false)
   const [savingArchive, setSavingArchive] = useState(false)
   const [archiveError, setArchiveError] = useState(null)
@@ -530,7 +549,8 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
       </strong>
     </p>}
     {editing && canAssignMaintainer && <MaintenanceDriForm item={item} revision={revision} viewerId={viewerId} onChanged={onChanged} />}
-    {editing && canPlace && <KnowledgePlacement item={item} onChanged={onChanged} />}
+    {!item.area && creationAdvisory && <p role="status">{creationAdvisory}</p>}
+    {canPlace && (editing || creationAdvisory) && <KnowledgePlacement item={item} onChanged={onChanged} />}
     {item.summary && <Markdown text={item.summary} />}
     <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
     <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
@@ -582,7 +602,7 @@ function sortedAreaEntries(entries, order) {
 }
 
 function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified, areaOrder, onAreaOrder,
-  revision, preview, viewerId, onChanged, RecordTools }) {
+  revision, preview, viewerId, onChanged, RecordTools, creationAdvisory }) {
   const currentHref = entry && entryLink(entry)
   return (
     <section className="knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
@@ -594,7 +614,8 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
           : <KnowledgeEntry key={item.key} item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
             ticketLink={ticketLink} verified={verified} revision={revision} preview={preview} viewerId={viewerId}
-            onChanged={onChanged} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder} />)}
+            onChanged={onChanged} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder}
+            creationAdvisory={creationAdvisory} />)}
       </>}
     </section>
   )
@@ -603,6 +624,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
 export default function Knowledge({ session, verified, publicRead, revision, projects, search, entry, ticket, history,
   preview, project, order = '', areaOrder = '', onSearch, onOrder, onAreaOrder, onChanged, RecordTools }) {
   const [editing, setEditing] = useState(false)
+  const [creationReceipt, setCreationReceipt] = useState(null)
   const readable = verified || publicRead
   const page = useLoadedPages(readable ? '/knowledge' : null, {
     q: search, project, order: order || undefined,
@@ -649,7 +671,10 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
           </div>
           {editControls && <div hidden={!editing}>
             {writableProjects.length > 0 && <KnowledgeCreate projects={writableProjects} active={editing}
-              revision={revision} onCreated={onChanged} />}
+              revision={revision} onCreated={(id, advisory) => {
+                setCreationReceipt(advisory ? { id, advisory } : null)
+                onChanged()
+              }} />}
             {proposalProjects.length > 0 && <KnowledgeReconciliation key={project || 'all'} projects={proposalProjects}
               entryLink={entryLink} onChanged={onChanged} />}
           </div>}
@@ -692,7 +717,8 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
         {showDetail ? <KnowledgeDetail key={selected} item={item} entry={entry} ticket={selectedTicket} listHref={listHref}
           entryLink={entryLink} ticketLink={ticketLink} detail={detail} history={history} verified={verified}
           revision={revision} preview={preview} viewerId={session.data?.actor?.id} onChanged={onChanged} RecordTools={RecordTools}
-          areaOrder={areaOrder} onAreaOrder={onAreaOrder} />
+          areaOrder={areaOrder} onAreaOrder={onAreaOrder}
+          creationAdvisory={creationReceipt?.id === entry ? creationReceipt.advisory : null} />
           : <p className="knowledge-selection" id={selected ? 'knowledge-detail' : undefined} tabIndex={selected ? -1 : undefined}>
             {selected ? 'Ticket unavailable.' : 'Select an entry to read it here.'}
           </p>}

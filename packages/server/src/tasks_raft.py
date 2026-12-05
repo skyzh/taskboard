@@ -431,7 +431,7 @@ _ACTIONS = {
     }),
     "create-knowledge": _Action("POST", "Create an unassigned Knowledge entry in a project where you can publish.", {
         "project": "Project prefix.", "title": "Knowledge entry title.", "brief": "Current note and source links.",
-    }, _TEXT_OVERRIDE),
+    }, {**_TEXT_OVERRIDE, "area": "Available area path in this project. Omit to create an unfiled entry."}),
     "knowledge-place": _Action("POST", "File a maintained entry in a Knowledge area with project write access.", {
         **_TASK, "area": "Named area path, for example Storage performance/Latency.",
     }, {"index": "Set true when this entry is the index of a new area."}),

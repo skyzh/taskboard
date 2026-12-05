@@ -1393,7 +1393,16 @@ tickets for proposed changes, assignments, and reviews.
 ./tasks knowledge-place OPS-1 'Storage performance' --index
 ./tasks knowledge-place OPS-2 'Storage performance'
 ./tasks knowledge-stage OPS-2 OPS-3
+./tasks knowledge-add 'Latency measurements' --project OPS --brief 'Keep the paired samples.' --area 'Storage performance'
 ```
+
+On the signed **Knowledge** tab, choose an existing area when you create an
+entry, or save it as **Unfiled** and use **File in a Knowledge area** later. The
+browser warns before an eligible writer saves a change to someone else's area
+placement. The signed placement action and CLI include the advisory with the
+save receipt. Creating an unfiled entry also returns an informational advisory.
+The placement owner is the assigned maintenance DRI, the DRI of a legacy
+ticket when present, or the author of an unassigned Knowledge entry.
 
 Create the area’s index before placing other entries there. A nested area
 has its own index. Existing completed tickets tagged `decision-record` are
