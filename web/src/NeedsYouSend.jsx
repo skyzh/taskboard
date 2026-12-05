@@ -5,7 +5,7 @@ import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.j
 
 const labels = { decision: 'Decision', attention: 'Question', fyi: 'FYI' }
 
-export default function NeedsYouSend({ ticket, actions, replacement, project, revision, onChanged, agentAuthor }) {
+export default function NeedsYouSend({ ticket, actions, replacement, project, revision, onChanged, agentAuthor, oidcAuthor }) {
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState('')
   const [recipient, setRecipient] = useState('')
@@ -29,7 +29,10 @@ export default function NeedsYouSend({ ticket, actions, replacement, project, re
   const replacing = Boolean(replacement)
   const kind = replacing ? 'replace-attention'
     : available.includes(selection) ? selection : available.length === 1 ? available[0] : ''
-  const assignees = useLoadedPages(open && !replacing && available.length ? '/assignees' : null, { project }, revision)
+  const canLoadRecipients = open && !replacing && available.length && (!oidcAuthor || kind)
+  const oidcAttention = oidcAuthor && (kind === 'attention' || kind === 'fyi')
+  const assignees = useLoadedPages(canLoadRecipients ? '/assignees' : null,
+    { project, ...(oidcAttention && { attention: true }) }, revision)
   if (!replacing && !available.length) return null
 
   const people = (assignees.data?.items || []).filter(person => person.id && person.kind === 'human')

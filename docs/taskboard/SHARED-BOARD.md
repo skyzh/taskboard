@@ -530,6 +530,8 @@ A shared board can instead require human sign-in from one OpenID Connect issuer.
 
 Install with `uv sync --frozen --extra oidc`. Start the existing service command without `--portal-reader` or Raft settings. The gateway admits visitors to Taskboard and the provider verifies their accounts. Taskboard requires a matching membership for all ledger access. The existing shared CLI uses the Raft adapter.
 
+From a ticket you can send a nonblocking **Question** or **FYI** to another admitted member of the same board who can see that ticket. Select the recipient in **Send Needs You ask**. Questions, FYIs, and browser notifications follow the recipient’s saved delivery preferences.
+
 An operator with access to the ledger can grant or revoke access using the exact subject from the issuer. New subjects receive a stable account key. To retain existing ownership and history, verify the operator's association with a human and add `--ledger-key "<existing key>"` when admitting that subject.
 
 ```sh

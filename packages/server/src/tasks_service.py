@@ -7680,14 +7680,18 @@ def create_app(
     def raise_attention(actor, number, data):
         local = g.get("local_dri")
         sender = actor["ledger_key"]
+        oidc_attention = member_mode == "oidc" and actor["kind"] == "human"
         if "recipient_name" in data:
             if "recipient" in data:
                 raise RequestError("Use either a name or an exact ID for the attention recipient.")
             project, _ = projects.identifier(projects.for_task(db(), number))
-            recipient = resolve_assignee(text(data, "recipient_name", maximum=101), "human", project)
+            recipient = resolve_assignee(
+                text(data, "recipient_name", maximum=101), "human", project, oidc_attention=oidc_attention,
+            )
         else:
             recipient = text(data, "recipient", optional=local is not None and "recipient" not in data, maximum=160)
-        recipient = question_recipient(actor, number, recipient)
+        if not oidc_attention:
+            recipient = question_recipient(actor, number, recipient)
         reason = text(data, "reason", maximum=None)
         evidence = one_link(data)
         links = json.dumps(evidence)
@@ -7723,6 +7727,8 @@ def create_app(
                 raise RequestError("Raise attention from a linked work ticket.", 409)
             if task["dri"] != sender:
                 raise RequestError("Only the task owner can raise an attention request.", 403)
+            if oidc_attention and not oidc_members.admitted_account(connection, issuer, recipient):
+                raise RequestError("Choose a human who has signed in to this board.", 404)
             receipt = f"{projects.row_reference(task)} · Attention requested"
             if request_key is not None:
                 previous = connection.execute(
@@ -8369,6 +8375,9 @@ def create_app(
                                           AND enrollment.project = ? AND enrollment.actions = ?)"""
                 subjects.extend((project, external_agents.TEAM_ACTIONS_VALUE))
             scope += f" AND (kind <> 'agent' OR {eligible})"
+        if member_mode == "oidc" and data.get("attention") == "true":
+            scope += f" AND ledger_key IN ({oidc_members.ADMITTED_ACCOUNTS_SQL})"
+            subjects.append(issuer)
         if external_agent_auth:
             scope += """ AND (board_principals.ledger_key NOT LIKE 'external-agent:%' OR EXISTS (
                          SELECT 1 FROM external_agent_enrollments AS enrollment
@@ -8414,8 +8423,10 @@ def create_app(
     def people():
         return assignees(request.args, requester=current_actor())
 
-    def assignee_candidates(name, project):
+    def assignee_candidates(name, project, *, oidc_attention=False):
         filters = {"query": name.removeprefix("@"), "project": project}
+        if oidc_attention:
+            filters["attention"] = "true"
         while True:
             page = assignees(filters)
             yield from page["items"]
@@ -8423,9 +8434,9 @@ def create_app(
                 return
             filters["before"] = page["next_cursor"]
 
-    def resolve_assignee(name, kind, project):
+    def resolve_assignee(name, kind, project, *, oidc_attention=False):
         try:
-            return exact_person_id(assignee_candidates(name, project), name, kind)
+            return exact_person_id(assignee_candidates(name, project, oidc_attention=oidc_attention), name, kind)
         except ValueError as error:
             raise RequestError(str(error)) from error
 

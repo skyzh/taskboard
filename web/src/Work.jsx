@@ -997,7 +997,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               ticket={task.key || id} revision={revision} readOnly={doneLocked} onChanged={onChanged} />}
             {canEditTicket && <NeedsYouSend key={`${id}:${session.data.actor.id}`} ticket={task.key || id}
               actions={record.needs_you_actions} project={taskProject} revision={revision} onChanged={onChanged}
-              agentAuthor={session.data.actor.kind === 'agent'} />}
+              agentAuthor={session.data.actor.kind === 'agent'} oidcAuthor={session.data.sign_in_provider === 'oidc'} />}
             {canEditTicket && record.attention_replacement && <NeedsYouSend
               key={`replacement:${id}:${session.data.actor.id}:${record.attention_replacement.request_id}:${record.attention_replacement.wait_event}`}
               ticket={task.key || id} replacement={record.attention_replacement}
