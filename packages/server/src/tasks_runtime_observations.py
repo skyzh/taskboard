@@ -212,21 +212,32 @@ def project_reporter_health(db, project, enrolled, start, end, now):
     if not enrolled:
         return
     owners = [agent["ledger_key"] for agent in enrolled]
-    placeholders = ", ".join("?" for _ in owners)
+    owner_values = ", ".join("(?)" for _ in owners)
+    retained_since, observed_through = timestamp(now - RETENTION), timestamp(now)
+    # Find the edges by slot and count only the health window. Each read
+    # still applies the observed-at bounds, independently of the slot.
+    # Bind the project in the latest-slot lookup so PostgreSQL can probe once per owner.
     observations = db.execute(f"""
-        WITH receipts AS (
-            SELECT owner, MIN(slot) AS first_slot, MAX(slot) AS latest_slot,
-                   SUM(CASE WHEN slot >= ? AND slot < ? THEN 1 ELSE 0 END) AS accepted
-              FROM runtime_observations
-             WHERE project = ? AND owner IN ({placeholders})
-               AND observed_at >= ? AND observed_at <= ?
-             GROUP BY owner
-        )
-        SELECT receipts.*, latest.observed_at, latest.directory_activity
-          FROM receipts
+        WITH enrolled (owner) AS (VALUES {owner_values})
+        SELECT enrolled.owner,
+               (SELECT sample.slot FROM runtime_observations AS sample
+                 WHERE sample.project = latest.project AND sample.owner = enrolled.owner
+                   AND sample.observed_at >= ? AND sample.observed_at <= ?
+                 ORDER BY sample.slot LIMIT 1) AS first_slot,
+               (SELECT COUNT(*) FROM runtime_observations AS sample
+                 WHERE sample.project = latest.project AND sample.owner = enrolled.owner
+                   AND sample.slot >= ? AND sample.slot < ?
+                   AND sample.observed_at >= ? AND sample.observed_at <= ?) AS accepted,
+               latest.observed_at, latest.directory_activity
+          FROM enrolled
           JOIN runtime_observations AS latest
-            ON latest.project = ? AND latest.owner = receipts.owner AND latest.slot = receipts.latest_slot
-    """, (timestamp(start), timestamp(end), project, *owners, timestamp(now - RETENTION), timestamp(now), project))
+            ON latest.project = ? AND latest.owner = enrolled.owner
+           AND latest.slot = (SELECT sample.slot FROM runtime_observations AS sample
+                 WHERE sample.project = ? AND sample.owner = enrolled.owner
+                   AND sample.observed_at >= ? AND sample.observed_at <= ?
+                 ORDER BY sample.slot DESC LIMIT 1)
+    """, (*owners, retained_since, observed_through, timestamp(start), timestamp(end),
+          retained_since, observed_through, project, project, retained_since, observed_through))
     receipts = {row["owner"]: row for row in observations}
     for agent in enrolled:
         owner = agent["ledger_key"]
