@@ -12,14 +12,15 @@ const advanceModes = {
   idle: 'Advance when idle', with_review: 'Advance with Review', daily: 'Advance daily', interval: 'Advance at an interval',
 }
 
-export function GoalEvidenceDate({ evidence, label, detail = false }) {
+export function GoalEvidenceDate({ evidence, label, detail = false, fallbackHref }) {
   const { formatDate, formatTimestamp } = useTimeZone()
   if (!evidence?.at) return null
-  const href = markdownHref(evidence.url) || (evidence.event_id != null ? eventHref(evidence.event_id) : null)
+  const href = markdownHref(evidence.url) || (evidence.event_id != null ? eventHref(evidence.event_id) : fallbackHref)
   const text = <>{label} <time dateTime={evidence.at} title={formatTimestamp(evidence.at)}>
     {detail ? formatTimestamp(evidence.at) : formatDate(evidence.at)}
   </time></>
-  return href ? <BoardLink href={href}>{text}</BoardLink> : <span>{text}</span>
+  return href ? <BoardLink className="goal-evidence-date" href={href}>{text}</BoardLink>
+    : <span className="goal-evidence-date">{text}</span>
 }
 
 function rowEvidence(goal) {
@@ -37,23 +38,23 @@ function rowEvidence(goal) {
   return [updated, 'Updated']
 }
 
-function GoalRowEvidence({ goal }) {
-  const [evidence, label, note] = rowEvidence(goal)
-  if (!evidence.at && goal.health_status !== 'pending_done') return null
-  return <div className="goal-row-evidence">
+function GoalRowEvidence({ evidence, label, note, pendingDone, reviewed }) {
+  if (!evidence.at && !pendingDone) return null
+  return <div className="goal-row-evidence" data-reviewed={reviewed || undefined}>
     <GoalEvidenceDate evidence={evidence} label={label} />
     {note ? <span className="goal-row-evidence-note"><MarkdownInline text={note} links={false} /></span>
-      : goal.health_status === 'pending_done' && <span className="goal-row-evidence-note">{pendingDoneExplanation}</span>}
+      : pendingDone && <span className="goal-row-evidence-note">{pendingDoneExplanation}</span>}
   </div>
 }
 
-export default function GoalRow({ goal, href, projectName, showCreated, heading: Heading = 'h2' }) {
+export default function GoalRow({ goal, href, projectName, showCreated, summary = false, heading: Heading = 'h2' }) {
   const title = <MarkdownInline text={goal.title || goal.summary} links={false} />
   const ticket = goal.ticket || goal.key || goal.legacy_ticket
   const state = goalStates[goal.state] ? goal.state : goal.health_status
   const statusLabel = goalStates[state] || goalHealthLabels[state] || (goal.deadline_missed ? 'Deadline missed' : null)
   const mode = goal.advance_mode === 'idle' && ticket ? 'Keep exploring' : advanceModes[goal.advance_mode]
   const profile = goal.owner_profile || goal.profile
+  const [evidence, label, note] = rowEvidence(goal)
   return <li className="goal-summary-row">
     <Heading className="goal-row-heading">
       {ticket && <><BoardLink className="goal-row-ticket" href={taskHref(ticket)}
@@ -63,13 +64,15 @@ export default function GoalRow({ goal, href, projectName, showCreated, heading:
     </Heading>
     <div className="goal-list-meta goal-row-meta">
       {statusLabel && <strong data-status={state}>{statusLabel}</strong>}
-      {goal.owner && <InlineProfile name={profileName(goal.owner, profile)} avatarUrl={profile?.avatar_url} />}
-      {goal.deadline ? <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>
+      {!summary && goal.owner && <InlineProfile name={profileName(goal.owner, profile)} avatarUrl={profile?.avatar_url} />}
+      {goal.deadline ? <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time></span>
         : <span>Standing goal</span>}
       {mode && <span>{mode}</span>}
       {projectName && <span>{projectName}</span>}
       {showCreated && goal.created_at && <span>Created <ReportTime at={goal.created_at} /></span>}
+      {summary && <GoalEvidenceDate evidence={evidence} label={label} fallbackHref={href} />}
     </div>
-    <GoalRowEvidence goal={goal} />
+    {!summary && <GoalRowEvidence evidence={evidence} label={label} note={note}
+      pendingDone={goal.health_status === 'pending_done'} reviewed={Boolean(goal.latest_review?.at)} />}
   </li>
 }

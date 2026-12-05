@@ -94,7 +94,7 @@ const goalSections = {
   milestone: 'dri-milestones-title',
 }
 
-function ReportGoals({ goals, owner, profile, project, goalScope, from, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
+function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
   const Panel = publicPreview ? 'details' : 'div'
   return (
     <Panel className="report-owner-section report-goals-panel"
@@ -113,7 +113,7 @@ function ReportGoals({ goals, owner, profile, project, goalScope, from, goalsLin
             const route = { agent: owner, from }
             const href = ticket ? goalTicketHref(ticket, goalScope, route)
               : goalsHref(goalScope, goal.goal_id, route)
-            return <GoalRow key={goal.goal_id || ticket} goal={{ owner, owner_profile: profile, ...goal }}
+            return <GoalRow key={goal.goal_id || ticket} goal={goal} summary
               href={href} heading={Heading === 'h3' ? 'h4' : 'h5'} />
           }
           const label = ticket == null ? summary : (
@@ -358,7 +358,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
           </ul>
         </div>
       )}
-      {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner} profile={profile}
+      {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
         project={multipleProjects ? undefined : ownerProject} goalsLink={goalsLink} publicPreview={publicPreview}
         goalScope={project} from={reportFilters?.view}
         target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}
