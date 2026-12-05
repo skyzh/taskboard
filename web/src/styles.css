@@ -2327,6 +2327,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .knowledge-ticket-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .65rem; }
 .knowledge-selection { color: var(--muted); }
 .knowledge-detail .ticket-activity { margin-block-start: 1rem; }
+.knowledge .navigation-link .navigation-label,
+.back-navigation-link .navigation-label { font-weight: var(--weight-emphasis); }
 .knowledge-browser a[aria-current="page"] { color: var(--green); }
 @media (width < 64rem) {
   .knowledge.has-detail .knowledge-browser, .knowledge-selection:not([id]) { display: none; }

@@ -325,7 +325,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
         const page = historical ? history : active
         const rows = historical ? history.data?.items || [] : activeItems.filter(row => row.state === state)
         return (
-          <section className="unified-inbox-section" aria-label={label} key={state}>
+          <section className="unified-inbox-section" data-state={state} aria-label={label} key={state}>
             <h2 ref={state === 'open' ? openHeading : state === 'deferred' ? deferredHeading : undefined}
               tabIndex={historical ? undefined : -1}>{label}</h2>
             {historical && <ResourceStatus resource={history} label="inbox history" />}

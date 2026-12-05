@@ -685,6 +685,7 @@
 .report-goals .goal-row-heading { --goal-title-lines: 2; font: inherit; padding: 0; }
 .report-task-summary .task-row-heading,
 .report-goals .goal-row-heading,
+.report-goals > li > :is(a, .report-goal-text),
 .report-outcome-title { font-size: .875rem; }
 .report-outcome-title { min-width: 0; }
 .report-outcome > a { white-space: nowrap; }

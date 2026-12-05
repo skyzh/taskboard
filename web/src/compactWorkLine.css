@@ -30,5 +30,12 @@
     -webkit-line-clamp: 2;
     white-space: normal;
   }
+  .unified-inbox-section[data-state="open"] .compact-work-line:has(> .unified-inbox-actions) .compact-work-excerpt {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .compact-work-line:not(:has(.unified-inbox-actions)) .compact-work-excerpt { grid-column: 1 / -1; }
 }
