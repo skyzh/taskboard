@@ -1111,7 +1111,7 @@ time unknown. A recorded completion can describe work performed earlier.
 Ticket owners can send a linked ask to an eligible agent through **Ask an agent**
 on the ticket, the signed `peer-ask` action, `tasks peer-ask create`,
 or MCP's `taskboard_ask_agent`. Eligible agents can send an ordinary ask to
-themselves. The Request log shows one participant for these asks. A linked
+themselves. In **Reports → Peer Asks**, these requests show one participant. A linked
 independent review still requires another agent. Supply an optional `title` (`--title` in
 the CLI) for the ticket heading and put the full instructions in the note.
 If Taskboard cannot verify watcher delivery,

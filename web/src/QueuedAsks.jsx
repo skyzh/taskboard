@@ -3,6 +3,7 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { ArrowLeft, ArrowRight, Check, CircleX, Clock, MessageSquare, Play, Reply } from 'lucide-react'
 import { useLoadedPages } from './data.js'
 import InlineMedia from './InlineMedia.jsx'
+import { MarkdownInline } from './Markdown.jsx'
 import { eventHref, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import { ReportTime } from './ReportTime.jsx'
@@ -74,13 +75,14 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
           </div>
           <RequestParticipants item={item} verbose selfRequest={selfRequest} />
           {item.request_key && (
-            <div className="request-row-line">
+            <div className="request-row-line request-row-title">
               <BoardLink href={taskHref(item.request_key, item.request_key)}>
-                <span className="ticket-id">{item.request_key}</span>{item.request_title && ` ${item.request_title}`}
+                <span className="ticket-id">{item.request_key}</span>
+                {item.request_title && <> <MarkdownInline text={item.request_title} links={false} /></>}
               </BoardLink>
             </div>
           )}
-          <div className="request-row-line">
+          <div className="request-row-line request-row-title">
             <TaskLink id={item.source_id} reference={item.source_key} title={item.source_title}
               publicHref={publicPreview ? item.public_url || null : undefined} />
           </div>
@@ -102,13 +104,14 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
   }
 
   const summary = item.request_title || item.source_title
-  const label = summary || (item.request_key ? <span className="ticket-id">{item.request_key}</span> : 'Request')
+  const label = summary ? <MarkdownInline text={summary} links={false} />
+    : item.request_key ? <span className="ticket-id">{item.request_key}</span> : 'Request'
   const requestHref = publicPreview ? item.public_url
     : taskHref(item.request_key ?? item.source_id, item.request_key ?? item.source_key)
   return (
     <li className={rowClass}>
       <div className="request-summary">
-        <div className="request-summary-title">
+        <div className="request-summary-title request-row-title">
           <Icon size={14} aria-hidden="true" />
           {requestHref
             ? <BoardLink className="request-summary-text" href={requestHref} title={summary}>{label}</BoardLink>
@@ -168,11 +171,11 @@ export function QueuedAsksContent({ project, grouped, page, snapshot, snapshotPr
   return (
     <section className="queued-asks" aria-labelledby={headingId}>
       <div className="request-log-heading">
-        <Heading id={headingId}>Request log</Heading>
-        <SegmentedControl label="Request log display" value={mode} options={displayModes} onChange={setMode}
+        <Heading id={headingId}>Peer Asks</Heading>
+        <SegmentedControl label="Peer Asks display" value={mode} options={displayModes} onChange={setMode}
           className={items?.length ? '' : 'request-log-display-placeholder'} />
       </div>
-      {page && <ResourceStatus resource={page} label="request log" />}
+      {page && <ResourceStatus resource={page} label="peer asks" />}
       {items?.length > 0 && (
         <ul className="report-outcomes request-log" aria-label="Requests" role="list" data-mode={mode}>
           {items.map(item => <RequestRow key={item.id} item={item} viewer={viewer}
