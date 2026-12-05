@@ -1704,7 +1704,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
 }
 .ticket-event-actions > * { min-width: 0; max-width: 100%; }
 .ticket-event-actions > details[open] { flex-basis: 100%; }
-.activity-mode { display: flex !important; align-items: center; gap: .4rem; }
 .hidden-peer-requests {
   display: flex;
   flex-wrap: wrap;
@@ -1877,7 +1876,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
   .activity-filter-clear { border-color: transparent; color: var(--muted); }
   .log-filters { gap: .35rem; margin-block: .35rem .55rem; }
   .log-filters :is(input[list], select) { min-height: 2.75rem; padding-inline-start: .55rem; }
-  .log-filters .activity-mode { min-height: 2.75rem; }
   .activity-entry.with-mark .activity-entry-main { display: flow-root; }
   .activity-entry-main > .activity-mark { float: inline-start; margin-inline-end: .4rem; }
   .activity-entry.with-mark > :is(.activity-owner-change, .evidence-links, details) { margin-inline-start: 0; }

@@ -1131,12 +1131,12 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   )
 }
 
-export function ActivityEntry({ event, full, selected = false }) {
+export function ActivityEntry({ event, selected = false }) {
   const { formatTimestamp } = useTimeZone()
   const actor = profileName(event.actor, event.actor_profile)
   const result = activityHeadline(event)
   const scheduledReturn = isScheduledReturn(event)
-  const label = isDecisionActivity(event) ? actions.decision : isCheckpointActivity(event) ? actions.checkpoint : full && event.label
+  const label = isDecisionActivity(event) ? actions.decision : isCheckpointActivity(event) ? actions.checkpoint : event.label
   return (
     <li className="event-row activity-entry with-mark" id={eventHref(event.id).slice(1)}
       tabIndex={-1} aria-current={selected ? 'location' : undefined}>
@@ -1182,17 +1182,15 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   const goalWakes = wakeMode === 'goals'
   const allWakes = wakeMode === 'all'
   const action = wakes || Object.hasOwn(actions, requestedAction) ? requestedAction : ''
-  const complete = params.get('detail') === 'all'
   const hideRequests = params.get('hide_requests') === 'true'
   const [actorDraft, setActorDraft] = useState(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filterToggle = useRef(null)
   const actorInput = useRef(null)
-  const full = complete || Boolean(action)
-  const filterCount = [actor, action, complete, hideRequests].filter(Boolean).length
+  const filterCount = [actor, action, hideRequests].filter(Boolean).length
   const filtered = filterCount > 0
   const countRemaining = !wakes && !requested
-  const page = useLoadedPages('/activity', { ...projectFilters(project), actor, action, detail: full ? 'all' : 'outcomes',
+  const page = useLoadedPages('/activity', { ...projectFilters(project), actor, action, detail: 'all',
     ...(!wakes && { omit_deleted: true }),
     ...(hideRequests && { hide_requests: true }), ...(wakeMode && { wake_status: wakeMode }),
     ...(countRemaining && { remaining_count: true }) }, revision, wakes ? undefined : activityPageOptions)
@@ -1216,13 +1214,12 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
     : ([...actorNames].find(([, key]) => key === actor)?.[0] || profileName(actor))
 
   function changeFilters(next, replace = false) {
-    const filters = { actor, action, complete, hideRequests, wakeMode, ...next }
+    const filters = { actor, action, hideRequests, wakeMode, ...next }
     const scope = new URLSearchParams({
       ...(params.has('project') || params.get('scope') === 'all' ? projectFilters(project) : {}),
       ...(filters.actor && { actor: filters.actor }),
       ...(filters.action && { action: filters.action }),
       ...(filters.action === 'wake' && filters.wakeMode && { wake_status: filters.wakeMode }),
-      ...(filters.complete && { detail: 'all' }),
       ...(filters.hideRequests && { hide_requests: 'true' }),
     })
     const base = requested ? eventHref(requested).slice(1) : 'activity'
@@ -1231,7 +1228,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
 
   function clearFilters() {
     setActorDraft(null)
-    changeFilters({ actor: '', action: '', complete: false, hideRequests: false })
+    changeFilters({ actor: '', action: '', hideRequests: false })
     const target = filterToggle.current?.getClientRects().length ? filterToggle.current : actorInput.current
     target?.focus()
   }
@@ -1270,10 +1267,6 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
             {Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
-        <label className="activity-mode">
-          <input type="checkbox" checked={complete} onChange={event => changeFilters({ complete: event.target.checked })} />
-          Include routine activity
-        </label>
       </div>
       {wakes && <>
         <label>Wake records
@@ -1306,7 +1299,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
               Open ticket history
             </BoardLink>
             : <ol className="event-list" role="list">
-              <ActivityEntry event={linkedEvent} full={full} selected />
+              <ActivityEntry event={linkedEvent} selected />
             </ol>}
         </section>
       )}
@@ -1326,7 +1319,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
           <h2><ActivityDate day={day} /></h2>
           <ol className="event-list" role="list">
             {events.map(event => wakes ? <NotificationLogEntry key={event.id} item={event} />
-              : <ActivityEntry key={event.id} event={event} full={full} />)}
+              : <ActivityEntry key={event.id} event={event} />)}
           </ol>
         </section>
       ))}
