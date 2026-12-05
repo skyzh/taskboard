@@ -49,6 +49,16 @@ summary { cursor: pointer; color: var(--green); }
   font-weight: var(--weight-emphasis);
 }
 .navigation-link:is(:hover, :focus-visible, [aria-current]) .navigation-label { font-weight: var(--weight-emphasis); }
+:is(.knowledge .navigation-link, .navigation-link.back-link, .back-navigation-link) .navigation-label {
+  font-weight: var(--weight-emphasis);
+}
+:is(.knowledge .navigation-link, .navigation-link.back-link, .back-navigation-link):hover {
+  text-decoration-line: none;
+}
+:is(.knowledge .navigation-link, .navigation-link.back-link, .back-navigation-link):hover .navigation-label > span:last-child {
+  text-decoration: underline 2px;
+  text-underline-offset: .12em;
+}
 main [id] { scroll-margin-top: .8rem; }
 :target:not(h1, h2, section) { background: var(--wash); }
 .main-content { width: min(82rem, 100% - 4rem); margin-inline: auto; padding: 1.35rem 0 3rem; }
@@ -2327,8 +2337,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .knowledge-ticket-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .65rem; }
 .knowledge-selection { color: var(--muted); }
 .knowledge-detail .ticket-activity { margin-block-start: 1rem; }
-.knowledge .navigation-link .navigation-label,
-.back-navigation-link .navigation-label { font-weight: var(--weight-emphasis); }
 .knowledge-browser a[aria-current="page"] { color: var(--green); }
 @media (width < 64rem) {
   .knowledge.has-detail .knowledge-browser, .knowledge-selection:not([id]) { display: none; }
