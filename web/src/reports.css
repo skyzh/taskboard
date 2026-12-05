@@ -352,7 +352,24 @@
 .report-project-label { color: var(--muted); font-size: .8rem; }
 .report-note { color: var(--muted); font-size: .8rem; }
 .report-owner-section, .pending-reports { margin-top: .65rem; }
-.report-unwatch, .assignee-watch { max-inline-size: 100%; align-self: center; }
+.assignee-watch { max-inline-size: 100%; align-self: center; }
+.report-watching-name-line {
+  --report-unwatch-size: 2rem;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  justify-content: start;
+  align-items: start;
+  gap: .15rem .35rem;
+}
+.report-watching-name-line > :is(h2, h3) {
+  line-height: 1.3;
+  padding-block-start: calc((var(--report-unwatch-size) - 1.3em) / 2);
+}
+.report-watching-name-line > .report-project-label { grid-column: 1 / -1; }
+.report-unwatch { display: grid; grid-template-columns: auto auto; align-items: center; }
+.report-unwatch > .dri-work-status-compact { margin: 0; margin-inline-end: .25rem; }
+.report-unwatch > .watch-icon-button { grid-column: 2; }
+.report-unwatch > [role="alert"] { grid-column: 1 / -1; }
 .watch-icon-button {
   display: inline-grid;
   place-items: center;
@@ -375,20 +392,21 @@
 }
 .watch-delivery-buttons { display: inline-flex; align-items: center; gap: .2rem; }
 .watch-delivery-buttons .watch-icon-button {
-  inline-size: 1.5rem;
-  block-size: 1.5rem;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
   border-radius: .3rem;
   color: var(--muted);
 }
-.watch-delivery-buttons .watch-icon-button > svg { inline-size: .875rem; block-size: .875rem; }
+.watch-delivery-buttons .watch-icon-button > svg { inline-size: 1.125rem; block-size: 1.125rem; }
+.report-owner-watched .watch-delivery-buttons .watch-icon-button { inline-size: 1.5rem; block-size: 1.5rem; }
+.report-owner-watched .watch-delivery-buttons .watch-icon-button > svg { inline-size: .875rem; block-size: .875rem; }
 .watch-delivery-buttons .watch-icon-button[aria-pressed="true"] {
   background: var(--wash);
   color: var(--green);
 }
 @media (pointer: coarse), (max-width: 44rem) {
-  .watch-delivery-buttons .watch-icon-button { inline-size: 2rem; block-size: 2rem; }
-}
-@media (pointer: coarse), (max-width: 44rem) {
+  .report-watching-name-line { --report-unwatch-size: 2.75rem; }
+  .report-owner-watched .watch-delivery-buttons .watch-icon-button { inline-size: 2rem; block-size: 2rem; }
   .watch-icon-button { inline-size: 2.75rem; block-size: 2.75rem; }
 }
 :is(.report-owner-section, .pending-reports) :is(h3, h4) {
