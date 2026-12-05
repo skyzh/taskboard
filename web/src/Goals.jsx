@@ -351,9 +351,9 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
         <h3>{scheduleActions[schedule.action]} · {schedule.superseded ? 'Superseded' : scheduleStates[schedule.state]}</h3>
         <dl className="schedule-summary">
           <div><dt>Cadence</dt><dd>{schedule.cadence === 'daily'
-            ? <>Daily at <time dateTime={schedule.local_time}>{schedule.local_time}</time></>
+            ? <>Daily at <time dateTime={schedule.local_time}>{schedule.local_time}</time>
+                {schedule.time_zone && ` ${schedule.time_zone === 'America/Los_Angeles' ? 'PT' : schedule.time_zone}`}</>
             : <>Every {schedule.cadence_hours} {schedule.cadence_hours === 1 ? 'hour' : 'hours'}</>}</dd></div>
-          {schedule.time_zone && <div><dt>Time zone</dt><dd>{schedule.time_zone}</dd></div>}
           {schedule.anchor_at && <div><dt>First run</dt><dd><Timestamp at={schedule.anchor_at} /></dd></div>}
           {schedule.state === 'active' && schedule.next_at && <div><dt>Next run</dt><dd><Timestamp at={schedule.next_at} /></dd></div>}
           {schedule.stop_after && <div><dt>Stop after</dt><dd><Timestamp at={schedule.stop_after} /></dd></div>}

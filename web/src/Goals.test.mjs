@@ -45,12 +45,14 @@ test('links a ticket-owned Review to its schedule control and keeps native sched
   assert.match(reader, /href="#task-T-1">Review schedule on T-1<\/a>/)
   assert.doesNotMatch(reader, /Who advances the goal|Keep exploring when idle/)
   assert.doesNotMatch(reader, /<summary>(Edit|Add) schedule<\/summary>/)
-  const publicGoal = content([review, native], false, false)
-  assert.match(publicGoal, /Daily at <time dateTime="09:30">09:30<\/time>/)
+  const publicGoal = content([review, { ...native, time_zone: 'America/New_York' }], false, false)
+  assert.match(publicGoal, /Daily at <time dateTime="09:30">09:30<\/time> PT<\/dd>/)
+  assert.match(publicGoal, /Daily at <time dateTime="10:30">10:30<\/time> America\/New_York<\/dd>/)
+  assert.doesNotMatch(publicGoal, /<dt>Time zone<\/dt>/)
   assert.doesNotMatch(publicGoal, /Review schedule on T-1|<summary>(Edit|Add) schedule<\/summary>/)
 })
 
-test('native Advance implies Advance and Review and paused intervals keep their time zone', () => {
+test('native Advance implies Advance and Review and only active schedules show Next run', () => {
   const anchor = '2030-04-01T18:00:00Z'
   const next = '2030-04-02T18:00:00Z'
   const advance = { ...native, action: 'advance', next_at: next }
@@ -60,7 +62,8 @@ test('native Advance implies Advance and Review and paused intervals keep their 
   assert.match(html, /Saved schedule<\/dt><dd>Advance and Review<\/dd>/)
   assert.doesNotMatch(html, /Who advances the goal/)
   assert.match(html, /Advance · Active.*Next run<\/dt><dd><time dateTime="2030-04-02T18:00:00Z"/)
-  assert.match(html, /Review · Paused.*Every 6 hours<\/dd>.*Time zone<\/dt><dd>America\/New_York<\/dd>.*First run<\/dt><dd><time dateTime="2030-04-01T18:00:00Z"/)
+  assert.match(html, /Review · Paused.*Every 6 hours<\/dd>.*First run<\/dt><dd><time dateTime="2030-04-01T18:00:00Z"/)
+  assert.doesNotMatch(html, /<dt>Time zone<\/dt>/)
   assert.equal((html.match(/Next run<\/dt>/g) || []).length, 1)
 
   const idle = content([], false, true, { owner: 'Avery', idle_advance: { enabled: true } })
