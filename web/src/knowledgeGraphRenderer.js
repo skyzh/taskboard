@@ -1,7 +1,7 @@
 // Force layout and Pixi drawing adapted from Quartz Graph View, MIT licensed.
 // https://github.com/quartz-community/graph/blob/340e689ee9dec817103a0571330a264c9088eeaa/src/components/scripts/graph.inline.ts
 // Copyright (c) 2026 Quartz Community. See ../public/assets/licenses/quartz-graph.LICENSE.
-import { drag, forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, pointer, select, zoom, zoomIdentity } from 'd3'
+import { drag, forceCenter, forceCollide, forceLink, forceManyBody, forceRadial, forceSimulation, pointer, select, zoom, zoomIdentity } from 'd3'
 import { Application, Container, Graphics, Text } from 'pixi.js'
 
 function numberColor(style, name) {
@@ -9,7 +9,8 @@ function numberColor(style, name) {
 }
 
 export async function mountKnowledgeGraph(host, data, { signal, links, reduceMotion }) {
-  const nodes = [data.center, ...data.nodes].map(record => ({
+  const records = data.center ? [data.center, ...data.nodes] : data.nodes
+  const nodes = records.map(record => ({
     ...record, degree: 0, element: links.get(record.id),
   }))
   const byId = new Map(nodes.map(node => [node.id, node]))
@@ -49,7 +50,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
 
   for (const node of nodes) {
     node.circle = new Graphics().circle(0, 0, radius(node))
-    if (node.id === data.center.id) node.circle.fill(color('current'))
+    if (node.id === data.center?.id) node.circle.fill(color('current'))
     else if (node.type === 'ticket') node.circle.fill(color('background')).stroke({ color: color('ring'), width: 2 })
     else node.circle.fill(color('neighbor'))
     circles.addChild(node.circle)
@@ -60,6 +61,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     .force('center', forceCenter().strength(0.3))
     .force('link', forceLink(edges).distance(30))
     .force('collide', forceCollide().radius(radius).iterations(3))
+  if (!data.center) simulation.force('radial', forceRadial(Math.min(width, height) * 0.4).strength(0.2))
   let transform = zoomIdentity
   let hovered = null
   let focused = null

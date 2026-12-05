@@ -5,6 +5,7 @@ import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance } from './FieldGuidance.jsx'
 import { KnowledgePlacement, KnowledgeReconciliation, KnowledgeStageApply } from './KnowledgeMaintenance.jsx'
 import KnowledgeRelationships from './KnowledgeRelationships.jsx'
+import GlobalKnowledgeGraph from './GlobalKnowledgeGraph.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
@@ -628,7 +629,10 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
 
   return (
     <section className={`knowledge${showDetail ? ' has-detail' : ''}`} aria-labelledby="knowledge">
-      <div className="page-heading"><h1 id="knowledge" tabIndex={-1}>Brain</h1></div>
+      <div className="page-heading">
+        <h1 id="knowledge" tabIndex={-1}>Brain</h1>
+        {signedTree && <GlobalKnowledgeGraph key={project || 'all'} project={project} projects={projects} revision={revision} />}
+      </div>
       {readable ? <div className="knowledge-layout">
         <aside className="knowledge-browser" aria-label="Knowledge navigation">
           <div className="knowledge-browse-controls">

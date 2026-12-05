@@ -125,3 +125,88 @@ class KnowledgeRelationshipsTest(BackendTestCase):
         result = self.graph(self.viewer, center).json
         self.assertEqual([item["id"] for item in result["nodes"]], [moved])
         self.assertEqual(result["edges"], [{"from": center, "to": moved, "type": "source"}])
+        graph = self.global_graph(self.viewer).json
+        self.assertEqual([node["id"] for node in graph["nodes"]], [center, moved])
+        self.assertEqual(graph["edges"], result["edges"])
+        self.assertEqual([node["id"] for node in self.global_graph(self.viewer, "T").json["nodes"]], [center])
+
+    def global_graph(self, viewer, project=None, status=200):
+        query = f"?project={project}" if project is not None else ""
+        return self.board.call(viewer, f"/api/v1/knowledge/graph{query}", status=status)
+
+    def test_global_graph_includes_only_visible_active_knowledge_and_its_linked_tickets(self):
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            projects.register(db, "T", "Taskboard", self.owner_id)
+            projects.register(db, "OPS", "Other visible project", self.owner_id)
+            projects.register(db, "EMPTY", "Empty project", self.owner_id)
+        center = self.entry("Project Knowledge")
+        remote = self.entry("Other Knowledge", "OPS")
+        archived = self.entry("Archived Knowledge")
+        hidden = self.entry("Restricted Knowledge", "LAB")
+        incoming = self.ticket("Incoming ticket")
+        outgoing = self.ticket("Outgoing ticket", "OPS")
+        private = self.ticket("Restricted ticket", "LAB")
+        self.ticket("Unrelated visible ticket")
+        center_event = self.board.task_event(self.owner, center)["event"]
+        outgoing_event = self.board.task_event(self.owner, outgoing)["event"]
+        base = ORIGIN + BASE
+        self.board.action(self.owner, "knowledge-stage", {"id": center, "source": incoming})
+        self.board.action(self.owner, "knowledge-archive", {"id": archived, "archived": True, "expected_revision": 0})
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            for source, url in (
+                (incoming, f"{base}/#event-{center_event}-log"),
+                (center, f"{base}/#event-{outgoing_event}-log"),
+                (center, f"{base}#event-{outgoing_event}-log"),
+                (center, f"{base}/knowledge/{remote}"),
+                (center, f"{base}/knowledge/{archived}"),
+                (center, f"{base}/tickets/{private}"),
+                (private, f"{base}/knowledge/{center}"),
+                (hidden, f"{base}/knowledge/{center}"),
+                (outgoing, f"{base}/tickets/{incoming}"),
+            ):
+                watches.link_reference(db, projects.resolve(db, source), url, "Fictional saved source")
+
+        result = self.global_graph(self.viewer)
+        self.assertIn("no-store", result.headers["Cache-Control"])
+        graph = result.json
+        self.assertEqual(set(graph), {"nodes", "edges", "truncated"})
+        self.assertEqual({node["id"]: (node["type"], node["href"]) for node in graph["nodes"]}, {
+            center: ("knowledge", f"{base}/knowledge/{center}"),
+            remote: ("knowledge", f"{base}/knowledge/{remote}"),
+            incoming: ("ticket", f"{base}/tickets/{incoming}"),
+            outgoing: ("ticket", f"{base}/tickets/{outgoing}"),
+        })
+        self.assertEqual({(edge["from"], edge["to"], edge["type"]) for edge in graph["edges"]}, {
+            (incoming, center, "source"), (incoming, center, "stage"), (center, outgoing, "source"),
+            (center, remote, "source"), (outgoing, incoming, "source"),
+        })
+        self.assertEqual(len(graph["edges"]), 5)
+        self.assertFalse(graph["truncated"])
+        scoped = self.global_graph(self.viewer, "T").json
+        self.assertEqual([node["id"] for node in scoped["nodes"]], [center, incoming])
+        self.assertTrue(all({edge["from"], edge["to"]} == {incoming, center} for edge in scoped["edges"]))
+        self.assertEqual(self.global_graph(self.viewer, "EMPTY").json, {"nodes": [], "edges": [], "truncated": False})
+        self.global_graph(self.viewer, "LAB", status=404)
+        self.global_graph(self.app.test_client(), status=401)
+
+    def test_global_graph_limits_only_visible_nodes_and_excludes_edges_to_omitted_nodes(self):
+        center = self.entry("Visible Knowledge")
+        hidden = self.entry("Hidden Knowledge", "LAB")
+        first = self.ticket("Visible ticket")
+        private = self.ticket("Hidden ticket", "LAB")
+        base = ORIGIN + BASE
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            for source in (first, private, hidden):
+                watches.link_reference(db, projects.resolve(db, source), f"{base}/knowledge/{center}", "Saved")
+        with patch.object(relationships, "GLOBAL_KNOWLEDGE_LIMIT", 1), patch.object(relationships, "GLOBAL_TICKET_LIMIT", 1):
+            graph = self.global_graph(self.viewer).json
+            self.assertEqual([node["id"] for node in graph["nodes"]], [center, first])
+            self.assertFalse(graph["truncated"])
+            second = self.ticket("Another visible ticket")
+            with closing(self.board.connect()) as db, tasks_storage.write(db):
+                watches.link_reference(db, projects.resolve(db, second), f"{base}/knowledge/{center}", "Saved")
+                watches.link_reference(db, projects.resolve(db, first), f"{base}/tickets/{second}", "Saved")
+            capped = self.global_graph(self.viewer).json
+        self.assertTrue(capped["truncated"])
+        self.assertEqual(capped["nodes"], graph["nodes"])
+        self.assertEqual(capped["edges"], [{"from": first, "to": center, "type": "source"}])

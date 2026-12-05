@@ -5984,6 +5984,17 @@ def create_app(
             raise RequestError("Use true or false for index.")
         return place_knowledge(actor, identifier, text(data, "area", maximum=240), index=index)
 
+    @app.get("/api/v1/knowledge/graph")
+    def global_knowledge_graph():
+        current_actor(required=True)
+        project = project_filter(request.args)
+        with tasks_storage.read(db()) as connection:
+            rows = query(connection).maintained_decision_rows(
+                project=project, limit=knowledge_relationships.GLOBAL_KNOWLEDGE_LIMIT, active_only=True,
+            )
+            graph = knowledge_relationships.global_relationships(connection, rows, base, actor_key(), project=project)
+        return jsonify(graph), {"Cache-Control": "private, no-store"}
+
     @app.get("/api/v1/knowledge/<identifier>/relationships")
     def knowledge_graph(identifier):
         current_actor(required=True)
