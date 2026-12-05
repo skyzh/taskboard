@@ -120,6 +120,54 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 replay = cli_success(python, ROOT, environment, "change-ticket-goal", ticket, "disable")
                 self.assertEqual(json.loads(replay), {**disabled.structured_content, "changed": False})
 
+    async def test_owner_transfers_match_signed_http_cli_and_mcp(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-owner-transfers-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                avery = seed(python, ROOT, origin, cookie, database)
+                with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
+                    blake_cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+                blake = io_action(origin, "context", cookie=blake_cookie)["actor"]["id"]
+                ticket = "T-1"
+                io_action(origin, "change-ticket-goal", cookie=cookie, data={"ticket": ticket, "change": "enable"})
+                query = {"ticket": ticket}
+                before = io_action(origin, "goal-outcome", cookie=cookie, query=query)
+                note = "Blake will check the fixture."
+                cli_result = json.loads(cli_success(
+                    python, ROOT, environment, "transfer-goal-owner", "--ticket", ticket,
+                    "--owner", blake, "--expected-owner", avery, note,
+                ))
+                self.assertTrue(cli_result["changed"])
+                self.assertEqual((cli_result["previous_owner"], cli_result["owner"]), (avery, blake))
+                entry = io_action(origin, "create-knowledge", cookie=cookie, data={
+                    "project": "T", "title": "Fixture Knowledge ownership", "brief": "Keep the sample result.",
+                })["id"]
+                async with connect(environment) as client:
+                    retry = await client.call_tool("taskboard_transfer_goal_owner", {
+                        **query, "owner": blake, "expected_owner": avery, "note": note,
+                    })
+                    self.assertFalse(retry.is_error, retry.content)
+                    self.assertEqual(retry.structured_content, {**cli_result, "changed": False})
+                    returned = await client.call_tool("taskboard_transfer_goal_owner", {
+                        "goal_id": before["goal_id"], "owner": avery, "expected_owner": blake,
+                        "note": "Avery will handle the remaining work.",
+                    })
+                    self.assertFalse(returned.is_error, returned.content)
+                    self.assertTrue(returned.structured_content["advisory"])
+                    assignment = await client.call_tool("taskboard_knowledge_assign", {"entry": entry, "dri": blake})
+                    self.assertFalse(assignment.is_error, assignment.content)
+                    self.assertEqual(assignment.structured_content["knowledge_dri"], blake)
+
+                goal = io_action(origin, "goal-outcome", cookie=cookie, query=query)
+                self.assertEqual((goal["goal_id"], goal["owner"], goal["schedules"]),
+                                 (before["goal_id"], avery, before["schedules"]))
+                shown = cli_success(python, ROOT, environment, "knowledge-assign", entry, "--dri", avery)
+                self.assertIn("Advisory · ", shown)
+                history = io_action(origin, "task-activity", cookie=cookie, query={"id": entry})["items"]
+                self.assertEqual(history[0]["context"]["knowledge_dri"], avery)
+
     async def test_worker_runtime_across_raft_and_local_dri(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-worker-runtime-") as temporary:
