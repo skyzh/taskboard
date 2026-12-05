@@ -1997,7 +1997,7 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     ],
     runs: [{ key: 'advance:run', action: 'advance', started_at: at, started_event_id: 89 },
       { key: 'advance:missed', action: 'advance', missed_at: missed.missed_at },
-      { key: completed.key, action: 'review', final_report_decision: {
+      { key: completed.key, action: 'review', completed_at: at, final_report_decision: {
       report_event_id: 81, requested_event_id: 83, answered_event_id: 82, choice: 'Stop', choices: ['Continue', 'Stop'],
       state: 'answered', ticket: 'T-1',
     } }],
@@ -2026,9 +2026,9 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /aria-label="Load more reviews"/)
     assert.match(markup, /href="#task-T-7".*Details for T-7.*Run the <strong>signed<\/strong> test\..*Tests passed\./)
     assert.match(markup, /Details for T-8.*No description is available.*No signed outcome is available/)
-    assert.match(markup, /Final outcome.*<h2>Reviews.*<h2>Linked work.*<h2>Schedules.*Advance run history/)
-    assert.match(markup, /aria-label="Nov 20, 2026, 0 advance runs"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-20">11\/20<\/time><strong>–<\/strong>/)
-    assert.match(markup, /aria-label="Nov 21, 2026, 1 advance run"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-21">11\/21<\/time><strong>1<\/strong>/)
+    assert.match(markup, /Final outcome.*<h2>Reviews.*<h2>Linked work.*<h2>Schedules.*<h2>Run history<\/h2>/)
+    assert.match(markup, /aria-label="Nov 20, 2026, 0 goal runs"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-20">11\/20<\/time><strong>–<\/strong>/)
+    assert.match(markup, /aria-label="Nov 21, 2026, 2 goal runs"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-21">11\/21<\/time><strong>2<\/strong>/)
     assert.match(markup, /Run details.*event-89-log/)
     assert.equal((markup.match(/Final Review · Completed/g) || []).length, 1)
 
