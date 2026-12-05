@@ -197,6 +197,27 @@ class GoalWorkSetupTest(TestCase):
     def test_signed_work_setup_and_prior_progress(self):
         replay_goal_work_setup(self, self.board, self.app, self.board.connect)
 
+    def test_cli_field_guidance_prints_goal_advance(self):
+        board, app = self.board, self.app
+        manager, manager_id = board.login(app, "Sam")
+        reader, _ = board.login(app, "Avery")
+        board.cli("register-project", "T", "Taskboard", "--dri", manager_id)
+        settings = "/api/v1/projects/T/field-guidance"
+        defaults = board.call(reader, settings).json["prompts"]
+        self.assertEqual(defaults["goal-advance"]["source"], "default")
+
+        status, output, errors = board.shared_cli(reader, "field-guidance", "goal-advance", "--project", "T")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn(f"Goal advance\n{defaults['goal-advance']['prompt']}", output)
+        self.assertNotIn(defaults["goal-review"]["prompt"], output)
+
+        advance = "Advance the checked inventory."
+        board.call(manager, settings, method="PUT", json={"prompt": "goal-advance", "guidance": advance})
+        status, output, errors = board.shared_cli(reader, "field-guidance", "--project", "T")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn(f"Goal advance\n{advance}", output)
+        self.assertIn(f"Goal review\n{defaults['goal-review']['prompt']}", output)
+
     def test_typed_goal_runs_use_the_effective_prompts_for_their_actions(self):
         board, app = self.board, self.app
         manager, manager_id = board.login(app, "Sam")
