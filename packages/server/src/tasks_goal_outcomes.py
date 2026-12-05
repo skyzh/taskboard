@@ -1,6 +1,9 @@
 """Goal outcomes, linked work, and schedule configuration."""
 
+from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from functools import cache
 from hashlib import sha256
 import json
 from uuid import uuid4
@@ -1311,6 +1314,10 @@ def presented_outcome(db, goal, principal, event_evidence):
 def legacy_review_config(db, task_id):
     review_time, paused_time = cadence.schedule_times(db, task_id)
     interval = intervals.read(db, task_id)
+    return _legacy_review_config(review_time, paused_time, interval)
+
+
+def _legacy_review_config(review_time, paused_time, interval):
     if interval is not None:
         return {
             "state": "paused" if interval["paused"] else "active", "cadence": "interval",
@@ -1326,15 +1333,77 @@ def legacy_review_config(db, task_id):
     return None
 
 
-def presented_schedules(db, goal, now, *, legacy_ticket, legacy_completions=None):
-    stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal["goal_id"]
-    schedules = [dict(row) for row in db.execute(
-        "SELECT * FROM goal_outcome_schedules WHERE goal_id = ?", (stored_goal_id,),
-    )]
+@dataclass
+class SummaryInputs:
+    legacy: dict | None
+    archived: bool
+    criterion: str | None
+    schedules: list
+    legacy_config: dict | None
+    work_setup: dict | None
+    can_edit: bool
+
+
+def summary_inputs(db, records, principal):
+    goal_ids = tuple(row["goal_id"] for row in records)
+    marks = ", ".join("?" for _ in goal_ids)
+    visible, bindings = ring1.visibility(db, "project.prefix", principal)
+    rows = db.execute(f"""
+        SELECT goal.goal_id, setup.value AS work_setup,
+               ticket.id, ticket.project_prefix, ticket.project_number, ticket.record_kind, ticket.priority,
+               active_goal.kind AS active_kind, exploration.value AS criterion
+        FROM goal_outcomes AS goal
+        LEFT JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
+        LEFT JOIN task_goals AS active_goal ON active_goal.task_id = goal.legacy_task_id AND active_goal.retired = 0
+        LEFT JOIN tasks AS ticket ON ticket.id = goal.legacy_task_id AND EXISTS (
+            SELECT 1 FROM projects AS project WHERE project.prefix = ticket.project_prefix AND {visible}
+        )
+        LEFT JOIN board_settings AS exploration ON exploration.key = ? || CAST(ticket.id AS TEXT)
+        WHERE goal.goal_id IN ({marks})
+    """, (*bindings, goals.EXPLORATION_SETTING, *goal_ids))
+    settings = {row["goal_id"]: row for row in rows}
+    schedule_settings = cadence.ticket_schedule_settings(
+        db, tuple(row["id"] for row in settings.values() if row["id"] is not None),
+    )
+    schedules = defaultdict(list)
+    for schedule in db.execute(f"SELECT * FROM goal_outcome_schedules WHERE goal_id IN ({marks})", goal_ids):
+        schedules[schedule["goal_id"]].append(dict(schedule))
+
+    @cache
+    def manages(project):
+        return principal is not None and projects.manages(db, project, principal)
+
+    result = {}
+    for goal in records:
+        goal_id = goal["goal_id"]
+        row = settings[goal_id]
+        legacy = dict(row) if row["id"] is not None else None
+        result[goal_id] = SummaryInputs(
+            legacy=legacy,
+            archived=goal["work_conversion_event_id"] is not None and row["active_kind"] is None,
+            criterion=row["criterion"] if legacy is not None else goal["idle_criterion"],
+            schedules=schedules[goal_id],
+            legacy_config=_legacy_review_config(*schedule_settings[row["id"]]) if legacy is not None else None,
+            work_setup=json.loads(row["work_setup"]) if row["work_setup"] is not None else None,
+            can_edit=principal == goal["owner"] or manages(goal["project"]),
+        )
+    return result
+
+
+def presented_schedules(db, goal, now, *, legacy_ticket, legacy_completions=None, summary=None):
+    if summary is None:
+        stored_goal_id = None if "legacy_work_ids" in goal.keys() else goal["goal_id"]
+        schedules = [dict(row) for row in db.execute(
+            "SELECT * FROM goal_outcome_schedules WHERE goal_id = ?", (stored_goal_id,),
+        )]
+        setup = goals.read_work_setup(db, goal["goal_id"])
+    else:
+        schedules = summary.schedules
+        setup = summary.work_setup
     if legacy_ticket is None:
         schedules = [schedule for schedule in schedules if not schedule["legacy"]]
     else:
-        config = legacy_review_config(db, goal["legacy_task_id"])
+        config = summary.legacy_config if summary is not None else legacy_review_config(db, goal["legacy_task_id"])
         legacy = next((schedule for schedule in schedules if schedule["legacy"]), None)
         # The imported row anchors retained history. The legacy controls still own delivery.
         if legacy is not None:
@@ -1345,7 +1414,7 @@ def presented_schedules(db, goal, now, *, legacy_ticket, legacy_completions=None
                 "stop_after": None, "prompt": None, "legacy": 1, **config,
             })
     schedules.sort(key=lambda schedule: (schedule["action"], schedule["schedule_id"]))
-    native_review = (goals.read_work_setup(db, goal["goal_id"]) or {}).get("review_schedule_id") is not None
+    native_review = (setup or {}).get("review_schedule_id") is not None
     for schedule in schedules:
         superseded = schedule["legacy"] and native_review
         if goal["state"] != "open" or superseded:
@@ -1392,20 +1461,24 @@ def work_setup_review_summary(db, task_id, schedule_id, *, now=None):
 
 
 def presented(db, goal, principal, now, *, detail=False, event_evidence=None, legacy_completions=None,
-              include_work=True, deleted_assessments=()):
-    legacy = _legacy_record(db, goal, principal)
+              include_work=True, deleted_assessments=(), summary=None):
+    legacy = summary.legacy if summary is not None else _legacy_record(db, goal, principal)
     legacy_ticket = projects.row_reference(legacy) if legacy is not None else None
-    archived = returned_to_work(db, goal)
+    archived = summary.archived if summary is not None else returned_to_work(db, goal)
     ticket = legacy_ticket if (
         legacy is not None and legacy["project_prefix"] == goal["project"] and not ledger.is_knowledge(legacy)
         and not archived
     ) else None
     legacy_work_ids = goal["legacy_work_ids"] if "legacy_work_ids" in goal.keys() else None
-    criterion = (
-        goals.exploration_criterion(db, goal["legacy_task_id"]) if legacy_ticket is not None else goal["idle_criterion"]
-    )
+    if summary is None:
+        criterion = (
+            goals.exploration_criterion(db, goal["legacy_task_id"]) if legacy_ticket is not None else goal["idle_criterion"]
+        )
+    else:
+        criterion = summary.criterion
     deadline = goal["deadline"]
-    schedules = presented_schedules(db, goal, now, legacy_ticket=legacy_ticket, legacy_completions=legacy_completions)
+    schedules = presented_schedules(db, goal, now, legacy_ticket=legacy_ticket, legacy_completions=legacy_completions,
+                                    summary=summary)
     if principal is None:
         for schedule in schedules:
             schedule.pop("prompt", None)
@@ -1417,7 +1490,9 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None, le
         and date.fromisoformat(deadline) < now.astimezone(goals.PACIFIC).date(),
         "schedules": schedules,
         "idle_advance": {"enabled": criterion is not None, "criterion": criterion},
-        "can_edit": legacy_work_ids is None and not archived and can_edit(db, goal, principal),
+        "can_edit": legacy_work_ids is None and not archived and (
+            summary.can_edit if summary is not None else can_edit(db, goal, principal)
+        ),
     }
     if include_work:
         result["linked_work"] = linked_work(db, goal["goal_id"], principal, event_evidence=event_evidence,

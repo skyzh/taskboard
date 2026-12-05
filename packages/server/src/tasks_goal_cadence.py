@@ -3,6 +3,7 @@
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from functools import cache, partial
+import json
 import re
 
 import tasks_activity_deletions as activity_deletions
@@ -170,11 +171,17 @@ def describe_schedule(active_time, paused_time, last_completed, now):
             "cadence": "daily", "time_zone": "America/Los_Angeles", "next_at": upcoming}
 
 
-def describe_interval(db, task, schedule, now):
+def describe_interval(db, task, schedule, now, *, completed=None):
     upcoming = None
     if not schedule["paused"]:
         slot = intervals.current_slot(schedule, now)
-        if slot is None or occurrence_receipt(db, task["id"], intervals.occurrence_key(projects.row_reference(task), slot)):
+        if slot is not None:
+            number = task["id"]
+            key = intervals.occurrence_key(projects.row_reference(task), slot)
+            exists = occurrence_receipt(db, number, key) if completed is None else (number, key) in completed
+            if exists:
+                slot = None
+        if slot is None:
             slot = intervals.next_after(schedule, now)
         upcoming = utc_text(slot)
     return {"state": "paused" if schedule["paused"] else "active", "cadence": "interval",
@@ -200,6 +207,57 @@ def first_ticket_review_at(db, task):
     current_time, paused_time = schedule_times(db, task["id"])
     schedule = ticket_schedule(db, task, current_time, paused_time)
     return schedule["next_at"] if schedule is not None else None
+
+
+def ticket_schedule_settings(db, numbers):
+    if not numbers:
+        return {}
+    marks = ", ".join("?" for _ in numbers)
+    rows = db.execute(f"""
+        SELECT tasks.id, review.review_time, paused.value AS paused_time, interval_config.value AS interval_config
+        FROM tasks
+        LEFT JOIN goal_review_times AS review ON review.task_id = tasks.id
+        LEFT JOIN board_settings AS paused ON paused.key = ? || CAST(tasks.id AS TEXT)
+        LEFT JOIN board_settings AS interval_config ON interval_config.key = ? || CAST(tasks.id AS TEXT)
+        WHERE tasks.id IN ({marks})
+    """, (INACTIVE_REVIEW, intervals.PREFIX, *numbers))
+    return {
+        row["id"]: (
+            row["review_time"], row["paused_time"],
+            json.loads(row["interval_config"]) if row["interval_config"] else None,
+        )
+        for row in rows
+    }
+
+
+def first_ticket_review_dates(db, tasks, now):
+    settings = ticket_schedule_settings(db, tuple(task["id"] for task in tasks))
+    daily = [task for task in tasks if settings[task["id"]][0] and settings[task["id"]][2] is None]
+    _, completions, _ = review_history(db, daily)
+    interval_keys = {}
+    for task in tasks:
+        number = task["id"]
+        interval = settings[number][2]
+        if interval is not None and (slot := intervals.current_slot(interval, now)) is not None:
+            interval_keys[number] = intervals.occurrence_key(projects.row_reference(task), slot)
+    completed = set()
+    if interval_keys:
+        marks = ", ".join("?" for _ in interval_keys)
+        receipts = db.execute(f"""
+            SELECT task_id, json_extract(context, '$.goal_occurrence') AS occurrence_key
+            FROM events
+            WHERE task_id IN ({marks}) AND action = 'log'
+              AND json_extract(context, '$.goal_occurrence') IN ({marks})
+        """, (*interval_keys, *interval_keys.values()))
+        completed = {(row["task_id"], row["occurrence_key"]) for row in receipts}
+    dates = {}
+    for task in tasks:
+        number = task["id"]
+        current, paused, interval = settings[number]
+        schedule = (describe_interval(db, task, interval, now, completed=completed) if interval is not None
+                    else describe_schedule(current, paused, completions.get(number), now))
+        dates[number] = schedule["next_at"] if schedule is not None else None
+    return dates
 
 
 def schedules(db, owner, project, now):

@@ -1143,13 +1143,15 @@ class BoardQueries:
             pending, _ = goal_list_evidence.pending_first_review_ids(
                 self.db, project, self.principal, today, owner=owner,
             )
+        summaries = goal_outcomes.summary_inputs(self.db, records, self.principal) if not include_work else {}
         items = []
         for row in records:
+            goal_id = row["goal_id"]
+            summary = summaries.get(goal_id)
             item = goal_outcomes.presented(
                 self.db, row, self.principal, now, legacy_completions=completions, include_work=include_work,
-                deleted_assessments=deleted_assessments,
+                deleted_assessments=deleted_assessments, summary=summary,
             )
-            goal_id = row["goal_id"]
             if row["legacy_task_id"] is None:
                 assessment = assessments.get(goal_id)
                 item.update(assessment=assessment, health_status=goals.health_status(
@@ -1157,7 +1159,9 @@ class BoardQueries:
                 ))
             if goal_id in pending and item["health_status"] == "overdue":
                 item["health_status"] = "pending_done"
-            setup = goal_work_setup.present(self.db, row, item["schedules"], legacy_idle=item["idle_advance"]["enabled"])
+            setup = goal_work_setup.present(
+                self.db, row, item["schedules"], legacy_idle=item["idle_advance"]["enabled"], summary=summary,
+            )
             mode = setup["advance_mode"]
             actions = {schedule["action"] for schedule in item["schedules"] if schedule["state"] == "active"}
             enabled = mode == "idle" or (mode == "with_review" and "review" in actions) or (
