@@ -6,6 +6,10 @@ import { goalTicketHref } from './projectScope.js'
 import { goalHealthLabels, pendingDoneExplanation, taskHref, TaskLink } from './shared.jsx'
 import { useReportDay } from './ReportTime.jsx'
 
+export function goalReviewOnlyAdvisory(result) {
+  return result?.feedback?.find(item => item.level === 'advisory' && item.code === 'GOAL_REVIEW_ONLY_GUIDANCE')?.message || ''
+}
+
 export function GoalDeadline({ deadline, finished = false, healthStatus }) {
   const today = useReportDay()
   if (!deadline) return null
@@ -59,8 +63,8 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
         else if (!goal) body.work_setup = { advance_mode: reviewOnly ? null : 'with_review' }
       }
       if (mode === 'milestone' && goal) body.previous = goal.summary
-      await request(queryPath(path, { project }), { method: 'PATCH', body })
-      onSaved()
+      const result = await request(queryPath(path, { project }), { method: 'PATCH', body })
+      onSaved(goalReviewOnlyAdvisory(result))
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -155,11 +159,13 @@ function GoalDetails({ goal }) {
 
 export default function DriGoal({ goal, project, standing = false, editable, onChanged, headingId, heading: Heading = 'h2' }) {
   const [editing, setEditing] = useState(false)
+  const [advisory, setAdvisory] = useState('')
   const heading = headingId || (standing ? 'dri-standing-goal-title' : 'dri-goal-title')
   const label = standing ? 'Standing goal' : 'Original dated goal'
 
-  function saved() {
+  function saved(message) {
     setEditing(false)
+    setAdvisory(message)
     onChanged()
   }
 
@@ -179,6 +185,7 @@ export default function DriGoal({ goal, project, standing = false, editable, onC
           {standing ? <ExplorationSummary goal={goal} /> : <GoalDetails goal={goal} />}
         </>
       ) : <p className="section-message">No goal set.</p>}
+      {advisory && <p className="section-message" role="status">{advisory}</p>}
       {editable && editing && <GoalForm goal={goal} project={project} mode={standing ? 'standing-goal' : 'goal'} onCancel={() => setEditing(false)} onSaved={saved} />}
     </section>
   )
@@ -187,9 +194,11 @@ export default function DriGoal({ goal, project, standing = false, editable, onC
 export function DriMilestones({ milestones, project, editable, onChanged,
   headingId = 'dri-milestones-title', heading: Heading = 'h2', itemHeading: ItemHeading = 'h3' }) {
   const [editing, setEditing] = useState(null)
+  const [advisory, setAdvisory] = useState('')
 
-  function saved() {
+  function saved(message) {
     setEditing(null)
+    setAdvisory(message)
     onChanged()
   }
 
@@ -202,6 +211,7 @@ export function DriMilestones({ milestones, project, editable, onChanged,
         <Heading id={headingId} tabIndex={-1}>Dated milestones</Heading>
         {editable && editing === null && <button type="button" onClick={() => setEditing('')}>Add milestone</button>}
       </div>
+      {advisory && <p className="section-message" role="status">{advisory}</p>}
       {milestones.map(goal => (
         <div className="dri-milestone" key={goal.ticket || goal.summary}>
           <div className="dri-goal-actions">

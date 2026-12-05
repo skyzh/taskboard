@@ -81,8 +81,8 @@ export function useScheduleSave(path, onChanged, method = 'POST') {
     setPending(true)
     setError('')
     try {
-      await request(path, { body, method })
-      onChanged()
+      const result = await request(path, { body, method })
+      onChanged(result)
     } catch (failure) {
       setError(failure.message)
     } finally {

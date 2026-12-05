@@ -21,7 +21,7 @@ ADVISORY = {
     "message": "Schedule a Review for the Goal owner. Assign linked tickets to contributors when they share the outcome.",
 }
 REVIEW_ONLY_GUIDANCE = (
-    "Review only suits a Goal whose owner reviews progress while contributors work on linked tickets."
+    "With Review only, someone else needs to advance the Goal. Assign linked work to contributors."
 )
 SETUP_PROMPT = (
     "Choose Review only or Advance and Review for the Goal owner. "
@@ -141,6 +141,16 @@ def present(db, goal, schedules, *, legacy_idle):
         "stopping_criterion": criterion or None,
         "advisory": ADVISORY if mode is None and owner != "others" and goal["state"] == "open" else None,
     }
+
+
+def review_only(setup, schedules):
+    mode = setup["advance_mode"]
+    if mode in ("with_review", "idle") or _active_advance(schedules) is not None:
+        return False
+    return (mode is None and setup["advance_owner"] == "others") or any(
+        row["action"] == "review" and row["state"] == "active" and not row.get("superseded")
+        for row in schedules
+    )
 
 
 def profile_advance_mode(db, task_id, setup):

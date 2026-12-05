@@ -4200,6 +4200,28 @@ def create_app(
             result["idle_advance"]["enabled"] = result["work_setup"]["advance_mode"] == "idle"
             result["can_edit_work_setup"] = goal["state"] == "open" and goal_outcomes.can_edit(connection, goal, principal)
 
+    def review_only_feedback(connection, goal, principal, now, *, schedules=None, setup=None):
+        if goal is None or goal["state"] != "open":
+            return {}
+        number = goal["legacy_task_id"]
+        stored = goals.read_work_setup(connection, goal["goal_id"])
+        if number is not None and stored is None:
+            # Legacy goals without a work setup can still advance through Explore.
+            return {}
+        if stored is not None and stored["advance_mode"] is None and stored["advance_owner"] != "others":
+            # Keep the existing configuration warning for the compatibility "unset" value.
+            return {}
+        if schedules is None:
+            schedules = goal_outcomes.visible_schedules(connection, goal, principal, now)
+        if setup is None:
+            criterion = goals.exploration_criterion(connection, number) if number is not None else goal["idle_criterion"]
+            setup = goal_work_setup.present(connection, goal, schedules, legacy_idle=criterion is not None)
+        if goal_work_setup.review_only(setup, schedules):
+            return {"feedback": action_feedback(
+                "advisory", "GOAL_REVIEW_ONLY_GUIDANCE", goal_work_setup.REVIEW_ONLY_GUIDANCE, field="advance_mode",
+            )}
+        return {}
+
     def show_outcome_goal(principal, goal_id=None, *, ticket=None, answer_projection=None):
         with tasks_storage.read(db()) as connection:
             goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
@@ -4673,13 +4695,16 @@ def create_app(
                              record_type="goal_schedule", record_id=saved_id, at=ledger.timestamp())
                 ledger.bump_revision(connection, goal["project"])
             if signed:
-                schedule = goal_outcomes.presented_schedule(connection, goal, principal, saved_id, now)
+                schedules = goal_outcomes.visible_schedules(connection, goal, principal, now)
+                schedule = next((item for item in schedules if item["schedule_id"] == saved_id), None)
                 if schedule is None:
                     raise NotFound()
                 return {**signed_goal_reference(connection, goal, ticket), "schedule_id": saved_id,
-                        "schedule": schedule, "changed": changed}
+                        "schedule": schedule, "changed": changed,
+                        **review_only_feedback(connection, goal, principal, now, schedules=schedules)}
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
-            return {"goal": present_goal_owner_profiles(connection, [result])[0]}
+            return {"goal": present_goal_owner_profiles(connection, [result])[0],
+                    **review_only_feedback(connection, goal, principal, now, schedules=result["schedules"])}
 
     @app.post("/api/v1/goals/<goal_id>/schedules")
     @app.patch("/api/v1/goals/<goal_id>/schedules/<schedule_id>")
@@ -4715,8 +4740,10 @@ def create_app(
                 ledger.bump_revision(connection, goal["project"])
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
             include_goal_work_setup(connection, goal, principal, result)
-            response = {"goal": present_goal_owner_profiles(connection, [result])[0], "changed": changed}
-            if advisory := result["work_setup"]["advisory"]:
+            response = {"goal": present_goal_owner_profiles(connection, [result])[0], "changed": changed,
+                        **review_only_feedback(connection, goal, principal, now, schedules=result["schedules"],
+                                               setup=result["work_setup"])}
+            if "feedback" not in response and (advisory := result["work_setup"]["advisory"]):
                 response["feedback"] = action_feedback("warning", "GOAL_ADVANCE_UNCONFIGURED", advisory["message"],
                                                        field="advance_mode")
             return response
@@ -4766,10 +4793,13 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 if change is None:
-                    return goal_cadence.save_review_time(connection, owner, number, value)
-                return goal_cadence.change_schedule(
-                    connection, owner, number, change, value, cadence_hours=cadence_hours, next_at=next_at,
-                )
+                    saved = goal_cadence.save_review_time(connection, owner, number, value)
+                else:
+                    saved = goal_cadence.change_schedule(
+                        connection, owner, number, change, value, cadence_hours=cadence_hours, next_at=next_at,
+                    )
+                goal = goal_outcomes.bound_to_ticket(connection, number)
+                return {**saved, **review_only_feedback(connection, goal, owner, goal_outcomes.outcome_timestamp())}
         except ValueError as error:
             raise RequestError(str(error)) from error
         except PermissionError as error:
@@ -7964,8 +7994,9 @@ def create_app(
         data = json_body({"goal", "work_setup"})
         if "goal" not in data:
             raise RequestError("Provide a goal or null to clear it.")
-        return {"goal": save_dated_goal(project, actor["ledger_key"], data["goal"],
-                                        initial_advance=profile_initial_advance(data))}
+        saved, feedback = save_dated_goal(project, actor["ledger_key"], data["goal"],
+                                          initial_advance=profile_initial_advance(data))
+        return {"goal": saved, **feedback}
 
     @app.patch("/api/v1/profile/milestone")
     def save_profile_milestone():
@@ -7975,8 +8006,9 @@ def create_app(
         if "goal" not in data:
             raise RequestError("Provide a milestone or null to clear it.")
         previous = text(data, "previous", optional=True, maximum=200)
-        return {"milestone": save_dated_goal(project, actor["ledger_key"], data["goal"], named=True, previous=previous,
-                                             initial_advance=profile_initial_advance(data))}
+        saved, feedback = save_dated_goal(project, actor["ledger_key"], data["goal"], named=True, previous=previous,
+                                          initial_advance=profile_initial_advance(data))
+        return {"milestone": saved, **feedback}
 
     def profile_initial_advance(data):
         if "work_setup" not in data:
@@ -8006,6 +8038,7 @@ def create_app(
 
     def save_dated_goal(project, owner, value, *, named=False, previous=None, allow_exact_retry=False,
                         include_ticket=False, initial_advance=None):
+        feedback = {}
         if named and value is None and previous is None:
             raise RequestError("Choose the milestone to clear by name.")
         try:
@@ -8054,10 +8087,13 @@ def create_app(
                         goal_work_setup.initialize_work_setup(
                             connection, goal_outcomes.bound_to_ticket(connection, created), initial_advance,
                         )
+                if saved is not None and initial_advance is not None:
+                    bound = goal_outcomes.bound_to_ticket(connection, row["id"])
+                    feedback = review_only_feedback(connection, bound, owner, goal_outcomes.outcome_timestamp())
                 ledger.bump_revision(connection, project)
         except (ValueError, LookupError) as error:
             raise RequestError(str(error)) from error
-        return saved
+        return saved, feedback
 
     def save_standing_goal(project, owner, value, fields, *, include_ticket=False, initial_advance=None):
         summary = None if value is None else text({"summary": value}, "summary", maximum=goals.STANDING_LIMIT)
@@ -8076,10 +8112,16 @@ def create_app(
         criterion = criterion.strip()
         with tasks_storage.write(db()) as connection:
             require_visible_project(connection, project)
-            previous = next(iter(goals.standing(connection, owner, project, include_ticket=include_ticket)), None)
+            previous = next(iter(goals.standing(connection, owner, project, include_ticket=True)), None)
             if ((previous["summary"] if previous else None) == summary and
                     (mode is None or (previous or {}).get("stopping_criterion") == (criterion if mode else None))):
-                return previous
+                feedback = {}
+                if previous is not None:
+                    reference = previous["ticket"] if include_ticket else previous.pop("ticket")
+                    if initial_advance is not None:
+                        bound = goal_outcomes.bound_to_ticket(connection, task_number(reference))
+                        feedback = review_only_feedback(connection, bound, owner, goal_outcomes.outcome_timestamp())
+                return previous, feedback
             try:
                 saved, created = goals.save_standing(
                     connection, project, owner, summary, keep_exploring=mode, criterion=criterion,
@@ -8094,7 +8136,13 @@ def create_app(
             except ValueError as error:
                 raise RequestError(str(error)) from error
             ledger.bump_revision(connection, project)
-            return saved
+            feedback = {}
+            if saved is not None and initial_advance is not None:
+                row = next(iter(goals.goal_rows(connection, [owner], project, "standing")), None)
+                if row is not None:
+                    bound = goal_outcomes.bound_to_ticket(connection, row["id"])
+                    feedback = review_only_feedback(connection, bound, owner, goal_outcomes.outcome_timestamp())
+            return saved, feedback
 
     @app.patch("/api/v1/profile/standing-goal")
     def edit_standing_goal():
@@ -8103,8 +8151,9 @@ def create_app(
         data = json_body({"summary", "keep_exploring", "stopping_criterion", "work_setup"})
         if "summary" not in data:
             raise RequestError("Provide a goal summary or null to clear it.")
-        return {"standing_goal": save_standing_goal(project, actor["ledger_key"], data["summary"], data,
-                                                    initial_advance=profile_initial_advance(data))}
+        saved, feedback = save_standing_goal(project, actor["ledger_key"], data["summary"], data,
+                                             initial_advance=profile_initial_advance(data))
+        return {"standing_goal": saved, **feedback}
 
     @app.post("/api/v1/profile/avatar")
     def edit_avatar():
@@ -9884,29 +9933,27 @@ def create_app(
             if summary == "" and ("deadline" in data or "tickets" in data):
                 raise RequestError("Clear a goal without sending deadline or ticket fields.")
             if kind == "standing":
-                saved = save_standing_goal(project, key, None if summary == "" else summary, data, include_ticket=True,
-                                           initial_advance=initial_advance)
+                saved, feedback = save_standing_goal(
+                    project, key, None if summary == "" else summary, data, include_ticket=True,
+                    initial_advance=initial_advance,
+                )
             else:
                 value = None
                 if summary != "":
                     value = {"summary": summary, "deadline": data.get("deadline"),
                              "tickets": array_arg(data, "tickets", maximum=50)}
-                saved = save_dated_goal(
+                saved, feedback = save_dated_goal(
                     project, key, value, named=kind == "dated", previous=previous, allow_exact_retry=True,
                     include_ticket=True, initial_advance=initial_advance,
                 )
             if saved:
                 ticket = saved["ticket"]
                 result = {"ticket": ticket, "receipt": f"{ticket} · {kind.capitalize()} goal saved",
-                          "next_step": goal_work_setup.SETUP_PROMPT}
-                if initial_advance is None:
+                          "next_step": goal_work_setup.SETUP_PROMPT, **feedback}
+                if not feedback and initial_advance is None:
                     result["feedback"] = action_feedback(
                         "warning", "GOAL_ADVANCE_SETUP_GUIDANCE",
                         "Schedule Review only or Advance and Review for the Goal owner.", field="advance_mode",
-                    )
-                elif initial_advance == "review_only":
-                    result["feedback"] = action_feedback(
-                        "advisory", "GOAL_REVIEW_ONLY_GUIDANCE", goal_work_setup.REVIEW_ONLY_GUIDANCE, field="advance_mode",
                     )
                 return result
             return {"receipt": f"{project} · {kind.capitalize()} goal cleared"}
