@@ -189,16 +189,17 @@
     padding-block-start: .65rem;
   }
 }
-.reports-welcome-actions .reports-onboard-link {
+.reports-welcome-actions .reports-welcome-primary {
   padding-inline: .65rem;
   border-radius: .35rem;
   background: var(--green);
   color: var(--paper);
+  border-color: var(--green);
+  font-weight: var(--weight-emphasis);
   text-decoration: none;
 }
-.reports-welcome-actions .reports-onboard-link:hover {
-  background: var(--green);
-  text-decoration: none;
+.reports-welcome-actions button.reports-welcome-primary:enabled:hover {
+  background: color-mix(in srgb, var(--green) 87%, var(--ink));
 }
 .reports-welcome-dismiss {
   display: grid;

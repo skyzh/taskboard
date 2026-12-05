@@ -144,10 +144,10 @@ async function capture(pageURL, directory) {
 
         step = 'read-only demo action'
         await go('#/tickets/FLOW-1')
-        const watch = page.getByRole('button', { name: 'Watch', exact: true })
-        await watch.click()
+        const watch = page.getByRole('combobox', { name: 'Watch delivery for FLOW-1' })
+        await watch.selectOption('summary_only')
         await page.getByText('This action requires the full board.', { exact: true }).waitFor()
-        assert.equal(await watch.getAttribute('aria-pressed'), 'false')
+        assert.equal(await watch.inputValue(), 'off')
 
         step = 'Activity link, Back and Forward'
         await go('#/reports')
@@ -161,7 +161,7 @@ async function capture(pageURL, directory) {
         step = 'launch tour'
         await go('#/reports')
         await reports.waitFor()
-        await launcher.press('Enter')
+        await page.getByRole('button', { name: 'Take the tour', exact: true }).press('Enter')
         const heading = panel.getByRole('heading')
         await heading.waitFor()
         const count = Number((await heading.innerText()).match(/\b1 of (\d+)$/)?.[1])
