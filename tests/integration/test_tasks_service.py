@@ -7458,12 +7458,16 @@ class TasksServiceTest(BackendTestCase):
 
         browse = self.call(reader, "/api/v1/knowledge").json["items"]
         self.assertEqual([item["key"] for item in browse], ["T-6", "SRE-2"])
+        self.assertNotIn("placement_advisory", browse[1])
         entry = self.call(reader, "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
-        self.assertEqual(entry, browse[1])
+        self.assertEqual(entry, {
+            **browse[1],
+            "placement_advisory": "Someone else owns this entry. Saving changes its Knowledge area.",
+        })
         self.assertEqual({source["event_id"] for source in entry["sources"]}, set(evidence))
         self.assertTrue(all(source["task_key"] == "SRE-1" and source["at"] for source in entry["sources"]))
         backlinks = self.call(reader, "/api/v1/knowledge", query_string={"source": "SRE-1"}).json["items"]
-        self.assertEqual(backlinks, [entry])
+        self.assertEqual(backlinks, [browse[1]])
         found = self.action(reader, "search-with-decisions", query_string={"q": "Pi operations"})["items"]
         self.assertEqual(found[0]["decision"], {"summary": entry["summary"], "sources": entry["sources"]})
         public_entry = self.call(app.test_client(), "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
