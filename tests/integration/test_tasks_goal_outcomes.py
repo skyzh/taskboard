@@ -3,6 +3,7 @@
 from contextlib import closing, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import sqlite3
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -2122,6 +2123,50 @@ class GoalOutcomeTest(TestCase):
 
     def action(self, name, fields):
         return self.fixture.action(self.owner, name, fields)
+
+    def test_signed_reports_summary_batches_goal_schedule_reads(self):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Another public project", self.owner_id)
+        statements = []
+        if self.postgres_dsn:
+            execute = tasks_storage.Postgres.execute
+
+            def trace(db, statement, parameters=()):
+                statements.append(statement)
+                return execute(db, statement, parameters)
+
+            tracing = patch.object(tasks_storage.Postgres, "execute", trace)
+        else:
+            connect = sqlite3.connect
+
+            def trace(*args, **kwargs):
+                db = connect(*args, **kwargs)
+                db.set_trace_callback(statements.append)
+                return db
+
+            tracing = patch.object(sqlite3, "connect", trace)
+
+        counts = {}
+        for prior, total in ((0, 2), (2, 12)):
+            for number in range(prior + 1, total + 1):
+                self.action("save-goal", {
+                    "kind": "dated", "summary": f"Sample milestone {number}", "deadline": "2030-04-04",
+                })
+                self.action("set-goal-review-time", {"id": f"T-{number}", "time": "09:00"})
+            for scope in ({"project": "T"}, {"scope": "all"}):
+                statements.clear()
+                with tracing:
+                    snapshot = self.fixture.call(self.peer, "/api/v1/reports", query_string={
+                        **scope, "view": "all", "summary": "true",
+                    }).json
+                rows = [goal for person in snapshot["items"] for goal in person["goals"]]
+                self.assertEqual(len(rows), total)
+                self.assertEqual({row["first_review_at"] for row in rows}, {"2030-04-01T16:00:00Z"})
+                key = tuple(scope.items())
+                if total == 2:
+                    counts[key] = len(statements)
+                else:
+                    self.assertLessEqual(len(statements), counts[key] + 4)
 
     def migrate_goal(self):
         self.action("save-goal", {"kind": "standing", "summary": "Verify additive goal outcomes"})

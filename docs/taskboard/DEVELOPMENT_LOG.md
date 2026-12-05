@@ -127,6 +127,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **Signed Reports Summary.** Load Goal settings and schedules in batches so showing more Goals does not require a separate read for each one. Keep the same Review, assessment, and Advance evidence.
+
 - **Goal Activity on SQLite.** Check prior ownership on the Goal’s own ticket when loading the latest completed Review. Large boards can load the same signed Review evidence without repeatedly searching unrelated Activity.
 
 - **Inbox work priority.** The Next actionable work row shows the selected ticket's High, Normal, or Low priority. Questions continue to show the Ask's effective priority.
