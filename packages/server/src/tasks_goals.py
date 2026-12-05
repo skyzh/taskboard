@@ -383,8 +383,12 @@ def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None, i
         filters.append("goals.kind = ?")
         args.append(kind)
     if exclude_watched_by is not None:
-        filters.append("NOT EXISTS (SELECT 1 FROM task_watches WHERE task_id = tasks.id AND watcher = ?)")
-        args.append(exclude_watched_by)
+        filters.append("""NOT EXISTS (
+            SELECT 1 FROM task_watches WHERE task_id = tasks.id AND watcher = ?
+            UNION ALL
+            SELECT 1 FROM goal_watches WHERE task_id = tasks.id AND watcher = ?
+        )""")
+        args.extend((exclude_watched_by, exclude_watched_by))
     assessment_fields, assessment_joins = "", ""
     if include_assessment:
         assessment_fields = """,

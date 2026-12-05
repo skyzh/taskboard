@@ -197,6 +197,28 @@ function ReportUnwatch({ path, name, inProgress, onUnwatched }) {
   </div>
 }
 
+function WatchedWorkDelivery({ task, onWatchChanged }) {
+  const label = taskLabel(task.id, task.key)
+  const number = encodeURIComponent(task.key ?? task.id)
+  const ticketMode = ticketWatchMode({ watch_mode: task.watch_mode, watching: true })
+  const goalMode = ticketWatchMode({ watch_mode: task.goal_watch_mode, watching: false })
+  const separate = Boolean(task.goal_kind && task.goal_watch_mode != null)
+  const ticketLabel = separate ? `Ticket ${label}` : label
+  const goalLabel = `Goal ${label}`
+  return <div className="report-watch-delivery">
+    {ticketMode !== 'off' && <div className="report-watch-scope">
+      {separate && <span aria-hidden="true">Ticket</span>}
+      <WatchDeliveryButtons path={`/tasks/${number}/watch`} reference={ticketLabel} mode={ticketMode}
+        onChanged={(mode, control) => onWatchChanged(control, ticketLabel, mode)} />
+    </div>}
+    {goalMode !== 'off' && <div className="report-watch-scope">
+      <span aria-hidden="true">Goal</span>
+      <WatchDeliveryButtons path={`/goals/${number}/watch`} reference={goalLabel} mode={goalMode}
+        onChanged={(mode, control) => onWatchChanged(control, goalLabel, mode)} />
+    </div>}
+  </div>
+}
+
 function WatchedTickets({ owner, name, project, initial, revision, projectNames, hideRequests, onWatchChanged }) {
   const filters = { owner, ...(project ? { project } : { scope: 'all' }), ...(hideRequests && { hide_requests: true }) }
   const page = useLoadedPages('/reports/watched-tickets', filters, revision, { limit: 10, firstPage: initial })
@@ -206,13 +228,9 @@ function WatchedTickets({ owner, name, project, initial, revision, projectNames,
       <h3>Watched work</h3>
       <TaskRows items={tasks} owner={false} label={`Watched work for ${name}`} report="summary"
         revision={revision} projectNames={projectNames}
-        rowHref={task => task.goal_kind && task.key ? goalTicketHref(task.key, project) : undefined}
-        rowActions={onWatchChanged && (task => {
-          const label = taskLabel(task.id, task.key)
-          return <WatchDeliveryButtons path={`/tasks/${encodeURIComponent(task.key ?? task.id)}/watch`}
-            reference={label} mode={ticketWatchMode({ watch_mode: task.watch_mode, watching: true })}
-            onChanged={(mode, control) => onWatchChanged(control, label, mode)} />
-        })} />
+        rowHref={task => task.goal_kind && task.key && task.goal_watch_mode !== 'off'
+          ? goalTicketHref(task.key, project) : undefined}
+        rowActions={onWatchChanged && (task => <WatchedWorkDelivery task={task} onWatchChanged={onWatchChanged} />)} />
       <ResourceStatus resource={page} label={`watched work for ${name}`} />
       <LoadMore page={page} label={`watched work for ${name}`} />
     </div>
@@ -544,11 +562,14 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     if (mode !== 'off') return
     return () => {
       if (document.activeElement !== control) return
-      const controls = [...control.closest('.report-list').querySelectorAll('.report-unwatch > button, .watch-delivery-buttons button')]
+      const controls = [...(control.closest('.report-list')
+        ?.querySelectorAll('.report-unwatch > button, .watch-delivery-buttons button') ?? [])]
       const index = controls.indexOf(control)
-      const removedRow = control.closest('.task-row')
-      const next = [...controls.slice(index + 1), ...controls.slice(0, index).reverse()]
-        .find(item => !removedRow?.contains(item) && !item.disabled && item.getAttribute('aria-disabled') !== 'true')
+      const row = control.closest('.task-row')
+      const removedGroup = control.closest('.watch-delivery-buttons')
+      const available = item => !removedGroup?.contains(item) && !item.disabled && item.getAttribute('aria-disabled') !== 'true'
+      const next = controls.find(item => row?.contains(item) && available(item))
+        ?? [...controls.slice(index + 1), ...controls.slice(0, index).reverse()].find(available)
       const target = next ?? heading.current
       target?.focus()
     }

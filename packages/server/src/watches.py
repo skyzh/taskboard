@@ -1,4 +1,4 @@
-"""Local ticket subscriptions and explicit links to source identities."""
+"""Personal watch subscriptions and explicit links to source identities."""
 
 from taskboard_client.work import PROVIDERS
 
@@ -15,17 +15,51 @@ SUMMARY_ONLY = "summary_only"
 INBOX_ONLY = "inbox_only"
 SUMMARY_AND_INBOX = "summary_and_inbox"
 WATCH_MODES = (WATCH_OFF, SUMMARY_ONLY, INBOX_ONLY, SUMMARY_AND_INBOX)
-SUMMARY_MODE_SQL = "task_watches.summary_enabled = 1"
-PROJECTED_WATCH_MODE_SQL = f"CASE WHEN {SUMMARY_MODE_SQL} THEN task_watches.watch_mode ELSE '{INBOX_ONLY}' END"
-INBOX_MODE_SQL = f"task_watches.watch_mode = '{SUMMARY_AND_INBOX}'"
-INBOX_CUTOFF_SQL = "COALESCE(task_watches.inbox_after_event, task_watches.after_event)"
+_WATCH_TABLES = {"ticket": "task_watches", "goal": "goal_watches"}
+
+
+def summary_mode_sql(table):
+    return f"{table}.summary_enabled = 1"
+
+
+def projected_watch_mode_sql(table):
+    return f"CASE WHEN {summary_mode_sql(table)} THEN {table}.watch_mode ELSE '{INBOX_ONLY}' END"
+
+
+def inbox_mode_sql(table):
+    return f"{table}.watch_mode = '{SUMMARY_AND_INBOX}'"
+
+
+def inbox_cutoff_sql(table):
+    return f"COALESCE({table}.inbox_after_event, {table}.after_event)"
+
+
+SUMMARY_MODE_SQL = summary_mode_sql("task_watches")
+PROJECTED_WATCH_MODE_SQL = projected_watch_mode_sql("task_watches")
+INBOX_MODE_SQL = inbox_mode_sql("task_watches")
+INBOX_CUTOFF_SQL = inbox_cutoff_sql("task_watches")
 INBOX_EVENT_SQL = f"{INBOX_MODE_SQL} AND events.id > {INBOX_CUTOFF_SQL}"
+GOAL_SUMMARY_MODE_SQL = summary_mode_sql("goal_watches")
+GOAL_PROJECTED_WATCH_MODE_SQL = projected_watch_mode_sql("goal_watches")
+GOAL_INBOX_MODE_SQL = inbox_mode_sql("goal_watches")
+GOAL_INBOX_CUTOFF_SQL = inbox_cutoff_sql("goal_watches")
+GOAL_INBOX_EVENT_SQL = f"{GOAL_INBOX_MODE_SQL} AND events.id > {GOAL_INBOX_CUTOFF_SQL}"
 WATCH_MODE_COLUMN = (
     f"watch_mode TEXT NOT NULL DEFAULT '{SUMMARY_AND_INBOX}' "
     f"CHECK (watch_mode IN ('{SUMMARY_ONLY}', '{SUMMARY_AND_INBOX}'))"
 )
 # The existing watch_mode column continues to gate Inbox and retains its legacy CHECK constraint.
 SUMMARY_ENABLED_COLUMN = "summary_enabled INTEGER NOT NULL DEFAULT 1 CHECK (summary_enabled IN (0, 1))"
+WATCH_COLUMNS = f"""
+    task_id INTEGER NOT NULL REFERENCES tasks (id),
+    watcher TEXT NOT NULL,
+    after_event INTEGER NOT NULL,
+    {WATCH_MODE_COLUMN},
+    inbox_after_event INTEGER,
+    {SUMMARY_ENABLED_COLUMN},
+    PRIMARY KEY (task_id, watcher)
+"""
+GOAL_WATCH_SCHEMA = f"CREATE TABLE IF NOT EXISTS goal_watches ({WATCH_COLUMNS})"
 TICKET_ACTIVITY_EVENT_FILTER = (
     "NOT events.backfill AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')"
 )
@@ -80,17 +114,7 @@ SCHEMA = (
         PRIMARY KEY (source_id, delivery_key)
     )
     """,
-    f"""
-    CREATE TABLE IF NOT EXISTS task_watches (
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        watcher TEXT NOT NULL,
-        after_event INTEGER NOT NULL,
-        {WATCH_MODE_COLUMN},
-        inbox_after_event INTEGER,
-        {SUMMARY_ENABLED_COLUMN},
-        PRIMARY KEY (task_id, watcher)
-    )
-    """,
+    f"CREATE TABLE IF NOT EXISTS task_watches ({WATCH_COLUMNS})",
 )
 
 
@@ -139,6 +163,8 @@ def ensure_reference_schema(db):
 
 
 def ensure_watch_schema(db):
+    db.execute(GOAL_WATCH_SCHEMA)
+    db.execute("CREATE INDEX IF NOT EXISTS goal_watches_watcher ON goal_watches (watcher, task_id)")
     columns = tasks_storage.table_columns(db, "task_watches")
     if "watch_mode" not in columns:
         db.execute(f"ALTER TABLE task_watches ADD COLUMN {WATCH_MODE_COLUMN}")
@@ -279,45 +305,49 @@ def watch(db, task_id, watcher):
     return bool(result.rowcount)
 
 
-def set_watch_mode(db, task_id, watcher, mode):
+def set_watch_mode(db, task_id, watcher, mode, *, scope="ticket"):
+    table = _WATCH_TABLES[scope]
     inbox_mode = SUMMARY_ONLY if mode == SUMMARY_ONLY else SUMMARY_AND_INBOX
     summary_enabled = int(mode != INBOX_ONLY)
     result = db.execute(
         f"""
-        INSERT INTO task_watches (task_id, watcher, after_event, watch_mode, summary_enabled)
+        INSERT INTO {table} (task_id, watcher, after_event, watch_mode, summary_enabled)
         SELECT ?, ?, COALESCE(MAX(id), 0), ?, ? FROM events WHERE TRUE
         ON CONFLICT (task_id, watcher) DO UPDATE SET
-            after_event = CASE WHEN task_watches.summary_enabled = 0 AND excluded.summary_enabled = 1
-                               THEN excluded.after_event ELSE task_watches.after_event END,
+            after_event = CASE WHEN {table}.summary_enabled = 0 AND excluded.summary_enabled = 1
+                               THEN excluded.after_event ELSE {table}.after_event END,
             watch_mode = excluded.watch_mode,
             summary_enabled = excluded.summary_enabled,
             inbox_after_event = CASE
-                WHEN excluded.watch_mode <> '{SUMMARY_AND_INBOX}' THEN task_watches.inbox_after_event
-                WHEN {INBOX_MODE_SQL} THEN {INBOX_CUTOFF_SQL}
+                WHEN excluded.watch_mode <> '{SUMMARY_AND_INBOX}' THEN {table}.inbox_after_event
+                WHEN {inbox_mode_sql(table)} THEN {inbox_cutoff_sql(table)}
                 ELSE excluded.after_event END
-        WHERE task_watches.watch_mode <> excluded.watch_mode OR task_watches.summary_enabled <> excluded.summary_enabled
+        WHERE {table}.watch_mode <> excluded.watch_mode OR {table}.summary_enabled <> excluded.summary_enabled
         """,
         (task_id, watcher, inbox_mode, summary_enabled),
     )
     return bool(result.rowcount)
 
 
-def unwatch(db, task_id, watcher):
+def unwatch(db, task_id, watcher, *, scope="ticket"):
+    table = _WATCH_TABLES[scope]
     result = db.execute(
-        "DELETE FROM task_watches WHERE task_id = ? AND watcher = ?", (task_id, watcher)
+        f"DELETE FROM {table} WHERE task_id = ? AND watcher = ?", (task_id, watcher)
     )
     return bool(result.rowcount)
 
 
-def watches_task(db, watcher, task_id):
+def watches_task(db, watcher, task_id, *, scope="ticket"):
+    table = _WATCH_TABLES[scope]
     return db.execute(
-        "SELECT 1 FROM task_watches WHERE task_id = ? AND watcher = ?", (task_id, watcher),
+        f"SELECT 1 FROM {table} WHERE task_id = ? AND watcher = ?", (task_id, watcher),
     ).fetchone() is not None
 
 
-def watch_mode(db, watcher, task_id):
+def watch_mode(db, watcher, task_id, *, scope="ticket"):
+    table = _WATCH_TABLES[scope]
     row = db.execute(
-        f"SELECT {PROJECTED_WATCH_MODE_SQL} AS watch_mode FROM task_watches WHERE task_id = ? AND watcher = ?",
+        f"SELECT {projected_watch_mode_sql(table)} AS watch_mode FROM {table} WHERE task_id = ? AND watcher = ?",
         (task_id, watcher),
     ).fetchone()
     return row["watch_mode"] if row is not None else WATCH_OFF

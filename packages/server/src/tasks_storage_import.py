@@ -21,7 +21,8 @@ TABLES = (
     "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
     "decision_answer_tracking", "decision_answer_corrections",
     "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources",
-    "task_references", "task_link_exclusions", "task_watches", "assignee_watches", "worker_runs", "peer_asks", "recurring_definitions",
+    "task_references", "task_link_exclusions", "task_watches", "goal_watches", "assignee_watches",
+    "worker_runs", "peer_asks", "recurring_definitions",
     "recurring_occurrences", "recurring_review_tickets", "recurring_review_runs", "recurring_review_retirements",
     "project_maintenance", "release_batches", "release_events",
     "release_tasks", "release_changelogs", "merge_candidates", "board_principals", "project_admin_grants", "project_owner_grants", "personal_agent_instructions", "local_dris", "external_agent_enrollments",
@@ -172,6 +173,7 @@ def copy_table(source, destination, table):
     ordering = {
         "tasks": "id", "events": "id", "ticket_attachments": "id", "ticket_attachment_bytes": "attachment_id",
         "decision_answer_tracking": "answer_event_id", "decision_answer_corrections": "answer_event_id, generation",
+        "goal_watches": "task_id, watcher",
         "dri_postboards": "project, dri", "dri_postboard_revisions": "project, dri, revision_id",
         "inbox_wake_members": "id", "inbox_wake_stalled_dispositions": "recipient, task_id, source_event_id",
         "inbox_wake_ready_offers": "member_id",

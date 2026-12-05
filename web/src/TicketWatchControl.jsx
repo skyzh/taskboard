@@ -3,16 +3,11 @@ import { Bell, BellOff, Eye, EyeOff } from 'lucide-react'
 import ButtonTooltip from './ButtonTooltip.jsx'
 import { request } from './data.js'
 
-const watchModes = {
-  off: 'Off',
-  summary_only: 'Summary only',
-  inbox_only: 'Inbox only',
-  summary_and_inbox: 'Summary and Inbox',
-}
+const watchModes = ['off', 'summary_only', 'inbox_only', 'summary_and_inbox']
 
 export function ticketWatchMode(data) {
   if (data == null) return undefined
-  if (Object.hasOwn(watchModes, data.watch_mode)) return data.watch_mode
+  if (watchModes.includes(data.watch_mode)) return data.watch_mode
   if (data.watching === true) return 'summary_and_inbox'
   if (data.watching === false) return 'off'
   return undefined
@@ -97,22 +92,6 @@ export function WatchDeliveryButtons({ path, reference, mode, pending = false, e
         </button>
       </ButtonTooltip>
     </div>
-    <WatchSettingError error={error} onRetry={onRetry} busy={pending} />
-    {failure && <p className="ticket-watch-error" role="alert">{failure}</p>}
-  </div>
-}
-
-export default function TicketWatchControl({ path, label, mode, pending = false, error, onRetry, onChanged }) {
-  const { current, busy, failure, change } = useWatchSetting({ path, mode, pending, onChanged })
-  return <div className="ticket-watch-control">
-    <label className="ticket-watch-setting">
-      <WatchIcon />
-      <select aria-label={label} aria-busy={busy || undefined} aria-disabled={busy || undefined}
-        disabled={current == null} value={current ?? ''} onChange={event => change(event.currentTarget.value, event.currentTarget)}>
-        {current == null && <option value="">Watch</option>}
-        {Object.entries(watchModes).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
-      </select>
-    </label>
     <WatchSettingError error={error} onRetry={onRetry} busy={pending} />
     {failure && <p className="ticket-watch-error" role="alert">{failure}</p>}
   </div>

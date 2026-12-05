@@ -87,6 +87,8 @@ SCHEMA = (
         decision_answered_event_id BIGINT REFERENCES events (id),
         PRIMARY KEY (goal_id, key)
     )""",
+    """CREATE INDEX IF NOT EXISTS goal_outcome_runs_completion ON goal_outcome_runs (completed_event_id)
+       WHERE completed_event_id IS NOT NULL""",
 )
 
 

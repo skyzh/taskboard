@@ -210,7 +210,8 @@ def _payloads(board, rows, state, answer_projection):
                 FROM events JOIN tasks ON tasks.id = events.task_id WHERE events.id IN ({marks})
             """
             def render(records):
-                return board.event_rows(records, answer_projection=answer_projection, show_deletion_marker=False)
+                items = board.event_rows(records, answer_projection=answer_projection, show_deletion_marker=False)
+                return board.with_goal_outcome_links(items) if source == "watched" else items
         payloads.update(((source, item[id_field]), item) for item in render(board.db.execute(sql, ids).fetchall()))
     return payloads
 

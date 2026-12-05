@@ -102,7 +102,9 @@ function InboxMessage({ row, showAnswerOptions = true }) {
       )}
       {kind === 'request' && <AttentionImpact item={item} />}
       {kind !== 'decision' && <EvidenceLinks links={item.links} />}
-      {watched && <BoardLink href={eventHref(row.id)}>View activity</BoardLink>}
+      {watched && <BoardLink href={item.goal_outcome_href || eventHref(row.id)}>
+        {item.goal_outcome_href ? 'View Goal outcome' : 'View activity'}
+      </BoardLink>}
       {row.state === 'history' && <InboxReceipt row={row} />}
     </div>
   )
@@ -174,9 +176,10 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const requestKind = kind === 'request' ? (type === 'fyi' ? 'fyi' : 'ask') : kind
   const receipt = history && <InboxHistoryStatus status={row.receipt?.status || readReceipt?.status} justRead={Boolean(readReceipt)} />
   const time = <span className="unified-inbox-age"><ReportTime at={row.at} /></span>
+  const goalOutcomeHref = compact && kind === 'watched' ? item.goal_outcome_href : null
   const title = <div className="unified-inbox-title">
     <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
-      title={item.task_title || item.title || item.label} publicHref={focused ? undefined : href} />
+      title={item.task_title || item.title || item.label} publicHref={focused ? undefined : goalOutcomeHref || href} />
   </div>
   const focusActions = activeActions ? { primary, defer } : { primary: showActions && readReceipt ? primary : undefined }
   const update = kind === 'watched' ? activityHeadline(item) || item.label : kind === 'decision' ? item.note : item.reason
