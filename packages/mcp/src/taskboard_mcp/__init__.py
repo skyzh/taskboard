@@ -43,8 +43,14 @@ AskPriority = Annotated[Literal["high", "normal", "low"], Field(
 AskRequestKey = Annotated[str, Field(description="Reuse the same key and fields when retrying a send.")]
 ForcePendingAsk = Annotated[bool, Field(strict=True, description="Confirm a send after the pending Ask advisory.")]
 PendingAskOverrideReason = Annotated[str, Field(description="Reason to record with the confirmed Ask send.")]
+ForcePeerWrite = Annotated[bool, Field(strict=True, description="Confirm the advisory for writing to a record you do not own.")]
+PeerWriteReason = Annotated[str, Field(description="Specific reason for making the change on the owner's behalf.")]
 TicketOwner = Annotated[str, Field(description="New owner's exact handle, name, or stable Taskboard ID.")]
 ForceText = Annotated[bool, Field(strict=True, description="Confirm saving text longer than the project's recommendation.")]
+ForceTextReason = Annotated[str, Field(description="Why retaining the full draft is necessary with force_text.")]
+ForceDeliveryReason = Annotated[str, Field(description="Why sending despite the delivery warning is necessary.")]
+LongParkReason = Annotated[str, Field(description="Why a later revisit is necessary with confirm_long_park.")]
+WithoutAssessmentReason = Annotated[str, Field(description="Why this Review must complete without an assessment.")]
 ForceWithoutAssessment = Annotated[bool, Field(strict=True, description=(
     "Confirm completing a Review with missing assessment fields. The incomplete draft is not saved."
 ))]
@@ -61,6 +67,7 @@ class GoalAssessment(BaseModel):
 
 def review_completion_fields(
     key: str, assessment: GoalAssessment | None, force_without_assessment: bool,
+    force_without_assessment_reason: str | None = None,
 ) -> dict[str, Any]:
     if (assessment is not None or force_without_assessment) and key.startswith(("explore:", "advance:")):
         raise ValueError("Assessment and its override apply only to Review completion.")
@@ -72,6 +79,8 @@ def review_completion_fields(
     return {
         **({"assessment": draft} if draft is not None else {}),
         **({"force_without_assessment": True} if force_without_assessment else {}),
+        **({"force_without_assessment_reason": force_without_assessment_reason}
+           if force_without_assessment_reason is not None else {}),
     }
 
 
@@ -503,10 +512,12 @@ def build_server(board: SharedBoard) -> MCPServer:
         step: Annotated[str, Field(description="First step for each occurrence.")],
         cadence_hours: CadenceHours, next_at: FirstSlot,
         project: Project | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Create recurring work you own in the selected or default project."""
         return ticket_write("recurring-add", key=key, title=title, step=step, cadence_hours=cadence_hours,
-                            next_at=next_at, project=project, force_text=force_text or None)
+                            next_at=next_at, project=project, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_enable_ticket_recurrence(
@@ -546,11 +557,14 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_complete_recurring_review(
         note: Note, schedule: RecurringSchedule | None = None, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
-        force_text: ForceText = False, ticket: Ticket | None = None,
+        force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
+        ticket: Ticket | None = None,
     ) -> dict[str, Any]:
         """Complete a review as its owner. Provide its recurring ticket or historical schedule ID."""
         return ticket_write("complete-recurring-review", **read_reference(ticket, schedule, "id"), note=note, details=details,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=read_only)
     def taskboard_maintenance_schedule(project: Project) -> dict[str, Any]:
@@ -592,6 +606,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         expected_owner: Annotated[str, Field(min_length=1, description="Exact current owner ID from taskboard_goal_outcome.")],
         note: Annotated[str, Field(min_length=1, description="Reason to record in the Goal's Activity.")],
         goal_id: Goal | None = None, ticket: Ticket | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Transfer an open Goal in a project where you can write. Provide its ticket or historical Goal ID.
 
@@ -599,6 +614,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         """
         return ticket_write("transfer-goal-owner", owner=owner, expected_owner=expected_owner, note=note,
                             force_text=force_text or None,
+                            force_text_reason=force_text_reason,
                             **read_reference(ticket, goal_id, "goal_id"))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
@@ -620,12 +636,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         key: GoalRun, note: Note, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         assessment: GoalAssessment | None = None, force_without_assessment: ForceWithoutAssessment = False,
+        force_without_assessment_reason: WithoutAssessmentReason | None = None,
         goal_id: Goal | None = None, ticket: Ticket | None = None,
     ) -> dict[str, Any]:
         """Record a started run by Goal ticket or historical Goal ID. Reviews prompt for any missing assessment fields."""
         return ticket_write("complete-goal-run", key=key, note=note, details=details, url=url, label=label,
                             **read_reference(ticket, goal_id, "goal_id"),
-                            **review_completion_fields(key, assessment, force_without_assessment))
+                            **review_completion_fields(key, assessment, force_without_assessment, force_without_assessment_reason))
 
     @server.tool(annotations=write)
     def taskboard_save_goal_schedule(
@@ -722,11 +739,12 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket, occurrence_key: Annotated[str, Field(description="Exact Explore or Review key from the goal ticket.")],
         note: Note, details: Details | None = None, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         assessment: GoalAssessment | None = None, force_without_assessment: ForceWithoutAssessment = False,
+        force_without_assessment_reason: WithoutAssessmentReason | None = None,
     ) -> dict[str, Any]:
         """Record one exact Explore or Review. For Reviews, missing assessment fields prompt for confirmation before completion."""
         return ticket_write("complete-goal-occurrence", id=ticket, occurrence_key=occurrence_key,
                             note=note, details=details, url=url, label=label,
-                            **review_completion_fields(occurrence_key, assessment, force_without_assessment))
+                            **review_completion_fields(occurrence_key, assessment, force_without_assessment, force_without_assessment_reason))
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_save_standing_goal(
@@ -749,11 +767,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket, note: Note, criterion_met: bool = False,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Record a Keep exploring outcome. Mark criterion_met to park until the next configured review."""
         return ticket_write("advance-task", id=ticket, note=note, transition="park" if criterion_met else "update",
                             standing_pass="criterion-met" if criterion_met else "complete",
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=read_only)
     def taskboard_wake_subscriptions(project: Project | None = None) -> dict[str, Any]:
@@ -807,10 +827,12 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_knowledge_stage(
         entry: Ticket, source: Ticket, brief: str | None = None, source_event: ActivityEvent | None = None,
         review_event: ActivityEvent | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Stage a proposal using exact source Activity, or link the work ticket alone."""
         return ticket_write("knowledge-stage", id=entry, source=source, brief=brief,
-                            source_event=source_event, review_event=review_event, force_text=force_text or None)
+                            source_event=source_event, review_event=review_event, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=read_only)
     def taskboard_knowledge_stage_review(entry: Ticket, staged_event: ActivityEvent) -> dict[str, Any]:
@@ -862,12 +884,14 @@ def build_server(board: SharedBoard) -> MCPServer:
     def advance(
         ticket: str, transition: str, note: str, details: str | None = None,
         *, force: bool = False, force_reason: str | None = None, force_text: bool = False,
+        force_text_reason: ForceTextReason | None = None,
         steps: list[str] | None = None, started: list[int] | None = None, checked: list[int] | None = None,
         url: str | None = None, label: str | None = None,
         eta: str | None = None, clear_eta: bool = False,
     ) -> dict[str, Any]:
         return ticket_write("advance-task", id=ticket, transition=transition, note=note, details=details,
-                            force=force or None, force_reason=force_reason, force_text=force_text or None, url=url, label=label,
+                            force=force or None, force_reason=force_reason, force_text=force_text or None,
+                            force_text_reason=force_text_reason, url=url, label=label,
                             steps=json.dumps(steps) if steps else None, started=json.dumps(started) if started else None,
                             checked=json.dumps(checked) if checked else None, eta=eta, clear_eta=clear_eta or None)
 
@@ -884,11 +908,13 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_resolve_ask(
         ticket: Ticket, request_id: ActivityEvent, answer: Note | None = None,
         choice: str | None = None, other: bool = False, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         selected_choices: Annotated[list[str], Field(min_length=1, max_length=10)] | None = None,
     ) -> dict[str, Any]:
         """Answer a nonblocking Question by choice or Other, or give an older request a written reply."""
         return ticket_write("resolve-ticket-ask", id=ticket, request_id=request_id, answer=answer,
                             choice=choice, other=other or None, force_text=force_text or None,
+                            force_text_reason=force_text_reason,
                             selected_choices=json.dumps(selected_choices) if selected_choices is not None else None)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
@@ -906,12 +932,17 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_ask_agent(
         ticket: Ticket,
         recipient: Annotated[str, Field(description="Verified agent's stable board ID.")],
-        note: Note, force_delivery: bool = False, force_text: ForceText = False,
+        note: Note, force_delivery: bool = False,
+        force_delivery_reason: ForceDeliveryReason | None = None,
+        force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         title: Annotated[str, Field(description="Optional short title for the new request.")] | None = None,
     ) -> dict[str, Any]:
-        """Send a linked Inbox ask. Retry with force_delivery after a watcher delivery warning."""
+        """Send a linked Inbox ask. Retry a delivery warning with force_delivery and force_delivery_reason."""
         return ticket_write("peer-ask", id=ticket, recipient=recipient, title=title, note=note, transition="create",
-                            force_delivery=force_delivery or None, force_text=force_text or None)
+                            force_delivery=force_delivery or None,
+                            force_delivery_reason=force_delivery_reason, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_create_ticket(
@@ -922,10 +953,12 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Create a Ready ticket owned by your signed identity."""
         return ticket_write("create-task", title=title, step=step, project=project, brief=brief, url=url, label=label,
-                            force_text=force_text or None)
+                            force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_edit_ticket(
@@ -936,10 +969,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
+        force: ForcePeerWrite = False, force_reason: PeerWriteReason | None = None,
     ) -> dict[str, Any]:
         """Correct a work ticket or Knowledge entry's title or brief with project write access."""
         return ticket_write("edit-task-details", id=ticket, reason=reason, title=title, brief=brief, url=url, label=label,
-                            force_text=force_text or None)
+                            force_text=force_text or None,
+                            force_text_reason=force_text_reason, force=force or None, force_reason=force_reason)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_move_ticket(ticket: Ticket, project: Project) -> dict[str, Any]:
@@ -982,6 +1018,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         at: Annotated[str, Field(description="Exact timestamp with a UTC offset, for set only.")] | None = None,
         force: bool = False, force_reason: str | None = None,
         confirm_long_park: Annotated[bool, Field(description="Confirm a later time after the project Park advisory.")] = False,
+        confirm_long_park_reason: LongParkReason | None = None,
     ) -> dict[str, Any]:
         """Set or clear an ordinary ticket reminder using the signed ticket permissions.
 
@@ -995,7 +1032,8 @@ def build_server(board: SharedBoard) -> MCPServer:
             raise ValueError("Clear a reminder without a date or timestamp.")
         return ticket_write("advance-task", id=ticket, transition="remind", note="Update the task reminder.",
                             review_after=date, defer_until=at, force=force or None, force_reason=force_reason,
-                            confirm_long_park=confirm_long_park or None)
+                            confirm_long_park=confirm_long_park or None,
+                            confirm_long_park_reason=confirm_long_park_reason)
 
     @server.tool(annotations=write)
     def taskboard_park(
@@ -1007,7 +1045,9 @@ def build_server(board: SharedBoard) -> MCPServer:
         reviewed_event: Annotated[int, Field(ge=1, strict=True, description="Exact pending dependency Activity event ID.")] | None = None,
         feature_deferred: bool = False, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         confirm_long_park: Annotated[bool, Field(description="Confirm a later time after the project Park advisory.")] = False,
+        confirm_long_park_reason: LongParkReason | None = None,
     ) -> dict[str, Any]:
         """Park an ordinary ticket with a new handoff note.
 
@@ -1019,16 +1059,20 @@ def build_server(board: SharedBoard) -> MCPServer:
                             review_on=review_on, review_criteria=review_criteria, reviewed_event=reviewed_event,
                             feature_deferred=feature_deferred or None, url=url, label=label,
                             force=force or None, force_reason=force_reason, force_text=force_text or None,
-                            confirm_long_park=confirm_long_park or None)
+                            force_text_reason=force_text_reason,
+                            confirm_long_park=confirm_long_park or None,
+                            confirm_long_park_reason=confirm_long_park_reason)
 
     @server.tool(annotations=write)
     def taskboard_unpark(
         ticket: Ticket, note: Note, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Return a parked ticket to Ready with its next step."""
         return advance(ticket, "unpark", note, url=url, label=label, force=force, force_reason=force_reason,
-                       force_text=force_text)
+                       force_text=force_text,
+                       force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_edit_checklist(
@@ -1046,19 +1090,22 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_log(
         ticket: Ticket, note: Note, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
+        force: ForcePeerWrite = False, force_reason: PeerWriteReason | None = None,
     ) -> dict[str, Any]:
         """Record Activity on a ticket or an active Knowledge entry without advancing work."""
-        return ticket_write("record-activity", id=ticket, note=note, details=details, url=url, label=label)
+        return ticket_write("record-activity", id=ticket, note=note, details=details, url=url, label=label,
+                            force=force or None, force_reason=force_reason)
 
     @server.tool(annotations=write)
     def taskboard_checkpoint(
         ticket: Ticket, note: Note, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         wait_review_key: Annotated[str, Field(description="Exact signed Inbox cue key if the reviewed wait stays open.")] | None = None,
+        force: ForcePeerWrite = False, force_reason: PeerWriteReason | None = None,
     ) -> dict[str, Any]:
         """Record a Checkpoint on a ticket or active Knowledge entry. See field guidance for examples."""
         return ticket_write("record-checkpoint", id=ticket, note=note, details=details, url=url,
-                            label=label, wait_review_key=wait_review_key)
+                            label=label, wait_review_key=wait_review_key, force=force or None, force_reason=force_reason)
 
     @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=True))
     def taskboard_delete_activity(ticket: Ticket, event: Annotated[int, Field(gt=0)]) -> dict[str, Any]:
@@ -1071,11 +1118,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         source_url: EvidenceUrl, request_key: str, source_author: str | None = None,
         details: Details | None = None, url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Append historical Activity or a Checkpoint to a ticket or active Knowledge entry as a signed agent."""
         return ticket_write("backfill-activity", id=ticket, note=note, kind=kind, occurred_at=occurred_at,
                             source_url=source_url, request_key=request_key, source_author=source_author,
-                            details=details, url=url, label=label, force_text=force_text or None)
+                            details=details, url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_record_decision(
@@ -1095,6 +1144,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         request_key: AskRequestKey | None = None,
         force: ForcePendingAsk = False,
         force_reason: PendingAskOverrideReason | None = None,
@@ -1108,7 +1158,8 @@ def build_server(board: SharedBoard) -> MCPServer:
                             options=json.dumps(options) if options is not None else None, selection_mode=selection_mode,
                             priority=priority, url=url, label=label, request_key=request_key,
                             force=force or None, force_reason=force_reason,
-                            force_text=force_text or None, **fields)
+                            force_text=force_text or None,
+                            force_text_reason=force_text_reason, **fields)
 
     @server.tool(annotations=read_only)
     def taskboard_decision_delivery(
@@ -1155,6 +1206,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         options: Annotated[list[str], Field(description="Question choices. Other is automatic.")] | None = None,
         selection_mode: QuestionSelectionMode | None = None,
         force: ForcePendingAsk = False,
@@ -1164,7 +1216,8 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Send a nonblocking Question or FYI. A Taskboard-mode Local DRI defaults to its creator."""
         return board.raise_attention(ticket, reason, recipient=recipient, request_key=request_key,
                                      unblocks=unblocks, intent=intent, options=options, selection_mode=selection_mode,
-                                     url=url, label=label, force_text=force_text, force=force, force_reason=force_reason,
+                                     url=url, label=label, force_text=force_text,
+                                     force_text_reason=force_text_reason, force=force, force_reason=force_reason,
                                      priority=priority)
 
     @server.tool(annotations=read_only)
@@ -1215,19 +1268,23 @@ def build_server(board: SharedBoard) -> MCPServer:
         reason: Annotated[str, Field(min_length=1, description="Full updated FYI text.")],
         expected_revision: Annotated[int, Field(ge=0, strict=True, description="Current revision from taskboard_sent_requests.")],
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Update an unacknowledged FYI you sent without sending another notification."""
-        return board.edit_fyi(ticket, request_id, expected_revision, reason, url=url, label=label, force_text=force_text)
+        return board.edit_fyi(ticket, request_id, expected_revision, reason, url=url, label=label, force_text=force_text,
+                              force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_delegate(
         ticket: Ticket, worker: str, role: Literal["build", "review"], brief: str,
         effort: str | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         model: str | None = None, runtime: str | None = None,
     ) -> dict[str, Any]:
         """Record a delegated run for an eligible, signed-in worker. Pass its exact board ID."""
         return ticket_write("delegate", id=ticket, worker=worker, role=role, brief=brief,
-                            effort=effort, force_text=force_text or None, model=model, runtime=runtime)
+                            effort=effort, force_text=force_text or None,
+                            force_text_reason=force_text_reason, model=model, runtime=runtime)
 
     @server.tool(annotations=write)
     def taskboard_start_worker(
@@ -1247,31 +1304,37 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_report_worker(
         run: WorkerRun, note: Note, result: Literal["completed", "blocked"],
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         model: str | None = None, runtime: str | None = None,
         session_id: str | None = None, session_url: str | None = None,
     ) -> dict[str, Any]:
         """As the assigned worker, record the result and evidence on your exact run."""
         return ticket_write("worker-handoff", run=run, transition="report", note=note, result=result,
-                            url=url, label=label, force_text=force_text or None, model=model, runtime=runtime,
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason, model=model, runtime=runtime,
                             session_id=session_id, session_url=session_url)
 
     @server.tool(annotations=write)
     def taskboard_collect_worker(
         run: WorkerRun, note: Note,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """As the ticket owner, record how you applied an exact worker's report."""
         return ticket_write("worker-handoff", run=run, transition="collect", note=note,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False))
     def taskboard_stop_worker(
         run: WorkerRun, note: Note,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """As the ticket owner, record why an exact worker run ended."""
         return ticket_write("worker-handoff", run=run, transition="stop", note=note,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_manual_review(
@@ -1279,12 +1342,14 @@ def build_server(board: SharedBoard) -> MCPServer:
         pull: str, head: str, base: str, recipient: str | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         title: Annotated[str, Field(description="Optional short title when opening a new review request.")] | None = None,
     ) -> dict[str, Any]:
         """Open or return a review pinned to exact commits. For creation, pass the reviewer's exact board ID."""
         return ticket_write("peer-ask", id=ticket, transition=f"manual-{change}", title=title, note=note,
                             review_pr=pull, review_head=head, review_base=base, recipient=recipient,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_create_project(
@@ -1304,23 +1369,29 @@ def build_server(board: SharedBoard) -> MCPServer:
     @server.tool(annotations=write)
     def taskboard_start(
         ticket: Ticket, note: Note, force: bool = False, force_reason: str | None = None,
-        force_text: ForceText = False, steps: ChecklistSteps | None = None,
+        force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
+        steps: ChecklistSteps | None = None,
         started: ChecklistStarted | None = None, checked: ChecklistChecked | None = None,
     ) -> dict[str, Any]:
         """Start a Ready ticket and optionally update its checklist. Retry a confirmation with force and a reason."""
         return advance(ticket, "start", note, force=force, force_reason=force_reason, force_text=force_text,
+        force_text_reason=force_text_reason,
                        steps=steps, started=started, checked=checked)
 
     @server.tool(annotations=write)
     def taskboard_update(
         ticket: Ticket, note: Note, force: bool = False, force_reason: str | None = None,
-        force_text: ForceText = False, steps: ChecklistSteps | None = None,
+        force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
+        steps: ChecklistSteps | None = None,
         started: ChecklistStarted | None = None, checked: ChecklistChecked | None = None,
         eta: Annotated[str, Field(description="Estimated completion timestamp with a UTC offset.")] | None = None,
         clear_eta: Annotated[bool, Field(description="Clear the existing estimate. Use without eta.")] = False,
     ) -> dict[str, Any]:
         """Record progress and optionally update the checklist or estimated completion time."""
         return advance(ticket, "update", note, force=force, force_reason=force_reason, force_text=force_text,
+        force_text_reason=force_text_reason,
                        steps=steps, started=started, checked=checked, eta=eta, clear_eta=clear_eta)
 
     @server.tool(annotations=write)
@@ -1335,6 +1406,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: Annotated[bool, Field(strict=True)] | None = None, force_reason: str | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Record a ticket blocker, an explicit exception, or an independently reviewed wait.
 
@@ -1347,6 +1419,7 @@ def build_server(board: SharedBoard) -> MCPServer:
             blocked_by=blocked_by, blocked_by_step=blocked_by_step, blocked_by_step_label=blocked_by_step_label,
             on=on, recheck_at=recheck_at, automation=automation, wait_attempt_id=wait_attempt_id,
             url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None,
+            force_text_reason=force_text_reason,
         )
 
     @server.tool(annotations=write)
@@ -1355,6 +1428,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: Annotated[bool, Field(strict=True)] | None = None, force_reason: str | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Resolve a wait and record the next step.
 
@@ -1365,6 +1439,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         return ticket_write(
             "advance-task", id=ticket, transition="resume", note=note, review_wait=review_wait,
             url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None,
+            force_text_reason=force_text_reason,
         )
 
     @server.tool(annotations=write)
@@ -1373,6 +1448,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: Annotated[bool, Field(strict=True)] | None = None, force_reason: str | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Return a ticket to Ready after verifying its current blocker.
 
@@ -1381,7 +1457,8 @@ def build_server(board: SharedBoard) -> MCPServer:
         """
         return ticket_write("confirm-blocker", id=ticket, wait_event=wait_event, note=note,
                             blocker_event=blocker_event, url=url, label=label, force=force,
-                            force_reason=force_reason, force_text=force_text or None)
+                            force_reason=force_reason, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_propose_wait(
@@ -1392,6 +1469,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: Annotated[bool, Field(strict=True)] | None = None, force_reason: str | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Request independent review while keeping the ticket state.
 
@@ -1401,7 +1479,8 @@ def build_server(board: SharedBoard) -> MCPServer:
         Read the returned attempt_id with taskboard_wait_verification.
         """
         return ticket_write("propose-wait", id=ticket, attempt_key=attempt_key, reviewer=reviewer, wait=wait,
-                            url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None)
+                            url=url, label=label, force=force, force_reason=force_reason, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=read_only)
     def taskboard_wait_verification(ticket: Ticket, attempt_id: ActivityEvent | None = None) -> dict[str, Any]:
@@ -1415,28 +1494,34 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_record_wait_verdict(
         ticket: Ticket, attempt_id: ActivityEvent, verdict: Literal["pass", "narrow-trigger", "actionable-path"], note: Note,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Record a verdict as the designated reviewer. A pass requires an evidence URL."""
         return ticket_write("record-wait-verdict", id=ticket, attempt_id=attempt_id, verdict=verdict, note=note,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_confirm_external_wait(
         ticket: Ticket, wait_event_id: ActivityEvent, note: Note, url: EvidenceUrl,
         label: EvidenceLabel | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Resume your exact reviewed external wait with evidence that its trigger occurred."""
         return ticket_write("confirm-external-wait", id=ticket, wait_event_id=wait_event_id, note=note,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_done(
         ticket: Ticket, note: Note, details: Details | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
         checked: ChecklistChecked | None = None,
     ) -> dict[str, Any]:
         """Complete an in-progress ticket and record the outcome, optionally marking checklist steps complete."""
         return advance(ticket, "done", note, details, force=force, force_reason=force_reason, force_text=force_text,
+        force_text_reason=force_text_reason,
                        checked=checked)
 
     @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False))
@@ -1444,25 +1529,30 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket, reason: str, related: Ticket | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Close unfinished work with a reason and optional related ticket."""
         return ticket_write("close-task", id=ticket, reason=reason, related=related, url=url, label=label,
-                            force=force or None, force_reason=force_reason, force_text=force_text or None)
+                            force=force or None, force_reason=force_reason, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_reopen(
         ticket: Ticket, reason: str, force: bool = False, force_reason: str | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Reopen a completed or closed ticket and retain its owner."""
         return ticket_write("change-ownership", id=ticket, action="reopen", reason=reason,
-                            force=force or None, force_reason=force_reason, force_text=force_text or None)
+                            force=force or None, force_reason=force_reason, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_reassign(
         ticket: Ticket, owner: TicketOwner, reason: str,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Change the owner of an eligible ticket in a project where you can write.
 
@@ -1470,17 +1560,20 @@ def build_server(board: SharedBoard) -> MCPServer:
         """
         return ticket_write("change-ownership", id=ticket, action="reassign", reason=reason,
                             owner=board.person(owner, None, ticket), url=url, label=label,
-                            force_text=force_text or None)
+                            force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_unassign(
         ticket: Ticket, reason: str,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Clear the assignment of a ticket in a project you manage."""
         return ticket_write("change-ownership", id=ticket, action="unassign", reason=reason,
-                            url=url, label=label, force_text=force_text or None)
+                            url=url, label=label, force_text=force_text or None,
+                            force_text_reason=force_text_reason)
 
     @server.tool(annotations=write)
     def taskboard_transfer(
@@ -1488,6 +1581,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         note: Annotated[str, Field(description="Next step for the new owner.")],
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force_text: ForceText = False,
+        force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
         """Hand off assigned work with a concrete next step in a project where you can work."""
         if is_stable_person_id(owner, None):
@@ -1497,7 +1591,8 @@ def build_server(board: SharedBoard) -> MCPServer:
         else:
             recipient = {"owner": board.person(owner, None, ticket)}
         return ticket_write("handoff", id=ticket, note=note, url=url, label=label,
-                            force_text=force_text or None, **recipient)
+                            force_text=force_text or None,
+                            force_text_reason=force_text_reason, **recipient)
 
     return server
 

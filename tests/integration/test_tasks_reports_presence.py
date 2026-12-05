@@ -90,7 +90,10 @@ class ReportsPresenceTest(unittest.TestCase):
             self.assertEqual((request["state"], request["dri"]), ("ready", owner_key))
             self.assertEqual(fixture.action(owner, "my-next")["work"]["key"], "T-2")
             self.assertEqual(active_agents(), 0)
-            fixture.action(reviewer, "record-activity", {"id": "T-1", "note": "Verified another sample."})
+            fixture.action(reviewer, "record-activity", {
+                "id": "T-1", "note": "Verified another sample.",
+                "force": True, "force_reason": "Record the independent sample verification.",
+            })
             self.assertEqual(active_agents(), 1)
             events = fixture.action(owner, "task-activity", query_string={"id": "T-1"})["items"]
             self.assertEqual(events[0]["actor"], reviewer_key)

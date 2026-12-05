@@ -98,7 +98,7 @@ class CanonicalGoalActionsTest(TestCase):
         key = run["key"]
         start, finish = "start-goal-run", "complete-goal-run"
         started_fields = {"key": key}
-        finished_fields = {"key": key, "note": "Reviewed the fixture output.", "force_without_assessment": True}
+        finished_fields = {"key": key, "note": "Reviewed the fixture output.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."}
         with patch("tasks_core.timestamp", return_value=DUE):
             self.assert_reference_required(owner, start, started_fields, canonical, historical)
             self.assert_reference_required(owner, finish, finished_fields, canonical, historical)
@@ -107,7 +107,7 @@ class CanonicalGoalActionsTest(TestCase):
             legacy_started = self.fixture.action(owner, start, {**historical, **started_fields})
             self.assertEqual(started, {**legacy_started, **canonical})
             self.fixture.action(peer, finish, {**finished_fields, **canonical}, status=403)
-            finished = self.cli(owner, finish, "--ticket", ticket, key, finished_fields["note"], "--force-without-assessment")
+            finished = self.cli(owner, finish, "--ticket", ticket, key, finished_fields["note"], "--force-without-assessment", "--force-without-assessment-reason", "This fixture verifies the incomplete Review path.")
             browser_retry = self.fixture.call(owner, f"/api/v1/tasks/{ticket}/goal/runs/complete", method="POST",
                                               json=finished_fields).json
             self.assertEqual(browser_retry, {key: value for key, value in finished.items() if key != "next_step"})
@@ -132,7 +132,7 @@ class CanonicalGoalActionsTest(TestCase):
         with patch("tasks_core.timestamp", return_value=DUE):
             self.fixture.action(owner, "start-goal-run", {**canonical, "key": key})
             completed = self.fixture.action(owner, "complete-goal-run", {
-                **canonical, "key": key, "note": "Recorded final fixture count.", "force_without_assessment": True,
+                **canonical, "key": key, "note": "Recorded final fixture count.", "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
             fields = {"key": key, "completed_event_id": completed["event_id"], "recipient": selected_id}
             self.assert_reference_required(owner, action, fields, canonical, historical)

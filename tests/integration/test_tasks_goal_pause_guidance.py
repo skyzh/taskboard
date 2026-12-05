@@ -56,7 +56,7 @@ class GoalPauseGuidanceTest(unittest.TestCase):
             self.assertEqual(action("my-goal-occurrences")["items"], [review])
             self.assertEqual(next_reviews(), (due, due, due))
             result = {"id": ticket, "occurrence_key": review["key"], "note": "Verified the daily Review.",
-                      "force_without_assessment": True}
+                      "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path."}
             saved = action("complete-goal-occurrence", result)
             self.assertEqual(action("complete-goal-occurrence", result), saved)
             self.assertEqual(next_reviews(), (following_review, following_review, following_review))

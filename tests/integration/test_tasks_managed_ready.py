@@ -1885,7 +1885,7 @@ class ManagedSenderTest(unittest.TestCase):
 
         done = invoke("complete-goal-occurrence", {
             "id": goal, "occurrence_key": review, "note": "Recorded signed review outcome.",
-            "force_without_assessment": True,
+            "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
         }, write=True, offset=170)
         self.assertEqual(done["occurrence_key"], review)
         self.assertEqual([item["key"] for item in invoke("my-goal-occurrences", {"project": project}, offset=170)["items"]],

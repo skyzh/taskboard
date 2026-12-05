@@ -110,8 +110,10 @@ from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
     ACTION_ERROR_CODES,
     INBOX_REMINDER_VALUE,
+    AdvisoryReasonRequired,
     RequestError,
     action_feedback,
+    advisory_reason_fields,
     activity_text as parse_activity_text,
     array_arg,
     day_arg,
@@ -129,6 +131,7 @@ from taskboard_server.request_fields import (
     shared_ticket_search,
     status_arg,
     text,
+    validate_advisory_reasons,
     time_zone_arg,
     writing_text as parse_writing_text,
 )
@@ -266,6 +269,13 @@ class AskAlreadyPending(RequestError):
     def __init__(self):
         super().__init__("This person already has an unanswered Ask on this ticket. Wait for their answer or confirm "
                          "another Ask with a reason.", 409)
+
+
+class PeerContentConfirmationRequired(RequestError):
+    code = "PEER_CONTENT_CONFIRMATION_REQUIRED"
+
+    def __init__(self, message):
+        super().__init__(message, 409)
 
 
 class DecisionAskReplay(Exception):
@@ -990,12 +1000,18 @@ def create_app(
     elif not marketplace:
         prepare_board(postgres_dsn)
 
+    def override_feedback(code, message, override, *, field=None):
+        actor = g.get("actor")
+        reasoned = override == "force" or (actor is not None and actor["kind"] == "agent")
+        return action_feedback("advisory", code, message, field=field, override=override, reasoned=reasoned)
+
     @app.errorhandler(RequestError)
     def invalid(error):
         payload = {"error": str(error)}
-        if isinstance(error, AskAlreadyPending):
-            payload.update(code=error.code, feedback=action_feedback(
-                "advisory", error.code, str(error), override="force",
+        if isinstance(error, (AskAlreadyPending, PeerContentConfirmationRequired, AdvisoryReasonRequired)):
+            code = getattr(error, "code", "ADVISORY_REASON_REQUIRED")
+            payload.update(code=code, feedback=override_feedback(
+                code, str(error), getattr(error, "override", "force"),
             ))
             return jsonify(payload), error.status
         if (isinstance(error, ProjectManagerOnly) and request.endpoint == error.signed_endpoint
@@ -1048,31 +1064,31 @@ def create_app(
 
     @app.errorhandler(ledger.TransitionConfirmationRequired)
     def transition_warning(error):
-        return jsonify(error=str(error), code="TRANSITION_CONFIRMATION_REQUIRED"), 409
+        code = "TRANSITION_CONFIRMATION_REQUIRED"
+        return jsonify(error=str(error), code=code, feedback=override_feedback(code, str(error), "force")), 409
 
     @app.errorhandler(ledger.ParkAdvisoryConfirmationRequired)
     def park_advisory(error):
         return jsonify(error=str(error), code=error.code, suggested_latest_at=error.suggested_latest_at,
-                       feedback=action_feedback("advisory", error.code, str(error), field="defer_until",
-                                                override="confirm_long_park")), 409
+                       feedback=override_feedback(error.code, str(error), "confirm_long_park", field="defer_until")), 409
 
     @app.errorhandler(peer_asks.DeliveryConfirmationRequired)
     def peer_delivery_warning(error):
-        return jsonify(error=str(error), code="confirm_peer_delivery"), 409
+        code = "confirm_peer_delivery"
+        return jsonify(error=str(error), code=code, feedback=override_feedback(code, str(error), "force_delivery")), 409
 
     @app.errorhandler(goals.ReviewAssessmentConfirmation)
     def goal_review_assessment_warning(error):
         code = "GOAL_REVIEW_ASSESSMENT_REQUIRED"
         return jsonify(error=str(error), code=code, missing_fields=error.missing_fields,
-                       feedback=action_feedback("advisory", code, str(error), field="assessment",
-                                                override="force_without_assessment")), 409
+                       feedback=override_feedback(code, str(error), "force_without_assessment", field="assessment")), 409
 
     @app.errorhandler(ledger.TextLengthConfirmationRequired)
     def writing_warning(error):
         return jsonify(error=f"{error} Retry with force_text=true or CLI --force-text.", code=ledger.TEXT_CONFIRMATION_CODE,
                        field=error.field, limit=error.limit,
-                       feedback=action_feedback("advisory", ledger.TEXT_CONFIRMATION_CODE, str(error),
-                                                field=error.field, override="force_text")), 400
+                       feedback=override_feedback(ledger.TEXT_CONFIRMATION_CODE, str(error), "force_text",
+                                                  field=error.field)), 400
 
     @app.errorhandler(RequestEntityTooLarge)
     def large_request(_error):
@@ -1356,11 +1372,12 @@ def create_app(
         data = request.get_json(silent=True)
         if writing:
             allowed = allowed | {"force_text"}
+        allowed = allowed | advisory_reason_fields(allowed).keys()
         if not isinstance(data, dict) or data.keys() - allowed:
             raise RequestError("Send a JSON object with the documented fields.")
         if writing:
             force_text(data)
-        return data
+        return validate_advisory_reasons(data, g.get("actor"))
 
     def writing_recommendation(data):
         params = request.view_args or {}
@@ -2347,12 +2364,46 @@ def create_app(
         force = str(data.get("force", False)).lower()
         if force not in ("true", "false"):
             raise RequestError("force must be true or false.")
-        reason = writing_text(data, "force_reason", optional=True)
-        if force == "true" and reason is None:
-            raise RequestError("Provide a reason with force=true.")
         if force == "false" and "force_reason" in data:
             raise RequestError("Use force=true when supplying a force reason.")
-        return reason
+        if force == "true":
+            value = data.get("force_reason")
+            if not isinstance(value, str) or not value.strip():
+                raise AdvisoryReasonRequired("force")
+            return writing_text(data, "force_reason")
+        return None
+
+    def confirm_peer_content(connection, actor, task, action, data):
+        if actor["kind"] != "agent":
+            return {}
+        key = actor["ledger_key"]
+        project = projects.row_project(task)
+        knowledge = knowledge_records.is_maintained(connection, task)
+        if action != "edit-task-details" and (knowledge or task["dri"] != key):
+            if not can_write_knowledge(connection, actor, project):
+                raise PermissionError("You need project write access to add Activity to this record.")
+        maintainer = None
+        if knowledge:
+            maintainer = knowledge_records.maintenance_assignments(connection, (task["id"],)).get(task["id"])
+        owner = maintainer["id"] if maintainer else task["dri"]
+        reason = transition_force_reason(data)
+        if owner == key:
+            return {}
+        if reason is not None:
+            return ledger.override_audit(action, reason, owner)
+        reference = projects.row_reference(task)
+        if owner:
+            profile = maintainer or profiles.get(connection, owner)
+            name = (profile["name"] if profile is not None else None) or owner
+            relationship = "maintained" if knowledge else "owned"
+            message = f"{reference} is {relationship} by {name}. Ask them to make the change or take responsibility if eligible."
+        elif knowledge:
+            message = f"{reference} has no assigned Knowledge maintainer. Ask a project manager to assign maintenance."
+        else:
+            message = f"{reference} is unassigned. Take ownership through the existing assignment action if eligible."
+        raise PeerContentConfirmationRequired(
+            f"{message} To continue anyway, send force=true with a specific force_reason."
+        )
 
     def native_signed_work(action, actor):
         return (request.endpoint == f"raft_action_{action}" and actor["kind"] == "agent"
@@ -2440,7 +2491,7 @@ def create_app(
         args.after_decision_ask = after_save
         return retry
 
-    def mutate(command, actor, data, *, guard=None, **fields):
+    def mutate(command, actor, data, *, guard=None, peer_content_action=None, **fields):
         args = Namespace(command=command, by=actor["ledger_key"], force_text=force_text(data),
                          resource_roster=project_roster, **fields)
         args.signed_wake_recovery = (command in ("start", "update", "done", "wait", "resume", "park")
@@ -2580,6 +2631,10 @@ def create_app(
         if command in (*ledger.PROJECT_WRITER_TRANSITIONS, "close", "reopen"):
             args.force_reason = transition_force_reason(data)
             args.can_transition = lambda connection, task: can_collaborate_on_transition(connection, actor, task)
+        elif peer_content_action is not None:
+            args.confirm_peer_content = lambda connection, task: confirm_peer_content(
+                connection, actor, task, peer_content_action, data,
+            )
         elif not direct_ask and TRANSITION_OVERRIDE_FIELDS & data.keys():
             raise RequestError("This action does not take a transition override.")
         if command in ("edit", "tag", "checklist", "link-reference") or fields.get("decision"):
@@ -2789,7 +2844,7 @@ def create_app(
 
     def edit_ticket(actor, number, data):
         return mutate("edit", actor, data, id=number, note=writing_text(data, "reason"),
-                      title=data.get("title"), brief=data.get("brief"))
+                      title=data.get("title"), brief=data.get("brief"), peer_content_action="edit-task-details")
 
     def set_ticket_field(actor, number, data):
         key = text(data, "field", maximum=32)
@@ -5204,7 +5259,8 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/details")
     def task_details_edit(number):
         actor = current_actor(write=True)
-        return edit_ticket(actor, task_number(number), json_body({"title", "brief", "reason"}, writing=True))
+        data = json_body({"title", "brief", "reason", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+        return edit_ticket(actor, task_number(number), data)
 
     @app.route("/api/v1/tasks/<number>/ticket-fields", methods=("GET", "PUT"))
     def task_field_value(number):
@@ -5464,7 +5520,8 @@ def create_app(
             raise RequestError(str(error)) from error
         if measurements is not None and number != watcher_task_id(db()):
             raise RequestError("Use the configured watcher measurement ticket.", 403)
-        return mutate("log", actor, data, id=number, watcher_measurements=measurements, **fields)
+        return mutate("log", actor, data, id=number, watcher_measurements=measurements,
+                      peer_content_action="record-activity" if measurements is None else None, **fields)
 
     def record_ticket_decision(actor, number, data):
         fields = activity_text(data, "log")
@@ -5529,7 +5586,8 @@ def create_app(
     def record_ticket_checkpoint(actor, number, data):
         fields = activity_text({"details": "", **data}, "log")
         if "wait_review_key" not in data:
-            return mutate("log", actor, data, id=number, checkpoint=True, **fields)
+            return mutate("log", actor, data, id=number, checkpoint=True,
+                          peer_content_action="record-checkpoint", **fields)
         key = text(data, "wait_review_key", maximum=80)
 
         def check_wait_review(connection):
@@ -5554,13 +5612,13 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/activity")
     def task_activity_add(number):
         actor = current_actor(write=True)
-        data = json_body({"note", "details", "label", "url"})
+        data = json_body({"note", "details", "label", "url", *TRANSITION_OVERRIDE_FIELDS})
         return record_activity(actor, task_number(number), data)
 
     @app.post("/api/v1/tasks/<number>/activity/checkpoint")
     def task_checkpoint_add(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"note", "details", "label", "url"}, writing=True)
+        data = json_body({"note", "details", "label", "url", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         return record_ticket_checkpoint(actor, task_number(number), data)
 
     @app.get("/api/v1/activity")
@@ -9361,6 +9419,8 @@ def create_app(
         else:
             with timing.measure("identity_profile"):
                 actor = current_actor(write=write, required=True)
+        if write:
+            data = validate_advisory_reasons(data, actor)
         if name == "reports-summary":
             return report_projection(data, actor, answer_projection, summary=True)
         if name == "stats-runtime-coverage":

@@ -138,7 +138,7 @@ class GoalWakeReplay(test_tasks_service.BackendTestCase):
         def finish(occurrence):
             return action(client, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": occurrence["key"], "note": "Verified this interval.",
-                "force_without_assessment": True,
+                "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
 
         def description():
@@ -172,7 +172,7 @@ class GoalWakeReplay(test_tasks_service.BackendTestCase):
             self.assertIn(second["key"], wake_keys())
             self.assertNotIn(first["key"], wake_keys())
             receipt = cli("goal-complete", ticket, second["key"], "Verified the second interval.",
-                          "--force-without-assessment")
+                          "--force-without-assessment", "--force-without-assessment-reason", "This fixture verifies the incomplete Review path.")
             self.assertIn(f"#event-{finish(second)['event_id']}-log", receipt)
             self.assertNotEqual(finish(second)["event_id"], finish(first)["event_id"])
             restarted = self.reopened_board()
@@ -204,7 +204,7 @@ class GoalWakeReplay(test_tasks_service.BackendTestCase):
         def finish(key):
             return action(client, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": key, "note": "Reviewed this slot.",
-                "force_without_assessment": True,
+                "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
 
         with patch("tasks_core.timestamp", return_value=interval):
@@ -240,7 +240,7 @@ class GoalWakeReplay(test_tasks_service.BackendTestCase):
             key = f"review:{daily}:2026-10-31"
             original = action(client, "complete-goal-occurrence", {
                 "id": daily, "occurrence_key": key, "note": "Completed the daily Review.",
-                "force_without_assessment": True,
+                "force_without_assessment": True, "force_without_assessment_reason": "This fixture verifies the incomplete Review path.",
             })
             action(client, "ticket-recurrence", {
                 "id": interval, "change": "enable", "cadence_hours": 6, "next_at": "2026-11-01T07:00:00Z",

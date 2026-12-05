@@ -55,8 +55,10 @@ class LocalDRIRoutingTest(unittest.TestCase):
                               "brief": "Check the baseline."}, headers=headers)["id"]
                 activity = action(manager, "task-activity", query_string={"id": note})["items"]
                 self.assertEqual(activity[0]["actor"], actor_id)
+                confirmation = ({"force": True, "force_reason": "Record the verified baseline for operations."}
+                                if actor_id == local_id else {})
                 action(client, "edit-task-details", {"id": note, "brief": "Keep the verified baseline.",
-                       "reason": "Clarify the rule."}, headers=headers)
+                       "reason": "Clarify the rule.", **confirmation}, headers=headers)
                 area = "Team operations" if actor_id == human_id else "Local operations"
                 action(client, "knowledge-place", {"id": note, "area": area, "index": "true"}, headers=headers)
                 owned = action(client, "create-task", {"project": "OPS", "title": "Check a sample",
@@ -298,7 +300,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         with patch.object(local_dri, "now", return_value=local_dri.now() + timedelta(minutes=7)):
             self.assertFalse(directory("T")[perf["id"]]["agent_ask_delivery_ready"])
             self.assertEqual(action(manager, "peer-ask", ask, status=409)["code"], "confirm_peer_delivery")
-        self.assertEqual(action(manager, "peer-ask", {**ask, "recipient": team_id, "force_delivery": True})["receipt"].split()[0], "T-4")
+        self.assertEqual(action(manager, "peer-ask", {**ask, "recipient": team_id, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."})["receipt"].split()[0], "T-4")
 
         action(manager, "create-task", {"title": "Manual assignment", "step": "Start locally."})
         code, output, error = fixture.shared_cli(
@@ -321,7 +323,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         outbound = {"id": "T-5", "transition": "create", "recipient": team_id, "note": "Check the local result."}
         self.assertEqual(action(client, "peer-ask", outbound, headers=sender, status=409)["code"],
                          "confirm_peer_delivery")
-        receipt = action(client, "peer-ask", {**outbound, "force_delivery": True}, headers=sender)["receipt"]
+        receipt = action(client, "peer-ask", {**outbound, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."}, headers=sender)["receipt"]
         request = action(manager, "task", query_string={"id": receipt.split()[0]})["task"]
         self.assertEqual((request["state"], request["dri"], request["peer_request"]["requester"]),
                          ("ready", team_id, perf["id"]))
@@ -346,7 +348,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertEqual(action(manager, "peer-ask", {**ask, "id": source}, status=409)["code"],
                          "confirm_peer_delivery")
         self.assertIn("Peer request opened",
-                      action(manager, "peer-ask", {**ask, "id": source, "force_delivery": True})["receipt"])
+                      action(manager, "peer-ask", {**ask, "id": source, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."})["receipt"])
 
 
     def test_workflow_parity_keeps_local_identity_and_project(self):
@@ -392,13 +394,15 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.assertEqual((history[0]["id"], history[0]["actor"], history[0]["state"]),
                          (confirmed["event_id"], registered["OPS"], "ready"))
         self.assertTrue(local("task", query_string={"id": peer_owned})["can_edit_details"])
-        local("edit-task-details", {"id": peer_owned, "brief": "Add the import evidence.", "reason": "Clarify the scope."})
+        local("edit-task-details", {"id": peer_owned, "brief": "Add the import evidence.", "reason": "Clarify the scope.",
+                                    "force": True, "force_reason": "Record the verified import evidence before handoff."})
         local("handoff", {"id": peer_owned, "note": "Check ownership.", "owner": registered["OPS"]})
         transferred, edited, _ = local("task-activity", query_string={"id": peer_owned})["items"]
         self.assertEqual((transferred["actor"], edited["actor"]), (registered["OPS"], registered["OPS"]))
         self.assertEqual((transferred["context"]["previous_dri"], transferred["context"]["next_dri"]),
                          (team_id, registered["OPS"]))
-        local("edit-task-details", {"id": foreign, "brief": "Verify the second project.", "reason": "Check the scope."})
+        local("edit-task-details", {"id": foreign, "brief": "Verify the second project.", "reason": "Check the scope.",
+                                    "force": True, "force_reason": "Add the agreed second-project scope before handoff."})
         local("handoff", {"id": foreign, "note": "Check the scope.", "owner": registered["OPS"]})
         self.assertEqual(local("task", query_string={"id": foreign})["task"]["dri"], registered["OPS"])
         local("handoff", {"id": own, "note": "Use the imported rows.", "owner": registered["T"]})
@@ -431,8 +435,10 @@ class LocalDRIRoutingTest(unittest.TestCase):
             "project": "OPS", "title": "Peer guidance", "brief": "Record the result.",
         })["id"]
         self.assertTrue(local("task", query_string={"id": peer_note})["can_edit_details"])
-        local("edit-task-details", {"id": peer_note, "brief": "Keep the verified result.", "reason": "Clarify guidance."})
-        local("edit-task-details", {"id": foreign_note, "brief": "Verify cross-project access.", "reason": "Check scope."})
+        local("edit-task-details", {"id": peer_note, "brief": "Keep the verified result.", "reason": "Clarify guidance.",
+                                    "force": True, "force_reason": "Record the verified result for the guidance maintainer."})
+        local("edit-task-details", {"id": foreign_note, "brief": "Verify cross-project access.", "reason": "Check scope.",
+                                    "force": True, "force_reason": "Record the verified access scope for the guidance maintainer."})
         event = local("task-activity", query_string={"id": peer_note, "limit": 1})["items"][0]
         self.assertEqual(event["actor"], registered["OPS"])
         peer_work = action(team, "create-task", {
@@ -454,7 +460,10 @@ class LocalDRIRoutingTest(unittest.TestCase):
         local("knowledge-place", {"id": foreign_note, "area": "Review", "index": "true"}, status=403)
         local("knowledge-assign", {"id": note, "dri": team_id})
         local("knowledge-assign", {"id": foreign_note, "dri": team_id}, status=403)
-        local("record-activity", {"id": note, "note": "Verified the sample in Operations."})
+        local("record-activity", {
+            "id": note, "note": "Verified the sample in Operations.",
+            "force": True, "force_reason": "Record the verified sample for the assigned maintainer.",
+        })
         local("record-checkpoint", {"id": foreign_note, "note": "This entry belongs to a different project."}, status=403)
         backfill = {"kind": "checkpoint", "note": "Imported example.", "occurred_at": "2025-06-02T00:00:00Z",
                     "source_url": "https://example.test/operations", "request_key": "operations:checkpoint"}
@@ -540,7 +549,8 @@ class LocalDRIRoutingTest(unittest.TestCase):
             self.assertIn("create-project", capabilities)
             self.assertEqual(tasks_main([*command, "next"]), 0)
             self.assertEqual(tasks_main([*command, "edit", peer_note, "Clarify the title.",
-                                         "--title", "Peer guidance for verified results"]), 0)
+                                         "--title", "Peer guidance for verified results", "--force", "--force-reason",
+                                         "Record the verified title before a maintainer is assigned."]), 0)
             self.assertEqual(errors.getvalue(), "")
         edited = local("task", query_string={"id": peer_note})
         self.assertEqual((edited["task"]["title"], edited["brief"]),

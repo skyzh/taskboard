@@ -293,15 +293,15 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         task = {"title": "Check the sample", "brief": detail, "step": "Run the fixture."}
         rejected = self.board.action(self.owner, "create-task", task, status=400)
         self.assertEqual((rejected["code"], rejected["limit"]), ("TEXT_LENGTH_CONFIRMATION_REQUIRED", 80))
-        accepted = self.board.action(self.owner, "create-task", {**task, "force_text": True})
+        accepted = self.board.action(self.owner, "create-task", {**task, "force_text": True, "force_text_reason": "Keep the full fixture text."})
         ticket = accepted["receipt"].split()[0]
         edit = {"id": ticket, "reason": "Revise the example.", "brief": detail + "b"}
         self.assertEqual(self.board.action(self.owner, "edit-task-details", edit, status=400)["limit"], 80)
-        self.board.action(self.owner, "edit-task-details", {**edit, "force_text": True})
+        self.board.action(self.owner, "edit-task-details", {**edit, "force_text": True, "force_text_reason": "Keep the full fixture text."})
         start = {"id": ticket, "transition": "start", "note": detail}
         self.assertEqual(self.board.action(self.owner, "advance-task", start, status=400)["limit"], 80)
         self.board.call(self.owner, f"/api/v1/tasks/{ticket}/transition", method="POST", json={
-            "transition": "start", "note": detail, "force_text": True,
+            "transition": "start", "note": detail, "force_text": True, "force_text_reason": "Keep the full fixture text.",
         })
         inherited = self.board.action(self.owner, "create-task", {**task, "project": "LAB"})
         self.assertTrue(inherited["receipt"].startswith("LAB-"))
@@ -319,7 +319,7 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
                          ("TEXT_LENGTH_CONFIRMATION_REQUIRED", "brief", 50))
         entry = self.board.call(self.owner, "/api/v1/knowledge", method="POST", json=draft, status=201).json["id"]
         code, _, errors = self.board.shared_cli(
-            self.owner, "knowledge-add", "Long findings", "--project", "T", "--brief", brief + "b", "--force-text",
+            self.owner, "knowledge-add", "Long findings", "--project", "T", "--brief", brief + "b", "--force-text", "--force-text-reason", "Keep the full fixture text.",
         )
         self.assertEqual((code, errors), (0, ""))
 
@@ -329,7 +329,8 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         error = action(self.owner, "edit-task-details", {**edit, "reason": "r" * 21}, status=400)
         self.assertEqual((error["field"], error["limit"]), ("reason", 20))
         self.board.call(self.owner, f"/api/v1/tasks/{entry}/details", method="POST", json={
-            "reason": edit["reason"], "brief": edit["brief"], "force_text": True,
+            "reason": edit["reason"], "brief": edit["brief"], "force_text": True, "force_text_reason": "Keep the full fixture text.",
+            "force": True, "force_reason": "Record the new context before a maintainer is assigned.",
         })
         self.assertEqual(action(self.owner, "task", query_string={"id": entry})["brief"], edit["brief"])
 
@@ -337,7 +338,7 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         error = action(self.owner, "knowledge-stage", stage, status=400)
         self.assertEqual((error["field"], error["limit"]), ("brief", 50))
         self.board.call(self.owner, f"/api/v1/tasks/{source}/knowledge-stage", method="POST", json={
-            "entry": entry, "source_event": event, "brief": stage["brief"], "force_text": True,
+            "entry": entry, "source_event": event, "brief": stage["brief"], "force_text": True, "force_text_reason": "Keep the full fixture text.",
         })
         retry = action(self.owner, "knowledge-stage", stage)
         self.assertEqual(retry["receipt"], "Knowledge stage unchanged.")
@@ -384,7 +385,7 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             advance("T-1", "remind", status=409, defer_until="2030-04-11T18:00:00Z")
             advance("T-2", "park", defer_until="2030-04-01T21:00:00Z")
             rejected = advance("T-3", "park", status=409, defer_until="2030-04-01T21:00:01Z",
-                               confirm_long_park=True)
+                               confirm_long_park=True, confirm_long_park_reason="Exercise the later revisit.")
             self.assertIn("no more than 3 hours", rejected["error"])
             self.board.call(self.owner, "/api/v1/tasks/T-3/parking", method="POST",
                             json={"note": "Check later.", "review_after": "2030-04-04"}, status=409)
@@ -434,8 +435,11 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.assertEqual(warning["code"], "PARK_ADVISORY_CONFIRMATION_REQUIRED")
             self.assertEqual(warning["suggested_latest_at"], latest)
             self.assertEqual(warning["feedback"][0]["override"], "confirm_long_park")
+            self.assertEqual(warning["feedback"][0]["reason_field"], "confirm_long_park_reason")
+            missing_reason = park("T-3", "2030-04-01T14:00:01", status=400, confirm_long_park=True)
+            self.assertEqual(missing_reason["code"], "ADVISORY_REASON_REQUIRED")
             self.assertEqual(task("T-3")["event_id"], previous["event_id"])
-            park("T-3", "2030-04-01T14:00:01", confirm_long_park=True)
+            park("T-3", "2030-04-01T14:00:01", confirm_long_park=True, confirm_long_park_reason="Exercise the later revisit.")
             self.assertEqual(task("T-3")["context"]["defer_until"], "2030-04-01T21:00:01Z")
             advance("T-3", "park", defer_until="2030-04-01T21:00:01Z")
 
@@ -459,16 +463,16 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.assertIn(latest, error)
             self.assertIn("--confirm-long-park", error)
             self.assertNotIn("outcome unknown", error)
-            code, output, error = self.board.shared_cli(self.owner, "remind", "T-4", "--until", due, "--confirm-long-park")
+            code, output, error = self.board.shared_cli(self.owner, "remind", "T-4", "--until", due, "--confirm-long-park", "--confirm-long-park-reason", "Exercise the later fixture revisit.")
             self.assertEqual((code, error), (0, ""))
             self.assertIn("Reminder updated", output)
             self.assertEqual(task("T-4")["context"]["defer_until"], due)
 
             self.assertEqual(advance("T-5", "park", status=409, review_after="2030-04-02"), warning)
             code, _, error = self.board.shared_cli(self.owner, "park", "T-5", "Review the sample.",
-                                                   "--review-after", "2030-04-02", "--confirm-long-park")
+                                                   "--review-after", "2030-04-02", "--confirm-long-park", "--confirm-long-park-reason", "Exercise the later fixture revisit.")
             self.assertEqual((code, error), (0, ""))
             self.assertEqual(task("T-5")["context"]["defer_until"], "2030-04-02T07:00:00Z")
             rejected = advance("T-6", "park", status=409, defer_until="2030-04-04T18:00:00Z",
-                               confirm_long_park=True)
+                               confirm_long_park=True, confirm_long_park_reason="Exercise the later revisit.")
             self.assertIn("no more than 48 hours", rejected["error"])

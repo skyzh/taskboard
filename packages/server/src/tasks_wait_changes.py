@@ -25,7 +25,7 @@ def register(db, source, task, wait_event):
 
 
 def release(db, source_id, event_id, at, action, actor, context, board_url):
-    if action == "log" and context and not (
+    if action == "log" and context.keys() - {"transition_override"} and not (
         context.get("activity_details") or context.get("audit", {}).get("action") == "checklist-complete"
     ):
         return

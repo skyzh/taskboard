@@ -193,16 +193,16 @@ class RaftActionRoutesTest(unittest.TestCase):
                 "POST", "id status owner current_audience intended_audience expansion_criteria rollback_criteria",
                 "next_check_at blocker outcome expected_event url label force_text",
             ),
-            "edit-task-details": ("POST", "id reason", "title brief url label force_text"),
+            "edit-task-details": ("POST", "id reason", "title brief url label force_text force force_reason"),
             "move-task": ("POST", "id project", ""),
             "edit-checklist": ("POST", "id action", "position label"),
             "set-priority": ("POST", "id priority", ""),
-            "record-activity": ("POST", "id note", "details url label"),
+            "record-activity": ("POST", "id note", "details url label force force_reason"),
             "delete-activity": ("POST", "id event", ""),
             "backfill-activity": ("POST", "id kind note occurred_at source_url request_key",
                                   "source_author details url label force_text"),
             "record-decision": ("POST", "id note details", "url label"),
-            "record-checkpoint": ("POST", "id note", "details wait_review_key url label"),
+            "record-checkpoint": ("POST", "id note", "details wait_review_key url label force force_reason"),
             "delegate": ("POST", "id worker role brief", "effort model runtime force_text"),
             "worker-handoff": ("POST", "run transition",
                                "note handle result model runtime session_id session_url subagent url label force_text"),
@@ -224,6 +224,12 @@ class RaftActionRoutesTest(unittest.TestCase):
             "set-profile": ("POST", "", "role short_role description photo_base64"),
         }
         actions = manifest["actions"]
+        reason_fields = {
+            "force_text": "force_text_reason",
+            "confirm_long_park": "confirm_long_park_reason",
+            "force_delivery": "force_delivery_reason",
+            "force_without_assessment": "force_without_assessment_reason",
+        }
         self.assertEqual(len(actions), len(expected))
         for action in actions:
             name = action["name"]
@@ -231,7 +237,9 @@ class RaftActionRoutesTest(unittest.TestCase):
                 method, required, optional = expected[name]
                 self.assertEqual(action["endpoint"], {"method": method, "path": f"{ACTIONS}/{name}"})
                 params = action["parameters"]
-                self.assertEqual(set(params), set(required.split() + optional.split()) | {"work_ticket"})
+                expected_fields = set(required.split() + optional.split()) | {"work_ticket"}
+                expected_reasons = {reason_fields[flag] for flag in expected_fields & reason_fields.keys()}
+                self.assertEqual(set(params), expected_fields | expected_reasons)
                 self.assertEqual({key for key, spec in params.items() if spec["required"]}, set(required.split()))
                 self.assertTrue(all(spec["type"] == "string" and spec["description"] for spec in params.values()))
                 if name in ("complete-goal-run", "complete-goal-occurrence"):

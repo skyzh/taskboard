@@ -270,7 +270,7 @@ class VirtualTicketCueTest(fixtures.BackendTestCase):
             advance(avery, source, "start")
             request = board.action(avery, "peer-ask", {
                 "id": source, "transition": "create", "recipient": blake_id, "note": "Check the sample.",
-                "force_delivery": True,
+                "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
             })["receipt"].split()[0]
             advance(blake, request, "start")
             board.action(blake, "peer-ask", {
