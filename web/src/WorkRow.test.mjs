@@ -17,7 +17,7 @@ const task = {
 
 let vite
 let TaskRow
-let TaskPriority
+let PriorityCue
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
@@ -26,26 +26,28 @@ before(async () => {
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   })
   TaskRow = (await vite.ssrLoadModule('/src/WorkRow.jsx')).TaskRow
-  TaskPriority = (await vite.ssrLoadModule('/src/shared.jsx')).TaskPriority
+  PriorityCue = (await vite.ssrLoadModule('/src/PriorityCue.jsx')).default
 })
 after(() => vite?.close())
 
 test('task rows use text for priority and retain the full ticket and step', () => {
-  const cases = [['high', 'High'], ['normal', 'Normal'], ['low', 'Low'], [undefined, 'Normal']]
+  const cases = [['high', 'High'], ['normal'], ['low', 'Low'], [undefined]]
   for (const compactQueue of [false, true]) {
     for (const [priority, label] of cases) {
       const row = renderToStaticMarkup(React.createElement(TaskRow, {
         task: { ...task, priority }, owner: false, compactQueue,
       }))
-      const className = label === 'Normal' ? 'report-priority-accessible' : 'task-priority'
-      assert.match(row, new RegExp(`class="${className}">Priority ${label}<`))
+      if (label) {
+        assert.match(row, new RegExp(`<span class="priority-cue" data-priority="${priority}"><span class="visually-hidden">Priority </span>${label}</span>`))
+      } else {
+        assert.doesNotMatch(row, /priority-cue|Priority Normal/)
+      }
       assert.doesNotMatch(row, /task-priority-(strip|segment)/)
       assert.match(row, /href="#task-COURSE-4"/)
       assert.match(row, /Check the rollback plan/)
     }
   }
-  const label = renderToStaticMarkup(React.createElement(TaskPriority, { priority: 'high' }))
-  assert.match(label, />Priority High</)
+  assert.equal(renderToStaticMarkup(React.createElement(PriorityCue, { priority: 'unexpected' })), '')
 })
 
 test('Reports read status, ticket and step in order, with waiting context after the step', () => {
@@ -62,17 +64,17 @@ test('Reports read status, ticket and step in order, with waiting context after 
       assert.ok(row.includes(status) && row.includes(title) && row.includes(note))
       assert.ok(row.indexOf(status) < row.indexOf(title) && row.indexOf(title) < row.indexOf(note))
       assert.equal(row.split(`class="status ${record.state}"`).length, 2)
-      if (report === true) assert.ok(row.indexOf('Priority') > row.indexOf(title))
       if (record === waiting) {
+        assert.ok(row.indexOf('Priority') > row.indexOf(title))
         const dependency = 'Waiting on <strong>Morgan</strong>'
         assert.ok(row.indexOf(dependency) > row.indexOf(note))
       }
     }
   }
   const summary = render(waiting, 'summary')
-  assert.match(summary, /class="task-priority"><span[^>]+>Priority <\/span>High<\/span>/)
+  assert.match(summary, /class="priority-cue" data-priority="high"><span[^>]+>Priority <\/span>High<\/span>/)
   assert.doesNotMatch(summary, /task-priority-strip/)
-  assert.match(render(task, 'summary'), /class="report-priority-accessible">Priority Normal<\/span>/)
+  assert.doesNotMatch(render(task, 'summary'), /priority-cue|Priority Normal/)
 })
 
 test('Waiting rows distinguish exact ticket triggers and unavailable prerequisites', () => {

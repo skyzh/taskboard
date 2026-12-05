@@ -175,7 +175,8 @@ ATTENTION_FROM = """
     LEFT JOIN tasks AS blocked ON blocked.id = COALESCE(attention_requests.unblocks_task_id, wait_event.task_id)
 """
 ATTENTION_SELECT = f"""
-    SELECT attention_requests.*, tasks.title AS task_title, {TASK_REFERENCE} AS task_key,
+    SELECT attention_requests.*, tasks.title AS task_title, tasks.priority AS ticket_priority,
+           {TASK_REFERENCE} AS task_key,
            blocked.id AS blocked_id, blocked.title AS blocked_title,
            blocked.project_prefix || '-' || COALESCE(blocked.project_number, blocked.id) AS blocked_key,
            wait_links.ready_event_id
@@ -4916,7 +4917,8 @@ class BoardQueries:
         if actor["kind"] == "human" and not reviews_only:
             decisions = take(self.tasks, decision_before, state="human_review", waiting_on=owner,
                              decision_reminder_day=today)
-            requests = take(self.attention, request_before, recipient=owner, state="open", today=today)
+            requests = take(self.attention, request_before, recipient=owner, state="open", today=today,
+                            with_ticket_priority=True)
         reviews = take(self.request_log, review_before, actionable_reviewer=owner, recover_title=True)
 
         decision_rows = decisions["items"]
@@ -4925,6 +4927,8 @@ class BoardQueries:
             {
                 "id": f"decision:{item['event_id']}", "kind": "decision",
                 "ticket": item["key"], "title": item["title"], "asked_at": item["at"],
+                "detail": item["note"],
+                "effective_priority": item["context"].get(ledger.ASK_PRIORITY_FIELD) or item["priority"],
                 **requesters[item["event_id"]],
             }
             for item in decision_rows
@@ -4934,7 +4938,9 @@ class BoardQueries:
                 "id": f"request:{item['id']}", "kind": "request",
                 "ticket": item["task_key"], "title": item["task_title"], "asked_at": item["raised_at"],
                 "requester": item["sender"], "requester_profile": item["sender_profile"],
-                "intent": item["intent"],
+                "intent": item["intent"], "detail": item["reason"],
+                **({"effective_priority": item.get("priority") or item["ticket_priority"]}
+                   if item["intent"] == "ask" else {}),
                 **({"has_choices": True} if item.get("choices") else {}),
             }
             for item in requests["items"]
@@ -4956,7 +4962,7 @@ class BoardQueries:
         current_tasks, bindings = self.current_visible_tasks()
         return readiness.page(self.db, current_tasks, owner, project, before, limit, bindings=bindings)
 
-    def attention_rows(self, rows):
+    def attention_rows(self, rows, *, with_ticket_priority=False):
         senders = profiles.visible_by_keys(self.db, [row["sender"] for row in rows], self.base)
         fyi_revisions = tasks_fyi.revisions(self.db, [row["id"] for row in rows if row["intent"] == "fyi"])
         items = []
@@ -4974,6 +4980,7 @@ class BoardQueries:
                    if question else {}),
                 **({"priority": question[ledger.ASK_PRIORITY_FIELD]} if question and ledger.ASK_PRIORITY_FIELD in question
                    else {}),
+                **({"ticket_priority": row["ticket_priority"]} if with_ticket_priority else {}),
                 **({"revision": fyi_revisions.get(row["id"], 0)} if row["intent"] == "fyi" else {}),
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"answer": row["answer"]} if row["answer"] is not None else {}),
@@ -4987,7 +4994,7 @@ class BoardQueries:
         return items
 
     def attention(self, recipient, *, state, today, before, limit, task_id=None, project=None,
-                  request_id=None):
+                  request_id=None, with_ticket_priority=False):
         visibility, bindings = self.project_visibility()
         args = [recipient, before or 2**63 - 1, project, project, *bindings]
         filters = []
@@ -5016,7 +5023,7 @@ class BoardQueries:
             """, (*args, limit + 1),
         ).fetchall()
 
-        return page(rows, limit, "id", self.attention_rows)
+        return page(rows, limit, "id", partial(self.attention_rows, with_ticket_priority=with_ticket_priority))
 
     def ticket_asks(self, task_id, viewer):
         visibility, bindings = self.project_visibility("blocked.project_prefix")

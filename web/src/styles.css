@@ -410,6 +410,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   font-size: .85rem;
   text-decoration: none;
 }
+.board-section-views .navigation-label { text-align: center; }
 .board-section-views a:is(:hover, :focus-visible),
 .board-section-views [aria-current="page"] { color: var(--ink); background: var(--wash); }
 .ticket-detail-navigation { margin-block: .55rem 1rem; }
@@ -511,6 +512,13 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .task-row + .task-row { border-top: 1px solid var(--line); }
 .task-row.selected, .task-row:hover { background: var(--wash); }
 .task-row-heading { grid-area: heading; min-width: 0; }
+.task-row-heading:has(> .priority-cue) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: .45rem;
+}
+.task-row-heading:has(> .priority-cue) > :not(a, .static-task-title, .priority-cue) { grid-column: 1 / -1; }
 .task-row-heading > :is(a, .static-task-title), .outcome-title > a { color: var(--ink); font-weight: var(--weight-emphasis); text-decoration: none; text-wrap: pretty; }
 .task-row-heading > .navigation-link .navigation-label { font-weight: inherit; }
 .task-row-heading > a:hover, .outcome-title > a:hover { color: var(--green); text-decoration: underline; }
