@@ -14,7 +14,8 @@ import { groupOutcomes } from './Overview.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
-import { RequestMetadata, RequestParticipant } from './RequestMetadata.jsx'
+import { RequestParticipant } from './RequestMetadata.jsx'
+import RequestKind from './RequestKind.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
@@ -462,17 +463,14 @@ function NeedsYouSection({ page, project, showAllAsks = false, otherProjectReque
           {items.map(item => (
             <li key={item.id}>
               <BoardLink href={needsYouHref(item, project)}>
-                <span className="needs-you-row-title">
-                  <span className="needs-you-task">
-                    <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
-                  </span>
-                  <PriorityCue priority={item.effective_priority} />
+                <span className="needs-you-task">
+                  <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
                 </span>
                 <span className="needs-you-action">
-                  <RequestMetadata kind={item.intent || item.kind} hasChoices={item.has_choices}
-                    time={item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}>
-                    <RequestParticipant identity={item.requester} profile={item.requester_profile} />
-                  </RequestMetadata>
+                  <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
+                  <PriorityCue priority={item.effective_priority} />
+                  <RequestParticipant identity={item.requester} profile={item.requester_profile} />
+                  {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
                 </span>
               </BoardLink>
             </li>

@@ -725,7 +725,7 @@ test('Needs you reads only the selected project on the signed-in human’s own r
     const [decision, dated, ask, review, question] = ownReport.match(/<a href="#task-COURSE-[125][^"]*"[^>]*>.*?<\/a>/g)
     assert.match(decision, /decision-scope=COURSE&amp;decision-request=1".*Choose a date/)
     assert.match(decision, /class="needs-you-task".*Choose a date.*class="needs-you-action".*<\/svg><\/span>Decision<\/span>/)
-    assert.match(decision, /Choose a date.*data-priority="high".*Priority <\/span>High/)
+    assert.match(decision, /Choose a date.*class="needs-you-action".*data-priority="high".*Priority <\/span>High/)
     assert.match(decision, /lucide-diamond/)
     assert.doesNotMatch(decision, /Asked|<time|Choose on Friday/)
     assert.match(dated, /attention-request=2&amp;decision-scope=COURSE"/)
@@ -1256,7 +1256,7 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   fixture.state = []
   const inbox = renderToStaticMarkup(React.createElement(Notifications, { session: {}, verified: true }))
   assert.match(inbox, /href="#task-1\?attention-request=8&amp;decision-scope=all&amp;inbox-at=2026-11-21T07%3A00%3A00Z".*Ask for signoff/)
-  assert.match(inbox, /<span>Open<\/span><\/a>/)
+  assert.match(inbox, /<span>Open question<\/span><\/a>/)
   assert.doesNotMatch(inbox, /Mark handled|Mark read/)
 
   const renderRequests = (state, request) => {
@@ -1266,7 +1266,7 @@ test('attention cards link a separate blocked ticket and report only a recorded 
   }
   assert.match(renderRequests('open', item), /Unblocks <a href="#task-COURSE-3".*Verify the release/)
   const informationalRequest = renderRequests('open', { ...item, intent: 'fyi', unblocks: null })
-  assert.match(informationalRequest, /class="request-kind"><span class="inline-media"><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg><\/span>FYI<\/span>/)
+  assert.match(informationalRequest, /class="request-kind" data-request-kind="fyi"><span class="inline-media"><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg><\/span>FYI<\/span>/)
   assert.doesNotMatch(informationalRequest, /Unanswered/)
   assert.doesNotMatch(informationalRequest, /Unblocks|View Ready event/)
   const handled = { ...item, handled_at: '2026-11-21T08:00:00Z' }
@@ -1815,11 +1815,12 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   assert.match(compact, /decision-scope=T&amp;decision-request=41.*Choose a format/)
   assert.match(compact, /attention-request=3.*Goal review/)
   assert.match(compact, /inbox-event=56&amp;project=T/)
-  assert.match(compact, /<a[^>]*class="acknowledgment-action"[^>]*><svg[^>]*class="lucide lucide-reply"[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>Open<\/span><\/a>/)
+  assert.match(compact, /<a[^>]*class="acknowledgment-action"[^>]*><svg[^>]*class="lucide lucide-reply"[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>Answer<\/span><\/a>/)
+  assert.match(compact, /lucide-arrow-right[^>]*>.*?<\/svg><span>Open question<\/span><\/a>/)
   assert.equal((compact.match(/aria-label="Mark read"/g) || []).length, 2)
   assert.equal((compact.match(/class="acknowledgment-action" type="button" aria-label="Mark read"/g) || []).length, 2)
-  assert.match(compact, /compact-work-heading.*Choose a format.*data-priority="high".*compact-work-detail.*Which format should we use\?/)
-  assert.match(compact, /compact-work-detail.*The revised export passed\./)
+  assert.match(compact, /unified-inbox-title.*Choose a format.*unified-inbox-meta.*data-priority="high".*compact-work-excerpt.*Which format should we use\?/)
+  assert.match(compact, /compact-work-excerpt.*The revised export passed\./)
   assert.match(compact, /data-priority="low"/)
   assert.doesNotMatch(compact, /No open Inbox items|Next inbox item|data-priority="normal"/)
   const verbose = render('verbose')
@@ -1835,6 +1836,8 @@ test('Inbox shows scoped actions from the unified list and expands the same item
     assert.match(askRow, /class="inline-profile unified-inbox-sender"[\s\S]*?class="assignee-avatar initials"[^>]*>BH<\/span>[\s\S]*?Blair Hill/)
     assert.doesNotMatch(fyiRow + askRow, />from\s+<span/)
   }
+  ask.choices = ['Today']
+  assert.match(render('verbose'), /unified-inbox-message.*Answer options · Today · Other.*unified-inbox-actions.*unified-inbox-reply-toggle.*<span>Reply<\/span>/)
 })
 
 test('an exact canceled request retains its reason and offers no recipient mutation', () => {

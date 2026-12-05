@@ -1,5 +1,5 @@
 import React from 'react'
-import { CircleHelp, ClipboardCheck, Diamond, Info, MessageCircle } from 'lucide-react'
+import { CircleHelp, ClipboardCheck, Diamond, Eye, Info, MessageCircle } from 'lucide-react'
 import InlineMedia from './InlineMedia.jsx'
 
 const kinds = {
@@ -9,10 +9,13 @@ const kinds = {
   question: [CircleHelp, 'Question'],
   decision: [Diamond, 'Decision'],
   review: [ClipboardCheck, 'Review'],
+  watched: [Eye, 'Watched'],
 }
 
 export default function RequestKind({ kind, hasChoices }) {
   const displayKind = kind === 'ask' && hasChoices ? 'question' : kind
   const [Icon, label] = kinds[displayKind] || kinds.request
-  return <span className="request-kind"><InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{label}</span>
+  return <span className="request-kind" data-request-kind={displayKind}>
+    <InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{label}
+  </span>
 }

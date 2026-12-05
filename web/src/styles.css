@@ -1634,6 +1634,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .goal-assessment-details dd { margin: 0; overflow-wrap: anywhere; }
 .request-kind { white-space: nowrap; }
 .request-kind > .inline-media { margin-inline-end: .3rem; }
+:is(.unified-inbox, .reports-needs-you) [data-request-kind="decision"] > .inline-media { color: var(--status-waiting); }
+:is(.unified-inbox, .reports-needs-you) [data-request-kind="question"] > .inline-media { color: var(--green); }
 .activity-source-meta {
   display: flex;
   flex-wrap: wrap;
