@@ -227,7 +227,7 @@ class TicketWatchModesTest(fixture.BackendTestCase):
         board = self.board
         app = board.app(portal_reader=True)
         owner, owner_id = board.login(app, "Avery")
-        watcher, watcher_id = board.login(app, "Sam")
+        watcher, watcher_id = board.login(app, "Blake")
         outsider, _ = board.login(app, "Quinn")
         with closing(board.connect()) as db, write(db):
             register(db, "LAB", "Restricted Goals", owner_id)
@@ -245,7 +245,8 @@ class TicketWatchModesTest(fixture.BackendTestCase):
                     "time_zone": "UTC", "cadence_hours": 1, "anchor_at": f"2030-04-01T18:{minute}:00Z",
                 })
 
-        watch_path = f"/api/v1/tasks/{ticket}/watch"
+        watch_path = f"/api/v1/goals/{ticket}/watch"
+        ticket_watch_path = f"/api/v1/tasks/{ticket}/watch"
 
         def watch(mode):
             return board.call(watcher, watch_path, method="POST", json={"watch_mode": mode}).json
@@ -263,12 +264,15 @@ class TicketWatchModesTest(fixture.BackendTestCase):
                 "view": "watching", "summary": "true", **scope,
             }).json["items"]
 
-        def inbox(viewer):
+        def inbox(viewer, state="active"):
             return board.call(viewer, "/api/v1/notifications/inbox", query_string={
-                "view": "unified", "scope": "all", "type": "watched", "state": "active",
+                "view": "unified", "scope": "all", "type": "watched", "state": state,
             }).json["items"]
 
-        def complete(action, at):
+        def activity():
+            return board.action(watcher, "my-activity", query_string={"project": "LAB"})["items"]
+
+        def complete(action, at, *, combined=False):
             with closing(board.connect()) as db, write(db):
                 run, = record_due(db, at, recorded_at=at, project="LAB")
             self.assertTrue(run["key"].startswith(f"{action}:{goal_id}:"))
@@ -281,22 +285,38 @@ class TicketWatchModesTest(fixture.BackendTestCase):
                 if action == "review":
                     outcome["force_without_assessment"] = True
                     outcome["force_without_assessment_reason"] = "Verify watching a Review completed without an assessment."
-                completed = board.action(owner, "complete-goal-run", outcome)["event_id"]
-            return {started, completed}
+                saved = board.action(owner, "complete-goal-run", outcome)
+                self.assertEqual(board.action(owner, "complete-goal-run", outcome), saved)
+            detail = board.call(owner, goal_path).json
+            run_detail, = (row for row in detail["runs"] if row["key"] == run["key"])
+            self.assertEqual(run_detail["completed_event_id"], saved["event_id"])
+            self.assertIs(run_detail["includes_advance"], combined)
+            return started, saved["event_id"]
 
         before = board.call(owner, goal_path).json
         board.call(outsider, goal_path, status=404)
+        board.call(outsider, watch_path, status=404)
         board.call(outsider, watch_path, method="POST", json={"watch_mode": "summary_only"}, status=404)
+        board.call(watcher, watch_path, method="POST", json={"watch_mode": "unexpected"}, status=400)
+        board.call(watcher, ticket_watch_path, method="POST", json={"watch_mode": "summary_only"})
+        check_detail("off")
+        board.call(watcher, ticket_watch_path, method="POST", json={"watch_mode": "off"})
         self.assertEqual(watch("summary_only"), {"watching": True, "watch_mode": "summary_only"})
+        self.assertEqual(board.call(watcher, ticket_watch_path).json["watch_mode"], "off")
         self.assertEqual(before, board.call(owner, goal_path).json)
-        summary_events = complete("advance", "2030-04-01T18:00:00Z") | complete("review", "2030-04-01T18:30:00Z")
+        summary_events = {
+            complete("advance", "2030-04-01T18:00:00Z")[1],
+            complete("review", "2030-04-01T18:30:00Z")[1],
+        }
+        self.assertCountEqual([item["id"] for item in activity()], summary_events)
         self.assertEqual(inbox(watcher), [])
         self.assertEqual(report(outsider, scope="all"), [])
         self.assertEqual(report(watcher, project="T"), [])
         member, = report(watcher, scope="all")
         self.assertEqual(member["owner"], owner_id)
         row, = member["watched_tickets"]["items"]
-        self.assertEqual((row["key"], row["goal_kind"], row["watch_mode"]), (ticket, "standing", "summary_only"))
+        self.assertEqual((row["key"], row["goal_kind"], row["watch_mode"], row["goal_watch_mode"]),
+                         (ticket, "standing", "off", "summary_only"))
         self.assertEqual(row["last_activity_at"], "2030-04-01T18:30:00Z")
         watched_row, = board.call(watcher, "/api/v1/reports/watched-tickets", query_string={
             "owner": owner_id, "scope": "all",
@@ -307,28 +327,50 @@ class TicketWatchModesTest(fixture.BackendTestCase):
         self.assertEqual(watch("summary_and_inbox"), {"watching": True, "watch_mode": "summary_and_inbox"})
         check_detail("summary_and_inbox")
         self.assertEqual(inbox(watcher), [])
-        delivered = complete("advance", "2030-04-01T19:00:00Z") | complete("review", "2030-04-01T19:30:00Z")
+        board.call(watcher, ticket_watch_path, method="POST", json={"watch_mode": "summary_and_inbox"})
+        self.assertEqual(len(report(watcher, scope="all")[0]["watched_tickets"]["items"]), 1)
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:45:00Z"):
+            board.action(owner, "record-activity", {"id": ticket, "note": "An ordinary Ticket Watch update."})
+        ordinary = board.action(owner, "task-activity", query_string={"id": ticket, "limit": 1})["items"][0]["id"]
+        advance_start, advance = complete("advance", "2030-04-01T19:00:00Z")
+        with patch("tasks_core.timestamp", return_value="2030-04-01T19:15:00Z"):
+            board.action(owner, "save-goal-work-setup", {
+                "ticket": ticket, "advance_mode": "with_review",
+                "review": {"local_time": "19:30", "time_zone": "UTC"},
+            })
+        review_start, combined = complete("review", "2030-04-01T19:30:00Z", combined=True)
+        with closing(board.connect()) as db, write(db):
+            db.execute("INSERT INTO extension_notifications (event_id, recipient) VALUES (?, ?)", (combined, watcher_id))
+        delivered = {ordinary, advance_start, advance, review_start, combined}
         items = inbox(watcher)
-        self.assertEqual({item["id"] for item in items}, delivered)
+        self.assertCountEqual([item["id"] for item in items], delivered)
         self.assertFalse(summary_events.intersection(delivered))
         self.assertEqual(inbox(outsider), [])
-        self.assertCountEqual(
-            [(item["item"]["context"]["goal_run"]["action"], item["item"]["context"]["goal_run"]["stage"])
-             for item in items],
-            [("advance", "start"), ("advance", "complete"), ("review", "start"), ("review", "complete")],
-        )
+        self.assertEqual([item["id"] for item in activity()].count(combined), 1)
+        outcomes = {advance, combined}
         for item in items:
             event, event_id = item["item"], item["id"]
             self.assertEqual((event["task_key"], event["id"]), (ticket, event_id))
+            if event_id in outcomes:
+                self.assertEqual(event.pop("goal_outcome_href"), f"#task-{ticket}?view=goal&project=LAB&goal-event={event_id}")
             self.assertEqual(board.call(watcher, f"/api/v1/activity/{event_id}").json, event)
 
+        board.call(watcher, ticket_watch_path, method="POST", json={"watch_mode": "off"})
+        self.assertCountEqual([item["id"] for item in inbox(watcher)], outcomes)
+        self.assertCountEqual([item["id"] for item in activity()], outcomes | summary_events)
+        watch("inbox_only")
+        self.assertEqual(activity(), [])
+        self.assertCountEqual([item["id"] for item in inbox(watcher)], outcomes)
+        board.call(watcher, f"/api/v1/notifications/watched/{advance}/acknowledge?view=unified", method="POST")
         final = board.call(owner, goal_path).json
-        self.assertCountEqual([run["action"] for run in final["schedules"]], ["advance", "review"])
         self.assertEqual(final["owner"], owner_id)
         self.assertEqual(watch("off"), {"watching": False, "watch_mode": "off"})
         check_detail("off")
         self.assertEqual(final, board.call(owner, goal_path).json)
-        self.assertEqual(inbox(watcher), [])
+        self.assertEqual([item["id"] for item in inbox(watcher)], [combined])
+        history, = inbox(watcher, "history")
+        self.assertEqual(history["id"], advance)
+        self.assertIn(f"goal-event={advance}", history["item"]["goal_outcome_href"])
         self.assertEqual(report(watcher, scope="all"), [])
 
     def test_legacy_goal_uses_personal_watch_without_materializing(self):
@@ -344,9 +386,47 @@ class TicketWatchModesTest(fixture.BackendTestCase):
         board.action(watcher, "watch-task", {"id": ticket, "watch_mode": "summary_and_inbox"})
         signed = board.action(watcher, "goal-outcome", query_string={"ticket": ticket})
         self.assertEqual((signed["goal_id"], signed["ticket"]), (ticket, ticket))
+        self.assertEqual((signed["watching"], signed["watch_mode"]), (False, "off"))
+        board.call(watcher, f"/api/v1/goals/{ticket}/watch", method="POST", json={"watch_mode": "summary_and_inbox"})
+        signed = board.action(watcher, "goal-outcome", query_string={"ticket": ticket})
         self.assertEqual((signed["watching"], signed["watch_mode"]), (True, "summary_and_inbox"))
         public = board.call(app.test_client(), f"/api/v1/tasks/{ticket}/goal").json
         self.assertNotIn("watching", public)
         self.assertNotIn("watch_mode", public)
         with closing(board.connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM goal_outcomes").fetchone()[0], 0)
+
+    def test_goal_watch_delivers_existing_legacy_completion_types(self):
+        board = self.board
+        app = board.app(portal_reader=True)
+        owner, _ = board.login(app, "Avery")
+        watcher, _ = board.login(app, "Blake")
+        now = "2030-04-01T17:00:00Z"
+        with patch("tasks_core.timestamp", return_value=now):
+            ticket = board.action(owner, "save-goal", {
+                "kind": "dated", "summary": "Publish the sample", "deadline": "2030-04-10",
+            })["ticket"]
+            board.action(owner, "set-goal-review-time", {"id": ticket, "time": "09:00"})
+            board.call(watcher, f"/api/v1/goals/{ticket}/watch", method="POST",
+                       json={"watch_mode": "summary_and_inbox"})
+            board.action(owner, "record-activity", {"id": ticket, "note": "An unrelated ticket update."})
+            events = []
+            for action in ("explore", "review"):
+                data = {"id": ticket, "occurrence_key": f"{action}:{ticket}:2030-04-01",
+                        "note": f"Recorded the scheduled {action}."}
+                if action == "review":
+                    data["force_without_assessment"] = True
+                    data["force_without_assessment_reason"] = "Verify delivery of a legacy Review without an assessment."
+                saved = board.action(owner, "complete-goal-occurrence", data)
+                self.assertEqual(board.action(owner, "complete-goal-occurrence", data), saved)
+                events.append(saved["event_id"])
+
+        watched = board.action(watcher, "my-watches")["items"]
+        summary = board.action(watcher, "my-activity")["items"]
+        detail = board.call(watcher, f"/api/v1/tasks/{ticket}/goal").json
+        self.assertCountEqual([run["completed_event_id"] for run in detail["runs"]], events)
+        for items in (watched, summary):
+            self.assertCountEqual([item["id"] for item in items], events)
+            for item in items:
+                self.assertEqual(item["goal_outcome_href"],
+                                 f"#task-{ticket}?view=goal&project=T&goal-event={item['id']}")

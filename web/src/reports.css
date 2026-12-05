@@ -420,6 +420,9 @@
   color: var(--field-error);
   overflow-wrap: anywhere;
 }
+.report-watch-delivery { display: flex; flex-wrap: wrap; align-items: start; gap: .3rem .65rem; }
+.report-watch-scope { display: flex; align-items: baseline; gap: .25rem; min-inline-size: 0; }
+.report-watch-scope > span { color: var(--muted); font-size: .8rem; }
 .watch-delivery-buttons { display: inline-flex; align-items: center; gap: .2rem; }
 .watch-delivery-buttons .watch-icon-button {
   inline-size: 2.75rem;

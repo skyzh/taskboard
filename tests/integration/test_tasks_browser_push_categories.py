@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import tasks_browser_push as push
+from tasks_goal_outcomes import record_due
 from tasks_storage import write
 import test_tasks_service as fixture
 
@@ -191,6 +192,39 @@ def replay_browser_push_categories(test, board, make_app, open_board):
         activity(ticket, "Fictional update after unfollow")
         test.assertEqual(delivered, [])
         test.assertNotIn("notification", board.call(sam, SETTINGS, query_string=query).json)
+
+        due = "2030-04-01T18:00:00Z"
+        with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+            goal_ticket = board.action(author, "save-goal", {
+                "project": "T", "kind": "standing", "summary": "Fictional watched Goal",
+            })["ticket"]
+            goal = board.action(author, "goal-outcome", query_string={"ticket": goal_ticket})["goal_id"]
+            board.action(author, "save-goal-schedule", {
+                "goal_id": goal, "action": "advance", "state": "active", "cadence": "interval",
+                "time_zone": "UTC", "cadence_hours": 4, "anchor_at": due,
+            })
+        follow(quinn, goal_ticket)
+        board.call(sam, f"/api/v1/goals/{goal_ticket}/watch", method="POST",
+                   json={"watch_mode": "inbox_only"})
+        with closing(open_board()) as db, write(db):
+            run, = record_due(db, due, recorded_at=due, project="T")
+        args = {"goal_id": goal, "key": run["key"]}
+        with patch("tasks_core.timestamp", return_value=due):
+            board.action(author, "start-goal-run", args)
+            test.assertEqual(delivered, [])
+            outcome = {**args, "note": "Checked the sample outcome."}
+            saved = board.action(author, "complete-goal-run", outcome)
+            test.assertEqual(board.action(author, "complete-goal-run", outcome), saved)
+        event_id = saved["event_id"]
+        test.assertEqual(delivered, [(sam_id, "watched", event_id)])
+        delivered.clear()
+        goal_task_id = current_event(goal_ticket)["id"]
+        shown = preview(sam, "watched", goal_task_id, event_id)
+        test.assertEqual(shown["notification"], {
+            "title": "Fictional watched Goal", "body": "Checked the sample outcome.",
+            "href": f"#task-{goal_ticket}?view=goal&project=T&goal-event={event_id}",
+        })
+        test.assertFalse(preview(quinn, "watched", goal_task_id, event_id)["display_allowed"])
 
         board.call(sam, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Fictional private project", "visibility": "ring1",

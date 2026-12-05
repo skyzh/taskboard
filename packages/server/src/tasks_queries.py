@@ -36,6 +36,7 @@ import tasks_readiness as readiness
 import tasks_resources as resources
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
+import tasks_watch_delivery as watch_delivery
 from tasks_wait_verifier import attempt as wait_attempt, external_wait_proof
 import watches
 import workers
@@ -463,16 +464,13 @@ def request_log_item(row, people, db, *, recover_title):
 
 
 FYI_EVENTS = f"""
-    SELECT events.at, events.id, events.task_id
-    FROM task_watches JOIN events ON events.task_id = task_watches.task_id
-    WHERE task_watches.watcher = ? AND {watches.INBOX_EVENT_SQL} AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
-    UNION ALL
+    {watch_delivery.TICKET_INBOX_EVENTS} AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
+    UNION
+    {watch_delivery.GOAL_INBOX_EVENTS}
+    UNION
     SELECT events.at, events.id, events.task_id
     FROM extension_notifications JOIN events ON events.id = extension_notifications.event_id
-    WHERE extension_notifications.recipient = ? AND NOT EXISTS (
-        SELECT 1 FROM task_watches WHERE task_watches.task_id = events.task_id
-          AND task_watches.watcher = ? AND {watches.INBOX_EVENT_SQL} AND {watches.TICKET_ACTIVITY_EVENT_FILTER}
-    )
+    WHERE extension_notifications.recipient = ?
 """
 
 
@@ -1201,6 +1199,25 @@ class BoardQueries:
                     "summary": row["title"],
                 })
         return legacy
+
+    def with_goal_outcome_links(self, events):
+        ids = [event["id"] for event in events
+               if event.get("context", {}).get("goal_run", {}).get("stage") == "complete"
+               or event.get("context", {}).get("goal_occurrence")]
+        if not ids:
+            return events
+        marks = ", ".join("?" for _ in ids)
+        receipts = self.db.execute(f"""
+            SELECT events.id, {TASK_REFERENCE} AS ticket, tasks.project_prefix
+            FROM events JOIN tasks ON tasks.id = events.task_id
+            WHERE events.id IN ({marks}) AND {watch_delivery.GOAL_COMPLETION_SQL}
+        """, ids)
+        links = {row["id"]: watch_delivery.goal_outcome_href(row["ticket"], row["project_prefix"], row["id"])
+                 for row in receipts}
+        for event in events:
+            if event["id"] in links:
+                event["goal_outcome_href"] = links[event["id"]]
+        return events
 
     def wait_starts(self, rows):
         return ledger.wait_starts(self.db, rows)
@@ -2466,7 +2483,7 @@ class BoardQueries:
                newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False,
                brief_changes=False):
         scope, bindings = self.project_visibility()
-        joins, terms, args = "", [scope], list(bindings)
+        terms, args = [scope], list(bindings)
         visible_activity = activity_deletions.visible_sql(self.db)
         if omit_deleted or brief_changes or outcomes or feed in ("outcomes", "reports") or actor is not None:
             terms.append(visible_activity)
@@ -2481,20 +2498,34 @@ class BoardQueries:
             terms.append(ledger.work_records_sql(self.db))
         if self.hide_peer_requests(hide_requests):
             terms.append("NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)")
+        goal_delivery = ((watcher is not None or owner_or_watcher is not None)
+                         and watches.has_table(self.db, "goal_outcome_runs")
+                         and watches.has_table(self.db, "goal_watches"))
         if watcher is not None:
-            joins = " JOIN task_watches ON task_watches.task_id = events.task_id"
-            terms.extend(("task_watches.watcher = ?", watches.INBOX_EVENT_SQL))
+            sources = watch_delivery.TICKET_INBOX_EVENTS
             args.append(watcher)
+            if goal_delivery:
+                sources += f" UNION ALL {watch_delivery.GOAL_INBOX_EVENTS}"
+                args.append(watcher)
+            terms.append(f"""events.id IN (
+                SELECT watched.id FROM ({sources}) AS watched
+            )""")
         if owner_or_watcher is not None:
-            terms.append(
-                f"""((tasks.dri = ? AND {ledger.work_records_sql(self.db)}) OR EXISTS (
+            related = f"""(tasks.dri = ? AND {ledger.work_records_sql(self.db)}) OR EXISTS (
                     SELECT 1 FROM task_watches
                     WHERE task_watches.task_id = tasks.id AND task_watches.watcher = ?
                       AND {watches.SUMMARY_MODE_SQL} AND events.id > task_watches.after_event
-                ))"""
-            )
-            terms.append("(events.action <> 'source-event' OR events.actor IN ('GitHub', 'TaskNote'))")
+                )"""
             args.extend((owner_or_watcher, owner_or_watcher))
+            if goal_delivery:
+                related += f""" OR (EXISTS (
+                    SELECT 1 FROM goal_watches
+                    WHERE goal_watches.task_id = tasks.id AND goal_watches.watcher = ?
+                      AND {watches.GOAL_SUMMARY_MODE_SQL} AND events.id > goal_watches.after_event
+                ) AND {watch_delivery.GOAL_COMPLETION_SQL})"""
+                args.append(owner_or_watcher)
+            terms.append(f"({related})")
+            terms.append("(events.action <> 'source-event' OR events.actor IN ('GitHub', 'TaskNote'))")
         if actor == watches.LOCAL_FILE:
             terms.append("(events.actor = ? OR (events.action = 'source-event' AND events.actor = 'TaskNote'))")
             args.append(actor)
@@ -2563,7 +2594,7 @@ class BoardQueries:
         if historical and event_id is None and not occurrence_order:
             scope = " AND ".join(terms)
             occurrence_order = self.db.execute(f"""
-                SELECT 1 FROM events JOIN tasks ON tasks.id = events.task_id{joins}
+                SELECT 1 FROM events JOIN tasks ON tasks.id = events.task_id
                 WHERE events.backfill AND {scope} LIMIT 1
             """, args).fetchone() is not None
         if before is not None and not (newest_first or occurrence_order):
@@ -2580,18 +2611,23 @@ class BoardQueries:
                 cursor_scope = " AND ".join(terms)
                 terms.append(
                     f"({event_time}, events.id) < (SELECT {event_time}, events.id FROM events "
-                    f"JOIN tasks ON tasks.id = events.task_id{joins} WHERE events.id = ? AND {cursor_scope})"
+                    f"JOIN tasks ON tasks.id = events.task_id WHERE events.id = ? AND {cursor_scope})"
                 )
                 args.extend((before, *args))
         where = " WHERE " + " AND ".join(terms)
-        sql = ACTIVITY_SELECT + joins + where + f" ORDER BY {order} LIMIT ?"
+        sql = ACTIVITY_SELECT + where + f" ORDER BY {order} LIMIT ?"
         # Read beyond the page in its existing filtered query. At the cap the
         # count means "at least ten"; only the requested page gets serialized.
         lookahead = REMAINING_COUNT_CAP if include_remaining_count else 1
         rows = self.db.execute(sql, (*args, limit + lookahead)).fetchall()
         render = self.outcome_rows if outcomes else self.event_rows
+
+        def present(visible):
+            items = render(visible, answer_projection=answer_projection)
+            return self.with_goal_outcome_links(items) if goal_delivery else items
+
         return page(
-            rows, limit, "id", lambda visible: render(visible, answer_projection=answer_projection),
+            rows, limit, "id", present,
             include_remaining_count=include_remaining_count,
         )
 
@@ -3271,15 +3307,27 @@ class BoardQueries:
         return f"{followed} AND ({' OR '.join(scopes) or 'FALSE'})", args
 
     def watched_ticket_scope(self, watcher, project, task, hide_requests):
-        clauses, args = [], [watcher]
+        clauses, args = [], [watcher, watcher]
         for prefix in [project] if project is not None else self.report_projects():
             scope, bindings = self.watch_owner_scope(prefix, f"{task}.dri")
             clauses.append(f"({task}.project_prefix = ? AND ({task}.dri = '' OR ({scope})))")
             args.extend((prefix, *bindings))
-        scope = f"{self.ticket_watch_sql(task)} AND ({' OR '.join(clauses) or 'FALSE'})"
+        goal_watch = f"""EXISTS (
+            SELECT 1 FROM goal_watches WHERE watcher = ? AND task_id = {task}.id
+              AND {self.watchable_goal_sql(task)}
+        )"""
+        scope = f"({self.ticket_watch_sql(task)} OR {goal_watch}) AND ({' OR '.join(clauses) or 'FALSE'})"
         if hide_requests:
             scope += f" AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE task_id = {task}.id)"
         return scope, args
+
+    @staticmethod
+    def watchable_goal_sql(task):
+        return f"""(
+            EXISTS (SELECT 1 FROM task_goals WHERE task_id = {task}.id AND retired = 0)
+            OR EXISTS (SELECT 1 FROM goal_outcomes WHERE legacy_task_id = {task}.id
+                AND project = {task}.project_prefix AND work_conversion_event_id IS NULL)
+        )"""
 
     def watched_tickets(self, watcher, owner, project, *, before, limit, hide_requests=False, answer_projection=None):
         scope, args = self.watched_ticket_scope(watcher, project, "current", hide_requests)
@@ -3289,16 +3337,20 @@ class BoardQueries:
             f"""WITH current AS ({ledger.current_tasks_sql(self.db)})
                 SELECT current.*,
                     (SELECT {watches.PROJECTED_WATCH_MODE_SQL}
-                     FROM task_watches WHERE task_id = current.id AND watcher = ?) AS watch_mode
+                     FROM task_watches WHERE task_id = current.id AND watcher = ?) AS watch_mode,
+                    (SELECT {watches.GOAL_PROJECTED_WATCH_MODE_SQL}
+                     FROM goal_watches WHERE task_id = current.id AND watcher = ?
+                       AND {self.watchable_goal_sql("current")}) AS goal_watch_mode
                 FROM current WHERE {scope} AND dri = ? {cursor}
                 ORDER BY id DESC LIMIT ?""",
-            (watcher, *args, owner, *cursor_args, limit + 1),
+            (watcher, watcher, *args, owner, *cursor_args, limit + 1),
         ).fetchall()
 
         def render(visible):
             tasks = self.report_task_rows(visible, answer_projection=answer_projection)
             for task, row in zip(tasks, visible, strict=True):
-                task["watch_mode"] = row["watch_mode"]
+                task["watch_mode"] = row["watch_mode"] or watches.WATCH_OFF
+                task["goal_watch_mode"] = row["goal_watch_mode"] or watches.WATCH_OFF
             return tasks
 
         return page(rows, limit, "id", render)

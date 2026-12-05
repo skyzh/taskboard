@@ -9,7 +9,7 @@ import GoalActivityEvidence from './GoalActivity.jsx'
 import GoalRow, { GoalEvidenceDate } from './GoalRow.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
-import TicketWatchControl, { ticketWatchMode } from './TicketWatchControl.jsx'
+import { WatchDeliveryButtons, ticketWatchMode } from './TicketWatchControl.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './projectScope.js'
@@ -659,10 +659,10 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
   const title = <MarkdownInline text={goal.title} links={false} />
-  const watchPath = signedIn && goal.ticket ? `/tasks/${encodeURIComponent(goal.ticket)}/watch` : null
+  const watchPath = signedIn && goal.ticket ? `/goals/${encodeURIComponent(goal.ticket)}/watch` : null
   const canTransfer = signedIn && goal.can_transfer_owner
   const actions = (watchPath || canTransfer) && <div className="ticket-heading-actions">
-    {watchPath && <TicketWatchControl key={watchPath} path={watchPath} label={`Watch delivery for ${goal.ticket}`}
+    {watchPath && <WatchDeliveryButtons key={watchPath} path={watchPath} reference={`Goal ${goal.ticket}`}
       mode={ticketWatchMode(goal)} pending={refreshing} onChanged={() => onChanged()} />}
     {canTransfer && <EditToggle label="Edit Goal" active={ownershipOpen}
       onToggle={() => setOwnershipOpen(open => !open)} />}
