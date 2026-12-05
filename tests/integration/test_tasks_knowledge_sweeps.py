@@ -933,6 +933,11 @@ class KnowledgeSweepTest(unittest.TestCase):
         self.assertIsNone(initial["previous_knowledge_dri"])
         self.assertEqual(initial["knowledge_dri"], writer_id)
         self.assertNotIn("assignment_advisory", initial)
+        maintenance_read = {"entry": entry}
+        writer_entry = board.call(writer, "/api/v1/knowledge", query_string=maintenance_read).json["items"][0]
+        manager_entry = board.call(manager, "/api/v1/knowledge", query_string=maintenance_read).json["items"][0]
+        self.assertNotIn("placement_advisory", writer_entry)
+        self.assertIn("Someone else owns", manager_entry["placement_advisory"])
         action(writer, "record-checkpoint", {**log, "note": "Maintainer checkpoint."})
 
         own_transfer = action(writer, "knowledge-assign", {**query, "dri": browser_id})
@@ -966,9 +971,29 @@ class KnowledgeSweepTest(unittest.TestCase):
         self.assertIsNone(cleared["maintenance_dri"])
         self.assertNotIn("assignment_advisory", cleared)
 
-        action(writer, "knowledge-place", {"id": index, "area": "Examples", "index": "true"})
-        board.call(browser, path + "/placement", method="POST", json={"area": "Examples"})
+        action(reader, "knowledge-place", {"id": private, "area": "Examples"}, status=404)
+        area_index = action(writer, "knowledge-place", {"id": index, "area": "Examples", "index": "true"})
+        peer_entry = board.call(browser, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+        self.assertIn("Someone else owns", peer_entry["placement_advisory"])
+        self.assertIn("Someone else owns", area_index["placement_advisory"])
+        owner_entry = board.call(manager, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+        self.assertNotIn("placement_advisory", owner_entry)
+        reader_entry = board.call(reader, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+        self.assertFalse(reader_entry["can_place"])
+        self.assertNotIn("placement_advisory", reader_entry)
+        placed = board.call(browser, path + "/placement", method="POST", json={"area": "Examples"}).json
+        self.assertEqual(placed["placement_advisory"], peer_entry["placement_advisory"])
+        unchanged = action(writer, "knowledge-place", {**query, "area": "Examples"})
+        self.assertEqual(unchanged["receipt"], "Knowledge area unchanged.")
+        self.assertNotIn("placement_advisory", unchanged)
         action(writer, "knowledge-place", {**query, "area": "Examples", "index": "true"}, status=409)
+        another = action(writer, "create-knowledge", {
+            "project": "T", "title": "Second area", "brief": "Examples for other topics.",
+        })["id"]
+        action(writer, "knowledge-place", {"id": another, "area": "Other examples", "index": "true"})
+        moved = action(manager, "knowledge-place", {**query, "area": "Other examples"})
+        self.assertEqual(moved["area"], "Other examples")
+        self.assertNotIn("placement_advisory", moved)
 
         before = action(writer, "task", query_string=query)
         board.call(browser, "/api/v1/raft/backfill-activity", method="POST", json=backfill, status=403)
@@ -1015,6 +1040,48 @@ class KnowledgeSweepTest(unittest.TestCase):
         action(writer, "backfill-activity", backfill, status=409)
         action(writer, "knowledge-assign", {**query, "dri": writer_id}, status=409)
         board.call(writer, path + "/placement", method="POST", json={"area": "Examples"}, status=409)
+
+    def test_knowledge_creation_can_file_in_an_available_area(self):
+        board = self.board
+        app = board.app(portal_reader=True)
+        manager, manager_id = board.login(app, "Avery")
+        writer, _ = board.login(app, "Blake")
+        browser, _ = board.login(app, "Sam")
+        with self.open_board() as db, write(db):
+            projects.register(db, "T", "Taskboard", manager_id)
+            projects.register(db, "LAB", "Restricted project", manager_id)
+            mark_private(db, "LAB", [manager_id])
+
+        def draft(title, **extra):
+            return {"project": "T", "title": title, "brief": "Keep the verified examples.", **extra}
+
+        index = board.action(writer, "create-knowledge", draft("Example index"))
+        self.assertIn("unfiled", index["placement_advisory"])
+        board.action(writer, "knowledge-place", {"id": index["id"], "area": "Examples", "index": "true"})
+        restricted = board.action(manager, "create-knowledge", draft("Private index", project="LAB"))
+        board.action(manager, "knowledge-place", {"id": restricted["id"], "area": "Private examples", "index": "true"})
+
+        filed = board.action(writer, "create-knowledge", draft("Agent note", area="Examples"))
+        self.assertEqual(filed["area"], "Examples")
+        self.assertNotIn("placement_advisory", filed)
+        browser_filed = board.call(
+            browser, "/api/v1/knowledge", method="POST", json=draft("Browser note", area="Examples"), status=201,
+        ).json
+        self.assertEqual(browser_filed["area"], "Examples")
+        unfiled = board.call(browser, "/api/v1/knowledge", method="POST", json=draft("Unfiled note"), status=201).json
+        self.assertIn("unfiled", unfiled["placement_advisory"])
+
+        in_area = board.call(browser, "/api/v1/knowledge", query_string={"project": "T", "area": "Examples"}).json
+        self.assertEqual({item["key"] for item in in_area["items"]}, {index["id"], filed["id"], browser_filed["id"]})
+        unfiled_items = board.call(browser, "/api/v1/knowledge", query_string={"project": "T", "unfiled": "true"}).json
+        self.assertEqual([item["key"] for item in unfiled_items["items"]], [unfiled["id"]])
+
+        board.action(manager, "knowledge-archive", {"id": index["id"], "archived": True, "expected_revision": 0})
+        for invalid in ("Missing", "Private examples", "Examples"):
+            with self.subTest(area=invalid):
+                board.action(writer, "create-knowledge", draft("Rejected note", area=invalid), status=400)
+        rejected = board.call(browser, "/api/v1/knowledge", query_string={"project": "T", "q": "Rejected note"}).json
+        self.assertEqual(rejected["items"], [])
 
     def test_signed_recurring_knowledge_stage(self):
         board = self.board

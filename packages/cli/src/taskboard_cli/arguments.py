@@ -545,6 +545,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     knowledge_add.add_argument("title", type=nonblank)
     knowledge_add.add_argument("--project", type=nonblank, required=True)
     knowledge_add.add_argument("--brief", type=nonblank, required=True)
+    knowledge_add.add_argument("--area", type=nonblank, help="File the entry in an existing area in this project.")
     areas = commands.add_parser("knowledge-areas", help="List Knowledge area indexes on the shared board.")
     areas.add_argument("--project", type=nonblank, help="Show one project. Omit to list all projects on the board.")
     sweep = commands.add_parser("knowledge-sweep", help="List Knowledge for one maintenance sweep.")

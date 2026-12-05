@@ -385,9 +385,14 @@ def migrate_records(db):
     )
 
 
-def create(db, actor, project, title, brief, *, force_text=False):
+def create(db, actor, project, title, brief, *, area=None, force_text=False):
     ledger.check_text_length("brief", brief, force_text=force_text,
                              recommendation=workflow_settings.writing_recommendation(db, project, knowledge=True))
+    if area is not None:
+        area = area_path(area)
+        choices = directory(db, project=project, principal=actor, path=area)
+        if not choices or not choices[0]["available"]:
+            raise ValueError("Choose an available area in this project.")
     args = Namespace(
         project=project, title=ledger.task_title(title), brief=brief, by=actor, dri="",
         step="Knowledge entry created.",
@@ -398,7 +403,13 @@ def create(db, actor, project, title, brief, *, force_text=False):
     db.execute("INSERT INTO task_tags (task_id, tag) VALUES (?, ?)", (number, DECISION_TAG))
     ledger.bump_revision(db, project)
     ticket = projects.for_task(db, number)
-    return {"id": ticket, "record_kind": "knowledge", "receipt": f"{ticket} · Knowledge entry created."}
+    result = {"id": ticket, "record_kind": "knowledge", "receipt": f"{ticket} · Knowledge entry created."}
+    if area is None:
+        result["placement_advisory"] = "This entry is unfiled. Use File in a Knowledge area to place it later."
+    else:
+        place(db, ledger.get_task(db, number), actor, area, writer=True)
+        result["area"] = area
+    return result
 
 
 def is_maintained(db, task):
@@ -460,15 +471,31 @@ def set_maintenance_dri(db, note, actor, dri):
     return {**result, "maintenance_dri": current, "receipt": message}
 
 
+def area_path(area):
+    parts = [part.strip() for part in area.split("/")]
+    if any(not part or part in (".", "..") or not part.isprintable() for part in parts):
+        raise ValueError("Provide named areas separated by a slash, such as Storage performance/Latency.")
+    return "/".join(parts)
+
+
+def placement_advisory(db, note, actor, assignment):
+    owner = assignment["id"] if assignment else note["dri"]
+    if not owner and ledger.is_knowledge(note):
+        creation = db.execute(
+            "SELECT actor FROM events WHERE task_id = ? AND action = 'add' ORDER BY id LIMIT 1", (note["id"],),
+        ).fetchone()
+        owner = creation["actor"] if creation else None
+    if owner and owner != actor:
+        return "Someone else owns this entry. Saving changes its Knowledge area."
+    return None
+
+
 def place(db, note, actor, area, *, index=False, writer=False):
     number = note["id"]
     if not (writer or ledger.may_tag(db, note, actor)):
         raise PermissionError("You need project write access to organize this entry.")
     require_unarchived(db, number)
-    parts = [part.strip() for part in area.split("/")]
-    if any(not part or part in (".", "..") or not part.isprintable() for part in parts):
-        raise ValueError("Provide named areas separated by a slash, such as Storage performance/Latency.")
-    project, path = projects.row_project(note), "/".join(parts)
+    project, path = projects.row_project(note), area_path(area)
     existing = db.execute(
         "SELECT index_id FROM knowledge_areas WHERE project = ? AND path = ?", (project, path),
     ).fetchone()
@@ -485,8 +512,9 @@ def place(db, note, actor, area, *, index=False, writer=False):
     if existing is None:
         if not index:
             raise ValueError("Create the area's index before placing other entries in it.")
-        if len(parts) > 1 and db.execute(
-            "SELECT 1 FROM knowledge_areas WHERE project = ? AND path = ?", (project, "/".join(parts[:-1])),
+        parent, separator, _ = path.rpartition("/")
+        if separator and db.execute(
+            "SELECT 1 FROM knowledge_areas WHERE project = ? AND path = ?", (project, parent),
         ).fetchone() is None:
             raise ValueError("Create the parent area's index first.")
         db.execute("INSERT INTO knowledge_areas VALUES (?, ?, ?)", (project, path, number))
@@ -502,7 +530,11 @@ def place(db, note, actor, area, *, index=False, writer=False):
     purpose = "Set as index for" if assigned_index else "Placed in"
     ledger.record(db, number, "log", actor, note["state"], f"{purpose} Knowledge area {path}.", None, [])
     ledger.bump_revision(db, project)
-    return {"receipt": "Knowledge area saved.", "project": project, "area": path}
+    result = {"receipt": "Knowledge area saved.", "project": project, "area": path}
+    assignment = maintenance_assignments(db, (number,)).get(number)
+    if advisory := placement_advisory(db, note, actor, assignment):
+        result["placement_advisory"] = advisory
+    return result
 
 
 def valid_review(db, source, source_id, review_event, source_event):
@@ -642,8 +674,12 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None, 
     return {"receipt": "Knowledge change staged."}
 
 
-def directory(db, *, project=None, principal=None):
+def directory(db, *, project=None, principal=None, path=None):
     visibility, bindings = ring1.visibility(db, "areas.project", principal)
+    exact_path = " AND areas.path = ?" if path is not None else ""
+    params = (DECISION_TAG, project, project, *bindings)
+    if path is not None:
+        params += (path,)
     return [{
         "project": row["project"], "path": row["path"], "index": projects.row_reference(row),
         "title": row["title"], "available": bool(row["available"]),
@@ -655,8 +691,8 @@ def directory(db, *, project=None, principal=None):
                 ))) AS available
             FROM knowledge_areas AS areas
             JOIN current ON current.id = areas.index_id AND current.project_prefix = areas.project
-            WHERE (? IS NULL OR areas.project = ?) AND {visibility} AND {active_sql(db, 'current.id')}
-            ORDER BY areas.project, areas.path""", (DECISION_TAG, project, project, *bindings),
+            WHERE (? IS NULL OR areas.project = ?) AND {visibility} AND {active_sql(db, 'current.id')}{exact_path}
+            ORDER BY areas.project, areas.path""", params,
     )]
 
 

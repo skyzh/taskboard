@@ -7202,6 +7202,7 @@ class TasksServiceTest(BackendTestCase):
         cli = self.shared_cli(agent, "knowledge-add", "Note added by CLI", "--project", "T", "--brief", "Rule.")
         self.assertEqual((cli[0], cli[2]), (0, ""))
         self.assertIn("T-8", cli[1])
+        self.assertIn("Advisory · This entry is unfiled.", cli[1])
         created = self.call(manager, "/api/v1/knowledge", method="POST", json=action, status=201)
         self.assertEqual(created.json["id"], "T-9")
         human, human_id = self.login(app, "Sam")
@@ -7285,7 +7286,9 @@ class TasksServiceTest(BackendTestCase):
         self.action(contributor, "knowledge-place", {"id": "OPS-2", "area": "Storage performance"}, status=409)
         code, output, error = self.shared_cli(manager, "knowledge-place", "OPS-1", "Storage performance", "--index")
         self.assertEqual((code, output.splitlines()[0], error), (0, "Committed · Knowledge area saved.", ""))
-        self.action(contributor, "knowledge-place", {"id": "OPS-2", "area": "Storage performance"})
+        code, output, error = self.shared_cli(contributor, "knowledge-place", "OPS-2", "Storage performance")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Advisory · Someone else owns this entry.", output)
         self.action(manager, "knowledge-place", {
             "id": "OPS-2", "area": "Storage performance", "index": "true",
         }, status=409)
