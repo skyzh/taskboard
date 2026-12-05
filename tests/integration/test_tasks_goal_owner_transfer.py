@@ -81,6 +81,10 @@ class GoalOwnerTransferTest(BackendTestCase):
             self.assertEqual(review_keys(self.peer_id, next_day), [f"review:{ticket}:2030-04-02"])
             with self.assertRaisesRegex(ValueError, "owner changed"):
                 self.transfer(db, current, note="A different reason.")
+            ledger.record(db, number, "log", self.owner_id, anchor["state"], "An unrelated later log.", None, [],
+                          {"goal_occurrence": f"review:{ticket}:2030-04-02"}, at=AFTER)
+            reviews = cadence.completed_schedule_reviews(db, (number,), limit=2)
+            self.assertEqual([row["id"] for row in reviews], [completed["event_id"]])
         exact = self.fixture.action(self.peer, "goal-outcome", query_string={"ticket": ticket})
         self.assertEqual(exact["assessment"]["event_id"], completed["event_id"])
         self.assertEqual(exact["linked_work"][0]["ticket"], "T-1")
