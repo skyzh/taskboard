@@ -523,6 +523,45 @@
 }
 .goal-list-context > a { color: inherit; text-underline-offset: .15em; }
 .goal-list-context > a:hover, .goal-list-context > a:focus-visible { color: var(--ink); }
+.goal-summary-row {
+  display: grid;
+  gap: .16rem;
+  min-width: 0;
+  padding: .4rem 0 .65rem;
+  overflow-wrap: anywhere;
+}
+.goal-activity-list > .goal-summary-row,
+.report-goals > .goal-summary-row + .goal-summary-row { border-top: 1px solid var(--line); }
+.report-goals > .goal-summary-row { display: grid; gap: .16rem; }
+.goal-row-heading, .goal-row-evidence {
+  display: flex;
+  align-items: center;
+  gap: 0 .55rem;
+}
+.goal-row-evidence { flex-wrap: wrap; }
+.goal-row-heading :is(h2, h4, h5) { min-width: 0; margin: 0; font-size: .96rem; }
+.goal-row-heading a, .goal-row-evidence > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+.goal-row-heading .goal-row-ticket { flex: none; color: var(--muted); font-size: .75rem; }
+.goal-row-meta { align-items: center; margin: 0; }
+.goal-row-meta strong {
+  --goal-status-color: var(--muted);
+  padding: .12rem .32rem;
+  border-radius: .24rem;
+  color: var(--goal-status-color);
+  background: color-mix(in srgb, var(--goal-status-color) 12%, var(--surface, transparent));
+}
+.goal-row-meta :is([data-status="on_track"], [data-status="completed"]) { --goal-status-color: var(--status-done); }
+.goal-row-meta :is([data-status="at_risk"], [data-status="pending_done"]) { --goal-status-color: var(--status-waiting); }
+.goal-row-meta [data-status="overdue"] { --goal-status-color: var(--field-error); }
+.goal-row-evidence { color: var(--muted); font-size: .82rem; }
+.goal-row-evidence > a { column-gap: .22rem; }
+.goal-row-evidence time { color: inherit; font-size: inherit; }
+.goal-row-evidence-note { flex: 1 1 16rem; min-width: 0; }
+.goal-row-evidence-note:not(:first-child) { padding-block: .1rem; }
 .goal-review-note {
   display: -webkit-box;
   -webkit-box-orient: vertical;

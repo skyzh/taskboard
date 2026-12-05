@@ -13,6 +13,7 @@ import { TaskRows } from './WorkRow.jsx'
 import { groupOutcomes } from './Overview.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import GoalRow from './GoalRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import RequestKind from './RequestKind.jsx'
@@ -93,7 +94,7 @@ const goalSections = {
   milestone: 'dri-milestones-title',
 }
 
-function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
+function ReportGoals({ goals, owner, profile, project, goalScope, from, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
   const Panel = publicPreview ? 'details' : 'div'
   return (
     <Panel className="report-owner-section report-goals-panel"
@@ -105,8 +106,16 @@ function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, public
         </div>
       )}
       <ul className="report-goals" role="list">
-        {goals.map(({ kind, summary, deadline, ticket, public_url: source, health_status: status, assessment,
-          latest_review: review }) => {
+        {goals.map(goal => {
+          const { kind, summary, deadline, ticket, public_url: source, health_status: status, assessment,
+            latest_review: review } = goal
+          if (!publicPreview && goal.state) {
+            const route = { agent: owner, from }
+            const href = ticket ? goalTicketHref(ticket, goalScope, route)
+              : goalsHref(goalScope, goal.goal_id, route)
+            return <GoalRow key={goal.goal_id || ticket} goal={{ owner, owner_profile: profile, ...goal }}
+              href={href} heading={Heading === 'h3' ? 'h4' : 'h5'} />
+          }
           const label = ticket == null ? summary : (
             <><span className="ticket-id">{taskLabel(ticket)}</span>{' '}<span>{summary}</span></>
           )
@@ -349,7 +358,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
           </ul>
         </div>
       )}
-      {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
+      {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner} profile={profile}
         project={multipleProjects ? undefined : ownerProject} goalsLink={goalsLink} publicPreview={publicPreview}
         goalScope={project} from={reportFilters?.view}
         target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}

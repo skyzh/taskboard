@@ -334,7 +334,7 @@ def retain_legacy_runs(db, goal):
     """, bindings)
 
 
-def listing(db, project, principal, *, owner=None):
+def listing(db, project, principal, *, owner=None, owners=None, open_only=False):
     scope, bindings = ring1.visibility(db, "goal_outcomes.project", principal)
     anchor_scope, anchor_bindings = ring1.visibility(db, "anchor.project_prefix", principal)
     import_scope, import_bindings = review_import.visible_history(db, principal, "goal_outcomes.project")
@@ -344,6 +344,13 @@ def listing(db, project, principal, *, owner=None):
     if owner is not None:
         scope += " AND goal_outcomes.owner = ?"
         bindings += (owner,)
+    if owners is not None:
+        if not owners:
+            return []
+        scope += f" AND goal_outcomes.owner IN ({', '.join('?' for _ in owners)})"
+        bindings += tuple(owners)
+    if open_only:
+        scope += " AND goal_outcomes.state = 'open'"
     # Goal tickets carry legacy activity and decisions. Native runs also have
     # recorded transitions that need no Activity event, such as a missed run.
     return db.execute(f"""
@@ -368,7 +375,8 @@ def listing(db, project, principal, *, owner=None):
                 UNION ALL
                 SELECT missed_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
             ) AS activity
-        ) AS last_activity_at, assessment.id AS assessment_event_id, assessment.at AS assessment_at,
+        ) AS last_activity_at, health_source.project_number AS source_ticket_number,
+          assessment.id AS assessment_event_id, assessment.at AS assessment_at,
           assessment.context AS assessment_context
         FROM goal_outcomes
         LEFT JOIN tasks AS health_source ON health_source.id = goal_outcomes.legacy_task_id
@@ -1068,7 +1076,7 @@ def _review_result(goal, run, event):
 
 
 def _legacy_record(db, goal, principal):
-    task = db.execute("SELECT id, project_prefix, project_number, brief, record_kind FROM tasks WHERE id = ?",
+    task = db.execute("SELECT id, project_prefix, project_number, brief, record_kind, priority FROM tasks WHERE id = ?",
                       (goal["legacy_task_id"],)).fetchone() if goal["legacy_task_id"] is not None else None
     if task is not None and ring1.visible(db, task["project_prefix"], principal):
         return task
@@ -1383,7 +1391,7 @@ def work_setup_review_summary(db, task_id, schedule_id, *, now=None):
     return None
 
 
-def presented(db, goal, principal, now, *, detail=False, event_evidence=None, legacy_completions=None):
+def presented(db, goal, principal, now, *, detail=False, event_evidence=None, legacy_completions=None, include_work=True):
     legacy = _legacy_record(db, goal, principal)
     legacy_ticket = projects.row_reference(legacy) if legacy is not None else None
     archived = returned_to_work(db, goal)
@@ -1406,12 +1414,15 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None, le
         "state": goal["state"], "deadline": deadline,
         "deadline_missed": goal["state"] == "open" and deadline is not None
         and date.fromisoformat(deadline) < now.astimezone(goals.PACIFIC).date(),
-        "linked_work": linked_work(db, goal["goal_id"], principal, event_evidence=event_evidence,
-                                   legacy_work_ids=legacy_work_ids),
         "schedules": schedules,
         "idle_advance": {"enabled": criterion is not None, "criterion": criterion},
         "can_edit": legacy_work_ids is None and not archived and can_edit(db, goal, principal),
     }
+    if include_work:
+        result["linked_work"] = linked_work(db, goal["goal_id"], principal, event_evidence=event_evidence,
+                                           legacy_work_ids=legacy_work_ids)
+    if ticket is not None and principal is not None:
+        result["priority"] = legacy["priority"]
     if detail:
         result["description"] = (legacy["brief"] or None) if legacy is not None else None
         result["runs"] = presented_runs(db, goal, principal, legacy_ticket=legacy_ticket)

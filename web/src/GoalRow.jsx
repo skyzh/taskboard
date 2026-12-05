@@ -1,0 +1,75 @@
+import React from 'react'
+import { BoardLink } from './BoardNavigation.jsx'
+import { MarkdownInline } from './Markdown.jsx'
+import PriorityCue from './PriorityCue.jsx'
+import { ReportTime } from './ReportTime.jsx'
+import { eventHref, goalHealthLabels, InlineProfile, pendingDoneExplanation, profileName, taskHref } from './shared.jsx'
+import { markdownHref } from './sourceLinks.js'
+import { useTimeZone } from './timeZone.js'
+
+const goalStates = { completed: 'Completed', stopped: 'Stopped' }
+const advanceModes = {
+  idle: 'Advance when idle', with_review: 'Advance with Review', daily: 'Advance daily', interval: 'Advance at an interval',
+}
+
+export function GoalEvidenceDate({ evidence, label, detail = false }) {
+  const { formatDate, formatTimestamp } = useTimeZone()
+  if (!evidence?.at) return null
+  const href = markdownHref(evidence.url) || (evidence.event_id != null ? eventHref(evidence.event_id) : null)
+  const text = <>{label} <time dateTime={evidence.at} title={formatTimestamp(evidence.at)}>
+    {detail ? formatTimestamp(evidence.at) : formatDate(evidence.at)}
+  </time></>
+  return href ? <BoardLink href={href}>{text}</BoardLink> : <span>{text}</span>
+}
+
+function rowEvidence(goal) {
+  const review = goal.latest_review
+  const assessment = goal.assessment
+  const outcome = goal.lifecycle_evidence
+  const firstReview = { at: goal.first_review_at }
+  const updated = { at: goal.last_activity_at || goal.last_completed_at }
+  if (review?.at) return [review, 'Reviewed', review.note]
+  if (assessment?.at) return [assessment, 'Assessed', assessment.reason]
+  if (outcome?.at && goalStates[goal.state]) return [outcome, goalStates[goal.state]]
+  if (firstReview.at && (goal.health_status === 'pending_done' || !updated.at)) {
+    return [firstReview, 'First Review due']
+  }
+  return [updated, 'Updated']
+}
+
+function GoalRowEvidence({ goal }) {
+  const [evidence, label, note] = rowEvidence(goal)
+  if (!evidence.at && goal.health_status !== 'pending_done') return null
+  return <div className="goal-row-evidence">
+    <GoalEvidenceDate evidence={evidence} label={label} />
+    {note ? <span className="goal-row-evidence-note"><MarkdownInline text={note} links={false} /></span>
+      : goal.health_status === 'pending_done' && <span className="goal-row-evidence-note">{pendingDoneExplanation}</span>}
+  </div>
+}
+
+export default function GoalRow({ goal, href, projectName, showCreated, heading: Heading = 'h2' }) {
+  const title = <MarkdownInline text={goal.title || goal.summary} links={false} />
+  const ticket = goal.ticket || goal.key || goal.legacy_ticket
+  const state = goalStates[goal.state] ? goal.state : goal.health_status
+  const statusLabel = goalStates[state] || goalHealthLabels[state] || (goal.deadline_missed ? 'Deadline missed' : null)
+  const mode = goal.advance_mode === 'idle' && ticket ? 'Keep exploring' : advanceModes[goal.advance_mode]
+  const profile = goal.owner_profile || goal.profile
+  return <li className="goal-summary-row">
+    <div className="goal-row-heading">
+      <Heading>{href ? <BoardLink href={href}>{title}</BoardLink> : title}</Heading>
+      <PriorityCue priority={goal.priority} />
+      {ticket && <BoardLink className="goal-row-ticket" href={taskHref(ticket)}
+        aria-label={`Open goal ticket ${ticket}`}>{ticket}</BoardLink>}
+    </div>
+    <div className="goal-list-meta goal-row-meta">
+      {statusLabel && <strong data-status={state}>{statusLabel}</strong>}
+      {goal.owner && <InlineProfile name={profileName(goal.owner, profile)} avatarUrl={profile?.avatar_url} />}
+      {goal.deadline ? <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>
+        : <span>Standing goal</span>}
+      {mode && <span>{mode}</span>}
+      {projectName && <span>{projectName}</span>}
+      {showCreated && goal.created_at && <span>Created <ReportTime at={goal.created_at} /></span>}
+    </div>
+    <GoalRowEvidence goal={goal} />
+  </li>
+}

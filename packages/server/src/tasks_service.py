@@ -4132,6 +4132,11 @@ def create_app(
     def present_goal_list(connection, records, project, principal, projection, *, owner=None):
         if not records:
             return []
+        if principal is not None:
+            items = query(connection).signed_goal_rows(
+                records, project, owner=owner, answer_projection=projection,
+            )
+            return present_goal_owner_profiles(connection, items)
         now = goal_outcomes.outcome_timestamp()
         native_goal_ids = {goal["goal_id"] for goal in records if goal["legacy_task_id"] is None}
         legacy_anchors = [
@@ -4143,30 +4148,9 @@ def create_app(
             goal_outcomes.presented(connection, goal, principal, now, legacy_completions=legacy_completions)
             for goal in records
         ]
-        latest = goal_list_evidence.latest_reviews(
-            connection, project, principal, owner=owner,
-            event_evidence=partial(query(connection).goal_event_evidence, answer_projection=projection),
-        ) if principal is not None else {}
-        if principal is None:
-            public_goal_list_health(connection, items, native_goal_ids)
-        else:
-            today = now.astimezone(goals.PACIFIC).date().isoformat()
-            assessments = (goal_list_evidence.native_assessments(connection, project, principal, owner=owner)
-                           if native_goal_ids else {})
-            pending = set()
-            if any(item["deadline_missed"] for item in items):
-                pending, _ = goal_list_evidence.pending_first_review_ids(connection, project, principal, today, owner=owner)
-            for item in items:
-                goal_id = item["goal_id"]
-                if goal_id in native_goal_ids:
-                    assessment = assessments.get(goal_id)
-                    item.update(assessment=assessment, health_status=goals.health_status(
-                        assessment, item["deadline"], open_goal=item["state"] == "open", today=today,
-                    ))
-                if goal_id in pending and item["health_status"] == "overdue":
-                    item["health_status"] = "pending_done"
+        public_goal_list_health(connection, items, native_goal_ids)
         for item in items:
-            item["latest_review"] = latest.get(item["goal_id"])
+            item["latest_review"] = None
         return present_goal_owner_profiles(connection, items)
 
     @app.get("/api/v1/goals")

@@ -25,7 +25,7 @@ def ensure_indexes(db):
 
 def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
                    goal_id=None, task_id=None, native_assessment=False, completion_window=None,
-                   pending_before=None):
+                   pending_before=None, goal_ids=None):
     goal_scope, goal_args = ring1.visibility(db, "goal.project", principal)
     anchor_scope, anchor_args = ring1.visibility(db, "anchor.project_prefix", principal)
     scope_args = []
@@ -41,6 +41,9 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
     if goal_id is not None:
         goal_scope += " AND goal.goal_id = ?"
         goal_args += (goal_id,)
+    elif goal_ids is not None:
+        goal_scope += f" AND goal.goal_id IN ({', '.join('?' for _ in goal_ids)})"
+        goal_args += tuple(goal_ids)
     elif task_id is not None:
         anchor_scope += " AND anchor.id = ?"
         anchor_args += (task_id,)
@@ -190,16 +193,17 @@ def recent_completion_actors_sql(db, project, principal, window):
     """, args
 
 
-def _latest_reviews(db, project, principal, *, owner=None, goal_id=None, task_id=None, native_assessment=False):
+def _latest_reviews(db, project, principal, *, owner=None, goal_id=None, task_id=None, native_assessment=False,
+                    goal_ids=None):
     query, args = _receipt_query(db, project, principal, owner=owner, reviews_only=True, originals=task_id is not None,
-                                 goal_id=goal_id, task_id=task_id, native_assessment=native_assessment)
+                                 goal_id=goal_id, task_id=task_id, native_assessment=native_assessment, goal_ids=goal_ids)
     order = ledger.event_time_sql("at")
     kind = "run_kind = 'review'"
     if native_assessment:
         kind += " OR json_extract(context, '$.goal_assessment_submission.subject') = 'goal:' || goal_id"
     owner_evidence = goals.activity_owner("candidates", "candidates.owner", "candidates.goal_id")
-    allowed = (f"{owner_evidence} AND json_type(context, '$.goal_assessment') = 'object'" if native_assessment else """
-        (typed_key IS NULL
+    allowed = (f"{owner_evidence} AND json_type(context, '$.goal_assessment') = 'object'" if native_assessment else f"""
+        {activity_deletions.visible_sql(db, 'candidates.id')} AND (typed_key IS NULL
          OR (due_at IS NOT NULL AND schedule_id IS NOT NULL AND run_key NOT LIKE 'final-review:%'))
     """)
     return db.execute(f"""
@@ -212,8 +216,8 @@ def _latest_reviews(db, project, principal, *, owner=None, goal_id=None, task_id
     """, args).fetchall()
 
 
-def latest_reviews(db, project, principal, *, event_evidence, owner=None):
-    rows = _latest_reviews(db, project, principal, owner=owner)
+def latest_reviews(db, project, principal, *, event_evidence, owner=None, goal_ids=None):
+    rows = _latest_reviews(db, project, principal, owner=owner, goal_ids=goal_ids)
     evidence = event_evidence(rows)
     return {row["goal_id"]: evidence[row["id"]] for row in rows}
 
@@ -259,10 +263,10 @@ def pending_first_review_ids(db, project, principal, today, *, owner=None, goal_
     )
 
 
-def native_assessments(db, project, principal, *, goal_id=None, owner=None):
+def native_assessments(db, project, principal, *, goal_id=None, owner=None, goal_ids=None):
     # Historical Goals can share a creation anchor. Scope each assessment to
     # its own Review completion or signed submission.
-    rows = _latest_reviews(db, project, principal, owner=owner, goal_id=goal_id, native_assessment=True)
+    rows = _latest_reviews(db, project, principal, owner=owner, goal_id=goal_id, native_assessment=True, goal_ids=goal_ids)
     deleted = activity_deletions.deleted_ids(db, (row["id"] for row in rows))
     return {
         row["goal_id"]: goals.present_event_assessment(ledger.event_context(row), row["at"], row["id"], deleted=deleted)
