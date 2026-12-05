@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
+import { BackLink, BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
 import { InlineProfile, ResourceStatus, TaskLink, Timestamp, profileName, scheduleDetailHref, schedulesHref, taskHref, taskLabel } from './shared.jsx'
 import { goalTicketHref, projectTitle } from './projectScope.js'
@@ -552,8 +552,8 @@ export default function Schedules({
     <section className="reports" aria-labelledby={ticket ? `task-${ticket}` : id ? `schedule-${id}` : 'schedules'}>
       <div className="page-heading schedule-heading">
         <h1 id={ticket ? `task-${ticket}` : id ? `schedule-${id}` : 'schedules'} ref={title} tabIndex={selected ? undefined : -1}>{heading}</h1>
-        {selected ? <BoardLink href={backHref}>Back to Schedules</BoardLink>
-          : <BoardLink href={'#' + new URLSearchParams(allProjects ? { scope: 'all' } : { project })}>Back to Tasks</BoardLink>}
+        {selected ? <BackLink href={backHref}>Back to Schedules</BackLink>
+          : <BackLink href={'#' + new URLSearchParams(allProjects ? { scope: 'all' } : { project })}>Back to Tasks</BackLink>}
       </div>
       {selected && resource.error?.status === 404 ? <p className="section-message" role="status">Schedule unavailable.</p>
         : <ResourceStatus resource={resource} label={label} />}

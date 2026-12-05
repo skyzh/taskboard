@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleX, MailCheck, Reply } from 'lucide-react'
-import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
+import { BackLink, BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import CompactWorkLine from './CompactWorkLine.jsx'
@@ -246,7 +246,7 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
       </ol>}
       <StableActionStatus message={notice?.message} receiptKey={notice} />
       {!row && page.data && <p className="section-message" role="status">This Inbox message is unavailable.</p>}
-      <BoardLink href={projectHref('#inbox', project || 'all')}>Return to Inbox</BoardLink>
+      <BackLink href={projectHref('#inbox', project || 'all')}>Return to Inbox</BackLink>
     </section>
   )
 }
