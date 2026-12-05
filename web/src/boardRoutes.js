@@ -28,6 +28,7 @@ const ticketKey = '[A-Z][A-Z0-9]{0,7}-' + number
 const documentRecord = `(?:[A-Z][A-Z0-9]{0,7}-)?${number}`
 const taskFragment = new RegExp(`^task-(${documentRecord})$`)
 const eventFragment = new RegExp(`^event-(${number})-log$`)
+const goalEventNumber = new RegExp(`^${number}$`)
 const scheduleFragment = new RegExp(`^schedule-(R-${number})$`)
 const entryKey = new RegExp(`^${ticketKey}$`)
 const namedRoutes = new Map(boardRoutes.filter(route => !route.path.includes(':')).map(route => [route.id, route.path]))
@@ -50,6 +51,13 @@ function makeLocation(pathname, params, anchor) {
 
 // Published links use both named fragments and query-only fragments. The router
 // uses page paths, with anchors reserved for sections within the matched page.
+function goalActivityAnchor(params) {
+  const event = params.get('goal-event')
+  if (!goalEventNumber.test(event || '')) return undefined
+  params.delete('goal-event')
+  return 'goal-event-' + event
+}
+
 export function legacyLocation(fragment) {
   const [name, query] = fragment.replace(/^#/, '').split(/\?(.*)/s, 2)
   const queryOnly = query === undefined && name.includes('=')
@@ -68,7 +76,8 @@ export function legacyLocation(fragment) {
   }
 
   const task = taskFragment.exec(name)
-  if (task) return makeLocation('/tickets/' + task[1], params)
+  if (task) return makeLocation('/tickets/' + task[1], params,
+    params.get('view') === 'goal' ? goalActivityAnchor(params) : undefined)
   const event = eventFragment.exec(name)
   if (event) return makeLocation('/activity/events/' + event[1], params)
   const schedule = scheduleFragment.exec(name)
@@ -82,6 +91,9 @@ export function legacyLocation(fragment) {
   if (name === 'reports-all') {
     params.set('scope', 'all')
     return makeLocation('/reports', params)
+  }
+  if (name === 'reports' && params.get('view') === 'goals') {
+    return makeLocation('/reports', params, goalActivityAnchor(params))
   }
   if (name === 'notifications-needs-me' || name === 'notifications-log') {
     params.set('view', name === 'notifications-log' ? 'log' : 'needs-me')

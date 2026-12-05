@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
-import { BackLink, BoardLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
+import { BackLink, BoardLink, useBoardLocation, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import DateCountStrip from './DateCountStrip.jsx'
 import EditToggle from './EditToggle.jsx'
@@ -37,6 +37,13 @@ const goalSortOptions = [
   ['created', 'Created date'],
   ['health', 'Goal health'],
 ]
+function matchesGoalEvent(eventId, requested) {
+  return Boolean(requested && String(eventId) === requested)
+}
+
+function reviewMatchesEvent(review, requested) {
+  return matchesGoalEvent(review.result?.event_id ?? review.completed_event_id, requested)
+}
 const goalHealthOrder = { pending_done: 0, overdue: 1, at_risk: 2, on_track: 3, unassessed: 4 }
 const goalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
@@ -473,14 +480,15 @@ function GoalRunWeek({ runs, finished }) {
   return <DateCountStrip days={days} label="Review and Advance runs by day" countName="goal run" />
 }
 
-export function GoalRuns({ runs, path, onChanged, hasReviewHistory, finished }) {
+export function GoalRuns({ runs, path, onChanged, hasReviewHistory, finished, targetRun, activityAnchor }) {
   return <section className="goal-section schedule-panel" aria-label="Goal run history">
     <h2>Run history</h2>
     <GoalRunWeek runs={runs} finished={finished} />
-    <details className="goal-run-details">
+    <details className="goal-run-details" open={targetRun ? true : undefined}>
       <summary>Run details</summary>
       <ol className="event-list" role="list">
-        {runs.map(run => <li className="event-row" key={run.key}>
+        {runs.map(run => <li className="event-row" key={run.key}
+          id={run === targetRun ? activityAnchor : undefined} tabIndex={run === targetRun ? -1 : undefined}>
           <h3>{run.includes_advance ? 'Advance with Review' : scheduleActions[run.action]}
             {run.due_at && <> due <Timestamp at={run.due_at} /></>}</h3>
           <GoalRunTiming run={run} />
@@ -502,16 +510,24 @@ function GoalReviewReceipts({ review }) {
   </details> : null
 }
 
-function GoalReviews({ reviews, path, mutationPath, revision, onChanged, runs }) {
+function GoalReviews({ reviews, path, mutationPath, revision, onChanged, runs, linkedReview, activityAnchor }) {
   const page = useLoadedPages(path + '/reviews', {}, revision, { firstPage: reviews })
   const decisions = new Map(runs.map(run => [run.key, run.final_report_decision]))
   const available = ![401, 403, 404].includes(page.error?.status)
-  const items = available ? page.data?.items : null
+  let items = available ? page.data?.items : null
+  if (available && linkedReview) {
+    items = [...(items || [])]
+    const matchingIndex = items.findIndex(review => review.key === linkedReview.key)
+    if (matchingIndex === -1) items.unshift(linkedReview)
+    else items[matchingIndex] = linkedReview
+  }
   return <section className="goal-section schedule-panel" aria-label="Goal review history">
     <h2>Reviews</h2>
     <ResourceStatus resource={page} label="goal reviews" />
     {items?.length ? <ol className="event-list" role="list">
-      {items.map(review => <li className="event-row goal-review" key={review.key}>
+      {items.map(review => <li className="event-row goal-review" key={review.key}
+        id={review.key === linkedReview?.key ? activityAnchor : undefined}
+        tabIndex={review.key === linkedReview?.key ? -1 : undefined}>
         <h3>{review.key.startsWith('final-review:') ? 'Final Review' : 'Review'} · {reviewStates[review.state]}</h3>
         {review.state === 'completed'
           ? !review.result?.at && <GoalRunTiming run={{ completed_at: review.completed_at, completed_event_id: review.completed_event_id }} />
@@ -621,7 +637,7 @@ function GoalOwnership({ goal, path, revision, refreshing, open, onChanged, onTr
 }
 
 function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, onTransferred, activity, evidence,
-  signedIn, backLink }) {
+  signedIn, backLink, activityEvent }) {
   useContentTitle(goal.title)
   const [ownershipOpen, setOwnershipOpen] = useState(false)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
@@ -629,6 +645,16 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   const finalReport = goal.outcome?.report
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
+  const targetRun = runs.find(run => (!goal.reviews || run.action !== 'review')
+    && matchesGoalEvent(run.completed_event_id, activityEvent))
+  const targetOutcome = matchesGoalEvent(goal.outcome?.event_id, activityEvent)
+  // The exact signed read preserves the difference between a blank result and a deleted receipt.
+  const reviewPath = signedIn && activityEvent && goal.reviews && !targetRun && !targetOutcome
+    ? queryPath(path + '/reviews', { event_id: activityEvent }) : null
+  const reviewLookup = useResource(reviewPath, revision)
+  const linkedReview = reviewLookup.data?.items?.find(review => reviewMatchesEvent(review, activityEvent))
+  const activityAnchor = activityEvent ? 'goal-event-' + activityEvent : undefined
+  const missingActivity = Boolean(activityAnchor && !targetRun && !targetOutcome && !linkedReview && !reviewLookup.pending)
   const showSchedules = Boolean(goal.schedules?.length || goal.idle_advance?.enabled || goal.work_setup || goal.can_edit)
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
@@ -643,12 +669,14 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   </div>
   const body = <div className="goal-detail">
     <div className="goal-detail-primary">
-      <section className="goal-section schedule-panel" aria-label="Goal outcome">
+      <section className="goal-section schedule-panel" aria-label="Goal outcome"
+        id={missingActivity ? activityAnchor : undefined} tabIndex={missingActivity ? -1 : undefined}>
         {!goal.ticket && <>
           {actions && <div className="ticket-heading-meta"><div className="ticket-heading-controls">{actions}</div></div>}
           <h1 id="reports">{title}</h1>
         </>}
         <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
+        {missingActivity && <p className="schedule-muted" role="status">This Goal activity is unavailable.</p>}
         {canTransfer && <GoalOwnership goal={goal} path={path} revision={revision}
           refreshing={refreshing} open={ownershipOpen} onChanged={onChanged} onTransferred={onTransferred} />}
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
@@ -662,7 +690,8 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
           Routine Explore is paused for {projectName || goal.project}. Scheduled Reviews and Advances follow their saved schedules.
         </p>}
         {nextRun && <p className="goal-next-run">Next {scheduleActions[nextRun.action]} <Timestamp at={nextRun.next_at} /></p>}
-        {goal.outcome ? <section className="goal-final-outcome">
+        {goal.outcome ? <section className="goal-final-outcome"
+          id={targetOutcome ? activityAnchor : undefined} tabIndex={targetOutcome ? -1 : undefined}>
           <h2>Final outcome</h2>
           <GoalEvidence evidence={goal.outcome} linkLabel="Final outcome activity" />
           {finalReport && finalReport.event_id !== goal.outcome.event_id && <section className="goal-final-report">
@@ -677,7 +706,8 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
       </section>
       <ResourceStatus resource={activity} label="goal activity" />
       {evidence && <GoalActivityEvidence goal={evidence} />}
-      {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} mutationPath={mutationPath} revision={revision} onChanged={onChanged} runs={runs} />}
+      {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} mutationPath={mutationPath} revision={revision}
+        onChanged={onChanged} runs={runs} linkedReview={linkedReview} activityAnchor={activityAnchor} />}
       {Boolean(goal.linked_work?.length) && <section className="goal-section schedule-panel" aria-label="Linked work">
         <h2>Linked work</h2>
         <DependencyGraph items={goal.linked_work_dependencies || []} contributors={goal.linked_work.map(work => ({
@@ -696,7 +726,8 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
     {(showSchedules || runs.length > 0) && <aside className="goal-detail-context record-context-panel" aria-label="Goal scheduling and runs">
       {showSchedules && <GoalSchedules goal={goal} path={mutationPath} onChanged={onChanged} signedIn={signedIn} />}
       {runs.length > 0 && <GoalRuns runs={runs} path={mutationPath} onChanged={onChanged}
-        hasReviewHistory={Boolean(goal.reviews)} finished={goal.state !== 'open'} />}
+        hasReviewHistory={Boolean(goal.reviews)} finished={goal.state !== 'open'}
+        targetRun={targetRun} activityAnchor={activityAnchor} />}
     </aside>}
   </div>
   return goal.ticket ? <>
@@ -748,7 +779,7 @@ export function GoalListRow({ goal, href, signedIn, projectName, original, showC
   </OverviewListRow>
 }
 
-const recentKinds = { review: ['Review', FileCheck], explore: ['Explore', Compass], state: ['State change', CircleDot] }
+const recentKinds = { review: ['Reviewed', FileCheck], explore: ['Advanced', Compass], state: ['State changed', CircleDot] }
 
 function RecentGoalActivity({ resource, project, route, goalTickets }) {
   const items = resource.data?.recent_activity?.filter(item =>
@@ -758,27 +789,30 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
     <h2 id="recent-goal-activity-title">Recent Goal activity</h2>
     <ResourceStatus resource={resource} label="recent Goal activity" />
     {items?.length === 0 && <p className="report-note">No recent Goal activity.</p>}
-    {items?.length > 0 && <ol className="goal-activity-list" role="list">
+    {items?.length > 0 && <ol className="event-list" role="list">
       {items.map(item => {
         const ticket = item.goal_id ? goalTickets.get(item.goal_id) : item.legacy_ticket
         const goalHref = ticket ? goalTicketHref(ticket, project, route)
           : goalsHref(project, item.goal_id, route)
-        const receipt = goalReceiptHref(item)
+        let href = goalHref
+        if (item.event_id) {
+          // Opening a Goal records an Activity event without a run or final outcome.
+          href = item.kind === 'state' && item.state === 'open' ? eventHref(item.event_id)
+            : goalHref + '&' + new URLSearchParams({ 'goal-event': item.event_id })
+        }
         const [label, Icon] = recentKinds[item.kind]
-        const actor = item.actor !== item.owner ? profileName(item.actor, item.actor_profile) : null
-        return <li className="goal-activity-row" key={`${item.goal_id || item.legacy_ticket}:${item.event_id}`}>
-          <h3><BoardLink href={goalHref}><MarkdownInline text={item.title} links={false} /></BoardLink></h3>
-          <p className="goal-list-meta">
-            <span className="goal-activity-kind">
-              <InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>
-              {receipt ? <BoardLink href={receipt}>{label} receipt</BoardLink> : label}
-            </span>
-            {item.kind === 'state' && Object.hasOwn(goalStates, item.state) && <strong>{goalStates[item.state]}</strong>}
-            {item.owner && <span>Owner <GoalPerson person={item.owner} profile={item.owner_profile} /></span>}
-            {actor && <span>By {actor}</span>}
-            {item.at && <ReportTime at={item.at} />}
-          </p>
-          {item.note && <p className="goal-review-note"><MarkdownInline text={item.note} links={false} /></p>}
+        return <li className="event-row ticket-event-row goal-activity-row" key={`${item.goal_id || item.legacy_ticket}:${item.event_id}`}>
+          <InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>
+          <div className="ticket-event-content">
+            <h3 className="activity-result"><BoardLink href={href}><MarkdownInline text={item.title} links={false} /></BoardLink></h3>
+            <p className="event-meta">
+              <span>{item.kind === 'state' ? goalStates[item.state] || label : label}</span>
+              {item.actor && <InlineProfile className="goal-activity-actor" nameClassName="goal-activity-actor-name"
+                name={profileName(item.actor, item.actor_profile)} avatarUrl={item.actor_profile?.avatar_url} />}
+              {item.at && <ReportTime at={item.at} />}
+            </p>
+            {item.note && <p className="goal-review-note"><MarkdownInline text={item.note} links={false} /></p>}
+          </div>
         </li>
       })}
     </ol>}
@@ -786,6 +820,8 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
 }
 
 export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, status, sort, signedIn, revision, onFilter, detailContext }) {
+  const board = useBoardLocation()
+  const activityEvent = /^#goal-event-([1-9][0-9]{0,18})$/.exec(board?.location.hash || '')?.[1]
   const navigate = useBoardNavigation()
   const requestedStatus = goalFilters.some(option => option.value === status) ? status : undefined
   const filter = requestedStatus || 'open'
@@ -841,8 +877,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const canonicalHref = !ticket && !page.pending && !page.error && showsDetail && detail.ticket
     ? goalTicketHref(detail.ticket, project, route) : null
   useEffect(() => {
-    if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: false, preserveHash: true })
-  }, [canonicalHref, navigate])
+    if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: Boolean(activityEvent), preserveHash: true })
+  }, [activityEvent, canonicalHref, navigate])
   const showsList = !selected && list.data && (!watching || activity.data)
   const context = new URLSearchParams(detailContext)
   const fromSearch = ticketSearchOrigin(context)
@@ -881,7 +917,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
     {showsDetail && <GoalDetail key={detail.goal_id} goal={detail} projectName={projectName(detail.project)} path={path}
       revision={revision} refreshing={page.pending} onChanged={page.retry} onTransferred={refreshTransferredGoal}
-      activity={activity} evidence={evidence} signedIn={signedIn} backLink={backLink} />}
+      activity={activity} evidence={evidence} signedIn={signedIn} backLink={backLink} activityEvent={activityEvent} />}
     {fallbackTicket && <>
       <TicketDetailHeading ticket={ticket} backLink={backLink} titleId={`task-${ticket}`}
         longTitle={fallbackTicket.title.length >= 70}>
