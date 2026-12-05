@@ -28,7 +28,7 @@ function recipientAsk(item) {
     && !item.handled_at && !item.canceled_at
 }
 
-export function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions }) {
+export function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions, submitClassName }) {
   const [answer, setAnswer] = useState(emptyAnswer)
   const [savingDefer, setSavingDefer] = useState(false)
   const incomplete = answerIsIncomplete(choices, answer, multiple)
@@ -54,7 +54,8 @@ export function AskReplyForm({ id, choices = [], multiple, pending, disabled, on
           <textarea name="answer" value={answer.note} rows={3} required disabled={pending}
             onChange={event => edit({ note: event.target.value })} />
         </label>}
-        {!actions && <button type="submit" disabled={incomplete || (disabled && !pending)}
+        {!actions && <button className={submitClassName} type="submit"
+          disabled={incomplete || (disabled && !pending)}
           aria-disabled={pending || undefined} aria-busy={pending || undefined}>Send reply</button>}
       </form>
       {actions && <InboxReceiptActions project={actions.project} revision={actions.revision}

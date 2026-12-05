@@ -165,8 +165,8 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     {inlineReply && <button className="acknowledgment-action unified-inbox-reply-toggle" type="button"
       aria-expanded={replyOpen} aria-controls={replyRegion} disabled={reading || savingDate}
       onClick={() => setReplyOpen(open => !open)}>
-      <Reply size={19} aria-hidden="true" />
-      <span>Answer</span>
+      {replyOpen ? <CircleX size={19} aria-hidden="true" /> : <Reply size={19} aria-hidden="true" />}
+      <span>{replyOpen ? 'Close' : 'Answer'}</span>
     </button>}
     {primary(false)}
     <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />
@@ -207,6 +207,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       {inlineReply && <>
         <div id={replyRegion} hidden={!replyOpen}>
           <AskReplyForm id={id} choices={item.choices} multiple={item.selection_mode === 'multiple'}
+            submitClassName="acknowledgment-action acknowledgment-reply"
             pending={reading} disabled={reading || savingDate || mutation.blocked}
             onAnswer={answerQuestion} onEdit={() => {
               if (mutation.feedback?.pendingRequest) mutation.clear()
