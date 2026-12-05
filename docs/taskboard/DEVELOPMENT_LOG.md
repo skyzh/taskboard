@@ -135,6 +135,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **Signed Reports Summary.** Load Goal settings and schedules in batches so showing more Goals does not require a separate read for each one. Keep the same Review, assessment, and Advance evidence.
 
+- **December 5, 06:00–12:00 UTC · Recent Goal contributors in Active Summary.** Use the existing unique legacy-ticket key to find a migrated Goal while checking recent completion receipts. On one fixed development snapshot, public handler medians fell from 224 to 136 ms in Project T and from 360 to 224 ms across projects, with identical responses. [Measured result](https://skyzh-raspi-ts.chi-net.skyzh.xyz/tasks/#event-68748-log)
+
 - **Goal Activity on SQLite.** Check prior ownership on the Goal’s own ticket when loading the latest completed Review. Large boards can load the same signed Review evidence without repeatedly searching unrelated Activity.
 
 - **Inbox work priority.** The Next actionable work row shows the selected ticket's High, Normal, or Low priority. Questions continue to show the Ask's effective priority.
