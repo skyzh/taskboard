@@ -523,9 +523,9 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   column-gap: .45rem;
 }
 .task-row-heading:has(> .priority-cue) > :not(a, .static-task-title, .priority-cue) { grid-column: 1 / -1; }
-.task-row-heading > :is(a, .static-task-title), .outcome-title > a, .goal-row-title { color: var(--ink); font-weight: var(--weight-emphasis); text-decoration: none; text-wrap: pretty; }
+.task-row-heading > :is(a, .static-task-title), .outcome-title > a, .goal-activity-list .goal-row-title { color: var(--ink); font-weight: var(--weight-emphasis); text-decoration: none; text-wrap: pretty; }
 .task-row-heading > .navigation-link .navigation-label { font-weight: inherit; }
-.task-row-heading > a:hover, .outcome-title > a:hover, :is(.goal-row-title, .goal-row-ticket):hover { color: var(--green); text-decoration: underline; }
+.task-row-heading > a:hover, .outcome-title > a:hover, .goal-activity-list :is(.goal-row-title, .goal-row-ticket):hover { color: var(--green); text-decoration: underline; }
 .compact-queue-rows .task-row-heading > a {
   display: -webkit-box;
   -webkit-box-orient: vertical;
