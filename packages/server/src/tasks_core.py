@@ -1897,14 +1897,15 @@ def reference_fields(task, steps, history):
             yield from audit["previous"].values()
 
 
-def resolve_task_references(db, task_id, fields, board_url, *, principal=None):
+def resolve_task_references(db, task_id, fields, board_url, *, principal=None, link_fields=(), pasted_urls=None):
     """Resolve authored references without reading private requests or evidence."""
     board = urlsplit(board_url)
     keys = dict.fromkeys(
         key
-        for field in fields
+        for field_group, collected_urls in ((fields, pasted_urls), (link_fields, None))
+        for field in field_group
         if isinstance(field, str)
-        for key in references.ticket_keys(field, board)
+        for key in references.ticket_keys(field, board, pasted_urls=collected_urls)
     )
     if not keys:
         return []
@@ -1955,12 +1956,14 @@ def task_links(db, task, steps, board_url, history=None, *, principal=None, excl
     fields = list(reference_fields(task, steps, history))
     evidence = [pair for event in history for pair in json.loads(event["links"])]
     sources = list(watches.explicit_source_links(db, task["id"]))
-    related = resolve_task_references(db, task["id"], (
-        *fields, *(url for _, url in evidence), *(source.url for source in sources)
-    ), board_url, principal=principal)
+    pasted_urls = []
+    related = resolve_task_references(
+        db, task["id"], fields, board_url, principal=principal, pasted_urls=pasted_urls,
+        link_fields=(*(url for _, url in evidence), *(source.url for source in sources)),
+    )
 
     seen = {match[0] for source in sources if (match := references.pasted_source(source.url))}
-    pasted = ((None, url) for field in fields if isinstance(field, str) for url in references.urls(field))
+    pasted = ((None, url) for url in pasted_urls)
     for label, url in (*evidence, *pasted):
         match = references.pasted_source(url)
         if match is not None and match[0] not in seen and source_exclusion(url) not in excluded:
