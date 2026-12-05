@@ -389,9 +389,11 @@ def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None, i
     if include_assessment:
         assessment_fields = """,
                assessment.id AS assessment_event_id, assessment.at AS assessment_at,
-               assessment.context AS assessment_context, native.state AS native_state"""
+               assessment.context AS assessment_context, native.state AS native_state,
+               setup.value AS native_work_setup"""
         assessment_joins = f"""
         LEFT JOIN goal_outcomes AS native ON native.legacy_task_id = tasks.id AND native.project = tasks.project_prefix
+        LEFT JOIN board_settings AS setup ON setup.key = 'goal:' || native.goal_id || ':work_setup'
         {assessment_join("tasks")}"""
     return db.execute(f"""
         SELECT tasks.id, tasks.project_prefix, tasks.project_number, tasks.dri AS owner, tasks.title AS summary, tasks.priority,
@@ -570,7 +572,8 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
                      signed_summary=False, principal=None, review_evidence=None):
     summaries = {}
     review_summaries = {}
-    today = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC).date().isoformat()
+    now = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC)
+    today = now.date().isoformat()
     rows = list(goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True))
     pending = pending_legacy_reviews(db, project, principal, rows, today)
     deleted = activity_deletions.deleted_ids(db, (row["assessment_event_id"] for row in rows
@@ -590,8 +593,10 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
             "health_status": "pending_done" if health == "overdue" and row["id"] in pending else health,
         }
         if signed_summary:
+            setup = json.loads(row["native_work_setup"]) if row["native_work_setup"] is not None else None
+            idle = row["stopping_criterion"] is not None and (setup is None or setup["advance_mode"] == "idle")
             summary.update(project=row["project_prefix"], state="open", priority=row["priority"],
-                           advance_mode="idle" if active_exploration_criterion(db, row["id"]) is not None else None)
+                           advance_mode="idle" if idle else None)
         summaries.setdefault(row["owner"], []).append(summary)
         if include_latest_review and (
             signed_summary
@@ -599,7 +604,7 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
         ):
             review_summaries[row["id"]] = summary
     if review_summaries:
-        from tasks_goal_cadence import completed_schedule_reviews, first_ticket_review_at
+        from tasks_goal_cadence import completed_schedule_reviews, first_ticket_review_dates
 
         receipts = completed_schedule_reviews(db, tuple(review_summaries), limit=1, visible_only=signed_summary)
         evidence = review_evidence(receipts) if review_evidence is not None else {}
@@ -609,12 +614,17 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
             )
         if signed_summary:
             deleted_events = activity_deletions.deleted_ids(db, (row["event_id"] for row in rows))
+            first_reviews = first_ticket_review_dates(db, [
+                row for row in rows
+                if (summary := review_summaries.get(row["id"])) is not None
+                and not summary.get("latest_review") and not summary["assessment"]
+            ], now)
             for row in rows:
                 summary = review_summaries.get(row["id"])
                 if summary is None:
                     continue
-                if not summary.get("latest_review") and not summary["assessment"]:
-                    summary["first_review_at"] = first_ticket_review_at(db, row)
+                if row["id"] in first_reviews:
+                    summary["first_review_at"] = first_reviews[row["id"]]
                 if row["event_id"] not in deleted_events:
                     summary["last_activity_at"] = row["at"]
     return summaries

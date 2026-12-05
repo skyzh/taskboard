@@ -113,8 +113,8 @@ def _timing(schedule):
     return {key: schedule[key] for key in ("cadence_hours", "anchor_at")}
 
 
-def present(db, goal, schedules, *, legacy_idle):
-    stored = read_work_setup(db, goal["goal_id"])
+def present(db, goal, schedules, *, legacy_idle, summary=None):
+    stored = summary.work_setup if summary is not None else read_work_setup(db, goal["goal_id"])
     if stored is None:
         review = _select(schedules, "review")
         advance = _select(schedules, "advance")
@@ -129,10 +129,10 @@ def present(db, goal, schedules, *, legacy_idle):
         advance = by_id.get(stored.get("advance_schedule_id"))
         if mode is None and (scheduled := _active_advance(schedules)):
             owner, mode, advance = "agent", scheduled["cadence"], scheduled
-    criterion = (
-        exploration_criterion(db, goal["legacy_task_id"])
-        if mode == "idle" and goal["legacy_task_id"] is not None else None
-    )
+    criterion = None
+    if mode == "idle" and goal["legacy_task_id"] is not None:
+        criterion = (summary.criterion if summary is not None
+                     else exploration_criterion(db, goal["legacy_task_id"]))
     return {
         "advance_owner": owner,
         "advance_mode": mode,
