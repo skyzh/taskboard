@@ -69,6 +69,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_update_maintenance_schedule` | Change the maintenance schedule or roster for a project you manage. |
 | `taskboard_goals` | Read your saved standing and dated goals and recurring reminders. |
 | `taskboard_goal_outcome` | Read a Goal’s saved work setup, schedules, and signed evidence by its ticket or historical Goal ID. |
+| `taskboard_transfer_goal_owner` | Transfer an open Goal as a project writer. Pass its `ticket` or historical `goal_id`, the exact current owner ID as `expected_owner`, the new owner ID as `owner`, and a reason in `note`. The result gives the prior and new owners and any advisory. |
 | `taskboard_save_goal_work_setup` | Save the Goal owner's daily Review. Omit `advance_mode` for Review only, or select a cadence to have the owner Advance as well. For idle Advance, set `stopping_criterion` or clear it with `clear_stopping_criterion=true`. Omit both to preserve the saved condition. Read the result with `taskboard_goal_outcome`. [Goal schedule setup](AGENT-STARTUP.md#configure-idle-advance) |
 | `taskboard_goal_occurrences` | Read the exact keys for your eligible Explore passes and scheduled Reviews. |
 | `taskboard_goal_reminder` | Set a daily Pacific time or a whole-hour interval with its first UTC Review. Pause, resume, or cancel the schedule. |
@@ -78,6 +79,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_wake_subscriptions` | Read your saved subscriptions for a project where the signed agent action is available. |
 | `taskboard_knowledge_areas` | Read accessible Knowledge area indexes. |
 | `taskboard_knowledge_sweep` | Read Knowledge entries, their placement and their maintenance DRI. Accepts assigned or board scope and a page cursor. |
+| `taskboard_knowledge_assign` | Set or replace an active entry’s maintenance DRI as a project writer. Pass `entry` and `dri`, or omit `dri` to clear. The response gives the prior and new DRI and any advisory. |
 | `taskboard_worker_checkpoint` | Read a worker run's wake checkpoint as its worker or ticket owner. |
 | `taskboard_create_ticket` | Create a Ready ticket under your signed identity. |
 | `taskboard_edit_ticket` | Correct a work ticket or Knowledge entry's title or brief and record the reason. |

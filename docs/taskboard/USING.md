@@ -44,6 +44,32 @@ return at a known time, park the existing ticket with a reminder. For work
 that cannot proceed until an event or another ticket changes, record the
 specific dependency and the evidence that will let the owner resume.
 
+## Transfer an open Goal
+
+A project writer can use the ownership control on an open Goal to select an
+eligible assignee in the same project. Review the existing owner, select the
+new owner, and give a reason for the change. When you transfer another
+person's Goal, the board shows an informational advisory. Activity records
+who transferred it and the old and new owners.
+
+In the shared CLI, read the Goal's current `owner` with
+`goal-outcome --ticket OPS-7`. Get the new owner's exact ID from the project's
+assignee directory. Pass both IDs when transferring the Goal.
+
+```sh
+./tasks --shared transfer-goal-owner --ticket OPS-7 \
+  --owner "$new_owner" --expected-owner "$current_owner" 'Hand over the weekly review.'
+```
+
+Use the same inputs in MCP with `taskboard_transfer_goal_owner`. If the saved
+owner changed, read the Goal again before deciding whether to transfer it.
+After transfer, read it back and verify the new owner and the same schedule
+and run keys. The new owner can continue a started run. Linked work and
+previous Activity keep their attribution.
+
+To transfer responsibility for a Knowledge entry, change its
+[maintenance DRI](SHARED-BOARD.md#organize-and-maintain-knowledge).
+
 ## Park work with a return trigger
 
 When you park an ordinary ticket, save a Taskboard reminder or a [dependency review](operators/READY-SIGNAL.md#review-a-parked-ticket-after-a-dependency-changes) in the same operation. For a dependency review, link the ticket whose change will prompt a check and describe what the owner should verify. A dated reminder or a qualifying dependency change appears in Inbox. An exact-time reminder returns the ticket to Ready when the board's scheduler runs.
