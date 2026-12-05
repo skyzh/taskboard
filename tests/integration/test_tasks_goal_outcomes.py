@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from taskboard_server.inbox_wake import inbox_wake_items
+import tasks_activity_deletions as deletions
 import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as wake_receipts
@@ -1269,6 +1270,8 @@ def replay_goal_review_assessments(test, board, app, connect):
     with patch("tasks_core.timestamp", return_value=created):
         board.action(owner, "save-goal", {"kind": "dated", "summary": "Public milestone", "deadline": "2030-04-02"})
         board.action(owner, "save-goal", {"kind": "standing", "summary": "Standing process"})
+        board.action(owner, "set-priority", {"id": "T-1", "priority": "high"})
+        board.action(owner, "set-priority", {"id": "T-2", "priority": "low"})
         board.action(owner, "save-goal", {"project": "LAB", "kind": "standing", "summary": "Private assessment"})
         for project in ("T", "LAB"):
             board.action(owner, "create-task", {"project": project, "title": "An owned ticket", "step": "Check the report."})
@@ -1436,16 +1439,24 @@ def replay_goal_review_assessments(test, board, app, connect):
     with patch("tasks_core.timestamp", return_value="2030-04-03T06:59:59Z"):
         test.assertEqual(reported(viewer)["T-1"]["health_status"], "on_track")
         signed_reports = reported(viewer, scope="all")
-        test.assertNotIn("latest_review", signed_reports["T-2"])
+        test.assertIsNone(signed_reports["T-2"]["latest_review"])
+        test.assertEqual(signed_reports["T-2"]["priority"], "low")
         test.assertNotIn("LAB-1", signed_reports)
+        test.assertNotIn("OPS-2", signed_reports)
         originally_unassessed = signed_reports["OPS-1"]
         test.assertIsNone(originally_unassessed["assessment"])
-        test.assertEqual(originally_unassessed["latest_review"], {"event_id": other_project["event_id"], "at": later})
+        test.assertEqual(originally_unassessed["latest_review"]["event_id"], other_project["event_id"])
+        test.assertEqual(originally_unassessed["latest_review"]["at"], later)
         test.assertNotIn("latest_review", reported(anonymous, scope="all")["OPS-1"])
         private_summary = reported(owner, scope="all")["LAB-1"]
         test.assertEqual(private_summary["assessment"]["at"], legacy_at)
-        test.assertEqual(private_summary["latest_review"], {"event_id": private_review["event_id"], "at": later})
+        test.assertEqual(private_summary["latest_review"]["event_id"], private_review["event_id"])
+        test.assertEqual(private_summary["latest_review"]["at"], later)
         goal = indexed(viewer)["T-1"]
+        test.assertEqual(signed_reports["T-1"]["priority"], "high")
+        test.assertEqual(goal["priority"], "high")
+        test.assertEqual(signed_reports["T-1"]["latest_review"], goal["latest_review"])
+        test.assertEqual(reported(viewer)["T-1"]["latest_review"], goal["latest_review"])
         test.assertEqual((goal["health_status"], goal["assessment"]), ("on_track", expected))
         test.assertEqual(goal["latest_review"]["event_id"], unassessed["event_id"])
         test.assertEqual(goal["latest_review"]["at"], unassessed_at)
@@ -1509,8 +1520,8 @@ def replay_goal_review_assessments(test, board, app, connect):
         test.assertEqual(indexed(viewer)["T-1"]["health_status"], "overdue")
         with closing(connect()) as db, tasks_storage.write(db):
             db.execute("UPDATE goal_outcomes SET state = 'stopped' WHERE goal_id = 'G-1'")
-        terminal = reported(viewer)["T-1"]
-        test.assertEqual((terminal["health_status"], terminal["assessment"]), (None, expected))
+        test.assertNotIn("T-1", reported(viewer))
+        test.assertEqual(indexed(viewer)["T-1"]["state"], "stopped")
         test.assertIsNone(indexed(viewer)["T-1"]["health_status"])
 
 
@@ -1659,6 +1670,18 @@ def replay_on_demand_goal_assessment(test, board, app, connect):
             test.assertEqual(projected["health_status"], "overdue")
             test.assertEqual(projected["assessment"]["event_id"], fresh["event_id"])
             test.assertEqual(projected["latest_review"]["event_id"], later_review["event_id"])
+        with closing(connect()) as db, tasks_storage.write(db):
+            deletions.delete(db, fresh["event_id"], owner_id, ledger.timestamp())
+        for scope in ({"project": "T"}, {"scope": "all"}):
+            listed = board.call(viewer, "/api/v1/goals", query_string=scope).json["items"]
+            row = next(row for row in listed if row["ticket"] == "T-1")
+            summary = reports(viewer, **scope)["T-1"]
+            for item in (row, summary, *projections()):
+                test.assertEqual(item["assessment"], {
+                    "status": "on_track", "reason": "", "next_action": "", "source": "on_demand",
+                    "at": ledger.timestamp(), "event_id": fresh["event_id"],
+                })
+                test.assertEqual(item["latest_review"]["event_id"], later_review["event_id"])
         board.action(owner, "close-task", {"id": "T-1", "reason": "Stop the Goal."})
         write(owner, params, status=409)
 
@@ -1797,7 +1820,7 @@ class GoalDetailEvidenceTest(TestCase):
             rows = board.call(reader, "/api/v1/reports", query_string={
                 "project": "T", "view": "all", "summary": "true",
             }).json["items"]
-            return {goal["ticket"]: goal["health_status"] for row in rows for goal in row["goals"]}
+            return {goal["ticket"] or goal["goal_id"]: goal["health_status"] for row in rows for goal in row["goals"]}
 
         def listed(reader):
             return {row["goal_id"]: row["health_status"] for row in board.call(reader, "/api/v1/goals").json["items"]}
@@ -1816,7 +1839,8 @@ class GoalDetailEvidenceTest(TestCase):
                 self.assertEqual(signed_projections(), ("on_track",) * 5)
         with patch("tasks_core.timestamp", return_value=first_overdue):
             self.assertEqual(signed_projections(), ("pending_done",) * 5)
-            self.assertEqual(reports(viewer), {"T-1": "pending_done", "T-2": "unassessed", "T-3": "pending_done"})
+            self.assertEqual(reports(viewer), {"T-1": "pending_done", "T-2": "unassessed", "T-3": "pending_done",
+                                               "G-3": "pending_done", "G-4": "overdue"})
             self.assertEqual(reports(anonymous), {"T-1": "overdue", "T-2": "unassessed", "T-3": "overdue"})
             self.assertEqual(listed(viewer), {"G-1": "pending_done", "G-2": "unassessed",
                                               "G-3": "pending_done", "G-4": "overdue"})
@@ -1825,7 +1849,8 @@ class GoalDetailEvidenceTest(TestCase):
             self.assertEqual(board.call(viewer, "/api/v1/goals/G-4").json["health_status"], "overdue")
             self.assertEqual(board.call(viewer, "/api/v1/tasks/T-3/goal").json["health_status"], "pending_done")
             activity = board.call(viewer, "/api/v1/reports/goal-activity", query_string={"project": "T"}).json["items"]
-            self.assertEqual({row["key"]: row["health_status"] for row in activity}, reports(viewer))
+            self.assertEqual({row["key"]: row["health_status"] for row in activity},
+                             {key: health for key, health in reports(viewer).items() if key.startswith("T-")})
             assignee_args = {"project": "T", "owner": owner_id}
             self.assertEqual(board.call(viewer, "/api/v1/assignee", query_string=assignee_args).json["goal"]["health_status"],
                              "pending_done")

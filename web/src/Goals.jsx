@@ -6,6 +6,7 @@ import DateCountStrip from './DateCountStrip.jsx'
 import EditToggle from './EditToggle.jsx'
 import { goalReviewOnlyAdvisory } from './DriGoal.jsx'
 import GoalActivityEvidence from './GoalActivity.jsx'
+import GoalRow, { GoalEvidenceDate } from './GoalRow.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import TicketWatchControl, { ticketWatchMode } from './TicketWatchControl.jsx'
@@ -651,7 +652,11 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
         {canTransfer && <GoalOwnership goal={goal} path={path} revision={revision}
           refreshing={refreshing} open={ownershipOpen} onChanged={onChanged} onTransferred={onTransferred} />}
         <ReportGoalHealth label="Goal health" status={goal.health_status} assessment={goal.assessment}
-          review={goal.latest_review ?? goal.assessment} showPreviousAssessment />
+          showReview={false} showAssessment={false}>
+          <GoalEvidenceDate evidence={goal.latest_review} label="Reviewed" detail />
+          {Date.parse(goal.assessment?.at) !== Date.parse(goal.latest_review?.at) &&
+            <GoalEvidenceDate evidence={goal.assessment} label="Assessed" detail />}
+        </ReportGoalHealth>
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
         {goal.state === 'open' && goal.routine_explore_paused && <p className="schedule-muted">
           Routine Explore is paused for {projectName || goal.project}. Scheduled Reviews and Advances follow their saved schedules.
@@ -916,7 +921,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
         {items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
           {items.map(goal => {
             const source = goal.goal_id ? goal.ticket : goal.key
-            return <GoalListRow key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
+            const Row = signedIn ? GoalRow : GoalListRow
+            return <Row key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
               original={!goal.goal_id} projectName={project ? undefined : projectName(goal.project)}
               showCreated={order === 'created'} showState={filter === 'all'}
               href={source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)} />

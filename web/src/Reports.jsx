@@ -13,6 +13,7 @@ import { TaskRows } from './WorkRow.jsx'
 import { groupOutcomes } from './Overview.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import GoalRow from './GoalRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import RequestKind from './RequestKind.jsx'
@@ -105,8 +106,16 @@ function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, public
         </div>
       )}
       <ul className="report-goals" role="list">
-        {goals.map(({ kind, summary, deadline, ticket, public_url: source, health_status: status, assessment,
-          latest_review: review }) => {
+        {goals.map(goal => {
+          const { kind, summary, deadline, ticket, public_url: source, health_status: status, assessment,
+            latest_review: review } = goal
+          if (!publicPreview && goal.state) {
+            const route = { agent: owner, from }
+            const href = ticket ? goalTicketHref(ticket, goalScope, route)
+              : goalsHref(goalScope, goal.goal_id, route)
+            return <GoalRow key={goal.goal_id || ticket} goal={goal} summary
+              href={href} heading={Heading === 'h3' ? 'h4' : 'h5'} />
+          }
           const label = ticket == null ? summary : (
             <><span className="ticket-id">{taskLabel(ticket)}</span>{' '}<span>{summary}</span></>
           )

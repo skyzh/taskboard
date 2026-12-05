@@ -1119,6 +1119,85 @@ class BoardQueries:
                 evidence[event_id]["assessment"] = assessment
         return evidence
 
+    def signed_goal_rows(self, records, project, *, owner=None, include_work=True, answer_projection=None):
+        if not records:
+            return []
+        now = goal_outcomes.outcome_timestamp()
+        today = now.astimezone(PACIFIC).date().isoformat()
+        anchors = [{"id": row["legacy_task_id"]} for row in records
+                   if row["state"] == "open" and row["legacy_task_id"] is not None]
+        _, completions, _ = goal_cadence.review_history(self.db, anchors)
+        evidence = partial(self.goal_event_evidence, answer_projection=answer_projection)
+        latest = goal_list_evidence.latest_reviews(
+            self.db, project, self.principal, goal_ids=[row["goal_id"] for row in records], event_evidence=evidence,
+        )
+        native_ids = [row["goal_id"] for row in records if row["legacy_task_id"] is None]
+        assessments = goal_list_evidence.native_assessments(
+            self.db, project, self.principal, goal_ids=native_ids,
+        ) if native_ids else {}
+        deleted_assessments = activity_deletions.deleted_ids(
+            self.db, (row["assessment_event_id"] for row in records if row["assessment_event_id"] is not None),
+        )
+        pending = set()
+        if any(row["state"] == "open" and row["deadline"] and row["deadline"] < today for row in records):
+            pending, _ = goal_list_evidence.pending_first_review_ids(
+                self.db, project, self.principal, today, owner=owner,
+            )
+        items = []
+        for row in records:
+            item = goal_outcomes.presented(
+                self.db, row, self.principal, now, legacy_completions=completions, include_work=include_work,
+                deleted_assessments=deleted_assessments,
+            )
+            goal_id = row["goal_id"]
+            if row["legacy_task_id"] is None:
+                assessment = assessments.get(goal_id)
+                item.update(assessment=assessment, health_status=goals.health_status(
+                    assessment, item["deadline"], open_goal=item["state"] == "open", today=today,
+                ))
+            if goal_id in pending and item["health_status"] == "overdue":
+                item["health_status"] = "pending_done"
+            setup = goal_work_setup.present(self.db, row, item["schedules"], legacy_idle=item["idle_advance"]["enabled"])
+            mode = setup["advance_mode"]
+            actions = {schedule["action"] for schedule in item["schedules"] if schedule["state"] == "active"}
+            enabled = mode == "idle" or (mode == "with_review" and "review" in actions) or (
+                mode in ("daily", "interval") and "advance" in actions
+            )
+            item["advance_mode"] = mode if row["state"] == "open" and enabled else None
+            item["first_review_at"] = next((schedule["next_at"] for schedule in item["schedules"]
+                if schedule["action"] == "review" and schedule["state"] == "active" and schedule["next_at"]), None)
+            item["latest_review"] = latest.get(goal_id)
+            if row["state"] != "open" and not item["latest_review"] and not item["assessment"]:
+                outcome = goal_outcomes.presented_outcome(self.db, row, self.principal, evidence)
+                if outcome and not activity_deletions.contains(self.db, outcome["event_id"]):
+                    item["lifecycle_evidence"] = {key: outcome[key] for key in ("event_id", "at")}
+            items.append(item)
+        return items
+
+    def signed_summary_goals(self, project, people, legacy, *, answer_projection=None):
+        records = goal_outcomes.listing(self.db, project, self.principal, owners=people, open_only=True)
+        legacy_tickets = {goal["ticket"] for rows in legacy.values() for goal in rows}
+        records = [row for row in records if row["legacy_task_id"] is None or (
+            f'{row["project"]}-{row["source_ticket_number"] or row["legacy_task_id"]}' in legacy_tickets
+        )]
+        items = self.signed_goal_rows(records, project, include_work=False, answer_projection=answer_projection)
+        by_ticket = {item["ticket"]: item for item in items if item["ticket"] is not None}
+        fields = ("goal_id", "project", "title", "state", "deadline", "priority", "health_status", "assessment",
+                  "advance_mode", "first_review_at", "last_activity_at", "latest_review")
+        for rows in legacy.values():
+            for goal in rows:
+                item = by_ticket.get(goal["ticket"])
+                if item:
+                    goal.update({field: item[field] for field in fields if field in item})
+        for row, item in zip(records, items, strict=True):
+            if row["legacy_task_id"] is None:
+                legacy.setdefault(row["owner"], []).append({
+                    **{field: item[field] for field in fields if field in item},
+                    "ticket": None, "kind": "standing" if row["deadline"] is None else "original",
+                    "summary": row["title"],
+                })
+        return legacy
+
     def wait_starts(self, rows):
         return ledger.wait_starts(self.db, rows)
 
@@ -3501,6 +3580,12 @@ class BoardQueries:
         if local_dris:
             owner_source += " UNION SELECT actor FROM local_dris WHERE project = ?"
             owner_args += (project,)
+        if summary_view and self.principal is not None:
+            owner_source += """
+                UNION SELECT owner FROM goal_outcomes
+                WHERE project = ? AND legacy_task_id IS NULL AND state = 'open'
+            """
+            owner_args += (project,)
         if roster:
             owner_args = tuple(names)
             if personal_owner and personal_owner not in names:
@@ -3731,10 +3816,16 @@ class BoardQueries:
         def render(visible, *, combining=False):
             people = [row["dri"] for row in visible]
             directory = profiles.visible_by_keys(self.db, people, self.base)
+            signed_summary = bool(summary_view and self.principal is not None)
             goal_summaries = goals.report_summaries(
                 self.db, project, people, exclude_watched_by=watcher, include_latest_review=self.principal is not None,
-                include_standing_reviews=bool(summary_view), principal=self.principal,
+                signed_summary=signed_summary, principal=self.principal,
+                review_evidence=partial(self.goal_event_evidence, answer_projection=answer_projection) if signed_summary else None,
             )
+            if signed_summary:
+                goal_summaries = self.signed_summary_goals(
+                    project, people, goal_summaries, answer_projection=answer_projection,
+                )
             summaries = {}
             if summary_view and (active_people := [row["dri"] for row in visible if row["task_count"]]):
                 candidates = self.summary_report_candidates(
@@ -3862,7 +3953,8 @@ class BoardQueries:
         context = "events.context" if ledger.has_event_context(self.db) else "'{}'"
         rows = self.db.execute(
             f"""
-            SELECT tasks.id, {TASK_REFERENCE} AS key, tasks.dri AS owner, tasks.title AS summary,
+            SELECT tasks.id, {TASK_REFERENCE} AS key, tasks.dri AS owner, tasks.title AS summary, tasks.priority,
+                   tasks.project_prefix, tasks.project_number,
                    goal.kind, goal.deadline, exploration.value IS NOT NULL AS keep_exploring,
                    events.id AS event_id, events.action, events.state,
                    events.at, events.note, events.links, {context} AS context,
@@ -3885,9 +3977,11 @@ class BoardQueries:
             """, (project, *filter_args),
         )
         goals_by_id = {}
+        task_rows = {}
         for event, review in goals.review_events(rows):
             number = event["id"]
             if number not in goals_by_id:
+                task_rows[number] = event
                 goals_by_id[number] = {
                     **{key: event[key] for key in ("id", "key", "owner", "summary", "kind", "deadline")},
                     "project": project, "state": None, "starts": 0, "completed_checks": 0,
@@ -3895,6 +3989,8 @@ class BoardQueries:
                     "created_at": None, "last_completed_at": None, "outcomes": deque(maxlen=GOAL_OUTCOME_LIMIT),
                 }
             row = goals_by_id[number]
+            if self.principal is not None and event["at"] is not None and event["activity_visible"]:
+                row["last_activity_at"] = event["at"]
             if event["action"] == "add" and row["created_at"] is None:
                 row["created_at"] = event["at"]
             if event["action"] is not None and event["action"] != "log":
@@ -3920,7 +4016,7 @@ class BoardQueries:
         health = {summary["ticket"]: summary for group in summaries.values() for summary in group}
         latest_reviews = {}
         if self.principal is not None:
-            receipts = goal_cadence.completed_schedule_reviews(self.db, tuple(goals_by_id), limit=1)
+            receipts = goal_cadence.completed_schedule_reviews(self.db, tuple(goals_by_id), limit=1, visible_only=True)
             evidence = self.goal_event_evidence(receipts)
             latest_reviews = {
                 receipt["task_id"]: {key: evidence[receipt["id"]][key] for key in ("event_id", "at", "note", "url")}
@@ -3937,6 +4033,12 @@ class BoardQueries:
             row["health_status"] = summary.get("health_status")
             if self.principal is not None:
                 row.update(assessment=assessment, latest_review=latest_reviews.get(number))
+                row["priority"] = task_rows[number]["priority"]
+                row["advance_mode"] = "idle" if (
+                    row["state"] == "open" and goals.active_exploration_criterion(self.db, number) is not None
+                ) else None
+                if row["state"] == "open" and not row["latest_review"] and not assessment:
+                    row["first_review_at"] = goal_cadence.first_ticket_review_at(self.db, task_rows[number])
             elif assessment is not None:
                 row["assessment"] = {"status": assessment["status"]}
         return {"items": list(goals_by_id.values())}
