@@ -1,0 +1,204 @@
+// Force layout and Pixi drawing adapted from Quartz Graph View, MIT licensed.
+// https://github.com/quartz-community/graph/blob/340e689ee9dec817103a0571330a264c9088eeaa/src/components/scripts/graph.inline.ts
+// Copyright (c) 2026 Quartz Community. See ../public/assets/licenses/quartz-graph.LICENSE.
+import { drag, forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, pointer, select, zoom, zoomIdentity } from 'd3'
+import { Application, Container, Graphics, Text } from 'pixi.js'
+
+function numberColor(style, name) {
+  return Number.parseInt(style.getPropertyValue(`--graph-${name}`).trim().slice(1), 16)
+}
+
+export async function mountKnowledgeGraph(host, data, { signal, links, reduceMotion }) {
+  const nodes = [data.center, ...data.nodes].map(record => ({
+    ...record, degree: 0, element: links.get(record.id),
+  }))
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const edges = data.edges.map(({ from, to }) => {
+    const source = byId.get(from)
+    const target = byId.get(to)
+    source.degree += 1
+    target.degree += 1
+    return { source, target }
+  })
+  const radius = node => 2 + Math.sqrt(node.degree)
+  const style = getComputedStyle(host)
+  const color = name => numberColor(style, name)
+  const size = () => [host.clientWidth, host.clientHeight]
+  let [width, height] = size()
+  const app = new Application()
+  await app.init({
+    width, height, antialias: true, backgroundAlpha: 0,
+    resolution: window.devicePixelRatio || 1, autoDensity: true, autoStart: false,
+    preference: ['webgl', 'canvas'], eventMode: 'none',
+  })
+  if (signal.aborted) {
+    app.destroy(true, { children: true })
+    return null
+  }
+  const canvas = app.canvas
+  host.append(canvas)
+  canvas.setAttribute('aria-hidden', 'true')
+  const stage = new Container()
+  const regularEdges = new Graphics()
+  const activeEdges = new Graphics()
+  const circles = new Container()
+  const labels = new Container()
+  const keyboardRing = new Graphics()
+  stage.addChild(regularEdges, activeEdges, circles, keyboardRing, labels)
+  app.stage.addChild(stage)
+
+  for (const node of nodes) {
+    node.circle = new Graphics().circle(0, 0, radius(node))
+    if (node.id === data.center.id) node.circle.fill(color('current'))
+    else if (node.type === 'ticket') node.circle.fill(color('background')).stroke({ color: color('ring'), width: 2 })
+    else node.circle.fill(color('neighbor'))
+    circles.addChild(node.circle)
+  }
+
+  const simulation = forceSimulation(nodes)
+    .force('charge', forceManyBody().strength(-50))
+    .force('center', forceCenter().strength(0.3))
+    .force('link', forceLink(edges).distance(30))
+    .force('collide', forceCollide().radius(radius).iterations(3))
+  let transform = zoomIdentity
+  let hovered = null
+  let focused = null
+  let dragging = false
+  let frame = 0
+  let gestureStart
+
+  function ensureLabel(node) {
+    if (node.label) return node.label
+    node.label = new Text({
+      text: node.element?.querySelector('[data-graph-title]').textContent || node.title,
+      style: { fontSize: 9, fill: color('text'), fontFamily: 'system-ui' },
+      resolution: Math.min(4, (window.devicePixelRatio || 1) * 2),
+    })
+    node.label.anchor.set(0.5, 1.2)
+    labels.addChild(node.label)
+    return node.label
+  }
+
+  function render() {
+    frame = 0
+    const active = hovered ?? focused
+    const middleX = width / 2
+    const middleY = height / 2
+    regularEdges.clear()
+    activeEdges.clear()
+    keyboardRing.clear()
+    for (const { source, target } of edges) {
+      const graphic = active === source || active === target ? activeEdges : regularEdges
+      graphic.moveTo(source.x + middleX, source.y + middleY).lineTo(target.x + middleX, target.y + middleY)
+    }
+    regularEdges.stroke({ width: 1, color: color('line'), alpha: active ? 0.2 : 1 })
+    activeEdges.stroke({ width: 1, color: color('neighbor') })
+    const zoomOpacity = Math.max((transform.k - 1) / 3.75, 0)
+    for (const node of nodes) {
+      const x = node.x + middleX
+      const y = node.y + middleY
+      node.circle.position.set(x, y)
+      if (node.element) {
+        node.element.style.left = `${transform.applyX(x)}px`
+        node.element.style.top = `${transform.applyY(y)}px`
+      }
+      if (node === focused) keyboardRing.circle(x, y, radius(node) + 3).stroke({ width: 1, color: color('current') })
+      const alpha = node === active ? 1 : zoomOpacity
+      if (alpha > 0) {
+        const label = ensureLabel(node)
+        label.position.set(x, y)
+        label.alpha = alpha
+        label.visible = true
+      } else if (node.label) node.label.visible = false
+    }
+    app.render()
+  }
+
+  function redraw() {
+    if (!frame) frame = requestAnimationFrame(render)
+  }
+
+  function hit(x, y) {
+    return simulation.find(transform.invertX(x) - width / 2, transform.invertY(y) - height / 2,
+      Math.max(6, 14 / transform.k)) ?? null
+  }
+
+  function hover(event) {
+    if (dragging) return
+    hovered = hit(...pointer(event, canvas))
+    canvas.style.cursor = hovered ? 'pointer' : ''
+    redraw()
+  }
+
+  function clearHover() {
+    hovered = null
+    redraw()
+  }
+
+  const selection = select(canvas)
+  const zoomBehavior = zoom().extent(() => [[0, 0], size()]).scaleExtent([0.25, 4]).on('zoom', event => {
+    transform = event.transform
+    stage.scale.set(transform.k)
+    stage.position.set(transform.x, transform.y)
+    redraw()
+  })
+  const dragBehavior = drag().container(canvas).subject(event => hit(event.x, event.y))
+    .clickDistance(4)
+    .on('start', event => {
+      const node = event.subject
+      gestureStart = [event.x, event.y, performance.now()]
+      node.fx = node.x
+      node.fy = node.y
+      dragging = true
+      hovered = node
+      if (!reduceMotion) simulation.alphaTarget(0.3).restart()
+      redraw()
+    })
+    .on('drag', event => {
+      const node = event.subject
+      node.fx = node.x = node.fx + event.dx / transform.k
+      node.fy = node.y = node.fy + event.dy / transform.k
+      redraw()
+    })
+    .on('end', event => {
+      const node = event.subject
+      node.fx = null
+      node.fy = null
+      dragging = false
+      if (!event.active) simulation.alphaTarget(0)
+      if (Math.hypot(event.x - gestureStart[0], event.y - gestureStart[1]) < 4 && performance.now() - gestureStart[2] < 500) {
+        node.element?.click()
+      }
+      redraw()
+    })
+  selection.call(dragBehavior).call(zoomBehavior)
+  canvas.addEventListener('pointermove', hover)
+  canvas.addEventListener('pointerleave', clearHover)
+  const resize = new ResizeObserver(() => {
+    const [nextWidth, nextHeight] = size()
+    if (nextWidth === width && nextHeight === height) return
+    width = nextWidth
+    height = nextHeight
+    app.renderer.resize(width, height)
+    selection.call(zoomBehavior.transform, zoomIdentity)
+    redraw()
+  })
+  resize.observe(host)
+  if (reduceMotion) simulation.stop().tick(300)
+  else simulation.on('tick', redraw)
+  redraw()
+
+  return {
+    focus(id) { focused = byId.get(id) ?? null; redraw() },
+    zoomBy(factor) { selection.call(zoomBehavior.scaleBy, factor) },
+    destroy() {
+      resize.disconnect()
+      simulation.stop()
+      cancelAnimationFrame(frame)
+      selection.on('.drag', null).on('.zoom', null)
+      canvas.removeEventListener('pointermove', hover)
+      canvas.removeEventListener('pointerleave', clearHover)
+      app.destroy(true, { children: true })
+    },
+  }
+}

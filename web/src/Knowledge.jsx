@@ -4,6 +4,7 @@ import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance } from './FieldGuidance.jsx'
 import { KnowledgePlacement, KnowledgeReconciliation, KnowledgeStageApply } from './KnowledgeMaintenance.jsx'
+import KnowledgeRelationships from './KnowledgeRelationships.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
@@ -561,6 +562,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
         </ul>
       </section>
     )}
+    {verified && !preview && <KnowledgeRelationships entry={item.key} revision={revision} />}
     {verified && RecordTools && <RecordTools id={item.key} detail={record} revision={revision}
       canEditDetails={canEditDetails} canLogActivity={canLogActivity} editing={editing} onChanged={onChanged} />}
   </>
