@@ -159,7 +159,7 @@ function ReportOutcome({ event, publicPreview }) {
   )
 }
 
-function ReportUnwatch({ path, name, onUnwatched }) {
+function ReportUnwatch({ path, name, inProgress, onUnwatched }) {
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState(null)
   const restoreFocus = useRef(null)
@@ -182,6 +182,7 @@ function ReportUnwatch({ path, name, onUnwatched }) {
   }
 
   return <div className="report-unwatch">
+    <DriWorkStatus inProgress={inProgress} compact />
     <WatchIconButton name={name} watching busy={saving} onClick={unwatch} />
     {failure && <p role="alert">{failure}</p>}
   </div>
@@ -232,6 +233,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
   const outcomes = groupOutcomes(entry.recent_outcomes || [])
   const progressCount = entry.task_counts?.in_progress
   const inProgress = progressCount == null ? tasks.some(task => task.state === 'in_progress') : progressCount > 0
+  const canUnwatch = Boolean(onWatchChanged && owner && watchingPerson === true)
   const waitingCount = (entry.task_counts?.waiting ?? 0) + (entry.task_counts?.human_review ?? 0)
   const workCounts = [
     progressCount > 0 && `${progressCount} in progress`,
@@ -296,18 +298,18 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
         data-tour-current={tourTargets.owner === activeTarget && activeTarget ? true : undefined}>
         {owner && <AssigneeAvatar name={name} url={profile?.avatar_url} large />}
         <div>
-          <div className="dri-name-line">
+          <div className={canUnwatch ? 'report-watching-name-line' : 'dri-name-line'}>
             <OwnerHeading>
               {!owner || (multipleProjects && (publicPreview || profile?.kind !== 'agent')) ? name : (
                 <BoardLink href={publicPreview ? entry.public_url
                   : ownerHref(owner, undefined, multipleProjects ? 'all' : ownerProject)}>{name}</BoardLink>
               )}
               {profile?.short_role && <span className="report-short-role">{' · '}{profile.short_role}</span>}
-              {watchingPerson !== false && <DriWorkStatus inProgress={inProgress} compact />}
+              {!canUnwatch && watchingPerson !== false && <DriWorkStatus inProgress={inProgress} compact />}
             </OwnerHeading>
-            {projectTitle && <span className="report-project-label">{projectTitle}</span>}
-            {onWatchChanged && owner && watchingPerson === true && <ReportUnwatch name={name} onUnwatched={onWatchChanged}
+            {canUnwatch && <ReportUnwatch name={name} inProgress={inProgress} onUnwatched={onWatchChanged}
               path={queryPath('/assignee/watch', { owner, ...(project ? { project } : { scope: 'all' }) })} />}
+            {projectTitle && <span className="report-project-label">{projectTitle}</span>}
           </div>
           {(workCounts || entry.last_activity) && (
             <p className="last-activity">

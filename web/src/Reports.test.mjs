@@ -29,6 +29,19 @@ before(async () => {
 })
 after(() => vite?.close())
 
+test('Watching places the work status and Unwatch action beside the assignee name and role', () => {
+  const entry = {
+    owner: 'Avery', profile: { name: 'Avery', short_role: 'Support Lead' },
+    watching_person: true, task_counts: { in_progress: 1 },
+  }
+  const render = props => renderToStaticMarkup(React.createElement(AssigneeReport, { entry, project: 'T', ...props }))
+  const watching = render({ onWatchChanged: () => {} })
+  assert.match(watching, /class="report-watching-name-line"><h2>.*?Avery<\/a><span class="report-short-role"> · Support Lead<\/span><\/h2><div class="report-unwatch"><span[^>]*aria-label="Tasks in progress"[^>]*><\/span><button[^>]*aria-label="Unwatch Avery"/)
+  const withoutAction = render({})
+  assert.match(withoutAction, /class="dri-name-line"><h2>.*?aria-label="Tasks in progress"[^>]*><\/span><\/h2>/)
+  assert.doesNotMatch(withoutAction, /aria-label="Unwatch Avery"/)
+})
+
 test('Reports marks only dates before the selected board day overdue', t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-22T07:30:00Z'))
   const entry = {
