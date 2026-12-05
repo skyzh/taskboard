@@ -1,19 +1,20 @@
 """Persist and deliver opted-in GitHub CI Activity from the existing refresh."""
 
-from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 
+import tasks_core as ledger
 import tasks_extensions as extensions
-from tasks_github_ci import CIReceipt, CIScope, due_ci_batches, summarize_ci
+import tasks_wait_verifier as wait_verifier
+from tasks_github_ci import CIReceipt, CIScope, LEGACY_SUMMARY_STATES, due_ci_batches, summarize_ci
 
 
 def _stage(db, task_id, source_id, key, head, observed_at, evidence, *, pending=False):
-    db.execute(
+    return bool(db.execute(
         """INSERT INTO github_ci_evidence (task_id, source_id, receipt_key, head_sha, observed_at, evidence, pending)
            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
         (task_id, source_id, key, head, observed_at, json.dumps(evidence), int(pending)),
-    )
+    ).rowcount)
 
 
 def _deliver_batches(db, project, task_id, source_id, policy, now, window):
@@ -55,54 +56,69 @@ def _deliver_batches(db, project, task_id, source_id, policy, now, window):
 
 
 def _summarize(db, project, task_id, source_id, item, rule, checked_at, snapshot, threshold):
+    tracked = set(rule.tracked_checks)
+    if not tracked:
+        return 0
     head, observed = snapshot
     now = datetime.fromisoformat(checked_at)
-    tracked = set(rule.tracked_checks)
-    attempts = []
-    for attempt in observed.attempts:
-        if attempt.check not in tracked:
-            continue
-        if attempt.conclusion is None and attempt.pending_since is None:
-            key = f"ci-pending:{head}:{attempt.run_id}"
-            _stage(db, task_id, source_id, key, head, checked_at, {})
-            first = db.execute(
-                "SELECT observed_at FROM github_ci_evidence WHERE task_id = ? AND source_id = ? AND receipt_key = ?",
-                (task_id, source_id, key),
-            ).fetchone()
-            attempt = replace(attempt, pending_since=datetime.fromisoformat(first["observed_at"]))
-        attempts.append(attempt)
+    starts = [attempt.started_at for attempt in observed.attempts
+              if attempt.check in tracked and attempt.started_at is not None and attempt.started_at <= now]
+    clock_key = f"ci-summary-start:{head}"
+    # The revision keeps its original clock when a job reruns or a later poll is partial.
+    _stage(db, task_id, source_id, clock_key, head, min(starts, default=now).isoformat(), {})
+    clock = db.execute(
+        "SELECT observed_at FROM github_ci_evidence WHERE task_id = ? AND source_id = ? AND receipt_key = ?",
+        (task_id, source_id, clock_key),
+    ).fetchone()
+    deadline = datetime.fromisoformat(clock["observed_at"]) + timedelta(seconds=threshold)
     summary = summarize_ci(CIScope(project, task_id, source_id, head), tracked=tracked,
-                           attempts=attempts, complete=observed.complete, now=now,
-                           pending_threshold_seconds=threshold)
+                           attempts=observed.attempts, complete=observed.complete, now=now, deadline=deadline)
     if summary.delivery_key is None:
+        return 0
+    legacy_keys = [f"{summary.delivery_key}:{state}" for state in LEGACY_SUMMARY_STATES]
+    if any(extensions.already_recorded(db, task_id, source_id, key) for key in legacy_keys):
         return 0
     title = {
         "passed": "All tracked GitHub CI checks passed.",
-        "failed": "A tracked GitHub CI check failed.",
-        "pending_overdue": "A tracked GitHub CI check is still pending.",
+        "failed": "Tracked GitHub CI checks finished with failures.",
+        "completed": "All tracked GitHub CI checks finished.",
+        "pending_overdue": "GitHub CI reached the reporting timeout.",
     }[summary.state]
-    details = "\n".join(
+    details = [
         f"- {attempt.check.name} — {attempt.conclusion or attempt.status} "
         f"([check run {attempt.run_id}]({item.url}/checks?check_run_id={attempt.run_id}))"
         for attempt in summary.attempts
-    )
-    return int(extensions.record(db, task_id, source_id, summary.delivery_key, {
+    ]
+    details.extend(f"- {check.name} — current status unverified" for check in summary.unverified_checks)
+    if not summary.coverage_complete:
+        details[:0] = ["The watcher could not verify complete coverage of the tracked checks.", ""]
+    saved = extensions.record(db, task_id, source_id, summary.delivery_key, {
         "kind": "ci-summary", "at": checked_at, "note": title,
         "links": [("GitHub pull request", item.url)],
         "context": {"github_source": item.url, "head_sha": head, "conclusion": summary.state,
-                    "coverage_complete": summary.coverage_complete, "activity_details": details},
-    }, rule.ci_jobs, release_wait=False))
+                    "coverage_complete": summary.coverage_complete, "activity_details": "\n".join(details)},
+    }, rule.ci_jobs, release_wait=False)
+    if saved:
+        # A watcher rolled back to the previous delivery format must not repost this revision.
+        for key in legacy_keys:
+            extensions.accept_delivery(db, task_id, source_id, key)
+    return int(saved)
 
 
 def deliver_ci(db, project, task_id, source_id, item, rule, config, checked_at, checks, snapshot):
     summary = config["ci_mode"] == "summary"
     window = config["batch_window_seconds"]
+    latest_job = None
     if window or summary:
         for key, evidence in checks:
             if not extensions.already_recorded(db, task_id, source_id, key):
-                _stage(db, task_id, source_id, key, evidence["context"]["head_sha"], checked_at, evidence,
-                       pending=not summary)
+                staged = _stage(db, task_id, source_id, key, evidence["context"]["head_sha"], checked_at, evidence,
+                                pending=not summary)
+                if summary and staged and (latest_job is None or evidence["at"] > latest_job["at"]):
+                    latest_job = evidence
     if summary:
+        if latest_job is not None:
+            wait_verifier.release_github_wait(db, ledger.get_task(db, task_id), source_id, None, latest_job)
         if snapshot is None:
             return 0
         return _summarize(db, project, task_id, source_id, item, rule, checked_at, snapshot,

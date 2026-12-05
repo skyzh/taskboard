@@ -205,9 +205,11 @@ def release_github_wait(db, task, source_id, source_event, evidence):
     else:
         note = "GitHub verified that the linked pull request merged. Start the next step."
     links = list(evidence["links"])
-    if url := ledger.live_board_url(db):
+    if source_event is not None and (url := ledger.live_board_url(db)):
         links.append(("Verified GitHub activity", f"{url.rstrip('/')}/#event-{source_event}-log"))
+    receipt = ({"source_event_id": source_event} if source_event is not None
+               else {"provider_receipt": evidence["context"]["github_activity_id"]})
     ledger.record_confirmed_blocker(db, task, "Taskboard", note, links, {"verified_github_wait": {
-        **wait, "event": kind, "source_event_id": source_event, "provider_at": evidence["at"],
+        **wait, **receipt, "event": kind, "provider_at": evidence["at"],
         "owner": task["dri"],
     }})
