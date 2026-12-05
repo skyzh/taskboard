@@ -58,10 +58,12 @@ export default function GoalRow({ goal, href, projectName, showCreated, summary 
   const [evidence, label, note] = rowEvidence(goal)
   const evidenceHref = label === 'Updated' ? href : undefined
   return <li className="goal-summary-row">
-    <Heading className={summary ? 'goal-row-heading report-outcome-title' : 'goal-row-heading'}>
-      {ticket && <><BoardLink className="goal-row-ticket ticket-id" href={taskHref(ticket)}
-        aria-label={`Open goal ticket ${ticket}`}>{ticket}</BoardLink>{' '}</>}
-      {href ? <BoardLink className="goal-row-title" href={href}>{title}</BoardLink> : title}{' '}
+    <Heading className="goal-row-heading">
+      <span className={summary ? 'goal-row-heading-text report-outcome-title' : 'goal-row-heading-text'}>
+        {ticket && <><BoardLink className="goal-row-ticket ticket-id" href={taskHref(ticket)}
+          aria-label={`Open goal ticket ${ticket}`}>{ticket}</BoardLink>{' '}</>}
+        {href ? <BoardLink className="goal-row-title" href={href}>{title}</BoardLink> : title}
+      </span>
       <PriorityCue priority={goal.priority} />
     </Heading>
     <div className="goal-list-meta goal-row-meta">
