@@ -4,6 +4,7 @@
 import argparse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from functools import cache
 from hashlib import sha256
 from html import escape
 import json
@@ -1909,6 +1910,11 @@ def resolve_task_references(db, task_id, fields, board_url, *, principal=None):
         return []
     migrated = "project_prefix" in tasks_storage.table_columns(db, "tasks")
     aliases = migrated and tasks_storage.has_table(db, "task_project_aliases")
+
+    @cache
+    def project_visible(prefix):
+        return ring1.visible(db, prefix, principal)
+
     result = []
     for prefix, number in keys:
         if not 1 <= number <= 2**63 - 1:
@@ -1916,7 +1922,7 @@ def resolve_task_references(db, task_id, fields, board_url, *, principal=None):
         key = f"{prefix}-{number}"
         target = projects.find_reference(db, prefix, number, migrated=migrated, aliases=aliases)
         if target is not None and target["id"] != task_id and (
-            not migrated or (ring1.visible(db, prefix, principal) and ring1.visible(db, target["project_prefix"], principal))
+            not migrated or (project_visible(prefix) and project_visible(target["project_prefix"]))
         ):
             anchor = str(number) if prefix == "T" else key
             result.append({"id": target["id"], "key": key, "title": target["title"],
