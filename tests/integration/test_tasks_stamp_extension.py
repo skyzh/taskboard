@@ -22,7 +22,7 @@ class StampExtensionTest(fixtures.BackendTestCase):
         app = fixture.app(portal_reader=True, project_extensions=configured, stamp_reader=reader)
         manager, manager_key = fixture.login(app, "Avery")
         teammate, _ = fixture.login(app, "Blake")
-        fixture.cli("register-project", "T", "Tasks Board", "--dri", manager_key)
+        fixture.cli("register-project", "T", "Taskboard", "--dri", manager_key)
         fixture.cli("register-project", "COURSE", "Fixture course", "--dri", manager_key)
         fixture.cli("register-project", "MISC", "Unconfigured", "--dri", manager_key)
         path = "/api/v1/projects/T/stamp-reviews"

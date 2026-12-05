@@ -1,4 +1,4 @@
-"""Exercise the release transaction with real disposable Tasks Board processes."""
+"""Exercise the release transaction with real disposable Taskboard processes."""
 
 from contextlib import closing
 from hashlib import sha256

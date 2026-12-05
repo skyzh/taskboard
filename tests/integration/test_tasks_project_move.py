@@ -15,7 +15,7 @@ def replay_move(test, board, app, open_board):
     owner, owner_id = board.login(app, "Avery")
     watcher, watcher_id = board.login(app, "Quinn")
     with open_board() as db, write(db):
-        projects.register(db, "T", "Tasks Board", manager_id)
+        projects.register(db, "T", "Taskboard", manager_id)
     for prefix, dri in (("LAB", manager_id), ("OTHER", watcher_id)):
         call(admin, "/api/v1/projects", method="POST", json={"prefix": prefix, "title": prefix, "dri": dri})
 

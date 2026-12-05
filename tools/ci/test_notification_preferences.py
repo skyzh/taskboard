@@ -177,7 +177,7 @@ class StorageReplayTest(unittest.TestCase):
         self.board.replay_fyi_writers(self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def postgres_app(self, dsn, **options):
-        options.setdefault("initial_project", ("T", "Tasks Board"))
+        options.setdefault("initial_project", ("T", "Taskboard"))
         options.setdefault("portal_reader", True)
         self.board.provider = fixture.FixtureRaft()
         return create_app(
@@ -1167,7 +1167,7 @@ class StorageReplayTest(unittest.TestCase):
     def test_project_aliases_survive_sqlite_import(self):
         app = self.board.app(portal_reader=True)
         author, owner = self.board.login(app, "Avery")
-        self.board.cli("register-project", "T", "Tasks Board", "--dri", owner)
+        self.board.cli("register-project", "T", "Taskboard", "--dri", owner)
         self.board.cli("register-project", "LAB", "Fictional Lab", "--dri", owner)
         self.board.action(author, "create-task", {"title": "Record a sample", "step": "Check the gauge."})
         self.board.action(author, "move-task", {"id": "T-1", "project": "LAB"})
@@ -1182,6 +1182,19 @@ class StorageReplayTest(unittest.TestCase):
         old_link = self.board.action(author, "task", query_string={"id": "T-1"})
         new_link = self.board.action(author, "task", query_string={"id": "LAB-1"})
         self.assertEqual(old_link, new_link)
+
+    def test_postgres_import_accepts_the_predecessor_placeholder(self):
+        saved_title = "Existing project title"
+        self.board.app(initial_project=(projects.DEFAULT, saved_title))
+        dsn = self.postgres_fixture()
+        with closing(Postgres(dsn)) as db:
+            db.execute("CREATE TABLE projects (prefix TEXT PRIMARY KEY, title TEXT NOT NULL, dri TEXT)")
+            db.execute("INSERT INTO projects VALUES (?, ?, NULL)", (projects.DEFAULT, projects.LEGACY_TITLE))
+
+        import_snapshot(self.board.database, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(db.execute("SELECT title FROM projects WHERE prefix = ?", (projects.DEFAULT,)).fetchone()[0],
+                             saved_title)
 
     def test_postgres_import_adopts_its_own_schema_revision(self):
         app = self.board.app(portal_reader=True)
@@ -1313,7 +1326,7 @@ class StorageReplayTest(unittest.TestCase):
         source_app = self.board.app(portal_reader=True)
         author, _ = self.board.login(source_app, "Avery")
         manager_client, manager = self.board.login(source_app, "Blake")
-        self.board.cli("register-project", "T", "Tasks Board", "--dri", manager)
+        self.board.cli("register-project", "T", "Taskboard", "--dri", manager)
         for number, title, brief in ((1, "Storage index", "Use ten samples."),
                                      (2, "Validate a larger sample", "Compare both baselines.")):
             ticket = f"T-{number}"
@@ -1644,7 +1657,7 @@ class StorageReplayTest(unittest.TestCase):
     def test_ticket_fields_keep_correction_receipts_after_postgres_import(self):
         source = self.board.app(portal_reader=True)
         agent, owner = self.board.login(source, "Avery")
-        self.board.cli("register-project", "T", "Tasks Board", "--dri", owner)
+        self.board.cli("register-project", "T", "Taskboard", "--dri", owner)
         self.board.action(agent, "create-task", {"title": "Fixture", "step": "Measure effort."})
         settings = "/api/v1/projects/T/ticket-fields"
         definition = {"key": "agent_hours", "label": "Agent hours", "kind": "duration", "prompt": "Record seconds."}
@@ -1675,7 +1688,7 @@ class StorageReplayTest(unittest.TestCase):
     def test_rollout_check_and_owner_survive_sqlite_import(self):
         source = self.board.app(portal_reader=True)
         agent, owner = self.board.login(source, "Avery")
-        self.board.cli("register-project", "T", "Tasks Board", "--dri", owner)
+        self.board.cli("register-project", "T", "Taskboard", "--dri", owner)
         self.board.action(agent, "create-task", {"title": "Fixture release", "step": "Verify coverage."})
         self.board.action(agent, "advance-task", {"id": "T-1", "transition": "start", "note": "Begin rollout."})
         rollout = {

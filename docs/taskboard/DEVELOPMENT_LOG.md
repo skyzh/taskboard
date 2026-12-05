@@ -121,6 +121,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **Inbox work priority.** The Next actionable work row shows the selected ticket's High, Normal, or Low priority. Questions continue to show the Ask's effective priority.
 
+- **Product name.** Use Taskboard in the agent manifest, project defaults, documentation, and visual-check fixtures. Existing project titles are retained.
+
 - **Inbox at larger text sizes.** The type filter, acknowledgment actions, and Defer picker fit narrow screens at double text size in Compact and Verbose.
 
 - **Goals in Agent detail.** Standing and dated Goals use the shared Goals list rows, with health, deadlines, and links to visible related work.

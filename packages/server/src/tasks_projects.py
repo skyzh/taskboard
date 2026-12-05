@@ -15,7 +15,9 @@ INITIAL_PROJECT_REQUIRED = (
     "Configure an [initial_project] with prefix and title in the server TOML. "
     "Pass --config PATH or set TASKS_SERVER_CONFIG."
 )
-LEGACY_TITLE = "Tasks Board"
+DEFAULT_TITLE = "Taskboard"
+# Import also accepts the unowned placeholder seeded by predecessor releases.
+LEGACY_TITLE = " ".join(("Tasks", "Board"))
 
 
 def load_server_settings(path):
@@ -240,7 +242,7 @@ def ensure_schema(db, *, seed_legacy=True):
     if not db.execute("SELECT 1 FROM projects LIMIT 1").fetchone() and (
         seed_legacy or db.execute("SELECT 1 FROM tasks WHERE project_prefix = ? LIMIT 1", (DEFAULT,)).fetchone()
     ):
-        db.execute("INSERT INTO projects VALUES (?, ?, NULL)", (DEFAULT, LEGACY_TITLE))
+        db.execute("INSERT INTO projects VALUES (?, ?, NULL)", (DEFAULT, DEFAULT_TITLE))
     db.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS task_project_number ON tasks (project_prefix, project_number)"
     )

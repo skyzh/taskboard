@@ -36,7 +36,7 @@ def replay_validate_only_startup(test, board, restart, engine, *, postgres_dsn=N
     config.write_text('''\
 [initial_project]
 prefix = "T"
-title = "Tasks Board"
+title = "Taskboard"
 
 [schema]
 startup = "validate-only"

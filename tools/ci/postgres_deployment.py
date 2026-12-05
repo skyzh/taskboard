@@ -44,7 +44,7 @@ class PostgresOIDC(oidc.OIDCTest):
         super().setUp()
 
     def board(self, **options):
-        options.setdefault("initial_project", ("T", "Tasks Board"))
+        options.setdefault("initial_project", ("T", "Taskboard"))
         return create_app(None, public_url=oidc.PUBLIC, postgres_dsn=self.dsn,
                           portal_upstream_token=oidc.PORTAL["X-Portal-Upstream-Token"],
                           oidc_config=self.settings, **options)
@@ -64,7 +64,7 @@ class PostgresOIDC(oidc.OIDCTest):
             server.app = create_app(
                 None, public_url=origin + MOUNT, postgres_dsn=dsn, dist=ROOT / "web/dist",
                 portal_upstream_token=oidc.PORTAL["X-Portal-Upstream-Token"],
-                initial_project=("T", "Tasks Board"), oidc_config=self.settings,
+                initial_project=("T", "Taskboard"), oidc_config=self.settings,
             )
             run(sys.executable, "-B", ROOT / "tasks", "--postgres", "oidc-member", "admit",
                 "--issuer", self.provider.url, "--subject", self.provider.subject,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a mounted Tasks Board release using anonymous, read-only requests."""
+"""Verify a mounted Taskboard release using anonymous, read-only requests."""
 
 import argparse
 from hashlib import sha256
