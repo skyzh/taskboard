@@ -300,7 +300,7 @@
   flex-wrap: wrap;
   gap: .5rem;
 }
-.request-log-heading > h2, .recent-goal-activity > h2 {
+.request-log-heading > h2, .recent-goal-activity .ticket-activity-heading > h2 {
   margin: 0;
   font-size: 1.03rem;
   font-weight: var(--weight-heading);
@@ -319,7 +319,7 @@
   align-content: center;
   min-height: 2.5rem;
 }
-.request-summary, .recent-goal-activity .goal-activity-row {
+.request-summary {
   padding-block: .25rem;
   row-gap: .15rem;
 }
@@ -516,8 +516,8 @@
 .recent-goal-activity { align-self: start; min-width: 0; }
 .goal-state-filter { max-inline-size: 100%; flex-wrap: wrap; margin-top: .65rem; }
 .goal-activity-list { list-style: none; padding: 0; margin: .65rem 0 0; }
-:is(.overview-list-row, .goal-activity-row) { padding: .85rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-:is(.overview-list-row, .goal-activity-row) :is(h2, h3, h4) { margin: 0; font-size: 1rem; }
+.overview-list-row { padding: .85rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.overview-list-row :is(h2, h3, h4) { margin: 0; font-size: 1rem; }
 .goal-list-meta {
   display: flex;
   flex-wrap: wrap;
@@ -611,16 +611,20 @@
   font-size: .88rem;
 }
 .goal-review-note-empty { color: var(--muted); }
-.recent-goal-activity .goal-activity-list { margin-block: 0 .65rem; }
-.recent-goal-activity .goal-activity-row { display: grid; }
-.request-summary-text, .recent-goal-activity .goal-activity-row h3 { font: inherit; }
-.request-summary-meta, .recent-goal-activity :is(.goal-list-meta, .goal-review-note) {
+.recent-goal-activity .event-list { margin-block-end: .65rem; }
+.goal-activity-row h3 { font-size: inherit; }
+.goal-activity-row h3 > a {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-goal-activity [data-mode="compact"] .goal-review-note { -webkit-line-clamp: 1; }
+.request-summary-text { font: inherit; }
+.request-summary-meta {
   font-size: .8rem;
   line-height: inherit;
 }
-.recent-goal-activity :is(.goal-list-meta, .goal-review-note) { margin-block: 0; }
-.recent-goal-activity :is(.goal-list-meta strong, .goal-review-note) { color: var(--ink); }
-.goal-activity-kind > .inline-media { margin-inline-end: .3rem; }
 .goal-activity-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
