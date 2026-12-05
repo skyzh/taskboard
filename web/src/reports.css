@@ -172,6 +172,12 @@
   background: var(--wash);
 }
 .reports-welcome h2 { font-size: 1.05rem; }
+.reports-welcome-brand { white-space: nowrap; }
+.reports-welcome-brand .brand-mark {
+  display: inline-grid;
+  margin-inline-start: .35rem;
+  vertical-align: middle;
+}
 .reports-welcome p { margin-block: .22rem .45rem; max-width: 65ch; }
 .reports-welcome-actions { display: flex; flex-wrap: wrap; gap: .15rem .7rem; }
 .reports-welcome-actions a {
