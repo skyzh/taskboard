@@ -85,12 +85,18 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
     sources = "SELECT * FROM native_subjects"
     original_args = ()
     original_exclusion = "FROM native_subjects WHERE native_subjects.task_id = anchor.id AND native_subjects.legacy_source"
+    original_exclusion_args = ()
     original_deadline = ""
     if pending_before is not None:
         goal_scope += " AND goal.state = 'open' AND goal.deadline < ? AND goal.project = anchor.project_prefix"
         goal_args += (pending_before,)
         original_exclusion = "FROM goal_outcomes WHERE goal_outcomes.legacy_task_id = anchor.id"
         original_deadline = " AND original.deadline < ?"
+    elif completion_window is not None:
+        # The outer legacy branch already checked the anchor's visibility.
+        # Seek the visible migrated Goal directly by its unique legacy ticket.
+        original_exclusion = f"FROM goal_outcomes AS goal WHERE goal.legacy_task_id = anchor.id AND {goal_scope}"
+        original_exclusion_args = goal_args
     if originals:
         sources += f"""
             UNION ALL
@@ -100,7 +106,10 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                 SELECT 1 {original_exclusion}
             )
         """
-        original_args = (*anchor_args, pending_before) if pending_before is not None else anchor_args
+        if pending_before is not None:
+            original_args = (*anchor_args, pending_before)
+        else:
+            original_args = (*anchor_args, *original_exclusion_args)
     return f"""
         WITH native_subjects AS (
             SELECT goal.goal_id, goal.project, goal.owner, goal.title, anchor.id AS task_id,
