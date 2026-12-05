@@ -620,11 +620,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.goal-activity-row .event-meta { flex-wrap: nowrap; align-items: center; white-space: nowrap; }
-.goal-activity-actor { display: inline-flex; align-items: center; }
-.goal-activity-actor .inline-avatar { flex: none; margin-block: -.34em -.12em; }
-.goal-activity-actor-name { overflow: hidden; text-overflow: ellipsis; }
-.goal-activity-row .goal-review-note { -webkit-line-clamp: 1; }
+.goal-activity-row .event-meta { flex-wrap: nowrap; white-space: nowrap; }
+.goal-activity-actor { overflow: hidden; text-overflow: ellipsis; }
 .request-summary-text { font: inherit; }
 .request-summary-meta {
   font-size: .8rem;
