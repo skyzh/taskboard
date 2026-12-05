@@ -462,7 +462,7 @@ test('Goal detail reuses the backing ticket watch and retains its saved mode dur
   }
 })
 
-test('Reports Watching offers ticket delivery without changing person watches or section order', () => {
+test('Reports Watching offers compact ticket and Goal delivery without changing person watches or section order', () => {
   const tasks = [
     { id: 7, key: 'T-7', title: 'Quiet watch', state: 'ready', watch_mode: 'summary_only' },
     { id: 8, key: 'T-8', title: 'Legacy watch', state: 'ready' },
@@ -478,12 +478,14 @@ test('Reports Watching offers ticket delivery without changing person watches or
     const markup = renderToStaticMarkup(React.createElement(Reports, {
       project: 'T', viewer: { id: 'Sam', kind: 'human' }, assigneeView: 'watching',
     }))
-    assert.match(watchSelect(markup, 'T-7'), /value="summary_only" selected=""/)
-    assert.match(watchSelect(markup, 'T-8'), /value="summary_and_inbox" selected=""/)
-    assert.match(watchSelect(markup, 'T-10'), /value="summary_only" selected=""/)
+    for (const [reference, inbox] of [['T-7', false], ['T-8', true], ['T-10', false]]) {
+      assert.match(markup, new RegExp(`<button[^>]*aria-label="Summary watch for ${reference}"[^>]*aria-pressed="true"`))
+      assert.match(markup, new RegExp(`<button[^>]*aria-label="Inbox delivery for ${reference}"[^>]*aria-pressed="${inbox}"`))
+      assert.equal(watchSelect(markup, reference), undefined)
+    }
     assert.match(markup, /href="#task-T-10\?view=goal&amp;project=T"[^>]*>.*?Watched goal/)
     assert.match(markup, /href="#task-7"[^>]*>.*?Quiet watch/)
-    assert.equal(watchSelect(markup, 'T-9'), undefined)
+    assert.doesNotMatch(markup, /aria-label="(?:Summary watch|Inbox delivery) for T-9"/)
     assert.match(markup, /<button[^>]*aria-label="Unwatch Avery"[^>]*><svg(?=[^>]*aria-hidden="true")[^>]*class="[^"]*lucide-eye-off[^"]*"/)
     assert.match(markup, /class="report-watching-work".*class="report-owner-section report-owner-watched".*class="report-owner-section report-owner-current"/)
   } finally {

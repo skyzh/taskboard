@@ -373,7 +373,12 @@
   color: var(--field-error);
   overflow-wrap: anywhere;
 }
-.task-row-heading > .ticket-watch-control { margin-block-start: .3rem; }
+.report-watch-buttons { display: inline-flex; align-items: center; gap: .25rem; }
+.report-watch-buttons .watch-icon-button { color: var(--muted); }
+.report-watch-buttons .watch-icon-button[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--green);
+}
 @media (pointer: coarse), (max-width: 44rem) {
   .watch-icon-button { inline-size: 2.75rem; block-size: 2.75rem; }
 }
