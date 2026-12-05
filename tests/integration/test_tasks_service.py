@@ -15718,6 +15718,46 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(cleared["avatar_url"], imported["avatar_url"])
         self.assertEqual(self.call(viewer, "/api/v1/assignee?owner=Avery").get_json()["profile"], cleared)
 
+    def test_digest_avatar_is_fresh_only_for_verified_readers_of_ordinary_work(self):
+        app = self.app(portal_reader=True)
+        avery, avery_id = self.login(app, "Avery")
+        blake, blake_id = self.login(app, "Blake")
+        reader, _ = self.login(app, "Sam")
+        portal = app.test_client()
+        with closing(self.connect()) as db, write(db):
+            register(db, "LAB", "Restricted work", blake_id)
+            mark_private(db, "LAB", [blake_id])
+        self.seed_ticket("Ordinary profile work", dri=avery_id, project="T", step="Open the sample.")
+        self.seed_ticket("Restricted profile work", dri=blake_id, project="LAB", step="Open the sample.")
+
+        def upload(client, color):
+            image = BytesIO()
+            Image.new("RGB", (8, 8), color).save(image, format="PNG")
+            result = self.action(client, "set-profile", {"photo_base64": b64encode(image.getvalue()).decode()})
+            return urlsplit(result["actor"]["avatar_url"]).path.removeprefix(BASE)
+
+        first = upload(avery, "blue")
+        restricted = upload(blake, "green")
+        with closing(self.call(reader, first)) as response:
+            self.assertEqual(response.headers["Cache-Control"], "private, max-age=300")
+            self.assertEqual(set(response.vary), {"Cookie", "Authorization"})
+            self.assertEqual(response.get_etag(), (first.rsplit("/", 1)[1], False))
+            etag = response.headers["ETag"]
+        with closing(self.call(reader, first, status=304, headers={"If-None-Match": etag})) as response:
+            self.assertEqual(response.headers["Cache-Control"], "private, max-age=300")
+            self.assertEqual(set(response.vary), {"Cookie", "Authorization"})
+        for client, path in ((portal, first), (blake, restricted)):
+            with closing(self.call(client, path)) as response:
+                self.assertEqual(response.headers["Cache-Control"], "no-cache")
+        self.assertEqual(portal.get(BASE + first, base_url=ORIGIN).status_code, 403)
+
+        second = upload(avery, "red")
+        self.assertNotEqual(second, first)
+        self.call(reader, first, status=404)
+        with closing(self.call(reader, second, headers={"If-None-Match": etag})) as response:
+            self.assertEqual(response.headers["Cache-Control"], "private, max-age=300")
+            self.assertNotEqual(response.headers["ETag"], etag)
+
     def test_profile_audit_records_normalized_self_edits_without_exposing_mutations(self):
         app = self.app(portal_reader=True)
         avery, avery_id = self.login(app, "Avery")
@@ -16068,6 +16108,7 @@ class TasksServiceTest(BackendTestCase):
             fetch.assert_not_called()
             with closing(self.call(reader, path)) as response:
                 self.assertEqual(response.mimetype, "image/png")
+                self.assertEqual(response.headers["Cache-Control"], "no-cache")
             self.assertEqual(fetch.call_args.args[0].full_url, source)
             cached = assignee("Sam")["avatar_url"]
             self.assertNotEqual(cached, pending)
@@ -16075,6 +16116,7 @@ class TasksServiceTest(BackendTestCase):
                 self.assertEqual(response.mimetype, "image/png")
             with closing(self.call(reader, path)) as response:
                 self.assertEqual(response.mimetype, "image/png")
+                self.assertEqual(response.headers["Cache-Control"], "no-cache")
 
             unrecognized = urlsplit(assignee("Quinn")["avatar_url"]).path.removeprefix(BASE)
             self.call(reader, unrecognized, status=404)
@@ -17125,6 +17167,14 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(response.mimetype, "image/svg+xml")
             self.assertEqual(response.data, original)
             self.assertEqual(response.get_etag(), (digest, False))
+            self.assertIn("sandbox", response.headers["Content-Security-Policy"])
+            self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(response.headers["Cache-Control"], "no-cache")
+        signed, _ = self.login(app, "Sam")
+        with closing(self.call(signed, url)) as response:
+            self.assertEqual(response.headers["Cache-Control"], "private, max-age=300")
+            self.assertEqual(set(response.vary), {"Cookie", "Authorization"})
+            self.assertEqual(response.data, original)
             self.assertIn("sandbox", response.headers["Content-Security-Policy"])
             self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
         with self.assertRaisesRegex(ValueError, "readable SVG"):
