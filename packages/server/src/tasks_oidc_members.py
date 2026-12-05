@@ -16,6 +16,11 @@ SCHEMA = """
         PRIMARY KEY (issuer, subject)
     )
 """
+ADMITTED_ACCOUNTS_SQL = """
+    SELECT membership.ledger_key FROM oidc_members AS membership
+    JOIN board_principals AS principal ON principal.ledger_key = membership.ledger_key
+    WHERE membership.issuer = ? AND membership.admitted = 1 AND principal.kind = 'human'
+"""
 
 
 def issuer_url(value):
@@ -58,6 +63,10 @@ def member(db, issuer, subject):
         (issuer, subject),
     ).fetchone()
     return profiles.get(db, row["ledger_key"]) if row else None
+
+
+def admitted_account(db, issuer, key):
+    return db.execute(ADMITTED_ACCOUNTS_SQL + " AND membership.ledger_key = ?", (issuer, key)).fetchone() is not None
 
 
 def ensure_principal(db, issuer, ledger_key, name):

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from flask import Flask, Response, jsonify, make_response, redirect, request, session
 
 from raft_auth import login_return
-from raft_sessions import DurableSessions, Session
+from raft_sessions import DurableSessions, Session, session_digest
 from tasks_oidc_members import issuer_url, valid_subject
 
 LOGIN_SECONDS = 300
@@ -130,6 +130,23 @@ class BrowserLogin:
         key = request.cookies.get(self.cookie)
         saved = self.sessions.get(key, time()) if key else None
         return self.resolve(saved.subject) if saved else None
+
+    def browser_session_binding(self):
+        """Reference the active browser session without returning its cookie."""
+        key = request.cookies.get(self.cookie)
+        if not key:
+            return None
+        digest = session_digest(key)
+        remaining = self.human_session_remaining(digest)
+        return (digest, remaining) if remaining is not None else None
+
+    def human_session_remaining(self, digest):
+        now = time()
+        saved = self.sessions.get_digest(digest, now)
+        # Membership can be revoked before the durable browser session expires.
+        if saved is None or saved.kind != "human" or self.resolve(saved.subject) is None:
+            return None
+        return saved.expires - now
 
     def logout(self):
         if request.headers.get("Origin") not in (None, self.origin):

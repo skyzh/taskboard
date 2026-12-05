@@ -975,9 +975,9 @@ def create_app(
                            require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
                            finish=prepare_optional_features, verify=verify)
 
-    if browser_push_config is not None and (not uses_raft_auth or not raft_config.get("server_id")
-                                            or local_readonly or marketplace):
-        raise ValueError("Browser push requires a fixed-server shared board with Raft sign-in.")
+    push_sign_in = member_mode == "oidc" or (uses_raft_auth and raft_config.get("server_id"))
+    if browser_push_config is not None and (local_readonly or marketplace or not push_sign_in):
+        raise ValueError("Browser push requires a single shared board with OpenID Connect or fixed-server Raft sign-in.")
     if schema_operation is not None:
         return prepare_board(postgres_dsn)
     if postgres_runtime is not None:
@@ -1132,7 +1132,8 @@ def create_app(
             g.database = connection
         return g.database
 
-    push_delivery = browser_push.Delivery(app, db, raft, browser_push_config) if browser_push_config else None
+    push_auth = member_login if member_mode == "oidc" else raft
+    push_delivery = browser_push.Delivery(app, db, push_auth, browser_push_config) if browser_push_config else None
 
     def personal_agent_tailnet():
         # The portal middleware authenticates the forwarding portal before Flask.
@@ -6989,7 +6990,7 @@ def create_app(
             raise NotFound()
         writing = request.method in {"PUT", "PATCH", "DELETE"}
         actor = current_actor("human", write=writing, required=True, sync_profile=False)
-        binding = raft.browser_session_binding()
+        binding = push_auth.browser_session_binding()
         if binding is None:
             raise RequestError("Sign in from this browser to manage browser notifications.", 401)
         session, _ = binding
@@ -7679,14 +7680,18 @@ def create_app(
     def raise_attention(actor, number, data):
         local = g.get("local_dri")
         sender = actor["ledger_key"]
+        oidc_attention = member_mode == "oidc" and actor["kind"] == "human"
         if "recipient_name" in data:
             if "recipient" in data:
                 raise RequestError("Use either a name or an exact ID for the attention recipient.")
             project, _ = projects.identifier(projects.for_task(db(), number))
-            recipient = resolve_assignee(text(data, "recipient_name", maximum=101), "human", project)
+            recipient = resolve_assignee(
+                text(data, "recipient_name", maximum=101), "human", project, oidc_attention=oidc_attention,
+            )
         else:
             recipient = text(data, "recipient", optional=local is not None and "recipient" not in data, maximum=160)
-        recipient = question_recipient(actor, number, recipient)
+        if not oidc_attention:
+            recipient = question_recipient(actor, number, recipient)
         reason = text(data, "reason", maximum=None)
         evidence = one_link(data)
         links = json.dumps(evidence)
@@ -7722,6 +7727,8 @@ def create_app(
                 raise RequestError("Raise attention from a linked work ticket.", 409)
             if task["dri"] != sender:
                 raise RequestError("Only the task owner can raise an attention request.", 403)
+            if oidc_attention and not oidc_members.admitted_account(connection, issuer, recipient):
+                raise RequestError("Choose a human who has signed in to this board.", 404)
             receipt = f"{projects.row_reference(task)} · Attention requested"
             if request_key is not None:
                 previous = connection.execute(
@@ -8368,6 +8375,9 @@ def create_app(
                                           AND enrollment.project = ? AND enrollment.actions = ?)"""
                 subjects.extend((project, external_agents.TEAM_ACTIONS_VALUE))
             scope += f" AND (kind <> 'agent' OR {eligible})"
+        if member_mode == "oidc" and data.get("attention") == "true":
+            scope += f" AND ledger_key IN ({oidc_members.ADMITTED_ACCOUNTS_SQL})"
+            subjects.append(issuer)
         if external_agent_auth:
             scope += """ AND (board_principals.ledger_key NOT LIKE 'external-agent:%' OR EXISTS (
                          SELECT 1 FROM external_agent_enrollments AS enrollment
@@ -8413,8 +8423,10 @@ def create_app(
     def people():
         return assignees(request.args, requester=current_actor())
 
-    def assignee_candidates(name, project):
+    def assignee_candidates(name, project, *, oidc_attention=False):
         filters = {"query": name.removeprefix("@"), "project": project}
+        if oidc_attention:
+            filters["attention"] = "true"
         while True:
             page = assignees(filters)
             yield from page["items"]
@@ -8422,9 +8434,9 @@ def create_app(
                 return
             filters["before"] = page["next_cursor"]
 
-    def resolve_assignee(name, kind, project):
+    def resolve_assignee(name, kind, project, *, oidc_attention=False):
         try:
-            return exact_person_id(assignee_candidates(name, project), name, kind)
+            return exact_person_id(assignee_candidates(name, project, oidc_attention=oidc_attention), name, kind)
         except ValueError as error:
             raise RequestError(str(error)) from error
 
@@ -10795,7 +10807,8 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             local_dri_delivery_reads=os.environ.get("TASKS_LOCAL_DRI_DELIVERY_READS") == "1",
             agent_guidance=agent_guidance, initial_project=initial_project,
             progress_prompt_minutes=os.environ.get("TASKS_PROGRESS_PROMPT_MINUTES"),
-            browser_push_config=browser_push.operator_configuration(os.environ) if config and not marketplace else None,
+            browser_push_config=(browser_push.operator_configuration(os.environ)
+                                 if (config or oidc_config is not None) and not marketplace else None),
             project_extensions=project_extensions,
             stats_github_coverage_projects=[
                 value.strip()
