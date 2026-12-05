@@ -2064,6 +2064,43 @@ test('Goal detail keeps legacy run evidence and does not guess a missing final o
   }
 })
 
+test('Goal detail summarizes idle Advance once under Schedules', () => {
+  const path = '/goals/G-1'
+  const criterion = 'Verify **two samples**.'
+  const goal = {
+    goal_id: 'G-1', title: 'Check the sample', state: 'open', project: 'T',
+    idle_advance: { enabled: true, criterion },
+  }
+  function render(extra) {
+    fixture.state = []
+    fixture.resources = { [path]: { data: { ...goal, ...extra } } }
+    return renderToStaticMarkup(React.createElement(Goals, { project: 'T', goalId: 'G-1' }))
+  }
+  function schedulingContext(markup) {
+    const [, primary, context] = markup.match(/(.*)<aside[^>]*aria-label="Goal scheduling and runs">(.*?)<\/aside>/s)
+    assert.doesNotMatch(primary, /When Inbox is clear, keep exploring|two samples/)
+    assert.doesNotMatch(context, /<h2>Exploration<\/h2>|<h2>Advance when idle<\/h2>/)
+    return context
+  }
+  try {
+    const legacy = schedulingContext(render({ legacy_ticket: 'T-1' }))
+    assert.match(legacy, /<h2>Schedules<\/h2>.*Keep exploring until.*Verify <strong>two samples<\/strong>/s)
+
+    const native = schedulingContext(render({}))
+    assert.match(native, /<h2>Schedules<\/h2>.*Keep exploring until.*Verify <strong>two samples<\/strong>/s)
+
+    const scheduled = schedulingContext(render({
+      legacy_ticket: 'T-1',
+      work_setup: { advance_mode: 'idle', stopping_criterion: criterion },
+      schedules: [{ schedule_id: 'S-1', action: 'review', state: 'active', cadence: 'daily', local_time: '09:00' }],
+    }))
+    assert.match(scheduled, /<h2>Schedules<\/h2>.*Keep exploring until.*Verify <strong>two samples<\/strong>/s)
+    assert.equal((scheduled.match(/two samples/g) || []).length, 1)
+  } finally {
+    delete fixture.resources[path]
+  }
+})
+
 test('Goals filter owners and carry the signed activity into the matching goal detail', () => {
   const lastCheck = '2026-11-22T14:30:00Z'
   const standing = {

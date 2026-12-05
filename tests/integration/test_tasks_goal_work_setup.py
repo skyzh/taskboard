@@ -55,7 +55,7 @@ def replay_goal_work_setup(test, board, app, connect):
         test.assertEqual(unscheduled["goal"]["work_setup"]["advance_owner"], "others")
         test.assertIsNone(unscheduled["goal"]["work_setup"]["advance_mode"])
         test.assertEqual(unscheduled["goal"]["work_setup"]["review"], review_clock)
-        test.assertNotIn("feedback", unscheduled)
+        test.assertEqual(unscheduled["feedback"][0]["code"], "GOAL_REVIEW_ONLY_GUIDANCE")
         test.assertFalse(board.call(owner, path, method="PUT", json=review_only).json["changed"])
         combined = {"review": review_clock, "advance_mode": "with_review"}
         persisted = board.action(owner, "save-goal-work-setup", {"ticket": ticket, **combined})
@@ -307,7 +307,7 @@ class GoalWorkSetupTest(TestCase):
             })
             retry = board.action(owner, "save-goal", {**combined_goal, "initial_advance": "review_only"})
             self.assertEqual(retry["ticket"], combined)
-            self.assertIn("suits a Goal", retry["feedback"][0]["message"])
+            self.assertNotIn("feedback", retry)
             scheduled = board.action(owner, "goal-outcome", query_string={"ticket": combined})
             self.assertEqual(scheduled["work_setup"]["advance_mode"], "with_review")
             self.assertEqual(scheduled["work_setup"]["review"], clock)
@@ -460,3 +460,35 @@ class GoalWorkSetupTest(TestCase):
             self.assertIsNone(final["work_setup"]["advance_mode"])
             self.assertEqual({item["schedule_id"]: item["state"] for item in final["schedules"] if item["action"] == "advance"},
                              {advance_id: "paused", extra_id: "paused"})
+
+    def test_review_only_advice_follows_the_saved_schedule_on_signed_and_browser_paths(self):
+        board = self.board
+        owner, owner_id = board.login(self.app, "Avery")
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            browser = board.call(owner, "/api/v1/profile/standing-goal", method="PATCH", json={
+                "summary": "Review a fictional result.", "work_setup": {"advance_mode": None},
+            }).json
+            feedback, = browser["feedback"]
+            self.assertEqual((feedback["level"], feedback["code"]), ("advisory", "GOAL_REVIEW_ONLY_GUIDANCE"))
+            ticket = board.call(owner, "/api/v1/assignee", query_string={
+                "owner": owner_id,
+            }).json["standing_goal"]["ticket"]
+            review = {"local_time": "09:00", "time_zone": "America/Los_Angeles"}
+            config = {"state": "active", "cadence": "daily", **review}
+            signed = board.action(owner, "save-goal-schedule", {"ticket": ticket, **config, "action": "review"})
+            self.assertEqual(signed["feedback"], [feedback])
+            schedule_path = f"/api/v1/tasks/{ticket}/goal/schedules"
+            added = board.call(owner, schedule_path, method="POST", json={
+                **config, "action": "review", "local_time": "16:00",
+            }).json
+            self.assertEqual(added["feedback"], [feedback])
+            active = board.action(owner, "save-goal-schedule", {"ticket": ticket, **config, "action": "advance"})
+            self.assertNotIn("feedback", active)
+            response = board.call(owner, f'{schedule_path}/{active["schedule_id"]}', method="PATCH", json={
+                **config, "action": "advance", "state": "paused",
+            }).json
+            self.assertEqual(response["feedback"], [feedback])
+            setup_path = f"/api/v1/tasks/{ticket}/goal/work-setup"
+            unchanged = board.call(owner, setup_path, method="PUT", json={"review": review}).json
+            self.assertEqual(unchanged["feedback"], [feedback])
+            self.assertEqual(len([row for row in unchanged["goal"]["schedules"] if row["action"] == "review"]), 2)

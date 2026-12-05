@@ -4,6 +4,7 @@ import { BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useCont
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import DateCountStrip from './DateCountStrip.jsx'
 import EditToggle from './EditToggle.jsx'
+import { goalReviewOnlyAdvisory } from './DriGoal.jsx'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import { decisionsHref } from './InboxReceiptActions.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
@@ -65,10 +66,10 @@ const goalScheduleModes = { review: 'Review only', advance: 'Advance and Review'
 const idleWithCondition = 'idle_with_condition'
 const advanceModes = {
   with_review: 'With scheduled Review',
-  daily: 'Daily',
+  daily: 'At a daily local time',
   interval: 'At an hourly interval',
-  idle: 'Continuously when idle',
-  [idleWithCondition]: 'Continuously when idle with a stop condition',
+  idle: 'Keep exploring when idle',
+  [idleWithCondition]: 'Keep exploring when idle with a stop condition',
 }
 
 function advanceChoice(setup) {
@@ -104,12 +105,12 @@ function OriginalGoalContext({ goal, projectName }) {
   </p>
 }
 
-function GoalScheduleEditor({ path, schedule, onChanged }) {
+function GoalScheduleEditor({ path, schedule, timeZone, onChanged }) {
   const [cadence, setCadence] = useState(schedule?.cadence || 'daily')
   const [dirty, setDirty] = useState(false)
-  const { pending, error, save } = useScheduleSave(path, () => {
+  const { pending, error, save } = useScheduleSave(path, result => {
     setDirty(false)
-    onChanged()
+    onChanged(result)
   }, schedule ? 'PATCH' : 'POST')
 
   function submit(event) {
@@ -152,7 +153,7 @@ function GoalScheduleEditor({ path, schedule, onChanged }) {
         </select>
       </label>
       <label>Time zone
-        <input name="time_zone" defaultValue={schedule?.time_zone || 'America/Los_Angeles'} required disabled={pending} />
+        <input name="time_zone" defaultValue={schedule?.time_zone || timeZone || 'America/Los_Angeles'} required disabled={pending} />
       </label>
       {cadence === 'daily' ? <label>Daily time
         <input name="local_time" type="time" defaultValue={schedule?.local_time} required disabled={pending} />
@@ -245,7 +246,7 @@ function GoalWorkSetupEditor({ setup, path, onChanged, canSetStopCondition }) {
       setSaved({ previous: setup, setup: result.goal.work_setup })
       setDraft({})
       setError('')
-      onChanged()
+      onChanged(result)
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -304,6 +305,7 @@ function GoalWorkSetupEditor({ setup, path, onChanged, canSetStopCondition }) {
 }
 
 export function GoalSchedules({ goal, path, onChanged, signedIn }) {
+  const [lastSave, setLastSave] = useState(null)
   const schedules = goal.schedules || []
   const setup = goal.work_setup
   const visibleSchedules = schedules.filter(schedule =>
@@ -313,42 +315,60 @@ export function GoalSchedules({ goal, path, onChanged, signedIn }) {
   const idle = goal.idle_advance?.enabled
   const savedAdvance = setup ? advanceChoice(setup)
     : idle ? (goal.idle_advance.criterion ? idleWithCondition : 'idle') : null
+  const stoppingCriterion = savedAdvance === idleWithCondition
+    ? (setup ? setup.stopping_criterion : goal.idle_advance.criterion) : null
   const scheduledAdvance = visibleSchedules.some(schedule => schedule.action === 'advance' &&
     (schedule.state === 'active' || !setup && schedule.state === 'paused'))
   const scheduleType = savedAdvance || scheduledAdvance ? 'advance' : 'review'
+
+  function changed(result) {
+    setLastSave({ path, advisory: goalReviewOnlyAdvisory(result) })
+    onChanged()
+  }
+
   return <section className="goal-section schedule-panel" aria-label="Goal schedules">
     <h2>Schedules</h2>
+    {lastSave?.path === path && lastSave.advisory && <p className="schedule-muted" role="status">{lastSave.advisory}</p>}
     {(setup || idle || schedules.some(schedule => schedule.state !== 'canceled')) && <dl className="schedule-summary">
       <div><dt>Saved schedule</dt><dd>{goalScheduleModes[scheduleType]}</dd></div>
       {savedAdvance && <div><dt>Advance cadence</dt><dd>{advanceModes[savedAdvance]}</dd></div>}
-      {setup && savedAdvance === idleWithCondition && <div className="goal-stop-condition">
-        <dt>Keep exploring until</dt><dd><MarkdownInline text={setup.stopping_criterion} /></dd>
+      {stoppingCriterion && <div className="goal-stop-condition">
+        <dt>Keep exploring until</dt>
+        <dd>{setup ? <MarkdownInline text={stoppingCriterion} /> : <Markdown text={stoppingCriterion} />}</dd>
       </div>}
     </dl>}
     {setup && goal.can_edit_work_setup &&
-      <GoalWorkSetupEditor key={workSetupPath} setup={setup} path={workSetupPath} onChanged={onChanged}
+      <GoalWorkSetupEditor key={workSetupPath} setup={setup} path={workSetupPath} onChanged={changed}
         canSetStopCondition={Boolean(goal.legacy_ticket || setup.stopping_criterion)} />}
     {!schedules.length && !idle && !setup && <p className="schedule-muted">No schedules yet.</p>}
+    {goal.can_edit && <>
+      <p className="schedule-muted">Add a schedule for each extra daily Review or Advance time, or for a fixed interval.</p>
+      <GoalScheduleEditor key={path + ':' + schedules.length} path={path + '/schedules'}
+        timeZone={setup?.review?.time_zone} onChanged={changed} />
+    </>}
     {visibleSchedules.length > 0 && <ul className="event-list" role="list">
-      {visibleSchedules.map(schedule => <li key={schedule.schedule_id} className="schedule-item">
-        <h3>{scheduleActions[schedule.action]} · {schedule.superseded ? 'Superseded' : scheduleStates[schedule.state]}</h3>
-        <dl className="schedule-summary">
-          <div><dt>Cadence</dt><dd>{schedule.cadence === 'daily'
-            ? <>Daily at <time dateTime={schedule.local_time}>{schedule.local_time}</time></>
-            : <>Every {schedule.cadence_hours} {schedule.cadence_hours === 1 ? 'hour' : 'hours'}</>}</dd></div>
-          {schedule.time_zone && <div><dt>Time zone</dt><dd>{schedule.time_zone}</dd></div>}
-          {schedule.anchor_at && <div><dt>First run</dt><dd><Timestamp at={schedule.anchor_at} /></dd></div>}
-          {schedule.state === 'active' && schedule.next_at && <div><dt>Next run</dt><dd><Timestamp at={schedule.next_at} /></dd></div>}
-          {schedule.stop_after && <div><dt>Stop after</dt><dd><Timestamp at={schedule.stop_after} /></dd></div>}
-        </dl>
-        {schedule.prompt && <Markdown text={schedule.prompt} />}
-        {schedule.legacy_ticket
-          ? signedIn && <BoardLink href={taskHref(schedule.legacy_ticket)}>Review schedule on {schedule.legacy_ticket}</BoardLink>
-          : goal.can_edit && <GoalScheduleEditor schedule={schedule}
-            path={path + '/schedules/' + encodeURIComponent(schedule.schedule_id)} onChanged={onChanged} />}
-      </li>)}
+      {visibleSchedules.map(schedule => {
+        const next = schedule.state === 'active' && schedule.next_at
+        const since = schedule.anchor_at && <div className="schedule-muted">Since <Timestamp at={schedule.anchor_at} /></div>
+        return <li key={schedule.schedule_id} className="schedule-item">
+          <h3>{scheduleActions[schedule.action]} · {schedule.superseded ? 'Superseded' : scheduleStates[schedule.state]}</h3>
+          <dl className="schedule-summary">
+            <div><dt>Cadence</dt><dd>{schedule.cadence === 'daily'
+              ? <>Daily at <time dateTime={schedule.local_time}>{schedule.local_time}</time>
+                  {schedule.time_zone && ` ${schedule.time_zone === 'America/Los_Angeles' ? 'PT' : schedule.time_zone}`}</>
+              : <>Every {schedule.cadence_hours} {schedule.cadence_hours === 1 ? 'hour' : 'hours'}</>}
+              {!next && since}</dd></div>
+            {next && <div><dt>Next run</dt><dd><Timestamp at={next} />{since}</dd></div>}
+            {schedule.stop_after && <div><dt>Stop after</dt><dd><Timestamp at={schedule.stop_after} /></dd></div>}
+          </dl>
+          {schedule.prompt && <Markdown text={schedule.prompt} />}
+          {schedule.legacy_ticket
+            ? signedIn && <BoardLink href={taskHref(schedule.legacy_ticket)}>Review schedule on {schedule.legacy_ticket}</BoardLink>
+            : goal.can_edit && <GoalScheduleEditor schedule={schedule}
+              path={path + '/schedules/' + encodeURIComponent(schedule.schedule_id)} onChanged={changed} />}
+        </li>
+      })}
     </ul>}
-    {goal.can_edit && <GoalScheduleEditor key={schedules.length} path={path + '/schedules'} onChanged={onChanged} />}
   </section>
 }
 
@@ -607,7 +627,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
   const otherRuns = goal.reviews ? runs.filter(run => run.action !== 'review') : runs
-  const showSchedules = Boolean(goal.schedules?.length || goal.work_setup) || goal.idle_advance?.enabled || goal.can_edit
+  const showSchedules = Boolean(goal.schedules?.length || goal.idle_advance?.enabled || goal.work_setup || goal.can_edit)
   const nextRun = goal.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((left, right) => Date.parse(left.next_at) - Date.parse(right.next_at))[0]
   const title = <MarkdownInline text={goal.title} links={false} />
@@ -647,8 +667,6 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
           {goal.state === 'open' ? 'No final outcome yet.' : 'No signed final outcome is available.'}
         </p>}
         {goal.completion_check && <section><h2>Completion check</h2><Markdown text={goal.completion_check} /></section>}
-        <GoalExploration legacyTicket={goal.legacy_ticket} idleAdvance={goal.idle_advance}
-          showCriterion={advanceChoice(goal.work_setup) !== idleWithCondition} />
         {!goal.ticket && goal.legacy_ticket && <p><BoardLink href={taskHref(goal.legacy_ticket)}>Original goal ticket · {goal.legacy_ticket}</BoardLink></p>}
       </section>
       <ResourceStatus resource={activity} label="goal activity" />
@@ -680,17 +698,6 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
       longTitle={goal.title.length >= 70}>{title}</TicketDetailHeading>
     {body}
   </> : body
-}
-
-function GoalExploration({ legacyTicket, idleAdvance, showCriterion }) {
-  const criterion = showCriterion && idleAdvance?.criterion
-  if (!idleAdvance?.enabled || (!legacyTicket && !criterion)) return null
-  return <section aria-label={legacyTicket ? 'Exploration' : 'Idle Advance'}>
-    <h2>{legacyTicket ? 'Exploration' : 'Advance when idle'}</h2>
-    {legacyTicket && <p>When Inbox is clear, keep exploring.</p>}
-    {legacyTicket && criterion && <h3>Stop condition</h3>}
-    {criterion && <Markdown text={criterion} />}
-  </section>
 }
 
 function goalReceiptHref(evidence) {

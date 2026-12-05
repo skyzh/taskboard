@@ -13,14 +13,16 @@ const profileAnchors = {
 
 function ProfileGoalRows({ entry, owner, project, signedIn, grouped, editable, onChanged }) {
   const [editing, setEditing] = useState(null)
+  const [advisory, setAdvisory] = useState('')
   const rows = entry.goal_rows || []
   const anchored = new Set()
   const legacy = { 'standing-goal': entry.standing_goal, goal: entry.goal }
   const route = { agent: owner }
   const form = () => <GoalForm goal={editing.goal} mode={editing.mode} project={project} onCancel={() => setEditing(null)}
-    onSaved={() => { setEditing(null); onChanged() }} />
+    onSaved={message => { setEditing(null); setAdvisory(message); onChanged() }} />
 
   return <>
+    {advisory && <p className="section-message" role="status">{advisory}</p>}
     {rows.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goals">
       {rows.map(goal => {
         const ticket = goal.ticket || goal.key
