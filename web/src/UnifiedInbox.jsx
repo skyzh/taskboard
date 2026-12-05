@@ -9,7 +9,7 @@ import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref } from './
 import { AskReplyForm, AttentionImpact } from './AttentionRequests.jsx'
 import { SelectedChoices } from './DecisionAnswerFields.jsx'
 import { QuestionPrompt } from './DecisionForm.jsx'
-import InboxReceiptActions, { inboxItemHref } from './InboxReceiptActions.jsx'
+import InboxReceiptActions, { inboxItemHref, useInboxAdvance } from './InboxReceiptActions.jsx'
 import InlineMedia from './InlineMedia.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -121,20 +121,27 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const [retryFeedback, setRetryFeedback] = useState(null)
   const [replyOpen, setReplyOpen] = useState(false)
   const actionFocus = useRef(null)
+  const advanceAfterRead = useRef(false)
+  const advanceInbox = useInboxAdvance(project, row.key)
   const compact = !verbose && !focused
   const verboseQuestion = verbose && !focused && kind === 'request' && type === 'question'
     && item.choices?.length > 0 && !item.rollout_check
   const finishingRead = readReceipt != null && refreshing
   const history = state === 'history' || (readReceipt != null && !finishingRead)
   const mutation = useTransitionRequest(receipt => {
+    const advance = advanceAfterRead.current
+    advanceAfterRead.current = false
     if (type !== 'question' && receipt.newly_acknowledged === true) celebrate()
     const disposition = type === 'question' ? { ...receipt, status: 'answered' } : receipt
     setReadReceipt(disposition)
     onRead(row, disposition, { restoreFocus: document.activeElement === actionFocus.current })
     onChanged()
-  })
+    if (advance) advanceInbox({ kind, id })
+  }, undefined, () => { advanceAfterRead.current = false })
   const reading = mutation.saving || finishingRead
-  function markRead(event) {
+  function markRead(event, advance = false) {
+    if (mutation.blocked) return
+    advanceAfterRead.current = advance
     actionFocus.current = event.currentTarget
     setRetryFeedback(mutation.feedback?.error ? mutation.feedback.text : null)
     return mutation.submit(kind === 'watched'
@@ -181,7 +188,12 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
       title={item.task_title || item.title || item.label} publicHref={focused ? undefined : goalOutcomeHref || href} />
   </div>
-  const focusActions = activeActions ? { primary, defer } : { primary: showActions && readReceipt ? primary : undefined }
+  const focusActions = activeActions ? {
+    primary, defer,
+    advance: type !== 'question' && {
+      label: 'Read and next', disabled: reading || savingDate, onClick: event => markRead(event, true),
+    },
+  } : { primary: showActions && readReceipt ? primary : undefined }
   const update = kind === 'watched' ? activityHeadline(item) || item.label : kind === 'decision' ? item.note : item.reason
   const deferred = state === 'deferred' && row.remind_on && <span className="unified-inbox-deferral">
     Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time>

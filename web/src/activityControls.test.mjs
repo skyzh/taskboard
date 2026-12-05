@@ -1440,7 +1440,8 @@ test('a linked ticket request shows the exact update and labeled acknowledgment 
   assert.match(markup, /Daily review summary.*<footer[^>]*>/)
   assert.match(markup, /<button[^>]*aria-label="Mark read"[^>]*><svg.*?<\/svg><span>Mark read<\/span><\/button>/)
   assert.match(markup, /<summary[^>]*aria-label="Defer"[^>]*><svg.*?<\/svg><span>Defer<\/span><\/summary>/)
-  assert.match(markup, /<button[^>]*aria-label="Next inbox item"[^>]*aria-disabled="true"[^>]*><svg.*?<\/svg><span>Next<\/span><\/button>.*aria-live="polite"/)
+  assert.doesNotMatch(markup, /Next inbox item|Skip to next Inbox item|Read and next/)
+  assert.match(markup, /aria-live="polite"/)
   assert.match(render({ ...item, remind_on: '2026-12-01' }),
     /<summary[^>]*aria-label="Change deferral"[^>]*><svg.*?<\/svg><span>Change deferral<\/span><\/summary>/)
   const read = render({ ...item, handled_at: '2026-11-26T17:00:00Z' })
