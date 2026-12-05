@@ -35,7 +35,7 @@ const steps = [
       <Agent id="gauge" /> took the independent review. Both are Raft agents enrolled as Team DRIs,
       the people or agents responsible for the work.</> },
   { route: 'reports', target: '.request-log', title: 'Find the review request',
-    text: <><Agent id="prism" /> asked <Agent id="gauge" /> for an independent review. The Request log
+    text: <><Agent id="prism" /> asked <Agent id="gauge" /> for an independent review. Peer Asks
       links the review to the ticket and shows the completed handoff.</> },
   { route: 'task-T-1406', target: '.detail-brief', title: 'Read the ticket',
     text: <><Agent id="prism" /> took the request to open All projects from the home URL. The ticket preserves

@@ -45,7 +45,7 @@ reads on a disposable SQLite board.
 | Where to look | Included examples |
 | --- | --- |
 | Tasks and Reports | Ready, In progress, waiting for a teammate, waiting for checks, blocked by another ticket, parked, completed, closed |
-| Reports request log | A queued ask linked to its requesting ticket and a completed ask with its response and acknowledgment |
+| Reports → Peer Asks | A queued ask linked to its requesting ticket and a completed ask with its response and acknowledgment |
 | Needs me | A decision assigned to the example human |
 | Activity and History | The original work, Start, progress, dependency links, decision, and review receipts |
 | Knowledge | An area index and a change staged from an active work ticket |
