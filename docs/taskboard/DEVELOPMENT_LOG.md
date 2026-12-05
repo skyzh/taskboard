@@ -139,6 +139,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 5, 12:00–18:00 UTC · Mobile Reports Summary.** Tighten the space around the project picker and Reports tabs. Let the Reports heading, viewer count, and filters share available space and wrap at enlarged text sizes.
+
 - **December 5, 12:00–18:00 UTC · Ticket detail link parsing.** Collect pasted URLs in the same pass as ticket references. On a fixed development snapshot, the reference-heavy ticket's median handler time fell from 146 to 94 ms anonymously and from 155 to 101 ms for signed reads, with identical responses. [Measured result](https://skyzh-raspi-ts.chi-net.skyzh.xyz/tasks/#event-68938-log)
 
 - **December 5, 12:00–18:00 UTC · Ticket detail references.** Reuse each project's visibility result while resolving a ticket's related references, including both projects for a moved-ticket link. On a fixed development snapshot, the reference-heavy ticket's median handler time fell from 169 to 148 ms for anonymous reads and from 177 to 159 ms for signed reads, with identical result bytes. [Measured result](https://skyzh-raspi-ts.chi-net.skyzh.xyz/tasks/#event-68917-log)

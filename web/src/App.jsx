@@ -844,7 +844,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               : <p className="section-message" role="status">This view is available on shared boards.</p>}
           </>}
           {view === 'reports' && !unavailableProjectView && (reportsPending || goalsSessionPending
-            ? <section className="reports" aria-labelledby="reports">
+            ? <section className={namedReports ? 'reports' : 'reports reports-summary'} aria-labelledby="reports">
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="Reports" />
             </section>
