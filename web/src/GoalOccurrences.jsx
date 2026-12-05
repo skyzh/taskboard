@@ -31,7 +31,6 @@ function GoalOccurrenceForm({ occurrence, onCompleted, startedAt, startControls,
   const submitting = useRef(false)
   const review = occurrence.kind === 'review'
   const label = occurrenceLabel(occurrence)
-  const prompt = occurrence.goal_explore_prompt ?? occurrence.goal_review_prompt
   const mutation = useTransitionRequest(receipt => onCompleted(receipt, occurrence))
   const missingFields = assessmentFields.filter(([name]) => !assessment[name].trim())
   const hasAssessmentDraft = missingFields.length < assessmentFields.length
@@ -90,7 +89,15 @@ function GoalOccurrenceForm({ occurrence, onCompleted, startedAt, startControls,
       {occurrence.watcher_pause && <p className="event-meta">
         Automatic goal notices paused until <Timestamp at={occurrence.watcher_pause.until} /> · {occurrence.watcher_pause.reason}
       </p>}
-      {prompt?.prompt && <Markdown text={prompt.prompt} />}
+      {occurrence.goal_advance_prompt && <>
+        <h4>Advance instructions</h4>
+        <Markdown text={occurrence.goal_advance_prompt.prompt} />
+      </>}
+      {occurrence.goal_review_prompt && <>
+        {occurrence.goal_id && <h4>Review instructions</h4>}
+        <Markdown text={occurrence.goal_review_prompt.prompt} />
+      </>}
+      {occurrence.goal_explore_prompt && <Markdown text={occurrence.goal_explore_prompt.prompt} />}
       {occurrence.review_progress?.message && <p>{occurrence.review_progress.message}</p>}
       {occurrence.goal_follow_up_guidance && <p>{occurrence.goal_follow_up_guidance}</p>}
       {startControls ?? <form className="profile-form" onSubmit={recordOutcome}

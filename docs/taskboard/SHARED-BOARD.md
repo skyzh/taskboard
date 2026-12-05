@@ -264,7 +264,7 @@ Each value is a string. Use an empty string for `ready-review` to omit the extra
 | `agent_guidance` | Other signed action responses | Prefix the action with `action-`. Supported actions include `context`, `create-task`, `delegate`, `save-goal`, and `worker-handoff`. See the [full list](../../packages/server/src/tasks_guidance.py). |
 | `agent_guidance.cli` | Guidance printed by the shared CLI for selected commands | `context`, `raft-channel`, `goals-existing`, `goals-missing`, `workers`, `completion`, `list`, `list-empty`, `list-unassigned-empty`, `readiness`, `readiness-empty`, `reviews`, `reviews-empty`, `search`, `search-empty`, `tagged`, `tagged-empty`, `watched`, `watched-empty` |
 | `agent_guidance.fields` | Signed writing guidance for the CLI and web editor | `title`, `brief`, `next_step`, `activity` |
-| `agent_guidance.prompts` | Prompts that can also be edited per project | `checkpoint`, `end-task`, `knowledge`, `inbox-follow-up`, `app-delivery`, `goal-review`, `ready-pickup`, `stalled-follow-up`, `review-handoff`, `worker-handoff`, `next-action` |
+| `agent_guidance.prompts` | Prompts that can also be edited per project | `checkpoint`, `end-task`, `knowledge`, `inbox-follow-up`, `app-delivery`, `goal-advance`, `goal-review`, `ready-pickup`, `stalled-follow-up`, `review-handoff`, `worker-handoff`, `next-action` |
 
 Signed HTTP `field-guidance` and MCP `taskboard_field_guidance` return the
 effective text and source under `prompts`, including an example for Checkpoint.

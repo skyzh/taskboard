@@ -9257,6 +9257,8 @@ def create_app(
 
     def present_typed_goal_run(connection, owner, run):
         result = {field: value for field, value in run.items() if field != "id"}
+        project, _ = projects.identifier(run["ticket"])
+        result.update(agent_guidance.goal_run_prompts(connection, project, run["action"], run.get("includes_advance")))
         if run["action"] == "review":
             goal = goal_outcomes.read(connection, run["goal_id"], owner)
             if goal is not None:
@@ -9269,14 +9271,21 @@ def create_app(
         advance = ("Advance the Goal as part of this Review and record that work in the same outcome. "
                    if run.get("includes_advance") else "")
         progress = f"{run['review_progress']['message']} " if run.get("review_progress") else ""
-        return (f"Use the signed {action} action with ticket {run['ticket']} and run {run['key']}. "
-                f"{progress}{advance}{tasks_guidance.GOAL_FOLLOW_UP_GUIDANCE} "
-                f"{assessment}Record the outcome and recheck Inbox.")
+        instructions = [f"Use the signed {action} action with ticket {run['ticket']} and run {run['key']}. "
+                        f"{progress}{advance}{assessment}Record the outcome and recheck Inbox."]
+        for field, label in (("goal_advance_prompt", "Goal Advance"), ("goal_review_prompt", "Goal Review")):
+            if prompt := run.get(field):
+                instructions.append(f"{label}\n{prompt['prompt']}")
+        if follow_up := run.get("goal_follow_up_guidance"):
+            instructions.append(follow_up)
+        return "\n\n".join(instructions)
 
-    def ranked_inbox_items(works, asks):
+    def ranked_inbox_items(works, asks, goal_runs):
         items = [{"kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck"} for ask in asks]
         for work in works:
             item = inbox_work_result(work)
+            if run := item.get("goal_run"):
+                item["goal_run"] = goal_runs[run["key"]]
             if "occurrence_key" in work:
                 item["occurrence_key"] = work["occurrence_key"]
             items.append(item)
@@ -9725,13 +9734,18 @@ def create_app(
                 work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=delivery,
                                             pickup_at=pickup_at, timed_asks=timed_asks)
                 result = {"work": inbox_work_result(work), **goals.queue_context(connection, key, project, principal=actor_key())}
+                goal_runs = {}
                 if not delivery:
                     works, asks = query(connection).mixed_inbox_work(
                         key, project=project, wake_at=wake_at, pickup_at=pickup_at, timed_asks=timed_asks,
                     )
-                    result["ranked_items"] = ranked_inbox_items(works, asks)
-                    if runs := [item["goal_run"] for item in works if "goal_run" in item]:
-                        result["goal_runs"] = [present_typed_goal_run(connection, key, run) for run in runs]
+                    goal_runs = {
+                        run["key"]: present_typed_goal_run(connection, key, run)
+                        for item in works if (run := item.get("goal_run"))
+                    }
+                    result["ranked_items"] = ranked_inbox_items(works, asks, goal_runs)
+                    if goal_runs:
+                        result["goal_runs"] = list(goal_runs.values())
                 if ask:
                     return {
                         **result,
@@ -9796,7 +9810,7 @@ def create_app(
                     else:
                         result["next_step"] = prompt["prompt"]
                 if typed_run:
-                    typed_run = present_typed_goal_run(connection, key, typed_run)
+                    typed_run = goal_runs.get(typed_run["key"]) or present_typed_goal_run(connection, key, typed_run)
                     result["work"]["goal_run"] = typed_run
                     result["next_step"] = typed_goal_run_instruction(typed_run)
                 elif work and work["kind"] == "goal_timed":

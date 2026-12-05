@@ -8,6 +8,7 @@ export const agentPromptLabels = {
   knowledge: 'Knowledge',
   'inbox-follow-up': 'Inbox follow-up',
   'app-delivery': 'App delivery',
+  'goal-advance': 'Goal advance',
   'goal-review': 'Goal review',
   'goal-explore': 'Goal exploration',
   'ready-pickup': 'Ready pickup',

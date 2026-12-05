@@ -197,6 +197,77 @@ class GoalWorkSetupTest(TestCase):
     def test_signed_work_setup_and_prior_progress(self):
         replay_goal_work_setup(self, self.board, self.app, self.board.connect)
 
+    def test_typed_goal_runs_use_the_effective_prompts_for_their_actions(self):
+        board, app = self.board, self.app
+        manager, manager_id = board.login(app, "Sam")
+        owner, _ = board.login(app, "Avery")
+        board.cli("register-project", "T", "Taskboard", "--dri", manager_id)
+        settings = "/api/v1/projects/T/field-guidance"
+        follow_up_lead = "Before recording the outcome, search for an existing ticket for each actionable follow-up or fix."
+        overrides = {
+            "goal-advance": "Advance the checked sample.",
+            "goal-review": f"Review the checked sample. {follow_up_lead} Link the matching ticket.",
+        }
+        fixtures = (
+            ("advance", "review_only", "17:00", ("goal-advance",)),
+            ("review", "review_only", "18:00", ("goal-review",)),
+            ("review", "with_review", "19:00", ("goal-advance", "goal-review")),
+        )
+        with patch("tasks_core.timestamp", return_value="2030-04-01T16:00:00Z"):
+            tickets = []
+            for action, mode, time, _ in fixtures:
+                ticket = board.action(owner, "save-goal", {
+                    "kind": "dated", "summary": f"Check the sample at {time}",
+                    "deadline": "2030-04-05", "initial_advance": mode,
+                })["ticket"]
+                board.action(owner, "save-goal-schedule", {
+                    "ticket": ticket, "action": action, "state": "active",
+                    "cadence": "daily", "time_zone": "UTC", "local_time": time,
+                })
+                tickets.append(ticket)
+
+        for ticket, (action, _, time, expected) in zip(tickets, fixtures, strict=True):
+            with patch("tasks_core.timestamp", return_value=f"2030-04-01T{time}:00Z"):
+                due = ledger.timestamp()
+                with closing(board.connect()) as db, tasks_storage.write(db):
+                    issued, = outcomes.record_due(db, due, recorded_at=due, project="T")
+                for customized in (False, True):
+                    if customized:
+                        for key, value in overrides.items():
+                            board.call(manager, settings, method="PUT", json={"prompt": key, "guidance": value})
+                    inbox = board.action(owner, "my-next", query_string={"project": "T"})
+                    run = inbox["work"]["goal_run"]
+                    self.assertEqual((run["ticket"], run["key"]), (ticket, issued["key"]))
+                    visible, = board.call(owner, "/api/v1/notifications/work").json["goal_runs"]
+                    self.assertEqual(run, visible)
+                    for key in overrides:
+                        field = key.replace("-", "_") + "_prompt"
+                        if key not in expected:
+                            self.assertNotIn(field, run)
+                            continue
+                        self.assertIn(field, run)
+                        self.assertEqual(run[field]["source"], "project" if customized else "default")
+                        prompt = overrides[key] if customized else run[field]["prompt"]
+                        self.assertIn(prompt, inbox["next_step"])
+                    self.assertEqual(inbox["next_step"].count(follow_up_lead), 1)
+                    if len(expected) == 2:
+                        self.assertIn("record that work in the same outcome", inbox["next_step"])
+                    if customized:
+                        status, output, errors = board.shared_cli(owner, "next", "--project", "T")
+                        self.assertEqual((status, errors), (0, ""))
+                        for key, prompt in overrides.items():
+                            self.assertEqual(prompt in output, key in expected)
+                data = {"ticket": ticket, "key": issued["key"]}
+                board.action(owner, "start-goal-run", data)
+                result = {"note": "The signed sample was checked."}
+                if action == "review":
+                    result["assessment"] = {"status": "on_track", "reason": "The evidence matched.",
+                                            "next_action": "Check the next sample."}
+                completed = board.action(owner, "complete-goal-run", {**data, **result})
+                self.assertTrue(completed["event_id"])
+                for key in overrides:
+                    board.call(manager, settings, method="PUT", json={"prompt": key, "guidance": None})
+
     def test_profile_review_only_is_explicit_and_accepts_a_review_clock_later(self):
         board = self.board
         owner, owner_id = board.login(self.app, "Avery")

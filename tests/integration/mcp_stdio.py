@@ -3191,6 +3191,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             goal_review = "Read the linked goal and identify its next owner."
             app_delivery = "Open the signed Inbox before starting the sample."
             workflow = {
+                "goal-advance": "Advance the sample and record the verified change.",
                 "goal-explore": "Check one sample and record the next exploration handoff.",
                 "ready-pickup": "Check the ready sample.",
                 "stalled-follow-up": "Read the saved sample checkpoint.",

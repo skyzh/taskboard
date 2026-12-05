@@ -887,7 +887,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")
     guidance.add_argument("field", nargs="?", choices=(
         "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up",
-        "app-delivery", "goal-review", "goal-explore",
+        "app-delivery", "goal-advance", "goal-review", "goal-explore",
         "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action",
         "unblock-review", "wait-cycle-escalation"),
                           help="Omit to see every field.")

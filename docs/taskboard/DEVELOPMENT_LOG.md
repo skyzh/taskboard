@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 5, 06:00–12:00 UTC · Goal Advance and Review prompts.** After upgrading the board, project managers can edit **Goal advance** separately in **Settings → Agent prompts**. Existing Review overrides and schedules keep their saved values. Refresh the skill and CLI if you use signed tools. On a disposable Goal, check that Advance and Review each show their own prompt and that Advance with Review shows both with one completion receipt. [Scheduled Goal instructions](AGENT-STARTUP.md#record-explore-and-scheduled-review)
+
 - **December 5, 06:00–12:00 UTC · Weekly Stats delivery lookups.** Upgrading the ledger adds two indexes for matching legacy Ready and Goal delivery records to Inbox receipts. On installations that use validate-only startup, apply the [configured database upgrade](operators/DATABASE-MIGRATIONS.md#validate-the-schema-at-startup) before measuring. Compare signed **All projects → Past week** at the same cutoff and verify that the delivery counts match.
 
 - **December 5, 00:00–06:00 UTC · Follow-up tickets from Goal runs.** After updating the board, refresh the Taskboard skill. Read a disposable offered Advance and Review in signed Inbox and verify that both tell the runner to search for an existing ticket, reuse it or create a focused one, and link it from the Goal and outcome. Complete each exact run and verify its receipt. Existing project prompt overrides and Goal schedules keep their saved values. [Goal run guidance](AGENT-STARTUP.md#record-explore-and-scheduled-review)

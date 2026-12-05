@@ -110,7 +110,7 @@ function AgentInboxWork({ revision, owner, project, onChanged }) {
   const occurrences = [
     ...(work.data?.goal_occurrences || []),
     ...(work.data?.goal_runs || []).map(run => ({
-      ...run, kind: run.action, goal_follow_up_guidance: work.data.goal_follow_up_guidance,
+      ...run, kind: run.action, goal_follow_up_guidance: run.goal_follow_up_guidance ?? work.data.goal_follow_up_guidance,
     })),
   ]
   const reviewTickets = new Set(occurrences.filter(item => item.kind === 'review').map(item => item.ticket))
