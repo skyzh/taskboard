@@ -20,6 +20,7 @@ RAFT_BINDING_GUIDANCE = (
     "After recovery, verify a fresh signed queue read."
 )
 ACTION_RESPONSE = re.compile(r"(?:Error: )?service action failed \(HTTP ([1-5][0-9]{2})\)")
+RENDERED_ACTION_RESPONSE = re.compile(r"service action answered HTTP ([1-5][0-9]{2}) ([A-Za-z][A-Za-z0-9_]*):")
 PARK_ADVISORY_CODE = "PARK_ADVISORY_CONFIRMATION_REQUIRED"
 PARK_ADVISORY_RESPONSE = re.compile(
     rf"service action answered HTTP 409 {PARK_ADVISORY_CODE}:\r?\n"
@@ -340,6 +341,21 @@ def carrier_diagnostic(result, reply, failure, code):
     return diagnostic
 
 
+def rendered_action_response(message):
+    header, _, payload = message.partition("\n")
+    match = RENDERED_ACTION_RESPONSE.fullmatch(header.rstrip("\r"))
+    if not match:
+        return None, {}
+    explanation, _, fields = payload.partition("\nother fields: ")
+    lines = explanation.splitlines()
+    prefix = "  │ "
+    if not lines or any(not line.startswith(prefix) for line in lines):
+        return None, {}
+    body = reply_json(fields)
+    body.update(code=match[2], error="\n".join(line.removeprefix(prefix) for line in lines))
+    return int(match[1]), body
+
+
 def invocation_failure(result, reply, failure, code, service, action, *, write):
     message = failure.get("message", "")
     details = failure.get("details", {})
@@ -391,6 +407,10 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
         return EXTENSION_MANAGER_EXPLANATION, 403, None, []
     match = ACTION_RESPONSE.fullmatch(header.strip())
     status = int(match[1]) if carrier_response and domain != "integration_action_transport" and match else None
+    if status is None and carrier_response and domain in (None, "integration_action") and isinstance(message, str):
+        status, rendered_body = rendered_action_response(message)
+        if status is not None:
+            embedded_body = rendered_body
     if status in APP_REJECTION or (write and status == 503):
         body = details.get("response_body", embedded_body)
         if isinstance(body, str):

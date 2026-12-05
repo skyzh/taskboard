@@ -289,6 +289,34 @@ class SharedConnectionTest(unittest.TestCase):
                     self.assertIn("raft integration login --service fixture-board", str(failure.exception))
                 self.assertEqual(invoke.call_count, 1)
 
+    def test_rendered_raft_advisory_preserves_checkpoint_retry_fields(self):
+        reason = "T-1 is owned by Avery."
+        code = "PEER_CONTENT_CONFIRMATION_REQUIRED"
+        feedback = [{
+            "level": "advisory", "code": code, "message": reason, "override": "force",
+            "reason_field": "force_reason", "retry_example": {"force": True, "force_reason": "Explain the retry."},
+        }]
+        message = (f"service action answered HTTP 409 {code}:\n  │ {reason}\n"
+                   f"other fields: {json.dumps({'feedback': feedback})}")
+        board = SharedBoard("fixture-board")
+        params = {"id": "T-1", "note": "Fictional checkpoint."}
+        error = {"message": message, "fault_domain": None}
+        for domain in (None, "integration_action_transport"):
+            with self.subTest(domain=domain):
+                reply = {"ok": False, "error": {**error, "fault_domain": domain}}
+                result = subprocess.CompletedProcess([], 1, json.dumps(reply), "")
+                with patch("taskboard_client.connection.subprocess.run", return_value=result) as invoke:
+                    if domain is None:
+                        with self.assertRaises(SharedFeedbackError) as rejection:
+                            board.invoke("record-checkpoint", params, write=True)
+                        self.assertEqual(rejection.exception.status, 409)
+                        self.assertEqual(rejection.exception.feedback, feedback)
+                        self.assertIn(reason, str(rejection.exception))
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Shared write outcome unknown"):
+                            board.invoke("record-checkpoint", params, write=True)
+                invoke.assert_called_once()
+
     def test_merge_verification_rejection_is_distinct_from_a_gateway_failure(self):
         shared = SharedBoard("fixture-board")
         direct = DirectBoard("https://board.example/tasks")
