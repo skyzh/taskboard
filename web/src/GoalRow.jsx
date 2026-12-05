@@ -55,12 +55,12 @@ export default function GoalRow({ goal, href, projectName, showCreated, heading:
   const mode = goal.advance_mode === 'idle' && ticket ? 'Keep exploring' : advanceModes[goal.advance_mode]
   const profile = goal.owner_profile || goal.profile
   return <li className="goal-summary-row">
-    <div className="goal-row-heading">
-      <Heading>{href ? <BoardLink href={href}>{title}</BoardLink> : title}</Heading>
+    <Heading className="goal-row-heading">
+      {ticket && <><BoardLink className="goal-row-ticket" href={taskHref(ticket)}
+        aria-label={`Open goal ticket ${ticket}`}>{ticket}</BoardLink>{' '}</>}
+      {href ? <BoardLink href={href}>{title}</BoardLink> : title}{' '}
       <PriorityCue priority={goal.priority} />
-      {ticket && <BoardLink className="goal-row-ticket" href={taskHref(ticket)}
-        aria-label={`Open goal ticket ${ticket}`}>{ticket}</BoardLink>}
-    </div>
+    </Heading>
     <div className="goal-list-meta goal-row-meta">
       {statusLabel && <strong data-status={state}>{statusLabel}</strong>}
       {goal.owner && <InlineProfile name={profileName(goal.owner, profile)} avatarUrl={profile?.avatar_url} />}
