@@ -6055,6 +6055,78 @@ class TasksServiceTest(BackendTestCase):
                          ["Original dated goal", "Confirm the import"])
         self.assertNotIn("start this goal ticket for one focused pass", after_close["next_step"])
 
+    def test_standing_goal_creation_and_edits_use_exact_ticket_identity(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        other, _ = self.login(app, "Blake")
+        self.cli("register-project", "OPS", "Operations", "--dri", owner_id)
+        path = "/api/v1/profile/standing-goal"
+        first = self.action(owner, "save-goal", {
+            "kind": "standing", "summary": "Review the queue.",
+            "keep_exploring": True, "stopping_criterion": "The queue stays current.",
+        })["ticket"]
+        singleton = self.action(owner, "save-goal", {"kind": "standing", "summary": "Improve queue reviews."})
+        self.assertEqual(singleton["ticket"], first)
+        code, output, error = self.shared_cli(owner, "save-goal", "standing", "Check imports.", "--create", "--review-only")
+        self.assertEqual((code, error), (0, ""))
+        goals = self.action(owner, "my-goals")["standing_goals"]
+        second = next(goal["ticket"] for goal in goals if goal["summary"] == "Check imports.")
+        self.assertNotEqual(first, second)
+        self.assertIn(second, output)
+        other_project = self.action(owner, "save-goal", {
+            "kind": "standing", "summary": "Review operations.", "project": "OPS", "create": True,
+        })["ticket"]
+        for ticket, at in ((first, "09:00"), (second, "10:00")):
+            self.action(owner, "set-goal-review-time", {"id": ticket, "time": at})
+
+        def profile(scope):
+            return self.call(owner, "/api/v1/assignee", query_string={"owner": owner_id, **scope}).json
+
+        def snapshot():
+            saved = self.action(owner, "my-goals")
+            return ({item["ticket"]: item for item in saved["standing_goals"]}, saved["review_schedules"])
+
+        baseline, schedules = snapshot()
+        second_activity = self.call(owner, f"/api/v1/tasks/{second}/activity").json
+        self.assertEqual({goal["ticket"] for goal in profile({"project": "T"})["standing_goals"]}, {first, second})
+        bundles = {entry["project"]: {goal["ticket"] for goal in entry["standing_goals"]}
+                   for entry in profile({"scope": "all"})["project_goals"]}
+        self.assertEqual(bundles, {"T": {first, second}, "OPS": {other_project}})
+        listing = self.shared_cli(owner, "goals", "--project", "T")[1]
+        self.assertIn(f"Standing goal · Improve queue reviews. · {first}", listing)
+        self.assertIn(f"Standing goal · Check imports. · {second}", listing)
+        self.action(owner, "create-task", {"title": "Ordinary work", "step": "Take this first."})
+        inbox = self.action(owner, "my-next")
+        self.assertEqual(inbox["work"]["kind"], "ready")
+
+        self.action(owner, "save-goal", {"kind": "standing", "summary": "Ambiguous edit."}, status=400)
+        self.call(owner, path, method="PATCH", json={"summary": None}, status=400)
+        self.call(owner, path, method="PATCH", json={"summary": "Bad create.", "ticket": first, "create": True}, status=400)
+        self.call(owner, path, method="PATCH", json={"summary": "Wrong project.", "ticket": other_project}, status=404)
+        self.call(other, path, method="PATCH", json={"summary": "Wrong owner.", "ticket": first}, status=404)
+        self.assertEqual(snapshot(), (baseline, schedules))
+
+        edited = self.call(owner, path, method="PATCH", json={
+            "summary": "Inspect queue handoffs.", "ticket": first,
+        }).json["standing_goal"]
+        self.assertEqual((edited["ticket"], edited["summary"]), (first, "Inspect queue handoffs."))
+        self.assertEqual(edited["stopping_criterion"], "The queue stays current.")
+        after, after_schedules = snapshot()
+        self.assertEqual((after[second], after_schedules), (baseline[second], schedules))
+        code, _, error = self.shared_cli(owner, "save-goal", "standing", "", "--goal-ticket", first)
+        self.assertEqual((code, error), (0, ""))
+        remaining, remaining_schedules = snapshot()
+        self.assertEqual(remaining, {second: baseline[second]})
+        self.assertEqual(remaining_schedules, {second: schedules[second]})
+        retired = self.call(owner, f"/api/v1/tasks/{first}").json["task"]
+        self.assertEqual(retired["state"], "done")
+        self.assertIn("closure", retired["context"])
+        self.assertEqual(self.call(owner, f"/api/v1/tasks/{second}/activity").json, second_activity)
+        new_goal = self.call(owner, path, method="PATCH", json={
+            "summary": "Check the next import.", "create": True,
+        }).json["standing_goal"]
+        self.assertNotIn(new_goal["ticket"], (first, second))
+
     def test_completed_goals_leave_default_views_but_keep_their_dated_history(self):
         app = self.app(portal_reader=True)
         avery, owner = self.login(app, "Avery")

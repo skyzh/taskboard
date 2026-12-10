@@ -781,6 +781,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_save.add_argument("--deadline", help="YYYY-MM-DD deadline for a dated goal.")
     goal_save.add_argument("--ticket", type=nonblank, action="append", help="Link an owned project ticket. Repeat to add more.")
     goal_save.add_argument("--milestone", type=nonblank, help="Existing dated milestone name when editing or clearing it.")
+    standing_target = goal_save.add_mutually_exclusive_group()
+    standing_target.add_argument("--create", action="store_true", help="Create a separate standing Goal.")
+    standing_target.add_argument("--goal-ticket", type=task_id, help="Exact standing Goal ticket to edit or clear.")
     exploration = goal_save.add_mutually_exclusive_group()
     exploration.add_argument("--review-only", action="store_true",
                              help="Create a Review-only Goal. New Goals otherwise advance with their scheduled Review.")
@@ -1204,6 +1207,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             if args.force_without_assessment and len(args.assessment) == 3:
                 parser.error("--force-without-assessment applies only if --assessment is incomplete.")
     if args.command == "save-goal":
+        if (args.create or args.goal_ticket) and args.kind != "standing":
+            parser.error("--create and --goal-ticket apply only to standing Goals.")
+        if args.create and not args.summary.strip():
+            parser.error("--create requires a Goal summary.")
         if args.criterion is not None and not args.keep_exploring:
             parser.error("--criterion requires --keep-exploring.")
         if args.review_only and not args.summary.strip():

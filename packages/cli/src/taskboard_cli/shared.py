@@ -384,7 +384,8 @@ def shared_write(board, args, *, context):
     if command == "save-goal":
         action = command
         data.update(kind=args.kind, summary=args.summary, deadline=args.deadline, project=args.project, milestone=args.milestone,
-                    tickets=json.dumps(args.ticket) if args.ticket else None)
+                    tickets=json.dumps(args.ticket) if args.ticket else None, create=args.create or None,
+                    ticket=task_ref(args.goal_ticket) if args.goal_ticket is not None else None)
         if args.keep_exploring or args.one_pass:
             data["keep_exploring"] = args.keep_exploring
         elif args.summary.strip():
@@ -1452,14 +1453,16 @@ def shared_command(args):
         return line
     if command == "goals":
         saved = board.invoke("my-goals", {"project": args.project} if args.project else {})
-        standing, dated = saved["standing_goal"], saved["goal"]
+        legacy, dated = saved["standing_goal"], saved["goal"]
+        standing = saved.get("standing_goals", [legacy] if legacy else [])
         lines = []
-        if standing:
-            lines.append(f"Standing goal · {standing['summary']}")
-            if standing.get("keep_exploring"):
+        for goal in standing:
+            reference = f" · {goal['ticket']}" if goal.get("ticket") else ""
+            lines.append(f"Standing goal · {goal['summary']}{reference}")
+            if goal.get("keep_exploring"):
                 lines.append("Keep exploring")
-                if standing["stopping_criterion"]:
-                    lines.append(f"  Stop when {standing['stopping_criterion']}")
+                if goal["stopping_criterion"]:
+                    lines.append(f"  Stop when {goal['stopping_criterion']}")
         if dated:
             lines.append(f"Original dated goal · {dated['deadline']} · {dated['summary']}")
             if dated.get("keep_exploring"):

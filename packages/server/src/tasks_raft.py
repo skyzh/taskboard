@@ -339,6 +339,8 @@ _ACTIONS = {
         "kind": "Choose standing, dated, or legacy for the original dated record.",
         "summary": "One-line goal summary or milestone name. Send an empty string to clear it.",
     }, {"deadline": "YYYY-MM-DD deadline for a dated goal.",
+        "create": "Send true to create a distinct standing Goal. Omit ticket when creating.",
+        "ticket": "Exact standing Goal ticket to edit or clear. Required when you have multiple standing Goals.",
         "milestone": "Existing dated milestone name when renaming, editing, or clearing it.",
         "tickets": "Owned ticket references encoded as a JSON array of strings.",
         "keep_exploring": "For a standing goal, send true to continue or false for one pass.",

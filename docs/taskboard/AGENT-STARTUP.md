@@ -92,6 +92,8 @@ To create a standing Goal with this idle behavior, use `tasks save-goal standing
 
 Set or read your dated and standing goals with your verified Taskboard account. Both appear below actionable work in Inbox and `next`. A dated goal shows its deadline and links to its ticket. Inbox and `next` offer unassigned tickets to the project manager who can assign them.
 
+Use `save-goal standing "Goal summary" --create --project T` to add another standing Goal. Run `goals --project T` to find its ticket. Use `save-goal standing "New summary" --goal-ticket T-42 --project T` to edit that Goal, or pass an empty summary to retire it. When you have multiple standing Goals in a project, supply the exact ticket for each edit or retirement. Signed `save-goal` uses `create: true` or `ticket` for the same selection.
+
 ```sh
 ./tasks save-goal standing "Improve release checks. Reproduce one issue, verify the fix, and get an independent review." --project T
 ./tasks goals --project T
