@@ -31,6 +31,55 @@ class LocalDRIRoutingTest(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
 
+    def test_exact_ask_recheck_follows_the_local_dris_owned_cross_project_ask(self):
+        fixture = self.fixture
+        app = fixture.app(portal_reader=True)
+        manager, manager_id = fixture.login(app, "Avery")
+        owner, _ = fixture.login(app, "Sam")
+        recipient, recipient_id = fixture.login(app, "Quinn")
+        fixture.cli("register-project", "OPS", "Operations", "--dri", manager_id)
+        fixture.cli("register-project", "LAB", "Project lab", "--dri", manager_id)
+        local_id = fixture.call(owner, REGISTER, method="POST", headers=ORIGIN,
+                                json={"name": "Fixture DRI", "project": "OPS"}).json["local_dri"]["id"]
+        token = fixture.call(owner, CONNECTIONS, method="POST", headers=ORIGIN,
+                             json={"session": "Fixture"}).json["token"]
+        headers = {**ORIGIN, "Authorization": "Bearer " + token, "X-Taskboard-Local-DRI": local_id}
+        client = app.test_client()
+
+        def local(name, data=None, **options):
+            return fixture.action(client, name, data, headers=headers, **options)
+
+        def request(project, remind_at):
+            ticket = fixture.action(manager, "create-task", {
+                "project": project, "title": "Sample export", "step": "Check the format.",
+            })["receipt"].split()[0]
+            fixture.action(manager, "handoff", {"id": ticket, "owner": local_id, "note": "Check the format."})
+            local("advance-task", {"id": ticket, "transition": "start", "note": "Check the format."})
+            ask = local("raise-attention", {
+                "id": ticket, "recipient": recipient_id, "intent": "ask", "reason": "Use a header?",
+                "options": '["Yes", "No"]', "selection_mode": "single",
+            })["id"]
+            local("advance-task", {"id": ticket, "transition": "done", "note": "Exported."})
+            fixture.call(recipient, f"/api/v1/notifications/requests/{ask}/reminder", method="PUT", json={"at": remind_at})
+            return ticket, f"attention:{ask}:{remind_at}"
+
+        def cue(**scope):
+            return local("my-next", query_string={"timed_ask_rechecks": "true", **scope}).get("ask_recheck", {}).get("cue_key")
+
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            _, registered = request("OPS", "2030-04-01T17:58:00Z")
+            ticket, cross_project = request("LAB", "2030-04-01T17:57:00Z")
+            self.assertEqual(cue(), registered)
+            self.assertEqual(cue(scope="all"), cross_project)
+            self.assertEqual(local("my-requested-asks", query_string={"cue_key": cross_project})["items"], [])
+            exact, = local("my-requested-asks", query_string={"cue_key": cross_project, "scope": "all"})["items"]
+            self.assertEqual((exact["ticket"], exact["cue_key"]), (ticket, cross_project))
+            local("defer-ask-recheck", {"cue_key": cross_project, "minutes": 5}, status=404)
+            acknowledged = local("acknowledge-ask-recheck", {"cue_key": cross_project})
+            self.assertEqual((acknowledged["cue_key"], acknowledged["acknowledged"]), (cross_project, True))
+            self.assertEqual(cue(), registered)
+            self.assertEqual(cue(scope="all"), registered)
+
     def test_human_and_local_dri_share_ordinary_project_writer_permissions(self):
         fixture = self.fixture
         roster = {fixture.provider.people["Avery"]["sub"]: "Avery"}

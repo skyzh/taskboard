@@ -9993,7 +9993,8 @@ def create_app(
                 kind, identifier, reminder = cue.groups()
                 field = "date" if len(reminder) == 10 else "at"
                 exact = (kind, integer(identifier, "request ID"), inbox_reminder({field: reminder}))
-            project = project_scope(data, use_default=exact is None)
+            # The sender's exact cue can refer to work outside their default Inbox project.
+            project = None if name == "acknowledge-ask-recheck" else project_scope(data, use_default=exact is None)
             if not write:
                 with tasks_storage.read(db()):
                     return {"items": query().requested_asks(
@@ -10002,7 +10003,7 @@ def create_app(
                     )}
             with tasks_storage.write(db()) as connection:
                 at = ledger.timestamp()
-                items = query().requested_asks(key, project=project, exact=exact, today=pacific_day(at), now=at)
+                items = query(connection).requested_asks(key, project=project, exact=exact, today=pacific_day(at), now=at)
                 if not items:
                     raise NotFound()
                 seen = connection.execute(
