@@ -826,11 +826,12 @@ In `./tasks next`, **Review waiting work** lists up to five of your waits for in
 
 Set `TASKBOARD_PRE_SEND_ASK` to a JSON array of executable arguments in the
 environment of the Tasks CLI. This opt-in hook runs for signed
-`assign-human`, `peer-ask create`, and `raise-attention`, including when the
-CLI uses a direct board URL. It runs before the signed write. Terminal and
+`assign-human`, `redirect-decision`, `wait --on` with an exact human ID, `peer-ask create`,
+`raise-attention`, and `escalate-wait-cycle`, including when the CLI uses a
+direct board URL. It runs before the signed write. Terminal and
 scripted invocations use the same contract and do not prompt for extra input.
-Other commands, browser writes, raw API calls, and MCP writes keep their
-existing paths. Unset the variable to resume the default CLI behavior.
+Other waits, browser writes, raw API calls, and MCP writes keep their existing
+paths. Unset the variable to resume the default CLI behavior.
 
 The checker receives one UTF-8 JSON object on stdin. For example:
 
@@ -848,7 +849,8 @@ The checker receives one UTF-8 JSON object on stdin. For example:
 ```
 
 The draft includes the text exactly as prepared by the CLI and the source
-ticket and request kind. When supplied, it also includes the requested
+ticket and request kind. For a redirect, it includes the existing Question
+and its choices. When supplied, it also includes the requested
 recipient, details, decision options, evidence link, and the ticket an
 attention request would unblock. Omitted routing fields keep their
 normal server defaults. Signed credentials, board URLs, request keys, and
