@@ -1246,9 +1246,10 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertIn(f"{first['task']} — Check the sample", sent[0]["summary"])
         self.assertIn(f"{second['task']} — Check the sample", sent[0]["summary"])
         self.assertNotIn("Renamed after the first POST", sent[0]["summary"])
-        self.assertIn("Open signed Taskboard Inbox from your enrolled context.", sent[0]["summary"])
-        self.assertIn("Take the next actionable item in signed Inbox and repeat.", sent[0]["summary"])
-        self.assertIn("Do not end your turn until Inbox is fully drained of actionable work.", sent[0]["summary"])
+        self.assertIn("Open signed Inbox. Check requests and Ready work by priority, urgency and age.", sent[0]["summary"])
+        self.assertTrue(sent[0]["summary"].endswith(
+            "Recheck signed Inbox after each outcome until actionable work is clear."
+        ))
         self.assertNotIn("://", sent[0]["summary"])
         self.assertTrue(all("title" not in item for item in json.loads(journal["members"])))
         self.assertEqual(self.fixture.outcomes(), [(first["event"], "accepted"), (second["event"], "accepted")])
@@ -1637,7 +1638,8 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(status, "retry")
         frozen = self.journal()["document"]
         summary = json.loads(frozen)["summary"]
-        self.assertIn(f"Stalled In progress: {stalled}. Resume actionable work", summary)
+        self.assertIn(f"Stalled In progress: {stalled}. Check the owner and next runnable step.", summary)
+        self.assertIn("wait on a named prerequisite with clearing evidence", summary)
         self.assertEqual([(member["kind"], member["ticket"]) for member in json.loads(self.journal()["members"])],
                          [("ready", ready)])
         self.assertNotEqual(first, second)
@@ -1674,6 +1676,7 @@ class InboxBatchTest(service.BackendTestCase):
         summary = fixture.provider.accepted[key]["summary"]
         self.assertIn(ready, summary)
         self.assertIn("Stalled In progress: see signed Inbox.", summary)
+        self.assertIn("Resume, wait, or park for a revisit.", summary)
         self.assertNotIn(stalled, summary)
         self.assertEqual([member["ticket"] for member in json.loads(self.history(key)["members"])], [ready])
 
