@@ -10,6 +10,14 @@ import tasks_projects as projects
 import tasks_storage
 
 
+def state_note_hint(change):
+    return (
+        f"Recurrence {change} does not accept a note. Add the explanation in the ticket's Activity "
+        "or use tasks log. To change the cadence for recurring work, pause it and use "
+        "ticket-recurrence resume with --cadence-hours and --next-at."
+    )
+
+
 SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS recurring_definitions (

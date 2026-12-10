@@ -2843,11 +2843,7 @@ def create_app(
 
     def reject_recurrence_note(change, data):
         if change in ("pause", "cancel") and "note" in data:
-            raise RequestError(
-                f"Recurrence {change} does not accept a note. Add the explanation in the ticket's Activity "
-                "or use tasks log. To change the cadence for recurring work, pause it and use "
-                "ticket-recurrence resume with --cadence-hours and --next-at."
-            )
+            raise RequestError(tasks_recurring.state_note_hint(change))
 
     def recurring_completion_fields(data):
         fields = activity_text(data, "done")

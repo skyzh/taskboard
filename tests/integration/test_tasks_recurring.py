@@ -291,8 +291,9 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
             for action, reference in (("ticket-recurrence", {"id": ticket}),
                                       ("recurring-state", {"ticket": ticket}), ("recurring-state", {"id": schedule})):
                 rejected = fixture.action(owner, action, {**reference, **note}, status=400)
-                test.assertIn(hint, rejected["error"])
-                test.assertIn("--cadence-hours and --next-at", rejected["error"])
+                message = rejected["feedback"][0]["message"]
+                test.assertIn(hint, message)
+                test.assertIn("--cadence-hours and --next-at", message)
             code, _, errors = fixture.shared_cli(owner, "ticket-recurrence", ticket, change, "--note", note["note"])
             test.assertEqual(code, 1)
             test.assertIn(hint, errors)

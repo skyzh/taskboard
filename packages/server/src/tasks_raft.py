@@ -12,6 +12,7 @@ from taskboard_client.connection import WORK_TICKET_PARAMETER
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
 from taskboard_server.local_dri import DELIVERY_ACTION as LOCAL_DRI_DELIVERY_ACTION
 from taskboard_server.request_fields import action_feedback, advisory_reason_fields
+from tasks_recurring import state_note_hint
 
 _ACTION_PREFIX = "/api/v1/raft"
 ACTION_MANIFEST_PATH = "/.well-known/raft-agent-manifest.json"
@@ -480,8 +481,7 @@ _ACTIONS = {
         "change": "Pause, resume, cancel, or adopt.",
     }, {"ticket": "Canonical recurring ticket, such as T-1. Use only for pause, resume, or cancel.",
         "id": "Historical definition ID, such as R-1. Provide either id or ticket.",
-        "next_at": "Next UTC slot when resuming.",
-        "note": "Unsupported. Record reasons in ticket Activity."}),
+        "next_at": "Next UTC slot when resuming."}),
     "ticket-recurrence": _Action("POST", "Manage recurrence on a ticket you own.", {
         "id": "Ticket key, such as T-1.", "change": "Enable, pause, resume, cancel, disable, or complete. "
         "Disable returns the same ticket to ordinary work and preserves schedule history.",
@@ -829,7 +829,9 @@ def _invoke(name, action, dispatch):
             or request.args.to_dict() != {"id": str(data["id"])}
         ):
             return _error("INVALID_PARAMETERS", "Send POST parameters in the JSON body.")
-    if data.keys() - action.parameters.keys():
+    if unknown := data.keys() - action.parameters.keys():
+        if name == "recurring-state" and unknown == {"note"} and data.get("change") in ("pause", "cancel"):
+            return _error("UNKNOWN_PARAMETER", state_note_hint(data["change"]))
         return _error("UNKNOWN_PARAMETER", "Use the parameters declared for this action.")
     missing = [key for key in action.required if data.get(key) is None]
     if missing:
