@@ -15315,6 +15315,72 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual([sender_cue(), sender_cue("my-inbox-wake")], [None, None])
             self.assertEqual(len(self.call(recipient, inbox).json["items"]), 1)
 
+    def test_exact_ask_recheck_acknowledges_visible_secondary_project_only_for_sender(self):
+        app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
+        sender, sender_id = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        recipient, recipient_id = self.login(app, "Quinn")
+        admin, _ = self.login(app, "Sam")
+        self.cli_in_process("register-project", "OPS", "Example operations", "--dri", sender_id)
+        self.call(admin, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Restricted samples", "visibility": "ring1",
+        })
+        membership = "/api/v1/projects/LAB/ring1"
+        for principal in (sender_id, recipient_id):
+            self.call(admin, membership, method="PUT", json={"principal": principal, "allowed": True})
+
+        def request(project, remind_at):
+            ticket = self.action(sender, "create-task", {
+                "project": project, "title": "Sample export", "step": "Check the format.",
+            })["receipt"].split()[0]
+            self.action(sender, "advance-task", {"id": ticket, "transition": "start", "note": "Check the format."})
+            request_id = self.action(sender, "raise-attention", {
+                "id": ticket, "recipient": recipient_id, "intent": "ask", "reason": "Use a header?",
+                "options": '["Yes", "No"]', "selection_mode": "single",
+            })["id"]
+            self.action(sender, "advance-task", {"id": ticket, "transition": "done", "note": "Exported."})
+            self.call(recipient, f"/api/v1/notifications/requests/{request_id}/reminder", method="PUT",
+                      json={"at": remind_at})
+            return ticket, request_id, f"attention:{request_id}:{remind_at}"
+
+        def cue(project):
+            return self.action(sender, "my-next", query_string={
+                "project": project, "timed_ask_rechecks": "true",
+            }).get("ask_recheck", {}).get("cue_key")
+
+        def acknowledge(cue_key, *, client=sender, status=200):
+            return self.action(client, "acknowledge-ask-recheck", {"cue_key": cue_key}, status=status)
+
+        now = "2030-04-01T18:00:00Z"
+        with patch("tasks_core.timestamp", return_value=now):
+            _, _, default = request("T", "2030-04-01T17:57:00Z")
+            ticket, _, target = request("OPS", "2030-04-01T17:58:00Z")
+            _, similar_id, stale = request("OPS", "2030-04-01T17:59:00Z")
+            _, _, hidden = request("LAB", "2030-04-01T17:59:00Z")
+            self.assertEqual((cue("T"), cue("OPS"), cue("LAB")), (default, target, hidden))
+            self.call(recipient, f"/api/v1/notifications/requests/{similar_id}/reminder", method="PUT", json={"at": now})
+            replacement = f"attention:{similar_id}:{now}"
+
+            acknowledge(target, client=recipient, status=403)
+            acknowledge(target, client=peer, status=404)
+            acknowledge(stale, status=404)
+            self.assertEqual(cue("OPS"), target)
+            self.call(admin, membership, method="PUT", json={"principal": sender_id, "allowed": False})
+            acknowledge(hidden, status=404)
+            self.call(admin, membership, method="PUT", json={"principal": sender_id, "allowed": True})
+            self.assertEqual(cue("LAB"), hidden)
+
+            code, output, errors = self.shared_cli(sender, "ask-recheck-ack", target)
+            self.assertEqual((code, errors), (0, ""))
+            receipt = {"cue_key": target, "acknowledged": True}
+            cli_receipt = json.loads(output)
+            self.assertEqual({key: cli_receipt[key] for key in receipt}, receipt)
+            signed_receipt = acknowledge(target)
+            self.assertEqual({key: signed_receipt[key] for key in receipt}, receipt)
+            exact, = self.action(sender, "my-requested-asks", query_string={"cue_key": target})["items"]
+            self.assertEqual((exact["ticket"], exact["cue_key"], exact["state"]), (ticket, target, "open"))
+            self.assertEqual((cue("T"), cue("OPS"), cue("LAB")), (default, replacement, hidden))
+
     def test_decision_notification_returns_after_sign_in_and_tracks_follow_through(self):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
