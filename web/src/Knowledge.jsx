@@ -549,8 +549,10 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
       </strong>
     </p>}
     {editing && canAssignMaintainer && <MaintenanceDriForm item={item} revision={revision} viewerId={viewerId} onChanged={onChanged} />}
-    {!item.area && creationAdvisory && <p role="status">{creationAdvisory}</p>}
-    {canPlace && (editing || creationAdvisory) && <KnowledgePlacement item={item} onChanged={onChanged} />}
+    {!item.area && creationAdvisory && <p role="status">
+      {creationAdvisory}{canPlace && !editing && <> Open <strong>Edit knowledge entry</strong> to find it.</>}
+    </p>}
+    {editing && canPlace && <KnowledgePlacement item={item} onChanged={onChanged} />}
     {item.summary && <Markdown text={item.summary} />}
     <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
     <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
