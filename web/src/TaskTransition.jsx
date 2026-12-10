@@ -73,7 +73,8 @@ export default function TaskTransition({ task, actions, revision, onChanged, unb
 
   const available = Object.keys(transitions).filter(action => actions?.includes(action))
   const action = available.includes(selection) ? selection : available.length === 1 ? available[0] : ''
-  const [label, noteLabel] = transitions[action] || []
+  const [label, noteLabel] = action === 'update' && task.state === 'parked'
+    ? ['Update parking reason', 'Reason for parking'] : transitions[action] || []
   const waiting = action === 'wait'
   const cycle = waiting ? mutation.feedback?.waitCycle : null
   const blocked = mutation.blocked || Boolean(cycle?.escalation)

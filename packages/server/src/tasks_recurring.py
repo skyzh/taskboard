@@ -141,7 +141,7 @@ def completable_review(run, task):
     if task["state"] == "in_progress":
         return True
     if task["state"] == "parked":
-        return task["current_action"] == "park"
+        return task["current_action"] in ("park", "update")
     if task["state"] == "ready" and task["current_action"] == "unpark":
         context = json.loads(task["context"])
         return (context.get("deferred_event_id", 0) > run["ready_event_id"]

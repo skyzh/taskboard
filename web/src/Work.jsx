@@ -1065,7 +1065,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               </details>
             )}
             {!doneLocked && <div hidden={!showActions}>
-              <TaskTransition key={task.event_id} task={task} actions={record.transition_actions}
+              <TaskTransition key={`transition:${task.event_id}`} task={task} actions={record.transition_actions}
                 revision={revision} onChanged={onChanged}
                 unblockPrompt={fieldGuidance?.prompts?.['unblock-review']?.prompt} />
               {ownsTicket && record.transition_actions?.includes('wait') &&

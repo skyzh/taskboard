@@ -1324,6 +1324,20 @@ def change_task(db, args, links, *, automation=None):
             raise ValueError("Use Complete review to finish this started recurring Review.")
         if parked_for_recurrence(db, task, projects.row_project(task)):
             raise ValueError("This ticket is parked for recurrence. Change the next run or cancel its recurrence.")
+    if args.command == "update" and parked_for_recurrence(db, task, projects.row_project(task)):
+        if args.by != task["dri"]:
+            raise PermissionError("Only the ticket owner can update its parked handoff.")
+        if any(getattr(args, field, None) for field in ("checklist_step", "start_check", "check", "eta", "clear_eta")):
+            raise ValueError("Update the parked handoff without changing checklist steps or the estimate.")
+        task = activity_deletions.redact_handoff(db, task)
+        current = event_context(task)
+        context = {key: current[key] for key in (*PARKED_REMINDER_FIELDS, "readiness", "recurring") if key in current}
+        context["recurrence_park_event"] = current.get("recurrence_park_event", task["event_id"])
+        if (details := getattr(args, "details", None)) is not None:
+            context["activity_details"] = details
+        record(db, args.id, "update", args.by, "parked", args.note, None,
+               links or json.loads(task["current_links"]), context)
+        return f"{projects.row_reference(task)} · Parked handoff updated"
     if args.command == "done" and has_live_ticket_recurrence(db, args.id):
         raise ValueError("Use Complete review to finish this recurring run, or cancel recurrence to finish the ticket.")
     if args.command in ("done", "transfer") and peer_asks.find(db, task["id"]):
@@ -3014,10 +3028,12 @@ def disable_ticket_recurrence(db, task, definition, owner, now):
     if task["state"] in ("ready", "parked") and handoff.get("recurring") == f"R-{number}":
         # Replace the schedule's exact Ready or Park event. This ordinary return
         # carries no scheduling context, so record() queues no replacement cue.
-        note = handoff.get("recurring_next_step") or task["note"]
-        links = task["current_links"]
+        source = activity_deletions.redact_handoff(db, recurring_park_source(db, task))
+        handoff = event_context(source)
+        note = handoff.get("recurring_next_step") or source["note"]
+        links = source["current_links"]
         if handoff.get("recurring_review_completed"):
-            previous = review_work_handoff(db, task)
+            previous = review_work_handoff(db, source)
             if previous is not None:
                 note, links = previous["note"], previous["current_links"]
         retirement = record(db, task["id"], "unpark", owner, "ready", note, None, json.loads(links), context, at=now)
@@ -3036,6 +3052,16 @@ def review_work_handoff(db, task):
         ORDER BY id DESC LIMIT 1
     """, (task["id"], task["event_id"])).fetchone()
     return activity_deletions.redact_handoff(db, prior)
+
+
+def recurring_park_source(db, task):
+    # A parking reason edit should not replace the work planned for the next Review.
+    if source := event_context(task).get("recurrence_park_event"):
+        return db.execute(
+            "SELECT id AS event_id, task_id AS id, note, links AS current_links, context "
+            "FROM events WHERE id = ? AND task_id = ?", (source, task["id"]),
+        ).fetchone() or task
+    return task
 
 
 def issue_recurring_review(db, definition, due, as_of):
@@ -3072,9 +3098,11 @@ def issue_recurring_review(db, definition, due, as_of):
             "SELECT id AS event_id, note, links AS current_links, context FROM events WHERE id = ?",
             (expired["ready_event_id"],),
         ).fetchone()
-    elif event_context(task).get("recurring_review_completed") is True:
-        # Preserve the active handoff before completion replaced it with the Review result.
-        handoff = review_work_handoff(db, task)
+    else:
+        handoff = recurring_park_source(db, task)
+        if event_context(handoff).get("recurring_review_completed") is True:
+            # Preserve the active handoff before completion replaced it with the Review result.
+            handoff = review_work_handoff(db, handoff)
     if schedule is not None:
         brief, links = maintenance_snapshot(db, schedule, as_of)
         db.execute("UPDATE tasks SET brief = ?, dri = ? WHERE id = ?", (brief, definition["owner"], linked))

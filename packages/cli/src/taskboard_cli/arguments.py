@@ -526,7 +526,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     ticket_recurrence.add_argument("--cadence-hours", type=int, help="Recurring interval in whole hours.")
     ticket_recurrence.add_argument("--next-at", metavar="UTC", help="First scheduled occurrence in UTC.")
     ticket_recurrence.add_argument("--review-time", metavar="HH:MM", help="Daily Pacific review time for a goal.")
-    ticket_recurrence.add_argument("--note", type=nonblank)
+    ticket_recurrence.add_argument("--note", type=nonblank, help="Review outcome on complete. For pause or cancel reasons, use log.")
     ticket_recurrence.add_argument("--review-ready-event-id", type=int,
                                    help="Exact Review Ready event ID when completing or retrying.")
     add_details_flag(ticket_recurrence)

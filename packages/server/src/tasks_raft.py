@@ -480,7 +480,8 @@ _ACTIONS = {
         "change": "Pause, resume, cancel, or adopt.",
     }, {"ticket": "Canonical recurring ticket, such as T-1. Use only for pause, resume, or cancel.",
         "id": "Historical definition ID, such as R-1. Provide either id or ticket.",
-        "next_at": "Next UTC slot when resuming."}),
+        "next_at": "Next UTC slot when resuming.",
+        "note": "Unsupported. Record reasons in ticket Activity."}),
     "ticket-recurrence": _Action("POST", "Manage recurrence on a ticket you own.", {
         "id": "Ticket key, such as T-1.", "change": "Enable, pause, resume, cancel, disable, or complete. "
         "Disable returns the same ticket to ordinary work and preserves schedule history.",
