@@ -14,6 +14,7 @@ KINDS = {"duration", "money", "decimal", "text"}
 METHODS = {"measured", "estimated", "unknown"}
 COVERAGE = {"complete", "partial"}
 ACTION = "set-ticket-field"
+DONE_METERING_KINDS = {"agent_hours": "duration", "agent_cost": "money"}
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS ticket_field_receipts (
         event_id INTEGER PRIMARY KEY REFERENCES events (id),
