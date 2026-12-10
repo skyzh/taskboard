@@ -1503,7 +1503,7 @@ its **Activity** controls, `tasks log`, or `taskboard_log` and
 occurrence and its source. Follow the [historical Activity instructions](../../skills/taskboard/SKILL.md#route-updates-and-requests)
 to verify the original time, signing agent, write time, and retry receipt.
 
-After recording the settled conclusion in the work ticket's Activity, supply its event ID and the complete proposed brief. The pass considers only completed source tickets with both fields supplied. If the source stays open or already supplied an applied correction, use a linked work ticket for the new correction. Record the settled conclusion there with a link to the original Activity.
+After recording the conclusion in the work ticket's Activity, supply its event ID and the complete proposed brief. To revise an already applied correction, use a linked work ticket and reference the original Activity.
 
 ```sh
 ./tasks knowledge-stage OPS-2 OPS-3 \
@@ -1519,10 +1519,10 @@ key.
 ./tasks knowledge-reconcile --project OPS --dri "$identity"
 ```
 
-Use the returned unresolved sources and owners for follow-up. Open work stays staged. If a source reopens, stage its current conclusion before applying it. Conflicting settled proposals leave the current brief readable and need the owner's judgment. An applied change keeps the prior brief in Activity and links the exact source. Repeating a pass leaves already applied stages alone.
+Use the returned unresolved sources and owners for follow-up. For ordinary tickets, a project-wide pass requires Done. If a source reopens, stage its current conclusion before applying it. Conflicting settled proposals leave the current brief readable and need the owner's judgment. An applied change keeps the prior brief in Activity and links the exact source. Repeating a pass leaves already applied stages alone.
 
-When a newer brief already covers a proposal, use the `staged_event_id` from
-the visible Knowledge stage. The signed `knowledge-stage-review` read takes
+To review one proposal, use the `staged_event_id` from the visible Knowledge
+stage. The signed `knowledge-stage-review` read takes
 the entry `id` and `staged_event`. It returns the saved proposal, its source
 and Review evidence, and the current brief and `entry_revision`. Project
 writers and assigned maintainers can review a proposal when both records are
@@ -1535,11 +1535,15 @@ records who reviewed it and links the exact evidence. Other stages and the
 current brief stay unchanged. Refresh the read after a stale revision or
 replaced stage. An exact retry returns the original acknowledgment event.
 
-A project writer can apply one exact proposal when the signed review returns
-`can_reconcile`. Send `knowledge-stage-reconcile` with the same `id`,
-`staged_event`, and reviewed `entry_revision`. The action checks the current
-revision, visibility of both records, and the settled source before applying
-that proposal. An exact retry returns the original application event.
+An authorized writer or assigned maintainer can apply one exact proposal
+while its work ticket is active or Done. In Knowledge, edit the entry and
+open **Review proposal** for the staged source. When the signed review
+returns `can_reconcile`, choose **Apply proposal** or send
+`knowledge-stage-reconcile` with the same `id`, `staged_event`, and reviewed
+`entry_revision`. The action checks both records' visibility, the current
+entry revision, and the exact source Activity. Recurring proposals still
+require the Review completion and its matching evidence. An exact retry
+returns the original application event.
 
 ```sh
 ./tasks --url "$board_url" api /api/v1/raft/knowledge-stage-reconcile --method POST --data-file - <<'JSON'
