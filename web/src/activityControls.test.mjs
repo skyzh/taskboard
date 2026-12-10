@@ -1025,6 +1025,41 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   assert.match(markup, /<th scope="row">Tasks completed<\/th><td><\/td><td>0<div class="stats-note">1 measured<\/div>/)
 })
 
+test('signed Stats keeps Human attention under the filters when counts are missing', () => {
+  fixture.state = []
+  const from = '2026-11-21T05:00:00Z'
+  const to = '2026-11-22T05:00:00Z'
+  const data = {
+    from, to, bucket_seconds: 3600, buckets: [{ from, to, dris: 0, workers: 0 }],
+    activity: { events: 0, completions: 0, tasks: [], agents: [], task_count: 0, agent_count: 0, other_events: 0 },
+    worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
+  }
+  const attention = {
+    decisions_made: { count: 0, status: 'recorded' },
+    questions_asked: { count: 4, status: 'recorded' },
+    fyis_posted: { count: null, status: 'unavailable' },
+  }
+  const render = (signedIn, statsResource, period, project) => renderToStaticMarkup(
+    React.createElement(Stats, { signedIn, statsResource, period, project }),
+  )
+  const expected = /<dt>Decisions made<\/dt><dd>0<\/dd>.*<dt>Questions asked<\/dt><dd>4<\/dd>.*<dt>FYIs posted<\/dt><dd>Unavailable<\/dd>/
+  for (const project of [undefined, 'T']) {
+    for (const period of ['hour', 'day', 'week']) {
+      const markup = render(true, { data: { ...data, human_attention: attention } }, period, project)
+      assert.match(markup, expected)
+      assert.ok(markup.indexOf('Time period') < markup.indexOf('Human attention'))
+      assert.ok(markup.indexOf('Human attention') < markup.indexOf('Recorded activity and worker time'))
+    }
+  }
+  const omitted = render(true, { data }, 'day', 'T')
+  assert.equal(omitted.match(/<dd>Unavailable<\/dd>/g)?.length, 3)
+  const missingMetric = render(true, { data: { ...data, human_attention: { decisions_made: attention.decisions_made } } })
+  assert.match(missingMetric, /<dt>Questions asked<\/dt><dd>Unavailable<\/dd>/)
+  const loading = render(true, { pending: true })
+  assert.match(loading, /<dt>Questions asked<\/dt><dd>—<\/dd>/)
+  assert.doesNotMatch(render(false, { data: { ...data, human_attention: attention } }), /Human attention/)
+})
+
 test('Agent working periods uses finer blocks alongside coarser Stats buckets in both scopes', () => {
   const at = (minute, seconds = 0) => new Date(Date.UTC(2026, 10, 21, 7, 58 + minute, seconds)).toISOString()
   const from = at(0)

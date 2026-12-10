@@ -867,7 +867,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 hideRequests={hideReportRequests} onClearHiddenRequests={clearHiddenRequests}
                 projects={showAllReports ? visibleProjects : undefined} viewer={verified ? session.data.actor : null}
                 presenceScope={preview ? undefined : scope} />)}
-          {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject} statsResource={statsResource} />}
+          {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject}
+            statsResource={statsResource} signedIn={verified && !preview} />}
           {view === 'settings' && <Settings session={session} theme={theme} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
