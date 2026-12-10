@@ -146,6 +146,9 @@ FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in 
 # Some Linux systems expose the host's localtime file alongside IANA zones.
 LOCAL_ADDRESS = "127.0.0.1"
 PORTAL_TOKEN_HEADER = "HTTP_X_PORTAL_UPSTREAM_TOKEN"
+SAVED_PROFILE_READS = {
+    "task", "report_overview", "report_request_log", "raft_action_task", "raft_action_reports-summary",
+}
 ADVANCES = frozenset({
     *ledger.PROJECT_WRITER_TRANSITIONS,
     "assign-human", "redirect-decision", "withdraw-decision",
@@ -1252,15 +1255,20 @@ def create_app(
             if not sync_profile and kind and identity.kind != kind:
                 raise RequestError(f"This action requires a signed-in Raft {kind}.", 403)
             select_tenant(identity, initialize=sync_profile)
-            if sync_profile and not (raft and raft.identity_uses_saved_profile()):
+            can_sync_profile = sync_profile and not (raft and raft.identity_uses_saved_profile())
+            if not can_sync_profile or request.endpoint in SAVED_PROFILE_READS:
+                actor = profiles.for_identity(db(), identity)
+                if actor is not None:
+                    g.actor = actor
+                elif not can_sync_profile:
+                    raise NotFound()
+            # Keep first-use provisioning for verified identities without a saved profile.
+            # Existing profiles on these reads can refresh through /api/v1/session.
+            if "actor" not in g:
                 picture = raft.profile_photo_url(identity.picture) if raft else None
                 with tasks_storage.changes(db()) as connection:
                     g.actor = profiles.signed_in(connection, identity, picture_source=picture,
                                                  load_picture=raft.profile_photo if raft else None)
-            else:
-                g.actor = profiles.for_identity(db(), identity)
-                if g.actor is None:
-                    raise NotFound()
         if kind and g.actor["kind"] != kind:
             raise RequestError(f"This action requires a signed-in Raft {kind}.", 403)
         return g.actor

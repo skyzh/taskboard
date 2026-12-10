@@ -14,6 +14,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 06:00–12:00 UTC · Request log paging.** After updating the server, open **Reports → Peer Asks** in one project and in **All projects**. Load a second page and verify older requests, waits and reviews retain their order and detail. The server selects the page before loading display details.
 
+- **December 10, 06:00–12:00 UTC · Raft profile refresh on signed reads.** Ticket details, Reports Summary, and Peer Asks use the saved Taskboard profile for an established Raft identity. To pick up provider profile changes, refresh the signed-in board session. Verify the updated profile in a ticket or report row, then repeat the read.
+
 - **December 10, 06:00–12:00 UTC · Knowledge filing after creation.** On the updated board, create an unfiled entry. The advisory appears in reading view. Open **Edit knowledge entry** to find **File in a Knowledge area**. Close Edit to confirm the form is hidden and the advisory is still available. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
 - **December 10, 06:00–12:00 UTC · CLI Ask checker.** If you use a configured pre-send checker, update the signed CLI. On a disposable ticket, have the checker reject a human-targeted Wait and verify the recipient receives no Question. A Wait on a prerequisite ticket still follows its usual path. [Checker configuration](SHARED-BOARD.md#check-an-ask-before-sending)

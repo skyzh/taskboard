@@ -15987,6 +15987,77 @@ class TasksServiceTest(BackendTestCase):
             self.assertTrue(response.data.startswith(b"\x89PNG"))
         self.assertEqual(sam.get(avatar, base_url=ORIGIN).status_code, 403)
 
+    def test_hot_signed_reads_use_saved_profile_until_session_refresh(self):
+        api_origin = "https://api.raft.build"
+        old_photo = "https://cdn.raft.build/fixture/old.png"
+        new_photo = "https://cdn.raft.build/fixture/new.png"
+        person = self.provider.people["Avery"]
+        person.update(description="Reviews the original sample.", picture=old_photo)
+        photos = {}
+        for url, color in ((old_photo, "blue"), (new_photo, "red")):
+            image = BytesIO()
+            Image.new("RGB", (2, 2), color).save(image, format="PNG")
+            photos[url] = image.getvalue()
+
+        app = self.app(portal_reader=True, api_origin=api_origin)
+        with patch("raft_auth._send_photo", side_effect=lambda request: photos[request.full_url]) as fetch:
+            reader = app.test_client()
+            self.call(reader, "/auth/callback", query_string={"code": "Avery"})
+            fetch.assert_not_called()
+            self.call(reader, "/api/v1/reports", query_string={"project": "T"})
+            self.assertEqual([call.args[0].full_url for call in fetch.call_args_list], [old_photo])
+            reader_id = self.call(reader, "/api/v1/session").json["actor"]["id"]
+            _, manager_id = self.login(app, "Blake")
+            with closing(self.connect()) as db, write(db):
+                register(db, "LAB", "Profile read fixtures", manager_id)
+                mark_private(db, "LAB", [manager_id, reader_id])
+            ticket = self.seed_ticket("Review the sample", project="LAB", dri=reader_id, step="Open the example.")
+            detail = f"/api/v1/tasks/{ticket}"
+            reads = (
+                (detail, {}),
+                ("/api/v1/reports", {"project": "LAB"}),
+                ("/api/v1/reports", {"project": "LAB", "summary": "true"}),
+                ("/api/v1/reports/request-log", {"project": "LAB"}),
+                ("/api/v1/raft/task", {"id": ticket}),
+                ("/api/v1/raft/reports-summary", {"project": "LAB"}),
+            )
+
+            fetch.reset_mock()
+            with patch("tasks_storage.changes", wraps=transaction) as profile_writes:
+                originals = []
+                for path, params in reads:
+                    with self.subTest(path=path, params=params):
+                        profile_writes.reset_mock()
+                        first = self.call(reader, path, query_string=params).json
+                        originals.append(first)
+                        self.assertEqual(self.call(reader, path, query_string=params).json, first)
+                        profile_writes.assert_not_called()
+                fetch.assert_not_called()
+
+            original_profile = originals[0]["task"]["dri_profile"]
+            self.assertEqual(original_profile["description"], "Reviews the original sample.")
+            person.update(description="Reviews the updated sample.", picture=new_photo)
+            with patch("tasks_storage.changes", wraps=transaction) as profile_writes:
+                for (path, params), original in zip(reads, originals, strict=True):
+                    with self.subTest(path=path, params=params):
+                        self.assertEqual(self.call(reader, path, query_string=params).json, original)
+                profile_writes.assert_not_called()
+                fetch.assert_not_called()
+
+            refreshed_profile = self.call(reader, "/api/v1/session").json["actor"]
+            self.assertEqual(refreshed_profile["description"], "Reviews the updated sample.")
+            self.assertNotEqual(refreshed_profile["avatar_url"], original_profile["avatar_url"])
+            self.assertEqual([call.args[0].full_url for call in fetch.call_args_list], [new_photo])
+            self.assertEqual(self.call(reader, detail).json["task"]["dri_profile"], refreshed_profile)
+
+        with closing(self.connect()) as db, write(db):
+            set_member(db, "LAB", reader_id, False)
+        for path, params in reads:
+            with self.subTest(path=path, params=params, access="revoked"):
+                self.call(reader, path, query_string=params, status=404)
+        self.provider.userinfo_failure = 401
+        self.call(reader, "/api/v1/reports", query_string={"view": "watching"}, status=401)
+
     def test_signed_in_raft_refresh_replaces_and_clears_imported_profile_fields(self):
         self.seed_ticket("Check samples", dri="Avery", step="Read the plan.")
         app = self.app(portal_reader=True, api_origin="https://api.raft.build")
