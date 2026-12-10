@@ -1,31 +1,34 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { Maximize2, X } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
+import { queryPath, useResource } from './data.js'
 import { MarkdownInline } from './Markdown.jsx'
 import { mountKnowledgeGraph } from './knowledgeGraphRenderer.js'
+import { ResourceStatus } from './shared.jsx'
 import './knowledgeRelationships.css'
 
-function describeNeighbor(id, center, edges) {
-  return edges.flatMap(({ from, to, type }) => {
-    if (from === center && to === id) return type === 'stage' ? 'Staged from this entry' : 'Linked from this entry'
-    if (to === center && from === id) return type === 'stage' ? 'Staged work for this entry' : 'Links to this entry'
-    return []
-  }).join('. ')
+const edgeLabels = {
+  stage: ['Staged work for', 'Staged from'],
+  content: ['References', 'Referenced in the text of'],
+  related: ['Related to', 'Listed as related by'],
+  source: ['Links to', 'Linked from'],
 }
 
 function connectionsByNode(nodes, edges) {
   const records = new Map(nodes.map(node => [node.id, node]))
   const connections = new Map(nodes.map(node => [node.id, []]))
   for (const { from, to, type } of edges) {
-    connections.get(from).push({ label: type === 'stage' ? 'Staged work for' : 'Links to', record: records.get(to) })
-    connections.get(to).push({ label: type === 'stage' ? 'Staged from' : 'Linked from', record: records.get(from) })
+    const [outgoing, incoming] = edgeLabels[type] || edgeLabels.source
+    connections.get(from).push({ label: outgoing, record: records.get(to), key: type + ':' + to })
+    connections.get(to).push({ label: incoming, record: records.get(from), key: type + ':' + from })
   }
   return connections
 }
 
 export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate }) {
   const descriptionPrefix = useId()
-  const connections = data.center ? null : connectionsByNode(data.nodes, data.edges)
+  const records = data.center ? [data.center, ...data.nodes] : data.nodes
+  const connections = connectionsByNode(records, data.edges)
   const surface = useRef(null)
   const links = useRef(new Map())
   const renderer = useRef(null)
@@ -64,8 +67,8 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
     {failed && <p role="status">The graph could not be drawn. Use the relationship links below.</p>}
     <ul className="knowledge-graph-links" aria-label="Graph nodes">
       {data.nodes.map(node => {
-        const descriptionId = connections ? descriptionPrefix + node.id : undefined
-        const related = connections?.get(node.id)
+        const descriptionId = descriptionPrefix + node.id
+        const related = connections.get(node.id)
         return <li key={node.id}>
           <BoardLink href={node.href} ref={element => {
             if (element) links.current.set(node.id, element)
@@ -75,16 +78,15 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
             <span data-graph-title><MarkdownInline text={node.title} links={false} /></span>
             <span className="visually-hidden">
               {node.type === 'ticket' ? 'Ticket' : 'Knowledge entry'}.
-              {data.center && ` ${describeNeighbor(node.id, data.center.id, data.edges)}.`}
             </span>
           </BoardLink>
-          {related && <span className="visually-hidden" id={descriptionId}>
-            {related.length ? related.map(({ label, record }) => (
-              <React.Fragment key={label + record.id}>
+          <span className="visually-hidden" id={descriptionId}>
+            {related.length ? related.map(({ label, record, key }) => (
+              <React.Fragment key={label + key}>
                 {label} <MarkdownInline text={record.title} links={false} />.{' '}
               </React.Fragment>
             )) : 'No visible connections.'}
-          </span>}
+          </span>
         </li>
       })}
     </ul>
@@ -104,19 +106,51 @@ export function KnowledgeGraphDialog({ label, closeLabel, onClose, children, glo
   </dialog>
 }
 
-export default function KnowledgeGraph({ data }) {
+export function useGraphPage(path, filters, field, revision) {
+  const [cursors, setCursors] = useState([])
+  const [paged, setPaged] = useState(false)
+  const resource = useResource(queryPath(path, { ...filters, [field]: cursors.at(-1) }), revision)
+  const next = resource.data?.[`next_${field}`]
+  return {
+    resource,
+    paged,
+    previous: cursors.length ? () => setCursors(values => values.slice(0, -1)) : null,
+    next: next ? () => {
+      setPaged(true)
+      setCursors(values => [...values, next])
+    } : null,
+  }
+}
+
+export function GraphPageButtons({ page, label }) {
+  if (!page.paged && !page.next) return null
+  return <div className="knowledge-graph-pages" role="group" aria-label={`Browse ${label}`}>
+    <button type="button" aria-disabled={!page.previous} onClick={page.previous}>Previous {label}</button>
+    <button type="button" aria-disabled={!page.next} onClick={page.next}>Next {label}</button>
+  </div>
+}
+
+export default function KnowledgeGraph({ entry, revision }) {
+  const page = useGraphPage(`/knowledge/${encodeURIComponent(entry)}/relationships`, {}, 'after', revision)
+  const { resource } = page
+  const { data } = resource
   const [expanded, setExpanded] = useState(false)
   const expand = useRef(null)
   function closeExpanded() {
     setExpanded(false)
     expand.current?.focus()
   }
+  const content = <>
+    <ResourceStatus resource={resource} label="relationships" />
+    {data && (data.nodes.length ? <GraphStage data={data} expanded={expanded} />
+      : <p className="section-message">No visible relationships.</p>)}
+    <GraphPageButtons page={page} label="relationships" />
+  </>
   return <div className="knowledge-relationship-graph">
     {expanded ? <KnowledgeGraphDialog label="Expanded graph view" closeLabel="Close expanded graph" onClose={closeExpanded}>
-      <GraphStage data={data} expanded />
-    </KnowledgeGraphDialog> : <GraphStage data={data} expanded={false} />}
-    <button type="button" className="knowledge-graph-expand" ref={expand} aria-label="Expand graph"
-      onClick={() => setExpanded(true)}><Maximize2 size={16} aria-hidden="true" /></button>
-    {data.truncated && <p className="section-message">Showing the first visible relationships.</p>}
+      {content}
+    </KnowledgeGraphDialog> : content}
+    {(data?.nodes.length || expanded) && <button type="button" className="knowledge-graph-expand" ref={expand}
+      aria-label="Expand graph" onClick={() => setExpanded(true)}><Maximize2 size={16} aria-hidden="true" /></button>}
   </div>
 }

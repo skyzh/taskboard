@@ -1,4 +1,4 @@
-"""Verify the local Knowledge graph's signed one-hop projection."""
+"""Verify signed local and Global Knowledge relationship projections."""
 
 from contextlib import closing
 from unittest.mock import patch
@@ -22,9 +22,9 @@ class KnowledgeRelationshipsTest(BackendTestCase):
             projects.register(db, "LAB", "Restricted examples", self.owner_id)
             ring1.mark_private(db, "LAB", [self.owner_id])
 
-    def entry(self, title, project="T"):
+    def entry(self, title, project="T", brief="Fictional Knowledge content."):
         return self.board.action(self.owner, "create-knowledge", {
-            "project": project, "title": title, "brief": "Fictional Knowledge content.",
+            "project": project, "title": title, "brief": brief,
         })["id"]
 
     def ticket(self, title, project="T"):
@@ -34,6 +34,75 @@ class KnowledgeRelationshipsTest(BackendTestCase):
 
     def graph(self, viewer, entry, status=200):
         return self.board.call(viewer, f"/api/v1/knowledge/{entry}/relationships", status=status)
+
+    def test_authored_links_and_saved_edits_match_in_both_graphs(self):
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            projects.register(db, "T", "Taskboard", self.owner_id)
+            projects.register(db, "OPS", "Visible second project", self.owner_id)
+        other = self.entry("Referenced Knowledge")
+        archived = self.entry("Archived Knowledge")
+        restricted = self.ticket("Restricted ticket", "LAB")
+        related = self.ticket("Related task")
+        staged = self.ticket("Staged work")
+        extra = self.ticket("Added later")
+        old = self.ticket("Moved task")
+        moved = self.board.action(self.owner, "move-task", {"id": old, "project": "OPS"})["key"]
+        base = ORIGIN + BASE
+        center = self.entry("Center", brief=(
+            f"Read [Knowledge]({base}/knowledge?entry={other}) and #task-{old}. See {related}.\n\n"
+            f"| Work | Access |\n| --- | --- |\n| [Alias]({base}/tickets/{moved}) | "
+            f"[Restricted]({base}/tickets/{restricted}) |\n\n"
+            f"[Archived]({base}/knowledge/{archived}) and https://other.example/tickets/{extra}."
+        ))
+        self.board.action(self.owner, "knowledge-archive", {"id": archived, "archived": True, "expected_revision": 0})
+        self.board.action(self.owner, "knowledge-stage", {"id": center, "source": staged})
+
+        def read():
+            return (
+                self.graph(self.viewer, center).json,
+                self.global_graph(self.viewer).json,
+                self.board.call(self.viewer, f"/api/v1/knowledge/graph?entry={center}").json,
+            )
+
+        baseline = read()
+        expected = {(center, other, "content"), (center, moved, "content"),
+                    (center, related, "related"), (staged, center, "stage")}
+        archived_edge = (center, archived, "content")
+        for index, graph in enumerate(baseline):
+            self.assertEqual({(edge["from"], edge["to"], edge["type"]) for edge in graph["edges"]},
+                             expected | ({archived_edge} if index == 0 else set()))
+            self.assertNotIn(restricted, {node["id"] for node in graph["nodes"]})
+            self.assertFalse(graph["truncated"])
+        scoped = self.board.call(self.viewer, f"/api/v1/knowledge/graph?project=T&entry={center}").json
+        self.assertNotIn(moved, {node["id"] for node in scoped["nodes"]})
+        self.board.call(self.viewer, f"/api/v1/knowledge/graph?entry={restricted}", status=404)
+
+        url = f"{base}/tickets/{extra}"
+        self.board.action(self.owner, "link-reference", {"id": center, "url": url, "label": "Added later"})
+        for graph in read():
+            self.assertIn({"from": center, "to": extra, "type": "source"}, graph["edges"])
+        detail = self.board.call(self.owner, f"/api/v1/tasks/{center}").json
+        saved = next(source for source in detail["sources"] if source["url"] == url)
+        self.board.action(self.owner, "remove-ticket-link", {"id": center, "removal_key": saved["removal_key"]})
+        self.assertEqual(read(), baseline)
+
+    def test_graph_cursors_continue_after_visible_records(self):
+        first = self.entry("First Knowledge")
+        second = self.entry("Second Knowledge")
+        hidden = self.entry("Hidden Knowledge", "LAB")
+        third = self.entry("Third Knowledge", brief=f"See {first}, {hidden}, and {second}.")
+        with patch.object(relationships, "NEIGHBOR_LIMIT", 1), patch.object(relationships, "GLOBAL_KNOWLEDGE_LIMIT", 1):
+            overview = self.global_graph(self.viewer).json
+            self.assertEqual([item["id"] for item in overview["nodes"]], [third])
+            before = overview["next_before"]
+            overview = self.board.call(self.viewer, f"/api/v1/knowledge/graph?before={before}").json
+            self.assertEqual([item["id"] for item in overview["nodes"]], [second])
+            for path in (f"/api/v1/knowledge/{third}/relationships?", f"/api/v1/knowledge/graph?entry={third}&"):
+                page = self.board.call(self.viewer, path).json
+                self.assertEqual([item["id"] for item in page["nodes"]], [first])
+                page = self.board.call(self.viewer, f"{path}after={page['next_after']}").json
+                self.assertEqual([item["id"] for item in page["nodes"]], [second])
+                self.assertNotIn("next_after", page)
 
     def test_visible_sources_and_stages_are_directed_and_deduplicated(self):
         center = self.entry("Center")

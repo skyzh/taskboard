@@ -1,10 +1,15 @@
-"""Signed graphs of saved same-board Sources and Knowledge stages."""
+"""Signed graphs of Knowledge content, saved references and stages."""
 
+from collections import defaultdict
 import re
+from urllib.parse import parse_qs, urlsplit
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
+import tasks_decision_edits as decision_edits
 import tasks_knowledge as knowledge
 import tasks_projects as projects
+import tasks_references as references
 import tasks_ring1 as ring1
 from tasks_queries import maintained_record_scope
 
@@ -12,10 +17,18 @@ from tasks_queries import maintained_record_scope
 NEIGHBOR_LIMIT = 40
 GLOBAL_KNOWLEDGE_LIMIT = 60
 GLOBAL_TICKET_LIMIT = 60
-REFERENCE = r"[A-Z][A-Z0-9]{0,7}-[1-9][0-9]{0,18}"
-DIRECT = re.compile(rf"/(?:tickets|knowledge)/({REFERENCE})|/?#knowledge\?entry=({REFERENCE})")
-ANCHOR = re.compile(rf"/?#task-({REFERENCE}|[1-9][0-9]{{0,18}})")
-ACTIVITY = re.compile(r"/?#event-([1-9][0-9]{0,18})-log")
+NUMBER = r"[1-9][0-9]{0,18}"
+REFERENCE = rf"(?:[A-Z][A-Z0-9]{{0,7}}-)?{NUMBER}"
+DIRECT = re.compile(rf"/(?:tickets|knowledge)/({REFERENCE})", re.IGNORECASE)
+ANCHOR = re.compile(rf"task-({REFERENCE})", re.IGNORECASE)
+ACTIVITY = re.compile(rf"event-({NUMBER})-log")
+ACTIVITY_PATH = re.compile(rf"/activity/events/({NUMBER})")
+CONTENT_TOKEN = re.compile(
+    rf"(?P<fragment>(?<![\w/#-])#(?:knowledge\?entry={REFERENCE}|event-{NUMBER}-log))(?![\w/-])"
+    rf"|{references.TOKEN.pattern}",
+    re.IGNORECASE,
+)
+QUERY_BATCH = 400
 
 
 def node(row, base, *, maintained=False):
@@ -29,11 +42,22 @@ def source_key(url, base):
     if not url.startswith(base):
         return None
     route = url[len(base):]
-    if match := ACTIVITY.fullmatch(route):
+    if not route.startswith(("/", "#")) or route.startswith("//"):
+        return None
+    parts = urlsplit(route)
+    path = parts.path.rstrip("/")
+    fragment, _, fragment_query = parts.fragment.partition("?")
+    if match := DIRECT.fullmatch(path):
+        return match[1].upper()
+    if (not path and fragment == "knowledge") or path == "/knowledge":
+        entry = parse_qs(fragment_query if fragment == "knowledge" else parts.query).get("entry", [])
+        if len(entry) == 1 and re.fullmatch(REFERENCE, entry[0], re.IGNORECASE):
+            return entry[0].upper()
+    if not path and (match := ANCHOR.fullmatch(fragment)):
+        return match[1].upper()
+    if match := ACTIVITY_PATH.fullmatch(path) or (not path and ACTIVITY.fullmatch(fragment)):
         event_id = int(match[1])
         return event_id if event_id <= projects.MAX_ID else None
-    if match := DIRECT.fullmatch(route) or ANCHOR.fullmatch(route):
-        return next(group for group in match.groups() if group is not None)
     return None
 
 
@@ -63,7 +87,8 @@ def source_urls(db, center, base, principal):
             keys.append((key, number if project == projects.DEFAULT else key))
     return tuple(dict.fromkeys(
         url for key, anchor in keys for url in (
-            f"{base}/tickets/{key}", f"{base}/knowledge/{key}",
+            f"{base}/tickets/{key}", f"{base}/knowledge/{key}", f"{base}/knowledge?entry={key}",
+            f"{base}/tickets/{anchor}", f"{base}/knowledge/{anchor}",
             f"{base}/#knowledge?entry={key}", f"{base}#knowledge?entry={key}",
             f"{base}/#task-{anchor}", f"{base}#task-{anchor}",
             f"{base}/#task-{key}", f"{base}#task-{key}",
@@ -71,23 +96,78 @@ def source_urls(db, center, base, principal):
     ))
 
 
-def relationships(db, center, base, principal, *, project=None):
+def visible_scope(db, column, principal, project):
+    scope, bindings = ring1.visibility(db, column, principal)
+    return (scope, bindings) if project is None else (f"{scope} AND {column} = ?", (*bindings, project))
+
+
+def knowledge_rows(db, principal, project):
+    scope, bindings = visible_scope(db, "tasks.project_prefix", principal, project)
+    return db.execute(
+        f"{ledger.current_tasks_sql(db, include_knowledge=True)} WHERE {maintained_record_scope(db)} AND {scope}",
+        (knowledge.DECISION_TAG, *bindings),
+    )
+
+
+def content_keys(value, base):
+    for token in CONTENT_TOKEN.finditer(value or ""):
+        if token["project"]:
+            yield f'{token["project"].upper()}-{int(token["number"])}', "related"
+        elif token["url"]:
+            if (key := source_key(references.trim_url(token["url"]), base)) is not None:
+                yield key, "content"
+        elif (key := source_key(base + (token["anchor"] or token["fragment"]), base)) is not None:
+            yield key, "content"
+
+
+def content_edges(db, entries, base, principal):
+    """Read current authored fields. Resolve aliases once per request."""
+    requested = defaultdict(set)
+    rows = list(entries)
+    projection = decision_edits.AnswerProjection(db)
+    for offset in range(0, len(rows), QUERY_BATCH):
+        batch = projection.tasks(rows[offset:offset + QUERY_BATCH], disclose=False)
+        deleted = activity_deletions.deleted_ids(db, (row["event_id"] for row in batch if row["note"]))
+        for row in batch:
+            note = row["note"] if row["event_id"] not in deleted else None
+            for key, kind in content_keys("\n".join(filter(None, (row["brief"], note))), base):
+                requested[key].add((row["id"], kind))
+    resolved = resolve_source_keys(db, requested, principal)
+    edges = {
+        (source, target, kind)
+        for key, target in resolved.items()
+        for source, kind in requested[key] if source != target
+    }
+    related_sources = sorted({source for source, _, kind in edges if kind == "related"})
+    for offset in range(0, len(related_sources), QUERY_BATCH):
+        batch = related_sources[offset:offset + QUERY_BATCH]
+        marks = ", ".join("?" for _ in batch)
+        for source, target in db.execute(f"""
+            SELECT task_id, target FROM task_link_exclusions WHERE kind = 'related' AND task_id IN ({marks})
+        """, batch):
+            edges.discard((source, int(target), "related"))
+    return {edge for edge in edges if edge[2] != "related" or (*edge[:2], "content") not in edges}
+
+
+def relationships(db, center, base, principal, *, project=None, after=0, active_only=False):
     number = center["id"]
-    scope, bindings = ring1.visibility(db, "neighbor.project_prefix", principal)
-    if project is not None:
-        scope += " AND neighbor.project_prefix = ?"
-        bindings = (*bindings, project)
+    scope, bindings = visible_scope(db, "neighbor.project_prefix", principal, project)
+    if active_only:
+        scope += f" AND {knowledge.active_sql(db, 'neighbor.id')}"
     choices = {}
     edges = set()
 
-    def add(query, parameters, kind, *, outgoing):
-        for row in db.execute(f"""
+    def query_neighbors(query, parameters):
+        return db.execute(f"""
             SELECT neighbor.id, neighbor.project_prefix, neighbor.project_number, neighbor.title, neighbor.record_kind
             FROM tasks AS neighbor
             JOIN ({query}) AS linked ON linked.task_id = neighbor.id
-            WHERE neighbor.id <> ? AND {scope}
+            WHERE neighbor.id <> ? AND neighbor.id > ? AND {scope}
             GROUP BY neighbor.id ORDER BY neighbor.id LIMIT ?
-        """, (*parameters, number, *bindings, NEIGHBOR_LIMIT + 1)):
+        """, (*parameters, number, after, *bindings, NEIGHBOR_LIMIT + 1))
+
+    def add(query, parameters, kind, *, outgoing):
+        for row in query_neighbors(query, parameters):
             choices[row["id"]] = row
             source, target = (number, row["id"]) if outgoing else (row["id"], number)
             edges.add((source, target, kind))
@@ -105,23 +185,46 @@ def relationships(db, center, base, principal, *, project=None):
     add("""
         SELECT reference.task_id FROM events
         JOIN task_references AS reference ON reference.url IN (
-            ? || '/#event-' || events.id || '-log', ? || '#event-' || events.id || '-log'
+            ? || '/#event-' || events.id || '-log', ? || '#event-' || events.id || '-log',
+            ? || '/activity/events/' || events.id
         )
         WHERE events.task_id = ?
-    """, (base, base, number), "source", outgoing=False)
+    """, (base, base, base, number), "source", outgoing=False)
     stages = knowledge.stage_rows(db)
     add(f"SELECT entry_id AS task_id FROM ({stages}) AS stage WHERE source_id = ?", (number,), "stage", outgoing=True)
     add(f"SELECT source_id AS task_id FROM ({stages}) AS stage WHERE entry_id = ?", (number,), "stage", outgoing=False)
 
+    entries = {row["id"]: row for row in knowledge_rows(db, principal, project)}
+    authored = content_edges(db, entries.values(), base, principal)
+    direct = sorted({
+        neighbor
+        for source, target, _ in authored
+        if number in (source, target) and (neighbor := target if source == number else source) > after
+    })
+    visible_direct = 0
+    for offset in range(0, len(direct), QUERY_BATCH):
+        batch = direct[offset:offset + QUERY_BATCH]
+        marks = ", ".join("?" for _ in batch)
+        rows = {row["id"]: row for row in query_neighbors(
+            f"SELECT id AS task_id FROM tasks WHERE id IN ({marks})", batch,
+        )}
+        choices.update(rows)
+        visible_direct += len(rows)
+        if visible_direct > NEIGHBOR_LIMIT:
+            break
+
     neighbors = dict(sorted(choices.items())[:NEIGHBOR_LIMIT])
     edges.update(selected_edges(db, neighbors, base, principal, stages))
-    center_node = node(center, base)
-    visible = {number: center_node, **{key: node(row, base) for key, row in neighbors.items()}}
+    edges.update(authored)
+    center_node = node(center, base, maintained=True)
+    visible = {number: center_node, **{key: node(row, base, maintained=key in entries) for key, row in neighbors.items()}}
+    truncated = len(choices) > NEIGHBOR_LIMIT
     return {
         "center": center_node,
         "nodes": [visible[key] for key in neighbors],
         "edges": render_edges(visible, edges),
-        "truncated": len(choices) > NEIGHBOR_LIMIT,
+        "truncated": truncated,
+        **({"next_after": str(next(reversed(neighbors)))} if truncated else {}),
     }
 
 
@@ -153,10 +256,11 @@ def incoming_sources(db, targets, base, principal, *, sources=None):
     yield from db.execute(f"""
         SELECT reference.task_id, events.task_id FROM events
         JOIN task_references AS reference ON reference.url IN (
-            ? || '/#event-' || events.id || '-log', ? || '#event-' || events.id || '-log'
+            ? || '/#event-' || events.id || '-log', ? || '#event-' || events.id || '-log',
+            ? || '/activity/events/' || events.id
         )
         WHERE events.task_id IN ({marks}) AND reference.task_id <> events.task_id{scope}
-    """, (base, base, *targets, *params))
+    """, (base, base, base, *targets, *params))
 
 
 def selected_edges(db, records, base, principal, stages):
@@ -173,11 +277,10 @@ def selected_edges(db, records, base, principal, stages):
     return edges
 
 
-def outgoing_targets(db, urls, base, principal):
-    """Resolve distinct saved keys in batches before selecting visible ticket rows."""
-    keys = {source_key(url, base) for url, in urls} - {None}
+def resolve_source_keys(db, keys, principal):
+    """Resolve distinct keys in batches while checking alias-project visibility."""
     event_ids = [key for key in keys if isinstance(key, int)]
-    references = set()
+    requested = defaultdict(set)
     visibility = {}
     for key in keys:
         if isinstance(key, str):
@@ -188,20 +291,20 @@ def outgoing_targets(db, urls, base, principal):
             if project not in visibility:
                 visibility[project] = ring1.visible(db, project, principal)
             if visibility[project]:
-                references.add((project, number))
-    for offset in range(0, len(event_ids), 400):
-        batch = event_ids[offset:offset + 400]
+                requested[project, number].add(key)
+    targets = {}
+    for offset in range(0, len(event_ids), QUERY_BATCH):
+        batch = event_ids[offset:offset + QUERY_BATCH]
         marks = ", ".join("?" for _ in batch)
-        for task_id, in db.execute(f"SELECT task_id FROM events WHERE id IN ({marks})", tuple(batch)):
-            yield task_id
-    references = sorted(references)
-    for offset in range(0, len(references), 400):
-        batch = references[offset:offset + 400]
+        targets.update(db.execute(f"SELECT id, task_id FROM events WHERE id IN ({marks})", batch))
+    keys_by_project = sorted(requested)
+    for offset in range(0, len(keys_by_project), QUERY_BATCH):
+        batch = keys_by_project[offset:offset + QUERY_BATCH]
         values = ", ".join("(?, ?)" for _ in batch)
         bindings = tuple(value for pair in batch for value in pair)
-        for task_id, in db.execute(f"""
+        for project, number, task_id in db.execute(f"""
             WITH requested(project, number) AS (VALUES {values})
-            SELECT COALESCE(default_ticket.id, project_ticket.id, alias.task_id)
+            SELECT requested.project, requested.number, COALESCE(default_ticket.id, project_ticket.id, alias.task_id)
             FROM requested
             LEFT JOIN tasks AS default_ticket ON requested.project = ?
                 AND default_ticket.project_prefix = requested.project AND default_ticket.id = requested.number
@@ -211,32 +314,31 @@ def outgoing_targets(db, urls, base, principal):
                 AND alias.project_number = requested.number
             WHERE default_ticket.id IS NOT NULL OR project_ticket.id IS NOT NULL OR alias.task_id IS NOT NULL
         """, (*bindings, projects.DEFAULT, projects.DEFAULT)):
-            yield task_id
+            targets.update((key, task_id) for key in requested[project, number])
+    return targets
 
 
-def linked_tickets(db, entries, base, principal, project, stages):
+def linked_tickets(db, entries, base, principal, project, stages, authored):
     marks = ", ".join("?" for _ in entries)
     candidates = {source for source, _ in incoming_sources(db, entries, base, principal)}
     urls = db.execute(f"SELECT DISTINCT url FROM task_references WHERE task_id IN ({marks})", tuple(entries))
-    candidates.update(outgoing_targets(db, urls, base, principal))
+    candidates.update(resolve_source_keys(db, {source_key(url, base) for url, in urls} - {None}, principal).values())
+    candidates.update(target for _, target, _ in authored)
     for source, target in db.execute(f"""
         SELECT source_id, entry_id FROM ({stages}) AS stage
         WHERE source_id IN ({marks}) OR entry_id IN ({marks})
     """, (*entries, *entries)):
         candidates.update((source, target))
 
-    scope, bindings = ring1.visibility(db, "tasks.project_prefix", principal)
-    if project is not None:
-        scope += " AND tasks.project_prefix = ?"
-        bindings = (*bindings, project)
+    scope, bindings = visible_scope(db, "tasks.project_prefix", principal, project)
     numbers = sorted(candidates - entries.keys())
     tickets = {}
     if not numbers:
         return tickets
     current = ledger.current_tasks_sql(db, include_knowledge=True)
     maintained = maintained_record_scope(db)
-    for offset in range(0, len(numbers), 400):
-        batch = numbers[offset:offset + 400]
+    for offset in range(0, len(numbers), QUERY_BATCH):
+        batch = numbers[offset:offset + QUERY_BATCH]
         marks = ", ".join("?" for _ in batch)
         for row in db.execute(f"""
             {current}
@@ -254,11 +356,14 @@ def global_relationships(db, maintained, base, principal, *, project=None):
     if not entries:
         return {"nodes": [], "edges": [], "truncated": False}
     stages = knowledge.stage_rows(db)
-    tickets = linked_tickets(db, entries, base, principal, project, stages)
+    authored = content_edges(db, entries.values(), base, principal)
+    tickets = linked_tickets(db, entries, base, principal, project, stages, authored)
     records = {**entries, **dict(list(tickets.items())[:GLOBAL_TICKET_LIMIT])}
     visible = {number: node(row, base, maintained=number in entries) for number, row in records.items()}
+    more_entries = len(maintained) > GLOBAL_KNOWLEDGE_LIMIT
     return {
         "nodes": list(visible.values()),
-        "edges": render_edges(visible, selected_edges(db, records, base, principal, stages)),
-        "truncated": len(maintained) > GLOBAL_KNOWLEDGE_LIMIT or len(tickets) > GLOBAL_TICKET_LIMIT,
+        "edges": render_edges(visible, selected_edges(db, records, base, principal, stages) | authored),
+        "truncated": more_entries or len(tickets) > GLOBAL_TICKET_LIMIT,
+        **({"next_before": str(maintained[GLOBAL_KNOWLEDGE_LIMIT - 1]["event_id"])} if more_entries else {}),
     }
