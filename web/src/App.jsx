@@ -446,9 +446,14 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const publicKnowledge = publicBoard && portalReader
   const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources', 'task'].includes(view)
     || (view === 'knowledge' && publicKnowledge) || (view === 'integrations' && params.has('project')))
-  const projectList = useResource(hasSession || publicProjectView ? '/projects' : null, revision)
-  const visibleProjects = projectList.data?.items
-  const defaultProject = projectList.data?.default_project
+  const summaryView = !preview && view === 'reports' && !namedReports
+  const canReadProjects = hasSession || publicProjectView
+  // The directory authorizes its own request. Keep its result behind the existing session gate.
+  const startProjectsWithSession = summaryView && sessionResource.pending
+  const projectList = useResource(canReadProjects || startProjectsWithSession ? '/projects' : null, revision)
+  const projectDirectory = canReadProjects ? projectList.data : undefined
+  const visibleProjects = projectDirectory?.items
+  const defaultProject = projectDirectory?.default_project
     || visibleProjects?.find(entry => entry.prefix === 'T')?.prefix || visibleProjects?.[0]?.prefix || 'T'
   const projectsPending = !visibleProjects && !projectList.error && (sessionResource.pending || hasSession || publicProjectView)
   const hasProjectChoices = visibleProjects?.length > 1
@@ -580,6 +585,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const integrationWorkflow = integrationsParams.get('workflow')
   const reportsScopeReady = allReports || !requestedReportsProject || Boolean(visibleProjects)
   const showAllReports = view === 'reports' && hasProjectChoices && allProjectRead
+  const summarySessionBlocked = summaryView && (sessionResource.pending || sessionUnavailable)
   const reportsPending = Boolean((allReports || requestedReportsProject) && projectsPending)
   const goalsSessionPending = showGoals && !preview && !hasSession && sessionResource.pending
   const pageLoading = sessionResource.pending || (projectsPending && (scopePending || (view === 'reports' && reportsPending)))
@@ -859,10 +865,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               ? <ResourceStatus resource={sessionResource} label="your session" />
               : <p className="section-message" role="status">This view is available on shared boards.</p>}
           </>}
-          {view === 'reports' && !unavailableProjectView && (reportsPending || goalsSessionPending
+          {view === 'reports' && !unavailableProjectView && (reportsPending || goalsSessionPending || summarySessionBlocked
             ? <section className={namedReports ? 'reports' : 'reports reports-summary'} aria-labelledby="reports">
               <ReportsHeading headingId="reports" />
-              <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="Reports" />
+              <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
             : showWaitDependencies
               ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
