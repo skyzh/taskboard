@@ -2196,7 +2196,8 @@ def create_app(
             db(), number, principal=actor_key(), include_source=True,
         )):
             result["knowledge_stages"] = staged
-        live_recurrence = ledger.has_live_ticket_recurrence(db(), number)
+        recurrence_definition = ledger.ticket_recurrence_definition(db(), number)
+        live_recurrence = recurrence_definition is not None and recurrence_definition["state"] != "canceled"
         if allowed and not done_locked and not task.get("queued_for_release") and movable_ticket(
             task["key"], knowledge=is_note or (task["state"] == "done" and knowledge_records.DECISION_TAG in labels),
             goal=result["goal"], peer_request=task.get("peer_request"),
@@ -2215,17 +2216,18 @@ def create_app(
                 ownership = ["reassign"]
         if live_recurrence and ownership:
             ownership = [action for action in ownership if action == "reopen"]
-            result["ownership_block_reason"] = "Cancel recurrence before changing this ticket's owner."
+            result["ownership_block_reason"] = ledger.recurring_ownership_block_reason(db(), recurrence_definition)
         if collaborator and task["state"] == "done":
             ownership = ["reopen"]
         advisory = ledger.reassign_advisory(task, key) if "reassign" in ownership else None
         recurring_park = ledger.parked_for_recurrence(db(), task, project)
         started_review = (live_recurrence and task["state"] in ("ready", "in_progress")
                           and ledger.has_started_ticket_review(db(), stored))
+        block_review_start = started_review and not ledger.can_resume_maintenance_review(db(), stored)
         transition_actions = [
             step for step in ledger.PROJECT_WRITER_TRANSITIONS
             if step not in ("park", "remind") and (step != "done" or not live_recurrence)
-            and (step != "start" or not started_review)
+            and (step != "start" or not block_review_start)
             and task["state"] in ledger.TRANSITIONS[step][0]
         ] if not recurring_park and ordinary and task["dri"] and (owns or collaborator) else []
         if allowed and ordinary and not task["dri"] and not recurring_park:
