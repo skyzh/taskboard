@@ -256,8 +256,8 @@
   }
   .main-content:has(> .reports-summary) { padding-block-start: .55rem; }
   .main-content:has(> .reports-summary) > :is(.project-scope-bar, .board-section-views) { margin-block-end: .25rem; }
-  .main-content:has(> .reports-summary) > .project-scope-bar .project-switcher { overflow: clip; }
-  .main-content:has(> .reports-summary) > .project-scope-bar select:focus-visible { outline-offset: -2px; }
+  .main-content:has(> :is(.reports-summary, .goal-activity)) > .project-scope-bar .project-switcher { overflow: clip; }
+  .main-content:has(> :is(.reports-summary, .goal-activity)) > .project-scope-bar select:focus-visible { outline-offset: -2px; }
   .reports-summary > .reports-heading > .page-heading {
     gap: .25rem .65rem;
     min-block-size: 0;
