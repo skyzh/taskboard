@@ -10,6 +10,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 06:00–12:00 UTC · Started recurring Reviews.** Update the board and the signed CLI or MCP adapter. On a disposable recurring ticket, start a Review and confirm ordinary Park is unavailable. If an older build parked the current occurrence, open its **Recurrence** panel and complete the original Review. Check **Last reviewed** and the next scheduled time. Signed clients can use the same Ready event ID to retry the outcome. [Recurring Review instructions](SHARED-BOARD.md#recurring-work)
 
+- **December 10, 06:00–12:00 UTC · Request log paging.** After updating the server, open **Reports → Peer Asks** in one project and in **All projects**. Load a second page and verify older requests, waits and reviews retain their order and detail. The server selects the page before loading display details.
+
 - **December 10, 06:00–12:00 UTC · Knowledge filing after creation.** On the updated board, create an unfiled entry. The advisory appears in reading view. Open **Edit knowledge entry** to find **File in a Knowledge area**. Close Edit to confirm the form is hidden and the advisory is still available. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
 - **December 5, 12:00–18:00 UTC · Knowledge area choices and advisories.** After updating the board and CLI, create a disposable Knowledge entry in an existing area. Create another without an area and check the guidance for filing it later. As an eligible writer, move a teammate's disposable entry and verify the advisory before saving in the browser or with the CLI receipt. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)

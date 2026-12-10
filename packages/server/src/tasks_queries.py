@@ -3140,36 +3140,103 @@ class BoardQueries:
                     count_only=False, exclude_project=None):
         scope, bindings = self.project_visibility()
         project_filter = f"WHERE {scope}" + (" AND tasks.project_prefix = ?" if project is not None else "")
-        filters, args = [], list(bindings)
+        args = list(bindings)
         if project is not None:
             args.append(project)
         if exclude_project is not None:
             project_filter += " AND tasks.project_prefix <> ?"
             args.append(exclude_project)
+
+        peer_source = "JOIN tasks ON tasks.id = ask.source_task_id AND tasks.project_prefix = request.project_prefix"
+        peer_created = """
+            JOIN events AS created ON created.id = (
+                SELECT MIN(CASE WHEN action = 'add' THEN id END) FROM events WHERE task_id = request.id)
+        """
+        # Keep action checks inside each ticket's indexed history.
+        peer_is_review = """
+            (ask.review_run_id IS NOT NULL OR json_extract(created.context, '$.manual_review') IS NOT NULL OR (
+                SELECT COUNT(*) FILTER (
+                    WHERE action = 'log' AND json_extract(context, '$.stamp_review') IS NOT NULL
+                ) > 0 FROM events WHERE task_id = request.id))
+        """
+        review_state = f"""
+            CASE WHEN worker_runs.status = 'planned' AND tasks.display_state <> 'closed' THEN 'asked'
+                 WHEN tasks.display_state = 'closed' AND worker_runs.status IN ('planned', 'running') THEN 'closed'
+                 WHEN worker_runs.status = 'running' AND ({RECORDED_START}) THEN 'in_progress'
+                 WHEN worker_runs.status = 'running' THEN 'start_unconfirmed'
+                 WHEN worker_runs.status = 'reported' THEN 'acknowledgment'
+                 WHEN worker_runs.status = 'collected' THEN 'done'
+                 WHEN worker_runs.status = 'stopped' THEN 'canceled' END
+        """
+        peer_filter, review_filter = "", ""
+        waits = f"""
+            UNION ALL
+            SELECT 'wait', tasks.event_id, tasks.at
+            FROM current AS tasks
+            JOIN events AS event ON event.id = tasks.event_id
+            {self._PEER_WAIT_JOIN}
+            WHERE {self._PEER_WAIT_CONDITIONS} AND json_extract(tasks.context, '$.peer_ask_ticket') IS NULL
+        """
         if actionable_reviewer is not None:
-            filters.append("""
-                recipient = ? AND is_review AND (
-                    (kind = 'peer' AND state IN ('ready', 'in_progress') AND result_event_id IS NULL)
-                    OR (kind = 'review' AND state IN ('asked', 'in_progress', 'start_unconfirmed'))
-                )
-            """)
-            args.append(actionable_reviewer)
-        if before:
-            filters.append("(at, kind, id) < (?, ?, ?)")
-            args.extend(before)
-        where = "WHERE " + " AND ".join(filters) if filters else ""
-        requester = f"({REVIEW_REQUESTER})" if ledger.has_event_context(self.db) else "NULL"
-        if count_only:
-            select = f"SELECT COUNT(*) AS total FROM requests {where}"
-        else:
-            select = f"SELECT * FROM requests {where} ORDER BY at DESC, kind DESC, id DESC LIMIT ?"
-            args.append(limit + 1)
-        # Keep the action checks inside each task's indexed history. Some SQLite
-        # planners otherwise rescan the global action index for each request.
-        result = self.db.execute(
-            f"""
+            peer_filter = f"""
+                WHERE ask.recipient = ? AND {peer_is_review} AND request.state IN ('ready', 'in_progress')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM events WHERE id = ask.result_event_id AND task_id = request.id)
+            """
+            review_filter = f"""
+                AND worker_runs.worker = ? AND ({review_state}) IN ('asked', 'in_progress', 'start_unconfirmed')
+            """
+            args.extend((actionable_reviewer, actionable_reviewer))
+            waits = ""
+
+        candidates = f"""
             WITH current AS ({ledger.current_tasks_sql(self.db)} {project_filter}),
-            requests AS (
+            request_keys AS (
+                SELECT 'peer' AS kind, request.id, created.at
+                FROM peer_asks AS ask
+                JOIN current AS request ON request.id = ask.task_id
+                {peer_source}
+                {peer_created}
+                {peer_filter}
+                {waits}
+                UNION ALL
+                SELECT 'review', worker_runs.id, worker_runs.assigned_at
+                FROM worker_runs JOIN current AS tasks ON tasks.id = worker_runs.task_id
+                WHERE worker_runs.role = 'review'
+                  AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)
+                  {review_filter}
+            )
+        """
+        cursor = "WHERE (at, kind, id) < (?, ?, ?)" if before else ""
+        if before:
+            args.extend(before)
+        if count_only:
+            return self.db.execute(f"{candidates} SELECT COUNT(*) AS total FROM request_keys {cursor}", args).fetchone()["total"]
+
+        requester = f"({REVIEW_REQUESTER})" if ledger.has_event_context(self.db) else "NULL"
+        # Materialize the small inputs so both planners restrict the rows before
+        # evaluating the correlated display lookups.
+        rows = self.db.execute(
+            f"""
+            {candidates},
+            picked AS MATERIALIZED (
+                SELECT kind, id, at FROM request_keys {cursor}
+                ORDER BY at DESC, kind DESC, id DESC LIMIT ?
+            ),
+            page_asks AS MATERIALIZED (
+                SELECT peer_asks.* FROM peer_asks JOIN picked
+                ON picked.kind = 'peer' AND picked.id = peer_asks.task_id
+            ),
+            page_workers AS MATERIALIZED (
+                SELECT worker_runs.* FROM worker_runs JOIN picked
+                ON picked.kind = 'review' AND picked.id = worker_runs.id
+            ),
+            page_current AS MATERIALIZED (
+                SELECT * FROM current
+                WHERE id IN (SELECT task_id FROM page_asks UNION ALL SELECT task_id FROM page_workers)
+                   OR event_id IN (SELECT id FROM picked WHERE kind = 'wait')
+            ),
+            hydrated AS (
                 SELECT 'peer' AS kind, request.id, created.at, tasks.id AS source_id,
                        {TASK_REFERENCE} AS source_key, tasks.title AS source_title,
                        ask.requester, ask.recipient, tasks.dri AS source_owner, request.state, request.display_state,
@@ -3181,38 +3248,27 @@ class BoardQueries:
                        request.project_prefix || '-' || COALESCE(request.project_number, request.id) AS request_key,
                        request.title AS request_title, created.note AS request_note, created.links AS request_links,
                        json_extract(created.context, '$.manual_review.pull') AS manual_pull,
-                       (ask.review_run_id IS NOT NULL OR json_extract(created.context, '$.manual_review') IS NOT NULL OR (
-                           SELECT COUNT(*) FILTER (
-                               WHERE action = 'log' AND json_extract(context, '$.stamp_review') IS NOT NULL
-                           ) > 0 FROM events WHERE task_id = request.id)) AS is_review
-                FROM peer_asks AS ask
-                JOIN current AS request ON request.id = ask.task_id
-                JOIN tasks ON tasks.id = ask.source_task_id AND tasks.project_prefix = request.project_prefix
-                JOIN events AS created ON created.id = (
-                    SELECT MIN(CASE WHEN action = 'add' THEN id END) FROM events WHERE task_id = request.id)
+                       {peer_is_review} AS is_review
+                FROM page_asks AS ask
+                JOIN page_current AS request ON request.id = ask.task_id
+                {peer_source}
+                {peer_created}
                 LEFT JOIN events AS response ON response.id = ask.result_event_id AND response.task_id = request.id
                 UNION ALL
                 SELECT 'wait', tasks.event_id, tasks.at, tasks.id, {TASK_REFERENCE}, tasks.title,
                        event.actor, peer.ledger_key, tasks.dri, 'waiting', NULL, NULL, NULL, FALSE,
                        NULL, NULL, NULL, NULL, NULL, NULL, event.note, event.links, NULL, FALSE
-                FROM current AS tasks
+                FROM page_current AS tasks
+                JOIN picked ON picked.kind = 'wait' AND picked.id = tasks.event_id
                 JOIN events AS event ON event.id = tasks.event_id
                 {self._PEER_WAIT_JOIN}
-                WHERE {self._PEER_WAIT_CONDITIONS} AND json_extract(tasks.context, '$.peer_ask_ticket') IS NULL
                 UNION ALL
                 SELECT 'review', worker_runs.id, worker_runs.assigned_at, tasks.id, {TASK_REFERENCE}, tasks.title,
                        {requester}, worker_runs.worker, tasks.dri,
-                       CASE WHEN worker_runs.status = 'planned' AND tasks.display_state <> 'closed' THEN 'asked'
-                            WHEN tasks.display_state = 'closed' AND worker_runs.status IN ('planned', 'running')
-                                THEN 'closed'
-                            WHEN worker_runs.status = 'running' AND ({RECORDED_START}) THEN 'in_progress'
-                            WHEN worker_runs.status = 'running' THEN 'start_unconfirmed'
-                            WHEN worker_runs.status = 'reported' THEN 'acknowledgment'
-                            WHEN worker_runs.status = 'collected' THEN 'done'
-                            WHEN worker_runs.status = 'stopped' THEN 'canceled' END,
+                       {review_state},
                        NULL, NULL, NULL, FALSE, response.id, response.at, resolved.id, resolved.at,
                        NULL, NULL, worker_runs.brief, NULL, NULL, TRUE
-                FROM worker_runs JOIN current AS tasks ON tasks.id = worker_runs.task_id
+                FROM page_workers AS worker_runs JOIN page_current AS tasks ON tasks.id = worker_runs.task_id
                 LEFT JOIN events AS response ON response.id = (
                     SELECT MAX(id) FROM events WHERE task_id = tasks.id
                     AND CASE WHEN action = 'log' THEN
@@ -3221,15 +3277,10 @@ class BoardQueries:
                     SELECT MAX(id) FROM events WHERE task_id = tasks.id
                     AND CASE WHEN action = 'log' THEN
                         json_extract(context, '$.worker_disposition_id') = worker_runs.id ELSE FALSE END)
-                WHERE worker_runs.role = 'review'
-                  AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)
             )
-            {select}
-            """, args,
-        )
-        if count_only:
-            return result.fetchone()["total"]
-        rows = result.fetchall()
+            SELECT * FROM hydrated ORDER BY at DESC, kind DESC, id DESC
+            """, (*args, limit + 1),
+        ).fetchall()
         visible = rows[:limit]
         keys = {row[person] for row in visible for person in ("requester", "recipient", "source_owner") if row[person]}
         people = profiles.visible_by_keys(self.db, keys, self.base)
