@@ -456,7 +456,7 @@ _ACTIONS = {
         **_TASK, "staged_event": "Exact staged_event_id from knowledge-stage-review.",
         "entry_revision": "Exact entry_revision returned when reviewing this proposal.",
     }, {"note": "Why the current brief already covers this proposal.", **_TEXT_OVERRIDE}),
-    "knowledge-stage-reconcile": _Action("POST", "Apply one exact settled proposal with project write or maintenance access.", {
+    "knowledge-stage-reconcile": _Action("POST", "Apply one exact proposal using its source Activity and reviewed entry revision.", {
         **_TASK, "staged_event": "Exact staged_event_id from knowledge-stage-review.",
         "entry_revision": "Exact entry_revision returned when reviewing this proposal.",
     }),
