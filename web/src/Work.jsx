@@ -54,7 +54,7 @@ import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { goalsHref, goalTicketHref, projectFilters } from './projectScope.js'
+import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
 import PriorityCue from './PriorityCue.jsx'
 
@@ -1131,12 +1131,13 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   )
 }
 
-export function ActivityEntry({ event, selected = false }) {
+export function ActivityEntry({ event, selected = false, project }) {
   const { formatTimestamp } = useTimeZone()
   const actor = profileName(event.actor, event.actor_profile)
   const result = activityHeadline(event)
   const scheduledReturn = isScheduledReturn(event)
   const label = isDecisionActivity(event) ? actions.decision : isCheckpointActivity(event) ? actions.checkpoint : event.label
+  const href = projectHref(eventHref(event.id), project)
   return (
     <li className="event-row activity-entry with-mark" id={eventHref(event.id).slice(1)}
       tabIndex={-1} aria-current={selected ? 'location' : undefined}>
@@ -1150,11 +1151,11 @@ export function ActivityEntry({ event, selected = false }) {
           <div className="activity-entry-line event-meta">
             <TaskLink reference={event.task_key} id={event.task_id} title={event.task_title} />
             <span>{actor}</span>
-            {selected && <BoardLink href={eventHref(event.id)}>Linked event</BoardLink>}
+            {selected && <BoardLink href={href}>Linked event</BoardLink>}
             <ActivityWait event={event} headline={result} />
             {label && <span>{label}</span>}
             {selected ? <ReportTime at={event.at} /> : (
-              <BoardLink href={eventHref(event.id)} aria-label={`Open activity by ${actor} at ${formatTimestamp(event.at)}`}>
+              <BoardLink href={href} aria-label={`Open activity by ${actor} at ${formatTimestamp(event.at)}`}>
                 <ReportTime at={event.at} linked />
               </BoardLink>
             )}
@@ -1164,7 +1165,7 @@ export function ActivityEntry({ event, selected = false }) {
       <ActivityChanges event={event} />
       {!scheduledReturn && <EvidenceLinks links={event.links} />}
       <OutcomeNote event={event} headline={result} disclosure="event-disclosure"
-        disclosureLabel={scheduledReturn ? 'Previous handoff' : 'Details'}
+        disclosureLabel={scheduledReturn ? 'Previous handoff' : 'Details'} disclosureOpen={selected}
         withEvidence={scheduledReturn} choiceShown waitShown={event.action === 'wait'} />
     </li>
   )
@@ -1308,7 +1309,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
               Open ticket history
             </BoardLink>
             : <ol className="event-list" role="list">
-              <ActivityEntry event={linkedEvent} selected />
+              <ActivityEntry event={linkedEvent} selected project={project} />
             </ol>}
         </section>
       )}
@@ -1328,7 +1329,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
           <h2><ActivityDate day={day} /></h2>
           <ol className="event-list" role="list">
             {events.map(event => wakes ? <NotificationLogEntry key={event.id} item={event} />
-              : <ActivityEntry key={event.id} event={event} />)}
+              : <ActivityEntry key={event.id} event={event} project={project} />)}
           </ol>
         </section>
       ))}

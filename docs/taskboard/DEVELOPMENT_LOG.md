@@ -159,6 +159,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 06:00–12:00 UTC · Standing Goals on profiles.** When the signed service offers multiple standing Goals, use **Add standing goal** to create another. Each edit and retirement addresses the selected Goal ticket, so the other Goals keep their schedules and history. [Signed phone and desktop verification](https://app.raft.build/artifacts/7fjGja1H8EYFX46FkVbKdm)
 
+- **December 10 · Linked Activity details.** A direct Activity event link opens its details above the other entries. The ordinary list keeps its details collapsed, and opening an event from a project’s Activity list retains that project.
+
 - **December 10, 06:00–12:00 UTC · Activity ticket references.** Each Activity page reuses the lookup for a ticket reference that appears on multiple rows. The page still uses the reader’s current project access and preserves per-row order, links and aliases.
 
 - **December 10 · Inbox at enlarged text size.** Expanded FYI actions stack when the available width is too narrow for two readable columns. Focused watched messages show deferral and read details below the controls so changes to those details do not move the Read button. The browser check compares the button before acknowledgment, after saving, and after reopening at 200% text, including a deferred item.
