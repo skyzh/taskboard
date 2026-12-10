@@ -27,7 +27,7 @@ export function GoalDeadline({ deadline, finished = false, healthStatus }) {
   )
 }
 
-export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
+export function GoalForm({ goal, project, mode, explicitStanding = false, onCancel, onSaved }) {
   const standing = mode === 'standing-goal'
   const ticketsHelp = useId()
   const titleHelpId = useId()
@@ -56,6 +56,10 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
     try {
       const path = `/profile/${mode}`
       const body = standing ? { summary: value?.summary ?? null } : { goal: value }
+      if (standing && explicitStanding) {
+        if (goal) body.ticket = goal.ticket
+        else body.create = true
+      }
       if (value && legacyExploration) {
         const settings = standing ? body : body.goal
         settings.keep_exploring = keepExploring
@@ -64,7 +68,7 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
       }
       if (mode === 'milestone' && goal) body.previous = goal.summary
       const result = await request(queryPath(path, { project }), { method: 'PATCH', body })
-      onSaved(goalReviewOnlyAdvisory(result))
+      onSaved(goalReviewOnlyAdvisory(result), !value)
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -84,11 +88,11 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
   return (
     <form className="profile-form dri-goal-form" onSubmit={submit} data-reload-blocked={edited || saving}>
       <label>{standing ? 'Standing goal' : 'Milestone name'}<input value={summary} required disabled={saving}
-        aria-describedby={titleHelpId}
+        aria-describedby={titleHelpId} autoFocus={standing && explicitStanding}
         onChange={event => setSummary(event.target.value)} /></label>
       <FieldHelp field={goalField} id={titleHelpId} />
       {legacyExploration ? <>
-        <label className={goal ? undefined : 'goal-exploration-toggle'}>
+        <label className={!goal || (standing && explicitStanding) ? 'goal-exploration-toggle' : undefined}>
           <input type="checkbox" checked={keepExploring} disabled={saving}
             onChange={event => setKeepExploring(event.target.checked)} /> When Inbox is clear, keep exploring
         </label>
@@ -123,7 +127,9 @@ export function GoalForm({ goal, project, mode, onCancel, onSaved }) {
       <div className="dri-goal-actions">
         <button disabled={saving}>{saving ? 'Saving…' : 'Save goal'}</button>
         <button type="button" onClick={onCancel} disabled={saving}>Cancel</button>
-        {goal && <button type="button" onClick={() => save(null)} disabled={saving}>Clear goal</button>}
+        {goal && <button type="button" onClick={() => save(null)} disabled={saving}>
+          {standing && explicitStanding ? 'Retire goal' : 'Clear goal'}
+        </button>}
       </div>
       {error && <p role="alert">{error}</p>}
     </form>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { GoalForm } from './DriGoal.jsx'
 import { GoalListRow } from './Goals.jsx'
@@ -14,12 +14,34 @@ const profileAnchors = {
 function ProfileGoalRows({ entry, owner, project, signedIn, grouped, editable, onChanged }) {
   const [editing, setEditing] = useState(null)
   const [advisory, setAdvisory] = useState('')
+  const returnFocus = useRef(null)
+  const addStanding = useRef(null)
   const rows = entry.goal_rows || []
   const anchored = new Set()
   const legacy = { 'standing-goal': entry.standing_goal, goal: entry.goal }
+  const explicitStanding = Array.isArray(entry.standing_goals)
   const route = { agent: owner }
-  const form = () => <GoalForm goal={editing.goal} mode={editing.mode} project={project} onCancel={() => setEditing(null)}
-    onSaved={message => { setEditing(null); setAdvisory(message); onChanged() }} />
+  useEffect(() => {
+    if (!editing && returnFocus.current) {
+      returnFocus.current.focus()
+      returnFocus.current = null
+    }
+  }, [editing])
+
+  function edit(event, next) {
+    if (explicitStanding && next.mode === 'standing-goal') returnFocus.current = event.currentTarget
+    setEditing(next)
+  }
+
+  function saved(message, retired) {
+    if (retired && explicitStanding && editing.mode === 'standing-goal') returnFocus.current = addStanding.current
+    setEditing(null)
+    setAdvisory(message)
+    onChanged()
+  }
+
+  const form = () => <GoalForm goal={editing.goal} mode={editing.mode} project={project} explicitStanding={explicitStanding}
+    onCancel={() => setEditing(null)} onSaved={saved} />
 
   return <>
     {advisory && <p className="section-message" role="status">{advisory}</p>}
@@ -29,7 +51,9 @@ function ProfileGoalRows({ entry, owner, project, signedIn, grouped, editable, o
         const key = goal.goal_id || ticket
         const mode = goal.profile_mode
         const title = goal.profile_summary || goal.title || goal.summary
-        const profileGoal = mode === 'milestone' ? entry.milestones?.find(item => item.summary === title) : legacy[mode]
+        let profileGoal = legacy[mode]
+        if (mode === 'standing-goal' && explicitStanding) profileGoal = entry.standing_goals.find(item => item.ticket === ticket)
+        if (mode === 'milestone') profileGoal = entry.milestones?.find(item => item.summary === title)
         const headingId = !grouped && mode && !anchored.has(mode) ? profileAnchors[mode] : undefined
         anchored.add(mode)
         return <GoalListRow key={key} goal={goal} signedIn={signedIn} original={!goal.goal_id}
@@ -41,15 +65,19 @@ function ProfileGoalRows({ entry, owner, project, signedIn, grouped, editable, o
               <TaskLink reference={item.ticket} title={item.title} />
             </li>)}
           </ul>}
-          {editable && profileGoal && editing === null && <button type="button" aria-label={`Edit ${title}`}
-            onClick={() => setEditing({ key, mode, goal: profileGoal })}>Edit</button>}
+          {editable && profileGoal && (!editing || (explicitStanding && mode === 'standing-goal')) && <button type="button"
+            hidden={Boolean(editing)} aria-label={`Edit ${title}`}
+            onClick={event => edit(event, { key, mode, goal: profileGoal })}>Edit</button>}
           {editing && editing.key === key && form()}
         </GoalListRow>
       })}
     </ul> : <p className="section-message">No goals in this project.</p>}
-    {editable && !editing && <div className="dri-goal-actions">
-      {!entry.standing_goal && <button type="button" onClick={() => setEditing({ mode: 'standing-goal' })}>Set standing goal</button>}
-      <button type="button" onClick={() => setEditing({ mode: 'milestone' })}>Add milestone</button>
+    {editable && (!editing || explicitStanding) && <div className="dri-goal-actions">
+      {(explicitStanding || !entry.standing_goal) && <button ref={addStanding} type="button" hidden={Boolean(editing)}
+        onClick={event => edit(event, { mode: 'standing-goal' })}>
+        {explicitStanding ? 'Add standing goal' : 'Set standing goal'}
+      </button>}
+      {!editing && <button type="button" onClick={() => setEditing({ mode: 'milestone' })}>Add milestone</button>}
     </div>}
     {editing && !editing.key && form()}
   </>

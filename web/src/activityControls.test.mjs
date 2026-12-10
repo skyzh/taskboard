@@ -719,6 +719,23 @@ test('agent detail uses one Goals section with the old anchors and separate link
   assert.match(markup, /Add milestone/)
 })
 
+test('the scoped profile offers a new standing Goal alongside existing editable Goals', () => {
+  const first = { ticket: 'T-2', summary: 'Keep handoffs clear' }
+  const second = { ticket: 'T-7', summary: 'Improve the phone layouts', keep_exploring: true }
+  const standing = [first, second]
+  const data = {
+    profile: { kind: 'agent', name: 'Avery' }, pending_reports: [], standing_goal: first, standing_goals: standing,
+    goal_rows: standing.map(goal => ({ ...goal, key: goal.ticket, kind: 'standing', profile_mode: 'standing-goal' })),
+  }
+  fixture.state = []
+  const markup = renderToStaticMarkup(React.createElement(AssigneePage, {
+    canEditGoal: true, owner: 'Avery', project: 'T', profileResource: { data },
+  }))
+  assert.match(markup, /aria-label="Edit Keep handoffs clear"/)
+  assert.match(markup, /aria-label="Edit Improve the phone layouts"/)
+  assert.match(markup, /Add standing goal/)
+})
+
 test('Needs you reads only the selected project on the signed-in human’s own report', () => {
   const owner = 'raft:human:sample'
   const project = 'COURSE'
@@ -2561,6 +2578,35 @@ test('fresh browser Goals default to Advance and Review and keep explicit Review
   const detail = renderToStaticMarkup(React.createElement(DriGoal, { goal: savedReviewOnly, project: 'T' }))
   assert.match(detail, /Review only\./)
   assert.doesNotMatch(detail, /Explore once per day/)
+})
+
+test('standing Goal forms create explicitly and edit or retire the selected ticket', async () => {
+  const goal = { ticket: 'T-42', summary: 'Keep handoffs clear', work_setup: { advance_mode: null } }
+  const title = 'Check the handoff every week'
+  const form = value => {
+    fixture.state = [title]
+    fixture.directIds = ['goal-links', 'goal-title-guidance']
+    return GoalForm({ goal: value, project: 'T', mode: 'standing-goal', explicitStanding: true, onSaved() {} })
+  }
+  const writes = []
+  fixture.request = async (path, options) => writes.push({ path, ...options })
+  try {
+    form(null).props.onSubmit({ preventDefault() {} })
+    form(goal).props.onSubmit({ preventDefault() {} })
+    const actions = React.Children.toArray(form(goal).props.children).find(child => child.props.className === 'dri-goal-actions')
+    const retire = React.Children.toArray(actions.props.children).find(child => child.props.children === 'Retire goal')
+    await retire.props.onClick()
+    assert.deepEqual(writes, [
+      { path: '/profile/standing-goal?project=T', method: 'PATCH', body: {
+        summary: title, create: true, keep_exploring: false, work_setup: { advance_mode: 'with_review' },
+      } },
+      { path: '/profile/standing-goal?project=T', method: 'PATCH', body: { summary: title, ticket: 'T-42' } },
+      { path: '/profile/standing-goal?project=T', method: 'PATCH', body: { summary: null, ticket: 'T-42' } },
+    ])
+  } finally {
+    delete fixture.directIds
+    delete fixture.request
+  }
 })
 
 test('editing a configured Goal keeps the saved schedule outside the profile form', () => {
