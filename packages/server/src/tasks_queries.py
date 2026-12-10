@@ -2379,6 +2379,7 @@ class BoardQueries:
         keys.extend(context[key] for context in contexts for key in owner_keys
                     if isinstance(context.get(key), str) and context[key])
         people = profiles.visible_by_keys(self.db, keys, self.base)
+        resolve_references = ledger.task_reference_resolver(self.db, self.base + "/", principal=self.principal)
         events = []
         wait_targets = {}
         for stored, row, context in zip(rows, visible, contexts, strict=True):
@@ -2417,9 +2418,8 @@ class BoardQueries:
                 "waiting_profile": people.get(waiting_on),
                 **({"wait_trigger": trigger} if trigger else {}),
                 **{f"{key}_profile": people.get(context.get(key)) for key in owner_keys if key in context},
-                "related_tasks": ledger.resolve_task_references(
-                    self.db, row["task_id"], (row["note"], details, *(link["url"] for link in links)),
-                    self.base + "/", principal=self.principal,
+                "related_tasks": resolve_references(
+                    row["task_id"], (row["note"], details, *(link["url"] for link in links)),
                 ),
             }
             if "backfill" in row.keys() and row["backfill"]:
