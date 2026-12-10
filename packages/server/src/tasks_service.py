@@ -36,7 +36,7 @@ import tasks_codex_usage
 import tasks_attachments
 from taskboard_server import (
     attachment_routes, board_watcher_config, hourly_alerts, inbox_preview, notification_plan, public_knowledge,
-    runtime_stage_sample, unified_inbox,
+    runtime_stage_sample, shared_asks, unified_inbox,
 )
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -148,6 +148,7 @@ LOCAL_ADDRESS = "127.0.0.1"
 PORTAL_TOKEN_HEADER = "HTTP_X_PORTAL_UPSTREAM_TOKEN"
 SAVED_PROFILE_READS = {
     "task", "report_overview", "report_request_log", "raft_action_task", "raft_action_reports-summary",
+    "notification_shared_asks", "raft_action_shared-asks",
 }
 ADVANCES = frozenset({
     *ledger.PROJECT_WRITER_TRANSITIONS,
@@ -6767,6 +6768,32 @@ def create_app(
                 ledger.bump_revision(connection, watched["project_prefix"])
         return {"id": event_id, "remind_on": day}
 
+    def shared_ask_rows(data):
+        if actor_key() is None:
+            raise RequestError("Sign in to read shared asks.", 403)
+        kind = text(data, "kind", optional=True, maximum=8)
+        if kind is not None and kind not in shared_asks.KINDS:
+            raise RequestError("Choose a question or decision.")
+        request_id = integer(data["request_id"], "request ID") if "request_id" in data else None
+        before = ordered_feed_cursor(data, shared_asks.KINDS, "the shared Ask list")
+        if request_id is not None and (kind is None or before is not None):
+            raise RequestError("Use the kind and ID for one exact ask, without a cursor.")
+        limit = integer(data.get("limit", 20), "limit", maximum=100)
+        with tasks_storage.read(db()) as connection:
+            result = shared_asks.listing(
+                query(connection), project=project_scope(data, use_default=False), kind=kind,
+                request_id=request_id, before=before,
+                limit=limit, count=data.get("count") == "true",
+            )
+        if request_id is not None and not result["items"]:
+            raise NotFound()
+        return result
+
+    @app.get("/api/v1/notifications/asks")
+    def notification_shared_asks():
+        current_actor(required=True)
+        return shared_ask_rows(request.args), {"Cache-Control": "no-store"}
+
     @app.get("/api/v1/notifications/inbox")
     def notification_inbox():
         actor = current_actor(required=True)
@@ -9520,6 +9547,8 @@ def create_app(
             data = validate_advisory_reasons(data, actor)
         if name == "reports-summary":
             return report_projection(data, actor, answer_projection, summary=True)
+        if name == "shared-asks":
+            return shared_ask_rows(data)
         if name == "stats-runtime-coverage":
             project = project_filter({"project": text(data, "project", maximum=8)})
             start, end = runtime_timeline_range(data)

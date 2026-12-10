@@ -174,6 +174,12 @@ _ACTIONS = {
     "my-requested-asks": _Action("GET", "Read your pending attention and decision requests.", optional=_PROJECT | _SCOPE | {
         "cue_key": "Read the exact ask and current outcome from a due recheck cue.",
     }),
+    "shared-asks": _Action("GET", "Read Questions and Decisions on tickets you can see.", optional=_PROJECT | _PAGINATION | {
+        "scope": "Use all to read across visible projects. This is the default.",
+        "kind": "Filter by question or decision. Required for an exact lookup.",
+        "request_id": "Read one exact Question or Decision by its ID.",
+        "count": "Use true to include the count of remaining visible rows.",
+    }),
     "acknowledge-ask-recheck": _Action("POST", "Acknowledge a due recheck without changing the original ask.", {
         "cue_key": "Exact due cue key returned by the signed Inbox.",
     }),

@@ -183,6 +183,12 @@ ATTENTION_SELECT = f"""
            wait_links.ready_event_id
     {ATTENTION_FROM}
 """
+TICKET_ASK_VISIBLE = """
+    (attention_requests.intent = 'ask' OR blocked.id IS NOT NULL
+     OR (attention_requests.intent IS NULL AND attention_requests.recipient = ?))
+    AND (attention_requests.handled_at IS NULL OR attention_requests.answer IS NOT NULL)
+    AND attention_requests.canceled_at IS NULL
+"""
 RECORDED_START = """
     COALESCE(TRIM(worker_runs.started_at), '') <> ''
     AND COALESCE(TRIM(worker_runs.handle), '') <> ''
@@ -5279,10 +5285,7 @@ class BoardQueries:
             f"""
             {ATTENTION_SELECT}
             WHERE attention_requests.task_id = ?
-              AND (attention_requests.intent = 'ask' OR blocked.id IS NOT NULL
-                  OR (attention_requests.intent IS NULL AND attention_requests.recipient = ?))
-              AND (attention_requests.handled_at IS NULL OR attention_requests.answer IS NOT NULL)
-              AND attention_requests.canceled_at IS NULL AND (blocked.id IS NULL OR ({visibility}))
+              AND {TICKET_ASK_VISIBLE} AND (blocked.id IS NULL OR ({visibility}))
             ORDER BY attention_requests.id DESC
             """, (task_id, viewer, *bindings),
         ).fetchall()

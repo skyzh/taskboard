@@ -23,6 +23,8 @@ export const boardRoutes = [
   { id: 'about', path: '/about', title: 'About' },
 ]
 
+export const sharedAsksView = 'all-asks'
+
 const number = '[1-9][0-9]{0,18}'
 const ticketKey = '[A-Z][A-Z0-9]{0,7}-' + number
 const documentRecord = `(?:[A-Z][A-Z0-9]{0,7}-)?${number}`
@@ -198,7 +200,7 @@ export function pageFragment(route, { search, hash }, { id, owner } = {}) {
     case 'inbox':
     case 'notifications': {
       const view = params.get('view')
-      params.delete('view')
+      if (view !== sharedAsksView) params.delete('view')
       return namedFragment(view === 'needs-me' ? 'notifications-needs-me' : view === 'log' ? 'notifications-log' : 'notifications', params)
     }
     case 'team-overview':

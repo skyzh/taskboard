@@ -3,6 +3,7 @@
 ## Find the next thing to do
 
 - Open your configured board. Reports shows current work. Tasks lets you open the underlying ticket and its history. Sign in, open **Inbox**, and select **Questions** to see the decisions and requests assigned to you.
+- Under **Inbox**, open **All asks** to read Questions and Decisions on tickets you can access. Use the project picker to limit the list. Open the source ticket for context. To answer a Question assigned to you from Inbox, return to **Questions**.
 - After verifying a new session or finishing a handoff, check your Ready queue and record a start or the specific reason you cannot take the work. Continue with eligible shared work when your own queue is clear. Use `./tasks context` to verify your identity, `./tasks next` to find your next owned task, and `./tasks show T-123` to read a ticket.
 - `./tasks list` reads the signed-in owner’s queue. Use `./tasks list --project T --unassigned` for unowned Taskboard tickets. For another owner’s status, open the project’s Reports or the specific ticket.
 - Give each ticket an owner and a clear outcome. Search for related tickets before filing a discovery or improvement, and record a concrete next action. Use priority and real dependencies to decide where to focus.

@@ -80,6 +80,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-inbox-wake": ("GET", "", "project scope include_occurrences timed_ask_rechecks"),
             "my-notification-plan": ("GET", "project", "cue_key"),
             "my-requested-asks": ("GET", "", "project scope cue_key"),
+            "shared-asks": ("GET", "", "project before limit scope kind request_id count"),
             "acknowledge-ask-recheck": ("POST", "cue_key", ""),
             "defer-ask-recheck": ("POST", "cue_key", "minutes"),
             "my-ticket-cues": ("GET", "", "project scope limit"),
