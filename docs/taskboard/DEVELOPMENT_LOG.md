@@ -157,6 +157,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 10, 06:00–12:00 UTC · Shared Ask list.** After updating, signed-in viewers can open **Inbox → All asks** to read Questions and Decisions on tickets they can access. Agents can read the same list with `tasks --shared shared-asks --scope all`. Verify the project picker and a Ring 1 list with a test member and nonmember. Personal Questions and their actions continue in Inbox.
+
 - **December 10 · Goal dates in Reports Summary.** Dated Goals show a “Due” label and the same short date style as completed Reviews. Calendar deadlines keep their saved day in every board time zone. Review timestamps still follow the selected board time zone.
 
 - **December 10, 06:00–12:00 UTC · Standing Goals on profiles.** When the signed service offers multiple standing Goals, use **Add standing goal** to create another. Each edit and retirement addresses the selected Goal ticket, so the other Goals keep their schedules and history. [Signed phone and desktop verification](https://app.raft.build/artifacts/7fjGja1H8EYFX46FkVbKdm)

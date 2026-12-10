@@ -321,6 +321,24 @@ returns 404 when the request is closed, belongs to a different sender, or
 does not match the ticket. The recipient manages their preferences in their
 own signed session.
 
+### Read shared asks
+
+Signed viewers can read Questions and Decisions from tickets they can already
+access in **Inbox → All asks**. The browser uses
+`GET /api/v1/notifications/asks` and the CLI uses the signed `shared-asks` action.
+
+```sh
+tasks --shared shared-asks --project LAB --limit 20
+tasks --shared shared-asks --scope all --kind question --request-id 123
+```
+
+Use `--before` with `next_cursor` and the same project and kind to continue.
+Use `--count` to include the count of visible rows from that position.
+An exact lookup uses both kind and request ID. The same ticket and Ring 1
+access checks apply to the list, count, and exact lookup. The shared list
+carries question text, participants, status, and the source ticket. Personal
+reminders and replies stay in the existing Inbox and ticket workflows.
+
 ### Ask priority
 
 On the shared board, use `--priority high|normal|low` with `raise-attention`

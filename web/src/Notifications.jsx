@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
+import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
+import { sharedAsksView } from './boardRoutes.js'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { LoadMore, ResourceStatus, TaskLink, TaskPriority, eventHref, notificationLogFilters, ownerHref, profileName, useSignInHref, taskHref } from './shared.jsx'
 import NotificationLog from './NotificationLog.jsx'
@@ -14,6 +15,7 @@ import { projectFilters, projectHref } from './projectScope.js'
 import { AppDeliveryHistory } from './DeliveryViews.jsx'
 import { wakeDiagnosticsHref } from './deliveryRoutes.js'
 import UnifiedInbox, { FocusedInboxMessage } from './UnifiedInbox.jsx'
+import SharedAsks from './SharedAsks.jsx'
 
 const readinessEventLabels = {
   merged: 'Merge recorded',
@@ -222,19 +224,30 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
 }
 
 export default function Notifications({ session, verified, revision, onChanged, fragment = 'notifications', project, projects }) {
+  const params = new URLSearchParams(fragment.split('?', 2)[1])
+  const shared = params.get('view') === sharedAsksView
+  const viewLink = projectHref(shared ? '#inbox?type=question' : `#inbox?view=${sharedAsksView}`, project || 'all')
+  const actor = session.data?.actor
+  const identity = actor?.id ?? actor?.name
+  useContentTitle(shared ? 'All asks' : null)
   const login = useSignInHref(`#${fragment}`)
   const sessionFailed = session.error && session.error.status !== 401
   return (
     <>
-      <div className="page-heading"><h1 id="notifications">Inbox</h1></div>
+      <div className="page-heading">
+        <h1 id="notifications">{shared ? 'All asks' : 'Inbox'}</h1>
+        {verified && <BoardLink href={viewLink}>{shared ? 'Your questions' : 'All asks'}</BoardLink>}
+      </div>
       {(session.pending || (!verified && sessionFailed)) && <ResourceStatus resource={session} label="your session" />}
-      {verified && <PersonalNotifications key={session.data?.actor?.id ?? session.data?.actor?.name}
-        revision={revision} session={session} onChanged={onChanged} fragment={fragment} project={project} projects={projects} />}
+      {verified && (shared
+        ? <SharedAsks key={JSON.stringify([identity, project])} project={project} revision={revision} />
+        : <PersonalNotifications key={identity} revision={revision} session={session} onChanged={onChanged}
+          fragment={fragment} project={project} projects={projects} />)}
       {!verified && !session.pending && !sessionFailed && (
         <p className="section-message">
           {session.data?.sign_in_available || session.error?.status === 401
-            ? <a href={login}>Sign in with Raft to view your inbox</a>
-            : 'Inbox requires a verified Raft account.'}
+            ? <a href={login}>{shared ? 'Sign in with Raft to view all asks' : 'Sign in with Raft to view your inbox'}</a>
+            : shared ? 'Viewing shared asks requires a verified Raft account.' : 'Inbox requires a verified Raft account.'}
         </p>
       )}
     </>

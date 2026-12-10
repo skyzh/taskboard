@@ -101,6 +101,26 @@ class TasksTest(unittest.TestCase):
             ("my-requested-asks", {"cue_key": cue}),
         ])
 
+    def test_shared_asks_passes_scope_cursor_and_exact_kind_to_the_signed_read(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        cursor = json.dumps(["2030-04-01T12:00:00Z", "question", 12])
+        response = {"items": [], "next_cursor": None}
+        with patch.dict("os.environ", {}, clear=True), patch(
+            "taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, response, context, response],
+        ) as invoke:
+            for flags in (
+                ("--scope", "all", "--before", cursor, "--limit", "4", "--count"),
+                ("--project", "LAB", "--kind", "decision", "--request-id", "12"),
+            ):
+                with redirect_stdout(StringIO()) as output:
+                    self.assertEqual(main(["--shared", "shared-asks", *flags]), 0)
+                    self.assertEqual(json.loads(output.getvalue()), response)
+        self.assertEqual([call.args for call in invoke.call_args_list[1::2]], [
+            ("shared-asks", {"scope": "all", "before": cursor, "limit": 4, "count": "true"}),
+            ("shared-asks", {"project": "LAB", "kind": "decision", "request_id": 12}),
+        ])
+        self.assertTrue(all(not item.kwargs for item in invoke.call_args_list[1::2]))
+
     def test_remove_ticket_link_uses_the_exact_key_from_signed_detail(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         key = "a" * 64

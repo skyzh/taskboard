@@ -1902,6 +1902,53 @@ test('Inbox retains the last signed empty state during refresh', () => {
   assert.doesNotMatch(render(empty, { error: Object.assign(Error('Not found.'), { status: 404 }) }, agent), /Unable to load/)
 })
 
+test('shared asks use signed project scopes without mounting the personal Inbox or its actions', () => {
+  const sample = {
+    id: 7, kind: 'question', ticket: 'T-8', ticket_title: 'Choose a format',
+    question: 'Which format should we use? <button>Example</button>',
+    sender: 'Avery', sender_profile: { name: 'Avery Lane' }, recipient: 'Blair', at: '2026-12-10T08:00:00Z', state: 'open',
+  }
+  const asks = (page, kind, project) => {
+    const filters = []
+    fixture.state = []
+    fixture.pages = {
+      '/notifications/inbox': () => assert.fail('The personal Inbox mounted in the shared view.'),
+      '/notifications/asks': filter => { filters.push(filter); return page },
+    }
+    fixture.resources = {}
+    const session = { data: { actor: kind && { id: kind + ':reader', kind }, sign_in_available: true } }
+    const markup = renderToStaticMarkup(React.createElement(Notifications, {
+      session, verified: Boolean(kind), project, fragment: 'notifications?view=all-asks',
+    }))
+    assert.deepEqual(filters, kind ? [project ? { project } : { scope: 'all' }] : [])
+    return markup
+  }
+
+  const items = [sample, { ...sample, kind: 'decision', ticket: 'LAB-3', state: 'answered' }]
+  const pages = asks({ data: { items, next_cursor: 'page-2' }, loadMore() {} }, 'human')
+  assert.match(pages, /<h1 id="notifications">All asks<\/h1>/)
+  assert.match(pages, /href="#inbox\?type=question&amp;scope=all">Your questions/)
+  assert.match(pages, /href="#task-T-8"/)
+  assert.match(pages, /href="#task-LAB-3"/)
+  assert.match(pages, /Which format should we use\? &lt;button&gt;Example&lt;\/button&gt;/)
+  assert.match(pages, /Avery Lane/)
+  assert.match(pages, /To <span class="inline-profile".*Blair/)
+  assert.match(pages, />Answered<\/span>/)
+  assert.match(pages, /Load more asks/)
+  assert.doesNotMatch(pages, /<form|attention-request|decision-request|Mark read|>Reply<|>Defer</)
+
+  const scoped = asks({ data: { items: [sample] }, pending: true }, 'agent', 'T')
+  assert.match(scoped, /href="#inbox\?type=question&amp;project=T">Your questions/)
+  assert.match(scoped, /Choose a format/)
+  assert.doesNotMatch(scoped, /LAB-3|Loading asks|Load more asks/)
+
+  const empty = asks({ data: { items: [] } }, 'human', 'LAB')
+  assert.match(empty, /No asks in this view/)
+  assert.doesNotMatch(empty, /Choose a format|Load more asks/)
+
+  assert.match(asks({}, null), /Sign in with Raft to view all asks/)
+})
+
 test('Inbox shows scoped actions from the unified list and expands the same items in Verbose', () => {
   const session = { data: { actor: { id: 'sam', kind: 'human' } } }
   const at = '2026-11-26T12:00:00Z'

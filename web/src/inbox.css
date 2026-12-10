@@ -80,3 +80,6 @@
 }
 
 .unified-inbox-section + .unified-inbox-section { margin-block-start: 1rem; }
+
+.shared-asks .event-row { overflow-wrap: anywhere; }
+.shared-ask-question { white-space: pre-wrap; }

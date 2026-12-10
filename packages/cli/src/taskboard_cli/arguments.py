@@ -190,6 +190,15 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     ask_scope.add_argument("--project", type=nonblank, help="Limit results to one project.")
     ask_scope.add_argument("--scope", choices=("all",), help="Read across visible projects.")
     requested_asks.add_argument("--cue-key", type=nonblank, help="Exact ask recheck key from signed Inbox.")
+    shared_asks = commands.add_parser("shared-asks", help="Read Questions and Decisions on visible tickets as JSON.")
+    shared_ask_scope = shared_asks.add_mutually_exclusive_group()
+    shared_ask_scope.add_argument("--project", type=nonblank, help="Limit results to one project.")
+    shared_ask_scope.add_argument("--scope", choices=("all",), help="Read across visible projects.")
+    shared_asks.add_argument("--kind", choices=("question", "decision"), help="Filter by ask kind.")
+    shared_asks.add_argument("--request-id", type=int, help="Read an exact ask with --kind.")
+    shared_asks.add_argument("--limit", type=int, help="Results per page (1–100).")
+    shared_asks.add_argument("--before", type=nonblank, help="next_cursor from the previous page.")
+    shared_asks.add_argument("--count", action="store_true", help="Include a count of remaining visible rows.")
     ask_ack = commands.add_parser("ask-recheck-ack", help="Acknowledge one due sender-side ask recheck.")
     ask_ack.add_argument("cue_key", type=nonblank)
     ask_defer = commands.add_parser("ask-recheck-defer", help="Defer one due sender-side ask recheck.")
@@ -1240,7 +1249,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal", "transfer-goal-owner",
         "ready-wake-history", "recurring-list", "reminder-list",
-        "resolve-ask", "resolve-question", "requested-asks", "ask-recheck-ack", "ask-recheck-defer",
+        "resolve-ask", "resolve-question", "requested-asks", "shared-asks", "ask-recheck-ack", "ask-recheck-defer",
         "sent-requests", "cancel-attention", "edit-fyi",
         "decision-delivery", "fyi-revisions",
         "my-activity",
