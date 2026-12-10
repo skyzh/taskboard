@@ -19,7 +19,7 @@ import { RequestParticipant } from './RequestMetadata.jsx'
 import RequestKind from './RequestKind.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import ReportPresence from './ReportPresence.jsx'
-import { GoalDeadline } from './DriGoal.jsx'
+import { GoalDeadline, GoalDueDate } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { briefSourceText } from './workCopy.js'
@@ -121,8 +121,8 @@ function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, public
           )
           const showAssessment = !publicPreview && Object.hasOwn(goalHealthLabels, status)
           const metadata = kind === 'standing' ? <span className="report-goal-kind">Standing goal</span>
-            : deadline && (showAssessment ? <time dateTime={deadline}>{deadline}</time>
-              : <GoalDeadline deadline={deadline} finished={status === null} />)
+            : deadline && (showAssessment ? <GoalDueDate deadline={deadline} />
+              : <GoalDeadline deadline={deadline} finished={status === null} summary />)
           return (
             <li key={ticket || kind + ':' + summary}>
               {publicPreview && !source ? <DemoUnavailable className="report-goal-text">{label}</DemoUnavailable>

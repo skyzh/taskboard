@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
+import { GoalDueDate } from './DriGoal.jsx'
 import { MarkdownInline } from './Markdown.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import { ReportTime } from './ReportTime.jsx'
@@ -167,7 +168,8 @@ export default function GoalRow({ goal, href, projectName, showCreated, summary 
     <div className="goal-list-meta goal-row-meta">
       {statusLabel && <strong data-status={state}>{statusLabel}</strong>}
       {!summary && goal.owner && <InlineProfile name={profileName(goal.owner, profile)} avatarUrl={profile?.avatar_url} />}
-      {goal.deadline ? <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time></span>
+      {goal.deadline ? <span>{summary ? <GoalDueDate deadline={goal.deadline} />
+        : <>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time></>}</span>
         : <span>Standing goal</span>}
       {mode && <span>{mode}</span>}
       {projectName && <span>{projectName}</span>}
