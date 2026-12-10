@@ -3255,11 +3255,20 @@ def create_app(
 
     def read_revision():
         scope, bindings = ring1.visibility(db(), "tasks.project_prefix", actor_key())
+        # If the newest event is hidden, find the newest visible event through the per-ticket index.
         row = db().execute(
             f"""
-            SELECT COALESCE(MAX(events.id), 0), COALESCE((SELECT value FROM board_settings WHERE key = 'revision'), '0')
-            FROM events JOIN tasks ON tasks.id = events.task_id WHERE {scope}
-            """, bindings,
+            WITH latest AS (SELECT id, task_id FROM events ORDER BY id DESC LIMIT 1)
+            SELECT COALESCE((
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM tasks WHERE tasks.id = latest.task_id AND ({scope})
+                ) THEN latest.id ELSE (
+                    SELECT MAX((
+                        SELECT events.id FROM events WHERE events.task_id = tasks.id ORDER BY events.id DESC LIMIT 1
+                    )) FROM tasks WHERE {scope}
+                ) END FROM latest
+            ), 0), COALESCE((SELECT value FROM board_settings WHERE key = 'revision'), '0')
+            """, bindings * 2,
         ).fetchone()
         state = [row[0], row[1], pacific_day(ledger.timestamp()), ring1.revisions(db(), actor_key())]
         return sha256(json.dumps(state, separators=(",", ":")).encode()).hexdigest()
