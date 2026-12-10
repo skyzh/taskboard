@@ -1181,6 +1181,13 @@ skipped or missed slots, and links to earlier tickets. Cancel an active
 or paused recurrence before moving, closing, or changing the ticket owner.
 Earlier runs stay in Activity, subject to project access.
 
+While the ticket is parked by recurrence, choose **Update parking reason**
+under its edit controls or run `./tasks --shared update OPS-42 'New parking reason.'`
+to refresh **Current work**. The next Review keeps its saved time and planned work.
+To explain a pause or cancellation, add an Activity update or run
+`./tasks --shared log OPS-42 'Reason for pausing.'` separately. To change the
+cadence, pause the recurrence and resume it with `--cadence-hours` and `--next-at`.
+
 **Tasks → Schedules** lists recurring work for the selected project or
 All projects. Attached entries open their tickets. Unattached legacy and
 project maintenance entries open schedule details. Existing R-number links

@@ -2260,6 +2260,8 @@ def create_app(
             and (step != "start" or not block_review_start)
             and task["state"] in ledger.TRANSITIONS[step][0]
         ] if not recurring_park and ordinary and task["dri"] and (owns or collaborator) else []
+        if recurring_park and ordinary and owns and not archived:
+            transition_actions = ["update"]
         if allowed and ordinary and not task["dri"] and not recurring_park:
             if backlog_step := ledger.UNASSIGNED_BACKLOG_TRANSITIONS.get(task["state"]):
                 transition_actions = [backlog_step]
@@ -2799,6 +2801,9 @@ def create_app(
         change = text(data, "change", maximum=10)
         if change not in ("pause", "resume", "cancel", "adopt"):
             raise RequestError("Choose pause, resume, cancel, or adopt.")
+        reject_recurrence_note(change, data)
+        if "note" in data:
+            raise RequestError("Remove note from this recurrence action.")
         next_at = text(data, "next_at", optional=True, maximum=40)
         if (change == "resume") != (next_at is not None):
             raise RequestError("Supply next_at only when resuming a definition.")
@@ -2813,6 +2818,7 @@ def create_app(
         change = text(data, "change", maximum=10)
         if change not in ("enable", "pause", "resume", "cancel", "disable", "complete"):
             raise RequestError("Choose enable, pause, resume, cancel, disable, or complete.")
+        reject_recurrence_note(change, data)
         if ledger.task_goal_kind(db(), number) is not None:
             if change == "disable":
                 raise RequestError("Only recurring work tickets can use this conversion.")
@@ -2840,6 +2846,10 @@ def create_app(
         if change == "complete":
             fields = recurring_completion_fields(data)
         return mutate("ticket-recurrence", actor, data, id=number, change=change, **fields)
+
+    def reject_recurrence_note(change, data):
+        if change in ("pause", "cancel") and "note" in data:
+            raise RequestError(tasks_recurring.state_note_hint(change))
 
     def recurring_completion_fields(data):
         fields = activity_text(data, "done")
@@ -5012,7 +5022,7 @@ def create_app(
     @app.post("/api/v1/schedules/<number>/state")
     def recurring_schedule_state(number):
         actor = current_actor(write=True)
-        data = json_body({"change", "next_at"})
+        data = json_body({"change", "next_at", "note"})
         return change_recurring(actor, data, number)
 
     @app.post("/api/v1/schedules/<number>/complete-review")

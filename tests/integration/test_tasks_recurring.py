@@ -285,6 +285,20 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
     test.assertEqual([run["state"] for run in activity["recurrence_runs"]], ["completed", "missed"])
     test.assertEqual(sum(item["action"] == "unpark" for item in activity["items"]), 1)
     with patch("tasks_core.timestamp", return_value=EIGHT):
+        for change in ("pause", "cancel"):
+            hint = f"Recurrence {change} does not accept a note."
+            note = {"change": change, "note": "Keep the reason in Activity."}
+            for action, reference in (("ticket-recurrence", {"id": ticket}),
+                                      ("recurring-state", {"ticket": ticket}), ("recurring-state", {"id": schedule})):
+                rejected = fixture.action(owner, action, {**reference, **note}, status=400)
+                message = rejected["feedback"][0]["message"]
+                test.assertIn(hint, message)
+                test.assertIn("--cadence-hours and --next-at", message)
+            code, _, errors = fixture.shared_cli(owner, "ticket-recurrence", ticket, change, "--note", note["note"])
+            test.assertEqual(code, 1)
+            test.assertIn(hint, errors)
+            test.assertEqual(fixture.call(owner, path).json["recurrence"], record["recurrence"])
+            test.assertEqual(fixture.action(owner, "task-activity", query_string={"id": ticket}), activity)
         code, output, errors = fixture.shared_cli(owner, "ticket-recurrence", ticket, "cancel")
         test.assertEqual((code, errors), (0, ""))
         test.assertIn(f"{ticket} · Canceled", output)
@@ -948,6 +962,68 @@ class RecurringFixtureTest(unittest.TestCase):
         fixture = self.signed_board()
         app = fixture.app(portal_reader=True)
         replay_ticket_recurrence(self, fixture, app, lambda: closing(fixture.connect()))
+
+    def test_recurring_parked_handoff_update_preserves_the_next_review(self):
+        fixture = self.signed_board()
+        app = fixture.app(portal_reader=True)
+        owner, key = fixture.login(app, "Avery")
+        peer, _ = fixture.login(app, "Blake")
+        with closing(fixture.connect()) as db, write(db):
+            tasks_projects.register(db, "LAB", "Sample Lab", key)
+        created = fixture.action(owner, "create-task", {
+            "project": "LAB", "title": "Review the sample", "step": "Compare the fixture.",
+        })
+        ticket = created["receipt"].split()[0]
+        path = f"/api/v1/tasks/{ticket}"
+
+        def tick():
+            return fixture.action(owner, "recurring-tick", {"project": "LAB"})["issued"]
+
+        def read():
+            return fixture.call(owner, path).json
+
+        def activity():
+            return fixture.action(owner, "task-activity", query_string={"id": ticket})
+
+        with patch("tasks_core.timestamp", return_value=ZERO):
+            fixture.action(owner, "ticket-recurrence", {
+                "id": ticket, "change": "enable", "cadence_hours": 4, "next_at": FOUR,
+            })
+        planned_step = "Compare the next sample."
+        with patch("tasks_core.timestamp", return_value=FOUR):
+            self.assertEqual(tick(), 1)
+            fixture.action(owner, "advance-task", {
+                "id": ticket, "transition": "start", "note": planned_step,
+                "label": "Work evidence", "url": "https://example.test/recurring-work",
+            })
+            fixture.action(owner, "ticket-recurrence", {"id": ticket, "change": "complete", "note": "Sample passed."})
+
+        response = {"transition": "update", "note": "The fixture is ready for the next scheduled check."}
+        with patch("tasks_core.timestamp", return_value="2026-11-20T07:59:59Z"):
+            before, history = read(), activity()["recurrence_runs"]
+            self.assertEqual(before["transition_actions"], ["update"])
+            self.assertFalse(before["can_edit_parking"])
+            self.assertEqual(fixture.call(peer, path).json["transition_actions"], [])
+            fixture.call(peer, path + "/transition", method="POST", json=response, status=403)
+            fixture.call(owner, path + "/transition", method="POST", json=response)
+            note = "The fixture is ready and the report is filed."
+            code, output, errors = fixture.shared_cli(owner, "update", ticket, note)
+            self.assertEqual((code, errors), (0, ""))
+            self.assertIn("Parked handoff updated", output)
+            parked = read()
+            self.assertEqual((parked["task"]["state"], parked["task"]["note"]), ("parked", note))
+            self.assertEqual(parked["recurrence"], before["recurrence"])
+            self.assertEqual(activity()["recurrence_runs"], history)
+            self.assertEqual(activity()["items"][0]["note"], note)
+            code, output, errors = fixture.shared_cli(owner, "show", ticket)
+            self.assertEqual((code, errors), (0, ""))
+            self.assertIn(note, output)
+        with patch("tasks_core.timestamp", return_value=EIGHT):
+            self.assertEqual((tick(), tick()), (1, 0))
+            ready = read()["task"]
+            self.assertEqual((ready["state"], ready["note"]), ("ready", planned_step))
+            self.assertEqual([link["label"] for link in ready["links"]], ["Work evidence"])
+            self.assertEqual(activity()["recurrence_runs"][1:], history)
 
     def test_project_maintenance_reuses_ticket_and_preserves_run_ownership(self):
         fixture = self.signed_board()

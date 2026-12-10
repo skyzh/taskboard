@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 10, 18:00–24:00 UTC · Recurring ticket handoffs.** After updating the board and CLI, edit the parking reason on a disposable recurring ticket. Confirm the new reason appears in Current work and Activity, and the next Review retains its time and planned work. Pause and cancel still take no note. Record the explanation in Activity, and change cadence when resuming a paused recurrence. [Recurring work](SHARED-BOARD.md#recurring-work)
+
 - **December 10, 18:00–24:00 UTC · Large Inbox wakes.** Update separately installed Taskboard delivery senders to the checked release. When a batch is too long for Raft, its notice keeps the item count and points to the full signed Inbox. Open that Inbox to see and act on every item in priority order. Verify a long mixed batch on a disposable board and confirm its signed delivery and pickup receipts. Existing enrollments and schedules need no changes.
 
 - **December 10, 18:00–24:00 UTC · Attachment and Park validation.** After updating the board and signed CLI, verify on a disposable ticket that disabled attachments direct the caller to the board operator. Then use a project-specific Park cap to check that a rejected revisit shows the latest allowed time in the browser’s selected time zone and the signed CLI. Submit a time at that cutoff and read back the saved revisit. [Parking and return triggers](SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review)

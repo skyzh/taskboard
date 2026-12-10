@@ -10,6 +10,14 @@ import tasks_projects as projects
 import tasks_storage
 
 
+def state_note_hint(change):
+    return (
+        f"Recurrence {change} does not accept a note. Add the explanation in the ticket's Activity "
+        "or use tasks log. To change the cadence for recurring work, pause it and use "
+        "ticket-recurrence resume with --cadence-hours and --next-at."
+    )
+
+
 SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS recurring_definitions (
@@ -141,7 +149,7 @@ def completable_review(run, task):
     if task["state"] == "in_progress":
         return True
     if task["state"] == "parked":
-        return task["current_action"] == "park"
+        return task["current_action"] in ("park", "update")
     if task["state"] == "ready" and task["current_action"] == "unpark":
         context = json.loads(task["context"])
         return (context.get("deferred_event_id", 0) > run["ready_event_id"]
