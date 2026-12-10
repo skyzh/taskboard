@@ -29,6 +29,8 @@
 .unified-inbox-title > a:is(:hover, :focus-visible) { color: var(--green); }
 .unified-inbox-title > a:focus-visible { outline-offset: -2px; }
 .unified-inbox .ticket-id { color: inherit; }
+.unified-inbox-meta,
+.unified-inbox-item--compact .compact-work-excerpt { font-size: .82rem; }
 .unified-inbox-meta {
   display: flex;
   flex-wrap: wrap;
@@ -36,7 +38,6 @@
   gap: .16rem .55rem;
   margin-block-start: .12rem;
   color: var(--muted);
-  font-size: .82rem;
 }
 .unified-inbox-sender-time { display: inline-flex; align-items: baseline; gap: .4rem; min-inline-size: 0; }
 .unified-inbox-sender { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
