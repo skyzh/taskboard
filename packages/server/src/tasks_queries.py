@@ -1276,7 +1276,7 @@ class BoardQueries:
         }
 
     def task_rows(self, rows, *, include_report_fields=False, include_release_results=False, include_last_activity=False,
-                  answer_projection=None, disclose_answers=True):
+                  answer_projection=None, disclose_answers=True, local_watchers=None):
         if not rows:
             return []
         if answer_projection is not None:
@@ -1354,8 +1354,13 @@ class BoardQueries:
                 WHERE retired = 0 AND task_id IN ({placeholders})
                 """, ids,
             )}
+        if local_watchers is None:
+            local_watchers = local_dri.ready_pairs(self.db, {
+                (row["dri"], projects.row_project(row))
+                for row in rows if row["id"] in reporting_tasks and row["state"] == "in_progress"
+                and owners.get(row["dri"], {}).get("dri_kind") == "local"
+            })
         results = []
-        local_watchers = {}
         for row in rows:
             label, note = ledger.current_summary(row)
             goal = goal_rows.get(row["id"])
@@ -1453,9 +1458,7 @@ class BoardQueries:
                     item["reported_progress"] = work_reports.get(row["id"])
                     if row["state"] == "in_progress" and owners.get(row["dri"], {}).get("dri_kind") == "local":
                         watcher = row["dri"], projects.row_project(row)
-                        if watcher not in local_watchers:
-                            local_watchers[watcher] = local_dri.ready(self.db, *watcher)
-                        item["local_watcher"] = "ready_only" if local_watchers[watcher] else "off"
+                        item["local_watcher"] = "ready_only" if watcher in local_watchers else "off"
                 if isinstance(details, str):
                     item["details"] = details
             if receipt := release_results.get(row["id"]):
@@ -3413,7 +3416,8 @@ class BoardQueries:
                 AND project = {task}.project_prefix AND work_conversion_event_id IS NULL)
         )"""
 
-    def watched_tickets(self, watcher, owner, project, *, before, limit, hide_requests=False, answer_projection=None):
+    def watched_tickets(self, watcher, owner, project, *, before, limit, hide_requests=False, answer_projection=None,
+                        local_watchers=None):
         scope, args = self.watched_ticket_scope(watcher, project, "current", hide_requests)
         cursor = "AND id < ?" if before is not None else ""
         cursor_args = (before,) if before is not None else ()
@@ -3431,7 +3435,7 @@ class BoardQueries:
         ).fetchall()
 
         def render(visible):
-            tasks = self.report_task_rows(visible, answer_projection=answer_projection)
+            tasks = self.report_task_rows(visible, answer_projection=answer_projection, local_watchers=local_watchers)
             for task, row in zip(tasks, visible, strict=True):
                 task["watch_mode"] = row["watch_mode"] or watches.WATCH_OFF
                 task["goal_watch_mode"] = row["goal_watch_mode"] or watches.WATCH_OFF
@@ -3463,10 +3467,19 @@ class BoardQueries:
 
         # Paginate the union of the eligible, deduplicated owner keys.
         ordered = sorted(("0:" + owner, owner) for owner in group if before is None or "0:" + owner > before)
+        selected = [owner for _, owner in ordered[:limit]]
+        local_watchers = local_dri.ready_pairs(self.db, {
+            (owner, prefix)
+            for owner in selected if owner.startswith("local-dri:")
+            for prefix in group[owner]
+        })
         items = []
-        for _, owner in ordered[:limit]:
+        for owner in selected:
             scopes = followed.get(owner, {})
-            entries = [renderers[prefix]([row], combining=project is None)[0] for prefix, row in scopes.items()]
+            entries = [
+                renderers[prefix]([row], combining=project is None, local_watchers=local_watchers)[0]
+                for prefix, row in scopes.items()
+            ]
             if entries and project is None:
                 entry = self.combine_project_reports(
                     owner, scopes, entries, hide_requests, summary_view="watching" if summary else None,
@@ -3480,16 +3493,17 @@ class BoardQueries:
                 watching_person=bool(entries),
                 watched_tickets=self.watched_tickets(
                     watcher, owner, project, before=None, limit=10, hide_requests=hide_requests,
-                    answer_projection=answer_projection,
+                    answer_projection=answer_projection, local_watchers=local_watchers,
                 ),
                 projects=sorted(group[owner]),
             )
             items.append(entry)
         return {"items": items, "next_cursor": ordered[limit - 1][0] if len(ordered) > limit else None}
 
-    def report_task_rows(self, rows, *, answer_projection=None, disclose_answers=True):
+    def report_task_rows(self, rows, *, answer_projection=None, disclose_answers=True, local_watchers=None):
         tasks = self.task_rows(rows, include_report_fields=True, include_release_results=True,
-                               answer_projection=answer_projection, disclose_answers=disclose_answers)
+                               answer_projection=answer_projection, disclose_answers=disclose_answers,
+                               local_watchers=local_watchers)
         for task in tasks:
             if task["state"] == "human_review":
                 # Pending questions are available in the recipient's notifications.
@@ -3953,9 +3967,15 @@ class BoardQueries:
                   before or "", *filter_args, *owner_filter_args, *roster_args, *paging_args),
         ).fetchall()
 
-        def render(visible, *, combining=False):
+        def render(visible, *, combining=False, local_watchers=None):
             people = [row["dri"] for row in visible]
             directory = profiles.visible_by_keys(self.db, people, self.base)
+            if not summary_view and local_watchers is None:
+                local_watchers = local_dri.ready_pairs(self.db, {
+                    (row["dri"], project)
+                    for row in visible if row["in_progress"] and row["task_count"]
+                    and directory.get(row["dri"], {}).get("dri_kind") == "local"
+                })
             signed_summary = bool(summary_view and self.principal is not None)
             goal_summaries = goals.report_summaries(
                 self.db, project, people, exclude_watched_by=watcher, include_latest_review=self.principal is not None,
@@ -3971,7 +3991,8 @@ class BoardQueries:
                 candidates = self.summary_report_candidates(
                     current, project, active_people, current_work, watch_args, viewer,
                 )
-                tasks = self.report_task_rows(candidates, answer_projection=answer_projection, disclose_answers=False)
+                tasks = self.report_task_rows(candidates, answer_projection=answer_projection, disclose_answers=False,
+                                              local_watchers=local_watchers)
                 ranked_candidates = self.summary_ranked_rows(candidates, tasks)
                 for row, ranked in zip(candidates, ranked_candidates, strict=True):
                     summaries.setdefault(row["dri"], []).append(ranked)
@@ -4007,7 +4028,8 @@ class BoardQueries:
                     ranked = summaries.get(person, [])
                     owned = [rank[3] for rank in ranked]
                 else:
-                    owned = self.report_task_rows(active, answer_projection=answer_projection, disclose_answers=False)
+                    owned = self.report_task_rows(active, answer_projection=answer_projection, disclose_answers=False,
+                                                  local_watchers=local_watchers)
                     ranked = [(source["report_rank"], -source["event_id"], task)
                               for source, task in zip(active, owned, strict=True)]
                 if human_cutoff is not None and row["summary_human"]:

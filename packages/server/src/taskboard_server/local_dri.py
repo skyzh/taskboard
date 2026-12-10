@@ -90,6 +90,27 @@ def ready(db, actor, project, *, requester=None):
     ).fetchone() is not None
 
 
+def ready_pairs(db, pairs):
+    if not pairs:
+        return set()
+    pairs = sorted(pairs)
+    values = ", ".join("(?, ?)" for _ in pairs)
+    bindings = tuple(value for pair in pairs for value in pair)
+    return {
+        (row["actor"], row["project"])
+        for row in db.execute(
+            f"""
+            WITH selected(actor, project) AS (VALUES {values})
+            SELECT watcher.actor, local.project
+            FROM selected
+            JOIN local_dris AS local ON local.actor = selected.actor AND local.project = selected.project
+            JOIN local_dri_watchers AS watcher ON watcher.actor = local.actor
+            WHERE watcher.expires_at > ?
+            """, (*bindings, now().isoformat()),
+        )
+    }
+
+
 def owned(db, owner, *, project=None):
     project_clause = "AND local.project = ?" if project is not None else ""
     parameters = (owner, project) if project is not None else (owner,)
