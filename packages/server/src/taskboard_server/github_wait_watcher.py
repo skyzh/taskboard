@@ -230,7 +230,8 @@ def submit(db, project, principal, item, data, *, reader, require_grant):
                 wait_verifier.release_github_wait(db, task, expected, existing["id"],
                                                   github.pull_merge_evidence(item, commit, provider_at))
             else:
-                github.record_pull_merge(db, number, expected, item, commit, provider_at, extensions.Actions())
+                github.record_pull_merge(db, number, expected, item, commit, provider_at, extensions.Actions(),
+                                         defer_merge_rule=True)
             if (ready := released(db, project, number, wait_event, item, commit, provider_at)) is None:
                 raise Rejected("The verified GitHub observation could not release the exact wait.", 409)
             result.update(disposition="applied", **ready)

@@ -40,7 +40,7 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.metadata = {"state": "closed", "merged": True, "merge_commit_sha": COMMIT, "merged_at": MERGED_AT}
         self.reader = GitHubReader(transport=self.provider)
         self.configured = extensions.configuration(json.dumps({PROJECT: {extensions.EVENTS: {
-            "repository": REPOSITORY, "merge": {},
+            "repository": REPOSITORY, "merge": {"notify_dri": True},
         }}}))
         self.app = self.board.app(None if self.postgres_dsn else self.reader,
                                   portal_reader=True, project_extensions=self.configured,
@@ -104,6 +104,17 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.assertEqual((source["id"], ready["id"]), (approved["source_event_id"], approved["ready_event_id"]))
         self.assertEqual((ready["actor"], ready["context"]["verified_github_wait"]["owner"]), ("Taskboard", self.owner_id))
 
+    def merge_notifications(self):
+        with closing(self.board.connect()) as db:
+            return [tuple(row) for row in db.execute(
+                "SELECT event_id, recipient FROM extension_notifications ORDER BY event_id"
+            )]
+
+    def stock_refresh(self):
+        with closing(self.board.connect()) as db:
+            result = refresh(db, self.reader, self.configured, board_url=service.ORIGIN + service.BASE)
+        self.assertEqual(result["errors"], [])
+
     def test_exact_receipt_survives_ready_and_stock_refresh(self):
         self.enroll(status=403, repository="example/other")
         self.enroll(status=403, project="OPS")
@@ -137,9 +148,15 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         receipt = self.call(SUBMIT, token, data=submitted)
         self.assertEqual(receipt["disposition"], "applied")
         self.call(SUBMIT, token, data={**submitted, "provider_at": "2030-04-01T17:02:00Z"}, status=409)
-        with closing(self.board.connect()) as db:
-            result = refresh(db, self.reader, self.configured, board_url=service.ORIGIN + service.BASE)
-            self.assertEqual(result["errors"], [])
+        self.assertEqual(self.merge_notifications(), [])
+        inbox = "/api/v1/notifications/inbox"
+        exact = {"view": "unified", "type": "watched", "event_id": receipt["source_event_id"]}
+        self.assertEqual(self.board.call(self.owner, inbox, query_string=exact).json["items"], [])
+        self.stock_refresh()
+        self.stock_refresh()
+        self.assertEqual(self.merge_notifications(), [(receipt["source_event_id"], self.owner_id)])
+        fyi, = self.board.call(self.owner, inbox, query_string=exact).json["items"]
+        self.assertEqual(fyi["id"], receipt["source_event_id"])
         self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
         self.assert_one_release(submitted, receipt)
         self.now = "2030-04-01T18:02:00Z"
@@ -155,10 +172,30 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         token = self.exchange(self.enroll()["claim"])["token"]
         submitted = self.wait(19)
         self.now = MERGED_AT
-        with closing(self.board.connect()) as db:
-            result = refresh(db, self.reader, self.configured, board_url=service.ORIGIN + service.BASE)
-            self.assertEqual(result["errors"], [])
+        self.stock_refresh()
         receipt = self.call(SUBMIT, token, data=submitted)
         self.assertEqual(receipt["disposition"], "already-applied")
+        self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
+        self.assert_one_release(submitted, receipt)
+        self.stock_refresh()
+        self.assertEqual(self.merge_notifications(), [(receipt["source_event_id"], self.owner_id)])
+
+    def test_owner_merge_report_applies_the_stock_rule_after_watcher(self):
+        token = self.exchange(self.enroll()["claim"])["token"]
+        submitted = self.wait(21)
+        self.now = MERGED_AT
+        url = f"https://github.com/{REPOSITORY}/pull/21"
+        if self.postgres_dsn:
+            with closing(self.board.connect()) as db, write(db):
+                source = db.execute("SELECT id FROM sources WHERE target = ?", (url,)).fetchone()["id"]
+                extensions.save_status(db, source, "merged", MERGED_AT, merge_commit=COMMIT, merged_at=MERGED_AT)
+        receipt = self.call(SUBMIT, token, data=submitted)
+        self.assertEqual(self.merge_notifications(), [])
+        report = {"id": submitted["ticket"], "merge_url": url, "merge_commit": COMMIT}
+        self.board.action(self.owner, "fetch-github", report)
+        self.board.action(self.owner, "fetch-github", report)
+        self.assertEqual(self.merge_notifications(), [(receipt["source_event_id"], self.owner_id)])
+        self.stock_refresh()
+        self.assertEqual(self.merge_notifications(), [(receipt["source_event_id"], self.owner_id)])
         self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
         self.assert_one_release(submitted, receipt)

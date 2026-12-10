@@ -9417,7 +9417,7 @@ def create_app(
         return source["id"]
 
     def record_github_merge(actor, number, data):
-        from tasks_github import RefreshDeferred, merge_pull, record_pull_merge, repository, verified_merge
+        from tasks_github import RefreshDeferred, merge_pull, pending_merge_time, record_pull_merge, repository, verified_merge
 
         target = text(data, "merge_url", maximum=400)
         commit = text(data, "merge_commit", maximum=40)
@@ -9431,10 +9431,13 @@ def create_app(
         task = github_task(connection, actor, number)
         source = github_merge_source(connection, number, item.url)
         reference = projects.row_reference(task)
+        at = None
         if extensions.already_recorded(connection, number, source, f"merged:{commit}"):
-            return {"receipt": f"{reference} · Pull request merge already recorded"}
+            at = pending_merge_time(connection, number, source, commit)
+            if at is None:
+                return {"receipt": f"{reference} · Pull request merge already recorded"}
         try:
-            at = verified_merge(connection, source, item, commit, github_reader)
+            at = at or verified_merge(connection, source, item, commit, github_reader)
         except RefreshDeferred as error:
             raise RequestError("GitHub verification is deferred by the shared request budget.", 503) from error
         except LookupError as error:

@@ -58,6 +58,13 @@ SCHEMA = (
         observation TEXT NOT NULL,
         PRIMARY KEY (task_id, source_id, observation)
     )""",
+    """CREATE TABLE IF NOT EXISTS github_pending_merge_rules (
+        task_id BIGINT NOT NULL REFERENCES tasks (id),
+        source_id BIGINT NOT NULL REFERENCES sources (id),
+        observation TEXT NOT NULL,
+        event_id BIGINT NOT NULL REFERENCES events (id),
+        PRIMARY KEY (task_id, source_id, observation)
+    )""",
     """CREATE TABLE IF NOT EXISTS extension_notifications (
         event_id INTEGER PRIMARY KEY REFERENCES events (id),
         recipient TEXT NOT NULL REFERENCES board_principals (ledger_key)
@@ -334,15 +341,33 @@ def record_observation(db, task_id, source_id, observation, actor, note, links, 
     return task, event
 
 
-def record(db, task_id, source_id, observation, evidence, actions, *, release_wait=True):
+def record(db, task_id, source_id, observation, evidence, actions, *, release_wait=True, defer_merge_rule=False):
     context = {"extension": EVENTS, "github_event": evidence["kind"], "provider_at": evidence["at"],
                **evidence["context"]}
     saved = record_observation(
         db, task_id, source_id, observation, ACTOR, evidence["note"], evidence["links"], context,
     )
     if saved is None:
-        return False
-    task, event = saved
+        from tasks_knowledge import is_archived
+
+        if evidence["kind"] != "pull-merged" or not release_wait or defer_merge_rule or is_archived(db, task_id):
+            return False
+        # A standalone watcher can record the merge and release the wait before stock intake applies the rule.
+        pending = db.execute(
+            """DELETE FROM github_pending_merge_rules WHERE task_id = ? AND source_id = ? AND observation = ?
+               RETURNING event_id""", (task_id, source_id, observation),
+        ).fetchone()
+        if pending is None:
+            return False
+        task, event = ledger.get_task(db, task_id), pending["event_id"]
+        # Keep the watcher receipt tied to its original release.
+        release_wait = False
+    else:
+        task, event = saved
+    if defer_merge_rule:
+        db.execute("INSERT INTO github_pending_merge_rules VALUES (?, ?, ?, ?)", (task_id, source_id, observation, event))
+        wait_verifier.release_github_wait(db, task, source_id, event, evidence)
+        return True
     if actions.notify_dri:
         db.execute(
             """INSERT INTO extension_notifications (event_id, recipient)
