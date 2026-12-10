@@ -2009,6 +2009,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
 }
 .acknowledgment-row { display: grid; gap: .4rem; }
 .acknowledgment-row > * { min-width: 0; }
+.acknowledgment-footer:has([data-acknowledgment-mark-read]) { container-type: inline-size; }
 .acknowledgment-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2048,6 +2049,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
   grid-template-columns: repeat(4, minmax(0, 1fr));
   max-inline-size: 36rem;
 }
+.acknowledgment-actions--advance > [data-acknowledgment-mark-read] { align-self: start; }
 .acknowledgment-actions--advance :is(.acknowledgment-advance, .acknowledgment-next) { grid-area: auto; }
 .acknowledgment-actions--advance:has(.acknowledgment-read) .acknowledgment-next { grid-column: -2; }
 .acknowledgment-actions--advance:has(.acknowledgment-advance) .acknowledgment-reply:not([aria-disabled="true"]) {
@@ -2117,6 +2119,9 @@ p.ticket-heading-kind { margin: .25rem 0; }
   .acknowledgment-action { flex-direction: column; min-block-size: 3.75rem; }
   .acknowledgment-actions--advance { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ask-reply-form .acknowledgment-reply { min-block-size: 2.75rem; }
+}
+@container (max-width: 7rem) {
+  .acknowledgment-actions--advance:has([data-acknowledgment-mark-read]) { grid-template-columns: minmax(0, 1fr); }
 }
 
 .schedule-panel { display: grid; gap: .65rem; }

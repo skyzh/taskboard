@@ -181,8 +181,9 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />
   </>
   const requestKind = kind === 'request' ? (type === 'fyi' ? 'fyi' : 'ask') : kind
+  const focusedWatched = focused && kind === 'watched'
   const receipt = history && <InboxHistoryStatus status={row.receipt?.status || readReceipt?.status} justRead={Boolean(readReceipt)} />
-  const time = <span className="unified-inbox-age"><ReportTime at={row.at} /></span>
+  const time = <span className="unified-inbox-age"><ReportTime at={focusedWatched ? item.at || row.at : row.at} /></span>
   const goalOutcomeHref = compact && kind === 'watched' ? item.goal_outcome_href : null
   const title = <div className="unified-inbox-title">
     <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
@@ -202,8 +203,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />
     <PriorityCue priority={row.effective_priority} />
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
-    {deferred}
-    {receipt}
+    {!focusedWatched && <>{deferred}{receipt}</>}
   </div>
   const rowActions = !focused && actions && <div className="inbox-item-actions unified-inbox-actions" role="group" aria-label="Inbox actions">{actions}</div>
   return (
@@ -232,6 +232,10 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       </>}
       {focused && <InboxReceiptActions project={project} revision={revision} after={{ kind, id }}
         disabled={reading || savingDate} actionBar={focusActions} />}
+      {focusedWatched && (receipt || deferred) && <div className="unified-inbox-meta">
+        {receipt || deferred}
+        {row.receipt?.at && <ReportTime at={row.receipt.at} />}
+      </div>}
       {type !== 'question' && (reading && retryFeedback && !mutation.feedback ? <p style={{ visibility: 'hidden' }}>{retryFeedback}</p>
         : <TransitionFeedback mutation={mutation} />)}
     </li>
