@@ -1899,36 +1899,55 @@ def reference_fields(task, steps, history):
 
 def resolve_task_references(db, task_id, fields, board_url, *, principal=None, link_fields=(), pasted_urls=None):
     """Resolve authored references without reading private requests or evidence."""
-    board = urlsplit(board_url)
-    keys = dict.fromkeys(
-        key
-        for field_group, collected_urls in ((fields, pasted_urls), (link_fields, None))
-        for field in field_group
-        if isinstance(field, str)
-        for key in references.ticket_keys(field, board, pasted_urls=collected_urls)
+    return task_reference_resolver(db, board_url, principal=principal)(
+        task_id, fields, link_fields=link_fields, pasted_urls=pasted_urls,
     )
-    if not keys:
-        return []
-    migrated = "project_prefix" in tasks_storage.table_columns(db, "tasks")
-    aliases = migrated and tasks_storage.has_table(db, "task_project_aliases")
+
+
+def task_reference_resolver(db, board_url, *, principal=None):
+    """Share lookups within one authorized read, never across requests."""
+    board = urlsplit(board_url)
+
+    @cache
+    def reference_schema():
+        migrated = "project_prefix" in tasks_storage.table_columns(db, "tasks")
+        return migrated, migrated and tasks_storage.has_table(db, "task_project_aliases")
+
+    @cache
+    def find_target(prefix, number):
+        migrated, aliases = reference_schema()
+        return projects.find_reference(db, prefix, number, migrated=migrated, aliases=aliases)
 
     @cache
     def project_visible(prefix):
         return ring1.visible(db, prefix, principal)
 
-    result = []
-    for prefix, number in keys:
-        if not 1 <= number <= 2**63 - 1:
-            continue
-        key = f"{prefix}-{number}"
-        target = projects.find_reference(db, prefix, number, migrated=migrated, aliases=aliases)
-        if target is not None and target["id"] != task_id and (
-            not migrated or (project_visible(prefix) and project_visible(target["project_prefix"]))
-        ):
-            anchor = str(number) if prefix == "T" else key
-            result.append({"id": target["id"], "key": key, "title": target["title"],
-                           "url": f"{board_url}#task-{anchor}"})
-    return result
+    def resolve(task_id, fields, *, link_fields=(), pasted_urls=None):
+        keys = dict.fromkeys(
+            key
+            for field_group, collected_urls in ((fields, pasted_urls), (link_fields, None))
+            for field in field_group
+            if isinstance(field, str)
+            for key in references.ticket_keys(field, board, pasted_urls=collected_urls)
+        )
+        if not keys:
+            return []
+        migrated, _ = reference_schema()
+        result = []
+        for prefix, number in keys:
+            if not 1 <= number <= 2**63 - 1:
+                continue
+            key = f"{prefix}-{number}"
+            target = find_target(prefix, number)
+            if target is not None and target["id"] != task_id and (
+                not migrated or (project_visible(prefix) and project_visible(target["project_prefix"]))
+            ):
+                anchor = str(number) if prefix == "T" else key
+                result.append({"id": target["id"], "key": key, "title": target["title"],
+                               "url": f"{board_url}#task-{anchor}"})
+        return result
+
+    return resolve
 
 
 def link_exclusions(db, number):

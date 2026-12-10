@@ -6615,6 +6615,56 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("Related tasks\n  T-2 · Prior decision · " + base + "#task-2", shown)
         self.assertNotIn("Private request", shown)
 
+    def test_activity_page_resolves_repeated_ticket_references_once(self):
+        from tasks_projects import find_reference
+
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        reader, reader_id = self.login(app, "Blake")
+        base = ORIGIN + BASE + "/"
+        with closing(self.connect()) as db, write(db):
+            register(db, "T", "Taskboard", owner_id)
+            register(db, "COURSE", "Example course", owner_id)
+        for title in ("Activity fixture", "Moved work", "Visible work", "Linked evidence"):
+            self.action(owner, "create-task", {"title": title, "step": "Check the example."})
+        moved = self.action(owner, "move-task", {"id": "T-2", "project": "COURSE"})
+        self.assertEqual(moved["key"], "COURSE-1")
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "COURSE", [owner_id, reader_id])
+
+        for index in range(20):
+            references = "t-003 and T-2" if index % 2 else "T-2 and t-003"
+            self.action(owner, "record-activity", {
+                "id": "T-1", "note": f"Update {index}: see {references} and T-1.",
+                "details": "Course reference COURSE-1.",
+                "label": "Linked evidence", "url": base + "#task-4",
+            })
+
+        visible = {"id": 3, "key": "T-3", "title": "Visible work", "url": base + "#task-3"}
+        alias = {"id": 2, "key": "T-2", "title": "Moved work", "url": base + "#task-2"}
+        canonical = {**alias, "key": "COURSE-1", "url": base + "#task-COURSE-1"}
+        linked = {"id": 4, "key": "T-4", "title": "Linked evidence", "url": base + "#task-4"}
+
+        def activity(limit):
+            return self.action(reader, "task-activity", query_string={"id": "T-1", "limit": limit})["items"]
+
+        for limit in (1, 5, 20):
+            with self.subTest(limit=limit), patch("tasks_projects.find_reference", wraps=find_reference) as lookups:
+                items = activity(limit)
+                expected = [
+                    [visible, alias, canonical, linked] if index % 2 else [alias, visible, canonical, linked]
+                    for index in range(19, 19 - limit, -1)
+                ]
+                self.assertEqual([event["related_tasks"] for event in items], expected)
+                targets = [call.args[1:] for call in lookups.call_args_list]
+                self.assertEqual(targets.count(("T", 3)), 1)
+
+        public = self.call(app.test_client(), "/api/v1/tasks/T-1/activity?limit=20").json["items"]
+        self.assertEqual([event["related_tasks"] for event in public], [[visible, linked]] * 20)
+        with closing(self.connect()) as db, write(db):
+            set_member(db, "COURSE", reader_id, False)
+        self.assertEqual([event["related_tasks"] for event in activity(20)], [[visible, linked]] * 20)
+
     def test_pasted_ticket_and_provider_links_surface_without_changing_visibility(self):
         app = self.app(portal_reader=True)
         avery, owner = self.login(app, "Avery")
