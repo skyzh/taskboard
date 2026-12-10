@@ -2222,10 +2222,11 @@ def create_app(
         recurring_park = ledger.parked_for_recurrence(db(), task, project)
         started_review = (live_recurrence and task["state"] in ("ready", "in_progress")
                           and ledger.has_started_ticket_review(db(), stored))
+        block_review_start = started_review and not ledger.can_resume_maintenance_review(db(), stored)
         transition_actions = [
             step for step in ledger.PROJECT_WRITER_TRANSITIONS
             if step not in ("park", "remind") and (step != "done" or not live_recurrence)
-            and (step != "start" or not started_review)
+            and (step != "start" or not block_review_start)
             and task["state"] in ledger.TRANSITIONS[step][0]
         ] if not recurring_park and ordinary and task["dri"] and (owns or collaborator) else []
         if allowed and ordinary and not task["dri"] and not recurring_park:

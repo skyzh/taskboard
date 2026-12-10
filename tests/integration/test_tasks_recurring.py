@@ -586,7 +586,10 @@ def replay_team_schedules(test, fixture, app, open_board):
     with patch("tasks_core.timestamp", return_value=TWELVE):
         with open_board() as db, write(db):
             tasks_projects.set_owner(db, "OPS", second_key, True)
-        fixture.action(second, "recurring-tick", {"project": "OPS"})
+        # The old report must still show the historical actor for a ticket
+        # issued before managed schedules switched to reusable Reviews.
+        with patch("tasks_recurring.enable_reviews"):
+            fixture.action(second, "recurring-tick", {"project": "OPS"})
         with open_board() as db, write(db):
             for definition, actor in (
                 (tasks_maintenance.find(db, project="OPS")["id"], manager_key),
@@ -946,6 +949,125 @@ class RecurringFixtureTest(unittest.TestCase):
         app = fixture.app(portal_reader=True)
         replay_ticket_recurrence(self, fixture, app, lambda: closing(fixture.connect()))
 
+    def test_project_maintenance_reuses_ticket_and_preserves_run_ownership(self):
+        fixture = self.signed_board()
+        app = fixture.app(portal_reader=True)
+        manager, manager_key = fixture.login(app, "Avery")
+        owner, owner_key = fixture.login(app, "Blake")
+        human, human_key = fixture.login(app, "Sam")
+        with closing(fixture.connect()) as db, write(db):
+            tasks_projects.register(db, "LAB", "Sample Lab", manager_key)
+            tasks_maintenance.seed(db, "LAB", manager_key, Namespace(
+                maintenance_owner=owner_key, maintenance_hours=4, maintenance_next_at=ZERO,
+            ), ZERO, live=True)
+            definition = tasks_maintenance.find(db, project="LAB")
+            # Restore the pre-upgrade one-ticket-per-occurrence representation.
+            tasks_recurring.record_due(db, definition, tasks_recurring.utc(ZERO),
+                                       lambda row, due: tasks_core.issue_recurring_task(db, row, due, ZERO))
+            legacy_id = tasks_projects.resolve(db, "LAB-1")
+        schedule = f"/api/v1/schedules/R-{definition['id']}"
+
+        def tick(clock):
+            with patch("tasks_core.timestamp", return_value=clock):
+                return fixture.action(manager, "recurring-tick", {"project": "LAB"})
+
+        def start(client, clock):
+            with patch("tasks_core.timestamp", return_value=clock):
+                fixture.action(client, "advance-task", {
+                    "id": "LAB-2", "transition": "start", "note": "Review the maintenance findings.",
+                })
+
+        path = "/api/v1/tasks/LAB-2"
+        legacy_open = fixture.call(manager, "/api/v1/tasks/LAB-1/activity").json
+        self.assertEqual((tick(FOUR)["issued"], tick(FOUR)["issued"]), (0, 0))
+        self.assertEqual(fixture.call(manager, "/api/v1/tasks/LAB-1/activity").json, legacy_open)
+        fixture.call(manager, path, status=404)
+        with closing(fixture.connect()) as db, write(db):
+            tasks_core.record(db, legacy_id, "done", owner_key, "done", "Legacy check complete.", None, [],
+                              at="2026-11-20T04:15:00Z")
+        legacy = fixture.call(manager, "/api/v1/tasks/LAB-1/activity").json
+        first = fixture.call(manager, schedule).json["runs"][-1]
+
+        self.assertEqual((tick(EIGHT)["issued"], tick(EIGHT)["issued"]), (1, 0))
+        ready = fixture.call(owner, path).json
+        first_ready = ready["task"]["event_id"]
+        self.assertFalse(ready["recurrence"]["editable"])
+        self.assertIn("No maintenance issues", ready["brief"])
+        fixture.call(owner, schedule, status=404)
+        fixture.call(owner, path + "/recurrence", method="POST", json={"change": "pause"}, status=409)
+        start(owner, "2026-11-20T08:05:00Z")
+        with patch("tasks_core.timestamp", return_value="2026-11-20T08:15:00Z"):
+            fixture.action(owner, "advance-task", {
+                "id": "LAB-2", "transition": "assign-human", "note": "Is the listed ownership correct?",
+                "on": human_key, "options": '["Continue"]',
+            })
+        question = fixture.call(owner, path).json["task"]["event_id"]
+        with patch("tasks_core.timestamp", return_value="2026-11-20T08:30:00Z"):
+            fixture.action(manager, "maintenance-update", {"project": "LAB", "owner": manager_key})
+
+        self.assertEqual((tick(TWELVE)["issued"], tick(TWELVE)["issued"]), (0, 0))
+        self.assertEqual(fixture.call(owner, path).json["task"]["state"], "human_review")
+        with patch("tasks_core.timestamp", return_value="2026-11-20T12:02:00Z"):
+            fixture.call(human, path + "/decision", method="POST", json={
+                "request_id": question, "selected_choices": ["Continue"], "note": "The owners are correct.",
+            })
+        self.assertIn("start", fixture.call(owner, path).json["transition_actions"])
+        start(owner, "2026-11-20T12:05:00Z")
+        started = fixture.call(owner, path).json
+        self.assertEqual((started["task"]["state"], started["task"]["dri"]), ("in_progress", owner_key))
+        self.assertEqual(started["recurrence"]["review_ready_event_id"], first_ready)
+        outcome = {"change": "complete", "note": "Reviewed the original findings.", "review_ready_event_id": first_ready}
+        fixture.call(manager, path + "/recurrence", method="POST", json=outcome, status=403)
+        with patch("tasks_core.timestamp", return_value="2026-11-20T12:10:00Z"):
+            status, output, errors = fixture.shared_cli(
+                owner, "ticket-recurrence", "LAB-2", "complete", "--note", outcome["note"],
+                "--review-ready-event-id", str(first_ready),
+            )
+            self.assertEqual((status, errors), (0, ""))
+            self.assertIn("Recurring review recorded", output)
+            with closing(fixture.connect()) as db, write(db):
+                tasks_core.create_task_record(db, Namespace(
+                    project="LAB", title="Unassigned sample", step="Set an owner.", brief=None, dri="", by=manager_key,
+                ), [])
+
+        self.assertEqual((tick(SIXTEEN)["issued"], tick(SIXTEEN)["issued"]), (1, 0))
+        next_ready = fixture.call(manager, path).json
+        self.assertEqual((next_ready["task"]["state"], next_ready["task"]["dri"]), ("ready", manager_key))
+        self.assertIn("Unassigned work — LAB-3", next_ready["brief"])
+        history = fixture.call(manager, path + "/activity").json["items"]
+        issued = {item["context"]["due_at"]: item for item in history
+                  if item["action"] in ("add", "unpark") and item["context"].get("due_at")}
+        self.assertEqual(set(issued), {EIGHT, SIXTEEN})
+        self.assertIn("No maintenance issues", issued[EIGHT]["details"])
+        self.assertIn("Unassigned work — LAB-3", issued[SIXTEEN]["details"])
+        self.assertEqual((issued[EIGHT]["context"]["maintenance_owner"], issued[SIXTEEN]["context"]["maintenance_owner"]),
+                         (owner_key, manager_key))
+        self.assertEqual(fixture.call(manager, "/api/v1/tasks/LAB-1/activity").json, legacy)
+        expected = [(SIXTEEN, "LAB-2", "issued"), (TWELVE, None, "missed"), (EIGHT, "LAB-2", "completed"),
+                    (FOUR, None, "missed"), (ZERO, "LAB-1", "completed")]
+        with patch("tasks_core.timestamp", return_value=SIXTEEN):
+            runs = fixture.call(manager, schedule).json
+        self.assertEqual([(run["due_at"], run["task_key"], run["state"]) for run in runs["runs"]], expected)
+        self.assertEqual(runs["runs"][-1], first)
+        self.assertEqual(runs["schedule"]["next_at"], TWENTY)
+        start(manager, "2026-11-20T16:05:00Z")
+        with patch("tasks_core.timestamp", return_value="2026-11-20T16:06:00Z"):
+            fixture.action(manager, "advance-task", {
+                "id": "LAB-2", "transition": "wait", "note": "Wait for the sample.", "blocked_by": "LAB-3",
+            })
+            with closing(fixture.connect()) as db, write(db):
+                tasks_core.record(db, tasks_projects.resolve(db, "LAB-3"), "done", manager_key,
+                                  "done", "Set the owner.", None, [])
+        self.assertIn("start", fixture.call(manager, path).json["transition_actions"])
+        start(manager, "2026-11-20T16:09:00Z")
+        with patch("tasks_core.timestamp", return_value="2026-11-20T16:10:00Z"):
+            fixture.call(manager, path + "/recurrence", method="POST", json={
+                "change": "complete", "note": "The unassigned work was verified.",
+                "review_ready_event_id": next_ready["task"]["event_id"],
+            })
+        self.assertEqual(fixture.call(manager, path).json["task"]["state"], "parked")
+        fixture.call(manager, "/api/v1/tasks/LAB-4", status=404)
+
     def test_started_review_survives_legacy_park_and_exact_retry(self):
         fixture = self.signed_board()
         app = fixture.app(portal_reader=True)
@@ -1237,12 +1359,12 @@ class RecurringFixtureTest(unittest.TestCase):
         self.command("maintenance-update", "COURSE", "--by", "Avery", "--state", "active",
                      "--owner", "Blake", "--cadence-hours", "8", "--next-at", SIXTEEN, now=TWELVE)
         self.assertEqual(self.tick(SIXTEEN)["issued"], 1)
-        self.assertIn("COURSE-2 · Ready · Blake", self.command("show", "COURSE-2"))
-        self.assertIn("COURSE-1 · Ready · Avery", self.command("show", "COURSE-1"))
+        self.assertIn("COURSE-1 · Ready · Blake", self.command("show", "COURSE-1"))
+        self.command("show", "COURSE-2", status=1)
         payload = json.loads(self.command("recurring-show", initially["id"], "--by", "Blake",
                                           "--as-of", SIXTEEN, now=SIXTEEN))
         self.assertEqual([item.get("task_key") for item in payload["recent_occurrences"]],
-                         ["COURSE-2", None, "COURSE-1"])
+                         ["COURSE-1", None, "COURSE-1"])
 
     def test_project_manager_controls_shared_schedule_with_verified_identity(self):
         fixture = self.signed_board()

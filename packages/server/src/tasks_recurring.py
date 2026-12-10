@@ -349,12 +349,17 @@ def tick(db, as_of, make_task, *, recorded_at, make_review=None, project=None, a
         ) = ?"""
         args.append(project)
     due = db.execute(
-        f"""SELECT definition.* FROM recurring_definitions AS definition
+        f"""SELECT definition.*, EXISTS (
+                SELECT 1 FROM project_maintenance WHERE definition_id = definition.id
+            ) AS managed_maintenance
+            FROM recurring_definitions AS definition
             WHERE state = 'active' AND next_at <= ? {scope} ORDER BY id""", args,
     ).fetchall()
     for definition in due:
         if touched is not None:
             touched.append(definition)
+        if make_review is not None and definition["managed_maintenance"]:
+            enable_reviews(db, definition["id"])
         reusable = make_review is not None and review_ticket(db, definition["id"]) is not None
         for field, amount in record_due(db, definition, now, None if reusable else make_task,
                                         make_review=make_review if reusable else None).items():
