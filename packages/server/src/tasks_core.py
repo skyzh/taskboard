@@ -3159,10 +3159,12 @@ def release_due_deferrals(db, as_of):
         "AND NOT EXISTS (SELECT 1 FROM task_goals WHERE task_id = tasks.id AND retired = 0)"
         if tasks_storage.table_columns(db, "task_goals") else ""
     )
+    active_only = (f"AND {projects.cue_event_sql('tasks.project_prefix', 'events.id')}"
+                   if tasks_storage.has_table(db, "board_settings") and "project_prefix" in task_columns(db) else "")
     rows = db.execute(current_tasks_sql(db) + f"""
         WHERE (events.state = 'parked'
               OR (events.state = 'waiting' AND json_extract(events.context, '$.wait_kind') = 'external'))
-          AND json_extract(events.context, '$.defer_until') <= ? {ordinary_only}
+          AND json_extract(events.context, '$.defer_until') <= ? {ordinary_only} {active_only}
         ORDER BY json_extract(events.context, '$.defer_until'), events.id
     """, (as_of,)).fetchall()
     released = []

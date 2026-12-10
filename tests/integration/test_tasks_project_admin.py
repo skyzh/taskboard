@@ -5,6 +5,7 @@ from io import StringIO
 import json
 from unittest.mock import patch
 
+import tasks_projects as projects
 from tasks_storage import write
 from taskboard_client.direct import DirectBoard
 
@@ -19,6 +20,95 @@ DENIED = "Taskboard project creation permission is required."
 
 
 class ProjectAdminTest(service.BackendTestCase):
+    def test_project_archive_preview_restore_and_visibility(self):
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        call, action = fixture.call, fixture.action
+        app = fixture.app(portal_reader=True, project_admin_subject=fixture.provider.people["Sam"]["sub"])
+        sam, sam_id = fixture.login(app, "Sam")
+        quinn, quinn_id = fixture.login(app, "Quinn")
+        avery, avery_id = fixture.login(app, "Avery")
+        outsider, _ = fixture.login(app, "Blake")
+        lab = PROJECTS + "/LAB"
+        call(sam, PROJECTS, method="POST", json={"prefix": "LAB", "title": "Finished lab", "visibility": "ring1"})
+        call(sam, lab + "/ring1", method="PUT", headers=ORIGIN, json={"principal": quinn_id, "allowed": True})
+        call(sam, lab + "/ring1", method="PUT", headers=ORIGIN, json={"principal": avery_id, "allowed": True})
+        call(sam, lab + "/owners", method="PUT", headers=ORIGIN, json={"principal": avery_id, "allowed": True})
+
+        self.assertTrue(call(sam, lab).json["project"]["can_manage_lifecycle"])
+        self.assertFalse(call(quinn, lab).json["project"]["can_manage_lifecycle"])
+        call(quinn, lab + "/archive", status=403)
+        call(outsider, lab + "/archive", method="POST", json={}, status=404)
+        self.assertIn("default_project", {
+            row["kind"] for row in call(sam, PROJECTS + "/T/archive").json["blockers"]
+        })
+        self.assertEqual([row["kind"] for row in call(sam, lab + "/archive").json["blockers"]],
+                         ["enabled_schedules"])
+        call(sam, lab + "/archive", method="POST", json={}, status=409)
+        call(sam, "/api/v1/schedules/maintenance", method="POST", json={"project": "LAB", "state": "paused"})
+        create = {"project": "LAB", "title": "Hackathon delivery", "step": "Check the result."}
+        action(avery, "create-task", create)
+        action(avery, "create-task", {**create, "project": "T"})
+        self.assertEqual([row["kind"] for row in call(sam, lab + "/archive").json["blockers"]],
+                         ["unfinished_work"])
+        call(sam, lab + "/archive", method="POST", json={}, status=409)
+        action(avery, "advance-task", {"id": "LAB-1", "transition": "start", "note": "Verify"})
+        action(avery, "advance-task", {"id": "LAB-1", "transition": "done", "note": "Verified"})
+        with closing(fixture.connect()) as db, write(db):
+            prior_event = db.execute("SELECT MIN(id) FROM events WHERE task_id = ?", (projects.resolve(db, "LAB-1"),)).fetchone()[0]
+            db.execute(
+                """INSERT INTO notification_log (source_event_id, kind, recipient, pending, status_at)
+                   VALUES (?, 'ready', ?, 1, '2026-12-10T12:00:00Z')""", (prior_event, avery_id),
+            )
+        self.assertEqual([row["kind"] for row in call(sam, lab + "/archive").json["blockers"]],
+                         ["outstanding_cues"])
+        call(sam, lab + "/archive", method="POST", json={}, status=409)
+        with closing(fixture.connect()) as db, write(db):
+            db.execute("UPDATE notification_log SET pending = 0 WHERE source_event_id = ?", (prior_event,))
+        self.assertEqual(call(sam, lab + "/archive").json["blockers"], [])
+
+        saved = call(sam, lab + "/archive", method="POST", json={}).json["project"]
+        self.assertIsNotNone(saved["archived_at"])
+        self.assertEqual(call(sam, lab).json["project"], saved)
+        self.assertEqual(call(sam, lab + "/archive", method="POST", json={}).json["project"], saved)
+        self.assertNotIn("LAB", {row["prefix"] for row in action(sam, "list-projects")["items"]})
+        for client, expected in ((quinn, {"LAB"}), (outsider, set())):
+            directory = call(client, PROJECTS, query_string={"lifecycle": "archived"}).json
+            self.assertEqual(directory["default_project"], "T")
+            self.assertEqual({row["prefix"] for row in directory["items"]}, expected)
+        call(outsider, lab, status=404)
+        call(quinn, lab + "/restore", method="POST", json={}, status=403)
+        call(quinn, "/api/v1/tasks/LAB-1")
+        call(quinn, "/api/v1/tasks/LAB-1/activity")
+        call(outsider, "/api/v1/tasks/LAB-1", status=404)
+        action(avery, "create-task", create, status=409)
+        call(sam, "/api/v1/schedules/maintenance", method="POST", json={"project": "LAB", "state": "active"},
+             status=409)
+        all_work = call(sam, "/api/v1/tasks", query_string={"scope": "all"}).json["items"]
+        self.assertEqual({row["key"] for row in all_work}, {"T-2"})
+        historical = call(sam, "/api/v1/tasks", query_string={"project": "LAB"}).json["items"]
+        self.assertEqual({row["key"] for row in historical}, {"LAB-1"})
+        with closing(fixture.connect()) as db:
+            self.assertFalse(projects.current_cue(db, "LAB", None, event=prior_event))
+
+        call(sam, lab + "/ring1", method="PUT", headers=ORIGIN, json={"principal": quinn_id, "allowed": False})
+        call(quinn, lab, status=404)
+        restored = call(sam, lab + "/restore", method="POST", json={}).json["project"]
+        self.assertIsNone(restored["archived_at"])
+        self.assertEqual(call(sam, lab + "/archive").json["blockers"], [])
+        self.assertIn("LAB", {row["prefix"] for row in action(sam, "list-projects")["items"]})
+        action(avery, "create-task", create)
+        with closing(fixture.connect()) as db:
+            new_event = db.execute("SELECT MAX(id) FROM events WHERE task_id = ?", (projects.resolve(db, "LAB-2"),)).fetchone()[0]
+            self.assertFalse(projects.current_cue(db, "LAB", None, event=prior_event))
+            self.assertTrue(projects.current_cue(db, "LAB", None, event=new_event))
+            changes = db.execute(
+                """SELECT operation, actor FROM audit_events WHERE record_type = 'project' AND record_id = 'LAB'
+                   AND operation IN ('archive-project', 'restore-project') ORDER BY id""",
+            ).fetchall()
+            self.assertEqual([tuple(row) for row in changes], [("archive-project", sam_id), ("restore-project", sam_id)])
+
     def test_signed_local_and_team_project_access_uses_the_same_grants(self):
         fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
