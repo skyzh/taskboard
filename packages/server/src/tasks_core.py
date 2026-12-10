@@ -807,8 +807,10 @@ def change_ownership(db, args, links, *, context=None, project_manager=False):
         raise PermissionError("Only this project's manager can choose a different owner when reopening.")
     if action == "reassign" and owner == task["dri"]:
         raise ValueError("Choose a different owner.")
-    if owner != task["dri"] and has_live_ticket_recurrence(db, args.id):
-        raise ValueError("Cancel recurrence before changing this ticket's owner.")
+    if owner != task["dri"]:
+        definition = ticket_recurrence_definition(db, args.id)
+        if definition is not None and definition["state"] != "canceled":
+            raise ValueError(recurring_ownership_block_reason(db, definition))
     override = {}
     if action == "reopen" and not manager and args.by != task["dri"] and task["dri"]:
         override = transition_override(task, action, args.force_reason)
@@ -1416,7 +1418,7 @@ def change_task(db, args, links, *, automation=None):
         definition = ticket_recurrence_definition(db, task["id"])
         if definition is not None and definition["state"] != "canceled":
             run = tasks_recurring.active_review(db, definition["id"])
-            if tasks_recurring.started_review_for_task(run, task):
+            if tasks_recurring.started_review_for_task(run, task) and not can_resume_maintenance_review(db, task):
                 raise ValueError("Use Complete review to finish this started recurring Review.")
             if run is not None and run["ready_event_id"] == task["event_id"]:
                 start_at = timestamp()
@@ -2825,6 +2827,17 @@ def recurring_project(db, definition, schedule):
     return projects.default_project(db) if watches.has_table(db, "board_settings") else projects.DEFAULT
 
 
+def maintenance_snapshot(db, schedule, as_of):
+    from tasks_maintenance_report import build
+
+    project = schedule["project"]
+    members = set(json.loads(schedule["members"]))
+    if members:
+        members.update(projects.owner_keys(db, project))
+        members.add(schedule["owner"])
+    return build(db, project, as_of, schedule["cadence_hours"], members or None)
+
+
 def issue_recurring_task(db, definition, due, as_of):
     schedule = maintenance.find(db, definition_id=definition["id"])
     args = argparse.Namespace(
@@ -2832,15 +2845,11 @@ def issue_recurring_task(db, definition, due, as_of):
         title=definition["title"], step=definition["step"], brief=None, dri=definition["owner"], by=None,
     )
     links = []
-    if schedule is not None:
-        from tasks_maintenance_report import build
-
-        members = set(json.loads(schedule["members"]))
-        if members:
-            members.update(projects.owner_keys(db, args.project))
-            members.add(schedule["owner"])
-        args.brief, links = build(db, args.project, as_of, schedule["cadence_hours"], members or None)
     context = {"recurring": f"R-{definition['id']}", "due_at": due}
+    if schedule is not None:
+        args.brief, links = maintenance_snapshot(db, schedule, as_of)
+        context["activity_details"] = args.brief
+        context["maintenance_owner"] = schedule["owner"]
     return create_task_record(db, args, links, context=context, at=as_of)
 
 
@@ -2870,6 +2879,12 @@ def has_live_ticket_recurrence(db, number):
     return definition is not None and definition["state"] != "canceled"
 
 
+def recurring_ownership_block_reason(db, definition):
+    if maintenance.find(db, definition_id=definition["id"]) is not None:
+        return "Ask a project manager to change the maintenance schedule owner. The change applies to the next check."
+    return "Cancel recurrence before changing this ticket's owner."
+
+
 def has_started_ticket_review(db, task):
     definition = ticket_recurrence_definition(db, task["id"])
     return definition is not None and definition["state"] != "canceled" and tasks_recurring.started_review_for_task(
@@ -2877,13 +2892,27 @@ def has_started_ticket_review(db, task):
     )
 
 
+def can_resume_maintenance_review(db, task):
+    if task["state"] != "ready":
+        return False
+    action = task["current_action"]
+    if action not in ("resume", "decide", "withdraw-decision") and not (
+        action == "unpark" and event_context(task).get("wait_recheck")
+    ):
+        return False
+    definition = ticket_recurrence_definition(db, task["id"])
+    return definition is not None and maintenance.find(db, definition_id=definition["id"]) is not None
+
+
 def parked_for_recurrence(db, task, project):
     if task["state"] != "parked":
         return False
     definition = ticket_recurrence_definition(db, task["id"])
-    return (definition is not None and definition["state"] != "canceled"
-            and definition["owner"] == task["dri"]
-            and recurring_project(db, definition, None) == project)
+    if definition is None or definition["state"] == "canceled":
+        return False
+    schedule = maintenance.find(db, definition_id=definition["id"])
+    return ((schedule is not None or definition["owner"] == task["dri"])
+            and recurring_project(db, definition, schedule) == project)
 
 
 def can_enable_recurrence(db, task, owner):
@@ -2929,14 +2958,17 @@ def edit_ticket_recurrence(db, args, links):
         if args.change == "disable" and tasks_recurring.last_ticket_retirement(db, args.id) is not None:
             return f"{projects.row_reference(task)} · Recurrence disabled"
         raise ValueError("This ticket has no recurrence you can change.")
+    if schedule := maintenance.find(db, definition_id=definition["id"]):
+        if args.change != "complete":
+            raise ValueError("Use maintenance-update to change a project schedule.")
+        schedule_args = argparse.Namespace(**{**vars(args), "id": schedule["id"]})
+        return complete_recurring_review(db, schedule_args, links)
     # Earlier versions allowed moving or reassigning a canceled ticket.
     # Its current owner can detach the already-canceled schedule.
     detach_canceled = args.change == "disable" and definition["state"] == "canceled"
     if not detach_canceled and (definition["owner"] != args.by or recurring_project(db, definition, None) != project):
         raise ValueError("This ticket has no recurrence you can change.")
     if args.change == "disable":
-        if maintenance.find(db, definition_id=definition["id"]) is not None:
-            raise ValueError("Use maintenance-update to change a project schedule.")
         return disable_ticket_recurrence(db, task, definition, args.by, now)
     schedule_args = argparse.Namespace(**{**vars(args), "id": definition["id"],
                                           "command": f"recurring-{args.change}"})
@@ -2985,12 +3017,16 @@ def review_work_handoff(db, task):
 def issue_recurring_review(db, definition, due, as_of):
     number = definition["id"]
     linked = tasks_recurring.review_ticket(db, number)["task_id"]
+    schedule = maintenance.find(db, definition_id=number)
     if linked is None:
+        if schedule is not None and unsettled_recurring_tickets(db, number):
+            return None
         linked = issue_recurring_task(db, definition, due, as_of)
         db.execute("UPDATE recurring_review_tickets SET task_id = ? WHERE definition_id = ?", (linked, number))
         return get_task(db, linked)["event_id"]
     task = get_task(db, linked)
-    if task["dri"] != definition["owner"] or projects.row_project(task) != recurring_project(db, definition, None):
+    if ((schedule is None and task["dri"] != definition["owner"])
+            or projects.row_project(task) != recurring_project(db, definition, schedule)):
         return None
     if (reviewed := tasks_recurring.last_review_at(db, number)) is not None and reviewed >= due:
         return None
@@ -3015,6 +3051,13 @@ def issue_recurring_review(db, definition, due, as_of):
     elif event_context(task).get("recurring_review_completed") is True:
         # Preserve the active handoff before completion replaced it with the Review result.
         handoff = review_work_handoff(db, task)
+    if schedule is not None:
+        brief, links = maintenance_snapshot(db, schedule, as_of)
+        db.execute("UPDATE tasks SET brief = ?, dri = ? WHERE id = ?", (brief, definition["owner"], linked))
+        context = {"recurring": f"R-{number}", "due_at": due, "recurring_next_step": definition["step"],
+                   "activity_details": brief, "maintenance_owner": definition["owner"]}
+        return record(db, linked, "unpark", "Taskboard", "ready", "Project maintenance review is due.",
+                      None, links, context, at=as_of)
     handoff = activity_deletions.redact_handoff(db, handoff)
     step, links = (handoff["note"], json.loads(handoff["current_links"])) if handoff else (None, [])
     if handoff is not None and "context" in handoff.keys():
@@ -3024,12 +3067,13 @@ def issue_recurring_review(db, definition, due, as_of):
 
 
 def complete_recurring_review(db, args, links):
-    definition = tasks_recurring.owned(db, args.id, args.by)
+    schedule = maintenance.find(db, definition_id=args.id)
+    definition = schedule if schedule is not None else tasks_recurring.owned(db, args.id, args.by)
     series = tasks_recurring.review_ticket(db, args.id)
     if series is None or series["task_id"] is None:
         raise ValueError("This schedule has no outstanding reusable review.")
     task = get_task(db, series["task_id"])
-    if task["dri"] != args.by or projects.row_project(task) != recurring_project(db, definition, None):
+    if task["dri"] != args.by or projects.row_project(task) != recurring_project(db, definition, schedule):
         raise PermissionError("The schedule and reusable ticket must have the same owner and project.")
     ready_event_id = getattr(args, "review_ready_event_id", None)
     details = getattr(args, "details", None)

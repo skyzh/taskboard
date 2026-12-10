@@ -1216,6 +1216,15 @@ It uses server time and issues work for active definitions bound to that
 project, including its maintenance schedule. The operator tick continues
 to handle unbound definitions and timed deferrals.
 
+Project maintenance reuses one work ticket for new checks. Start the ticket,
+then use **Recurrence → Complete review** or the signed
+`ticket-recurrence TICKET complete` action. The current brief shows the newest
+findings, and Activity keeps each issued check's findings and outcome. A
+started check keeps its owner and occurrence when another slot comes due.
+Managers can change the schedule owner for the next issued check. Older
+one-ticket-per-check records keep their original ticket links. Finish or close
+any still-open older check before the first reusable check can be issued.
+
 An explicit local operator tick uses `./tasks --db FILE
 recurring-tick --as-of UTC`. At the first due slot, the scheduler returns
 the parked ticket to Ready. Start the ticket and record a completed review

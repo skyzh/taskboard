@@ -956,18 +956,31 @@ class BoardQueries:
         definition = ledger.ticket_recurrence_definition(self.db, number)
         if definition is None:
             return None
-        scope = None if definition["state"] == "canceled" else project
-        schedule = self.visible_schedule(definition["id"], owner, scope)
-        if schedule is None:
-            return None
+        ticket_owner = ledger.get_task(self.db, number)["dri"]
+        managed = maintenance.find(self.db, definition_id=definition["id"])
+        if managed is not None:
+            if managed["project"] != project or owner is None or (
+                owner != ticket_owner and not projects.manages(self.db, project, owner)
+            ):
+                return None
+            # Changing schedule ownership takes effect at the next issuance.
+            # The owner of an already-issued check can still complete it.
+            review = {**dict(definition), "owner": ticket_owner}
+            editable = False
+        else:
+            scope = None if definition["state"] == "canceled" else project
+            schedule = self.visible_schedule(definition["id"], owner, scope)
+            if schedule is None:
+                return None
+            review = definition
+            editable = owner is not None and schedule["project"] == project and owner == definition["owner"] == ticket_owner
         return {
             "id": f"R-{definition['id']}",
             "state": definition["state"],
             "cadence_hours": definition["cadence_hours"],
             "next_at": definition["next_at"] if definition["state"] == "active" else None,
-            "editable": (owner is not None and schedule["project"] == project
-                         and owner == definition["owner"] == ledger.get_task(self.db, number)["dri"]),
-            **recurring.review_fields(self.db, definition, owner, project,
+            "editable": editable,
+            **recurring.review_fields(self.db, review, owner, project,
                                       self.project_visibility("ticket.project_prefix")),
         }
 
@@ -988,8 +1001,11 @@ class BoardQueries:
             return result
         if before is None and owner is not None:
             task = ledger.get_task(self.db, number)
-            if recurrence := self.ticket_recurrence(number, projects.row_project(task), owner):
-                result["recurrence_runs"] = self.schedule_runs(recurring.recurrence_id(recurrence["id"]))
+            project = projects.row_project(task)
+            if recurrence := self.ticket_recurrence(number, project, owner):
+                definition_id = recurring.recurrence_id(recurrence["id"])
+                if maintenance.find(self.db, definition_id=definition_id) is None or projects.manages(self.db, project, owner):
+                    result["recurrence_runs"] = self.schedule_runs(definition_id)
         return result
 
     def recurring_runs(self, number, owner):
