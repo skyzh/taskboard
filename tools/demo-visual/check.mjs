@@ -144,10 +144,14 @@ async function capture(pageURL, directory) {
 
         step = 'read-only demo action'
         await go('#/tickets/FLOW-1')
-        const watch = page.getByRole('combobox', { name: 'Watch delivery for FLOW-1' })
-        await watch.selectOption('summary_only')
-        await page.getByText('This action requires the full board.', { exact: true }).waitFor()
-        assert.equal(await watch.inputValue(), 'off')
+        const watch = page.getByRole('button', { name: 'Summary watch for FLOW-1', exact: true })
+        const inboxDelivery = page.getByRole('button', { name: 'Inbox delivery for FLOW-1', exact: true })
+        assert.equal(await watch.getAttribute('aria-pressed'), 'false')
+        assert.equal(await inboxDelivery.getAttribute('aria-pressed'), 'false')
+        await watch.click()
+        await page.getByRole('alert').filter({ hasText: /^This action requires the full board\.$/ }).waitFor()
+        assert.equal(await watch.getAttribute('aria-pressed'), 'false')
+        assert.equal(await inboxDelivery.getAttribute('aria-pressed'), 'false')
 
         step = 'Activity link, Back and Forward'
         await go('#/reports')
