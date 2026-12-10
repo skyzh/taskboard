@@ -156,9 +156,16 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       if (response.json?.items?.includes(fyi)) {
         const rows = [watched, fyi, decision].map(item => inboxPanel.locator(`[data-inbox-key="${item.key}"]`))
         const compact = await Promise.all(rows.map(row => mainText(row.locator('.compact-work-excerpt'))))
+        for (const [index, row] of rows.entries()) {
+          const kind = await mainText(row.locator('.request-kind'))
+          const sender = await mainText(row.locator('.unified-inbox-sender-name'))
+          assert.equal(compact[index].fontSize, kind.fontSize, 'Compact preview size should match its kind label')
+          assert.equal(compact[index].fontSize, sender.fontSize, 'Compact preview size should match its sender')
+        }
         await inboxControl.click()
         const verbose = await Promise.all(rows.map(row => mainText(row.locator('.unified-inbox-message .prose').first())))
-        assert.deepEqual(compact, verbose, 'All Compact previews should use Verbose message size and foreground')
+        assert.deepEqual(compact.map(text => text.color), verbose.map(text => text.color),
+          'All Compact previews should use the Verbose message foreground')
       }
     } finally {
       await held.clear()

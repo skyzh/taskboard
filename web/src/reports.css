@@ -575,7 +575,7 @@
     .report-owner .ask-row > a:has(> .ticket-id), .report-owner .pending-report .outcome-title > a,
     .reports-needs-you li > a) {
   color: var(--ink);
-  font-weight: var(--weight-emphasis);
+  font-weight: var(--report-title-weight, var(--weight-emphasis));
   text-decoration: none;
   outline-offset: -2px;
 }
@@ -697,7 +697,11 @@
 .report-goals .goal-row-heading,
 .report-goals > li > :is(a, .report-goal-text),
 .report-outcome-title { font-size: .875rem; }
-.report-outcome-title { min-width: 0; }
+.report-outcome-title { --report-title-weight: var(--weight-body); min-width: 0; }
+.report-outcome-title > a:first-child:hover {
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+}
 .report-outcome > a { white-space: nowrap; }
 .report-outcome time { font-size: .79rem; }
 .report-task-summary .task-row-heading > :is(a, .static-task-title),
