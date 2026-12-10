@@ -76,8 +76,9 @@ _ACTIONS = {
 }
 _WORKER_CLOSEOUT = (
     "Report the result, evidence, and next action on the exact run. "
-    "On callback or restart, read the saved run before retrying. The parent owner verifies and records Collect for "
-    "the report, then checks the original acceptance criteria before marking the parent Done. Follow the Taskboard skill."
+    "On callback or restart, read the saved run before retrying. The child ticket owner records the outcome and "
+    "closes the ticket when its checks pass. The lead verifies the report, records Collect, links any actual "
+    "dependency, and checks the parent's acceptance before marking it Done. Follow the Taskboard skill."
 )
 _DEFAULTS = {
     **{f"action-{name}": message for name, message in _ACTIONS.items()},
@@ -194,8 +195,10 @@ _PROMPTS = {
     READY_PICKUP: {"prompt": _DEFAULTS["ready-review"]},
     STALLED_FOLLOW_UP: {
         "prompt": (
-            f"Read the current handoff. {TICKET_OUTCOME} "
-            "If work is still active, name the worker or record a checkpoint and next step. "
+            "Read the current ticket, handoff, and latest worker report. Check the owner and next runnable step. "
+            "Continue work you own or route it to its owner with a checkpoint. Wait on a named prerequisite and "
+            "record who can clear it and what evidence clears it. Park for a known revisit, or use a Question for "
+            "a human decision. Keep independent work moving. "
             "Use signed controls to acknowledge the exact cue or pause future reminders. Recheck signed Inbox."
         ),
     },

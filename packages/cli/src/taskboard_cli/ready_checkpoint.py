@@ -1068,7 +1068,13 @@ def recover_schedule_receipt(title, channel, previous):
 
 
 def without_stalled_context(text):
-    disposition = "|".join(map(re.escape, (STALLED_WORK_DISPOSITION, STALLED_WORK_COMPACT_DISPOSITION)))
+    # Scheduled reminders can still carry the wording from before the upgrade.
+    disposition = "|".join(map(re.escape, (
+        STALLED_WORK_DISPOSITION,
+        STALLED_WORK_COMPACT_DISPOSITION,
+        "Resume actionable work or Park it with a reason and revisit time.",
+        "Resume or Park with a reason and revisit.",
+    )))
     return re.sub(rf" Stalled In progress: [^.]+\. (?:{disposition})", "", text)
 
 

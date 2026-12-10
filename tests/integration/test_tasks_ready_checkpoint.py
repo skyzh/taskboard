@@ -752,8 +752,7 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
         self.assertIn(f"cue-ack {ticket} {maximum}", title)
         self.assertIn(f"cue-pause {ticket} stalled --minutes N --reason REASON", title)
         self.assertIn("Take the next actionable Inbox item", title)
-        self.assertIn("Stalled In progress: see signed Inbox. Resume or Park", title)
-        self.assertIn("Take the next actionable Inbox item", title)
+        self.assertIn("Stalled In progress: see signed Inbox. Resume, wait, or park for a revisit.", title)
 
         scheduled = f'#12345678 [scheduled] "{title}" ref=#fixture'
         with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=scheduled):
@@ -783,13 +782,16 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
             self.assertEqual(raft_inbox_wake(notice, "#fixture", "anchor", lambda: True), "wake-requested")
         title = carrier.call_args.args[3]
         self.assertLessEqual(len(title), 500)
-        self.assertIn("Resume actionable work or Park it with a reason and revisit time.", title)
+        self.assertIn("Resume, wait, or park for a revisit.", title)
         self.assertTrue(title.endswith("[Taskboard Ready through event 42]"))
         changed = {**notice, "stalled_context": {"tickets": ["T-3"], "more": False}}
         prior = f'#12345678 [scheduled] "{title}" ref=#fixture'
         with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=prior) as carrier:
             self.assertEqual(raft_inbox_wake(changed, "#fixture", "anchor", self.fail), "already-queued")
             carrier.assert_called_once()
+        old = prior.replace("Resume, wait, or park for a revisit.", "Resume or Park with a reason and revisit.")
+        with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=old):
+            self.assertEqual(raft_inbox_wake(changed, "#fixture", "anchor", self.fail), "already-queued")
 
     def test_worker_checkpoint_can_wait_for_a_time_or_signed_report(self):
         self.avery.invoke("create-task", {"title": "Check a local run", "step": "Wait for a sample."}, write=True)

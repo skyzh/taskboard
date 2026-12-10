@@ -10565,7 +10565,10 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("Report the result, evidence, and next action on the exact run.", ready["next_step"])
         self.assertIn("the coordinator posts them with attribution", ready["next_step"])
         self.assertIn("On callback or restart, read the saved run before retrying.", ready["next_step"])
-        self.assertIn("original acceptance criteria before marking the parent Done", ready["next_step"])
+        self.assertIn("The child ticket owner records the outcome and closes the ticket when its checks pass.",
+                      ready["next_step"])
+        self.assertIn("The lead verifies the report, records Collect, links any actual dependency, and checks the "
+                      "parent's acceptance before marking it Done.", ready["next_step"])
         self.assertIn("If you work without a subagent, record one concrete reason", ready["next_step"])
         self.assertIn("when the user asks for it or your project requires it", ready["next_step"])
         code, output, errors = self.shared_cli(owner, "next", "--project", "T")

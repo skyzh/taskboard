@@ -170,6 +170,14 @@ Give each worker the ticket or run ID, the expected result, the available signed
 
 See the [signed worker commands](../../docs/taskboard/AGENT-STARTUP.md#run-independent-work-in-parallel) for launch, report, and collection examples.
 
+### Resume, wait, or park a stalled child ticket
+
+Read the current ticket and latest worker report. Confirm who owns the next runnable step and continue work you own or route it to its owner. The child ticket owner records the outcome and closes it when its checks pass. The lead verifies the exact worker report and records Collect, links any actual dependency from the parent, and checks the parent's acceptance. Continue independent work while a child waits. Use a Question when a human decision is needed.
+
+- A child has a reproducible next check. Keep the ticket In progress with its current owner and record that check in a checkpoint. The lead can continue the parent's independent checks.
+- A child needs a verified build. Set Waiting on the ticket that produces it and name the checked build receipt as the evidence that clears the wait. Link the child from the parent for the deliverable that requires it. The child owner tests the result and records Done, then the lead verifies the returned evidence.
+- A trial needs a staffed window. Park the ticket until the confirmed start time and read back the saved wake. The owner resumes with the trial step while the lead finishes any independent preparation.
+
 ### Record the worker’s runtime and session
 
 At assignment, the owner can use `--model` and `--runtime` to record the plan. After launch, use the worker’s actual model and harness when known. The model and harness belong to the worker that ran the assignment. Taskboard retains planned values separately as `planned_model` and `planned_runtime`.
