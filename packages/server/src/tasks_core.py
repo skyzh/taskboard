@@ -807,8 +807,10 @@ def change_ownership(db, args, links, *, context=None, project_manager=False):
         raise PermissionError("Only this project's manager can choose a different owner when reopening.")
     if action == "reassign" and owner == task["dri"]:
         raise ValueError("Choose a different owner.")
-    if owner != task["dri"] and has_live_ticket_recurrence(db, args.id):
-        raise ValueError("Cancel recurrence before changing this ticket's owner.")
+    if owner != task["dri"]:
+        definition = ticket_recurrence_definition(db, args.id)
+        if definition is not None and definition["state"] != "canceled":
+            raise ValueError(recurring_ownership_block_reason(db, definition))
     override = {}
     if action == "reopen" and not manager and args.by != task["dri"] and task["dri"]:
         override = transition_override(task, action, args.force_reason)
@@ -2875,6 +2877,12 @@ def ticket_recurrence_definition(db, number):
 def has_live_ticket_recurrence(db, number):
     definition = ticket_recurrence_definition(db, number)
     return definition is not None and definition["state"] != "canceled"
+
+
+def recurring_ownership_block_reason(db, definition):
+    if maintenance.find(db, definition_id=definition["id"]) is not None:
+        return "Ask a project manager to change the maintenance schedule owner. The change applies to the next check."
+    return "Cancel recurrence before changing this ticket's owner."
 
 
 def has_started_ticket_review(db, task):

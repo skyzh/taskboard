@@ -992,6 +992,7 @@ class RecurringFixtureTest(unittest.TestCase):
         ready = fixture.call(owner, path).json
         first_ready = ready["task"]["event_id"]
         self.assertFalse(ready["recurrence"]["editable"])
+        self.assertIn("change the maintenance schedule owner", ready["ownership_block_reason"])
         self.assertIn("No maintenance issues", ready["brief"])
         fixture.call(owner, schedule, status=404)
         fixture.call(owner, path + "/recurrence", method="POST", json={"change": "pause"}, status=409)
