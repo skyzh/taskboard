@@ -20164,8 +20164,21 @@ class TasksServiceTest(BackendTestCase):
         course = create("Course request", "COURSE")
         course_request = ask(course)
 
+        tied_at = "2026-12-04T12:00:00Z"
+        with closing(self.connect()) as db, write(db):
+            db.execute("UPDATE events SET at = ? WHERE action IN ('add', 'wait')", (tied_at,))
+            db.execute("UPDATE worker_runs SET assigned_at = ?", (tied_at,))
+
         first = self.call(reader, route, query_string={"limit": 2}).json
         rest = self.call(reader, route, query_string={"before": first["next_cursor"]}).json
+        self.assertEqual([row["id"].split(":")[0] for row in first["items"] + rest["items"]],
+                         ["wait", "review", "peer", "peer"])
+        with closing(self.connect()) as db:
+            query = BoardQueries(db, ORIGIN + BASE, principal=avery_id)
+            self.assertEqual(query.request_log(project="T", count_only=True), 4)
+            self.assertEqual(query.request_log(project="T", before=json.loads(first["next_cursor"]), count_only=True), 2)
+            self.assertEqual(query.request_log(project="T", actionable_reviewer=blake_id, count_only=True), 0)
+            self.assertEqual(query.request_log(project=None, count_only=True), 5)
         self.assertIsNone(rest["next_cursor"])
         rows = first["items"] + rest["items"]
         self.assertEqual(len(rows), len({row["id"] for row in rows}))
