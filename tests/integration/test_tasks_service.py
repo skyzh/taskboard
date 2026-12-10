@@ -16936,6 +16936,52 @@ class TasksServiceTest(BackendTestCase):
                 self.assertEqual(upgraded.status_code, 204)
         clock.assert_not_called()
 
+    def test_read_server_timing_matches_the_existing_application_timer(self):
+        self.seed_ticket("Measure a fixture ticket", dri="Avery", step="Read the response.")
+        app = self.app(portal_reader=True)
+        signed, _ = self.login(app, "Avery")
+        public = app.test_client()
+        paths = (
+            (signed, "/api/v1/tasks/T-1"),
+            (signed, "/api/v1/reports?project=T&summary=true"),
+            (signed, "/api/v1/raft/task?id=T-1"),
+            (signed, "/api/v1/raft/reports-summary?project=T"),
+            (public, "/api/v1/tasks/T-1"),
+            (public, "/api/v1/reports?scope=all&summary=true"),
+        )
+        for client, path in paths:
+            with self.subTest(path=path):
+                with (
+                    patch("tasks_service.perf_counter_ns", side_effect=(0, 12_999_999)),
+                    self.assertNoLogs(app.logger),
+                ):
+                    fast = self.call(client, path)
+                with (
+                    patch("tasks_service.perf_counter_ns", side_effect=(0, 721_100_000)),
+                    self.assertLogs(app.logger, level="WARNING") as logged,
+                ):
+                    slow = self.call(client, path)
+                self.assertEqual(fast.headers.get("Server-Timing"), "app;dur=12")
+                self.assertEqual(slow.headers.get("Server-Timing"), "app;dur=721")
+                fast.headers.remove("Server-Timing")
+                slow.headers.remove("Server-Timing")
+                self.assertIn('"app_elapsed_ms":721', logged.output[0])
+                self.assertEqual(fast.data, slow.data)
+                self.assertEqual(fast.headers, slow.headers)
+                self.assertEqual(fast.headers["Cache-Control"], "no-store")
+
+        for path, method, status in (
+            ("/healthz", "GET", 200),
+            ("/api/v1/reports?project=T", "GET", 200),
+            ("/api/v1/reports?summary=true&view=invalid", "GET", 400),
+            ("/api/v1/tasks/T-99", "GET", 404),
+            ("/api/v1/tasks/T-1", "HEAD", 200),
+            ("/api/v1/raft/task?id=T-1", "GET", 401),
+        ):
+            with self.subTest(path=path, method=method):
+                result = self.call(public, path, method=method, status=status)
+                self.assertNotIn("Server-Timing", result.headers)
+
     def test_shared_requests_require_the_portal_header_before_route_dispatch(self):
         dist = self.scratch / "assets-fixture"
         (dist / "assets").mkdir(parents=True)

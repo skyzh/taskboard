@@ -846,7 +846,7 @@ def create_app(
                 g.runtime_stage_timing = runtime_stage_probe.start(g.request_started_ns)
 
     @app.after_request
-    def record_slow_request(response):
+    def finish_request_timer(response):
         started_ns = g.pop("request_started_ns", None)
         if started_ns is None:
             return response
@@ -855,6 +855,13 @@ def create_app(
             if timing := g.get("runtime_stage_timing"):
                 runtime_stage_probe.accept(timing, ended_ns)
         elapsed_ms = (ended_ns - started_ns) // 1_000_000
+        if request.method == "GET" and response.status_code == 200:
+            endpoint = request.endpoint
+            if (
+                endpoint in {"task", "raft_action_task", "raft_action_reports-summary"}
+                or (endpoint == "report_overview" and request.args.get("summary") == "true")
+            ):
+                response.headers.add("Server-Timing", f"app;dur={elapsed_ms}")
         if elapsed_ms < slow_requests.MIN_APP_MS:
             return response
         record = {
