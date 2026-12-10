@@ -549,6 +549,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
+  const [accessFailure, setAccessFailure] = useState(null)
   const needsYou = useNeedsYou(project, revision, showNeedsYou, accessAttempt)
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
@@ -557,6 +558,26 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const page = useLoadedPages('/reports', { ...filters, summary: true }, revision, {
     keepErrorWhilePending: showNeedsYou, cacheScope: accessAttempt,
   })
+  const reportQuery = queryPath('/reports', filters)
+  const summaryDenied = [401, 403, 404].includes(page.error?.status)
+  const needsYouDenied = [401, 404].includes(needsYou.error?.status)
+  const accessError = summaryDenied ? page.error : needsYouDenied && needsYou.error
+  const checkingAccess = page.pending || (showNeedsYou && needsYou.pending)
+  const accessConfirmed = !checkingAccess && page.data && !page.error
+    && (!showNeedsYou || (needsYou.data && !needsYou.error))
+
+  // Keep the denial visible across filter changes until both scoped reads succeed.
+  useLayoutEffect(() => {
+    if (accessFailure && accessFailure.query !== reportQuery) {
+      setAccessFailure({ ...accessFailure, query: reportQuery })
+      checkAccess(attempt => attempt + 1)
+    } else if (accessError && (showNeedsYou || accessFailure)) {
+      if (accessError !== accessFailure?.error) setAccessFailure({ query: reportQuery, error: accessError })
+    } else if (accessFailure && accessConfirmed) {
+      setAccessFailure(null)
+    }
+  }, [accessConfirmed, accessError, accessFailure, reportQuery, showNeedsYou])
+
   const showOtherProjectRequests = !needsYou.pending || Boolean(needsYou.data || needsYou.error)
   const otherProjectRequestCount = viewer && project && showOtherProjectRequests ? page.data?.other_project_request_count : 0
   const { data: projectLinks } = useResource(project ? `/projects/${encodeURIComponent(project)}/links` : null, revision)
@@ -568,10 +589,10 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     if (!initialLoading && !bodyShown) setBodyShown(true)
   }, [initialLoading, bodyShown])
   useLayoutEffect(() => {
-    if (page.pending || page.error || !retryFocus.current) return
+    if (accessFailure || page.pending || page.error || !retryFocus.current) return
     if (!retryFocus.current.isConnected && document.activeElement === document.body) heading.current?.focus({ preventScroll: true })
     retryFocus.current = null
-  }, [heading, page.error, page.pending])
+  }, [accessFailure, heading, page.error, page.pending])
   const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Active assignees'
   const empty = watching ? 'Watch a person, DRI, ticket, or goal to see updates here.' : view === 'all' ? 'No assignees.'
     : 'No active assignees.'
@@ -604,13 +625,13 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     retryFocus.current = document.activeElement
     checkAccess(attempt => attempt + 1)
   }
-  if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
-  const summaryDenied = [401, 403, 404].includes(page.error?.status)
-  const needsYouDenied = [401, 404].includes(needsYou.error?.status)
-  if (showNeedsYou && (summaryDenied || needsYouDenied)) {
-    const denied = summaryDenied ? page : needsYou
-    return <ResourceStatus resource={{ ...denied, retry: retryAccess }} label="reports" />
+  const blocked = accessFailure || (showNeedsYou && accessError)
+  if (blocked) {
+    return <ResourceStatus resource={{
+      error: accessError || accessFailure?.error, pending: checkingAccess, retry: retryAccess,
+    }} label="reports" />
   }
+  if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
       {(showNeedsYou || otherProjectRequestCount > 0) &&

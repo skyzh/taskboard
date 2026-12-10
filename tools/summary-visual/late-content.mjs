@@ -115,6 +115,34 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await page.unroute(linksRoute)
   }
 
+  const noAccess = { status: 403, json: { error: 'Access changed' } }
+  const activeSummary = await holdResponse(page, '/reports', noAccess, { view: 'active' })
+  const allSummary = await holdResponse(page, '/reports', noAccess, { view: 'all' })
+  const needsRoute = url => url.pathname.endsWith('/api/v1/notifications/needs-you')
+  await page.route(needsRoute, route => route.fulfill(needsResponse))
+  try {
+    const personalRow = page.getByRole('link', { name: /A delayed report/ })
+    const denied = page.getByText('Access changed', { exact: false })
+    await visit(reports)
+    await activeSummary.received
+    await personalRow.waitFor()
+    activeSummary.release()
+    await denied.waitFor()
+    await personalRow.waitFor({ state: 'detached' })
+    await reportFilter.click()
+    await allSummary.received
+    await denied.waitFor()
+    assert.equal(await personalRow.count(), 0)
+    await checkFocusAndOverflow(reportFilter)
+    allSummary.release()
+    await page.getByRole('button', { name: 'Retry', exact: true }).waitFor()
+    assert.equal(await personalRow.count(), 0)
+  } finally {
+    await activeSummary.clear()
+    await allSummary.clear()
+    await page.unroute(needsRoute)
+  }
+
   const inbox = 'inbox?project=T'
   const emptyInbox = { json: { items: [], next_cursor: null } }
   const inboxHistory = url => url.pathname.endsWith('/api/v1/notifications/inbox') && url.searchParams.get('state') === 'history'
