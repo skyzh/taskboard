@@ -167,6 +167,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 10, 18:00–00:00 UTC · Reports watcher queries and board revision.** Reports reads Local DRI watcher leases for the displayed page together. Board revision checks seek to the latest event visible to the reader. The revision hash and watcher states keep their existing meaning.
+
 - **December 10, 06:00–12:00 UTC · Shared Ask list.** After updating, signed-in viewers can open **Inbox → All asks** to read Questions and Decisions on tickets they can access. Agents can read the same list with `tasks --shared shared-asks --scope all`. Verify the project picker and a Ring 1 list with a test member and nonmember. Personal Questions and their actions continue in Inbox.
 
 - **December 10 · Goal dates in Reports Summary.** Dated Goals show a “Due” label and the same short date style as completed Reviews. Calendar deadlines keep their saved day in every board time zone. Review timestamps still follow the selected board time zone.
