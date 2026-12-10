@@ -4,7 +4,7 @@ from contextlib import closing
 from functools import partial
 import sqlite3
 
-from taskboard_server import external_agents, personal_agents, wake_reports
+from taskboard_server import external_agents, github_wait_watcher, personal_agents, wake_reports
 from tasks_attachments import BYTE_SCHEMA, METADATA_SCHEMA
 from tasks_goal_review_receipts import upgrade as upgrade_goal_review_receipts
 from tasks_goals import migrate_goal_tickets
@@ -27,6 +27,7 @@ TABLES = (
     "project_maintenance", "release_batches", "release_events",
     "release_tasks", "release_changelogs", "merge_candidates", "board_principals", "project_admin_grants", "project_owner_grants", "personal_agent_instructions", "local_dris", "external_agent_enrollments",
     "board_assignee_imports", "board_project_goals", "board_standing_goals", "board_goal_milestones", "task_goals",
+    "github_wait_watcher_scopes", "github_wait_watcher_receipts",
     "goal_review_times", "cue_pauses", "stalled_cue_acknowledgments",
     "goal_outcomes", "goal_outcome_work", "goal_outcome_schedules", "goal_outcome_runs", "goal_review_receipts",
     "goal_recurring_review_imports", "review_clock_handoffs",
@@ -122,6 +123,9 @@ def copy_snapshot(source, tables, settings, connection):
         destination.execute(BYTE_SCHEMA)
     if "external_agent_enrollments" in tables:
         destination.execute(external_agents.SCHEMA)
+    if "github_wait_watcher_scopes" in tables:
+        for statement in github_wait_watcher.SCHEMA:
+            destination.execute(statement)
     if "external_wake_reports" in tables:
         destination.execute(wake_reports.SCHEMA)
     counts = {}

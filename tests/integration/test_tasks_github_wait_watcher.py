@@ -1,0 +1,164 @@
+"""Replay standalone GitHub wait delivery through the shared service handlers."""
+
+from contextlib import closing
+import json
+import unittest
+from unittest.mock import patch
+from uuid import UUID
+
+import tasks_core as ledger
+import tasks_extensions as extensions
+from tasks_github import GitHubReader, RefreshDeferred
+from tasks_github_extensions import refresh
+from tasks_storage import write
+from taskboard_server.github_wait_watcher import ENROLLMENT, LOOKUP, SUBMIT
+
+import test_tasks_service as service
+
+
+ENROLL = "/api/v1/external-agents"
+PROJECT = "T"
+REPOSITORY = "example/board"
+WAIT_AT = "2030-04-01T17:00:00Z"
+MERGED_AT = "2030-04-01T17:01:00Z"
+COMMIT = "a" * 40
+
+
+class GitHubWaitWatcherTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def setUp(self):
+        self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        self.now = WAIT_AT
+        clock = patch.object(ledger, "timestamp", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.reads = []
+        self.metadata = {"state": "closed", "merged": True, "merge_commit_sha": COMMIT, "merged_at": MERGED_AT}
+        self.reader = GitHubReader(transport=self.provider)
+        self.configured = extensions.configuration(json.dumps({PROJECT: {extensions.EVENTS: {
+            "repository": REPOSITORY, "merge": {},
+        }}}))
+        self.app = self.board.app(None if self.postgres_dsn else self.reader,
+                                  portal_reader=True, project_extensions=self.configured,
+                                  github_wait_watcher_project=PROJECT,
+                                  project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        self.manager, _ = self.board.login(self.app, "Sam")
+        self.owner, self.owner_id = self.board.login(self.app, "Avery")
+        self.reviewer, self.reviewer_id = self.board.login(self.app, "Blake")
+        self.anonymous = self.app.test_client()
+        self.board.call(self.manager, "/api/v1/projects", method="POST", json={"prefix": "OPS", "title": "Operations"})
+
+    def provider(self, request):
+        self.reads.append(request.full_url)
+        return 200, {}, self.metadata
+
+    def enroll(self, status=201, **fields):
+        return self.board.call(self.manager, ENROLL, method="POST", status=status, json={
+            "project": PROJECT, "repository": REPOSITORY, "name": "Sample merge watcher",
+            "actions": sorted(ENROLLMENT), **fields,
+        }).json
+
+    def exchange(self, claim, status=200):
+        return self.board.call(self.anonymous, ENROLL + "/claim", method="POST", status=status,
+                               json={"claim": claim}).json
+
+    def call(self, action, token, *, data=None, params=None, status=200):
+        return self.board.call(self.anonymous, f"{ENROLL}/actions/{action}",
+                               headers={"Authorization": f"Bearer {token}"},
+                               method="POST" if data is not None else "GET", query_string=params,
+                               status=status, **({"json": data} if data is not None else {})).json
+
+    def wait(self, pull):
+        url = f"https://github.com/{REPOSITORY}/pull/{pull}"
+        board, owner = self.board, self.owner
+        ticket = board.action(owner, "create-task", {"title": "Use the verified export", "step": "Check the pull request."})[
+            "receipt"].split()[0]
+        board.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the exact source."})
+        board.action(owner, "link-github", {"id": ticket, "github_url": url})
+        note = "Wait for the exact merge."
+        attempt = board.action(owner, "propose-wait", {
+            "id": ticket, "attempt_key": str(UUID(int=pull)), "reviewer": self.reviewer_id,
+            "wait": {"github": {"pull": url, "event": "merged"}, "note": note,
+                     "trigger": {"event": "The pull request merges", "actor": "GitHub", "evidence": "The landed SHA",
+                                 "work_now": "Review the fixture result"}},
+        })["attempt_id"]
+        board.action(self.reviewer, "record-wait-verdict", {
+            "id": ticket, "attempt_id": attempt, "verdict": "pass", "note": "Checked the source.", "url": url,
+        })
+        wait_event = board.action(owner, "advance-task", {"id": ticket, "transition": "wait",
+                                                          "wait_attempt_id": attempt, "note": note})["wait_event_id"]
+        return {"ticket": ticket, "wait_event_id": wait_event, "repository": REPOSITORY, "pull": pull,
+                "event": "pull-merged", "merge_sha": COMMIT, "provider_at": MERGED_AT, "event_id": f"merged:{COMMIT}"}
+
+    def activity(self, data):
+        return self.board.action(self.owner, "task-activity", query_string={"id": data["ticket"]})["items"]
+
+    def assert_one_release(self, submitted, approved):
+        activity = self.activity(submitted)
+        source, = [event for event in activity if event.get("context", {}).get("merge_commit") == COMMIT]
+        ready, = [event for event in activity if event.get("context", {}).get("confirmed_blocker_event") == submitted["wait_event_id"]]
+        self.assertEqual((source["id"], ready["id"]), (approved["source_event_id"], approved["ready_event_id"]))
+        self.assertEqual((ready["actor"], ready["context"]["verified_github_wait"]["owner"]), ("Taskboard", self.owner_id))
+
+    def test_exact_receipt_survives_ready_and_stock_refresh(self):
+        self.enroll(status=403, repository="example/other")
+        self.enroll(status=403, project="OPS")
+        self.enroll(status=400, actions=["context", LOOKUP, "task"])
+        enrolled = self.enroll()
+        token = self.exchange(enrolled["claim"])["token"]
+        self.assertEqual(self.call("context", token)["repository"], REPOSITORY)
+        self.call("task", token, params={"id": "T-1"}, status=403)
+        submitted = self.wait(17)
+        selection = {"repository": REPOSITORY, "pull": 17}
+        self.assertEqual(self.call(LOOKUP, token, params=selection)["items"], [
+            {key: submitted[key] for key in ("ticket", "wait_event_id")},
+        ])
+        self.now = MERGED_AT
+        self.call(SUBMIT, token, data={**submitted, "repository": "example/other"}, status=403)
+        self.call(SUBMIT, token, data={**submitted, "ticket": "OPS-1"}, status=403)
+        self.call(SUBMIT, token, data={**submitted, "wait_event_id": 9999}, status=409)
+        self.assertEqual(self.reads, [])
+        if self.postgres_dsn:
+            self.call(SUBMIT, token, data=submitted, status=503)
+            with closing(self.board.connect()) as db, write(db):
+                source = db.execute("SELECT id FROM sources WHERE target = ?", (f"https://github.com/{REPOSITORY}/pull/17",)).fetchone()["id"]
+                extensions.save_status(db, source, "merged", MERGED_AT, merge_commit=COMMIT, merged_at=MERGED_AT)
+        else:
+            with patch.object(self.reader, "read_metadata", side_effect=RefreshDeferred("Fictional shared budget")):
+                self.call(SUBMIT, token, data=submitted, status=503)
+        self.call(SUBMIT, token, data={**submitted, "provider_at": "2030-04-01T17:02:00Z"}, status=409)
+        # Ignore the first application response and recover it by retry after Ready.
+        self.call(SUBMIT, token, data=submitted)
+        self.assertEqual(self.call(LOOKUP, token, params=selection)["items"], [])
+        receipt = self.call(SUBMIT, token, data=submitted)
+        self.assertEqual(receipt["disposition"], "applied")
+        self.call(SUBMIT, token, data={**submitted, "provider_at": "2030-04-01T17:02:00Z"}, status=409)
+        with closing(self.board.connect()) as db:
+            result = refresh(db, self.reader, self.configured, board_url=service.ORIGIN + service.BASE)
+            self.assertEqual(result["errors"], [])
+        self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
+        self.assert_one_release(submitted, receipt)
+        self.now = "2030-04-01T18:02:00Z"
+        self.call(SUBMIT, token, data=submitted, status=401)
+        claim_url = f"{ENROLL}/{enrolled['id']}/claim"
+        new_claim = self.board.call(self.manager, claim_url, method="POST", json={}).json["claim"]
+        token = self.exchange(new_claim)["token"]
+        self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
+        self.board.call(self.manager, f"{ENROLL}/{enrolled['id']}", method="DELETE")
+        self.call(SUBMIT, token, data=submitted, status=401)
+
+    def test_existing_stock_release_produces_a_single_watcher_disposition(self):
+        token = self.exchange(self.enroll()["claim"])["token"]
+        submitted = self.wait(19)
+        self.now = MERGED_AT
+        with closing(self.board.connect()) as db:
+            result = refresh(db, self.reader, self.configured, board_url=service.ORIGIN + service.BASE)
+            self.assertEqual(result["errors"], [])
+        receipt = self.call(SUBMIT, token, data=submitted)
+        self.assertEqual(receipt["disposition"], "already-applied")
+        self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
+        self.assert_one_release(submitted, receipt)

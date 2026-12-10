@@ -585,14 +585,18 @@ def verified_merge(db, source_id, item, expected, client):
     return at
 
 
-def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, release_wait=True):
-    evidence = {
+def pull_merge_evidence(item, commit, at):
+    return {
         "kind": "pull-merged", "at": at, "note": f"GitHub merged pull request #{item.number}.",
         "links": [("GitHub pull request", item.url)],
         "context": {"merge_commit": commit, "github_source": item.url,
                     "github_repository": repository(item), "github_activity_id": f"github:pull-merged:{item.number}"},
     }
-    return extensions.record(db, task_id, source_id, f"merged:{commit}", evidence, actions, release_wait=release_wait)
+
+
+def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, release_wait=True):
+    return extensions.record(db, task_id, source_id, f"merged:{commit}", pull_merge_evidence(item, commit, at),
+                             actions, release_wait=release_wait)
 
 
 def observe_metadata(db, source, item, metadata, settings, checked_at, *, update_status=True):

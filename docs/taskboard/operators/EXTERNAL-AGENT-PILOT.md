@@ -19,6 +19,16 @@ before relying on the enrollment. To suspend Team DRI enrollment and token
 access, remove `TASKS_TEAM_DRI_PROJECT` from the service configuration and
 redeploy it. The enrollment identities and ledger history are preserved.
 
+## Standalone GitHub merge watcher
+
+An operator can configure `TASKS_GITHUB_WAIT_WATCHER_PROJECT` for one public project with an enabled [GitHub Events merge rule](../GITHUB-EXTENSIONS.md). The enrollment manager creates the watcher through `POST /api/v1/external-agents`. Include `project`, `name`, the rule’s lowercase `repository`, and the three actions `context`, `github-wait-targets`, and `submit-github-wait-event`. Exchange the claim and rotate or revoke this bearer through the endpoints below. `context` returns its enrolled repository. Taskboard checks the repository grant and active project rule on each action.
+
+The watcher deploys independently and uses its bearer over HTTPS. For an observed merge, call `GET /api/v1/external-agents/actions/github-wait-targets?repository=owner/repo&pull=42`. The response lists the matching current reviewed merge waits, each with `ticket` and `wait_event_id`. Send one `POST /api/v1/external-agents/actions/submit-github-wait-event` per target. The JSON body includes the two wait fields, `repository`, numeric `pull`, `event` set to `pull-merged`, the full `merge_sha`, canonical UTC `provider_at` from GitHub, and `event_id` formed as `merged:<merge_sha>`.
+
+Taskboard checks the saved provider confirmation or verifies the merge through its configured GitHub reader. PostgreSQL boards use the confirmation saved by their scheduled GitHub extension. A new exact match returns `applied` with `source_event_id` and `ready_event_id`. `already-applied` includes the equivalent stock release. A changed wait can return `superseded`, and old verified evidence can return `not-applicable`. The watcher can release the specified wait to Ready. The existing extension shares the same merge observation identity and applies its configured actions when it records the observation.
+
+Store the request until a terminal disposition is recorded. After a lost response, repeat the identical POST, including its wait event ID, even if lookup no longer lists that wait. HTTP 409 can indicate mismatched evidence or a wait that changed. A merge verification outage or shared read-budget refusal returns 503 for retry. Advance the delivery cursor only after settlement. Reissue an expired or revoked bearer before reading any receipt. On an isolated board, verify a Ready receipt, an exact retry, and a denied request outside the enrolled repository before enabling a real watcher.
+
 ## Earlier pilot API
 
 All paths below are relative to the board URL.
