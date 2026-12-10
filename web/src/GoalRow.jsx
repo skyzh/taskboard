@@ -135,7 +135,7 @@ function observePriorityTitle(heading) {
   return () => observer.disconnect()
 }
 
-export default function GoalRow({ goal, href, projectName, showCreated, summary = false, heading: Heading = 'h2' }) {
+export default function GoalRow({ goal, href, projectName, showCreated, summary = false, heading: Heading = 'h2', onOpen }) {
   const heading = useRef(null)
   const titleText = goal.title || goal.summary
   const hasPriority = goal.priority === 'high' || goal.priority === 'low'
@@ -161,7 +161,7 @@ export default function GoalRow({ goal, href, projectName, showCreated, summary 
       <span className="goal-row-heading-text">
         {ticket && <><BoardLink className="goal-row-ticket ticket-id" href={taskHref(ticket)}
           aria-label={`Open goal ticket ${ticket}`}>{ticket}</BoardLink>{' '}</>}
-        {href ? <BoardLink className="goal-row-title" href={href}>{titleContent}</BoardLink> : titleContent}
+        {href ? <BoardLink className="goal-row-title" href={href} onClick={onOpen}>{titleContent}</BoardLink> : titleContent}
       </span>
       <PriorityCue priority={goal.priority} />
     </Heading>

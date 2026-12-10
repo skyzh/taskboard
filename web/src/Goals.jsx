@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
 import { BackLink, BoardLink, useBoardLocation, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
@@ -743,7 +743,7 @@ function goalReceiptHref(evidence) {
 }
 
 export function GoalListRow({ goal, href, signedIn, projectName, original, showCreated, showState,
-  heading, headingId, children }) {
+  heading, headingId, children, onOpen }) {
   const ticket = original ? goal.key : goal.legacy_ticket
   const review = signedIn ? goal.latest_review : null
   const receipt = goalReceiptHref(review)
@@ -751,7 +751,8 @@ export function GoalListRow({ goal, href, signedIn, projectName, original, showC
   const lastActivity = !review?.at && (goal.last_activity_at || goal.last_completed_at)
   const mode = goal.idle_advance?.enabled ? (ticket ? 'keep exploring' : 'Advance when idle') : null
   const title = <MarkdownInline text={goal.title || goal.summary} links={false} />
-  return <OverviewListRow heading={heading} headingId={headingId} title={href ? <BoardLink href={href}>{title}</BoardLink> : title}>
+  return <OverviewListRow heading={heading} headingId={headingId}
+    title={href ? <BoardLink href={href} onClick={onOpen}>{title}</BoardLink> : title}>
     <div className="goal-list-meta">
       <ReportGoalHealth status={goal.health_status} assessment={goal.assessment} showReview={false} />
       {goal.deadline_missed && !Object.hasOwn(goal, 'health_status') && <strong>Deadline missed</strong>}
@@ -828,6 +829,10 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const order = goalSortOptions.some(([value]) => value === sort) ? sort : ''
   const route = { agent, from, status: requestedStatus, sort: order }
   const selected = ticket || goalId || legacy
+  const listHref = goalsHref(project, null, route)
+  const listElement = useRef(null)
+  const listHeading = useRef(null)
+  const returnFocus = useRef(null)
   const summaryScope = projectFilters(project)
   const watching = from === 'watching' && Boolean(agent)
   const list = useResource(!selected ? queryPath('/goals', { project }) : null, revision)
@@ -880,11 +885,49 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: Boolean(activityEvent), preserveHash: true })
   }, [activityEvent, canonicalHref, navigate])
   const showsList = !selected && list.data && (!watching || activity.data)
+  useLayoutEffect(() => {
+    const previous = returnFocus.current
+    if (!previous) return
+    if (previous.listHref !== listHref || (selected && selected !== previous.record)) {
+      returnFocus.current = null
+      return
+    }
+    if (selected) {
+      // Invalidate the settled list while its request is disabled on detail.
+      // Back must wait for a fresh list even at the same board revision.
+      if (!previous.refreshRequested) {
+        previous.refreshRequested = true
+        list.retry()
+      }
+      return
+    }
+    if (list.pending || activity.pending) return
+    const frame = window.requestAnimationFrame(() => {
+      returnFocus.current = null
+      const focused = document.activeElement
+      if (focused !== document.body && focused !== listHeading.current) return
+      const link = Array.from(listElement.current?.querySelectorAll('a[href]') || [])
+        .find(item => item.getAttribute('href') === previous.href)
+      if (!link) {
+        listHeading.current?.focus()
+        return
+      }
+      link.focus({ preventScroll: true })
+      window.scrollBy(0, link.getBoundingClientRect().top - previous.offset)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [activity.pending, list.pending, list.retry, listHref, selected])
+
+  function rememberGoal(event, record) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const link = event.currentTarget
+    returnFocus.current = { href: link.getAttribute('href'), record, listHref, offset: link.getBoundingClientRect().top }
+  }
   const context = new URLSearchParams(detailContext)
   const fromSearch = ticketSearchOrigin(context)
   const fromDecision = context.has('decision-request')
   const backLink = <BackLink className="back-link" href={fromSearch ? searchHref(fromSearch)
-    : fromDecision ? decisionsHref(context.get('decision-scope')) : goalsHref(project, null, route)}>
+    : fromDecision ? decisionsHref(context.get('decision-scope')) : listHref}>
     {fromSearch ? 'Back to Search results' : fromDecision ? 'Return to Inbox' : 'Back to Goals'}
   </BackLink>
   const sharedTicketHeading = Boolean((showsDetail && detail.ticket) || fallbackTicket)
@@ -909,7 +952,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
         Back to Reports
       </BackLink>}
     {!showsDetail && !fallbackTicket && <div className={`page-heading${!selected && !from ? ' goal-list-heading' : ''}`}>
-      <h1 id="reports">Goals</h1>
+      <h1 id="reports" ref={listHeading} tabIndex={selected ? undefined : -1}>Goals</h1>
     </div>}
     <ResourceStatus resource={list} label="goals" />
     <ResourceStatus resource={detailRead} label="goal" />
@@ -954,14 +997,15 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
             <ChevronDown size={14} aria-hidden="true" focusable="false" />
           </span></label>
         </div>
-        {items.length > 0 ? <ul className="goal-activity-list" role="list" aria-label="Goal outcomes">
+        {items.length > 0 ? <ul ref={listElement} className="goal-activity-list" role="list" aria-label="Goal outcomes">
           {items.map(goal => {
             const source = goal.goal_id ? goal.ticket : goal.key
+            const href = source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)
             const Row = signedIn ? GoalRow : GoalListRow
             return <Row key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
               original={!goal.goal_id} projectName={project ? undefined : projectName(goal.project)}
               showCreated={order === 'created'} showState={filter === 'all'}
-              href={source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)} />
+              href={href} onOpen={event => rememberGoal(event, source || goal.goal_id)} />
           })}
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">
           {filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}

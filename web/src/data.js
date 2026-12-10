@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { isBackendError } from './boardAvailability.js'
 import { useTrackPageRefresh } from './readFeedback.js'
 
@@ -281,6 +281,7 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false, inte
 export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true, retryOnRecovery = true } = {}) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
+  const retry = useCallback(() => setAttempt(value => value + 1), [])
 
   useEffect(() => {
     if (!path) return
@@ -308,10 +309,9 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
   useTrackPageRefresh(trackRefresh && pending, data !== undefined || retryError)
   useEffect(() => {
     if (!retryOnRecovery || !current || !isBackendError(lastError)) return
-    const retry = () => setAttempt(value => value + 1)
     boardReads.addEventListener('recover', retry)
     return () => boardReads.removeEventListener('recover', retry)
-  }, [current, lastError, retryOnRecovery])
+  }, [current, lastError, retry, retryOnRecovery])
 
   return {
     data,
@@ -319,7 +319,7 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
     lastError,
     retryError,
     pending,
-    retry: () => setAttempt(value => value + 1),
+    retry,
   }
 }
 
