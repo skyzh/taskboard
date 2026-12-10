@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkGoalAlignment } from './goal-alignment.mjs'
 import { checkLateContent } from './late-content.mjs'
+import { checkReadSlot } from './read-slot.mjs'
 
 const [module, url, evidence, ...layouts] = process.argv.slice(2)
 const { chromium, devices, webkit } = await import(pathToFileURL(module).href)
@@ -81,6 +82,7 @@ for (const engine of [chromium, webkit]) {
           await delayed.close()
         }
       }
+      if (layout === 'desktop' || layout === 'compact') await checkReadSlot(browser, url, evidence, layout)
     }
     console.log(`Headless ${engine.name()} ${browser.version()}: ${engineLayouts.join(', ')}`)
   } finally {
