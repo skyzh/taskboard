@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 10, 06:00–12:00 UTC · Knowledge filing after creation.** On the updated board, create an unfiled entry. The advisory appears in reading view. Open **Edit knowledge entry** to find **File in a Knowledge area**. Close Edit to confirm the form is hidden and the advisory is still available. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)
+
 - **December 5, 12:00–18:00 UTC · Knowledge area choices and advisories.** After updating the board and CLI, create a disposable Knowledge entry in an existing area. Create another without an area and check the guidance for filing it later. As an eligible writer, move a teammate's disposable entry and verify the advisory before saving in the browser or with the CLI receipt. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
 - **December 5, 12:00–18:00 UTC · Global Knowledge graph.** Sign in, enable **Show Knowledge graph on this browser** under **Settings → Appearance**, and open **Global graph** in **Brain**. Check the graph in the current project, then choose **All projects** to see the entries and linked tickets you can access across projects. Focus a node link to hear its connections. [Change](https://github.com/skyzh/taskboard/pull/1078)

@@ -302,6 +302,29 @@ test('Knowledge exposes Archive through edit mode even when Archive is the only 
   }
 })
 
+test('an unfiled Knowledge creation receipt keeps placement behind entry Edit', () => {
+  const entry = { id: 1, key: 'T-1', project: 'T', title: 'Runbook', sources: [] }
+  const advisory = 'This entry is unfiled.'
+  const props = { session: {}, verified: true, search: 'Runbook', entry: entry.key, onChanged() {} }
+  function render(editing, canPlace = true, overrides = {}) {
+    fixture.pages['/knowledge'] = { data: { items: [{ ...entry, can_place: canPlace, ...overrides }] } }
+    fixture.state = [true, { id: entry.key, advisory }, '', editing]
+    return renderToStaticMarkup(React.createElement(Knowledge, props))
+  }
+  try {
+    const reading = render(false)
+    assert.match(reading, /role="status">This entry is unfiled\./)
+    assert.match(reading, /aria-label="Edit knowledge entry" aria-pressed="false"/)
+    assert.doesNotMatch(reading, /<summary>File in a Knowledge area<\/summary>/)
+    assert.match(render(true), /<summary>File in a Knowledge area<\/summary>/)
+    assert.doesNotMatch(render(true, false), /Edit knowledge entry|File in a Knowledge area/)
+    assert.doesNotMatch(render(true, true, { area_entries: [] }), /Edit knowledge entry|File in a Knowledge area/)
+  } finally {
+    delete fixture.pages['/knowledge']
+    fixture.state = []
+  }
+})
+
 test('Knowledge shows writer controls without granting withdrawal or archive rights', () => {
   const entry = { id: 3, key: 'OPS-3', project: 'OPS', title: 'Fictional guide', sources: [],
     can_place: true, can_assign_maintenance_dri: true, can_apply_stage: true, can_add_activity: true,
