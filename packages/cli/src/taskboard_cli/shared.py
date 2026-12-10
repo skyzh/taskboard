@@ -19,7 +19,7 @@ from taskboard_client.wake_text import (
 )
 from taskboard_client.work import PEER_ASK
 
-from .ask_hook import check_ask
+from .ask_hook import COMMAND as ASK_CHECKER_COMMAND, check_ask
 from . import attachments
 
 AGENT_PROMPT_LABELS = {
@@ -335,6 +335,38 @@ def advisory_confirmation(args, flag):
     }
 
 
+def checks_human_wait(board, data):
+    if not os.environ.get(ASK_CHECKER_COMMAND) or data.get("force") or data.get("automation"):
+        return False
+    recipient = data.get("on")
+    if not recipient:
+        return False
+    if is_stable_person_id(recipient, "human"):
+        return True
+    # Assignee search matches names, so an exact legacy ledger key may only
+    # appear in the unfiltered project roster.
+    project, _ = projects.identifier(data["id"])
+    return any(person["kind"] == "human" and person["id"] == recipient
+               for person in board.pages("assignees", {"project": project}))
+
+
+def check_redirect_ask(board, args, data, actor, ask_evidence):
+    question = board.invoke("task", {"id": data["id"]})["task"]
+    try:
+        check_ask("redirect-decision", data["id"], question["note"], recipient=args.on,
+                  options=question["context"].get("choices") or None, evidence=ask_evidence or None)
+    except ValueError:
+        if args.request_key and any(
+            item["action"] == "redirect-decision" and item["actor"] == actor
+            and item["context"].get("ask_submission", {}).get("key") == args.request_key
+            for item in board.pages("task-activity", {"id": data["id"]})
+        ):
+            # The signed server still decides whether the submitted fields
+            # exactly match the saved redirect. A replay cannot send a new one.
+            return
+        raise
+
+
 def shared_write(board, args, *, context):
     command = args.command
     ask_evidence = evidence(args)
@@ -624,9 +656,11 @@ def shared_write(board, args, *, context):
     data.update(transition_override(args))
     for flag in ("force_delivery", "force_text", "confirm_long_park"):
         data.update(advisory_confirmation(args, flag))
-    if command == "assign-human":
+    if command == "assign-human" or (command == "wait" and checks_human_wait(board, data)):
         check_ask(command, data["id"], data["note"], recipient=args.on, details=data.get("details"),
-                  options=args.option or None, evidence=ask_evidence or None)
+                  options=getattr(args, "option", None) or None, evidence=ask_evidence or None)
+    elif command == "redirect-decision" and os.environ.get(ASK_CHECKER_COMMAND):
+        check_redirect_ask(board, args, data, context["actor"]["id"], ask_evidence)
     elif command == PEER_ASK and args.change == "create":
         check_ask(command, data["id"], data["note"], recipient=args.recipient, evidence=ask_evidence or None)
     elif command == "escalate-wait-cycle":
