@@ -1317,8 +1317,11 @@ def change_task(db, args, links, *, automation=None):
         if replacing_human_wait and task["waiting_on"] != args.on:
             command = "redirect-decision"
         args = argparse.Namespace(**{**vars(args), "command": command})
-    if args.command in ("unpark", "park", "remind") and parked_for_recurrence(db, task, projects.row_project(task)):
-        raise ValueError("This ticket is parked for recurrence. Change the next run or cancel its recurrence.")
+    if args.command in ("unpark", "park", "remind"):
+        if has_started_ticket_review(db, task):
+            raise ValueError("Use Complete review to finish this started recurring Review.")
+        if parked_for_recurrence(db, task, projects.row_project(task)):
+            raise ValueError("This ticket is parked for recurrence. Change the next run or cancel its recurrence.")
     if args.command == "done" and has_live_ticket_recurrence(db, args.id):
         raise ValueError("Use Complete review to finish this recurring run, or cancel recurrence to finish the ticket.")
     if args.command in ("done", "transfer") and peer_asks.find(db, task["id"]):
@@ -1413,6 +1416,8 @@ def change_task(db, args, links, *, automation=None):
         definition = ticket_recurrence_definition(db, task["id"])
         if definition is not None and definition["state"] != "canceled":
             run = tasks_recurring.active_review(db, definition["id"])
+            if tasks_recurring.started_review_for_task(run, task):
+                raise ValueError("Use Complete review to finish this started recurring Review.")
             if run is not None and run["ready_event_id"] == task["event_id"]:
                 start_at = timestamp()
                 if not run["due_at"] <= start_at < run["deadline_at"]:
@@ -2865,6 +2870,13 @@ def has_live_ticket_recurrence(db, number):
     return definition is not None and definition["state"] != "canceled"
 
 
+def has_started_ticket_review(db, task):
+    definition = ticket_recurrence_definition(db, task["id"])
+    return definition is not None and definition["state"] != "canceled" and tasks_recurring.started_review_for_task(
+        tasks_recurring.active_review(db, definition["id"]), task,
+    )
+
+
 def parked_for_recurrence(db, task, project):
     if task["state"] != "parked":
         return False
@@ -2982,9 +2994,12 @@ def issue_recurring_review(db, definition, due, as_of):
         return None
     if (reviewed := tasks_recurring.last_review_at(db, number)) is not None and reviewed >= due:
         return None
+    active = tasks_recurring.active_review(db, number)
+    if tasks_recurring.started_review_for_task(active, task):
+        return None
     handoff = task
     if task["state"] != "parked":
-        expired = tasks_recurring.active_review(db, number)
+        expired = active
         if (expired is None or expired["task_id"] != linked or expired["deadline_at"] > due
                 or expired["started_at"] is not None):
             return None
@@ -3011,16 +3026,34 @@ def issue_recurring_review(db, definition, due, as_of):
 def complete_recurring_review(db, args, links):
     definition = tasks_recurring.owned(db, args.id, args.by)
     series = tasks_recurring.review_ticket(db, args.id)
-    run = tasks_recurring.active_review(db, args.id)
-    if series is None or series["task_id"] is None or run is None:
+    if series is None or series["task_id"] is None:
         raise ValueError("This schedule has no outstanding reusable review.")
     task = get_task(db, series["task_id"])
     if task["dri"] != args.by or projects.row_project(task) != recurring_project(db, definition, None):
         raise PermissionError("The schedule and reusable ticket must have the same owner and project.")
-    if task["state"] != "in_progress" or run["started_at"] is None:
+    ready_event_id = getattr(args, "review_ready_event_id", None)
+    details = getattr(args, "details", None)
+    if ready_event_id is not None:
+        saved = db.execute(
+            """SELECT events.note, events.context, events.links
+               FROM recurring_review_runs AS run JOIN events ON events.id = run.completed_event_id
+               WHERE run.definition_id = ? AND run.ready_event_id = ? AND events.task_id = ?""",
+            (args.id, ready_event_id, task["id"]),
+        ).fetchone()
+        if saved is not None:
+            if (saved["note"] != args.note or event_context(saved).get("activity_details") != details
+                    or json.loads(saved["links"]) != [list(link) for link in links]):
+                raise ValueError("This recurring Review already has a saved outcome.")
+            return f"{projects.row_reference(task)} · Recurring review already recorded"
+    run = tasks_recurring.active_review(db, args.id)
+    if ready_event_id is not None and (run is None or run["ready_event_id"] != ready_event_id):
+        raise ValueError("This recurring Review is no longer current. Read the current recurrence before completing it.")
+    if not tasks_recurring.completable_review(run, task):
         raise ValueError("Start the recurring ticket within its scheduled window before recording the completed review.")
+    if task["state"] != "in_progress" and ready_event_id is None:
+        raise ValueError("Supply the Review Ready event ID from the current recurrence to recover this started Review.")
     context = {"recurring": f"R-{args.id}", "due_at": run["due_at"], "recurring_review_completed": True}
-    if (details := getattr(args, "details", None)) is not None:
+    if details is not None:
         context["activity_details"] = details
     outcome = record(db, task["id"], "park", args.by, "parked", args.note, None, links, context,
                      resource_roster=getattr(args, "resource_roster", None))
@@ -3064,14 +3097,18 @@ def release_due_deferrals(db, as_of):
           AND json_extract(events.context, '$.defer_until') <= ? {ordinary_only}
         ORDER BY json_extract(events.context, '$.defer_until'), events.id
     """, (as_of,)).fetchall()
+    released = []
     for task in rows:
+        if task["state"] == "parked" and has_started_ticket_review(db, task):
+            continue
         task = activity_deletions.redact_handoff(db, task)
         recheck = task["state"] == "waiting"
         record(db, task["id"], "unpark", "Taskboard", "ready",
                f"Recheck {task['waiting_on']}. {task['note']}" if recheck else task["note"],
                None, json.loads(task["current_links"]),
                {"deferred_event_id": task["event_id"], **({"wait_recheck": True} if recheck else {})}, at=as_of)
-    return [projects.row_reference(task) for task in rows]
+        released.append(projects.row_reference(task))
+    return released
 
 
 def save_task(db, path, args, links, *, committed_events=None):

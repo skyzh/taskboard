@@ -518,12 +518,16 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     ticket_recurrence.add_argument("--next-at", metavar="UTC", help="First scheduled occurrence in UTC.")
     ticket_recurrence.add_argument("--review-time", metavar="HH:MM", help="Daily Pacific review time for a goal.")
     ticket_recurrence.add_argument("--note", type=nonblank)
+    ticket_recurrence.add_argument("--review-ready-event-id", type=int,
+                                   help="Exact Review Ready event ID when completing or retrying.")
     add_details_flag(ticket_recurrence)
     add_link_flag(ticket_recurrence)
     review = commands.add_parser("complete-recurring-review", help="Record the outcome and park the reusable ticket.")
     review.add_argument("id", type=recurrence_id)
     review.add_argument("note", type=nonblank)
     review.add_argument("--by", type=nonblank)
+    review.add_argument("--review-ready-event-id", type=int,
+                        help="Exact Review Ready event ID when completing or retrying.")
     add_details_flag(review)
     add_link_flag(review)
     tick = commands.add_parser("recurring-tick", help="Issue due recurring work as a project manager or ledger operator.")

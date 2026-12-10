@@ -946,6 +946,100 @@ class RecurringFixtureTest(unittest.TestCase):
         app = fixture.app(portal_reader=True)
         replay_ticket_recurrence(self, fixture, app, lambda: closing(fixture.connect()))
 
+    def test_started_review_survives_legacy_park_and_exact_retry(self):
+        fixture = self.signed_board()
+        app = fixture.app(portal_reader=True)
+        owner, owner_key = fixture.login(app, "Avery")
+        peer, _ = fixture.login(app, "Blake")
+        with closing(fixture.connect()) as db, write(db):
+            tasks_projects.register(db, "LAB", "Sample Lab", owner_key)
+        with patch("tasks_core.timestamp", return_value=ZERO):
+            created = fixture.action(owner, "recurring-add", {
+                "project": "LAB", "key": "sample", "title": "Review sample", "step": "Read the sample.",
+                "cadence_hours": 4, "next_at": FOUR,
+            })
+        ticket = created["ticket"]
+        schedule = created["receipt"].split()[0]
+        path = f"/api/v1/tasks/{ticket}"
+
+        def tick(at):
+            with patch("tasks_core.timestamp", return_value=at):
+                return fixture.action(owner, "recurring-tick", {"project": "LAB"})
+
+        def start(at):
+            with patch("tasks_core.timestamp", return_value=at):
+                fixture.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Read the sample."})
+
+        self.assertEqual(tick(FOUR)["issued"], 1)
+        start("2026-11-20T04:05:00Z")
+        active = fixture.call(owner, path).json
+        ready_event = active["recurrence"]["review_ready_event_id"]
+        self.assertFalse(active["can_edit_parking"])
+        with patch("tasks_core.timestamp", return_value="2026-11-20T04:10:00Z"):
+            for transition in ("park", "remind"):
+                fixture.action(owner, "advance-task", {
+                    "id": ticket, "transition": transition, "note": "Resume the sample later.",
+                    "defer_until": "2026-11-20T04:40:00Z",
+                }, status=409)
+        self.assertEqual(fixture.call(owner, path).json["task"]["event_id"], active["task"]["event_id"])
+
+        # Restore the timeline an older server could have persisted during an interrupted review.
+        with closing(fixture.connect()) as db, write(db):
+            number = tasks_projects.resolve(db, ticket)
+            parked_event = tasks_core.record(
+                db, number, "park", owner_key, "parked", "Resume the sample later.", None, [],
+                {"defer_until": "2026-11-20T04:40:00Z"}, at="2026-11-20T04:10:00Z",
+            )
+            self.assertEqual(tasks_core.release_due_deferrals(db, EIGHT), [])
+        fixture.provider = service_fixture.FixtureRaft()
+        owner, _ = fixture.login(fixture.app(portal_reader=True), "Avery")
+        self.assertEqual(tick(EIGHT)["issued"], 0)
+        parked = fixture.call(owner, path).json
+        self.assertEqual(parked["task"]["state"], "parked")
+        self.assertEqual(parked["recurrence"]["review_ready_event_id"], ready_event)
+        self.assertNotIn("review_ready_event_id", fixture.call(peer, path).json.get("recurrence", {}))
+        note = "Recovered the review and matched the sample."
+        payload = {"change": "complete", "note": note, "review_ready_event_id": ready_event}
+        fixture.call(owner, path + "/recurrence", method="POST", json={"change": "complete", "note": note}, status=409)
+        fixture.call(owner, path + "/recurrence", method="POST", json={**payload, "review_ready_event_id": ready_event + 1},
+                     status=409)
+        # An older scheduler might also have released the ordinary reminder.
+        with closing(fixture.connect()) as db, write(db):
+            tasks_core.record(db, number, "unpark", "Taskboard", "ready", "Resume the sample later.", None, [],
+                              {"deferred_event_id": parked_event}, at="2026-11-20T08:01:00Z")
+        recovery = fixture.call(owner, path).json
+        self.assertNotIn("start", recovery["transition_actions"])
+        self.assertEqual(recovery["recurrence"]["review_ready_event_id"], ready_event)
+        fixture.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Start again."}, status=409)
+        with patch("tasks_core.timestamp", return_value="2026-11-20T08:15:00Z"):
+            code, output, errors = fixture.shared_cli(
+                owner, "ticket-recurrence", ticket, "complete", "--note", note,
+                "--review-ready-event-id", str(ready_event),
+            )
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("Recurring review recorded", output)
+        completed = fixture.call(owner, path).json
+        self.assertEqual(completed["recurrence"]["last_reviewed_at"], "2026-11-20T08:15:00Z")
+        self.assertEqual(completed["recurrence"]["next_at"], TWELVE)
+
+        self.assertEqual(tick(TWELVE)["issued"], 1)
+        start("2026-11-20T12:05:00Z")
+        next_run = fixture.call(owner, path).json
+        next_event = next_run["recurrence"]["review_ready_event_id"]
+        self.assertNotEqual(next_event, ready_event)
+        retry = fixture.call(owner, path + "/recurrence", method="POST", json=payload).json
+        self.assertIn("already recorded", retry["receipt"])
+        fixture.call(owner, path + "/recurrence", method="POST", json={**payload, "note": "Different outcome."},
+                     status=409)
+        self.assertEqual(fixture.call(owner, path).json["task"]["event_id"], next_run["task"]["event_id"])
+        with patch("tasks_core.timestamp", return_value="2026-11-20T12:15:00Z"):
+            fixture.call(owner, f"/api/v1/schedules/{schedule}/complete-review", method="POST",
+                         json={"note": "The next sample matched.", "review_ready_event_id": next_event})
+            summary = fixture.action(owner, "recurring-show", query_string={"ticket": ticket})
+        self.assertEqual(summary["next_at"], SIXTEEN)
+        self.assertEqual([(row["due_at"], row["status"]) for row in summary["recent_occurrences"]],
+                         [(TWELVE, "completed_on_time"), (EIGHT, "missed"), (FOUR, "completed_late")])
+
     def test_signed_ticket_recurrence_reversal(self):
         fixture = self.signed_board()
         app = fixture.app(portal_reader=True)

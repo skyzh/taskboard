@@ -2220,9 +2220,12 @@ def create_app(
             ownership = ["reopen"]
         advisory = ledger.reassign_advisory(task, key) if "reassign" in ownership else None
         recurring_park = ledger.parked_for_recurrence(db(), task, project)
+        started_review = (live_recurrence and task["state"] in ("ready", "in_progress")
+                          and ledger.has_started_ticket_review(db(), stored))
         transition_actions = [
             step for step in ledger.PROJECT_WRITER_TRANSITIONS
             if step not in ("park", "remind") and (step != "done" or not live_recurrence)
+            and (step != "start" or not started_review)
             and task["state"] in ledger.TRANSITIONS[step][0]
         ] if not recurring_park and ordinary and task["dri"] and (owns or collaborator) else []
         if allowed and ordinary and not task["dri"] and not recurring_park:
@@ -2253,6 +2256,7 @@ def create_app(
                 not recurring_park and not is_note and bool(task["dri"])
                 and (owns or collaborator) and not result["goal"]
                 and task["state"] in ledger.TRANSITIONS["park"][0]
+                and not started_review
             ),
             "can_confirm_blocker": not is_note and (editable or collaborator)
             and has_verifiable_blocker(task["state"], task["context"]),
@@ -2788,7 +2792,7 @@ def create_app(
             state = {"active": "active", "paused": "paused", None: "unset"}[saved["state"]]
             return {**saved, "receipt": f"{saved['ticket']} · Goal reminder {state}"}
         optional = {"enable": {"cadence_hours", "next_at"}, "resume": {"cadence_hours", "next_at"},
-                    "complete": {"note", "details", "url", "label", "force_text"}}
+                    "complete": {"note", "details", "url", "label", "force_text", "review_ready_event_id"}}
         if data.keys() - {"id", "change"} - optional.get(change, set()):
             raise RequestError("Remove fields that do not apply to this recurrence action.")
         fields = {}
@@ -2797,15 +2801,22 @@ def create_app(
             if change == "enable" or "cadence_hours" in data:
                 fields["cadence_hours"] = integer(data.get("cadence_hours"), "Cadence hours")
         if change == "complete":
-            fields = activity_text(data, "done")
+            fields = recurring_completion_fields(data)
         return mutate("ticket-recurrence", actor, data, id=number, change=change, **fields)
 
+    def recurring_completion_fields(data):
+        fields = activity_text(data, "done")
+        if "review_ready_event_id" in data:
+            fields["review_ready_event_id"] = integer(data["review_ready_event_id"], "Review Ready event ID")
+        return fields
+
     def complete_recurring(actor, identifier, data, *, ticket=None):
+        fields = recurring_completion_fields(data)
         if ticket is not None:
             return mutate("ticket-recurrence", actor, data, id=task_number(ticket), change="complete",
-                          **activity_text(data, "done"))
+                          **fields)
         number = record_id(identifier, "R-", "Recurring ID")
-        return mutate("complete-recurring-review", actor, data, id=number, **activity_text(data, "done"))
+        return mutate("complete-recurring-review", actor, data, id=number, **fields)
 
     def change_ownership(actor, number, data):
         task = ledger.find_task(db(), number)
@@ -4872,7 +4883,9 @@ def create_app(
     @app.post("/api/v1/schedules/<number>/complete-review")
     def recurring_schedule_review(number):
         actor = current_actor(write=True, required=True)
-        return complete_recurring(actor, number, json_body({"note", "details", "label", "url"}, writing=True))
+        return complete_recurring(actor, number, json_body(
+            {"note", "details", "label", "url", "review_ready_event_id"}, writing=True,
+        ))
 
     @app.post("/api/v1/schedules/maintenance")
     def maintenance_schedule():
@@ -5383,7 +5396,10 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/recurrence")
     def task_recurrence(number):
         actor = current_actor(write=True)
-        data = json_body({"change", "cadence_hours", "next_at", "review_time", "note", "details", "url", "label"}, writing=True)
+        data = json_body(
+            {"change", "cadence_hours", "next_at", "review_time", "note", "details", "url", "label",
+             "review_ready_event_id"}, writing=True,
+        )
         return change_ticket_recurrence(actor, task_number(number), data)
 
     def stage_knowledge(actor, source, entry, data):

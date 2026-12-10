@@ -387,7 +387,7 @@ function CompleteScheduleReview({ schedule, onChanged }) {
       <summary>Complete review</summary>
       <form className="schedule-review-form" onSubmit={event => {
         event.preventDefault()
-        save({ note: note.trim() })
+        save({ note: note.trim(), review_ready_event_id: schedule.review_ready_event_id })
       }} data-reload-blocked={pending || Boolean(note)}>
         <label>Review outcome
           <textarea rows="3" required value={note} disabled={pending} onChange={event => setNote(event.target.value)} />
@@ -488,7 +488,8 @@ function ScheduleDetail({ data, projects, onChanged }) {
     <>
       <section className="panel schedule-panel" aria-label="Schedule details">
         <ScheduleSummary schedule={schedule} project={projectTitle(projects, project)} />
-        {schedule.can_complete_review === true && <CompleteScheduleReview schedule={schedule} onChanged={onChanged} />}
+        {schedule.can_complete_review === true && <CompleteScheduleReview
+          key={schedule.review_ready_event_id} schedule={schedule} onChanged={onChanged} />}
         {editable === true && <ScheduleControls project={project} schedule={schedule}
           ownerChoices={kind === 'maintenance' ? ownerChoices : undefined} onChanged={onChanged} />}
       </section>
