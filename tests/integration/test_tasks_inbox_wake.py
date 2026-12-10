@@ -368,3 +368,22 @@ class InboxWakeTest(service.BackendTestCase):
             inbox_event_summary((InboxWakeItem("ready", "T-1", "ready: private text"),))
         with self.assertRaises(ValueError):
             inbox_event_summary(())
+
+    def test_summary_budget_counts_utf16_units_at_transport_boundary(self):
+        items = tuple(InboxWakeItem("ready", f"T-{index}", f"ready:{index}",
+                                    title="🚀" * 72, blocker_ticket=f"T-{index + 3}", checklist_blocker=True)
+                      for index in range(1, 4))
+        refs = tuple((item.ticket, f"taskboard-inbox-{'a' * 64}:{position:06d}")
+                     for position, item in enumerate(items))
+        prefix = inbox_event_summary(items, ready_refs=refs, guidance="x").removesuffix("x")
+        room = 2000 - len(prefix.encode("utf-16-le")) // 2
+        prompt = "雲" * (room - 2) + "🚀"
+        expected = prefix + prompt
+        self.assertEqual(len(expected.encode("utf-16-le")) // 2, 2000)
+        self.assertEqual(inbox_event_summary(items, ready_refs=refs, guidance=prompt), expected)
+
+        shortened = inbox_event_summary(items, ready_refs=refs, guidance=prompt + "x")
+        self.assertLessEqual(len(shortened.encode("utf-16-le")) // 2, 2000)
+        self.assertTrue(shortened.endswith(prompt + "x"))
+        self.assertNotIn("🚀" * 72, shortened)
+        self.assertTrue(all(reference in shortened for _, reference in refs))
