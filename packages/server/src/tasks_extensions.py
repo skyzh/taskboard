@@ -58,6 +58,14 @@ SCHEMA = (
         observation TEXT NOT NULL,
         PRIMARY KEY (task_id, source_id, observation)
     )""",
+    """CREATE TABLE IF NOT EXISTS github_pending_merge_notifications (
+        task_id BIGINT NOT NULL REFERENCES tasks (id),
+        source_id BIGINT NOT NULL REFERENCES sources (id),
+        observation TEXT NOT NULL,
+        event_id BIGINT NOT NULL REFERENCES events (id),
+        recipient TEXT NOT NULL,
+        PRIMARY KEY (task_id, source_id, observation)
+    )""",
     """CREATE TABLE IF NOT EXISTS extension_notifications (
         event_id INTEGER PRIMARY KEY REFERENCES events (id),
         recipient TEXT NOT NULL REFERENCES board_principals (ledger_key)
@@ -334,21 +342,43 @@ def record_observation(db, task_id, source_id, observation, actor, note, links, 
     return task, event
 
 
-def record(db, task_id, source_id, observation, evidence, actions, *, release_wait=True):
+def notify_dri(db, event, recipient):
+    db.execute(
+        """INSERT INTO extension_notifications (event_id, recipient)
+           SELECT ?, ledger_key FROM board_principals WHERE ledger_key = ? AND kind = 'agent'""",
+        (event, recipient),
+    )
+
+
+def record(db, task_id, source_id, observation, evidence, actions, *, release_wait=True, defer_merge_notification=False):
     context = {"extension": EVENTS, "github_event": evidence["kind"], "provider_at": evidence["at"],
                **evidence["context"]}
     saved = record_observation(
         db, task_id, source_id, observation, ACTOR, evidence["note"], evidence["links"], context,
     )
     if saved is None:
-        return False
+        from tasks_knowledge import is_archived
+
+        if evidence["kind"] != "pull-merged" or not release_wait or defer_merge_notification or is_archived(db, task_id):
+            return False
+        # The watcher observed Waiting. Stock intake can still notify the original DRI for that observation.
+        pending = db.execute(
+            """DELETE FROM github_pending_merge_notifications WHERE task_id = ? AND source_id = ? AND observation = ?
+               RETURNING event_id, recipient""", (task_id, source_id, observation),
+        ).fetchone()
+        if pending is None:
+            return False
+        if actions.notify_dri:
+            notify_dri(db, pending["event_id"], pending["recipient"])
+        return True
     task, event = saved
+    if defer_merge_notification:
+        db.execute("INSERT INTO github_pending_merge_notifications VALUES (?, ?, ?, ?, ?)",
+                   (task_id, source_id, observation, event, task["dri"]))
+        wait_verifier.release_github_wait(db, task, source_id, event, evidence)
+        return True
     if actions.notify_dri:
-        db.execute(
-            """INSERT INTO extension_notifications (event_id, recipient)
-               SELECT ?, ledger_key FROM board_principals WHERE ledger_key = ? AND kind = 'agent'""",
-            (event, task["dri"]),
-        )
+        notify_dri(db, event, task["dri"])
     if release_wait:
         wait_verifier.release_github_wait(db, task, source_id, event, evidence)
     if (actions.complete and task["state"] in ledger.TRANSITIONS["done"][0]

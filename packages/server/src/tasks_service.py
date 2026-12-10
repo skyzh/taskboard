@@ -137,7 +137,7 @@ from taskboard_server.request_fields import (
     writing_text as parse_writing_text,
 )
 from taskboard_server import (
-    external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
+    external_agents, github_wait_watcher, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
     reports_presence, watcher_config,
 )
 from taskboard_server import (
@@ -662,6 +662,7 @@ def create_app(
     external_agent_pilot=False,
     external_agent_manager=None,
     team_dri_project=None,
+    github_wait_watcher_project=None,
     decision_answer_edits=False,
     branding=None,
     source_icon_rules=None,
@@ -729,7 +730,7 @@ def create_app(
             project_admin_subject = str(UUID(project_admin_subject))
         except ValueError as error:
             raise ValueError("Set TASKS_PROJECT_ADMIN_HUMAN_SUBJECT to a verified human subject UUID.") from error
-    if external_agent_pilot and (
+    if (external_agent_pilot or github_wait_watcher_project is not None) and (
         marketplace or local_readonly or not (
             (personal_api_enabled and project_admin_subject is not None)
             or (member_mode is not None and external_agent_manager)
@@ -740,7 +741,9 @@ def create_app(
         if not personal_api_enabled:
             raise ValueError("Team DRI enrollment requires a fixed-server shared board with Raft sign-in.")
         team_dri_project = projects.prefix(team_dri_project)
-    external_agent_auth = external_agent_pilot or team_dri_project is not None
+    if github_wait_watcher_project is not None:
+        github_wait_watcher_project = projects.prefix(github_wait_watcher_project)
+    external_agent_auth = external_agent_pilot or team_dri_project is not None or github_wait_watcher_project is not None
     if personal_agent_tailnet_subject is not None:
         if not personal_api_enabled:
             raise ValueError("Personal Agents tailnet access requires a fixed-server shared board with Raft sign-in.")
@@ -771,6 +774,10 @@ def create_app(
         if viewer_paths.intersection(path.resolve() for _, path in upload_sources):
             raise ValueError("Keep the upload destinations separate from the viewer's snapshot files.")
     project_extensions = project_extensions or {}
+    if github_wait_watcher_project is not None:
+        rule = project_extensions.get(github_wait_watcher_project, {}).get(extensions.EVENTS)
+        if rule is None or rule.merge is None:
+            raise ValueError("Configure a GitHub Events merge rule for the standalone watcher project.")
     webhook_secrets = github_webhooks.configuration(github_webhook_secrets, project_extensions)
     stamp_repositories = {project: settings[extensions.STAMP_REVIEWS]
                           for project, settings in project_extensions.items() if extensions.STAMP_REVIEWS in settings}
@@ -966,6 +973,9 @@ def create_app(
             connection.execute(personal_agents.CLI_SCHEMA)
         if external_agent_auth:
             connection.execute(external_agents.SCHEMA)
+        if github_wait_watcher_project is not None:
+            for statement in github_wait_watcher.SCHEMA:
+                connection.execute(statement)
         if external_agent_pilot:
             connection.execute(wake_reports.SCHEMA)
         if attachment_storage is not None:
@@ -3306,6 +3316,8 @@ def create_app(
     def external_grant_enabled(project, actions):
         if actions == external_agents.TEAM_ACTIONS_VALUE:
             return project == team_dri_project
+        if actions == github_wait_watcher.ENROLLMENT_VALUE:
+            return project == github_wait_watcher_project
         return external_agent_pilot
 
     def project_agent(actor, project):
@@ -9405,7 +9417,7 @@ def create_app(
         return source["id"]
 
     def record_github_merge(actor, number, data):
-        from tasks_github import RefreshDeferred, merge_pull, record_pull_merge, repository, verified_merge
+        from tasks_github import RefreshDeferred, merge_pull, pending_merge_time, record_pull_merge, repository, verified_merge
 
         target = text(data, "merge_url", maximum=400)
         commit = text(data, "merge_commit", maximum=40)
@@ -9419,10 +9431,13 @@ def create_app(
         task = github_task(connection, actor, number)
         source = github_merge_source(connection, number, item.url)
         reference = projects.row_reference(task)
+        at = None
         if extensions.already_recorded(connection, number, source, f"merged:{commit}"):
-            return {"receipt": f"{reference} · Pull request merge already recorded"}
+            at = pending_merge_time(connection, number, source, commit)
+            if at is None:
+                return {"receipt": f"{reference} · Pull request merge already recorded"}
         try:
-            at = verified_merge(connection, source, item, commit, github_reader)
+            at = at or verified_merge(connection, source, item, commit, github_reader)
         except RefreshDeferred as error:
             raise RequestError("GitHub verification is deferred by the shared request budget.", 503) from error
         except LookupError as error:
@@ -10748,6 +10763,10 @@ def create_app(
                 return False
             if person is None:
                 person = profiles.get(connection, principal)
+            if actions == github_wait_watcher.ENROLLMENT_VALUE and github_wait_watcher.scope_repository(
+                connection, project, principal, project_extensions,
+            ) is None:
+                return False
             return project_agent(person, project) and ring1.visible(connection, project, principal)
 
         def manage_board_watcher_config():
@@ -10821,7 +10840,7 @@ def create_app(
         @app.post("/api/v1/external-agents")
         def enroll_external_agent():
             manager = current_actor(write=True, required=True)
-            data = json_body({"project", "name", "principal", "actions", "ring1"})
+            data = json_body({"project", "name", "principal", "actions", "ring1", "repository"})
             project = project_filter(data)
             principal = text(data, "principal", optional=True, maximum=160)
             name = text(data, "name", optional=principal is not None, maximum=100)
@@ -10834,6 +10853,15 @@ def create_app(
                 not isinstance(action, str) or action not in external_agents.ACTION_FIELDS for action in actions
             ) or len(set(actions)) != len(actions):
                 raise RequestError("Provide a printable name and distinct pilot actions.")
+            watcher_enrollment = set(actions) == github_wait_watcher.ENROLLMENT
+            if not watcher_enrollment and ("repository" in data or github_wait_watcher.ACTIONS.keys() & set(actions)):
+                raise RequestError("Use the dedicated GitHub wait watcher enrollment actions and a repository.")
+            repository = None
+            if watcher_enrollment:
+                try:
+                    repository = github_wait_watcher.canonical_repository(data.get("repository"))
+                except github_wait_watcher.Rejected as error:
+                    raise RequestError(str(error), error.status) from error
             if (principal is not None or external_agents.REVIEW_ACTION in actions) and set(actions) != external_agents.TEAM_ACTIONS:
                 raise RequestError("Use the Team DRI work and review actions for this enrollment.")
             if wake_reports.ACTION in actions and not wake_report_scope <= set(actions):
@@ -10848,6 +10876,10 @@ def create_app(
                 raise RequestError("Use a boolean Ring 1 enrollment confirmation.")
             with tasks_storage.write(db()) as connection:
                 require_enrollment_manager(connection, manager, project, ",".join(sorted(actions)))
+                if watcher_enrollment and repository != github_wait_watcher.scope_repository(
+                    connection, project, None, project_extensions,
+                ):
+                    raise RequestError("Choose the active public project's configured GitHub merge repository.", 403)
                 if ring1.private(connection, project) and not admit_ring1:
                     raise RequestError("Confirm enrollment in this Ring 1 project explicitly.", 403)
                 if principal is not None:
@@ -10859,6 +10891,10 @@ def create_app(
                 result = external_agents.enroll(connection, base, project, name, actions, external_now(), principal=principal)
                 if result is None:
                     raise RequestError("This Team DRI already has a Taskboard enrollment. Use its claim rotation.", 409)
+                if watcher_enrollment:
+                    connection.execute("INSERT INTO github_wait_watcher_scopes VALUES (?, ?)",
+                                       (result["principal"], repository))
+                    result["repository"] = repository
                 if board_configured:
                     try:
                         board_watcher_config.bind(connection, result["principal"], name)
@@ -10887,7 +10923,7 @@ def create_app(
                 project = enrolled["project"]
                 require_enrollment_manager(connection, manager, project, enrolled["actions"])
                 if not external_credential_allowed(connection, project, enrolled["principal"], enrolled["actions"]):
-                    raise RequestError("This Team DRI is no longer eligible in the enrolled project.", 403)
+                    raise RequestError("This external enrollment is no longer eligible in its project.", 403)
                 result = external_agents.issue_claim(connection, base, str(identifier), external_now())
                 if result is None:
                     raise NotFound()
@@ -10990,11 +11026,39 @@ def create_app(
             project = grant["project"]
             require_visible_project(db(), project)
             if not external_credential_allowed(db(), project, grant["principal"], grant["actions"], g.actor):
-                raise RequestError("This Team DRI is no longer eligible in the enrolled project.", 403)
+                raise RequestError("This external enrollment is no longer eligible in its project.", 403)
 
             def dispatch_external(action, data):
                 if data.keys() - external_agents.ACTION_FIELDS[action]:
                     raise RequestError("This parameter is outside the external agent pilot.", 403)
+                if action in github_wait_watcher.ACTIONS:
+                    from tasks_github import merge_pull
+
+                    try:
+                        repository = github_wait_watcher.canonical_repository(data["repository"])
+                        pull = github_wait_watcher.pull_number(data["pull"])
+                        item = merge_pull(f"https://github.com/{repository}/pull/{pull}")
+
+                        def require_grant(connection):
+                            active = external_agents.authorize(connection, base, bearer, external_now())
+                            if active is None:
+                                raise github_wait_watcher.Rejected("A current external agent credential is required.", 401)
+                            if (dict(active) != dict(grant) or ring1.dri_removed(connection, project, grant["principal"])
+                                    or github_wait_watcher.scope_repository(connection, project, grant["principal"],
+                                                                            project_extensions) != repository):
+                                raise github_wait_watcher.Rejected("This repository is outside the current watcher grant.", 403)
+
+                        if action == github_wait_watcher.LOOKUP:
+                            with tasks_storage.read(db()) as connection:
+                                require_grant(connection)
+                                return github_wait_watcher.lookup(connection, project, item)
+                        require_grant(db())
+                        return github_wait_watcher.submit(db(), project, grant["principal"], item, data,
+                                                          reader=github_reader, require_grant=require_grant)
+                    except github_wait_watcher.Rejected as error:
+                        raise RequestError(str(error), error.status) from error
+                    except ValueError as error:
+                        raise RequestError(str(error)) from error
                 if "project" in data and data["project"] != project:
                     raise RequestError("Use the external agent's enrolled project.", 403)
                 if "id" in data:
@@ -11070,6 +11134,9 @@ def create_app(
                         "actor": actor_profile(g.actor), "board": base + "/", "project": project,
                         "default_project": project, "actions": granted,
                         "authentication": "external-agent",
+                        **({"repository": github_wait_watcher.scope_repository(db(), project, grant["principal"],
+                                                                               project_extensions)}
+                           if grant["actions"] == github_wait_watcher.ENROLLMENT_VALUE else {}),
                     }
                 if action in {"task", "my-queue"}:
                     return compatible_answer_read(
@@ -11271,6 +11338,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             decision_answer_edits=os.environ.get("TASKS_DECISION_ANSWER_EDITS") == "1",
             external_agent_pilot=os.environ.get("TASKS_EXTERNAL_AGENT_PILOT") == "1",
             team_dri_project=os.environ.get("TASKS_TEAM_DRI_PROJECT"),
+            github_wait_watcher_project=os.environ.get("TASKS_GITHUB_WAIT_WATCHER_PROJECT"),
             external_agent_manager=os.environ.get("TASKS_EXTERNAL_AGENT_MANAGER") or None,
             attachment_storage=tasks_attachments.configured_storage(
                 os.environ.get("TASKS_ATTACHMENT_BACKEND"), os.environ.get("TASKS_ATTACHMENT_DIRECTORY"),
