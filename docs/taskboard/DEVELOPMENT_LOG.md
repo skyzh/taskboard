@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 10, 06:00–12:00 UTC · Ticket detail and Reports Summary timing.** After updating the server, inspect a successful ticket detail or Reports Summary GET in your browser's Network panel or HTTP client. `Server-Timing: app;dur=...` reports whole milliseconds of server application processing through response preparation. Compare it with time to first byte and total request time. The metric includes authentication and response preparation. Client and network time are outside its measurement.
+
 - **December 10, 06:00–12:00 UTC · Project maintenance tickets.** After updating the server, run two due checks in a disposable project. Verify both use the same ticket and each has its own findings and outcome in Activity. Finish the check through **Recurrence → Complete review**. An owner change applies to the next issued check. [Recurring work](SHARED-BOARD.md#recurring-work)
 
 - **December 10, 06:00–12:00 UTC · Offline checklist protection.** Update the operator CLI before running offline writes on SQLite. If a recurring tick or operator write reports a missing or incompatible checklist schema, preserve the ledger and verify a backup or supported migration before retrying. On a disposable copy, verify the write fails and that the ledger bytes and schedule are unchanged. [Database recovery and upgrades](operators/DATABASE-MIGRATIONS.md)
