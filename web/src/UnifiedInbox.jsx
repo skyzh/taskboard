@@ -193,7 +193,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     advance: type !== 'question' && {
       label: 'Read and next', disabled: reading || savingDate, onClick: event => markRead(event, true),
     },
-  } : { primary: showActions && readReceipt ? primary : undefined }
+  } : showActions && history && type !== 'question' ? { primary, keepReadSlot: true } : {}
   const update = kind === 'watched' ? activityHeadline(item) || item.label : kind === 'decision' ? item.note : item.reason
   const deferred = state === 'deferred' && row.remind_on && <span className="unified-inbox-deferral">
     Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time>

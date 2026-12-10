@@ -115,6 +115,7 @@ function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writin
     : readFyi ? 'Read' : closed ? 'Already read' : 'Mark read'
   return <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
     actionableCount={actionableCount ?? null} disabled={busy || deferring} actionBar={{
+      keepReadSlot: readFyi,
       primary(navigating) {
         const cannotRead = disabled || deferring || navigating
         return <MarkReadButton className={readFyi ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
