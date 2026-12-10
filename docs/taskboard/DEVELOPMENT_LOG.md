@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 10, 12:00–18:00 UTC · Global graph on narrow screens.** After updating, open **Brain → Global graph** on a narrow screen with enlarged text. Switch projects, enter a Knowledge key and choose **Focus**, then use **Show overview**. The controls wrap within the dialog so they stay reachable without horizontal scrolling.
+
 - **December 10, 12:00–18:00 UTC · Knowledge relationships.** With **Show Knowledge graph on this browser** enabled, reopen a Knowledge entry to see links from its content, Related tasks, saved Sources, and staged work in **Graph view**. In **Brain → Global graph**, choose a project or **All projects**. Use **Next entries** to browse the overview, or enter a Knowledge key and choose **Focus** to page through all its visible relationships. On Project T, check T-3856 in its local graph and the Global graph with All projects selected.
 
 - **December 10, 06:00–12:00 UTC · Ticket detail and Reports Summary timing.** After updating the server, inspect a successful ticket detail or Reports Summary GET in your browser's Network panel or HTTP client. `Server-Timing: app;dur=...` reports whole milliseconds of server application processing through response preparation. Compare it with time to first byte and total request time. The metric includes authentication and response preparation. Client and network time are outside its measurement.
