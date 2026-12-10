@@ -1081,6 +1081,12 @@ def create_app(
         code = "TRANSITION_CONFIRMATION_REQUIRED"
         return jsonify(error=str(error), code=code, feedback=override_feedback(code, str(error), "force")), 409
 
+    @app.errorhandler(ledger.ParkLimitExceeded)
+    def park_limit(error):
+        return jsonify(error=str(error), code=error.code, max_park_hours=error.max_park_hours,
+                       latest_park_at=error.latest_park_at,
+                       feedback=action_feedback("error", error.code, str(error), field="defer_until")), 409
+
     @app.errorhandler(ledger.ParkAdvisoryConfirmationRequired)
     def park_advisory(error):
         return jsonify(error=str(error), code=error.code, suggested_latest_at=error.suggested_latest_at,
@@ -2706,7 +2712,7 @@ def create_app(
         except DecisionAskReplay as replay:
             return replay.response
         except (RequestError, ledger.TransitionConfirmationRequired, ledger.TextLengthConfirmationRequired,
-                ledger.ParkAdvisoryConfirmationRequired, peer_asks.DeliveryConfirmationRequired):
+                ledger.ParkLimitExceeded, ledger.ParkAdvisoryConfirmationRequired, peer_asks.DeliveryConfirmationRequired):
             raise
         except ledger.DependencyCycle as error:
             raise wait_cycle_conflict(actor, error.path) from error
@@ -9821,6 +9827,7 @@ def create_app(
                 "watcher_health_reports": True,
                 "watcher_cue_pauses": True,
                 "can_create_project": project_admin_access(db(), actor),
+                "attachments_enabled": attachment_storage is not None,
                 "default_project": profile["project"] if profile is not None else projects.default_project(db()),
             }
             if profile is not None:

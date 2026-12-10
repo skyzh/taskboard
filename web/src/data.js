@@ -57,6 +57,10 @@ export async function request(path, { signal, cache, body, method = body ? 'POST
       if (error.code === 'PARK_ADVISORY_CONFIRMATION_REQUIRED' && Number.isFinite(Date.parse(data.suggested_latest_at))) {
         error.suggestedLatestAt = data.suggested_latest_at
       }
+      if (error.code === 'PARK_LIMIT_EXCEEDED' && Number.isFinite(Date.parse(data.latest_park_at))
+          && Number.isSafeInteger(data.max_park_hours) && data.max_park_hours > 0) {
+        error.parkLimit = { latestAt: data.latest_park_at, hours: data.max_park_hours }
+      }
       if (response.status === 409 && error.code === 'WAIT_DEPENDENCY_CYCLE') {
         error.waitCycle = { path: data.path, escalation: data.escalation }
       }

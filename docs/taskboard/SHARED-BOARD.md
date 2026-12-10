@@ -916,6 +916,8 @@ the Tasks CLI.
 
 Set a return trigger when you park ordinary work. Use `park --until <timestamp-with-offset>` for an exact time or `park --review-on T-2 --review-criteria 'What to check'` for a dependency review. For shared ordinary work, `park --review-after YYYY-MM-DD` schedules midnight at the start of the Pacific date. The Park action saves the next step and trigger together. Use [Waiting on or a Decision](USING.md#park-work-with-a-return-trigger) for a blocker that must act first.
 
+If the date exceeds the project’s [maximum Park time](ADVANCED-SETTINGS.md), choose the reported cutoff or an earlier time. The browser displays the cutoff in the selected time zone. The signed CLI returns the UTC time for `--until`. The rejected request leaves the previous return trigger in place.
+
 The dependency review appears in the owner's Inbox and in
 `./tasks readiness` after the source ticket records a completion,
 an accepted squash merge, or an explicit feature deferral. Routine Activity
