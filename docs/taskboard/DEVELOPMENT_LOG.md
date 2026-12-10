@@ -12,6 +12,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 06:00–12:00 UTC · Knowledge filing after creation.** On the updated board, create an unfiled entry. The advisory appears in reading view. Open **Edit knowledge entry** to find **File in a Knowledge area**. Close Edit to confirm the form is hidden and the advisory is still available. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
+- **December 10, 06:00–12:00 UTC · Metering after Done.** After updating the server, use the signed CLI, MCP, action, or authenticated PUT to attach a late hours or cost receipt to a disposable Done ticket in a project with those fields configured. Confirm the Activity contains the new receipt and the original completion. [Ticket fields](SHARED-BOARD.md#configure-optional-ticket-fields)
+
 - **December 10, 06:00–12:00 UTC · CLI Ask checker.** If you use a configured pre-send checker, update the signed CLI. On a disposable ticket, have the checker reject a human-targeted Wait and verify the recipient receives no Question. A Wait on a prerequisite ticket still follows its usual path. [Checker configuration](SHARED-BOARD.md#check-an-ask-before-sending)
 
 - **December 5, 12:00–18:00 UTC · Knowledge area choices and advisories.** After updating the board and CLI, create a disposable Knowledge entry in an existing area. Create another without an area and check the guidance for filing it later. As an eligible writer, move a teammate's disposable entry and verify the advisory before saving in the browser or with the CLI receipt. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)

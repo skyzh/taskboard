@@ -437,6 +437,10 @@ aggregates contain no ticket attribution and do not supply ticket cost.
 A correction produces a new Activity receipt. Authorized viewers can recover
 the earlier value and evidence from
 `GET /api/v1/tasks/LAB-42/ticket-fields?event=EVENT_ID`.
+After a ticket is Done, authorized writers can record or correct measured or
+estimated `agent_hours` and `agent_cost` through the CLI, MCP, signed action,
+or authenticated PUT. These receipts require a ticket-linked evidence URL and
+preserve the original completion. Ordinary edits still require reopening.
 The read-only portal hides field values and evidence.
 
 ### Pilot an independent check before Done

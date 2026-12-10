@@ -8031,7 +8031,7 @@ class TasksServiceTest(BackendTestCase):
         app = self.app(portal_reader=True, project_roster={self.provider.people["Avery"]["sub"]: "Avery"})
         avery, avery_id = self.login(app, "Avery")
         blake, blake_id = self.login(app, "Blake")
-        sam, _ = self.login(app, "Sam")
+        sam, sam_id = self.login(app, "Sam")
         observer = app.test_client()
         self.cli("register-project", "T", "Taskboard", "--dri", avery_id)
         self.cli("register-project", "OPS", "Operations", "--dri", blake_id)
@@ -8043,6 +8043,8 @@ class TasksServiceTest(BackendTestCase):
              "prompt": "Count verified worker effort once.", "source": "recorded_workers"},
             {"key": "agent_cost", "label": "Agent cost", "kind": "money",
              "prompt": "Use only a ticket-linked usage receipt."},
+            {"key": "parts_cost", "label": "Parts cost", "kind": "money",
+             "prompt": "Record the parts invoice."},
         ]
         self.call(blake, route, method="PUT", json={"fields": fields}, status=403)
         self.call(observer, route, status=401)
@@ -8056,7 +8058,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn("ticket_fields", self.call(avery, "/api/v1/tasks/OPS-1").json)
         task_path = "/api/v1/tasks/T-1"
         detail = self.call(sam, task_path).json["ticket_fields"]["fields"]
-        self.assertEqual([item["method"] for item in detail], ["unknown", "unknown"])
+        self.assertEqual([item["method"] for item in detail], ["unknown", "unknown", "unknown"])
         amount = {"field": "agent_cost", "method": "measured", "coverage": "complete",
                   "value": "0", "currency": "USD", "basis": "Provider waived the entire run charge.",
                   "url": "https://example.test/project-receipt"}
@@ -8083,9 +8085,8 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.action(avery, "set-ticket-field", {"id": "T-1", **amount}), first)
         self.action(avery, "advance-task", {"id": "T-1", "transition": "done", "note": "Complete."})
         self.assertEqual(self.action(avery, "set-ticket-field", {"id": "T-1", **amount}), first)
-        self.action(avery, "set-ticket-field", {"id": "T-1", **amount, "basis": "Changed evidence."}, status=409)
         detail = self.call(sam, task_path).json
-        hours, cost = detail["ticket_fields"]["fields"]
+        hours, cost, _ = detail["ticket_fields"]["fields"]
         self.assertEqual((hours["value"], hours["method"], hours["coverage"]), ("2700", "measured", "partial"))
         self.assertEqual((cost["value"], cost["method"], cost["coverage"]), ("0", "measured", "complete"))
         self.assertEqual(detail["task"]["state"], "done")
@@ -8097,23 +8098,61 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn(amount["url"], self.call(observer, task_path + "/activity").get_data(as_text=True))
         old_path = task_path + f"/ticket-fields?event={first['event_id']}"
         self.call(observer, old_path, status=401)
+        fields_path = task_path + "/ticket-fields"
+        activity_path = task_path + "/activity?detail=all"
+        before = self.call(avery, activity_path).json["items"]
+        duration = {"field": "agent_hours", "method": "measured", "coverage": "partial", "value": "2700",
+                    "basis": "Final worker receipts with overlapping runs counted once.",
+                    "url": "https://example.test/t-1/worker-time"}
+        corrected = {
+            **amount, "value": "0.045", "method": "estimated", "coverage": "partial",
+            "basis": "Corrected estimate for the one metered worker.",
+            "url": "https://example.test/t-1/metered-cost",
+        }
+        self.action(blake, "set-ticket-field", {"id": "T-1", **duration}, status=403)
+        self.action(avery, "set-ticket-field", {"id": "T-1", **duration, "url": None}, status=400)
+        self.action(avery, "set-ticket-field", {"id": "T-1", **amount, "field": "parts_cost"}, status=409)
+        self.action(avery, "set-ticket-field", {
+            "id": "T-1", "field": "agent_cost", "method": "unknown", "basis": "Receipt missing.",
+        }, status=409)
+        self.call(observer, fields_path, method="PUT", json=corrected, status=401)
+        hours_receipt = self.action(avery, "set-ticket-field", {"id": "T-1", **duration})
+        self.assertEqual(self.action(avery, "set-ticket-field", {"id": "T-1", **duration}), hours_receipt)
+        correction = self.call(sam, fields_path, method="PUT", json=corrected).json
+        self.assertEqual(self.call(sam, fields_path, method="PUT", json=corrected).json, correction)
+        self.assertNotEqual(first["event_id"], correction["event_id"])
+        for field_input, receipt, actor in ((duration, hours_receipt, avery_id), (corrected, correction, sam_id)):
+            readback = self.call(sam, fields_path + f"?event={receipt['event_id']}").json
+            self.assertEqual(readback["actor"], actor)
+            self.assertEqual(readback["links"][0]["url"], field_input["url"])
+            for key in ("method", "coverage", "value", "basis"):
+                self.assertEqual(readback[key], field_input[key])
+            self.assertEqual(readback["currency"], field_input.get("currency"))
+        old = self.call(sam, old_path).json
+        self.assertEqual((old["value"], old["actor"], old["links"][0]["url"]), ("0", avery_id, amount["url"]))
+        self.call(sam, old_path.replace("T-1", "OPS-1"), status=404)
+        self.action(avery, "edit-task-details", {
+            "id": "T-1", "title": "Changed title", "brief": "Changed brief", "reason": "Try editing Done.",
+        }, status=409)
+        self.action(avery, "edit-checklist", {"id": "T-1", "action": "add", "label": "New step"}, status=409)
+        after = self.call(avery, activity_path).json["items"]
+        self.assertEqual(after[2:], before)
+        self.assertEqual(after[0]["context"]["audit"], {"action": "set-ticket-field", "supersedes": first["event_id"]})
+        self.assertEqual(after[1]["context"]["audit"], {"action": "set-ticket-field"})
+        detail = self.call(sam, task_path).json
+        self.assertEqual(detail["task"]["state"], "done")
+        self.assertFalse(detail["ticket_fields"]["editable"])
+        fields_now = detail["ticket_fields"]["fields"]
+        self.assertEqual([field["event_id"] for field in fields_now[:2]],
+                         [hours_receipt["event_id"], correction["event_id"]])
+        self.assertEqual((fields_now[1]["value"], fields_now[1]["method"]), ("0.045", "estimated"))
+
         self.call(avery, task_path + "/ownership", method="POST", json={
-            "action": "reopen", "reason": "Correct the attached field evidence.",
+            "action": "reopen", "reason": "Move the ticket to the project handling the follow-up.",
         })
         status, output, error = self.shared_cli(avery, "show", "T-1")
         self.assertEqual(status, 0, error)
         self.assertIn("agent_cost · Use only a ticket-linked usage receipt.", output)
-        correction = self.call(sam, task_path + "/ticket-fields", method="PUT", json={
-            **amount, "value": "0.045", "method": "estimated", "coverage": "partial",
-            "basis": "Corrected estimate for the one metered worker.",
-        }).json
-        self.assertNotEqual(first["event_id"], correction["event_id"])
-        old = self.call(sam, old_path).json
-        self.assertEqual((old["value"], old["actor"], old["links"][0]["url"]), ("0", avery_id, amount["url"]))
-        self.call(sam, old_path.replace("T-1", "OPS-1"), status=404)
-        fields_now = self.call(sam, task_path).json["ticket_fields"]["fields"]
-        self.assertEqual((fields_now[1]["value"], fields_now[1]["method"]), ("0.045", "estimated"))
-
         self.cli("register-project", "LAB", "Lab", "--dri", avery_id)
         destination_field = {**fields[1], "label": "Parts cost", "prompt": "Record the parts invoice."}
         self.call(avery, "/api/v1/projects/LAB/ticket-fields", method="PUT", json={"fields": [destination_field]})
@@ -8129,8 +8168,18 @@ class TasksServiceTest(BackendTestCase):
         receipt = self.call(sam, moved_path + f"/ticket-fields?event={destination_receipt['event_id']}").json
         self.assertEqual(receipt["project"], "LAB")
         returned = self.call(avery, moved_path + "/project", method="POST", json={"project": "T"}).json
-        _, restored = self.call(sam, "/api/v1/tasks/" + returned["key"]).json["ticket_fields"]["fields"]
+        _, restored, _ = self.call(sam, "/api/v1/tasks/" + returned["key"]).json["ticket_fields"]["fields"]
         self.assertEqual((restored["project"], restored["value"]), ("T", "0.045"))
+
+        knowledge = self.action(avery, "create-knowledge", {
+            "project": "T", "title": "Fixture evidence", "brief": "Archived Knowledge cannot receive ticket fields.",
+        })["receipt"].split()[0]
+        self.action(avery, "knowledge-archive", {"id": knowledge, "archived": True, "expected_revision": 0})
+        self.action(avery, "set-ticket-field", {"id": knowledge, **duration}, status=404)
+        with closing(self.connect()) as db, transaction(db):
+            mark_private(db, "T", [avery_id, sam_id])
+        self.action(blake, "set-ticket-field", {"id": returned["key"], **duration}, status=404)
+        self.call(blake, f"/api/v1/tasks/{returned['key']}/ticket-fields?event={first['event_id']}", status=404)
 
     def test_manager_keeps_existing_review_wait_and_park_records(self):
         app = self.app()

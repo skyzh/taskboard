@@ -2891,7 +2891,11 @@ def create_app(
                     and prior["links"] == [list(link) for link in links]):
                 event = prior["event_id"]
             else:
-                require_ticket_editable(task)
+                metering_evidence = (
+                    method != "unknown" and ticket_fields.DONE_METERING_KINDS.get(key) == field["kind"]
+                )
+                if not metering_evidence:
+                    require_ticket_editable(task)
                 last = {"supersedes": prior["event_id"]} if prior is not None else {}
                 event = ledger.record(
                     connection, number, "log", actor["ledger_key"], task["state"], "Recorded a ticket field.", None, [],
