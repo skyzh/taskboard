@@ -350,9 +350,10 @@ class ManagedReadySender:
             if self.sampled:
                 return self._sampled_candidate(saved)
             return self.db.execute(
-                ledger.current_tasks_sql(self.db) + """
+                ledger.current_tasks_sql(self.db) + f"""
                 WHERE tasks.dri = ? AND tasks.project_prefix = ? AND events.state = 'ready'
                   AND events.id > ? AND (? IS NULL OR events.id = ?)
+                  AND {projects.cue_event_sql('tasks.project_prefix', 'events.id')}
                   AND (NOT ? OR EXISTS (
                     SELECT 1 FROM wake_log
                     WHERE source_event_id = events.id AND recipient = tasks.dri AND acceptance = 'pending'
@@ -381,7 +382,8 @@ class ManagedReadySender:
                 continue
             if command_ready_claimed(self.db, owner, event):
                 continue
-            return ready if self._receipt_allows_attempt(event, owner) else None
+            if projects.current_cue(self.db, self.scope.project, ready["at"], event=event):
+                return ready if self._receipt_allows_attempt(event, owner) else None
         return None
 
     def _receipt_allows_attempt(self, event, owner):
@@ -399,6 +401,7 @@ class ManagedReadySender:
             row = ledger.find_task(self.db, source["task_id"]) if source else None
             current = (row is not None and row["event_id"] == event and row["state"] == "ready"
                        and row["dri"] == owner and projects.row_project(row) == self.scope.project
+                       and projects.current_cue(self.db, self.scope.project, row["at"], event=event)
                        and self._receipt_allows_attempt(event, owner))
         if current:
             if not self._expired(row, now, saved["first_attempt"], saved["attempts"]):

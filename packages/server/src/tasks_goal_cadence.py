@@ -329,6 +329,8 @@ def _occurrence_slots(db, owner, project, now):
         review_time = daily.get(number)
         if row["state"] == "closed" or not ring1.visible(db, row["project_prefix"], owner):
             continue
+        if not projects.current_cue(db, row["project_prefix"], None, event=row["event_id"]):
+            continue
         ticket = projects.row_reference(row)
         deferred_until = ledger.event_context(row).get("defer_until")
         setup = setups.get(number)
@@ -366,7 +368,7 @@ def _occurrence_slots(db, owner, project, now):
             if due_at is None:
                 continue
             key = intervals.occurrence_key(ticket, due_at)
-        if occurrence_receipt(db, number, key) is None:
+        if occurrence_receipt(db, number, key) is None and projects.current_cue(db, row["project_prefix"], due_at.isoformat()):
             yield 0, {"kind": "review", "ticket": ticket, "key": key, "day": day,
                       "due_at": due_at.isoformat().replace("+00:00", "Z")}
 
@@ -519,6 +521,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
         row for row in goals.goal_rows(db, [owner], project)
         if (row["state"] == "parked" or continues_standing(row))
         and ring1.visible(db, row["project_prefix"], principal)
+        and projects.current_cue(db, row["project_prefix"], None, event=row["event_id"])
         and (not deadlines_only or (row["deadline"] and row["deadline"] <= today))
     ]
     if not active:
@@ -546,7 +549,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
                 continue
         if include_timed and (until := ledger.event_context(row).get("defer_until")):
             due = datetime.fromisoformat(until)
-            if instant >= due:
+            if instant >= due and projects.current_cue(db, row["project_prefix"], until):
                 timed.append((due, {**summary, "kind": "timed", "key": f"timed:{ticket}:{until}", "day": today}))
                 continue
         native_review = setup is not None and setup["review_schedule_id"] is not None
