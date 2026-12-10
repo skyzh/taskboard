@@ -89,3 +89,5 @@
   padding-inline-end: 2.5rem;
 }
 .knowledge-global-graph-heading label { display: inline-flex; align-items: center; gap: .4rem; }
+.knowledge-graph-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block: .4rem; }
+.knowledge-graph-pages input { inline-size: 7rem; max-inline-size: 100%; }
