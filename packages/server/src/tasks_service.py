@@ -4074,6 +4074,16 @@ def create_app(
         with tasks_storage.read(db()) as connection:
             return query(connection).dependency_edges(None, include_details=request.args.get("details") == "true")
 
+    @app.get("/api/v1/tasks/<identifier>/dependency-edges")
+    def ticket_dependency_edges(identifier):
+        current_actor(required=True)
+        with tasks_storage.read(db()) as connection:
+            readings = query(connection)
+            focal = readings.visible_dependency_ticket(task_number(identifier))
+            if focal is None:
+                raise NotFound()
+            return readings.dependency_edges(None, focal=focal)
+
     @app.route("/api/v1/projects/<project>/owners", methods=("GET", "PUT"))
     def project_owners(project):
         write = request.method == "PUT"

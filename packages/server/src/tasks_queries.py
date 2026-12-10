@@ -561,7 +561,7 @@ class BoardQueries:
             }
         return items
 
-    def dependency_edges(self, project, *, goal_id=None, include_details=False):
+    def dependency_edges(self, project, *, goal_id=None, include_details=False, focal=None):
         current, params = self.current_visible_tasks()
         scope = "AND project_prefix = ?" if project is not None else ""
         bindings = (*params, project) if project is not None else params
@@ -570,6 +570,22 @@ class BoardQueries:
         if goal_id is not None:
             scope += " AND id IN (SELECT task_id FROM goal_outcome_work WHERE goal_id = ?)"
             bindings = (*bindings, goal_id)
+        if focal is not None:
+            focal_id = focal["id"]
+            legacy_ref = f"T-{focal_id}" if projects.row_project(focal) == projects.DEFAULT else None
+            # Match modern ticket and checklist waits, moved legacy references and exact peer waits.
+            scope += """ AND state = 'waiting' AND (
+                id = ? OR CAST(json_extract(context, '$.blocked_by') AS TEXT) = ?
+                OR CAST(json_extract(context, '$.ticket_change_wait.source_id') AS TEXT) = ?
+                OR UPPER(waiting_on) IN (
+                    SELECT 'T-' || project_number FROM task_project_aliases
+                    WHERE task_id = ? AND project_prefix = 'T'
+                    UNION ALL SELECT ?
+                )
+                OR EXISTS (SELECT 1 FROM peer_asks WHERE task_id = ?
+                           AND source_task_id = current_tasks.id AND source_wait_event_id = current_tasks.event_id)
+            )"""
+            bindings = (*bindings, focal_id, str(focal_id), str(focal_id), focal_id, legacy_ref, focal_id)
         rows = self.db.execute(
             f"""
             WITH current_tasks AS ({current})
@@ -642,6 +658,8 @@ class BoardQueries:
         for row in rows:
             event_id = row["event_id"]
             kind, target, target_id = dependency(row)
+            if focal is not None and (target_id is None or focal_id not in (row["id"], target_id)):
+                continue
             context = ledger.event_context(row)
             trigger = ticket_wait_trigger(context) if target and kind in ("ticket", "checklist") else None
             show_external = include_details and self.principal is not None and context.get("wait_kind") == "external"

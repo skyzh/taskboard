@@ -24,6 +24,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 18:00–24:00 UTC · Ask rechecks across projects.** After updating the board, open All projects in signed Inbox as the sender of a due Ask. Acknowledge the exact cue from a visible project outside the sender’s default scope, then confirm the receipt matches that cue and any other due rechecks remain available.
 
+- **December 10, 18:00–24:00 UTC · Dependencies for one ticket.** After updating the server, sign in and read `GET /api/v1/tasks/TICKET/dependency-edges` for a disposable ticket with a checklist prerequisite and a dependent in another visible project. Check the waiting ticket and prerequisite on each edge. Verify that unrelated and inaccessible relationships are absent. [Signed read](INTERFACE-PARITY.md)
+
 - **December 10, 12:00–18:00 UTC · Project archive.** Update the board and any separately installed delivery senders before using archive. In **Settings → Projects**, preview and archive a disposable finished project. Confirm its old ticket links still work for authorized readers and that it leaves the active picker and All projects work lists. Restore it from **Archived** and check that its disabled schedules stay paused. [Archive a finished project](SHARED-BOARD.md#archive-a-finished-project)
 
 - **December 10, 12:00–18:00 UTC · Global graph on narrow screens.** After updating, open **Brain → Global graph** on a narrow screen with enlarged text. Switch projects, enter a Knowledge key and choose **Focus**, then use **Show overview**. The controls wrap within the dialog so they stay reachable without horizontal scrolling.
