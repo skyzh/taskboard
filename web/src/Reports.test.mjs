@@ -58,11 +58,11 @@ test('Reports marks only dates before the selected board day overdue', t => {
   ))
   const pacific = render('America/Los_Angeles')
   assert.equal((pacific.match(/<strong>Overdue<\/strong>/g) || []).length, 1)
-  assert.match(pacific, /goal-deadline is-overdue"><time dateTime="2026-11-20">/)
+  assert.match(pacific, /goal-deadline is-overdue"><time dateTime="2026-11-20">Due Nov 20, 2026<\/time>/)
   const utc = render('UTC')
   assert.equal((utc.match(/<strong>Overdue<\/strong>/g) || []).length, 2)
-  assert.match(utc, /goal-deadline is-overdue"><time dateTime="2026-11-21">/)
-  assert.match(utc, /goal-deadline"><time dateTime="2026-11-22">/)
+  assert.match(utc, /goal-deadline is-overdue"><time dateTime="2026-11-21">Due Nov 21, 2026<\/time>/)
+  assert.match(utc, /goal-deadline"><time dateTime="2026-11-22">Due Nov 22, 2026<\/time>/)
 })
 
 test('Reports start the goal metadata row with health, then deadline or latest completed Review', () => {
@@ -81,8 +81,8 @@ test('Reports start the goal metadata row with health, then deadline or latest c
   const assessedGoal = html.match(/<li>.*?<\/li>/g)?.find(row => row.includes('Keep weekly exports accurate'))
   assert.match(assessedGoal, /Keep weekly exports accurate<\/a><div class="report-goal-health"><strong data-status="on_track">On track<\/strong><span class="report-goal-kind">Standing goal<\/span>/)
   assert.match(assessedGoal, /href="#event-60-log">Reviewed <time[^>]*>Nov 17, 2026/)
-  assert.match(html, /Finish the monthly export<\/a><div class="report-goal-health"><strong data-status="overdue">Overdue<\/strong><time dateTime="2026-11-21">2026-11-21<\/time><\/div>/)
-  assert.match(html, /Review the new export<\/a><div class="report-goal-health"><strong data-status="unassessed">Not assessed<\/strong><time dateTime="2099-11-30">2099-11-30<\/time><\/div>/)
+  assert.match(html, /Finish the monthly export<\/a><div class="report-goal-health"><strong data-status="overdue">Overdue<\/strong><time dateTime="2026-11-21">Due Nov 21, 2026<\/time><\/div>/)
+  assert.match(html, /Review the new export<\/a><div class="report-goal-health"><strong data-status="unassessed">Not assessed<\/strong><time dateTime="2099-11-30">Due Nov 30, 2099<\/time><\/div>/)
   assert.equal((html.match(/Overdue/g) || []).length, 1)
   assert.equal((html.match(/Reviewed <time/g) || []).length, 1)
   assert.doesNotMatch(html, /Assessed <time|#event-6[12]-log/)
@@ -90,7 +90,17 @@ test('Reports start the goal metadata row with health, then deadline or latest c
     entry: { owner: 'Avery', goals }, project: 'T', publicPreview: true,
   }))
   assert.match(preview, /Keep weekly exports accurate<\/span><div class="report-goal-health"><span class="report-goal-kind">Standing goal<\/span><\/div>/)
-  assert.match(preview, /Finish the monthly export<\/span><div class="report-goal-health">.*?<time dateTime="2026-11-21">/)
+  assert.match(preview, /Finish the monthly export<\/span><div class="report-goal-health">.*?<time dateTime="2026-11-21">Due Nov 21, 2026<\/time>/)
+
+  const canonical = renderToStaticMarkup(React.createElement(
+    TimeZoneContext.Provider, { value: createTimeZoneFormatters('America/Los_Angeles') },
+    React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals: [
+      { ...goals[1], state: 'open', ticket: 'T-12',
+        latest_review: { at: '2026-11-21T03:00:00Z', event_id: 63 } },
+    ] }, project: 'T' }),
+  ))
+  assert.match(canonical, /<time dateTime="2026-11-21">Due Nov 21, 2026<\/time>/)
+  assert.match(canonical, /href="#event-63-log"[^>]*>Reviewed <time[^>]*>Nov 20, 2026<\/time>/)
 })
 
 test('Reports displays the signed Pending Done status once and leaves the public date fallback intact', t => {
@@ -101,12 +111,12 @@ test('Reports displays the signed Pending Done status once and leaves the public
   }))
   const pendingDone = { ...goal, health_status: 'pending_done' }
   const signed = render(pendingDone)
-  assert.match(signed, /data-status="pending_done">Pending Done<\/strong><time dateTime="2026-11-21">2026-11-21<\/time>/)
+  assert.match(signed, /data-status="pending_done">Pending Done<\/strong><time dateTime="2026-11-21">Due Nov 21, 2026<\/time>/)
   assert.match(signed, /The Goal owner still needs to review the outcome\./)
   assert.doesNotMatch(signed, /Overdue|No review assessment/)
 
   for (const fallback of [render(goal), render(pendingDone, true)]) {
-    assert.match(fallback, /<time dateTime="2026-11-21">2026-11-21<\/time><strong>Overdue<\/strong>/)
+    assert.match(fallback, /<time dateTime="2026-11-21">Due Nov 21, 2026<\/time><strong>Overdue<\/strong>/)
     assert.doesNotMatch(fallback, /Pending Done|still needs to review/)
   }
 })

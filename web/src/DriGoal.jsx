@@ -5,12 +5,17 @@ import { FieldHelp, useFieldGuidance } from './FieldGuidance.jsx'
 import { goalTicketHref } from './projectScope.js'
 import { goalHealthLabels, pendingDoneExplanation, taskHref, TaskLink } from './shared.jsx'
 import { useReportDay } from './ReportTime.jsx'
+import { formatCalendarDate } from './timeZone.js'
 
 export function goalReviewOnlyAdvisory(result) {
   return result?.feedback?.find(item => item.level === 'advisory' && item.code === 'GOAL_REVIEW_ONLY_GUIDANCE')?.message || ''
 }
 
-export function GoalDeadline({ deadline, finished = false, healthStatus }) {
+export function GoalDueDate({ deadline }) {
+  return <time dateTime={deadline}>Due {formatCalendarDate(deadline)}</time>
+}
+
+export function GoalDeadline({ deadline, finished = false, healthStatus, summary = false }) {
   const today = useReportDay()
   if (!deadline) return null
   const pendingDone = !finished && healthStatus === 'pending_done'
@@ -18,7 +23,7 @@ export function GoalDeadline({ deadline, finished = false, healthStatus }) {
   return (
     <>
       <span className={overdue ? 'goal-deadline is-overdue' : 'goal-deadline'}>
-        <time dateTime={deadline}>{deadline}</time>
+        {summary ? <GoalDueDate deadline={deadline} /> : <time dateTime={deadline}>{deadline}</time>}
         {pendingDone && <strong data-status="pending_done">{goalHealthLabels.pending_done}</strong>}
         {overdue && <strong>Overdue</strong>}
       </span>
