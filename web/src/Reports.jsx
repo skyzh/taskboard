@@ -605,8 +605,10 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     checkAccess(attempt => attempt + 1)
   }
   if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
-  const denied = showNeedsYou && [page, needsYou].find(resource => [401, 403, 404].includes(resource.error?.status))
-  if (denied) {
+  const summaryDenied = [401, 403, 404].includes(page.error?.status)
+  const needsYouDenied = [401, 404].includes(needsYou.error?.status)
+  if (showNeedsYou && (summaryDenied || needsYouDenied)) {
+    const denied = summaryDenied ? page : needsYou
     return <ResourceStatus resource={{ ...denied, retry: retryAccess }} label="reports" />
   }
   return (
