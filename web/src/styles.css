@@ -2049,6 +2049,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
   max-inline-size: 36rem;
 }
 .acknowledgment-actions--advance :is(.acknowledgment-advance, .acknowledgment-next) { grid-area: auto; }
+.acknowledgment-actions--advance:has(.acknowledgment-read) .acknowledgment-next { grid-column: -2; }
 .acknowledgment-actions--advance:has(.acknowledgment-advance) .acknowledgment-reply:not([aria-disabled="true"]) {
   background: var(--paper);
   color: var(--ink);
