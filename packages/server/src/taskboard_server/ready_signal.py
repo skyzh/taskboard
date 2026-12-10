@@ -16,6 +16,7 @@ from tasks_core import current_tasks_sql, timestamp
 from tasks_notification_log import outbox_receipt, publish_after_sender
 import tasks_projects as projects
 import tasks_ring1 as ring1
+from tasks_storage import table_columns
 
 
 SCHEMA = (
@@ -71,6 +72,8 @@ def ready_snapshot(ledger_path, owner, after):
         if through < after:
             raise ValueError("Ledger history is behind this outbox. Check the source before continuing.")
         visibility, bindings = ring1.visibility(connection, "tasks.project_prefix", None)
+        if table_columns(connection, "board_settings") and "project_prefix" in table_columns(connection, "tasks"):
+            visibility = f"({visibility}) AND {projects.cue_event_sql('tasks.project_prefix', 'events.id')}"
         rows = connection.execute(
             current_tasks_sql(connection) + f"""
             WHERE tasks.dri = ? AND events.state = 'ready' AND events.id > ? AND {visibility}

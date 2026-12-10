@@ -17038,7 +17038,10 @@ class TasksServiceTest(BackendTestCase):
         viewer = app.test_client()
         self.assertEqual(self.call(viewer, "/api/v1/projects").json, {
             "default_project": "DEV",
-            "items": [{"prefix": "DEV", "title": "Build Team", "dri": None, "can_create_knowledge": False}],
+            "items": [{
+                "prefix": "DEV", "title": "Build Team", "dri": None, "archived_at": None,
+                "can_create_knowledge": False, "can_manage_lifecycle": False,
+            }],
         })
         owner, _ = self.login(app, "Avery")
         self.assertEqual(self.action(owner, "context")["default_project"], "DEV")

@@ -250,7 +250,9 @@ def stage_review(db, entry, stage, actor, *, writer=False):
         raise PermissionError("You need project write access or maintenance permission to review the proposal.")
     resolution = stage["applied_event_id"]
     acknowledgment = stage_acknowledgment(stage)
-    archived = is_archived(db, entry["id"])
+    entry_project, source_project = projects.row_project(entry), projects.row_project(stage)
+    archived = (is_archived(db, entry["id"]) or projects.archived_at(db, entry_project) is not None
+                or (source_project != entry_project and projects.archived_at(db, source_project) is not None))
     return {
         "entry": projects.row_reference(entry),
         "source": projects.row_reference(stage),
@@ -836,6 +838,7 @@ def reconcile(db, project, actor, base, *, dri=None, writer=False):
         JOIN tasks AS source ON source.id = stage.source_id
         LEFT JOIN events AS source_event ON source_event.id = stage.source_event_id AND source_event.task_id = source.id
         WHERE tasks.project_prefix = ? AND applied_event_id IS NULL AND {active_sql(db, 'tasks.id')} AND {visibility}
+          AND {projects.active_sql('source.project_prefix')}
           AND (tasks.project_prefix = source.project_prefix OR NOT EXISTS (
               SELECT 1 FROM project_ring1 WHERE project IN (tasks.project_prefix, source.project_prefix)
           ))

@@ -73,7 +73,8 @@ export default function Settings(props) {
 
 function SettingsContent({
   session, theme, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
-  onProfileSaved, project, projects, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
+  onProfileSaved, project, projects, projectDirectory, historicalPermissions,
+  revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
   const celebrations = useAnswerCelebrations()
   const knowledgeGraph = useKnowledgeGraphPreference()
@@ -117,9 +118,11 @@ function SettingsContent({
           <ProfileSignIn session={session} fragment={fragment} />
         </>}
       </section>],
-    canEdit && ['projects', 'Projects', <ProjectSettings revision={revision} onProjectCreated={onProjectCreated} />],
+    canEdit && ['projects', 'Projects', <ProjectSettings active={requested === 'projects'} activeProjects={projectDirectory}
+      revision={revision} onProjectCreated={onProjectCreated} />],
     canEdit && ['permissions', 'Permissions',
-      <PermissionSettings actor={actor} project={project} projects={projects} revision={revision}
+      <PermissionSettings actor={actor} project={project}
+        projects={historicalPermissions ? [...projects, historicalPermissions] : projects} revision={revision}
         active={requested === 'permissions'} onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
     canEdit && ['watcher-settings', 'Watcher settings', <>
       <WatcherSettings key={project} project={project} projects={projects} revision={revision}

@@ -1,5 +1,6 @@
 """Project registration and public task identifiers."""
 
+from datetime import datetime
 import json
 from pathlib import Path
 import tomllib
@@ -81,6 +82,18 @@ OWNER_GRANTS_SCHEMA = """
         PRIMARY KEY (project, principal)
     )
 """
+LIFECYCLE_SETTING = "project-lifecycle:"
+
+
+def lifecycle_value_sql(field):
+    # PostgreSQL can evaluate predicates before joining on the exact setting key.
+    # Other board settings can contain plain text.
+    return (f"CASE WHEN lifecycle.key LIKE '{LIFECYCLE_SETTING}%' "
+            f"THEN json_extract(lifecycle.value, '$.{field}') END")
+
+
+ARCHIVED_AT_SQL = lifecycle_value_sql("archived_at")
+RESTORED_AT_SQL = lifecycle_value_sql("restored_at")
 MANAGED_BY = "SELECT prefix FROM projects WHERE dri = ? UNION SELECT project FROM project_owner_grants WHERE principal = ?"
 PROJECT_OWNERS = "SELECT dri FROM projects WHERE prefix = ? AND dri IS NOT NULL UNION SELECT principal FROM project_owner_grants WHERE project = ?"
 
@@ -255,6 +268,42 @@ def require(db, project):
     if not db.execute("SELECT 1 FROM projects WHERE prefix = ?", (project,)).fetchone():
         raise LookupError(f"Project {project} does not exist.")
     return project
+
+
+def active_sql(column):
+    return f"""NOT EXISTS (SELECT 1 FROM board_settings AS lifecycle
+        WHERE {lifecycle_key_sql(column)} AND {RESTORED_AT_SQL} IS NULL)"""
+
+
+def cue_event_sql(project, event):
+    return f"""NOT EXISTS (SELECT 1 FROM board_settings AS lifecycle
+        WHERE {lifecycle_key_sql(project)} AND ({RESTORED_AT_SQL} IS NULL
+          OR {event} <= CAST({lifecycle_value_sql("restored_after_event")} AS BIGINT)))"""
+
+
+def lifecycle_key_sql(column):
+    return f"lifecycle.key = '{LIFECYCLE_SETTING}' || {column}"
+
+
+def lifecycle(db, project):
+    row = db.execute("SELECT value FROM board_settings WHERE key = ?", (LIFECYCLE_SETTING + project,)).fetchone()
+    return json.loads(row["value"]) if row is not None else None
+
+
+def archived_at(db, project):
+    state = lifecycle(db, project)
+    return state["archived_at"] if state is not None and state["restored_at"] is None else None
+
+
+def current_cue(db, project, at, *, event=None):
+    state = lifecycle(db, project)
+    if state is None:
+        return True
+    if state["restored_at"] is None:
+        return False
+    if event is not None:
+        return event > state["restored_after_event"]
+    return at is not None and datetime.fromisoformat(at) > datetime.fromisoformat(state["restored_at"])
 
 
 def manages(db, project, actor):
