@@ -1755,6 +1755,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
   .masthead { min-height: 0; grid-template-columns: minmax(0, 1fr) auto fit-content(49%); gap: 0 .45rem; }
   .brand { grid-column: 1; grid-row: 1; min-height: 2.75rem; max-inline-size: 100%; }
   .account { grid-column: 3; grid-row: 1; max-width: 100%; }
+  .account-with-tour { flex-wrap: wrap; justify-content: flex-end; }
+  .account-with-tour > .profile { flex: 1 1 2.75rem; }
   .profile-toggle { min-height: 2.75rem; max-width: 100%; }
   .profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .board-update { display: none; }
