@@ -83,8 +83,17 @@ OWNER_GRANTS_SCHEMA = """
     )
 """
 LIFECYCLE_SETTING = "project-lifecycle:"
-ARCHIVED_AT_SQL = "json_extract(lifecycle.value, '$.archived_at')"
-RESTORED_AT_SQL = "json_extract(lifecycle.value, '$.restored_at')"
+
+
+def lifecycle_value_sql(field):
+    # PostgreSQL can evaluate predicates before joining on the exact setting key.
+    # Other board settings can contain plain text.
+    return (f"CASE WHEN lifecycle.key LIKE '{LIFECYCLE_SETTING}%' "
+            f"THEN json_extract(lifecycle.value, '$.{field}') END")
+
+
+ARCHIVED_AT_SQL = lifecycle_value_sql("archived_at")
+RESTORED_AT_SQL = lifecycle_value_sql("restored_at")
 MANAGED_BY = "SELECT prefix FROM projects WHERE dri = ? UNION SELECT project FROM project_owner_grants WHERE principal = ?"
 PROJECT_OWNERS = "SELECT dri FROM projects WHERE prefix = ? AND dri IS NOT NULL UNION SELECT principal FROM project_owner_grants WHERE project = ?"
 
@@ -269,7 +278,7 @@ def active_sql(column):
 def cue_event_sql(project, event):
     return f"""NOT EXISTS (SELECT 1 FROM board_settings AS lifecycle
         WHERE {lifecycle_key_sql(project)} AND ({RESTORED_AT_SQL} IS NULL
-          OR {event} <= CAST(json_extract(lifecycle.value, '$.restored_after_event') AS BIGINT)))"""
+          OR {event} <= CAST({lifecycle_value_sql("restored_after_event")} AS BIGINT)))"""
 
 
 def lifecycle_key_sql(column):
