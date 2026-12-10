@@ -327,7 +327,7 @@ class InboxBatchDelivery:
                            for position, member in enumerate(members[:PREVIEW_LIMIT]) if member.kind == "ready")
         if items:
             summary = inbox_event_summary(items, project=self.project, guidance=guidance, ready_refs=ready_refs,
-                                          stalled_context=stalled)
+                                          stalled_context=stalled, board_url=saved["board"])
         else:
             context = stalled_wake_text(stalled, compact=True)
             summary = _PRIVATE_SUMMARY + (f" {context}" if context else "")
