@@ -1247,7 +1247,9 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertIn(f"{second['task']} — Check the sample", sent[0]["summary"])
         self.assertNotIn("Renamed after the first POST", sent[0]["summary"])
         self.assertIn("Open signed Inbox. Check requests and Ready work by priority, urgency and age.", sent[0]["summary"])
-        self.assertTrue(sent[0]["summary"].endswith("Recheck signed Inbox."))
+        self.assertTrue(sent[0]["summary"].endswith(
+            "Recheck signed Inbox after each outcome until actionable work is clear."
+        ))
         self.assertNotIn("://", sent[0]["summary"])
         self.assertTrue(all("title" not in item for item in json.loads(journal["members"])))
         self.assertEqual(self.fixture.outcomes(), [(first["event"], "accepted"), (second["event"], "accepted")])

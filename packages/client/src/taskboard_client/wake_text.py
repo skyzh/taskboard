@@ -51,7 +51,7 @@ APP_DELIVERY_GUIDANCE = (
     "Wait on a named prerequisite with clearing evidence, Park for a known revisit, or use a Question for a human "
     "decision. The child ticket owner records the result and closes it when its checks pass. The lead links any "
     "actual dependency, continues independent work, and checks the parent's acceptance. Follow the Taskboard "
-    "skill and saved Goal mode. Recheck signed Inbox."
+    "skill and saved Goal mode. Recheck signed Inbox after each outcome until actionable work is clear."
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
 STALLED_WORK_DISPOSITION = (

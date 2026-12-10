@@ -84,7 +84,7 @@ class InboxWakeTest(service.BackendTestCase):
         self.assertIn("Record why substantial work stays direct", summary)
         self.assertIn("against the existing entry with exact source Activity", summary)
         self.assertIn("The child ticket owner records the result and closes it", summary)
-        self.assertTrue(summary.endswith("Recheck signed Inbox."))
+        self.assertTrue(summary.endswith("Recheck signed Inbox after each outcome until actionable work is clear."))
         self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
         self.assertEqual(inbox_event_summary(samples, guidance="😀" * 601), inbox_event_summary(samples))
 
