@@ -560,11 +560,12 @@ def build_server(board: SharedBoard) -> MCPServer:
         force_text: ForceText = False,
         force_text_reason: ForceTextReason | None = None,
         ticket: Ticket | None = None,
+        review_ready_event_id: Annotated[int, Field(gt=0, description="Exact Review Ready event ID.")] | None = None,
     ) -> dict[str, Any]:
         """Complete a review as its owner. Provide its recurring ticket or historical schedule ID."""
         return ticket_write("complete-recurring-review", **read_reference(ticket, schedule, "id"), note=note, details=details,
                             url=url, label=label, force_text=force_text or None,
-                            force_text_reason=force_text_reason)
+                            force_text_reason=force_text_reason, review_ready_event_id=review_ready_event_id)
 
     @server.tool(annotations=read_only)
     def taskboard_maintenance_schedule(project: Project) -> dict[str, Any]:

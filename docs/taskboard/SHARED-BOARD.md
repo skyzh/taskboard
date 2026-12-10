@@ -1222,6 +1222,15 @@ parks the ticket and updates **Last reviewed**. The next due slot returns
 that ticket to Ready. An existing Ready or In progress ticket stays in its
 current state, and the scheduler records the skipped slot. Waiting and
 terminal tickets keep their status. A repeat tick leaves the due run unchanged.
+Once a recurring Review starts, use **Complete review** to record its outcome.
+Park and ordinary reminders are unavailable while the Review is open. If an
+older version parked a started Review whose occurrence is still current, its owner can complete it from
+**Recurrence** without starting again. In signed CLI, read
+`review_ready_event_id` from `./tasks --shared recurring-show --ticket OPS-42`
+and pass it to `./tasks --shared ticket-recurrence OPS-42 complete --note "Verified the sample." --review-ready-event-id ID`.
+Use that same ID and outcome if you retry. The saved completion time determines
+whether the Review finished on time. The schedule continues on its original cadence.
+
 The same tick returns due exact-time deferrals to Ready and reports them in
 `released_deferrals` when any were released. Run the operator tick with the
 current UTC time at the interval expected by the deployment. The existing

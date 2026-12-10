@@ -293,6 +293,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(completion.input_schema["required"], ["note"])
         self.assertIn("ticket", completion.input_schema["properties"])
         self.assertIn("schedule", completion.input_schema["properties"])
+        self.assertIn("review_ready_event_id", completion.input_schema["properties"])
         self.assertFalse(completion.annotations.idempotent_hint)
 
     async def test_set_raft_channel_routes_set_and_clear_to_the_existing_signed_action(self):
@@ -777,6 +778,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             for tool, action, parameters in (
                 (state, "recurring-state", {"change": "pause"}),
                 (complete, "complete-recurring-review", {"note": "The sample passed."}),
+                (complete, "complete-recurring-review", {"note": "The sample passed.", "review_ready_event_id": 7}),
             ):
                 with self.subTest(tool=tool, reference=reference), patch.object(board, "invoke", return_value={}) as invoke:
                     await server.call_tool(tool, {**reference, **parameters})
