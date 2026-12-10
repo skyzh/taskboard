@@ -54,6 +54,7 @@ export function useTransitionRequest(onChanged, success, onFailure) {
         ...(askWarning && { confirmAsk: true }),
         ...(deliveryWarning && { confirmDelivery: true }),
         ...(parkWarning && { suggestedLatestAt: failure.suggestedLatestAt }),
+        ...(failure.parkLimit && { parkLimit: failure.parkLimit }),
         ...(body.transition === 'wait' && failure.status === 409
           && failure.code === 'WAIT_DEPENDENCY_CYCLE' && { waitCycle: failure.waitCycle }),
       })
@@ -101,6 +102,12 @@ function ParkAdvisoryMessage({ at }) {
   return <>Suggested latest revisit is <time dateTime={at}>{formatDay(at)} at {formatClock(at)}</time>.</>
 }
 
+function ParkLimitMessage({ latestAt, hours }) {
+  const { formatDay, formatClock } = useTimeZone()
+  return <>This project allows parking up to {hours.toLocaleString()} {hours === 1 ? 'hour' : 'hours'}. Choose a revisit
+    no later than <time dateTime={latestAt}>{formatDay(latestAt)} at {formatClock(latestAt)}</time>.</>
+}
+
 export default function TransitionFeedback({ mutation, stableSuccess = false }) {
   const { feedback, saving, forceReason, setForceReason, retry, clear } = mutation
   const suggested = feedback?.suggestedLatestAt
@@ -110,7 +117,7 @@ export default function TransitionFeedback({ mutation, stableSuccess = false }) 
       {stableSuccess && <StableActionStatus message={feedback?.error ? null : feedback?.text} receiptKey={feedback} />}
       {feedback && (!stableSuccess || feedback.error) && <p role={feedback.error ? 'alert' : 'status'}>{suggested
         ? <ParkAdvisoryMessage at={suggested} />
-        : feedback.text}</p>}
+        : feedback.parkLimit ? <ParkLimitMessage {...feedback.parkLimit} /> : feedback.text}</p>}
       {feedback?.confirmTextLength && !reasoned ? <>
         <button type="button" disabled={saving} onClick={retry}>Keep full text</button>
         <button type="button" disabled={saving} onClick={clear}>Edit text</button>

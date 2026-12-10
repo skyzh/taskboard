@@ -55,16 +55,31 @@ class AttachmentTest(unittest.TestCase):
         self.app = self.board.app(**self.options)
         self.avery, _ = self.board.login(self.app, "Avery")
         path = self.create()
+        ticket_path = path.removesuffix("/attachments")
+        ticket = ticket_path.rsplit("/", 1)[-1]
+        before = self.board.call(self.avery, ticket_path).json["task"]["event_id"]
         self.assertIs(self.board.call(self.avery, "/api/v1/session").json["attachments_enabled"], False)
-        unavailable = self.board.call(self.avery, path, status=503).json
-        self.assertEqual(unavailable["code"], "attachment_storage_unavailable")
+        self.assertIs(self.board.action(self.avery, "context")["attachments_enabled"], False)
+        disabled = self.board.call(self.avery, path, status=409).json
+        self.assertEqual(disabled["code"], "attachments_disabled")
+        self.assertIn("Ask the board operator", disabled["error"])
+        upload_id = uuid4().hex
+        self.assertEqual(self.upload(path, upload_id, status=409), disabled)
+        self.board.call(self.app.test_client(), path, status=401)
+        actions = []
+        status, output, errors = self.board.shared_cli(
+            self.avery, "attachment-upload", ticket, str(self.root / "unused.txt"), "--upload-id", upload_id,
+            actions=actions,
+        )
+        self.assertEqual((status, output, actions), (1, "", ["context"]))
+        self.assertIn("Attachments are disabled on this board. Ask the board operator", errors)
+        self.assertEqual(self.board.call(self.avery, ticket_path).json["task"]["event_id"], before)
         self.board.provider = fixtures.FixtureRaft()
         self.configure()
         self.assertIs(self.board.call(self.avery, "/api/v1/session").json["attachments_enabled"], True)
         self.assertEqual(self.board.call(self.avery, path).json, {
             "attachments": [], "max_upload_bytes": MAX_UPLOAD_BYTES, "can_edit": True,
         })
-        upload_id = uuid4().hex
         receipt = self.upload(path, upload_id)
         self.assertEqual(self.upload(path, upload_id, status=200), receipt)
         self.assertEqual(self.upload(path, upload_id, contents=b"different", status=409)["code"], "upload_id_conflict")

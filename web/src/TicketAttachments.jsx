@@ -3,6 +3,7 @@ import { request, useResource } from './data.js'
 import { Timestamp, profileName } from './shared.jsx'
 
 const storageUnavailable = 'attachment_storage_unavailable'
+const attachmentsDisabled = 'attachments_disabled'
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
 
 function size(bytes) {
@@ -11,16 +12,17 @@ function size(bytes) {
   return `${number.format(bytes)} B`
 }
 
-export default function TicketAttachments({ ticket, revision, readOnly, onChanged }) {
+export default function TicketAttachments({ ticket, revision, enabled, readOnly, onChanged }) {
   const path = `/tasks/${encodeURIComponent(ticket)}/attachments`
-  const list = useResource(path, revision, { localErrorCode: storageUnavailable })
+  const list = useResource(enabled ? path : null, revision, { localErrorCode: storageUnavailable })
   const input = useRef(null)
   const [selection, setSelection] = useState(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(null)
   const loadError = list.error ?? list.retryError
-  const data = list.lastError ? null : list.data
+  const disabled = !enabled || loadError?.code === attachmentsDisabled
+  const data = disabled || list.lastError ? null : list.data
   const canEdit = !readOnly && data?.can_edit
   const editable = canEdit && !list.pending
   const tooLarge = selection && selection.file.size > data?.max_upload_bytes
@@ -45,7 +47,7 @@ export default function TicketAttachments({ ticket, revision, readOnly, onChange
       list.retry()
       onChanged?.()
     } catch (failure) {
-      if ([401, 403, 404].includes(failure.status)) list.retry()
+      if ([401, 403, 404].includes(failure.status) || failure.code === attachmentsDisabled) list.retry()
       if (failure.code === 'upload_id_conflict') {
         clear()
         setError('This upload ID is already in use. Select the file again to start a new upload.')
@@ -72,8 +74,9 @@ export default function TicketAttachments({ ticket, revision, readOnly, onChange
   return (
     <section className="ticket-attachments" aria-label="Attachments" data-reload-blocked={pending || (canEdit && Boolean(selection))}>
       <h2>Attachments</h2>
+      {disabled && <p>Attachments are disabled on this board. Ask the board operator to enable them before uploading files.</p>}
       {list.pending && !data && !loadError && <p role="status">Loading attachments…</p>}
-      {loadError && (
+      {loadError && !disabled && (
         <div className="section-message" role="status">
           <p>{loadError.code === storageUnavailable ? 'Attachment storage is unavailable.' : loadError.message}</p>
           <button type="button" aria-disabled={list.pending || undefined}
@@ -108,7 +111,7 @@ export default function TicketAttachments({ ticket, revision, readOnly, onChange
         </form>}
       </>}
       {canEdit && tooLarge && <p role="alert">Choose a file within the upload limit.</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && !disabled && <p role="alert">{error}</p>}
     </section>
   )
 }

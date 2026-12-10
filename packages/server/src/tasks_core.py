@@ -660,6 +660,17 @@ class TransitionConfirmationRequired(ValueError):
     pass
 
 
+class ParkLimitExceeded(ValueError):
+    code = "PARK_LIMIT_EXCEEDED"
+
+    def __init__(self, limit_hours, latest_at):
+        unit = "hour" if limit_hours == 1 else "hours"
+        super().__init__(f"Choose a Park time no more than {limit_hours:,} {unit} in the future for this project. "
+                         f"Use {latest_at} or an earlier time.")
+        self.max_park_hours = limit_hours
+        self.latest_park_at = latest_at
+
+
 class ParkAdvisoryConfirmationRequired(ValueError):
     code = "PARK_ADVISORY_CONFIRMATION_REQUIRED"
 
@@ -1608,8 +1619,7 @@ def change_task(db, args, links, *, automation=None):
                     now_utc = tasks_recurring.utc(now)
                     delay = (tasks_recurring.utc(until) - now_utc).total_seconds()
                     if limit is not None and delay > limit * 3600:
-                        unit = "hour" if limit == 1 else "hours"
-                        raise ValueError(f"Choose a Park time no more than {limit:,} {unit} in the future.")
+                        raise ParkLimitExceeded(limit, tasks_recurring.utc_text(now_utc + timedelta(hours=limit)))
                     if advisory is not None and delay > advisory * 3600 and not getattr(args, "confirm_long_park", False):
                         suggested = tasks_recurring.utc_text(now_utc + timedelta(hours=advisory))
                         raise ParkAdvisoryConfirmationRequired(suggested)
