@@ -2709,6 +2709,30 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         db.execute(sql)
 
 
+def ensure_offline_schema(db):
+    # Fresh ledgers may bootstrap. An existing ledger must keep its checklist rows.
+    tables = {
+        row[0] for row in db.execute("""
+            SELECT lower(name) FROM main.sqlite_master
+            WHERE type = 'table' AND name COLLATE NOCASE IN ('tasks', 'task_steps')
+        """)
+    }
+    if "tasks" in tables:
+        columns = dict(db.execute("SELECT lower(name), pk FROM pragma_table_info('task_steps', 'main')"))
+        primary_key = sorted((position, name) for name, position in columns.items() if position)
+        if (
+            "task_steps" not in tables
+            or not {"task_id", "position", "label", "checked"} <= columns.keys()
+            or primary_key != [(1, "task_id"), (2, "position")]
+        ):
+            raise ValueError(
+                "The initialized ledger has a missing or incompatible checklist schema (task_steps). "
+                "Restore a verified ledger backup or have the operator review a supported migration "
+                "before retrying."
+            )
+    ensure_schema(db)
+
+
 def ensure_record_kind(db, columns=None):
     if "record_kind" not in (task_columns(db) if columns is None else columns):
         db.execute(
@@ -2743,7 +2767,7 @@ def register_project_on(db, project, title, dri, args):
         ):
             raise ValueError("Choose a DRI who has already signed in to this board.")
         if not isinstance(db, tasks_storage.Postgres):
-            ensure_schema(db)
+            ensure_offline_schema(db)
         project = projects.prefix(project)
         new_project = db.execute("SELECT 1 FROM projects WHERE prefix = ?", (project,)).fetchone() is None
         before = db.total_changes
@@ -2771,7 +2795,7 @@ def import_release_on(db, data):
         if not watches.has_table(db, "tasks"):
             raise ValueError("Select an initialized task ledger.")
         if not isinstance(db, tasks_storage.Postgres):
-            ensure_schema(db)
+            ensure_offline_schema(db)
         changes = db.total_changes
         result = releases.record_receipt(db, data)
         if db.total_changes != changes and live_board_url(db):
@@ -3158,7 +3182,7 @@ def release_due_deferrals(db, as_of):
 def save_task(db, path, args, links, *, committed_events=None):
     with tasks_storage.write(db):
         if path is not None:
-            ensure_schema(db)
+            ensure_offline_schema(db)
         authorize = getattr(args, "authorize", None)
         revision_project = authorize(db) if authorize else getattr(args, "project", None)
         live = path is None or live_board_url(db) is not None

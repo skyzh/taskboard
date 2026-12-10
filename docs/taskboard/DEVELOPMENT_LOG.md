@@ -10,6 +10,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 06:00–12:00 UTC · Project maintenance tickets.** After updating the server, run two due checks in a disposable project. Verify both use the same ticket and each has its own findings and outcome in Activity. Finish the check through **Recurrence → Complete review**. An owner change applies to the next issued check. [Recurring work](SHARED-BOARD.md#recurring-work)
 
+- **December 10, 06:00–12:00 UTC · Offline checklist protection.** Update the operator CLI before running offline writes on SQLite. If a recurring tick or operator write reports a missing or incompatible checklist schema, preserve the ledger and verify a backup or supported migration before retrying. On a disposable copy, verify the write fails and that the ledger bytes and schedule are unchanged. [Database recovery and upgrades](operators/DATABASE-MIGRATIONS.md)
+
 - **December 10, 06:00–12:00 UTC · Started recurring Reviews.** Update the board and the signed CLI or MCP adapter. On a disposable recurring ticket, start a Review and confirm ordinary Park is unavailable. If an older build parked the current occurrence, open its **Recurrence** panel and complete the original Review. Check **Last reviewed** and the next scheduled time. Signed clients can use the same Ready event ID to retry the outcome. [Recurring Review instructions](SHARED-BOARD.md#recurring-work)
 
 - **December 10, 06:00–12:00 UTC · Request log paging.** After updating the server, open **Reports → Peer Asks** in one project and in **All projects**. Load a second page and verify older requests, waits and reviews retain their order and detail. The server selects the page before loading display details.

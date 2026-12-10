@@ -23,6 +23,15 @@ from taskboard_client import SharedReadError
 
 
 TASKS = ROOT / "tasks"
+LEGACY_CHECKLIST_SCHEMA = """
+    CREATE TABLE task_steps (
+        task_id INTEGER NOT NULL REFERENCES tasks (id),
+        position INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        checked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (task_id, position)
+    )
+"""
 
 
 class TasksTest(unittest.TestCase):
@@ -483,6 +492,7 @@ class TasksTest(unittest.TestCase):
                     (3, 3, 'add', 'Avery', '2026-11-19T15:02:00Z', 'ready', 'Read.', NULL, '[]');
                 """
             )
+            db.execute(LEGACY_CHECKLIST_SCHEMA)
         before = self.db.read_bytes()
         legacy_detail = self.run_tasks("show", "T-1")
         self.assertIn("Priority: Normal", legacy_detail)
@@ -761,10 +771,53 @@ class TasksTest(unittest.TestCase):
             self.assertIn(link, collapsed.split("</li>", 1)[0])
         self.assertNotIn("Release <candidate>", snapshot)
 
-    def test_checklist_progress_on_a_ticket_created_with_the_original_schema(self):
+    def test_offline_writes_preserve_a_ledger_with_missing_or_incompatible_checklist_schema(self):
         self.add()
+        self.change("start", "Check the release.", "--checklist-step", "Keep this checklist item")
+        self.run_tasks(
+            "recurring-add", "sample", "Sample recurring task", "--step", "Check the schedule.",
+            "--dri", "Avery", "--cadence-hours", "24", "--next-at", "2030-01-01T00:00:00Z",
+        )
         with closing(sqlite3.connect(self.db)) as db, db:
-            db.execute("DROP TABLE task_steps")
+            db.execute("ALTER TABLE task_steps RENAME TO saved_task_steps")
+
+        missing_table = self.db.read_bytes()
+        tick = ("recurring-tick", "--as-of", "2030-01-01T00:00:00Z")
+        setup = (
+            "recurring-add", "extra", "Do not save this recurrence", "--step", "Stop.",
+            "--dri", "Avery", "--cadence-hours", "24", "--next-at", "2030-01-01T00:00:00Z",
+        )
+        for schema, statements, commands in (
+            ("missing", (), (tick, setup)),
+            ("missing column", ("CREATE TABLE task_steps (task_id INTEGER, position INTEGER, label TEXT)",), (tick,)),
+            ("wider key", (
+                """CREATE TABLE task_steps (
+                    task_id INTEGER NOT NULL, position INTEGER NOT NULL, label TEXT NOT NULL,
+                    checked INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL,
+                    PRIMARY KEY (task_id, position, version)
+                )""",
+                "INSERT INTO task_steps VALUES (1, 1, 'First version', 0, 1), (1, 1, 'Second version', 0, 2)",
+            ), (tick,)),
+            ("capitalized tasks", ("ALTER TABLE tasks RENAME TO staging_tasks",
+                                   "ALTER TABLE staging_tasks RENAME TO Tasks"), (setup,)),
+        ):
+            with self.subTest(schema=schema):
+                self.db.write_bytes(missing_table)
+                with closing(sqlite3.connect(self.db)) as db, db:
+                    for statement in statements:
+                        db.execute(statement)
+                before = self.db.read_bytes()
+                for command in commands:
+                    self.assertIn("missing or incompatible checklist schema", self.run_tasks(*command, code=1))
+                    self.assertEqual(self.db.read_bytes(), before)
+
+        # Read-only inspection remains available with a missing checklist table.
+        self.db.write_bytes(missing_table)
+        self.assertIn("Check the sample release", self.run_tasks("show", "T-1"))
+        self.assertEqual(self.db.read_bytes(), missing_table)
+
+    def test_checklist_progress_on_a_new_ledger(self):
+        self.add()
         self.assertIn("Ready · Avery", self.run_tasks("show", "T-1"))
         self.assertNotIn('class="checklist"', self.board())
         self.change(
@@ -805,17 +858,9 @@ class TasksTest(unittest.TestCase):
     def test_checklist_lifecycle_preserves_unmigrated_completion_and_rolls_back(self):
         self.add()
         with closing(sqlite3.connect(self.db)) as db, db:
-            db.executescript("""
-                DROP TABLE task_steps;
-                CREATE TABLE task_steps (
-                    task_id INTEGER NOT NULL REFERENCES tasks (id),
-                    position INTEGER NOT NULL,
-                    label TEXT NOT NULL,
-                    checked INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (task_id, position)
-                );
-                INSERT INTO task_steps VALUES (1, 1, 'Legacy completion', 1), (1, 2, 'Read', 0);
-            """)
+            db.execute("DROP TABLE task_steps")
+            db.execute(LEGACY_CHECKLIST_SCHEMA)
+            db.execute("INSERT INTO task_steps VALUES (1, 1, 'Legacy completion', 1), (1, 2, 'Read', 0)")
         before = self.db.read_bytes()
         self.assertIn("[x] 1. Legacy completion", self.run_tasks("show", "T-1"))
         self.assertIn("1 of 2 complete", self.board())
@@ -1414,6 +1459,7 @@ class TasksTest(unittest.TestCase):
                     (2, 2, 'add', 'Avery', '2026-11-19T15:01:00Z', 'ready', 'Read the notes.', NULL, '[]');
                 """
             )
+            db.execute(LEGACY_CHECKLIST_SCHEMA)
 
         def append(state, actor, note, *links):
             with self.subTest(state=state):
