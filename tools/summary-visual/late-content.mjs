@@ -87,6 +87,8 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   const reportsRoute = url => url.pathname.endsWith('/api/v1/reports')
   const linksRoute = url => url.pathname.endsWith('/api/v1/projects/T/links')
   const projectLinks = page.getByRole('navigation', { name: 'Project links' })
+  const needsLoading = page.getByRole('region', { name: 'Needs you' })
+    .getByText('Loading work that needs you…', { exact: false })
   await page.route(reportsRoute, route => route.fulfill({ json: { items: [], next_cursor: null } }))
   await page.route(linksRoute, route => route.fulfill({
     json: { links: [{ kind: 'github', name: 'Sample', url: 'https://github.com/example/sample' }] },
@@ -97,21 +99,48 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     const linksLoaded = page.waitForResponse(response => linksRoute(new URL(response.url())) && response.ok())
     await visit(reports)
     await Promise.all([needsYou.received, reportLoaded, linksLoaded])
-    await page.locator('.reports > p[data-section-loading]').filter({ hasText: /^\s*Loading reports…\s*$/ }).waitFor()
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    assert.equal(await page.getByText('No active assignees.').count(), 0)
-    assert.equal(await projectLinks.count(), 0, 'Project links must wait with the initial Reports body')
+    await needsLoading.waitFor()
+    await page.getByText('No active assignees.').waitFor()
+    await projectLinks.getByRole('link', { name: 'GitHub Sample' }).waitFor()
     await reportFilter.focus()
     const before = await reportFilter.boundingBox()
     needsYou.release()
     await page.getByRole('link', { name: /A delayed report/ }).waitFor()
-    await page.getByText('No active assignees.').waitFor()
-    await projectLinks.getByRole('link', { name: 'GitHub Sample' }).waitFor()
+    await needsLoading.waitFor({ state: 'detached' })
+    assert.equal(await page.getByText('No active assignees.').count(), 1)
     await checkStableControl(reportFilter, before)
   } finally {
     await needsYou.clear()
     await page.unroute(reportsRoute)
     await page.unroute(linksRoute)
+  }
+
+  const noAccess = { status: 403, json: { error: 'Access changed' } }
+  const activeSummary = await holdResponse(page, '/reports', noAccess, { view: 'active' })
+  const allSummary = await holdResponse(page, '/reports', noAccess, { view: 'all' })
+  const needsRoute = url => url.pathname.endsWith('/api/v1/notifications/needs-you')
+  await page.route(needsRoute, route => route.fulfill(needsResponse))
+  try {
+    const personalRow = page.getByRole('link', { name: /A delayed report/ })
+    const denied = page.getByText('Access changed', { exact: false })
+    await visit(reports)
+    await activeSummary.received
+    await personalRow.waitFor()
+    activeSummary.release()
+    await denied.waitFor()
+    await personalRow.waitFor({ state: 'detached' })
+    await reportFilter.click()
+    await allSummary.received
+    await denied.waitFor()
+    assert.equal(await personalRow.count(), 0)
+    await checkFocusAndOverflow(reportFilter)
+    allSummary.release()
+    await page.getByRole('button', { name: 'Retry', exact: true }).waitFor()
+    assert.equal(await personalRow.count(), 0)
+  } finally {
+    await activeSummary.clear()
+    await allSummary.clear()
+    await page.unroute(needsRoute)
   }
 
   const inbox = 'inbox?project=T'
@@ -229,7 +258,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     const titleText = goal.getByText(title, { exact: true })
     const outcome = page.getByRole('link', { name: 'T-1 Check the outcome', exact: true })
     await titleText.waitFor()
-    assert.equal(await page.locator('.reports-needs-you').count(), 0)
+    await page.locator('.reports-needs-you').waitFor({ state: 'detached' })
     const fontSize = locator => locator.evaluate(node => parseFloat(getComputedStyle(node).fontSize))
     const size = await fontSize(titleText)
     assert.equal(size, await fontSize(outcome))

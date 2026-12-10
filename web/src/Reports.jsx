@@ -446,9 +446,9 @@ function needsYouHref(item, project) {
     : attentionTicketHref(null, item.ticket, id, project || 'all')
 }
 
-function useNeedsYou(project, revision, enabled = true) {
+function useNeedsYou(project, revision, enabled = true, cacheScope) {
   return useLoadedPages(enabled ? '/notifications/needs-you' : null,
-    project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true })
+    project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true, cacheScope })
 }
 
 export function NeedsYou({ project, revision }) {
@@ -456,11 +456,22 @@ export function NeedsYou({ project, revision }) {
   return <NeedsYouSection page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0 }) {
+function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
+  const visible = Boolean(items?.length || error || otherProjectRequestCount > 0)
+  const loading = page.pending && !page.data
   const list = useRef(null)
+  const heading = useRef(null)
+  const retryFocus = useRef(null)
   const keyboardContinuation = useRef(null)
+  useLayoutEffect(() => {
+    if (page.pending || !retryFocus.current) return
+    if (!retryFocus.current.isConnected && document.activeElement === document.body) {
+      (heading.current || returnFocus?.current)?.focus({ preventScroll: true })
+    }
+    retryFocus.current = null
+  }, [page.pending, returnFocus])
   useLayoutEffect(() => {
     const continuation = keyboardContinuation.current
     if (!continuation) return
@@ -476,17 +487,22 @@ function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjec
       nextLink.focus()
     }
   }, [items, project])
-  if (!items?.length && !error && !(otherProjectRequestCount > 0)) {
-    return page.pending && !page.data ? <span hidden data-section-loading="" /> : null
+  if (!visible && !(showQuestionsLink && loading)) {
+    return loading ? <span hidden data-section-loading="" /> : null
+  }
+  function retry() {
+    retryFocus.current = document.activeElement
+    page.retry()
   }
 
   return (
     <section className="reports-needs-you" aria-labelledby="reports-needs-you-title">
       <div className="needs-you-heading">
-        <h2 id="reports-needs-you-title">Needs you</h2>
-        {showQuestionsLink && <BoardLink href="#inbox?type=question">Your questions</BoardLink>}
+        <h2 id="reports-needs-you-title" ref={heading} tabIndex={-1}>Needs you</h2>
+        {showQuestionsLink && visible && <BoardLink href="#inbox?type=question">Your questions</BoardLink>}
       </div>
-      {error && <ResourceStatus resource={page} label="work that needs you" />}
+      {(loading || error) && <ResourceStatus resource={showQuestionsLink ? { ...page, retry } : page}
+        label="work that needs you" />}
       {items?.length > 0 && (
         <ul ref={list} role="list">
           {items.map(item => (
@@ -532,26 +548,51 @@ function OtherProjectRequests({ count }) {
 function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
-  const needsYou = useNeedsYou(project, revision, showNeedsYou)
+  const [accessAttempt, checkAccess] = useState(0)
+  const [accessFailure, setAccessFailure] = useState(null)
+  const needsYou = useNeedsYou(project, revision, showNeedsYou, accessAttempt)
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
   }
-  const page = useLoadedPages('/reports', { ...filters, summary: true }, revision)
-  const otherProjectRequestCount = viewer && project ? page.data?.other_project_request_count : 0
+  const page = useLoadedPages('/reports', { ...filters, summary: true }, revision, {
+    keepErrorWhilePending: showNeedsYou, cacheScope: accessAttempt,
+  })
+  const reportQuery = queryPath('/reports', filters)
+  const summaryDenied = [401, 403, 404].includes(page.error?.status)
+  const needsYouDenied = [401, 404].includes(needsYou.error?.status)
+  const accessError = summaryDenied ? page.error : needsYouDenied && needsYou.error
+  const checkingAccess = page.pending || (showNeedsYou && needsYou.pending)
+  const accessConfirmed = !checkingAccess && page.data && !page.error
+    && (!showNeedsYou || (needsYou.data && !needsYou.error))
+
+  // Keep the denial visible across filter changes until both scoped reads succeed.
+  useLayoutEffect(() => {
+    if (accessFailure && accessFailure.query !== reportQuery) {
+      setAccessFailure({ ...accessFailure, query: reportQuery })
+      checkAccess(attempt => attempt + 1)
+    } else if (accessError && (showNeedsYou || accessFailure)) {
+      if (accessError !== accessFailure?.error) setAccessFailure({ query: reportQuery, error: accessError })
+    } else if (accessFailure && accessConfirmed) {
+      setAccessFailure(null)
+    }
+  }, [accessConfirmed, accessError, accessFailure, reportQuery, showNeedsYou])
+
+  const showOtherProjectRequests = !needsYou.pending || Boolean(needsYou.data || needsYou.error)
+  const otherProjectRequestCount = viewer && project && showOtherProjectRequests ? page.data?.other_project_request_count : 0
   const { data: projectLinks } = useResource(project ? `/projects/${encodeURIComponent(project)}/links` : null, revision)
   const [bodyShown, setBodyShown] = useState(false)
   const [watchStatus, setWatchStatus] = useState('')
   const retryFocus = useRef(null)
-  const initialLoading = !bodyShown && (needsYou.pending || page.pending)
+  const initialLoading = !bodyShown && page.pending
   useLayoutEffect(() => {
     if (!initialLoading && !bodyShown) setBodyShown(true)
   }, [initialLoading, bodyShown])
   useLayoutEffect(() => {
-    if (page.pending || page.error || !retryFocus.current) return
-    if (!retryFocus.current.isConnected && document.activeElement === document.body) heading.current?.focus()
+    if (accessFailure || page.pending || page.error || !retryFocus.current) return
+    if (!retryFocus.current.isConnected && document.activeElement === document.body) heading.current?.focus({ preventScroll: true })
     retryFocus.current = null
-  }, [heading, page.error, page.pending])
+  }, [accessFailure, heading, page.error, page.pending])
   const label = watching ? 'Watching' : view === 'all' ? 'Assignees' : 'Active assignees'
   const empty = watching ? 'Watch a person, DRI, ticket, or goal to see updates here.' : view === 'all' ? 'No assignees.'
     : 'No active assignees.'
@@ -575,20 +616,31 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     }
   }
 
-  function retryWatching() {
+  function retryReports() {
     if (document.activeElement?.matches('button, select')) retryFocus.current = document.activeElement
     page.retry()
   }
-  if (initialLoading) return <ResourceStatus resource={{ pending: true }} label="reports" />
+
+  function retryAccess() {
+    retryFocus.current = document.activeElement
+    checkAccess(attempt => attempt + 1)
+  }
+  const blocked = accessFailure || (showNeedsYou && accessError)
+  if (blocked) {
+    return <ResourceStatus resource={{
+      error: accessError || accessFailure?.error, pending: checkingAccess, retry: retryAccess,
+    }} label="reports" />
+  }
+  if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
       {(showNeedsYou || otherProjectRequestCount > 0) &&
         <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
-          otherProjectRequestCount={otherProjectRequestCount} />}
+          otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
-        <ResourceStatus resource={watching ? { ...page, retry: retryWatching } : page} label="reports" />
+        <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
         <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
@@ -616,7 +668,7 @@ export default function Reports({
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports reports-summary" aria-labelledby="reports">
-      <ReportsHeading headingId="reports" headingRef={heading} focusable={view === 'watching'}
+      <ReportsHeading headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
