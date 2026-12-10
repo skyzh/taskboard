@@ -236,31 +236,31 @@ def render_edges(visible, edges):
 def incoming_sources(db, targets, base, principal, *, sources=None):
     """Find saved direct and Activity links with the indexed reference URL."""
     marks = ", ".join("?" for _ in targets)
-    if sources is None:
-        scope, params = "", ()
-    else:
-        source_marks = ", ".join("?" for _ in sources)
-        scope, params = f" AND reference.task_id IN ({source_marks})", tuple(sources)
     urls = [(url, target) for target, row in targets.items() for url in source_urls(db, row, base, principal)]
-    # The target and source parameters together fit SQLite's 999-variable default.
-    for offset in range(0, len(urls), 400):
-        batch = urls[offset:offset + 400]
+    for offset in range(0, len(urls), QUERY_BATCH):
+        batch = urls[offset:offset + QUERY_BATCH]
         values = ", ".join("(?, ?)" for _ in batch)
         bindings = tuple(value for pair in batch for value in pair)
-        yield from db.execute(f"""
+        for source, target in db.execute(f"""
             WITH selected_urls(url, target) AS (VALUES {values})
             SELECT reference.task_id, selected_urls.target FROM selected_urls
             JOIN task_references AS reference ON reference.url = selected_urls.url
-            WHERE reference.task_id <> selected_urls.target{scope}
-        """, (*bindings, *params))
-    yield from db.execute(f"""
+            WHERE reference.task_id <> selected_urls.target
+        """, bindings):
+            if sources is None or source in sources:
+                yield source, target
+    # Keep the URL index lookup independent of source membership. Combining the
+    # source ID list with the URL join makes SQLite probe once per event/source pair.
+    for source, target in db.execute(f"""
         SELECT reference.task_id, events.task_id FROM events
         JOIN task_references AS reference ON reference.url IN (
             ? || '/#event-' || events.id || '-log', ? || '#event-' || events.id || '-log',
             ? || '/activity/events/' || events.id
         )
-        WHERE events.task_id IN ({marks}) AND reference.task_id <> events.task_id{scope}
-    """, (base, base, base, *targets, *params))
+        WHERE events.task_id IN ({marks}) AND reference.task_id <> events.task_id
+    """, (base, base, base, *targets)):
+        if sources is None or source in sources:
+            yield source, target
 
 
 def selected_edges(db, records, base, principal, stages):
