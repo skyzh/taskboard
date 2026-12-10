@@ -8226,6 +8226,14 @@ def create_app(
         summary = None if value is None else text({"summary": value}, "summary", maximum=goals.STANDING_LIMIT)
         if summary is not None and not summary.isprintable():
             raise RequestError("Provide a one-line goal summary.")
+        create = fields.get("create", False)
+        if create in ("true", "false"):
+            create = create == "true"
+        if type(create) is not bool:
+            raise RequestError("Send create as true or false.")
+        ticket = text(fields, "ticket", optional=True, maximum=28)
+        if create and (ticket is not None or summary is None):
+            raise RequestError("Explicit creation requires a summary and no existing Goal ticket.")
         mode = fields.get("keep_exploring")
         if "keep_exploring" in fields and type(mode) is not bool:
             raise RequestError("Send keep_exploring as true or false.")
@@ -8239,20 +8247,11 @@ def create_app(
         criterion = criterion.strip()
         with tasks_storage.write(db()) as connection:
             require_visible_project(connection, project)
-            previous = next(iter(goals.standing(connection, owner, project, include_ticket=True)), None)
-            if ((previous["summary"] if previous else None) == summary and
-                    (mode is None or (previous or {}).get("stopping_criterion") == (criterion if mode else None))):
-                feedback = {}
-                if previous is not None:
-                    reference = previous["ticket"] if include_ticket else previous.pop("ticket")
-                    if initial_advance is not None:
-                        bound = goal_outcomes.bound_to_ticket(connection, task_number(reference))
-                        feedback = review_only_feedback(connection, bound, owner, goal_outcomes.outcome_timestamp())
-                return previous, feedback
+            ticket_id = task_number(ticket) if ticket is not None else None
             try:
-                saved, created = goals.save_standing(
-                    connection, project, owner, summary, keep_exploring=mode, criterion=criterion,
-                    include_ticket=include_ticket,
+                saved, created, changed = goals.save_standing(
+                    connection, project, owner, summary, create=create, ticket_id=ticket_id,
+                    keep_exploring=mode, criterion=criterion,
                 )
                 if created is not None:
                     goal_outcomes.materialize_created_goal(connection, project, created)
@@ -8262,20 +8261,26 @@ def create_app(
                         )
             except ValueError as error:
                 raise RequestError(str(error)) from error
-            ledger.bump_revision(connection, project)
+            except LookupError as error:
+                raise RequestError(str(error), 404) from error
+            if changed:
+                ledger.bump_revision(connection, project)
             feedback = {}
-            if saved is not None and initial_advance is not None:
-                row = next(iter(goals.goal_rows(connection, [owner], project, "standing")), None)
-                if row is not None:
-                    bound = goal_outcomes.bound_to_ticket(connection, row["id"])
+            if saved is not None:
+                reference = saved["ticket"]
+                if initial_advance is not None:
+                    selected = created if created is not None else (ticket_id or task_number(reference))
+                    bound = goal_outcomes.bound_to_ticket(connection, selected)
                     feedback = review_only_feedback(connection, bound, owner, goal_outcomes.outcome_timestamp())
+                if not (include_ticket or create or ticket is not None):
+                    saved.pop("ticket")
             return saved, feedback
 
     @app.patch("/api/v1/profile/standing-goal")
     def edit_standing_goal():
         actor = current_actor(write=True)
         project = project_filter(request.args, use_default=True)
-        data = json_body({"summary", "keep_exploring", "stopping_criterion", "work_setup"})
+        data = json_body({"summary", "create", "ticket", "keep_exploring", "stopping_criterion", "work_setup"})
         if "summary" not in data:
             raise RequestError("Provide a goal summary or null to clear it.")
         saved, feedback = save_standing_goal(project, actor["ledger_key"], data["summary"], data,
@@ -8423,7 +8428,8 @@ def create_app(
                 if project is None:
                     bundles = {entry["project"]: entry for entry in info["project_goals"]}
                     info["project_goals"] = [
-                        {**bundles.get(prefix, {"project": prefix, "goal": None, "standing_goal": None, "milestones": []}),
+                        {**bundles.get(prefix, {"project": prefix, "goal": None, "standing_goal": None,
+                                                "standing_goals": [], "milestones": []}),
                          "goal_rows": rows.get(prefix, [])}
                         for prefix in info["projects"] if prefix in bundles or prefix in rows
                     ]
@@ -9965,9 +9971,10 @@ def create_app(
         if name == "my-goals":
             project = project_filter(data, use_default=True)
             with tasks_storage.read(db()) as connection:
+                standing = goals.standing(connection, key, project, include_ticket=True)
                 result = {"goal": goals.get(connection, project, key),
                           "milestones": goals.milestones(connection, project, key, include_ticket=True),
-                          "standing_goal": next(iter(goals.standing(connection, key, project, include_ticket=True)), None)}
+                          "standing_goal": next(iter(standing), None), "standing_goals": standing}
                 now = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC)
                 if schedules := goal_cadence.schedules(connection, key, project, now):
                     result["review_schedules"] = schedules
@@ -10089,6 +10096,8 @@ def create_app(
                 raise RequestError("A standing goal does not take a deadline or linked tickets.")
             if kind != "standing" and ("keep_exploring" in data or "stopping_criterion" in data):
                 raise RequestError("Keep exploring applies to a standing goal.")
+            if kind != "standing" and ("create" in data or "ticket" in data):
+                raise RequestError("Explicit creation and the exact Goal ticket apply to standing goals.")
             summary = data.get("summary")
             if summary == "" and ("deadline" in data or "tickets" in data):
                 raise RequestError("Clear a goal without sending deadline or ticket fields.")
