@@ -171,7 +171,7 @@ export default function InboxReceiptActions({
   </>
 
   if (actionBar) {
-    const { primary, defer, advance } = actionBar
+    const { primary, defer, advance, keepReadSlot } = actionBar
     const groupedActions = showNext && Boolean(advance)
     const offerNext = showNext && (!groupedActions || Boolean(next))
     const tooltip = queue.data && !next && !queue.lastError && !queue.pending ? empty : undefined
@@ -187,7 +187,7 @@ export default function InboxReceiptActions({
       </button>
     )
     return <footer className="acknowledgment-footer">
-      <div className={groupedActions ? 'acknowledgment-actions acknowledgment-actions--advance' : 'acknowledgment-actions'}
+      <div className={groupedActions || keepReadSlot ? 'acknowledgment-actions acknowledgment-actions--advance' : 'acknowledgment-actions'}
         role="group" aria-label="Inbox actions">
         {primary?.(checking)}
         {advanceButton}
