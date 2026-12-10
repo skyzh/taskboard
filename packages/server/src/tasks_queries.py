@@ -4196,7 +4196,7 @@ class BoardQueries:
         )]
 
     def assignee_goals(self, owner, project):
-        result = {"goal": None, "milestones": [], "standing_goal": None}
+        result = {"goal": None, "milestones": [], "standing_goal": None, "standing_goals": []}
         setups = goals.owner_work_setups(self.db, owner, project)
         rows = goals.goal_rows(self.db, [owner], project)
         today = datetime.fromisoformat(ledger.timestamp()).astimezone(goals.PACIFIC).date().isoformat()
@@ -4211,7 +4211,11 @@ class BoardQueries:
                 key = "goal" if row["kind"] == "original" else "milestones"
             if setup := setups.get(row["id"]):
                 view["work_setup"] = {"advance_mode": goal_work_setup.profile_advance_mode(self.db, row["id"], setup)}
-            if key == "milestones":
+            if key == "standing_goal":
+                result["standing_goals"].append(view)
+                if result[key] is None:
+                    result[key] = view
+            elif key == "milestones":
                 result[key].append({**view, "ticket": projects.row_reference(row)})
             elif result[key] is None:
                 result[key] = view

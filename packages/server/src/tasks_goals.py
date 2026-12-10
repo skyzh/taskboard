@@ -370,7 +370,7 @@ def health_status(assessment, deadline, *, open_goal, today):
     return assessment["status"] if assessment is not None else "unassessed"
 
 
-def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None, include_assessment=False):
+def goal_rows(db, owners, project=None, kind=None, *, ticket_id=None, exclude_watched_by=None, include_assessment=False):
     if not owners:
         return []
     placeholders = ", ".join("?" for _ in owners)
@@ -382,6 +382,9 @@ def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None, i
     if kind is not None:
         filters.append("goals.kind = ?")
         args.append(kind)
+    if ticket_id is not None:
+        filters.append("tasks.id = ?")
+        args.append(ticket_id)
     if exclude_watched_by is not None:
         filters.append("""NOT EXISTS (
             SELECT 1 FROM task_watches WHERE task_id = tasks.id AND watcher = ?
@@ -413,7 +416,7 @@ def goal_rows(db, owners, project=None, kind=None, *, exclude_watched_by=None, i
         WHERE {' AND '.join(filters)}
         ORDER BY tasks.project_prefix,
                  CASE goals.kind WHEN 'standing' THEN 0 WHEN 'original' THEN 1 ELSE 2 END,
-                 goals.deadline, tasks.title
+                 goals.deadline, tasks.title, tasks.id
     """, args).fetchall()
 
 
@@ -538,28 +541,38 @@ def write_goal(db, project, owner, kind, row, goal):
     ledger.record(db, row["id"], "log", owner, current["state"], "Updated this goal.", None, [])
 
 
-def save_standing(db, project, owner, summary, *, keep_exploring=None, criterion="", include_ticket=False):
-    row = next(iter(goal_rows(db, [owner], project, "standing")), None)
+def save_standing(db, project, owner, summary, *, create=False, ticket_id=None, keep_exploring=None, criterion=""):
+    rows = [] if create else goal_rows(db, [owner], project, "standing", ticket_id=ticket_id)
+    if len(rows) > 1:
+        raise ValueError("Choose an exact standing Goal ticket or explicitly create a new Goal.")
+    row = next(iter(rows), None)
+    if ticket_id is not None and row is None:
+        raise LookupError("Standing Goal not found.")
+    previous_criterion = row["stopping_criterion"] if row is not None else None
+    saved_criterion = previous_criterion if keep_exploring is None else (criterion if keep_exploring else None)
+    if (row["summary"] if row is not None else None) == summary and previous_criterion == saved_criterion:
+        saved = standing_summary(row, include_ticket=True) if row is not None else None
+        return saved, None, False
     created = write_goal(db, project, owner, "standing", row, (summary, None, []) if summary is not None else None)
     if summary is None:
-        if row is not None:
-            db.execute("DELETE FROM board_settings WHERE key = ?", (EXPLORATION_SETTING + str(row["id"]),))
-        return None, None
-    current = next(iter(goal_rows(db, [owner], project, "standing")))
+        db.execute("DELETE FROM board_settings WHERE key = ?", (EXPLORATION_SETTING + str(row["id"]),))
+        return None, None, True
+    selected = created if created is not None else row["id"]
     if keep_exploring is True:
         db.execute(
             """INSERT INTO board_settings (key, value) VALUES (?, ?)
                ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE board_settings.value <> excluded.value""",
-            (EXPLORATION_SETTING + str(current["id"]), criterion),
+            (EXPLORATION_SETTING + str(selected), criterion),
         )
     elif keep_exploring is False:
-        removed = db.execute("DELETE FROM board_settings WHERE key = ?", (EXPLORATION_SETTING + str(current["id"]),))
-        if removed.rowcount and current["state"] == "in_progress":
-            previous = ledger.event_context(current)
+        removed = db.execute("DELETE FROM board_settings WHERE key = ?", (EXPLORATION_SETTING + str(selected),))
+        if removed.rowcount and row is not None and row["state"] == "in_progress":
+            previous = ledger.event_context(row)
             context = {field: previous[field] for field in ledger.PARKED_REMINDER_FIELDS if field in previous}
             context["goal_explore_only"] = True
-            ledger.record(db, current["id"], "park", owner, "parked", "Switched to One pass.", None, [], context)
-    return next(iter(standing(db, owner, project, include_ticket=include_ticket))), created
+            ledger.record(db, selected, "park", owner, "parked", "Switched to One pass.", None, [], context)
+    saved, = goal_rows(db, [owner], project, "standing", ticket_id=selected)
+    return standing_summary(saved, include_ticket=True), created, True
 
 
 def pending_legacy_reviews(db, project, principal, rows, today, *, owner=None):

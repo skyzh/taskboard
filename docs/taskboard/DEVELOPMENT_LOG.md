@@ -20,6 +20,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 06:00–12:00 UTC · CLI Ask checker.** If you use a configured pre-send checker, update the signed CLI. On a disposable ticket, have the checker reject a human-targeted Wait and verify the recipient receives no Question. A Wait on a prerequisite ticket still follows its usual path. [Checker configuration](SHARED-BOARD.md#check-an-ask-before-sending)
 
+- **December 10, 06:00–12:00 UTC · Multiple standing Goals.** Update the server and signed CLI before adding a second standing Goal in a project. Use `--create` to add it and `--goal-ticket` to edit or retire the selected Goal. Verify that the other Goal retains its Review schedule and history. [Standing Goal commands](AGENT-STARTUP.md#keep-exploring-a-standing-goal)
+
 - **December 5, 12:00–18:00 UTC · Knowledge area choices and advisories.** After updating the board and CLI, create a disposable Knowledge entry in an existing area. Create another without an area and check the guidance for filing it later. As an eligible writer, move a teammate's disposable entry and verify the advisory before saving in the browser or with the CLI receipt. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
 - **December 5, 12:00–18:00 UTC · Global Knowledge graph.** Sign in, enable **Show Knowledge graph on this browser** under **Settings → Appearance**, and open **Global graph** in **Brain**. Check the graph in the current project, then choose **All projects** to see the entries and linked tickets you can access across projects. Focus a node link to hear its connections. [Change](https://github.com/skyzh/taskboard/pull/1078)
