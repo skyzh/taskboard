@@ -6025,24 +6025,43 @@ def create_app(
     @app.get("/api/v1/knowledge/graph")
     def global_knowledge_graph():
         current_actor(required=True)
-        project = project_filter(request.args)
+        args = request.args
+        project = project_filter(args)
+        if project is None and (external := g.get("external_agent")) is not None:
+            project = external["project"]
+        entry = text(args, "entry", optional=True, maximum=28)
+        before = integer(args["before"], "before") if "before" in args else None
+        after = integer(args["after"], "after") if "after" in args else 0
+        if (entry and before) or (after and not entry):
+            raise RequestError("Use the cursor for the current graph view.")
         with tasks_storage.read(db()) as connection:
             rows = query(connection).maintained_decision_rows(
-                project=project, limit=knowledge_relationships.GLOBAL_KNOWLEDGE_LIMIT, active_only=True,
+                project=project, entry=task_number(entry) if entry else None, before=before,
+                limit=1 if entry else knowledge_relationships.GLOBAL_KNOWLEDGE_LIMIT, active_only=True,
             )
-            graph = knowledge_relationships.global_relationships(connection, rows, base, actor_key(), project=project)
+            if entry:
+                if not rows:
+                    raise NotFound()
+                graph = knowledge_relationships.relationships(
+                    connection, rows[0], base, actor_key(), project=project, after=after, active_only=True,
+                )
+            else:
+                graph = knowledge_relationships.global_relationships(
+                    connection, rows, base, actor_key(), project=project,
+                )
         return jsonify(graph), {"Cache-Control": "private, no-store"}
 
     @app.get("/api/v1/knowledge/<identifier>/relationships")
     def knowledge_graph(identifier):
         current_actor(required=True)
+        after = integer(request.args["after"], "after") if "after" in request.args else 0
         with tasks_storage.read(db()) as connection:
             entry = ledger.find_task(connection, task_number(identifier))
             if entry is None or not knowledge_records.is_maintained(connection, entry):
                 raise NotFound()
             external = g.get("external_agent")
             graph = knowledge_relationships.relationships(
-                connection, entry, base, actor_key(), project=external["project"] if external else None,
+                connection, entry, base, actor_key(), project=external["project"] if external else None, after=after,
             )
         return jsonify(graph), {"Cache-Control": "private, no-store"}
 
