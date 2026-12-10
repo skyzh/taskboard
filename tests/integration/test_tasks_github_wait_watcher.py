@@ -40,7 +40,7 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.metadata = {"state": "closed", "merged": True, "merge_commit_sha": COMMIT, "merged_at": MERGED_AT}
         self.reader = GitHubReader(transport=self.provider)
         self.configured = extensions.configuration(json.dumps({PROJECT: {extensions.EVENTS: {
-            "repository": REPOSITORY, "merge": {"notify_dri": True},
+            "repository": REPOSITORY, "merge": {"notify_dri": True, "complete": True},
         }}}))
         self.app = self.board.app(None if self.postgres_dsn else self.reader,
                                   portal_reader=True, project_extensions=self.configured,
@@ -99,7 +99,8 @@ class GitHubWaitWatcherTest(unittest.TestCase):
 
     def assert_one_release(self, submitted, approved):
         activity = self.activity(submitted)
-        source, = [event for event in activity if event.get("context", {}).get("merge_commit") == COMMIT]
+        source, = [event for event in activity
+                   if event["action"] == "log" and event.get("context", {}).get("merge_commit") == COMMIT]
         ready, = [event for event in activity if event.get("context", {}).get("confirmed_blocker_event") == submitted["wait_event_id"]]
         self.assertEqual((source["id"], ready["id"]), (approved["source_event_id"], approved["ready_event_id"]))
         self.assertEqual((ready["actor"], ready["context"]["verified_github_wait"]["owner"]), ("Taskboard", self.owner_id))
@@ -199,3 +200,36 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.assertEqual(self.merge_notifications(), [(receipt["source_event_id"], self.owner_id)])
         self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
         self.assert_one_release(submitted, receipt)
+
+    def test_stock_merge_cannot_complete_work_started_after_watcher_release(self):
+        token = self.exchange(self.enroll()["claim"])["token"]
+        watcher_first = self.wait(22)
+        stock_first = self.wait(23)
+        self.now = MERGED_AT
+        if self.postgres_dsn:
+            with closing(self.board.connect()) as db, write(db):
+                url = f"https://github.com/{REPOSITORY}/pull/22"
+                source = db.execute("SELECT id FROM sources WHERE target = ?", (url,)).fetchone()["id"]
+                extensions.save_status(db, source, "merged", MERGED_AT, merge_commit=COMMIT, merged_at=MERGED_AT)
+
+        def start(submitted):
+            self.board.action(self.owner, "advance-task", {
+                "id": submitted["ticket"], "transition": "start", "note": "Verify the deployed export.",
+            })
+
+        watcher_receipt = self.call(SUBMIT, token, data=watcher_first)
+        self.assertEqual(watcher_receipt["disposition"], "applied")
+        start(watcher_first)
+        self.stock_refresh()
+        stock_receipt = self.call(SUBMIT, token, data=stock_first)
+        self.assertEqual(stock_receipt["disposition"], "already-applied")
+        start(stock_first)
+        self.stock_refresh()
+        for submitted, receipt in ((watcher_first, watcher_receipt), (stock_first, stock_receipt)):
+            with self.subTest(ticket=submitted["ticket"]):
+                self.assert_one_release(submitted, receipt)
+                current = self.board.action(self.owner, "task", query_string={"id": submitted["ticket"]})["task"]
+                self.assertEqual(current["state"], "in_progress")
+        self.assertEqual(self.merge_notifications(), [
+            (receipt["source_event_id"], self.owner_id) for receipt in (watcher_receipt, stock_receipt)
+        ])

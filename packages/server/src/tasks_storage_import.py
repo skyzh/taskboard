@@ -33,7 +33,7 @@ TABLES = (
     "goal_recurring_review_imports", "review_clock_handoffs",
     "oidc_members", "audit_events",
     "github_source_status", "github_pull_conflicts", "github_ci_evidence", "extension_deliveries", "extension_notifications",
-    "github_pending_merge_rules",
+    "github_pending_merge_notifications",
     "stamp_review_health", "extension_health",
     "provider_collection_cursors", "provider_collection_attempts",
     "github_webhook_deliveries", "github_webhook_refresh",

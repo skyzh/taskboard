@@ -597,15 +597,15 @@ def pull_merge_evidence(item, commit, at):
 def pending_merge_time(db, task_id, source_id, commit):
     row = db.execute("""
         SELECT json_extract(events.context, '$.provider_at') AS provider_at
-        FROM github_pending_merge_rules AS pending JOIN events ON events.id = pending.event_id
+        FROM github_pending_merge_notifications AS pending JOIN events ON events.id = pending.event_id
         WHERE pending.task_id = ? AND pending.source_id = ? AND pending.observation = ?
     """, (task_id, source_id, f"merged:{commit}")).fetchone()
     return row["provider_at"] if row else None
 
 
-def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, release_wait=True, defer_merge_rule=False):
+def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, release_wait=True, defer_merge_notification=False):
     return extensions.record(db, task_id, source_id, f"merged:{commit}", pull_merge_evidence(item, commit, at),
-                             actions, release_wait=release_wait, defer_merge_rule=defer_merge_rule)
+                             actions, release_wait=release_wait, defer_merge_notification=defer_merge_notification)
 
 
 def observe_metadata(db, source, item, metadata, settings, checked_at, *, update_status=True):
