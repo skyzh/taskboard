@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 10, 18:00–24:00 UTC · Standalone GitHub merge watcher.** After updating the server, an authorized enrollment manager can configure one public project and its merge repository on a disposable board. Look up an exact reviewed wait, submit a synthetic verified merge, and retry the request after Ready. Compare the receipt with the ticket’s Activity and verify rejection outside the enrolled repository. [Watcher setup and HTTP actions](operators/EXTERNAL-AGENT-PILOT.md#standalone-github-merge-watcher)
+
 - **December 10, 18:00–24:00 UTC · Exact Knowledge proposals.** After updating the server, stage a disposable proposal from an active ticket's Checkpoint. Open **Review proposal** on the Knowledge entry, apply it, and verify the original Activity link and the application receipt. Use the exact stage and reviewed entry revision in signed API calls. Project-wide reconciliation still waits for ordinary source tickets to reach Done. [Review a staged proposal](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
 - **December 10, 18:00–24:00 UTC · Recurring ticket handoffs.** After updating the board and CLI, edit the parking reason on a disposable recurring ticket. Confirm the new reason appears in Current work and Activity, and the next Review retains its time and planned work. Pause and cancel still take no note. Record the explanation in Activity, and change cadence when resuming a paused recurrence. [Recurring work](SHARED-BOARD.md#recurring-work)

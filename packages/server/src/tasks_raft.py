@@ -842,7 +842,7 @@ def _invoke(name, action, dispatch):
 
 def invoke_action(name, dispatch):
     """Use the ordinary action contract with an independently authorized ingress."""
-    from taskboard_server import board_watcher_config, external_agents, wake_reports, watcher_config
+    from taskboard_server import board_watcher_config, external_agents, github_wait_watcher, wake_reports, watcher_config
 
     if name == external_agents.REPORT_EXTENSION_HEALTH:
         return _invoke(name, _Action("POST", "Report health for the enrolled external extension.",
@@ -865,6 +865,11 @@ def invoke_action(name, dispatch):
     if name == board_watcher_config.REPORT:
         return _invoke(name, _Action("POST", "Report the board watcher revision applied.",
                                      {"revision": "Current board watcher configuration revision."}), dispatch)
+    if name in github_wait_watcher.ACTIONS:
+        method, fields = github_wait_watcher.ACTIONS[name]
+        description = ("Read exact reviewed merge waits for the enrolled GitHub repository."
+                       if name == github_wait_watcher.LOOKUP else "Submit one verified GitHub merge for an exact wait.")
+        return _invoke(name, _Action(method, description, fields), dispatch)
     return _invoke(name, _ACTIONS[name], dispatch)
 
 
