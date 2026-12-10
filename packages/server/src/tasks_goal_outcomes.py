@@ -636,6 +636,7 @@ def record_due(db, as_of, *, recorded_at, project=None):
     ensure_run_columns(db)
     as_of = utc(as_of)
     scope, args = ("AND goal.project = ?", (project,)) if project is not None else ("", ())
+    scope += f" AND {projects.active_sql('goal.project')}"
     schedules = db.execute(f"""
         SELECT schedule.*, goal.project, setup.value AS work_setup, (
             SELECT MAX(run.due_at) FROM goal_outcome_runs AS run WHERE run.schedule_id = schedule.schedule_id
@@ -937,7 +938,7 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
         return []
     owner_visible, owner_args = ring1.visibility(db, "goal.project", owner)
     viewer_visible, viewer_args = ring1.visibility(db, "goal.project", principal)
-    filters = [owner_visible, viewer_visible]
+    filters = [owner_visible, viewer_visible, projects.active_sql("goal.project")]
     bindings = [*owner_args, *viewer_args]
     if project is not None:
         filters.append("goal.project = ?")
@@ -963,7 +964,7 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
         "id": row["id"], "ticket": projects.row_reference(row),
         "includes_advance": bool(row["includes_advance"]),
         **{field: row[field] for field in ("goal_id", "key", "action", "title", "due_at", "started_at")},
-    } for row in rows]
+    } for row in rows if projects.current_cue(db, row["project_prefix"], row["due_at"])]
 
 
 def _receipt_before_transfer(goal_id):

@@ -340,14 +340,21 @@ def edit(db, args, as_of, *, attach_review=None, receipt_reference=None):
 def tick(db, as_of, make_task, *, recorded_at, make_review=None, project=None, actor=None, touched=None):
     now = utc(as_of)
     totals = {"expected": 0, "issued": 0, "unissued": 0}
+    local_project = ("(SELECT project FROM local_dris WHERE actor = definition.owner)"
+                     if tasks_storage.has_table(db, "local_dris") else "NULL")
+    default_project = projects.default_project(db) if tasks_storage.has_table(db, "board_settings") else projects.DEFAULT
+    bound_project = f"""COALESCE(
+        (SELECT project FROM project_maintenance WHERE definition_id = definition.id),
+        definition.project_prefix, {local_project}, ?
+    )"""
     args = [utc_text(now)]
     scope = ""
+    if tasks_storage.has_table(db, "board_settings"):
+        scope = f"AND {projects.active_sql(bound_project)}"
+        args.append(default_project)
     if project is not None:
-        scope = """AND COALESCE(
-            (SELECT project FROM project_maintenance WHERE definition_id = definition.id),
-            definition.project_prefix
-        ) = ?"""
-        args.append(project)
+        scope += f" AND {bound_project} = ?"
+        args.extend((default_project, project))
     due = db.execute(
         f"""SELECT definition.*, EXISTS (
                 SELECT 1 FROM project_maintenance WHERE definition_id = definition.id

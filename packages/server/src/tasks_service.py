@@ -140,7 +140,9 @@ from taskboard_server import (
     external_agents, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
     reports_presence, watcher_config,
 )
-from taskboard_server import project_dri_removal, site_branding, slow_requests, source_icons, wake_plan_receipts, wake_reports
+from taskboard_server import (
+    project_dri_removal, project_lifecycle, site_branding, slow_requests, source_icons, wake_plan_receipts, wake_reports,
+)
 FRONTEND_BUILD_META = re.compile(rb'<meta name="tasks-frontend-build" content="([0-9a-f]{64})">')
 FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in web/ to build the React board."
 # Some Linux systems expose the host's localtime file alongside IANA zones.
@@ -1332,11 +1334,16 @@ def create_app(
             require_visible_project(connection, project)
         return project
 
-    def require_editable_archive_state(connection, number):
+    def require_editable_archive_state(connection, number, *, project=None):
+        require_active_project(connection, project if project is not None else project_for_task(connection, number))
         try:
             knowledge_records.require_unarchived(connection, number)
         except ValueError as error:
             raise RequestError(str(error), 409) from error
+
+    def require_active_project(connection, project):
+        if project is not None and projects.archived_at(connection, project) is not None:
+            raise RequestError("Restore this project before changing its work.", 409)
 
     def require_same_ring(connection, project, related):
         if project is not None and related is not None and project != related and (
@@ -1449,7 +1456,8 @@ def create_app(
     def move_destinations(connection, task, actor, project):
         return [
             dict(row) for row in connection.execute(
-                f"SELECT prefix, title FROM projects WHERE prefix IN ({projects.MANAGED_BY}) AND prefix <> ? ORDER BY title, prefix",
+                f"""SELECT prefix, title FROM projects WHERE prefix IN ({projects.MANAGED_BY})
+                    AND prefix <> ? AND {projects.active_sql('projects.prefix')} ORDER BY title, prefix""",
                 (actor, actor, project),
             )
             if (not ring1.private(connection, project) and not ring1.private(connection, row["prefix"])
@@ -2524,7 +2532,9 @@ def create_app(
 
         def authorize(connection):
             if command in tasks_recurring.EDITS - {"recurring-add"} or command == "complete-recurring-review":
-                return require_visible_schedule(args.id)
+                schedule_project = require_visible_schedule(args.id)
+                require_active_project(connection, schedule_project)
+                return schedule_project
             project = getattr(args, "project", None)
             if project is None and getattr(args, "id", None) is not None:
                 project = require_visible_task(connection, args.id)
@@ -2558,8 +2568,11 @@ def create_app(
             if project is None:
                 return
             require_visible_project(connection, project)
-            if (number := getattr(args, "id", None)) is not None and command not in ("watch", "unwatch"):
-                require_editable_archive_state(connection, number)
+            if command not in ("watch", "unwatch"):
+                if (number := getattr(args, "id", None)) is not None:
+                    require_editable_archive_state(connection, number, project=project)
+                else:
+                    require_active_project(connection, project)
             if g.get("external_agent") and getattr(args, "id", None) is not None:
                 if ledger.get_work_task(connection, args.id)["dri"] != args.by:
                     raise RequestError("Only the assigned external agent can advance this ticket.", 403)
@@ -2999,6 +3012,8 @@ def create_app(
                     and projects.manages(connection, destination, key)):
                 raise RequestError("Only a manager of both projects can move the ticket.", 403)
             require_visible_project(connection, destination)
+            require_active_project(connection, submitted_project)
+            require_active_project(connection, destination)
             require_same_ring(connection, projects.row_project(task), destination)
             if projects.row_project(task) == destination:
                 return {"key": previous, "previous": submitted_key, "receipt": f"{previous} · Already in this project"}
@@ -3455,40 +3470,112 @@ def create_app(
         actor = current_actor(required=True, write=True)
         return create_shared_project(actor, json_body({"prefix", "title", "dri", "visibility"}))
 
-    def project_directory(actor):
+    def project_summary(connection, actor, row, *, is_owner):
+        prefix = row["prefix"]
+        manager = actor is not None and can_manage_project_owners(connection, actor, prefix, is_owner=is_owner)
+        manages_stamp = is_owner and not marketplace
+        archived = row["archived_at"] is not None
+        return {
+            **dict(row), **projects.project_features(prefix),
+            **({"visibility": "ring1", "can_manage_ring1": manager}
+               if ring1.private(connection, prefix) else {}),
+            "can_manage_lifecycle": manager,
+            "can_create_knowledge": not archived and can_create_knowledge(actor, prefix),
+            **({"can_reconcile_knowledge": True}
+               if not archived and (manages_stamp or project_writer_in_scope(actor, prefix)) else {}),
+            **({"can_manage_stamp_reviews": True} if not archived and manages_stamp else {}),
+            **({"can_manage_team_dri_enrollments": True}
+               if not archived and prefix == team_dri_project and g.get("personal_agent_api") is None
+               and (manages_stamp or manages_external_enrollments(actor)) else {}),
+        }
+
+    def project_directory(actor, *, archived=False):
+        connection = db()
         local = g.get("local_dri")
-        default = local["project"] if local is not None else projects.default_project(db())
-        scope, bindings = ring1.visibility(db(), "projects.prefix", actor_key())
-        rows = db().execute(
-            f"""SELECT prefix, title, dri FROM projects
-                WHERE {scope} ORDER BY prefix <> ?, prefix""",
+        default = projects.default_project(connection)
+        lifecycle = not local_readonly or tasks_storage.has_table(connection, "board_settings")
+        if local is not None and (not lifecycle or projects.archived_at(connection, local["project"]) is None):
+            default = local["project"]
+        scope, bindings = ring1.visibility(connection, "projects.prefix", actor_key())
+        state = projects.ARCHIVED_AT_SQL if lifecycle else "NULL"
+        directory = "projects"
+        if lifecycle:
+            directory += (f" LEFT JOIN board_settings AS lifecycle ON {projects.lifecycle_key_sql('projects.prefix')}"
+                          f" AND {projects.RESTORED_AT_SQL} IS NULL")
+        rows = connection.execute(
+            f"""SELECT prefix, title, dri, {state} AS archived_at FROM {directory}
+                WHERE {scope} AND {state} IS {"NOT " if archived else ""}NULL
+                ORDER BY prefix <> ?, prefix""",
             (*bindings, default),
         ).fetchall()
-        stamp_projects = set()
-        if actor is not None and not (marketplace or local_readonly):
+        managed_projects = set()
+        if actor is not None and not local_readonly:
             key = actor["ledger_key"]
-            stamp_projects = {row["prefix"] for row in db().execute(projects.MANAGED_BY, (key, key))}
-        return {"default_project": default, "items": [{
-            **dict(row), **projects.project_features(row["prefix"]),
-            **({"visibility": "ring1", "can_manage_ring1": can_manage_project_owners(db(), actor, row["prefix"])}
-               if ring1.private(db(), row["prefix"]) else {}),
-            "can_create_knowledge": can_create_knowledge(actor, row["prefix"]),
-            **({"can_reconcile_knowledge": True}
-               if row["prefix"] in stamp_projects or project_writer_in_scope(actor, row["prefix"]) else {}),
-            **({"can_manage_stamp_reviews": True} if row["prefix"] in stamp_projects else {}),
-            **({"can_manage_team_dri_enrollments": True}
-               if row["prefix"] == team_dri_project and g.get("personal_agent_api") is None
-               and (row["prefix"] in stamp_projects or manages_external_enrollments(actor))
-               else {}),
-        } for row in rows]}
+            managed_projects = {row["prefix"] for row in connection.execute(projects.MANAGED_BY, (key, key))}
+        return {"default_project": default, "items": [
+            project_summary(connection, actor, row, is_owner=row["prefix"] in managed_projects) for row in rows
+        ]}
 
     @app.get("/api/v1/projects")
     def project_index():
-        return project_directory(current_actor())
+        lifecycle = request.args.get("lifecycle", "active")
+        if lifecycle not in ("active", "archived"):
+            raise RequestError("Choose active or archived projects.")
+        return project_directory(current_actor(required=lifecycle == "archived"), archived=lifecycle == "archived")
 
-    def can_manage_project_owners(connection, actor, project):
-        return (g.get("personal_agent_api") != "tailnet"
-                and (manages_project_admin_permissions(actor) or projects.manages(connection, project, actor["ledger_key"])))
+    def exact_project_summary(connection, actor, prefix):
+        require_visible_project(connection, prefix)
+        row = connection.execute(
+            f"""SELECT prefix, title, dri, {projects.ARCHIVED_AT_SQL} AS archived_at FROM projects
+            LEFT JOIN board_settings AS lifecycle ON {projects.lifecycle_key_sql('projects.prefix')}
+                AND {projects.RESTORED_AT_SQL} IS NULL
+            WHERE projects.prefix = ?""", (prefix,),
+        ).fetchone()
+        if row is None:
+            raise NotFound()
+        is_owner = projects.manages(connection, prefix, actor["ledger_key"])
+        return project_summary(connection, actor, row, is_owner=is_owner)
+
+    @app.get("/api/v1/projects/<project>")
+    def project_detail(project):
+        actor = current_actor(required=True)
+        project = project_filter({"project": project})
+        with tasks_storage.read(db()) as connection:
+            return {"project": exact_project_summary(connection, actor, project)}
+
+    @app.route("/api/v1/projects/<project>/archive", methods=("GET", "POST"))
+    @app.post("/api/v1/projects/<project>/restore", endpoint="restore_project")
+    def change_project_lifecycle(project):
+        write = request.method == "POST"
+        archive = request.endpoint != "restore_project"
+        actor = current_actor(required=True, write=write)
+        project = project_filter({"project": project})
+        if write:
+            json_body(set())
+        transaction = tasks_storage.write if write else tasks_storage.read
+        with transaction(db()) as connection:
+            summary = exact_project_summary(connection, actor, project)
+            if not summary["can_manage_lifecycle"]:
+                raise RequestError("Use a signed-in project manager.", 403)
+            blockers = []
+            if archive and summary["archived_at"] is None:
+                blockers = project_lifecycle.archive_blockers(connection, project)
+            if not write:
+                return {"project": summary, "blockers": blockers}
+            if blockers:
+                raise RequestError("Resolve the project archive blockers and try again.", 409)
+            project_lifecycle.change(connection, project, actor["ledger_key"], archive=archive)
+            return {
+                "project": exact_project_summary(connection, actor, project),
+                "receipt": f"Project {project} · {'Archived' if archive else 'Restored'}",
+            }
+
+    def can_manage_project_owners(connection, actor, project, *, is_owner=None):
+        if g.get("personal_agent_api") == "tailnet":
+            return False
+        if manages_project_admin_permissions(actor):
+            return True
+        return projects.manages(connection, project, actor["ledger_key"]) if is_owner is None else is_owner
 
     def project_owner_candidate(row, project):
         return (project_admin.eligible(row) and project_writer(row, project)
@@ -3576,7 +3663,8 @@ def create_app(
         return {"project": project,
                 "members": [{**person, "removable": person["id"] not in owners}
                             for person in people if person["id"] in members],
-                "choices": [person for person in people if person["id"] not in members],
+                "choices": [] if projects.archived_at(connection, project) is not None
+                else [person for person in people if person["id"] not in members],
                 "history": history}
 
     def change_project_ring1(actor, project, data=None):
@@ -3593,6 +3681,8 @@ def create_app(
                 raise NotFound()
             if not can_manage_project_owners(connection, actor, project):
                 raise RequestError("Use a signed-in project manager.", 403)
+            if allowed:
+                require_active_project(connection, project)
             person = profiles.get(connection, principal)
             if allowed and (person is None or person["server_id"] != actor["server_id"]
                             or not project_admin.eligible(person) or ring1.dri_removed(connection, project, principal)):
@@ -3704,6 +3794,10 @@ def create_app(
             public_read = operation in ("list", "history") and not ring1.private(connection, project)
             if (not member and not public_read) or (operation == "define" and not manager):
                 raise RequestError("Use a signed project member, or a project manager to define resources.", 403)
+            archived = projects.archived_at(connection, project) is not None
+            if archived and operation in ("define", "claim", "enqueue", "renew"):
+                require_active_project(connection, project)
+            can_allocate = member and not archived
             now = ledger.timestamp()
 
             def present_claim(claim):
@@ -3724,7 +3818,7 @@ def create_app(
 
             def present_active_reservation(row, claim):
                 owns = claim["holder"]["id"] == principal
-                return {**present_claim(claim), "can_renew": owns and member and resources.can_renew(row, claim, now),
+                return {**present_claim(claim), "can_renew": owns and can_allocate and resources.can_renew(row, claim, now),
                         "can_release": owns and member and row["release_policy"] == "explicit_or_expiry"}
 
             def present_queue_entry(entry):
@@ -3744,8 +3838,8 @@ def create_app(
                          if (entry := present_queue_entry(item)) is not None]
                 result = {field: row[field] for field in ("title", "conditions", "max_minutes")} | {
                     "key": row["resource_key"], "claim": present_claim(claim), "queue": queue, "queue_count": len(queue),
-                    "can_claim": member and claim is None and not queue, "can_enqueue": member and not owns,
-                    "can_renew": owns and claim.get("queue_id") is None,
+                    "can_claim": can_allocate and claim is None and not queue, "can_enqueue": can_allocate and not owns,
+                    "can_renew": owns and can_allocate and claim.get("queue_id") is None,
                     "can_release": owns,
                 }
                 if row["capacity"] is None:
@@ -3759,13 +3853,13 @@ def create_app(
                     "my_used_units": sum(item["units"] for item in active if item["holder"]["id"] == principal),
                     "my_available_units": my_available,
                     "next_expiry_at": active[0]["expires_at"] if active else None,
-                    "can_claim": member and my_available > 0 and not waiting, "can_enqueue": member,
+                    "can_claim": can_allocate and my_available > 0 and not waiting, "can_enqueue": can_allocate,
                     "can_renew": any(item["can_renew"] for item in claims),
                     "can_release": any(item["can_release"] for item in claims),
                 }
 
             if operation == "list":
-                return {"project": project, "can_define": manager, "as_of": now, "items": [
+                return {"project": project, "can_define": manager and not archived, "as_of": now, "items": [
                     present_resource(row) for row in resources.listing(connection, project)
                 ]}
             if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", key):
@@ -4262,12 +4356,14 @@ def create_app(
 
         return compatible_answer_read(render) if principal is not None else render(None)
 
-    def visible_outcome_goal(connection, principal, goal_id, *, ticket=None):
+    def visible_outcome_goal(connection, principal, goal_id, *, ticket=None, writing=False):
         goal = (goal_outcomes.read_for_ticket(connection, task_number(ticket), principal) if ticket is not None
                 else goal_outcomes.read(connection, goal_id, principal))
         if goal is None:
             raise NotFound()
         require_visible_project(connection, goal["project"])
+        if writing:
+            require_active_project(connection, goal["project"])
         return goal
 
     def include_goal_work_setup(connection, goal, principal, result):
@@ -4411,6 +4507,7 @@ def create_app(
             task = ledger.find_task(connection, number)
             if task is None:
                 raise NotFound()
+            require_active_project(connection, projects.row_project(task))
             require_ticket_editable(task)
             try:
                 goal_id, changed = goal_conversion.apply(connection, task, principal, change, deadline=deadline,
@@ -4448,7 +4545,7 @@ def create_app(
         expected_owner = text(data, "expected_owner", maximum=160)
         new_owner = text(data, "owner", maximum=160)
         with tasks_storage.write(db()) as connection:
-            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket, writing=True)
             project = goal["project"]
             if not project_writer_in_scope(actor, project):
                 raise RequestError("Goal transfer requires write access to this project.", 403)
@@ -4485,7 +4582,7 @@ def create_app(
             raise RequestError("Choose link or unlink.")
         ticket = text(data, "ticket", maximum=32)
         with tasks_storage.write(db()) as connection:
-            goal = visible_outcome_goal(connection, principal, goal_id, ticket=goal_ticket)
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=goal_ticket, writing=True)
             project = goal["project"]
             if not goal_outcomes.can_edit(connection, goal, principal):
                 raise RequestError("Only the goal owner or project manager can change its linked work.", 403)
@@ -4558,7 +4655,7 @@ def create_app(
             raise RequestError("Provide a Goal assessment and an evidence URL.")
         request_key = text(data, "request_key", optional=True, maximum=120)
         with tasks_storage.write(db()) as connection:
-            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket, writing=True)
             project = goal["project"]
             if goal["owner"] != principal:
                 raise RequestError("Only the goal owner can record its health assessment.", 403)
@@ -4589,7 +4686,7 @@ def create_app(
         force_without_assessment = force_without_goal_assessment(data)
         links = one_link(data)
         with tasks_storage.write(db()) as connection:
-            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket, writing=True)
             project = goal["project"]
             if goal["owner"] != principal:
                 raise RequestError("Only the goal owner can start or complete its runs.", 403)
@@ -4624,7 +4721,7 @@ def create_app(
         return write_outcome_run(principal, goal_id, stage, json_body(fields), ticket=ticket)
 
     def final_decision_goal(connection, goal_id, principal, *, owner=False, ticket=None):
-        goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+        goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket, writing=True)
         if owner and goal["owner"] != principal:
             raise RequestError("Only the goal owner can request its final report decision.", 403)
         return goal
@@ -4709,7 +4806,7 @@ def create_app(
             raise RequestError(str(error)) from error
         transaction = tasks_storage.write if expected is not None else tasks_storage.read
         with transaction(db()) as connection:
-            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket, writing=expected is not None)
             source_number = task_number(data["source_ticket"])
             try:
                 if definition_id is None:
@@ -4761,7 +4858,7 @@ def create_app(
                   "prompt": text(data, "prompt", optional=True)}
         now = goal_outcomes.outcome_timestamp()
         with tasks_storage.write(db()) as connection:
-            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket, writing=True)
             if not goal_outcomes.can_edit(connection, goal, principal):
                 raise RequestError("Only the goal owner or project manager can change its schedules.", 403)
             if goal_outcomes.returned_to_work(connection, goal):
@@ -4808,7 +4905,7 @@ def create_app(
             raise RequestError(str(error)) from error
         now = goal_outcomes.outcome_timestamp()
         with tasks_storage.write(db()) as connection:
-            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket, writing=True)
             if not goal_outcomes.can_edit(connection, goal, principal):
                 raise RequestError("Only the Goal owner or project manager can save its work setup.", 403)
             if goal["state"] != "open":
@@ -4877,6 +4974,7 @@ def create_app(
     def save_goal_schedule(owner, number, change, value, *, cadence_hours=None, next_at=None):
         try:
             with tasks_storage.write(db()) as connection:
+                require_active_project(connection, require_visible_task(connection, number))
                 if change is None:
                     saved = goal_cadence.save_review_time(connection, owner, number, value)
                 else:
@@ -5428,7 +5526,12 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 source, entry = task_number(source), task_number(entry)
-                require_same_ring(connection, project_for_task(connection, entry), project_for_task(connection, source))
+                source_project = require_visible_task(connection, source)
+                entry_project = require_visible_task(connection, entry)
+                require_same_ring(connection, entry_project, source_project)
+                require_active_project(connection, entry_project)
+                if source_project != entry_project:
+                    require_active_project(connection, source_project)
                 return knowledge_records.stage(
                     connection, entry, source, actor["ledger_key"],
                     text(data, "brief", optional=True, maximum=None),
@@ -5463,13 +5566,18 @@ def create_app(
                     raise NotFound()
                 source_project = require_visible_task(connection, target["source_id"])
                 entry = knowledge_records.maintained(connection, number)
-                require_same_ring(connection, projects.row_project(entry), source_project)
+                entry_project = projects.row_project(entry)
+                require_same_ring(connection, entry_project, source_project)
+                if writing:
+                    require_active_project(connection, entry_project)
+                    if source_project != entry_project:
+                        require_active_project(connection, source_project)
                 if action == "knowledge-stage-withdraw":
                     return knowledge_records.withdraw_stage(connection, entry, stage, withdrawal, key, stage_id,
                                                             revision, base)
                 if action == "knowledge-stage-acknowledge":
                     return knowledge_records.acknowledge_stage(connection, entry, stage, key, revision, note, base)
-                writer = project_writer_in_scope(actor, projects.row_project(entry))
+                writer = project_writer_in_scope(actor, entry_project)
                 if action == "knowledge-stage-reconcile":
                     return knowledge_records.reconcile_stage(connection, entry, stage, key, revision, base, writer=writer)
                 return knowledge_records.stage_review(connection, entry, stage, key, writer=writer)
@@ -5942,6 +6050,7 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 number = task_number(identifier)
+                require_active_project(connection, require_visible_task(connection, number))
                 entry = knowledge_records.maintained(connection, number)
                 return knowledge_records.set_archived(connection, entry, key, archived, revision)
         except PermissionError as error:
@@ -5966,6 +6075,7 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 number = task_number(identifier)
+                require_active_project(connection, require_visible_task(connection, number))
                 note = knowledge_records.maintained(connection, number)
                 if not can_write_knowledge(connection, actor, projects.row_project(note)):
                     raise RequestError("You need project write access to assign a Knowledge DRI.", 403)
@@ -5989,6 +6099,7 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 note = knowledge_records.maintained(connection, task_number(identifier))
+                require_active_project(connection, projects.row_project(note))
                 writer = project_writer_in_scope(actor, projects.row_project(note))
                 return knowledge_records.place(connection, note, actor["ledger_key"], area, index=index, writer=writer)
         except RequestError:
@@ -6005,6 +6116,7 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 require_visible_project(connection, project)
+                require_active_project(connection, project)
                 writer = can_write_knowledge(connection, actor, project)
                 return knowledge_records.reconcile(connection, project, actor["ledger_key"], base,
                                                    dri=dri, writer=writer)
@@ -6091,6 +6203,7 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 require_visible_project(connection, project)
+                require_active_project(connection, project)
                 if not can_create_knowledge(actor, project):
                     raise PermissionError("Only a signed project writer or project manager can create Knowledge entries.")
                 return knowledge_records.create(connection, actor["ledger_key"], project, title, brief,
@@ -6556,6 +6669,8 @@ def create_app(
         dri = text(data, "dri", optional=True, maximum=160)
         with tasks_storage.read(db()) as connection:
             require_visible_project(connection, project)
+            if projects.archived_at(connection, project) is not None:
+                return {"project": project, "items": [], "next_cursor": None}
             if dri is None:
                 limit = integer(data.get("limit", 20), "limit", maximum=100)
                 before = text(data, "before", optional=True, maximum=160)
@@ -8238,6 +8353,7 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 require_visible_project(connection, project)
+                require_active_project(connection, project)
                 goal = None
                 mode, criterion = None, None
                 if value is not None:
@@ -8314,6 +8430,7 @@ def create_app(
         criterion = criterion.strip()
         with tasks_storage.write(db()) as connection:
             require_visible_project(connection, project)
+            require_active_project(connection, project)
             ticket_id = task_number(ticket) if ticket is not None else None
             try:
                 saved, created, changed = goals.save_standing(
@@ -9351,6 +9468,7 @@ def create_app(
             raise RequestError("Provide the runner's stable handoff UUID.") from None
         project = project_filter(data)
         with tasks_storage.write(db()) as connection:
+            require_active_project(connection, project)
             explore_paused = cache(partial(workflow_settings.routine_explore_paused, connection))
             try:
                 offer = goal_offers.read_offer(connection, owner, handoff_id)

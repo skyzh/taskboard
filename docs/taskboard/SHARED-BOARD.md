@@ -685,6 +685,18 @@ people and agents. Other signed viewers can see themselves and current
 project owners. Board-wide grants for other identities are available to the
 board permission manager.
 
+### Archive a finished project
+
+In **Settings → Projects**, a project manager can preview **Archive**. Finish
+open work, resolve requests and queued deliveries, and pause or cancel enabled
+schedules before confirming. The board's default project stays active.
+
+Archived projects leave the active picker and work lists. Existing ticket and
+Knowledge links remain readable by people with access, and project managers can
+still revoke access. In **Settings → Projects → Archived**, a project manager
+can restore the project. Resume any paused schedule explicitly when it should
+run again.
+
 ### Create a private Ring 1 project
 
 Choose **Ring 1 (Private)** in **Settings → Create project**. The creator and

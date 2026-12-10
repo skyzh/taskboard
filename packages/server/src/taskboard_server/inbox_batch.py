@@ -156,6 +156,11 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
         task = ledger.find_task(db, projects.resolve(db, item.ticket))
         if task is None:
             break
+        if not projects.current_cue(
+            db, project, item.due_at or task["at"],
+            event=None if item.due_at is not None else item.source_event,
+        ):
+            continue
         if item.kind == "ready" and task["current_action"] == "resume":
             release = ledger.event_context(task)
             wait_event = release.get("confirmed_blocker_event")

@@ -168,7 +168,7 @@ def acknowledge_stalled(db, recipient, task_id, source_event, at):
 def ready_member(db, reference, owner):
     source_visible, source_args = ring1.visibility(db, "w.project", owner)
     current_visible, current_args = ring1.visibility(db, "tasks.project_prefix", owner)
-    return db.execute(
+    member = db.execute(
         f"""SELECT w.*, offer.offered_at, offer.start_event_id
             FROM inbox_wake_members AS w
             JOIN tasks ON tasks.id = w.task_id
@@ -177,6 +177,9 @@ def ready_member(db, reference, owner):
               AND w.acceptance = 'accepted' AND {source_visible} AND {current_visible}""",
         (reference, owner, *source_args, *current_args),
     ).fetchone()
+    return member if member is not None and projects.current_cue(
+        db, member["project"], member["observed_at"], event=member["source_event_id"],
+    ) else None
 
 
 def require_current_ready(member, task, owner):

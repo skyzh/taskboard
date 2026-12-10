@@ -213,6 +213,16 @@ def direct_notification(db, kind, ticket, ask_id, task):
 
 
 def pending_notification(db, kind, ticket, ask_id, owner, task):
+    if task is None:
+        return None, None, False
+    project = projects.row_project(task)
+    if kind == "attention":
+        request = db.execute("SELECT raised_at FROM attention_requests WHERE id = ?", (ask_id,)).fetchone()
+        current = request is not None and projects.current_cue(db, project, request["raised_at"])
+    else:
+        current = projects.current_cue(db, project, None, event=ask_id)
+    if not current:
+        return None, None, False
     if kind == "watched":
         event = watched_event(db, owner, ticket, ask_id)
         return ("watched", event["note"], event["goal_completion"]) if event is not None else (None, None, False)

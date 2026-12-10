@@ -509,11 +509,14 @@ class BoardQueries:
         self.source_icon_rules = source_icon_rules
         self.taskboard_source_prefix = source_icons.taskboard_prefix(base)
 
-    def project_visibility(self, column="tasks.project_prefix"):
-        return ring1.visibility(self.db, column, self.principal)
+    def project_visibility(self, column="tasks.project_prefix", *, active_only=False):
+        scope, bindings = ring1.visibility(self.db, column, self.principal)
+        if active_only and (not self.local_links or tasks_storage.has_table(self.db, "board_settings")):
+            scope = f"({scope}) AND {projects.active_sql(column)}"
+        return scope, bindings
 
-    def current_visible_tasks(self):
-        scope, bindings = self.project_visibility()
+    def current_visible_tasks(self, *, active_only=False):
+        scope, bindings = self.project_visibility(active_only=active_only)
         return ledger.current_tasks_sql(self.db) + f" WHERE {scope}", bindings
 
     def visible_dependency_ticket(self, number):
@@ -750,7 +753,7 @@ class BoardQueries:
         return {**report, **maintenance.describe(row, project)["schedule"]}, choices
 
     def scheduled_goal_reviews(self, project, owner):
-        visibility, bindings = self.project_visibility("tasks.project_prefix")
+        visibility, bindings = self.project_visibility(active_only=project is None)
         rows = self.db.execute(
             f"""
             SELECT tasks.id, tasks.project_prefix, tasks.project_number, tasks.dri AS owner,
@@ -804,7 +807,7 @@ class BoardQueries:
 
     def recurring_schedule_rows(self, project, owner, *, team=False, before=None, limit=None):
         default = projects.default_project(self.db)
-        visibility, bindings = self.project_visibility("owned.project")
+        visibility, bindings = self.project_visibility("owned.project", active_only=project is None)
         owner_filter = "1 = 1" if team else "definition.owner = ?"
         owner_bindings = () if team else (owner,)
         cursor_filter = " AND id < ?" if before is not None else ""
@@ -848,7 +851,7 @@ class BoardQueries:
             for row in definitions
         ]
         if project is None:
-            visibility, bindings = self.project_visibility("managed.project")
+            visibility, bindings = self.project_visibility("managed.project", active_only=True)
             maintenance_rows = self.db.execute(
                 f"""SELECT definition.*, managed.project, managed.members FROM project_maintenance AS managed
                     JOIN recurring_definitions AS definition ON definition.id = managed.definition_id
@@ -1536,8 +1539,10 @@ class BoardQueries:
             if at.tzinfo is None:
                 raise ValueError("Ready ordering needs an instant with a UTC offset.")
             ready_order_at = at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        scope, bindings = self.project_visibility()
+        scope, bindings = self.project_visibility(active_only=project is None)
         terms, args = [scope], list(bindings)
+        if inbox_ready_at is not None or wake_at is not None:
+            terms.append(projects.cue_event_sql("tasks.project_prefix", "events.id"))
         if tag == DECISION_RECORD_TAG:
             terms.append(knowledge.active_sql(self.db, "tasks.id"))
         filter_search = None
@@ -2945,7 +2950,7 @@ class BoardQueries:
         unlinked_filter = ""
         if unlinked and watches.has_table(self.db, "peer_asks"):
             unlinked_filter = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
-        visibility, bindings = self.project_visibility()
+        visibility, bindings = self.project_visibility(active_only=True)
         rows = self.db.execute(
             f"""
             WITH current AS ({ledger.current_tasks_sql(self.db)})
@@ -3160,7 +3165,7 @@ class BoardQueries:
 
     def request_log(self, *, project, before=None, limit=20, actionable_reviewer=None, recover_title=False,
                     count_only=False, exclude_project=None):
-        scope, bindings = self.project_visibility()
+        scope, bindings = self.project_visibility(active_only=actionable_reviewer is not None)
         project_filter = f"WHERE {scope}" + (" AND tasks.project_prefix = ?" if project is not None else "")
         args = list(bindings)
         if project is not None:
@@ -3579,7 +3584,7 @@ class BoardQueries:
         return page(rows, limit, order, render)
 
     def report_projects(self):
-        scope, bindings = self.project_visibility("projects.prefix")
+        scope, bindings = self.project_visibility("projects.prefix", active_only=True)
         return [row["prefix"] for row in self.db.execute(
             f"SELECT prefix FROM projects WHERE {scope} ORDER BY prefix", bindings,
         )]
@@ -4303,7 +4308,7 @@ class BoardQueries:
                 unlinked_filter = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
             if hide_requests:
                 unlinked_filter += " AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)"
-        visibility, bindings = self.project_visibility()
+        visibility, bindings = self.project_visibility(active_only=project is None)
         runs = self.db.execute(
             f"""
             WITH current AS ({ledger.current_tasks_sql(self.db)})
@@ -4366,8 +4371,8 @@ class BoardQueries:
 
     def requested_asks(self, requester, *, project, today, exact=None, due_only=False, all_due=False,
                        answer_projection=None, now=None, timed=True):
-        current, current_bindings = self.current_visible_tasks()
-        visible, visible_bindings = self.project_visibility()
+        current, current_bindings = self.current_visible_tasks(active_only=due_only)
+        visible, visible_bindings = self.project_visibility(active_only=due_only)
         clock = reminder_clock(today, now)
         if exact:
             predicate = "asks.kind = ? AND asks.request_id = ? AND asks.remind_on = ?"
@@ -4460,7 +4465,7 @@ class BoardQueries:
         return result
 
     def open_notification_count(self, recipient, *, today, project=None, exclude_project=None):
-        scope, bindings = self.project_visibility()
+        scope, bindings = self.project_visibility(active_only=True)
         if exclude_project is not None:
             scope += " AND tasks.project_prefix <> ?"
             bindings = (*bindings, exclude_project)
@@ -4494,8 +4499,9 @@ class BoardQueries:
     def inbox(self, recipient, *, creations, today, before, limit, project=None, include_actions=True,
               fyi_history=False, actionable=False, can_acknowledge_watched=False, watched_event_id=None,
               after_item=None):
-        current_tasks, bindings = self.current_visible_tasks()
-        scope, visibility_bindings = self.project_visibility()
+        active_only = project is None or actionable
+        current_tasks, bindings = self.current_visible_tasks(active_only=active_only)
+        scope, visibility_bindings = self.project_visibility(active_only=active_only)
         if fyi_history:
             watched = """
                 SELECT events.at, 'event', events.id, 'watched'
@@ -5028,6 +5034,8 @@ class BoardQueries:
                         wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False, pickup_at=None,
                         ready_order_at=None, legacy_ready_order=False):
         """Yield actionable lanes in pickup order, defaulting to one item per lane."""
+        if project is not None and projects.archived_at(self.db, project) is not None:
+            return
         ordinary_only = ordinary_only or all_ordinary
         scope = {"project": project, "limit": 1}
         queues = (
@@ -5213,7 +5221,7 @@ class BoardQueries:
         return {"items": items, "next_cursor": json.dumps(cursors) if any(cursors) else None}
 
     def readiness(self, owner, *, project, before, limit):
-        current_tasks, bindings = self.current_visible_tasks()
+        current_tasks, bindings = self.current_visible_tasks(active_only=True)
         return readiness.page(self.db, current_tasks, owner, project, before, limit, bindings=bindings)
 
     def attention_rows(self, rows, *, with_ticket_priority=False):
@@ -5249,7 +5257,7 @@ class BoardQueries:
 
     def attention(self, recipient, *, state, today, before, limit, task_id=None, project=None,
                   request_id=None, with_ticket_priority=False):
-        visibility, bindings = self.project_visibility()
+        visibility, bindings = self.project_visibility(active_only=project is None and request_id is None)
         args = [recipient, before or 2**63 - 1, project, project, *bindings]
         filters = []
         if request_id is None:

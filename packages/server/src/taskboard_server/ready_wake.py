@@ -74,6 +74,8 @@ def launch_ready_wake(
             raise ReadyWakeOwnerChanged("The Ready wake recipient must own the ticket.")
         if type(event_id) is not int or current["event_id"] != event_id or current["state"] != "ready":
             raise ReadyWakeEventChanged("Choose the ticket's current Ready event.")
+        if not projects.current_cue(db, project, current["at"], event=event_id):
+            raise ReadyWakeEventChanged("This Ready event is from before the project was restored.")
         if not has_subscription(db, project, owner, OWNED_READY):
             raise PermissionError("The recipient must subscribe to owned Ready events in this project.")
         if command_ready_claimed(db, owner, event_id):
