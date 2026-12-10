@@ -892,9 +892,20 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       returnFocus.current = null
       return
     }
-    if (selected || list.pending || activity.pending) return
+    if (selected) {
+      // Invalidate the settled list while its request is disabled on detail.
+      // Back must wait for a fresh list even at the same board revision.
+      if (!previous.refreshRequested) {
+        previous.refreshRequested = true
+        list.retry()
+      }
+      return
+    }
+    if (list.pending || activity.pending) return
     const frame = window.requestAnimationFrame(() => {
       returnFocus.current = null
+      const focused = document.activeElement
+      if (focused !== document.body && focused !== listHeading.current) return
       const link = Array.from(listElement.current?.querySelectorAll('a[href]') || [])
         .find(item => item.getAttribute('href') === previous.href)
       if (!link) {
@@ -905,7 +916,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       window.scrollBy(0, link.getBoundingClientRect().top - previous.offset)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [activity.pending, list.pending, listHref, selected])
+  }, [activity.pending, list.pending, list.retry, listHref, selected])
 
   function rememberGoal(event, record) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return

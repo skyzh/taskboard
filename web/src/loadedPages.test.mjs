@@ -21,7 +21,7 @@ const bundle = await build({
         contents: 'export function useTrackPageRefresh() {}',
       }))
       plugin.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-        contents: ['useState', 'useRef', 'useEffect'].map(name =>
+        contents: ['useState', 'useRef', 'useEffect', 'useCallback'].map(name =>
           `export const ${name} = (...args) => globalThis[Symbol.for('tasks.loadedPages.hooks')].${name}(...args)`,
         ).join('\n'),
       }))
@@ -45,6 +45,13 @@ function setup(t) {
     },
     useRef(initial) {
       return slots[slot++] ||= { current: initial }
+    },
+    useCallback(callback, dependencies) {
+      const index = slot++
+      if (!slots[index] || dependencies.some((value, i) => value !== slots[index].dependencies[i])) {
+        slots[index] = { callback, dependencies }
+      }
+      return slots[index].callback
     },
     useEffect(effect, dependencies) {
       const index = slot++
