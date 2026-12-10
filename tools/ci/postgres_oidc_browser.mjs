@@ -2,6 +2,64 @@ import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { checkGoalAlignment } from '../summary-visual/goal-alignment.mjs'
 
+async function checkHumanAttention(page, board) {
+  const metrics = {
+    decisions_made: { count: 0, status: 'recorded' },
+    questions_asked: { count: 4, status: 'recorded' },
+    fyis_posted: { count: null, status: 'unavailable' },
+  }
+  const stats = url => url.pathname === '/tasks/api/v1/stats'
+  const day = url => stats(url) && url.searchParams.get('period') === 'day'
+  let releaseDay
+  const dayResponse = new Promise(resolve => { releaseDay = resolve })
+  const handleStats = async route => {
+    const response = await route.fetch()
+    assert.ok(response.ok())
+    const data = await response.json()
+    const url = new URL(route.request().url())
+    if (url.searchParams.has('project')) data.human_attention = metrics
+    else delete data.human_attention
+    if (day(url)) await dayResponse
+    await route.fulfill({ response, json: data })
+  }
+  await page.route(stats, handleStats)
+  try {
+    for (const [query, expected] of [
+      ['project=T&period=hour', ['0', '4', 'Unavailable']],
+      ['scope=all&period=week', ['Unavailable', 'Unavailable', 'Unavailable']],
+    ]) {
+      await page.goto(`${board}/stats?${query}`)
+      await page.getByRole('heading', { name: 'Recorded activity and worker time', exact: true }).waitFor()
+      const firstPanel = page.locator('.stats-page > section').first()
+      await firstPanel.getByRole('heading', { name: 'Human attention', exact: true }).waitFor()
+      assert.deepEqual(await firstPanel.locator('dt').allTextContents(),
+        ['Decisions made', 'Questions asked', 'FYIs posted'])
+      assert.deepEqual(await firstPanel.locator('dd').allTextContents(), expected)
+    }
+
+    await page.goto(`${board}/stats?project=T&period=hour`)
+    const panel = page.getByRole('region', { name: 'Human attention', exact: true })
+    await panel.getByText('Unavailable', { exact: true }).waitFor()
+    const period = page.getByLabel('Time period')
+    await period.focus()
+    const before = await panel.boundingBox()
+    const pending = page.waitForRequest(request => day(new URL(request.url())))
+    const saved = page.waitForResponse(response => day(new URL(response.url())) && response.ok())
+    await period.selectOption('day')
+    await pending
+    assert.ok(await period.evaluate(node => node === document.activeElement))
+    assert.deepEqual(await panel.boundingBox(), before)
+    releaseDay()
+    await saved
+    await panel.getByText('Unavailable', { exact: true }).waitFor()
+    assert.ok(await period.evaluate(node => node === document.activeElement))
+    assert.deepEqual(await panel.boundingBox(), before)
+  } finally {
+    releaseDay()
+    await page.unroute(stats, handleStats)
+  }
+}
+
 const [origin, module] = process.argv.slice(2)
 const { chromium } = await import(pathToFileURL(module).href)
 const browser = await chromium.launch({ headless: true, executablePath: process.env.TASKBOARD_CI_BROWSER })
@@ -26,8 +84,9 @@ try {
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 850 })
     await checkGoalAlignment(page, board)
+    await checkHumanAttention(page, board)
   }
-  console.log('PostgreSQL OIDC browser passed mounted sign-in, project return, and human-only session.')
+  console.log('PostgreSQL OIDC browser passed mounted sign-in, project return, human-only session, and signed Human attention.')
 } finally {
   await browser.close()
 }

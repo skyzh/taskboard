@@ -318,20 +318,20 @@ function TicketFlow({ data }) {
   )
 }
 
-function HumanAttention({ attention }) {
+function HumanAttention({ attention, loading }) {
   return (
     <section className="panel" aria-labelledby="stats-human-attention">
       <h2 id="stats-human-attention">Human attention</h2>
       <p className="stats-note">Interaction counts for the selected period.</p>
       <dl className="stats-totals">
         {HUMAN_ATTENTION_METRICS.map(([key, label]) => {
-          const metric = attention[key]
+          const metric = attention?.[key]
           const count = metric?.status === 'unavailable' ? null : metric?.count
           return (
             <div key={key}>
               <dt>{label}</dt>
               <dd>
-                {count == null ? 'Unavailable' : number.format(count)}
+                {loading ? '—' : count == null ? 'Unavailable' : number.format(count)}
                 {count != null && metric.status === 'partial' && <span className="stats-note">Partial history</span>}
               </dd>
             </div>
@@ -544,7 +544,7 @@ export function useStatsResource(path, revision) {
   return resource
 }
 
-export default function Stats({ revision, period = 'day', project, statsResource }) {
+export default function Stats({ revision, period = 'day', project, statsResource, signedIn }) {
   const [group, setGroup] = useState('agent')
   const navigate = useBoardNavigation()
   const localResource = useStatsResource(statsResource ? null : queryPath('/stats', { period, project }), revision)
@@ -569,11 +569,11 @@ export default function Stats({ revision, period = 'day', project, statsResource
           <option value="week">Past week</option>
         </select></label>
       </div>
+      {signedIn && <HumanAttention attention={data?.human_attention} loading={!data && resource.pending} />}
       <ResourceStatus resource={resource} label="stats" />
       {data && (
         <>
           {data.ticket_flow && <TicketFlow data={data} />}
-          {data.human_attention && <HumanAttention attention={data.human_attention} />}
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
