@@ -1,6 +1,8 @@
 import { createContext, useContext } from 'react'
 
 const storageKey = 'tasks-board.time-zone'
+const dateOptions = { month: 'short', day: 'numeric', year: 'numeric' }
+const calendarDateFormatter = new Intl.DateTimeFormat('en-US', { ...dateOptions, timeZone: 'UTC' })
 export const browserTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const commonTimeZones = [
   'America/Los_Angeles', 'America/Chicago', 'America/New_York',
@@ -30,6 +32,10 @@ export function saveTimeZonePreference(preference) {
   }
 }
 
+export function formatCalendarDate(date) {
+  return calendarDateFormatter.format(new Date(date))
+}
+
 export function createTimeZoneFormatters(timeZone) {
   const dayFormatter = new Intl.DateTimeFormat('en-CA', {
     year: 'numeric', month: '2-digit', day: '2-digit', timeZone,
@@ -37,7 +43,6 @@ export function createTimeZoneFormatters(timeZone) {
   const timeOptions = { hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone }
   const timeFormatter = new Intl.DateTimeFormat('en-US', timeOptions)
   const clockFormatter = new Intl.DateTimeFormat('en-US', { ...timeOptions, second: '2-digit' })
-  const dateOptions = { month: 'short', day: 'numeric', year: 'numeric' }
   const dateFormatter = new Intl.DateTimeFormat('en-US', { ...dateOptions, timeZone })
   const dateTimeFormatter = new Intl.DateTimeFormat('en-US', {
     ...timeOptions, ...dateOptions,
