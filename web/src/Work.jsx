@@ -778,6 +778,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const showProgression = progression && task && !knowledge
   const state = task && !knowledge && taskState(task)
   const summary = state === 'closed' ? 'Closure reason' : task?.summary_label
+  const dependency = task && (task.wait_trigger || task.waiting_on || task.blockers)
+    && <p><Dependency task={task} /></p>
   const project = typeof id === 'string' ? id.split('-')[0] : 'T'
   const taskProject = task?.key?.split('-')[0] || project
   const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
@@ -947,9 +949,18 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
       ) : loadingAttention ? <ResourceStatus resource={{ pending: true }} label="ticket content" /> : <div className="ticket-detail-layout">
         <div className="ticket-detail-work">
           {task && state !== 'human_review' && <section className={`ticket-focus ${state}`} aria-label={summary} id="ticket-outcome">
-            <h2>{summary}</h2>
-            <TaskWaitAge task={task} />
-            {(task.wait_trigger || task.waiting_on || task.blockers) && <p><Dependency task={task} /></p>}
+            {state === 'waiting' ? <div className="ticket-wait-condition">
+              <div className="ticket-focus-heading">
+                <h2>{summary}</h2>
+                <TaskWaitAge task={task} />
+              </div>
+              {dependency}
+              <EvidenceLinks links={task.links} />
+            </div> : <>
+              <h2>{summary}</h2>
+              <TaskWaitAge task={task} />
+              {dependency}
+            </>}
             {task.peer_request && <PeerRequestContext task={task} />}
             <Markdown text={task.note} relatedTasks={inlineRelatedTasks} />
             {record.goal?.parked_note && <>
@@ -977,7 +988,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                   onChanged={onChanged} />
               ) : <ParkingForm key={task.event_id} task={task} onChanged={onChanged} />}</div>}
             {!canAnswer && <Options options={task.context?.choices} />}
-            <EvidenceLinks links={task.links} />
+            {state !== 'waiting' && <EvidenceLinks links={task.links} />}
             {signedIn && doneLocked && ownership}
             {record.can_confirm_blocker && (
               <div hidden={!showActions}>
