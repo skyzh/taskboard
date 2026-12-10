@@ -3,6 +3,8 @@
 // Copyright (c) 2026 Quartz Community. See ../public/assets/licenses/quartz-graph.LICENSE.
 import { drag, forceCenter, forceCollide, forceLink, forceManyBody, forceRadial, forceSimulation, pointer, select, zoom, zoomIdentity } from 'd3'
 import { Application, Container, Graphics, Text } from 'pixi.js'
+// Use Pixi's static shader and uniform code under the board's script policy.
+import 'pixi.js/unsafe-eval'
 
 function numberColor(style, name) {
   return Number.parseInt(style.getPropertyValue(`--graph-${name}`).trim().slice(1), 16)
