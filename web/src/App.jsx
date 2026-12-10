@@ -464,25 +464,39 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     (allReports || params.get('scope') === 'all' || defaultsToAll)
   // Legacy list links without a scope keep their board default across history navigation.
   const project = requestedProject || defaultProject
+  const activeProject = visibleProjects?.find(item => item.prefix === project)
+  const needsProjectLookup = Boolean(!preview && requestedProject && validProject(requestedProject)
+    && visibleProjects && !activeProject)
+  const projectLookup = useResource(needsProjectLookup
+    ? `/projects/${encodeURIComponent(requestedProject)}` : null, revision)
+  const historicalProject = projectLookup.data?.project
+  const lookupUnavailable = [401, 403, 404].includes(projectLookup.error?.status)
+  const lookupPending = needsProjectLookup && !historicalProject
+    && (projectLookup.pending || (projectLookup.error && !lookupUnavailable))
   const projectUnavailable = !recordProject && requestedProject && (!validProject(requestedProject)
-    || (visibleProjects && !visibleProjects.some(entry => entry.prefix === requestedProject)))
+    || (visibleProjects && !activeProject && !historicalProject && !lookupPending))
   const scopePending = Boolean(requestedProject && !recordProject && canSelectProject && !preview &&
-    (projectsPending || (hasSession && projectList.error && !visibleProjects)))
+    (lookupPending || projectsPending || (hasSession && projectList.error && !visibleProjects)))
   const scope = scopedView && !projectUnavailable
     ? allProjectRead ? 'all' : (requestedProject || (visibleProjects && project)) : undefined
-  const navigationScope = scopedView ? scope : requestedProject && !projectUnavailable ? requestedProject : lastScope
+  const rememberedScope = lastScope === 'all' || !visibleProjects
+    || visibleProjects.some(item => item.prefix === lastScope) ? lastScope : undefined
+  const navigationScope = needsProjectLookup ? (rememberedScope || defaultProject)
+    : scopedView ? scope : requestedProject && !projectUnavailable ? requestedProject : rememberedScope
   const projectRead = allProjectRead ? undefined : project
   const teamOverviewScope = projectRead ?? 'all'
   const reportsProject = project
-  const settingsProject = visibleProjects?.find(item => item.prefix === project)?.prefix || defaultProject
+  const historicalPermissions = view === 'settings' && params.get('section') === 'permissions'
+    ? historicalProject : undefined
+  const settingsProject = historicalPermissions?.prefix || activeProject?.prefix || defaultProject
   const settingsHref = settingsFragment(navigationScope && navigationScope !== 'all' ? navigationScope : null)
   const signedNavigation = Boolean(session.data?.actor?.id)
   const agentManagementHref = signedNavigation ? projectHref('#reports?view=agent-management',
     navigationScope === 'all' ? defaultProject : navigationScope || project) : undefined
   useEffect(() => {
-    if (scope && !scopePending && (visibleProjects || scope === 'all')) rememberScope(scope)
-    else if (!scopedView && requestedProject && !projectUnavailable && visibleProjects) rememberScope(requestedProject)
-  }, [scope, scopePending, scopedView, requestedProject, projectUnavailable, visibleProjects])
+    if (scope && !scopePending && (activeProject || scope === 'all')) rememberScope(scope)
+    else if (!scopedView && requestedProject && activeProject) rememberScope(requestedProject)
+  }, [scope, scopePending, scopedView, requestedProject, activeProject])
   useEffect(() => {
     setQueueFilters(previous => previous.tag && previous.tag.project !== project
       ? { ...previous, tag: undefined }
@@ -768,7 +782,9 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             <BoardLink href={projectHref(`#${fragment}`, supportsAllProjects ? 'all' : defaultProject, { replace: true })}>
               {supportsAllProjects ? 'All projects' : 'Open the default project'}
             </BoardLink>
-          </section> : scopePending ? <ResourceStatus resource={sessionResource.pending ? sessionResource : projectList} label="projects" /> : <>
+          </section> : scopePending ? <ResourceStatus
+            resource={lookupPending ? projectLookup : sessionResource.pending ? sessionResource : projectList}
+            label={lookupPending ? 'project' : 'projects'} /> : <>
           {projectPicker && !unavailableProjectView && (
             <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
           )}
@@ -873,7 +889,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
             project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
-            projects={visibleProjects} revision={revision} onProjectCreated={refresh}
+            projects={visibleProjects} projectDirectory={projectList} historicalPermissions={historicalPermissions}
+            revision={revision} onProjectCreated={refresh}
             onPermissionProjectChange={value => {
               writeFilterFragment(settingsFragment(value, 'permissions').slice(1), true)
             }} />}

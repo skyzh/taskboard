@@ -1,0 +1,34 @@
+.project-settings-list {
+  list-style: none;
+  margin: .75rem 0;
+  padding: 0;
+}
+
+.project-settings-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .75rem;
+  padding-block: .5rem;
+  overflow-wrap: anywhere;
+}
+
+.project-settings-list li + li { border-block-start: 1px solid var(--line); }
+.project-settings-list button, .project-lifecycle-actions button { min-block-size: 2.75rem; }
+.project-settings-access { display: block; }
+
+.project-lifecycle-dialog {
+  box-sizing: border-box;
+  inline-size: min(32rem, calc(100% - 2rem));
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.project-lifecycle-dialog::backdrop { background: #0006; }
+.project-lifecycle-dialog h3 { margin: 0; }
+.project-lifecycle-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
