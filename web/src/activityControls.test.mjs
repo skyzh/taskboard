@@ -1179,11 +1179,11 @@ test('Activity and Outcomes agree on the local day and Outcomes has one continua
   }
 })
 
-function renderLog(items, linked, fragment = 'event-18-log') {
+function renderLog(items, linked, fragment = 'event-18-log', project) {
   fixture.pages = { '/activity': { data: { items } } }
   fixture.resources = { '/activity/18': linked }
   fixture.state = []
-  return renderToStaticMarkup(React.createElement(WorkLog, { requested: 18, fragment }))
+  return renderToStaticMarkup(React.createElement(WorkLog, { requested: 18, fragment, project }))
 }
 
 test('Activity shows routine events by default and treats the old detail option as redundant', () => {
@@ -1198,8 +1198,8 @@ test('Activity shows routine events by default and treats the old detail option 
       return { data: { items: [started, creation], next_cursor: 19 }, loadMore() {} }
     } }
     const markup = renderToStaticMarkup(React.createElement(WorkLog, { fragment, project: 'T' }))
-    assert.match(markup, /id="event-20-log".*?>Started<\/span>.*?href="#event-20-log"/s)
-    assert.match(markup, /id="event-19-log".*?>Created<\/span>.*?href="#event-19-log"/s)
+    assert.match(markup, /id="event-20-log".*?>Started<\/span>.*?href="#event-20-log\?project=T"/s)
+    assert.match(markup, /id="event-19-log".*?>Created<\/span>.*?href="#event-19-log\?project=T"/s)
     assert.match(markup, /data-active="false">Filters<\/button>/)
     assert.match(markup, /<option value="all" selected="">All events<\/option><option value="outcomes">Significant events<\/option>/)
     assert.match(markup, /aria-label="Load more activity"/)
@@ -1216,6 +1216,18 @@ test('the directly linked event stays visible when filters return no rows', () =
   assert.match(markup, /value="Taylor"/)
   assert.match(markup, /value="done" selected/)
   assert.doesNotMatch(markup, /No matching activity/)
+})
+
+test('Activity shows the linked event first and opens only its details', () => {
+  const linked = { ...selected, details: 'The linked event has extra details.' }
+  const other = { ...linked, id: 19, details: 'The other event has extra details.' }
+  const markup = renderLog([other, linked], { data: { event: linked } }, 'event-18-log?project=T', 'T')
+  const rows = [...markup.matchAll(/<li class="event-row activity-entry with-mark" id="event-(\d+)-log"[^>]*>(.*?)<\/li>/gs)]
+  assert.deepEqual(rows.map(row => row[1]), ['18', '19'])
+  assert.match(rows[0][2], /<details class="event-disclosure" open=""><summary>Details<\/summary>/)
+  assert.match(rows[1][2], /<details class="event-disclosure"><summary>Details<\/summary>/)
+  assert.match(rows[0][2], /href="#event-18-log\?project=T"/)
+  assert.match(rows[1][2], /href="#event-19-log\?project=T"/)
 })
 
 test('the Checkpoint filter preserves significance and restores the exact linked Activity request', () => {
