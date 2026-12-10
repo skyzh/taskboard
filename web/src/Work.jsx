@@ -1043,9 +1043,10 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               <h2 id={`task-description-${id}`}>Description</h2>
               <Markdown text={record.brief} className="prose" relatedTasks={inlineRelatedTasks} />
             </section>}
-            {signedIn && !preview && session.data.attachments_enabled !== false && (
+            {signedIn && !preview && (
               <TicketAttachments key={`${session.data.actor.id}:${task.key || id}`}
-                ticket={task.key || id} revision={revision} readOnly={doneLocked} onChanged={onChanged} />
+                ticket={task.key || id} revision={revision} enabled={session.data.attachments_enabled !== false}
+                readOnly={doneLocked} onChanged={onChanged} />
             )}
             {signedIn && <TicketKnowledgeLinks ticket={task.key || id} revision={revision} />}
             {(record.checklist.length > 0 || canEditChecklistText) && (

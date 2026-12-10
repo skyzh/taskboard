@@ -1135,6 +1135,8 @@ def shared_command(args):
     if command in ("add", "list", "next", "recurring-add"):
         assert_actor(args.dri, actor)
     if command in attachments.READS | attachments.WRITES:
+        if context.get("attachments_enabled") is False:
+            raise ValueError("Attachments are disabled on this board. Ask the board operator to enable them before transferring files.")
         return attachments.transfer(board, args)
     prompts = context.get("cli_guidance", {})
     if command == "requested-asks":

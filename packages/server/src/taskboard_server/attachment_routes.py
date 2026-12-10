@@ -37,6 +37,13 @@ def storage_unavailable():
     return AttachmentError("Attachment storage is unavailable.", 503, "attachment_storage_unavailable")
 
 
+def attachments_disabled():
+    return AttachmentError(
+        "Attachments are disabled on this board. Ask the board operator to enable them before uploading files.",
+        409, "attachments_disabled",
+    )
+
+
 def check_upload(upload_id, name, content_type, contents, limit):
     try:
         upload_id = UUID(upload_id.strip()).hex
@@ -93,7 +100,9 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, storage, m
             raise AttachmentError(ledger.DONE_LOCK_MESSAGE, 409, "ticket_done_locked")
         if write and not editable:
             raise AttachmentError("This ticket requires project write access.", 403, "attachment_edit_denied")
-        if storage is None or (storage.kind == "filesystem" and not storage.root.is_dir()):
+        if storage is None:
+            raise attachments_disabled()
+        if storage.kind == "filesystem" and not storage.root.is_dir():
             raise storage_unavailable()
         return item, project, editable
 

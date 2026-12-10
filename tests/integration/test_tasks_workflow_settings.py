@@ -394,6 +394,41 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             })
             advance("T-1", "unpark")
 
+    def test_project_park_limit_reports_a_correctable_cutoff(self):
+        self.board.call(self.owner, "/api/v1/projects/LAB/advanced-settings", method="PUT", json={
+            "revision": 0, "settings": {**DEFAULTS, "max_park_hours": 3},
+        })
+        with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
+            receipt = self.board.action(self.owner, "create-task", {
+                "project": "LAB", "title": "Sample Park", "step": "Read the fixture.",
+            })
+            ticket = receipt["receipt"].split()[0]
+            path = f"/api/v1/tasks/{ticket}"
+            before = self.board.call(self.owner, path).json["task"]
+            browser_error = self.board.call(self.owner, path + "/parking", method="POST", json={
+                "note": "Review the sample.", "at": "2030-04-01T17:00:01", "time_zone": "America/New_York",
+            }, status=409).json
+            latest = "2030-04-01T21:00:00Z"
+            self.assertEqual((browser_error["code"], browser_error["max_park_hours"], browser_error["latest_park_at"]),
+                             ("PARK_LIMIT_EXCEEDED", 3, latest))
+            self.assertNotIn("override", browser_error["feedback"][0])
+
+            status, _, errors = self.board.shared_cli(
+                self.owner, "park", ticket, "Review the sample.", "--until", "2030-04-01T17:00:01-04:00",
+            )
+            self.assertEqual(status, 1)
+            self.assertIn("no more than 3 hours", errors)
+            self.assertIn(latest, errors)
+            self.assertNotIn("--confirm-long-park", errors)
+            self.assertEqual(self.board.call(self.owner, path).json["task"], before)
+
+            status, _, errors = self.board.shared_cli(
+                self.owner, "park", ticket, "Review the sample.", "--until", latest,
+            )
+            self.assertEqual((status, errors), (0, ""))
+            parked = self.board.call(self.owner, path).json["task"]
+            self.assertEqual((parked["state"], parked["context"]["defer_until"]), ("parked", latest))
+
 
     def test_previous_settings_document_preserves_both_revisit_settings(self):
         saved = self.save(park_advisory_hours=3, waiting_review_hours=3)
