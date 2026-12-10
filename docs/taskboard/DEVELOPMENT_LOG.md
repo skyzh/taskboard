@@ -14,6 +14,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 06:00–12:00 UTC · Request log paging.** After updating the server, open **Reports → Peer Asks** in one project and in **All projects**. Load a second page and verify older requests, waits and reviews retain their order and detail. The server selects the page before loading display details.
 
+- **December 10, 06:00–12:00 UTC · Raft profile refresh on signed reads.** Ticket details, Reports Summary, and Peer Asks use the saved Taskboard profile for an established Raft identity. To pick up provider profile changes, refresh the signed-in board session. Verify the updated profile in a ticket or report row, then repeat the read.
+
 - **December 10, 06:00–12:00 UTC · Knowledge filing after creation.** On the updated board, create an unfiled entry. The advisory appears in reading view. Open **Edit knowledge entry** to find **File in a Knowledge area**. Close Edit to confirm the form is hidden and the advisory is still available. [Knowledge placement](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
 - **December 10, 06:00–12:00 UTC · Metering after Done.** After updating the server, use the signed CLI, MCP, action, or authenticated PUT to attach a late hours or cost receipt to a disposable Done ticket in a project with those fields configured. Confirm the Activity contains the new receipt and the original completion. [Ticket fields](SHARED-BOARD.md#configure-optional-ticket-fields)
