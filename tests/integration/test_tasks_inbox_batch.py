@@ -1257,6 +1257,105 @@ class InboxBatchTest(service.BackendTestCase):
                          (journal["document"], journal["members"]))
         self.assertIsNone(self.journal())
 
+    def test_oversized_signed_batch_retries_with_a_link_and_all_exact_members(self):
+        fixture = self.fixture
+        board = fixture.board
+        project = "PROJECT8"
+        fixture.service.cli("register-project", project, "Long-key fixture", "--dri", fixture.owner)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.call(board.client, f"/api/v1/agent-delivery/{fixture.owner}", method="PUT",
+                             json={"mechanism": "raft_app", "revision": 0})
+
+        def add(client, title):
+            return client.invoke("create-task", {
+                "project": project, "title": title, "step": "Check the sample.",
+            }, write=True)["receipt"].split()[0]
+
+        def advance(client, ticket, transition, **fields):
+            return client.invoke("advance-task", {
+                "id": ticket, "transition": transition, "note": "Check the sample.", **fields,
+            }, write=True)
+
+        seed = add(board, "Reserve the high historical ticket numbers.")
+        advance(board, seed, "start")
+        advance(board, seed, "done")
+        with closing(fixture.service.connect()) as db, write(db):
+            db.execute("UPDATE tasks SET project_number = ? WHERE project_prefix = ?", (10**18, project))
+            db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)", (
+                f"project:{project}:advanced_settings",
+                json.dumps({"revision": 1, "settings": {"waiting_review_hours": 3}}),
+            ))
+        client, _ = fixture.service.login(fixture.service.app(portal_reader=True), "Blake")
+        maintainer = SignedBoard(fixture.service, client)
+        waiting = add(board, "Review the old handoff.")
+        fixture.service.seed_legacy_wait(waiting, fixture.owner, "External input", "Check the result.")
+        self.origin += 3 * 60 * 60
+        fixture.now = self.origin
+        self.restart()
+        stalled = add(board, "Continue the active sample.")
+        advance(board, stalled, "start")
+        ready = []
+        for index in range(3):
+            blocker = add(maintainer, f"Verify sample {index + 1}")
+            advance(maintainer, blocker, "start", steps='["Sign the sample"]')
+            ticket = add(board, f"{index + 1} " + "状態🚀" * 20)
+            advance(board, ticket, "start")
+            advance(board, ticket, "wait", blocked_by=blocker, blocked_by_step=1)
+            advance(maintainer, blocker, "update", checked="[1]")
+            ready.append(fixture.service.task_event(board.client, ticket))
+        preview = fixture.service.call(board.client, "/api/v1/notifications/inbox-preview",
+                                       query_string={"scope": "all"}).json["app"]["members"]
+        self.assertEqual([item["cue_kind"] for item in preview], ["ready"] * 3 + ["wait-review"])
+        self.assertEqual({item["ticket"] for item in preview}, {waiting, *(item["task"] for item in ready)})
+
+        def lose_first_reply(document):
+            self.assertLessEqual(len(document["summary"].encode("utf-16-le")) // 2, 2000)
+            response = fixture.provider.accept(document)
+            if len(self.wire) == 1:
+                raise TimeoutError("Fixture lost an accepted batch reply.")
+            return response
+
+        fixture.provider.on_event = lose_first_reply
+        for offset in (0, 10, 20):
+            self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
+        status, key = self.poll(30, enrollment_revision=1)
+        self.assertEqual(status, "retry")
+        journal = self.journal()
+        expected = [(item["cue_kind"], item["ticket"]) for item in preview]
+        members = json.loads(journal["members"])
+        self.assertEqual([(item["kind"], item["ticket"]) for item in members], expected)
+        summary = json.loads(journal["document"])["summary"]
+        self.assertIn("4 items.", summary)
+        self.assertIn(service.ORIGIN + service.BASE + "/inbox", summary)
+        self.assertEqual(board.invoke("my-next", {"project": project})["work"]["key"], expected[0][1])
+
+        self.restart()
+        for offset in (40, 50, 60):
+            self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
+        self.assertEqual(self.poll(70, enrollment_revision=1), ("accepted", key))
+        self.assertEqual(self.wire, [journal["document"]] * 2)
+        self.assertEqual(len(fixture.provider.accepted), 1)
+        self.assertEqual(self.history(key)["members"], journal["members"])
+        self.assertCountEqual(fixture.outcomes(), [(item["event"], "accepted") for item in ready])
+        self.assertTrue(all(row["start_event_id"] is None for row in fixture.receipts()))
+
+        for position, member in enumerate(members[:3]):
+            ticket = member["ticket"]
+            reference = f"{key}:{position:06d}"
+            opened = board.invoke("open-ready-wake", {"wake_member": reference}, write=True)
+            self.assertEqual(opened["work"]["key"], ticket)
+            advance(board, ticket, "start", wake_member=reference)
+            receipt, = board.invoke("my-ready-wake-history", {"id": ticket, "project": project})["items"]
+            self.assertIsNotNone(receipt["start_event_id"])
+            advance(board, ticket, "done")
+        cue, = board.invoke("my-next", {"project": project})["wait_review"]
+        self.assertEqual(cue["cue_key"], members[-1]["key"])
+        board.invoke("record-checkpoint", {
+            "id": waiting, "wait_review_key": cue["cue_key"], "note": "The dependency is still open.",
+        }, write=True)
+        remaining = board.invoke("my-next", {"project": project}).get("wait_review", [])
+        self.assertNotIn(cue["cue_key"], [item["cue_key"] for item in remaining])
+
     def test_saved_project_prompt_is_used_for_new_batches_only(self):
         from tasks_guidance import APP_DELIVERY, set_agent_prompt
 

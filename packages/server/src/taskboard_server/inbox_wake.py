@@ -93,7 +93,8 @@ def _fits(summary):
 
 
 def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None = None, guidance: str = GUIDANCE,
-                        ready_refs: tuple[tuple[str, str], ...] = (), stalled_context=None) -> str:
+                        ready_refs: tuple[tuple[str, str], ...] = (), stalled_context=None,
+                        board_url: str | None = None) -> str:
     if not items:
         raise ValueError("A signed Inbox event needs at least one actionable item.")
     count = len(items)
@@ -131,4 +132,11 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
                 summary = envelope + prompt + (f" {context}" if context else "")
                 if _fits(summary):
                     return summary
-    raise ValueError("The signed Inbox preview exceeds Raft's summary limit.")
+    # The preview is optional. Its length must never prevent the sender from
+    # journaling and delivering the exact members of a valid batch.
+    fallback = f"{header} Open the full queue in signed Taskboard Inbox."
+    if board_url:
+        linked = f"{fallback} {board_url.rstrip('/')}/inbox"
+        if _fits(linked):
+            return linked
+    return f"{fallback} Run `tasks --shared next`."
