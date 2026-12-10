@@ -4,6 +4,7 @@ from contextlib import closing, redirect_stdout
 from io import StringIO
 import json
 from unittest.mock import patch
+from uuid import UUID
 
 import tasks_projects as projects
 from tasks_storage import write
@@ -20,6 +21,65 @@ DENIED = "Taskboard project creation permission is required."
 
 
 class ProjectAdminTest(service.BackendTestCase):
+    def test_archived_project_preserves_knowledge_history_and_resource_release(self):
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        call, action = fixture.call, fixture.action
+        app = fixture.app(portal_reader=True, project_admin_subject=fixture.provider.people["Sam"]["sub"])
+        manager, _ = fixture.login(app, "Sam")
+        writer, _ = fixture.login(app, "Avery")
+        lab = PROJECTS + "/LAB"
+        call(manager, PROJECTS, method="POST", json={"prefix": "LAB", "title": "Hackathon"})
+        call(manager, "/api/v1/schedules/maintenance", method="POST", json={"project": "LAB", "state": "paused"})
+        entry = action(writer, "create-knowledge", {
+            "project": "LAB", "title": "Hackathon notes", "brief": "Original notes.",
+        })["id"]
+        work = action(writer, "create-task", {
+            "project": "LAB", "title": "Check the notes", "step": "Review the notes.",
+        })["receipt"].split()[0]
+        for transition in ("start", "done"):
+            action(writer, "advance-task", {"id": work, "transition": transition, "note": "Checked."})
+        source_event = action(writer, "task-activity", query_string={"id": work})["items"][0]["id"]
+        proposal = {"id": entry, "source": work, "source_event": source_event, "brief": "Revised notes."}
+        action(writer, "knowledge-stage", proposal)
+        staged = action(writer, "task", query_string={"id": entry})["knowledge_stages"][0]["staged_event_id"]
+        reference = {"id": entry, "staged_event": staged}
+        review = action(writer, "knowledge-stage-review", query_string=reference)
+        apply = {**reference, "entry_revision": review["entry_revision"]}
+
+        resource = lab + "/resources/build"
+        definition = {"title": "Build host", "conditions": "Use for the build.", "max_minutes": 30}
+        call(manager, resource, method="PUT", json=definition)
+        claim_request = {"minutes": 20, "checked_conditions": True, "ticket": work}
+        claim = call(writer, resource + "/claim", method="POST", json={
+            **claim_request, "request_key": str(UUID(int=1)),
+        }).json["claim"]
+
+        call(manager, lab + "/archive", method="POST", json={})
+        action(writer, "knowledge-stage-reconcile", apply, status=409)
+        action(writer, "knowledge-stage", {**proposal, "brief": "A second revision."}, status=409)
+        action(writer, "knowledge-reconcile", {"project": "LAB"}, status=409)
+        history = action(writer, "task", query_string={"id": entry})
+        self.assertEqual(history["knowledge_stages"][0]["staged_event_id"], staged)
+        archived_review = action(writer, "knowledge-stage-review", query_string=reference)
+        self.assertEqual(archived_review["current_brief"], "Original notes.")
+        self.assertFalse(archived_review["can_reconcile"])
+        call(manager, lab + "/resources/new", method="PUT", json=definition, status=409)
+        call(writer, resource + "/claim", method="POST", json={
+            **claim_request, "request_key": str(UUID(int=2)),
+        }, status=409)
+        self.assertFalse(call(manager, lab + "/resources").json["can_define"])
+        call(writer, resource + "/history")
+        call(writer, resource + "/release", method="POST", json={
+            "claim_id": claim["claim_id"], "revision": claim["revision"], "request_key": str(UUID(int=3)),
+        })
+
+        call(manager, lab + "/restore", method="POST", json={})
+        action(writer, "knowledge-stage-reconcile", apply)
+        self.assertEqual(action(writer, "knowledge-stage-review", query_string=reference)["current_brief"], "Revised notes.")
+        call(manager, lab + "/resources/new", method="PUT", json=definition)
+
     def test_project_archive_preview_restore_and_visibility(self):
         fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()

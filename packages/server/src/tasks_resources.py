@@ -615,6 +615,8 @@ def _advance_queue(db, row, now, roster):
     if weighted:
         settle_weighted_expiry(db, row, now)
         active = current_reservations(db, row, now)
+    if projects.archived_at(db, row["project"]) is not None:
+        return []
     granted = []
     for entry in list(waiting_entries(db, row["project"], row["resource_key"])):
         task = _current_queued_ticket(db, entry)

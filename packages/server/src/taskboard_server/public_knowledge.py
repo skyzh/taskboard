@@ -209,6 +209,8 @@ def register_routes(app, *, db, current_actor, task_number, can_edit, json_body,
         with (tasks_storage.write if write else tasks_storage.read)(db()) as connection:
             number, project = editor(connection, identifier, actor)
             if write:
+                if projects.archived_at(connection, project) is not None:
+                    raise bad_request("Restore this project before changing its Knowledge publications.", 409)
                 try:
                     knowledge.require_unarchived(connection, number)
                 except ValueError as error:

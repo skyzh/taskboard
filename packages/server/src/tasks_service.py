@@ -3794,6 +3794,10 @@ def create_app(
             public_read = operation in ("list", "history") and not ring1.private(connection, project)
             if (not member and not public_read) or (operation == "define" and not manager):
                 raise RequestError("Use a signed project member, or a project manager to define resources.", 403)
+            archived = projects.archived_at(connection, project) is not None
+            if archived and operation in ("define", "claim", "enqueue", "renew"):
+                require_active_project(connection, project)
+            can_allocate = member and not archived
             now = ledger.timestamp()
 
             def present_claim(claim):
@@ -3814,7 +3818,7 @@ def create_app(
 
             def present_active_reservation(row, claim):
                 owns = claim["holder"]["id"] == principal
-                return {**present_claim(claim), "can_renew": owns and member and resources.can_renew(row, claim, now),
+                return {**present_claim(claim), "can_renew": owns and can_allocate and resources.can_renew(row, claim, now),
                         "can_release": owns and member and row["release_policy"] == "explicit_or_expiry"}
 
             def present_queue_entry(entry):
@@ -3834,8 +3838,8 @@ def create_app(
                          if (entry := present_queue_entry(item)) is not None]
                 result = {field: row[field] for field in ("title", "conditions", "max_minutes")} | {
                     "key": row["resource_key"], "claim": present_claim(claim), "queue": queue, "queue_count": len(queue),
-                    "can_claim": member and claim is None and not queue, "can_enqueue": member and not owns,
-                    "can_renew": owns and claim.get("queue_id") is None,
+                    "can_claim": can_allocate and claim is None and not queue, "can_enqueue": can_allocate and not owns,
+                    "can_renew": owns and can_allocate and claim.get("queue_id") is None,
                     "can_release": owns,
                 }
                 if row["capacity"] is None:
@@ -3849,13 +3853,13 @@ def create_app(
                     "my_used_units": sum(item["units"] for item in active if item["holder"]["id"] == principal),
                     "my_available_units": my_available,
                     "next_expiry_at": active[0]["expires_at"] if active else None,
-                    "can_claim": member and my_available > 0 and not waiting, "can_enqueue": member,
+                    "can_claim": can_allocate and my_available > 0 and not waiting, "can_enqueue": can_allocate,
                     "can_renew": any(item["can_renew"] for item in claims),
                     "can_release": any(item["can_release"] for item in claims),
                 }
 
             if operation == "list":
-                return {"project": project, "can_define": manager, "as_of": now, "items": [
+                return {"project": project, "can_define": manager and not archived, "as_of": now, "items": [
                     present_resource(row) for row in resources.listing(connection, project)
                 ]}
             if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", key):
@@ -5522,7 +5526,12 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 source, entry = task_number(source), task_number(entry)
-                require_same_ring(connection, project_for_task(connection, entry), project_for_task(connection, source))
+                source_project = require_visible_task(connection, source)
+                entry_project = require_visible_task(connection, entry)
+                require_same_ring(connection, entry_project, source_project)
+                require_active_project(connection, entry_project)
+                if source_project != entry_project:
+                    require_active_project(connection, source_project)
                 return knowledge_records.stage(
                     connection, entry, source, actor["ledger_key"],
                     text(data, "brief", optional=True, maximum=None),
@@ -5557,13 +5566,18 @@ def create_app(
                     raise NotFound()
                 source_project = require_visible_task(connection, target["source_id"])
                 entry = knowledge_records.maintained(connection, number)
-                require_same_ring(connection, projects.row_project(entry), source_project)
+                entry_project = projects.row_project(entry)
+                require_same_ring(connection, entry_project, source_project)
+                if writing:
+                    require_active_project(connection, entry_project)
+                    if source_project != entry_project:
+                        require_active_project(connection, source_project)
                 if action == "knowledge-stage-withdraw":
                     return knowledge_records.withdraw_stage(connection, entry, stage, withdrawal, key, stage_id,
                                                             revision, base)
                 if action == "knowledge-stage-acknowledge":
                     return knowledge_records.acknowledge_stage(connection, entry, stage, key, revision, note, base)
-                writer = project_writer_in_scope(actor, projects.row_project(entry))
+                writer = project_writer_in_scope(actor, entry_project)
                 if action == "knowledge-stage-reconcile":
                     return knowledge_records.reconcile_stage(connection, entry, stage, key, revision, base, writer=writer)
                 return knowledge_records.stage_review(connection, entry, stage, key, writer=writer)
@@ -6102,6 +6116,7 @@ def create_app(
         try:
             with tasks_storage.write(db()) as connection:
                 require_visible_project(connection, project)
+                require_active_project(connection, project)
                 writer = can_write_knowledge(connection, actor, project)
                 return knowledge_records.reconcile(connection, project, actor["ledger_key"], base,
                                                    dri=dri, writer=writer)
