@@ -456,7 +456,7 @@ export function NeedsYou({ project, revision }) {
   return <NeedsYouSection page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, showAllAsks = false, otherProjectRequestCount = 0 }) {
+function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0 }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
   const list = useRef(null)
@@ -484,7 +484,7 @@ function NeedsYouSection({ page, project, showAllAsks = false, otherProjectReque
     <section className="reports-needs-you" aria-labelledby="reports-needs-you-title">
       <div className="needs-you-heading">
         <h2 id="reports-needs-you-title">Needs you</h2>
-        {showAllAsks && <BoardLink href="#inbox?type=question">All asks</BoardLink>}
+        {showQuestionsLink && <BoardLink href="#inbox?type=question">Your questions</BoardLink>}
       </div>
       {error && <ResourceStatus resource={page} label="work that needs you" />}
       {items?.length > 0 && (
@@ -583,7 +583,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   return (
     <>
       {(showNeedsYou || otherProjectRequestCount > 0) &&
-        <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showAllAsks={showNeedsYou}
+        <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
           otherProjectRequestCount={otherProjectRequestCount} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
