@@ -40,15 +40,25 @@ SHARED_DRI_BRIEF = (
 )
 
 APP_DELIVERY_GUIDANCE = (
-    "Open signed Taskboard Inbox from your enrolled context. Read the ticket and checkpoint. "
-    f"{KNOWLEDGE_WORKFLOW} "
-    "Delegate independent work. "
-    f"{SUBAGENT_REPORT} The lead verifies and collects results. Follow the Taskboard skill. "
-    f"{DIRECT_WORK_REASON} {INBOX_DRAIN}"
+    "Open signed Inbox. Check requests and Ready work by priority, urgency and age. When comparable, take recent "
+    "work first. Read the ticket, checkpoint, linked evidence and maintained Knowledge. Stage durable updates "
+    "against the existing entry with exact source Activity, or link the proposal. "
+    "For substantial work, delegate independent slices and batch related tickets sharing a worktree or verification "
+    "pass. Give children the ticket, scope and relevant private instructions. Keep checks and evidence per ticket. "
+    "Record signed Worker Start and Report or attribute the runtime child's report. Record why substantial work "
+    "stays direct. The lead verifies and collects. "
+    "For stalled children, verify the owner and next runnable step. Continue work you own or route it to its owner. "
+    "Wait on a named prerequisite with clearing evidence, Park for a known revisit, or use a Question for a human "
+    "decision. The child ticket owner records the result and closes it when its checks pass. The lead links any "
+    "actual dependency, continues independent work, and checks the parent's acceptance. Follow the Taskboard "
+    "skill and saved Goal mode. Recheck signed Inbox."
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
-STALLED_WORK_DISPOSITION = "Resume actionable work or Park it with a reason and revisit time."
-STALLED_WORK_COMPACT_DISPOSITION = "Resume or Park with a reason and revisit."
+STALLED_WORK_DISPOSITION = (
+    "Check the owner and next runnable step. Resume or route runnable work, wait on a named prerequisite with "
+    "clearing evidence, or Park with a reason and revisit time."
+)
+STALLED_WORK_COMPACT_DISPOSITION = "Resume, wait, or park for a revisit."
 STALLED_WORK_SUMMARY = f"Stalled In progress: see signed Inbox. {STALLED_WORK_COMPACT_DISPOSITION}"
 
 

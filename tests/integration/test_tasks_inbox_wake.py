@@ -58,20 +58,34 @@ class InboxWakeTest(service.BackendTestCase):
             self.fixture.call(self.sam, path, method="PUT", json={**payload, "guidance": bad}, status=400)
         saved = self.fixture.call(self.sam, path, method="PUT", json=payload).json["prompts"]["app-delivery"]
         self.assertEqual(saved, {"source": "project", "prompt": payload["guidance"], "max_length": 1200})
-        for project, expected in (("T", payload["guidance"]), ("OPS", GUIDANCE)):
-            signed = self.avery.invoke("field-guidance", {"project": project})["prompts"]["app-delivery"]
-            self.assertEqual(signed["prompt"], expected)
+        custom = {
+            "app-delivery": payload["guidance"],
+            "stalled-follow-up": "Recheck the local prerequisite before resuming.",
+            "worker-handoff": "Read the local worker's exact verification report.",
+        }
+        for name, guidance in custom.items():
+            self.fixture.call(self.sam, path, method="PUT", json={"prompt": name, "guidance": guidance})
+        project_prompts = self.avery.invoke("field-guidance", {"project": "T"})["prompts"]
+        inherited = self.avery.invoke("field-guidance", {"project": "OPS"})["prompts"]
+        for name, guidance in custom.items():
+            self.assertEqual((project_prompts[name]["prompt"], project_prompts[name]["source"]), (guidance, "project"))
+            self.assertEqual(inherited[name]["source"], "default")
+        self.assertEqual(inherited["app-delivery"]["prompt"], GUIDANCE)
+        self.assertIn("acknowledge the exact cue", inherited["stalled-follow-up"]["prompt"])
+        self.assertIn("read the saved run before retrying", inherited["worker-handoff"]["prompt"])
+        self.assertIn("The child ticket owner records the outcome", inherited["worker-handoff"]["prompt"])
         reset = self.fixture.call(self.sam, path, method="PUT", json={**payload, "guidance": None}).json
         self.assertEqual(reset["prompts"]["app-delivery"]["prompt"], GUIDANCE)
         samples = (InboxWakeItem("ready", "T-1", "ready:1"),)
         summary = inbox_event_summary(samples)
-        self.assertIn("Workers record their own progress and evidence as they work", summary)
-        self.assertIn("transition tickets they own", summary)
-        self.assertIn("the coordinator posts them with attribution", summary)
-        self.assertIn("Use signed worker Start and Report for registered runs.", summary)
-        self.assertIn("If you work without a subagent, record one concrete reason", summary)
-        self.assertIn("Read maintained knowledge and relevant visible tickets or handoffs", summary)
-        self.assertIn("Stage durable changes with exact source Activity if permitted", summary)
+        self.assertIn("priority, urgency and age", summary)
+        self.assertIn("relevant private instructions", summary)
+        self.assertIn("Record signed Worker Start and Report or attribute the runtime child's report", summary)
+        self.assertIn("Record why substantial work stays direct", summary)
+        self.assertIn("against the existing entry with exact source Activity", summary)
+        self.assertIn("The child ticket owner records the result and closes it", summary)
+        self.assertTrue(summary.endswith("Recheck signed Inbox."))
+        self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
         self.assertEqual(inbox_event_summary(samples, guidance="😀" * 601), inbox_event_summary(samples))
 
     def test_resolved_wait_rebinds_after_blocker_reopens_and_rejects_old_confirmation(self):
@@ -289,7 +303,7 @@ class InboxWakeTest(service.BackendTestCase):
         with patch("taskboard_server.inbox_wake._MAX_SUMMARY", len(summary.encode("utf-16-le")) // 2 - 1):
             self.assertIn("T-1 (Reminder), T-1 (Explore)", inbox_event_summary(items))
 
-    def test_large_ready_preview_keeps_exact_refs_and_default_guidance(self):
+    def test_ready_preview_falls_back_when_full_guidance_and_exact_refs_exceed_limit(self):
         tickets = tuple(f"PROJECT8-{2**63 - 1 - index}" for index in range(10))
         items = tuple(
             InboxWakeItem(
@@ -304,25 +318,22 @@ class InboxWakeTest(service.BackendTestCase):
             for index, item in enumerate(items)
         )
 
-        previews = (
-            (items, None),
-            ((*items, InboxWakeItem("ready", tickets[6], "ready:104")),
-             {"tickets": list(tickets[7:]), "more": True}),
-        )
-        for ready_items, stalled_context in previews:
-            with self.subTest(stalled=bool(stalled_context)):
-                summary = inbox_event_summary(
-                    ready_items, project="PROJECT8", ready_refs=refs, stalled_context=stalled_context,
-                )
-                self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
-                self.assertIn(GUIDANCE, summary)
-                if stalled_context:
-                    self.assertIn("Stalled In progress:", summary)
-                else:
-                    self.assertTrue(summary.endswith(GUIDANCE))
-                self.assertEqual(summary.count("met the checklist prerequisite"), len(items))
-                for ticket, reference in refs:
-                    self.assertIn(f"{ticket} `{reference}`", summary)
+        stalled_context = {"tickets": list(tickets[7:]), "more": True}
+        summary = inbox_event_summary(items[:2], project="PROJECT8", ready_refs=refs[:2],
+                                      stalled_context=stalled_context, board_url=BOARD)
+        self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
+        self.assertIn(GUIDANCE, summary)
+        self.assertIn("Stalled In progress:", summary)
+        self.assertEqual(summary.count("met the checklist prerequisite"), 2)
+        for ticket, reference in refs[:2]:
+            self.assertIn(f"{ticket} `{reference}`", summary)
+
+        for context in (None, stalled_context):
+            with self.subTest(stalled=bool(context)):
+                short = inbox_event_summary(items, project="PROJECT8", ready_refs=refs,
+                                            stalled_context=context, board_url=BOARD)
+                self.assertEqual(short, f"Taskboard notification · PROJECT8 · 3 items. "
+                                        f"Open the full queue in signed Taskboard Inbox. {BOARD.rstrip('/')}/inbox")
 
     def test_ready_pages_and_utf16_limit_keep_exact_count_and_ordered_prefix(self):
         tickets = [self.add(self.avery) for _ in range(105)]
