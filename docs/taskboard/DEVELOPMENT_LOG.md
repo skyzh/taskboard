@@ -165,7 +165,7 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10 · Inbox at enlarged text size.** Expanded FYI actions stack when the available width is too narrow for two readable columns. Focused watched messages show deferral and read details below the controls so changes to those details do not move the Read button. The browser check compares the button before acknowledgment, after saving, and after reopening at 200% text, including a deferred item.
 
-- **December 10 · Public demo header ([#1102](https://github.com/skyzh/taskboard/pull/1102)).** The Tour, GitHub link, and profile controls wrap on narrow screens when text is enlarged. After publication, use a 320 px viewport with 200% text and tab through all three controls. The page should stay within the viewport. [Public demo](https://skyzh.github.io/taskboard/)
+- **December 10 · Public demo header ([#1102](https://github.com/skyzh/taskboard/pull/1102)).** The Tour, GitHub link, and profile controls wrap on narrow screens when text is enlarged. After publication, use a 320 px viewport with 200% text and tab through all three controls. The page should stay within the viewport. [Public demo](https://skyzh.github.io/taskboard/demo/)
 
 - **December 5, 12:00–18:00 UTC · Mobile Reports Summary.** Tighten the space around the project picker and Reports tabs. Let the Reports heading, viewer count, and filters share available space and wrap at enlarged text sizes.
 
