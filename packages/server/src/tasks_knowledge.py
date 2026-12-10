@@ -2,6 +2,7 @@
 
 from argparse import Namespace
 
+import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_goal_cadence as goal_cadence
 import tasks_projects as projects
@@ -271,19 +272,24 @@ def stage_review(db, entry, stage, actor, *, writer=False):
         and resolution is None and stage["proposed_brief"] is not None,
         "can_reconcile": not archived and resolution is None
         and stage["proposed_brief"] is not None and stage["exact_source_event"] is not None
-        and not stage_settlement_error(db, stage) and not stage_conflict(entry, stage),
+        and not stage_settlement_error(db, stage, allow_active_source=True) and not stage_conflict(entry, stage),
     }
 
 
-def stage_settlement_error(db, stage):
+def stage_settlement_error(db, stage, *, allow_active_source=False):
     review = stage["exact_review"]
+    if allow_active_source and activity_deletions.deleted_ids(db, (stage["source_event_id"], review)):
+        return "The exact source Activity is no longer available."
     if review is not None:
         if not valid_review(db, stage, stage["source_id"], review, stage["source_event_id"]):
             return "The exact Review or its evidence is no longer current."
-    elif (stage["proposed_brief"] is None or stage["exact_source_event"] is None
-          or ledger.has_live_ticket_recurrence(db, stage["source_id"])
-          or ledger.get_task(db, stage["source_id"])["display_state"] != "done"):
-        return "Awaiting a settled source and proposed brief."
+    else:
+        if (stage["proposed_brief"] is None or stage["exact_source_event"] is None
+                or ledger.has_live_ticket_recurrence(db, stage["source_id"])):
+            return "Awaiting a settled source and proposed brief."
+        state = ledger.get_task(db, stage["source_id"])["display_state"]
+        if state == "closed" or (state != "done" and not allow_active_source):
+            return "Awaiting a settled source and proposed brief."
     return None
 
 
@@ -311,7 +317,7 @@ def reconcile_stage(db, entry, stage, actor, reviewed_revision, base, *, writer=
             raise ValueError("The Knowledge entry changed after review. Read the current proposal and brief.")
         if stage["proposed_brief"] is None or stage["exact_source_event"] is None:
             raise ValueError("Choose a staged proposal with exact source evidence.")
-        error = stage_settlement_error(db, stage) or stage_conflict(entry, stage)
+        error = stage_settlement_error(db, stage, allow_active_source=True) or stage_conflict(entry, stage)
         if error:
             raise ValueError(error)
         event = apply_stage(db, entry, stage, actor, base, writer=writer, exact_review=review)

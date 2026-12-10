@@ -323,16 +323,26 @@ def replay_recurring_knowledge_stage(test, board, app, open_board):
         "--review-event", str(second_id), "--source-event", str(second_proof),
     )
     test.assertEqual((code, error), (0, ""), output)
+
+    second_stage = next(item for item in detail(owner, entry)["knowledge_stages"]
+                        if item["review_event_id"] == second_id)
+    selection = {"id": entry, "staged_event": second_stage["staged_event_id"]}
+    review = board.action(manager, "knowledge-stage-review", query_string=selection)
+    test.assertTrue(review["can_reconcile"])
+    request = {**selection, "entry_revision": review["entry_revision"]}
     with open_board() as db, write(db):
         db.execute("UPDATE recurring_review_runs SET completed_event_id = NULL WHERE completed_event_id = ?", (second_id,))
     blocked = reconcile()["unresolved"]
     test.assertTrue(any(item["entry"] == entry and item["review_event_id"] == second_id
                         and "no longer current" in item["reason"] for item in blocked))
+    test.assertFalse(board.action(manager, "knowledge-stage-review", query_string=selection)["can_reconcile"])
+    board.action(manager, "knowledge-stage-reconcile", request, status=409)
     with open_board() as db, write(db):
         db.execute("UPDATE recurring_review_runs SET completed_event_id = ? WHERE due_at = ?",
                    (second_id, "2026-11-20T08:00:00Z"))
-    result = reconcile()
-    test.assertEqual([(item["entry"], item["review_event_id"]) for item in result["applied"]], [(entry, second_id)])
+    result = board.action(manager, "knowledge-stage-reconcile", request)
+    test.assertEqual((result["source_event_id"], result["review_event_id"]), (second_proof, second_id))
+    test.assertEqual(board.action(manager, "knowledge-stage-reconcile", request), result)
     test.assertEqual(reconcile()["applied"], [])
     test.assertEqual(detail(owner, entry)["brief"], "Use thirty samples.")
     original = {event["id"]: event for event in activity(source)}
@@ -869,6 +879,85 @@ class KnowledgeSweepTest(unittest.TestCase):
         board = self.board
         replay_exact_knowledge_stage_reconcile(self, board, board.app(portal_reader=True),
                                               self.open_board)
+
+    def test_exact_knowledge_reconciliation_uses_visible_activity_before_completion(self):
+        board = self.board
+        app = board.app(portal_reader=True)
+        maintainer, maintainer_id = board.login(app, "Avery")
+        author, author_id = board.login(app, "Blake")
+        source = board.action(author, "create-task", {
+            "title": "Check the sample size", "step": "Verify the range.",
+        })["receipt"].split()[0]
+        board.action(author, "advance-task", {"id": source, "transition": "start", "note": "Verify the range."})
+
+        def source_activity():
+            return board.action(author, "task-activity", query_string={"id": source})["items"]
+
+        def checkpoint(note):
+            board.action(author, "record-checkpoint", {"id": source, "note": note})
+            return source_activity()[0]
+
+        def proposal(title, event):
+            entry = board.action(maintainer, "create-knowledge", {
+                "project": "T", "title": title, "brief": "Use ten samples.",
+            })["id"]
+            board.action(author, "knowledge-stage", {
+                "id": entry, "source": source, "source_event": event, "brief": "Use twenty samples.",
+            })
+            stages = board.action(maintainer, "task", query_string={"id": entry})["knowledge_stages"]
+            return {"id": entry, "staged_event": stages[0]["staged_event_id"]}
+
+        evidence = checkpoint("Twenty samples matched the reference.")
+        active = proposal("Sample count", evidence["id"])
+        finished = proposal("Sample count for repeated measurements", evidence["id"])
+        removed = checkpoint("Discard this superseded result.")
+        deleted = proposal("Sample count pending a correction", removed["id"])
+        wrong_ticket_event = board.action(maintainer, "task-activity", query_string={"id": active["id"]})["items"][0]["id"]
+        board.action(author, "knowledge-stage", {
+            "id": active["id"], "source": source, "source_event": wrong_ticket_event, "brief": "Use thirty samples.",
+        }, status=409)
+        bulk = board.action(maintainer, "knowledge-reconcile", {"project": "T"})
+        self.assertEqual(bulk["applied"], [])
+        self.assertEqual(len(bulk["unresolved"]), 3)
+        self.assertEqual({item["reason"] for item in bulk["unresolved"]}, {"Awaiting a settled source and proposed brief."})
+
+        review = board.action(maintainer, "knowledge-stage-review", query_string=active)
+        self.assertTrue(review["can_reconcile"])
+        path = f"/api/v1/knowledge/{active['id']}/stages/{active['staged_event']}"
+        review.pop("next_step")
+        self.assertEqual(board.call(maintainer, path).json, review)
+        browser_receipt = board.call(maintainer, path + "/apply", method="POST", json={
+            "entry_revision": review["entry_revision"],
+        }).json
+        request = {**active, "entry_revision": review["entry_revision"]}
+        receipt = board.action(maintainer, "knowledge-stage-reconcile", request)
+        self.assertEqual(browser_receipt, {key: value for key, value in receipt.items() if key != "next_step"})
+        self.assertEqual(receipt["source_event_id"], evidence["id"])
+        self.assertEqual(receipt["staged_event_id"], active["staged_event"])
+        self.assertEqual([row for row in source_activity() if row["id"] == evidence["id"]], [evidence])
+        self.assertEqual(evidence["actor"], author_id)
+        detail = board.action(maintainer, "task", query_string={"id": active["id"]})
+        self.assertEqual(detail["brief"], "Use twenty samples.")
+        activity = board.action(maintainer, "task-activity", query_string={"id": active["id"]})["items"]
+        application, = [row for row in activity if "knowledge_stage_application" in row.get("context", {})]
+        self.assertEqual((application["id"], application["actor"]), (receipt["event_id"], maintainer_id))
+
+        removed_review = board.action(maintainer, "knowledge-stage-review", query_string=deleted)
+        self.assertTrue(removed_review["can_reconcile"])
+        board.action(author, "delete-activity", {"id": source, "event": removed["id"]})
+        self.assertFalse(board.action(maintainer, "knowledge-stage-review", query_string=deleted)["can_reconcile"])
+        board.action(maintainer, "knowledge-stage-reconcile", {
+            **deleted, "entry_revision": removed_review["entry_revision"],
+        }, status=409)
+
+        board.action(author, "advance-task", {"id": source, "transition": "done", "note": "Sample size confirmed."})
+        self.assertEqual(board.action(maintainer, "knowledge-stage-reconcile", request), receipt)
+        finished_review = board.action(maintainer, "knowledge-stage-review", query_string=finished)
+        self.assertTrue(finished_review["can_reconcile"])
+        after_done = board.action(maintainer, "knowledge-stage-reconcile", {
+            **finished, "entry_revision": finished_review["entry_revision"],
+        })
+        self.assertEqual(after_done["source_event_id"], evidence["id"])
 
     def test_signed_knowledge_stage_acknowledgment(self):
         board = self.board
