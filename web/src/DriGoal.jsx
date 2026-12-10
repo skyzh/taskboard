@@ -92,7 +92,7 @@ export function GoalForm({ goal, project, mode, explicitStanding = false, onCanc
         onChange={event => setSummary(event.target.value)} /></label>
       <FieldHelp field={goalField} id={titleHelpId} />
       {legacyExploration ? <>
-        <label className={goal ? undefined : 'goal-exploration-toggle'}>
+        <label className={!goal || (standing && explicitStanding) ? 'goal-exploration-toggle' : undefined}>
           <input type="checkbox" checked={keepExploring} disabled={saving}
             onChange={event => setKeepExploring(event.target.checked)} /> When Inbox is clear, keep exploring
         </label>

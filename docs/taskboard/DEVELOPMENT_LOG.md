@@ -153,7 +153,7 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
-- **December 10 · Standing Goals on profiles.** When the signed service offers multiple standing Goals, use **Add standing goal** to create another. Each edit and retirement addresses the selected Goal ticket, so the other Goals keep their schedules and history.
+- **December 10, 06:00–12:00 UTC · Standing Goals on profiles.** When the signed service offers multiple standing Goals, use **Add standing goal** to create another. Each edit and retirement addresses the selected Goal ticket, so the other Goals keep their schedules and history. [Signed phone and desktop verification](https://app.raft.build/artifacts/7fjGja1H8EYFX46FkVbKdm)
 
 - **December 10, 06:00–12:00 UTC · Activity ticket references.** Each Activity page reuses the lookup for a ticket reference that appears on multiple rows. The page still uses the reader’s current project access and preserves per-row order, links and aliases.
 
