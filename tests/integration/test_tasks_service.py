@@ -19518,6 +19518,78 @@ class TasksServiceTest(BackendTestCase):
             "kind": "assign-human", "ticket": "T-1", "note": "Choose a format.", "recipient": "Sam", "options": ["CSV"],
         }})
 
+    def test_cli_pre_send_hook_checks_human_wait_and_redirect_before_submission(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        with closing(self.connect()) as db, write(db):
+            bind_legacy(db, SERVER, "human", self.provider.people["Sam"]["sub"], "sample-sam")
+        first, first_id = self.login(app, "Sam")
+        second, second_id = self.login(app, "Quinn")
+        for ticket in ("T-1", "T-2", "T-3"):
+            self.action(owner, "create-task", {"title": f"Sample {ticket}", "step": "Prepare the sample."})
+            self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Sample is ready."})
+
+        checker = (
+            "import json, sys; "
+            "ask = json.load(sys.stdin)['ask']; "
+            "kind, note, options = ask['kind'], ask['note'], ask.get('options', []); "
+            "decision = sys.argv[1]; "
+            "print(json.dumps({'schema': 'taskboard.pre-send-ask-result.v1', 'decision': decision, "
+            "'feedback': f'Revise {kind}: {note} Options: {options}'}))"
+        )
+        wait = ("wait", "T-1", "Choose the format.", "--on", first_id)
+        redirect = ("redirect-decision", "T-3", "Send this to the reviewer.", "--on", second_id,
+                    "--request-key", "redirect-checker-fixture")
+
+        def assert_rejected(command, recipient, question):
+            actions = []
+            activity = f"/api/v1/tasks/{command[1]}/activity"
+            before = self.call(owner, activity).json
+            with patch.dict("os.environ", {
+                "TASKBOARD_PRE_SEND_ASK": json.dumps([sys.executable, "-c", checker, "revise"]),
+            }):
+                code, output, error = self.shared_cli(owner, *command, actions=actions)
+            self.assertEqual((code, output), (1, ""))
+            self.assertIn(f"Revise {command[0]}: {question}", error)
+            if command[0] == "redirect-decision":
+                self.assertIn("Options: ['CSV']", error)
+            self.assertNotIn("advance-task", actions)
+            self.assertEqual(self.call(owner, activity).json, before)
+            self.assertEqual(self.call(recipient, "/api/v1/notifications/decisions").json["items"], [])
+
+        self.assertEqual(first_id, "sample-sam")
+        assert_rejected(wait, first, wait[2])
+        assert_rejected((*wait[:-1], second_id), second, wait[2])
+        rejecting = {"TASKBOARD_PRE_SEND_ASK": json.dumps([sys.executable, "-c", checker, "revise"])}
+        with patch.dict("os.environ", rejecting):
+            self.assertEqual(self.shared_cli(owner, "wait", "T-2", "Wait for the sample.", "--blocked-by", "T-1")[0], 0)
+        with patch.dict("os.environ", {"TASKBOARD_PRE_SEND_ASK": ""}):
+            self.assertEqual(self.shared_cli(owner, *wait)[0], 0)
+        self.assertEqual(len(self.call(first, "/api/v1/notifications/decisions").json["items"]), 1)
+        question = "Which format should we use?"
+        self.action(owner, "advance-task", {
+            "id": "T-3", "transition": "assign-human", "note": question, "on": first_id,
+            "options": '["CSV"]',
+        })
+        assert_rejected(redirect, second, question)
+        with patch.dict("os.environ", {
+            "TASKBOARD_PRE_SEND_ASK": json.dumps([sys.executable, "-c", checker, "pass"]),
+        }):
+            for _ in range(2):
+                code, _, error = self.shared_cli(owner, *redirect)
+                self.assertEqual((code, error), (0, ""))
+        decisions = self.call(second, "/api/v1/notifications/decisions").json["items"]
+        self.assertEqual(len(decisions), 1)
+        current = self.action(owner, "task", query_string={"id": "T-3"})["task"]["event_id"]
+        self.call(second, "/api/v1/tasks/T-3/decision", method="POST", json={
+            "request_id": current, "note": "CSV fits the sample.", "selected_choices": ["CSV"],
+        })
+        before_retry = self.call(owner, "/api/v1/tasks/T-3/activity").json
+        with patch.dict("os.environ", rejecting):
+            code, _, error = self.shared_cli(owner, *redirect)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-3/activity").json, before_retry)
+
     def test_cli_pre_send_hook_errors_leave_the_signed_ask_unsent(self):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
