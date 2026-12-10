@@ -478,10 +478,12 @@ def shared_write(board, args, *, context):
     elif command == "ticket-recurrence":
         action = command
         data.update(id=task_ref(args.id), change=args.change, cadence_hours=args.cadence_hours,
-                    next_at=args.next_at, review_time=args.review_time, note=args.note, details=args.details)
+                    next_at=args.next_at, review_time=args.review_time, note=args.note, details=args.details,
+                    review_ready_event_id=args.review_ready_event_id)
     elif command == "complete-recurring-review":
         action = command
-        data.update(id=f"R-{args.id}", note=args.note, details=args.details)
+        data.update(id=f"R-{args.id}", note=args.note, details=args.details,
+                    review_ready_event_id=args.review_ready_event_id)
     elif command == "priority":
         action = "set-priority"
         data.update(id=task_ref(args.id), priority=args.priority)

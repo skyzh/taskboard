@@ -73,7 +73,9 @@ export default function TicketRecurrence({ ticket, schedule, canEnable, signedIn
         {edit && schedule.state === 'paused' && <RecurrenceForm
           change="resume" cadence={schedule.cadence_hours} disabled={mutation.blocked} onSubmit={submit} />}
         {complete && <RecurrenceForm
-          change="complete" disabled={mutation.blocked} onSubmit={submit} />}
+          key={schedule.review_ready_event_id}
+          change="complete" disabled={mutation.blocked}
+          onSubmit={body => submit({ ...body, review_ready_event_id: schedule.review_ready_event_id })} />}
         {edit && schedule.state !== 'canceled' && (
           <div className="schedule-actions" data-reload-blocked={confirmCancel || mutation.blocked}>
             {confirmCancel ? (

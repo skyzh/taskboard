@@ -3,6 +3,7 @@
 from taskboard_client.work import EDITS, recurrence_id, task_title
 
 from datetime import datetime, timedelta, timezone
+import json
 
 import tasks_audit as audit
 import tasks_projects as projects
@@ -127,6 +128,25 @@ def active_review(db, definition_id):
             ORDER BY history.due_at DESC LIMIT 1""", (definition_id,),
     ).fetchone()
     return row if row is not None and row["completed_event_id"] is None and row["retired_event_id"] is None else None
+
+
+def started_review_for_task(run, task):
+    return (run is not None and run["task_id"] == task["id"] and run["started_at"] is not None
+            and run["ready_event_id"] < task["event_id"])
+
+
+def completable_review(run, task):
+    if not started_review_for_task(run, task):
+        return False
+    if task["state"] == "in_progress":
+        return True
+    if task["state"] == "parked":
+        return task["current_action"] == "park"
+    if task["state"] == "ready" and task["current_action"] == "unpark":
+        context = json.loads(task["context"])
+        return (context.get("deferred_event_id", 0) > run["ready_event_id"]
+                and not context.get("wait_recheck"))
+    return False
 
 
 def last_review_at(db, definition_id):
@@ -388,7 +408,8 @@ def review_fields(db, row, viewer, project, task_scope):
                     if tasks_storage.has_table(db, "recurring_review_retirements") else "")
     anchor = "COALESCE(series.task_id, retired.task_id)" if retired_join else "series.task_id"
     task = db.execute(
-        f"""SELECT ticket.id, ticket.project_prefix, ticket.project_number, ticket.dri, events.state,
+        f"""SELECT ticket.id, ticket.project_prefix, ticket.project_number, ticket.dri,
+                   events.id AS event_id, events.action AS current_action, events.state, events.context,
                    series.task_id IS NULL AS retired
             FROM recurring_review_tickets AS series
             {retired_join}
@@ -403,13 +424,15 @@ def review_fields(db, row, viewer, project, task_scope):
     last_reviewed = last_review_at(db, row["id"])
     if task["retired"]:
         return {**empty, "former_ticket": reference, "last_reviewed_at": last_reviewed}
+    run = None
+    if viewer == row["owner"] == task["dri"] and task["project_prefix"] == project:
+        run = active_review(db, row["id"])
+    can_complete = completable_review(run, task)
     return {
         "reusable_ticket": reference,
         "last_reviewed_at": last_reviewed,
-        "can_complete_review": (viewer == row["owner"] == task["dri"] and task["state"] == "in_progress"
-                                and task["project_prefix"] == project
-                                and (run := active_review(db, row["id"])) is not None
-                                and run["started_at"] is not None),
+        "can_complete_review": can_complete,
+        **({"review_ready_event_id": run["ready_event_id"]} if can_complete else {}),
     }
 
 

@@ -479,12 +479,14 @@ _ACTIONS = {
     }, {"cadence_hours": "Cadence in whole hours. Required on enable, optional on resume.",
         "next_at": "Next slot in UTC on enable or resume.", "note": "Outcome on complete.",
         "review_time": "For a goal only, daily Pacific time as HH:MM on enable.",
-        "details": "Optional review details.", **_EVIDENCE, **_TEXT_OVERRIDE}),
+        "details": "Optional review details.",
+        "review_ready_event_id": "Exact Review Ready event ID for completion or retry.", **_EVIDENCE, **_TEXT_OVERRIDE}),
     "complete-recurring-review": _Action("POST", "Record a completed review and park its reusable ticket as the owner.", {
         "note": "One-line reviewed outcome.",
     }, {"ticket": "Canonical recurring ticket, such as T-1.",
         "id": "Historical definition ID, such as R-1. Provide either id or ticket.",
-        "details": "Optional review details.", **_EVIDENCE, **_TEXT_OVERRIDE}),
+        "details": "Optional review details.",
+        "review_ready_event_id": "Exact Review Ready event ID for completion or retry.", **_EVIDENCE, **_TEXT_OVERRIDE}),
     "my-recurring-schedules": _Action("GET", "Read a page of your own recurring definitions.",
                                     optional=_PROJECT | _PAGINATION | {
         "scope": "Use all to read across accessible projects. Omit scope and project to use the board's default "
