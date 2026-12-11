@@ -1708,16 +1708,24 @@ def create_app(
         visible = []
         for link in links:
             if url := link["url"]:
+                key = knowledge_relationships.source_key(url, base)
                 try:
-                    internal_link_project(connection, url)
+                    if isinstance(key, str):
+                        reference_project(connection, key)
+                    elif isinstance(key, int):
+                        scope, args = knowledge_records.stage_activity_scope(
+                            connection, None if public_reader else actor_key(),
+                        )
+                        source = connection.execute(
+                            f"SELECT task_id FROM events WHERE id = ? AND {scope}", (key, *args),
+                        ).fetchone()
+                        if source is None:
+                            continue
+                        require_visible_task(connection, source["task_id"])
+                    else:
+                        internal_link_project(connection, url)
                 except (NotFound, RequestError):
                     continue
-                if public_reader and isinstance(key := knowledge_relationships.source_key(url, base), int):
-                    if connection.execute(
-                        f"SELECT 1 FROM events WHERE id = ? AND {knowledge_records.public_stage_activity_sql(connection)}",
-                        (key,),
-                    ).fetchone() is None:
-                        continue
             visible.append(link)
         return visible
 

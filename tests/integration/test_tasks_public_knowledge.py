@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -181,6 +182,7 @@ class PublicKnowledgeTest(fixtures.BackendTestCase):
 
     def test_public_history_exposes_public_proposals_and_omits_restricted_endpoints(self):
         entry = self.create().split("/")[-2]
+        self.board.action(self.avery, "knowledge-assign", {"id": entry, "dri": self.avery_id})
         source = self.board.action(self.avery, "create-task", {
             "project": "T", "title": "Public investigation", "step": "Check the evidence.",
         })["receipt"].split()[0]
@@ -216,6 +218,13 @@ class PublicKnowledgeTest(fixtures.BackendTestCase):
         })
         entry_activity = f"/api/v1/tasks/{entry}/activity"
         reference_event = self.board.call(self.avery, entry_activity).json["items"][0]["id"]
+        legacy_label = "Legacy fixture evidence"
+        legacy_url = f"{fixtures.ORIGIN}{fixtures.BASE}#task-{hidden_entry}"
+        self.board.action(self.avery, "record-activity", {
+            "id": entry, "note": "Check the linked evidence.", "label": legacy_label, "url": legacy_url,
+        })
+        legacy_event = self.board.call(self.avery, entry_activity).json["items"][0]
+        self.assertEqual(legacy_event["links"][0]["url"], legacy_url)
         hidden_source = self.board.action(self.avery, "create-task", {
             "project": "LAB", "title": "Restricted investigation", "step": "Check the evidence.",
         })["receipt"].split()[0]
@@ -228,9 +237,11 @@ class PublicKnowledgeTest(fixtures.BackendTestCase):
             mark_private(db, "LAB", [self.avery_id])
 
         for visitor in (self.anonymous, self.blake):
-            for path in (entry_activity, f"/api/v1/activity/{reference_event}"):
+            for path in (entry_activity, f"/api/v1/activity/{reference_event}",
+                         f"/api/v1/activity/{legacy_event['id']}"):
                 activity = self.board.call(visitor, path).get_data(as_text=True)
                 self.assertNotIn(restricted_label, activity)
+                self.assertNotIn(legacy_label, activity)
                 self.assertNotIn(hidden_entry, activity)
 
         self.board.action(self.avery, "record-activity", {"id": source, "note": "Record a public finding."})
@@ -259,6 +270,33 @@ class PublicKnowledgeTest(fixtures.BackendTestCase):
         self.assertNotIn(hidden_source, {node["id"] for node in graph["nodes"]})
         backlinks = self.board.call(self.anonymous, "/api/v1/knowledge", query_string={"source": source}).json
         self.assertEqual([item["key"] for item in backlinks["items"]], [entry])
+
+    def test_public_stage_history_preserves_superseded_receipts(self):
+        entry = self.create().split("/")[-2]
+        source = self.board.action(self.avery, "create-task", {
+            "project": "T", "title": "Public investigation", "step": "Check the evidence.",
+        })["receipt"].split()[0]
+        self.board.action(self.avery, "advance-task", {
+            "id": source, "transition": "start", "note": "Check the evidence.",
+        })
+        source_route = f"/api/v1/tasks/{source}"
+        evidence = self.board.task_event(self.avery, source)["event"]
+        stages = []
+        for brief in ("Initial proposal.", "Revised proposal.", "Current proposal."):
+            self.board.action(self.avery, "knowledge-stage", {
+                "id": entry, "source": source, "brief": brief, "source_event": evidence,
+            })
+            stages.append(self.board.call(self.avery, source_route + "/activity").json["items"][0]["id"])
+        # Historical receipts saved the generated note but no entry ID in context.
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("UPDATE events SET context = ? WHERE id = ?", (json.dumps({"knowledge_stage": True}), stages[0]))
+        for visitor in (self.anonymous, self.blake):
+            items = self.board.call(visitor, source_route + "/activity").json["items"]
+            self.assertEqual([item["id"] for item in items[:3]], stages[::-1])
+            for stage in stages[:2]:
+                self.assertEqual(self.board.call(visitor, f"/api/v1/activity/{stage}").json["id"], stage)
+                history = self.board.call(visitor, f"{source_route}/history/{stage}").json
+                self.assertEqual(history["event"]["id"], stage)
 
     def test_anonymous_sources_link_to_current_knowledge_without_workflow_metadata(self):
         entry = self.create().split("/")[-2]

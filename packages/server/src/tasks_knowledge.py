@@ -153,11 +153,21 @@ def stage_activity_scope(db, principal=None):
         JOIN tasks AS source ON source.id = staged.task_id
         WHERE staged.id = CAST(json_extract(events.context, '$.{WITHDRAWAL}.staged_event_id') AS BIGINT)
           AND {source_scope}
-    ) OR EXISTS (
-        SELECT 1 FROM events AS withdrawal
-        JOIN tasks AS entry ON entry.id = withdrawal.task_id
-        WHERE CAST(json_extract(withdrawal.context, '$.{WITHDRAWAL}.staged_event_id') AS BIGINT) = events.id
-          AND {entry_scope}
+    ) OR (
+        json_type(events.context, '$.knowledge_stage') IS NOT NULL AND EXISTS (
+            SELECT 1 FROM tasks AS entry WHERE {entry_scope} AND (
+                entry.id = CAST(json_extract(events.context, '$.knowledge_stage_entry_id') AS BIGINT)
+                OR (json_type(events.context, '$.knowledge_stage_entry_id') IS NULL AND (
+                    events.note = 'Staged work for Knowledge entry ' || entry.project_prefix || '-' ||
+                                  COALESCE(entry.project_number, entry.id) || '.'
+                    OR EXISTS (
+                        SELECT 1 FROM task_project_aliases AS alias WHERE alias.task_id = entry.id
+                          AND events.note = 'Staged work for Knowledge entry ' || alias.project_prefix || '-' ||
+                                            alias.project_number || '.'
+                    )
+                ))
+            )
+        )
     ))""", (*source_args, *entry_args, *source_args, *entry_args)
 
 
@@ -701,7 +711,7 @@ def stage(db, number, source_id, actor, brief, source_event, review_event=None, 
     staged_at = ledger.timestamp()
     event = ledger.record(db, source_id, "log", actor, source["state"],
                           f"Staged work for Knowledge entry {projects.row_reference(note)}.", None, [],
-                          {"knowledge_stage": True})
+                          {"knowledge_stage": True, "knowledge_stage_entry_id": number})
     db.execute(
         f"""
         INSERT INTO {table}
