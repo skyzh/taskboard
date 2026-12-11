@@ -1,7 +1,7 @@
 """Run the existing sampled Raft sender for several enrolled scopes in one process."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from fcntl import LOCK_EX, LOCK_NB, flock
@@ -29,6 +29,7 @@ from taskboard_server.managed_ready_operator import (
 )
 from taskboard_server.ready_backlog_delivery import ReadyBacklogDelivery
 from taskboard_server.ready_wake_operator import _Parser, _read_token, _token_fd, _uuid
+from taskboard_server.sender_poll_timing import PollTiming
 import tasks_agent_delivery as agent_delivery
 from tasks_release_info import release_info
 from tasks_storage import has_table, open_sqlite, read, write
@@ -230,7 +231,8 @@ def _backlog_settings(db, project):
     return effective(db, project)
 
 
-def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build):
+def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build,
+               timing=None, *, legacy_private_stalled=False):
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
     scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
     failure_reason = "journal_setup_failed"
@@ -276,7 +278,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 sender = ManagedReadySender(db, state, scope, grant, idle_gate=gate, sampled=True,
                                             stop_requested=stop.is_set, goal_occurrences=True,
                                             inbox_batches=True, online_ready=enrolled.online_ready,
-                                            app_delivery=enrolled.app_delivery, recovery_profile=enrolled.recovery_profile)
+                                            app_delivery=enrolled.app_delivery, recovery_profile=enrolled.recovery_profile,
+                                            legacy_private_stalled=legacy_private_stalled)
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 backlog = ReadyBacklogDelivery(sender, _backlog_settings)
@@ -285,44 +288,45 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 last_enrollment = None
                 next_readback = 0
                 while not stop.is_set():
-                    try:
-                        poll_step = "enrollment"
-                        enrollment = None
-                        if enrolled.board_wide:
-                            with read(db):
-                                enrollment = agent_delivery.get(db, saved["owner"])
-                            if enrollment != last_enrollment:
-                                gate.reset()
-                                grant.invalidate()
-                                next_readback = 0
-                                sender.enrollment_revision = enrollment["revision"]
-                                last_enrollment = enrollment
-                        if enrollment is not None and enrollment["mechanism"] == "off":
-                            outcome = "enrollment_off"
+                    with timing.poll() if timing is not None else nullcontext():
+                        try:
+                            poll_step = "enrollment"
+                            enrollment = None
+                            if enrolled.board_wide:
+                                with read(db):
+                                    enrollment = agent_delivery.get(db, saved["owner"])
+                                if enrollment != last_enrollment:
+                                    gate.reset()
+                                    grant.invalidate()
+                                    next_readback = 0
+                                    sender.enrollment_revision = enrollment["revision"]
+                                    last_enrollment = enrollment
+                            if enrollment is not None and enrollment["mechanism"] == "off":
+                                outcome = "enrollment_off"
+                            else:
+                                poll_step = "delivery"
+                                outcome, _ = sender.tick()
+                                if outcome not in _NON_RUNNING:
+                                    poll_step = "ready_backlog"
+                                    backlog.tick(saved)
+                            poll_step = "runtime_readback"
+                            readback_due = monotonic() >= next_readback or outcome in _INACTIVE
+                            if enrollment is not None and readback_due and outcome != "enrollment_changed":
+                                observed_state = "stopped" if outcome in _NON_RUNNING else "running"
+                                _worker_observation(
+                                    db, saved["owner"], enrollment, read_build(), observed_state,
+                                    quiet_inbox=enrolled.app_delivery == "inbox",
+                                    recovery_profile=enrolled.recovery_profile,
+                                )
+                                next_readback = monotonic() + 30
+                            poll_step = "journal_progress"
+                            report(outcome, **_progress(state))
+                        except _TRANSIENT:
+                            gate.reset()
+                            report("retrying")
                         else:
-                            poll_step = "delivery"
-                            outcome, _ = sender.tick()
-                            if outcome not in _NON_RUNNING:
-                                poll_step = "ready_backlog"
-                                backlog.tick(saved)
-                        poll_step = "runtime_readback"
-                        readback_due = monotonic() >= next_readback or outcome in _INACTIVE
-                        if enrollment is not None and readback_due and outcome != "enrollment_changed":
-                            observed_state = "stopped" if outcome in _NON_RUNNING else "running"
-                            _worker_observation(
-                                db, saved["owner"], enrollment, read_build(), observed_state,
-                                quiet_inbox=enrolled.app_delivery == "inbox",
-                                recovery_profile=enrolled.recovery_profile,
-                            )
-                            next_readback = monotonic() + 30
-                        poll_step = "journal_progress"
-                        report(outcome, **_progress(state))
-                    except _TRANSIENT:
-                        gate.reset()
-                        report("retrying")
-                    else:
-                        if outcome in _INACTIVE:
-                            return
+                            if outcome in _INACTIVE:
+                                return
                     poll_step = None
                     stop.wait(_POLL_SECONDS)
             finally:
@@ -339,6 +343,10 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             failure_type = type(error)
             report("failed", reason=failure_reason, poll_step=poll_step,
                    error_type=failure_type.__name__ if failure_type in _POLL_FAILURE_TYPES else "other")
+
+    finally:
+        if timing is not None:
+            timing.finish()
 
 
 def _write_status(path, data):
@@ -366,6 +374,13 @@ def _read_slot_credential(scopes, credential):
 
 
 def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, transport=http_json):
+    timing_recipient = os.environ.get("TASKBOARD_SENDER_TIMING_RECIPIENT")
+    timed_scope = None
+    if timing_recipient:
+        matches = [scope for scope in scopes if scope.recipient == timing_recipient]
+        if len(matches) != 1:
+            raise ValueError("Sender timing requires exactly one enrolled recipient.")
+        timed_scope = matches[0]
     manifest = sha256((release / "SHA256SUMS").read_bytes()).hexdigest()
     build = None
 
@@ -411,7 +426,9 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             for scope in scopes:
                 pool.submit(_run_scope, ledger, server, slug, scope, stop,
                             lambda status, scope=scope, **details: report(scope, status, **details),
-                            transport, slot_secret, read_build)
+                            transport, slot_secret, read_build,
+                            PollTiming() if scope is timed_scope else None,
+                            legacy_private_stalled=timed_scope is not None)
         try:
             while not stop.wait(1):
                 snapshot()

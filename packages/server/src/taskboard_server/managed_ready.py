@@ -257,7 +257,8 @@ def initialize(state_path, db, scope, *, pilot=False, sampled=False):
 class ManagedReadySender:
     def __init__(self, db, state, scope, grant, *, clock=time, idle_gate=None, event_id=None, sampled=False,
                  stop_requested=None, command_delivery=None, goal_occurrences=False, inbox_batches=False,
-                 enrollment_revision=None, online_ready=None, app_delivery=None, recovery_profile=None):
+                 enrollment_revision=None, online_ready=None, app_delivery=None, recovery_profile=None,
+                 legacy_private_stalled=False):
         scope.validate_mode(sampled=sampled, direct=command_delivery is None)
         if goal_occurrences and (not sampled or grant is None):
             raise ValueError("Goal occurrences require direct sampled Raft delivery.")
@@ -295,7 +296,7 @@ class ManagedReadySender:
         if inbox_batches:
             from taskboard_server.inbox_batch import InboxBatchDelivery
 
-            self.inbox_batch = InboxBatchDelivery(self)
+            self.inbox_batch = InboxBatchDelivery(self, legacy_private_stalled=legacy_private_stalled)
         if scope.command_inbox:
             from taskboard_server.inbox_command import InboxCommandDelivery
 

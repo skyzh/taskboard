@@ -23,6 +23,7 @@ from taskboard_server.managed_ready import (
 )
 from taskboard_server.managed_ready_grant import RaftRetry
 from taskboard_server.ready_raft import ReadyEventSendError, send_inbox_event
+from taskboard_server.sender_poll_timing import timed
 from taskboard_server.wake_plan_receipts import command_claimed
 from taskboard_client.wake_text import INBOX_DRAIN, STALLED_WORK_SUMMARY, stalled_wake_text
 import tasks_app_wake_activity as app_wake_activity
@@ -122,10 +123,18 @@ class BatchMember:
 
 _LEGACY_PRIVATE_SUMMARY = "Open your signed Taskboard Inbox for the next actionable item."
 _PRIVATE_SUMMARY = f"Open your signed Taskboard Inbox. {INBOX_DRAIN}"
-_PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY,
+# Accepted byte-for-byte by the sender pin used for the diagnostic handback.
+_LEGACY_PRIVATE_STALLED_SUMMARY = (
+    "Open your signed Taskboard Inbox. Take the next actionable item in signed Inbox and repeat. "
+    "Do not end your turn until Inbox is fully drained of actionable work. Record blockers and continue "
+    "to the next item. Follow each goal’s saved mode. Stalled In progress: see signed Inbox. "
+    "Resume or Park with a reason and revisit."
+)
+_PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY, _LEGACY_PRIVATE_STALLED_SUMMARY,
                       f"{_PRIVATE_SUMMARY} {STALLED_WORK_SUMMARY}")
 
 
+@timed("inbox_selector")
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
                          goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None,
                          lane=None, ready_recovery_age=None, ready_order_at=None, legacy_ready_order=False,
@@ -232,8 +241,9 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
 
 
 class InboxBatchDelivery:
-    def __init__(self, sender):
+    def __init__(self, sender, *, legacy_private_stalled=False):
         self.sender = sender
+        self.legacy_private_stalled = legacy_private_stalled
         self.db = sender.db
         self.state = sender.state
         self.project = None if sender.scope.board_wide else sender.scope.project
@@ -256,6 +266,7 @@ class InboxBatchDelivery:
                 self.state.execute("ALTER TABLE inbox_batch ADD COLUMN online_ready INTEGER NOT NULL DEFAULT 0")
                 self.online_journal = True
 
+    @timed("inbox_selection")
     def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, direct=False, lane=None,
                   ready_age=None, ready_order_at=None, legacy_ready_order=False):
         now = self.sender.clock()
@@ -328,6 +339,8 @@ class InboxBatchDelivery:
         if items:
             summary = inbox_event_summary(items, project=self.project, guidance=guidance, ready_refs=ready_refs,
                                           stalled_context=stalled, board_url=saved["board"])
+        elif stalled and self.legacy_private_stalled:
+            summary = _LEGACY_PRIVATE_STALLED_SUMMARY
         else:
             context = stalled_wake_text(stalled, compact=True)
             summary = _PRIVATE_SUMMARY + (f" {context}" if context else "")

@@ -106,7 +106,7 @@ class InboxBatchTest(service.BackendTestCase):
         return datetime.fromtimestamp(self.origin + offset, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
     def poll(self, offset, *, goals=False, batches=True, enrollment_revision=None, online_ready=None,
-             app_delivery=None, recovery_profile=None):
+             app_delivery=None, recovery_profile=None, legacy_private_stalled=False):
         fixture = self.fixture
         fixture.now = self.origin + offset
         with (patch("tasks_core.timestamp", return_value=self.stamp(offset)),
@@ -115,6 +115,7 @@ class InboxBatchTest(service.BackendTestCase):
                 db, state, fixture.scope, self.grant, clock=lambda: fixture.now, idle_gate=self.gate, sampled=True,
                 goal_occurrences=goals, inbox_batches=batches, enrollment_revision=enrollment_revision,
                 online_ready=online_ready, app_delivery=app_delivery, recovery_profile=recovery_profile,
+                legacy_private_stalled=legacy_private_stalled,
             ).tick()
 
     def journal(self):
@@ -2439,6 +2440,43 @@ class InboxBatchTest(service.BackendTestCase):
             self.assertEqual(self.poll(offset, enrollment_revision=1), ("awaiting_idle", None))
         self.assertEqual(self.poll(70, enrollment_revision=1), ("accepted", key))
         self.assertEqual(self.wire, [original, original])
+
+    def test_diagnostic_private_stalled_summary_survives_the_option_being_cleared(self):
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.call(fixture.board.client, f"/api/v1/agent-delivery/{fixture.owner}", method="PUT",
+                             json={"mechanism": "raft_app", "revision": 0})
+        fixture.service.cli("register-project", "LAB", "Private fixture", "--dri", fixture.owner)
+        with closing(fixture.service.connect()) as db, write(db):
+            mark_private(db, "LAB", (fixture.owner,))
+        stalled = fixture.create("LAB")["task"]
+        fixture.board.invoke("advance-task", {"id": stalled, "transition": "start", "note": "Start."}, write=True)
+        ready = fixture.create("LAB")
+        self.age_stalled_fixture()
+        accept = fixture.provider.on_event
+
+        def lose_reply(document):
+            accept(document)
+            raise OSError("Fixture lost the accepted reply.")
+
+        fixture.provider.on_event = lose_reply
+        status, key = self.poll(30, enrollment_revision=1, app_delivery="inbox", legacy_private_stalled=True)
+        self.assertEqual(status, "retry")
+        original = self.journal()
+        summary = json.loads(original["document"])["summary"]
+        self.assertTrue(summary.endswith(
+            "Stalled In progress: see signed Inbox. Resume or Park with a reason and revisit."
+        ))
+        self.assertNotIn(stalled, summary)
+        self.assertNotIn(ready["task"], summary)
+
+        fixture.provider.on_event = accept
+        self.restart()
+        self.assertEqual(self.poll(90, enrollment_revision=1, app_delivery="inbox"), ("accepted", key))
+        self.assertEqual(self.wire, [original["document"]] * 2)
+        self.assertEqual(len(fixture.provider.accepted), 1)
+        self.assertEqual(self.history(key)["members"], original["members"])
+        self.assertIn((ready["event"], "accepted"), fixture.outcomes())
 
     def test_board_wide_never_retries_submitted_detail_after_privacy_changes(self):
         fixture = self.fixture
