@@ -3004,9 +3004,12 @@ class BoardQueries:
                         f"AND COALESCE({mode}, 'clear') = 'clear'")
             params = (person,)
         else:
+            # Filter terminal and planned runs before looking up the current task and check event.
             eligible = f"""
-                ({assigned} AND ({RUNNING}) AND {mode} = 'at' AND {check_at} <= ?)
-                OR (current.dri = ? AND worker_runs.status = 'reported' AND {mode} = 'report')
+                worker_runs.status IN ('running', 'reported') AND (
+                    ({assigned} AND ({RUNNING}) AND {mode} = 'at' AND {check_at} <= ?)
+                    OR (current.dri = ? AND worker_runs.status = 'reported' AND {mode} = 'report')
+                )
             """
             params = (person, wake_at or ledger.timestamp(), person)
         unlinked = ""
