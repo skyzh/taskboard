@@ -572,18 +572,20 @@ function WorkPrerequisite({ dependency }) {
 
 function LinkedWorkDetails({ work, dependency }) {
   const signedDetails = Object.hasOwn(work, 'brief') || Object.hasOwn(work, 'outcome')
+  const status = <>
+    <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /></p>
+    {dependency && <WorkPrerequisite dependency={dependency} />}
+  </>
+  if (!signedDetails) return status
   return <details className="goal-linked-details">
     <summary>Details for {work.ticket}</summary>
     <div>
-      <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /></p>
-      {dependency && <WorkPrerequisite dependency={dependency} />}
-      {signedDetails && <>
-        <h3>Ticket description</h3>
-        {work.brief ? <Markdown text={work.brief} /> : <p className="schedule-muted">No description is available.</p>}
-        <h3>Latest signed outcome</h3>
-        {work.outcome ? <GoalEvidence evidence={work.outcome} linkLabel="Outcome activity" />
-          : <p className="schedule-muted">No signed outcome is available.</p>}
-      </>}
+      {status}
+      <h3>Ticket description</h3>
+      {work.brief ? <Markdown text={work.brief} /> : <p className="schedule-muted">No description is available.</p>}
+      <h3>Latest signed outcome</h3>
+      {work.outcome ? <GoalEvidence evidence={work.outcome} linkLabel="Outcome activity" />
+        : <p className="schedule-muted">No signed outcome is available.</p>}
     </div>
   </details>
 }
