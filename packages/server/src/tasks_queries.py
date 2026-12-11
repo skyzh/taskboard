@@ -1160,7 +1160,7 @@ class BoardQueries:
                 evidence[event_id]["assessment"] = assessment
         return evidence
 
-    def signed_goal_rows(self, records, project, *, owner=None, include_work=True, answer_projection=None):
+    def goal_list_rows(self, records, project, *, owner=None, include_work=True, answer_projection=None):
         if not records:
             return []
         now = goal_outcomes.outcome_timestamp()
@@ -1225,7 +1225,7 @@ class BoardQueries:
         records = [row for row in records if row["legacy_task_id"] is None or (
             f'{row["project"]}-{row["source_ticket_number"] or row["legacy_task_id"]}' in legacy_tickets
         )]
-        items = self.signed_goal_rows(records, project, include_work=False, answer_projection=answer_projection)
+        items = self.goal_list_rows(records, project, include_work=False, answer_projection=answer_projection)
         by_ticket = {item["ticket"]: item for item in items if item["ticket"] is not None}
         fields = ("goal_id", "project", "title", "state", "deadline", "priority", "health_status", "assessment",
                   "advance_mode", "first_review_at", "last_activity_at", "latest_review")
@@ -4106,7 +4106,7 @@ class BoardQueries:
         return (view in ("all", "recent") or owner == personal_owner
                 or any(row["is_active"] for row in rows.values()) == (view == "active"))
 
-    def owner_goal_activity(self, owner, project, *, personal_owner=None, watcher=None):
+    def owner_goal_activity(self, owner, project, *, personal_owner=None, watcher=None, include_public_evidence=False):
         prefixes = self.report_project_prefixes(
             owner, "watching" if watcher else "all", False, personal_owner, watcher=watcher, project=project,
         )
@@ -4115,10 +4115,12 @@ class BoardQueries:
             by_project.setdefault(row["project_prefix"], []).append(row["id"])
         return {"items": [
             item for prefix in prefixes if prefix in by_project
-            for item in self.goal_activity(prefix, goal_ids=by_project[prefix])["items"]
+            for item in self.goal_activity(
+                prefix, goal_ids=by_project[prefix], include_public_evidence=include_public_evidence,
+            )["items"]
         ]}
 
-    def goal_activity(self, project, *, goal_ids=None):
+    def goal_activity(self, project, *, goal_ids=None, include_public_evidence=False):
         """Summarize observed goal starts, outcomes and idle offers in one project."""
         roster = None
         if project == projects.DEFAULT and self.project_roster is not None:
@@ -4158,6 +4160,7 @@ class BoardQueries:
         )
         goals_by_id = {}
         task_rows = {}
+        include_evidence = self.principal is not None or include_public_evidence
         for event, review in goals.review_events(rows):
             number = event["id"]
             if number not in goals_by_id:
@@ -4169,7 +4172,7 @@ class BoardQueries:
                     "created_at": None, "last_completed_at": None, "outcomes": deque(maxlen=GOAL_OUTCOME_LIMIT),
                 }
             row = goals_by_id[number]
-            if self.principal is not None and event["at"] is not None and event["activity_visible"]:
+            if include_evidence and event["at"] is not None and event["activity_visible"]:
                 row["last_activity_at"] = event["at"]
             if event["action"] == "add" and row["created_at"] is None:
                 row["created_at"] = event["at"]
@@ -4195,7 +4198,7 @@ class BoardQueries:
         summaries = goals.report_summaries(self.db, project, sorted(health_owners), principal=self.principal)
         health = {summary["ticket"]: summary for group in summaries.values() for summary in group}
         latest_reviews = {}
-        if self.principal is not None:
+        if include_evidence:
             receipts = goal_cadence.completed_schedule_reviews(self.db, tuple(goals_by_id), limit=1, visible_only=True)
             evidence = self.goal_event_evidence(receipts)
             latest_reviews = {
@@ -4211,7 +4214,7 @@ class BoardQueries:
             summary = health.get(row["key"], {})
             assessment = summary.get("assessment")
             row["health_status"] = summary.get("health_status")
-            if self.principal is not None:
+            if include_evidence:
                 row.update(assessment=assessment, latest_review=latest_reviews.get(number))
                 row["priority"] = task_rows[number]["priority"]
                 row["advance_mode"] = "idle" if (

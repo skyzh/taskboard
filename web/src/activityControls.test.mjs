@@ -2320,7 +2320,7 @@ test('Goal detail summarizes idle Advance once under Schedules', () => {
   }
 })
 
-test('Goals keeps a stopped Goal inactive and preserves the current assessment note visibility', () => {
+test('Goals keeps a stopped Goal inactive and shows scoped assessment notes in both sessions', () => {
   const goal = { goal_id: 'G-1', title: 'Review the Goal', project: 'T', state: 'stopped', owner: 'Avery',
     advance_mode: null, idle_advance: { enabled: true }, assessment: {
       at: '2026-12-09T18:00:00Z', event_id: 29, source: 'on_demand', reason: 'Assessment rationale.',
@@ -2333,9 +2333,8 @@ test('Goals keeps a stopped Goal inactive and preserves the current assessment n
   for (const markup of [signed, portal]) {
     assert.doesNotMatch(markup, /Keep exploring/)
     assert.match(markup, /href="#event-29-log"[^>]*>Assessed /)
+    assert.match(markup, /Assessment rationale\./)
   }
-  assert.match(signed, /Assessment rationale\./)
-  assert.doesNotMatch(portal, /Assessment rationale\./)
 })
 
 test('Goals filter owners and carry the signed activity into the matching goal detail', () => {
@@ -2379,6 +2378,22 @@ test('Goals filter owners and carry the signed activity into the matching goal d
   assert.doesNotMatch(render({ agent: 'Avery', from: 'watching', goalId: 'G-42' }), /Improve handoffs|No issue found/)
   fixture.resources['/reports/goal-activity?project=T'].data.items[0] = { ...standing, idle_offers: 0 }
   assert.match(render({ goalId: 'G-42' }), /Standing-goal offers<\/dt><dd>0/)
+})
+
+test('Goals shows scoped recent activity to signed-in and portal readers', () => {
+  const goal = { goal_id: 'G-42', ticket: 'T-42', project: 'T', state: 'open', owner: 'Avery', title: 'Improve handoffs' }
+  const recent = { kind: 'review', goal_id: goal.goal_id, event_id: 28, title: goal.title, note: 'The shared handoff passed.' }
+  fixture.state = []
+  fixture.resources = {
+    '/goals?project=T': { data: { items: [goal] } },
+    '/reports/goal-activity?project=T&include_recent=true&limit=20': { data: { items: [], recent_activity: [recent] } },
+  }
+  for (const signedIn of [true, false]) {
+    const markup = renderToStaticMarkup(React.createElement(Goals, { project: 'T', signedIn }))
+    assert.match(markup, /Recent Goal activity/)
+    assert.match(markup, /href="#task-T-42\?view=goal&amp;project=T&amp;goal-event=28"/)
+    assert.match(markup, /The shared handoff passed\./)
+  }
 })
 
 test('Goals uses Pending Done ahead of normal health states and keeps the saved open state', () => {

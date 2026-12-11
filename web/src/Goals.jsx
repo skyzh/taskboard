@@ -654,8 +654,8 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   const targetRun = runs.find(run => (!goal.reviews || run.action !== 'review')
     && matchesGoalEvent(run.completed_event_id, activityEvent))
   const targetOutcome = matchesGoalEvent(goal.outcome?.event_id, activityEvent)
-  // The exact signed read preserves the difference between a blank result and a deleted receipt.
-  const reviewPath = signedIn && activityEvent && goal.reviews && !targetRun && !targetOutcome
+  // A linked receipt may be outside the first page of Reviews.
+  const reviewPath = activityEvent && goal.reviews && !targetRun && !targetOutcome
     ? queryPath(path + '/reviews', { event_id: activityEvent }) : null
   const reviewLookup = useResource(reviewPath, revision)
   const linkedReview = reviewLookup.data?.items?.find(review => reviewMatchesEvent(review, activityEvent))
@@ -825,7 +825,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const activityKey = detail?.legacy_ticket || legacy
   const legacyFallback = legacy && !goalId && !ticket && (!path || page.error?.status === 404)
   const readScopedActivity = !selected || watching || legacyFallback
-  const readRecent = !selected && signedIn
+  const readRecent = !selected && (!watching || signedIn)
   // Keep the unfiltered original goals for the owner picker while asking the
   // server for the latest activity within a manually selected owner's scope.
   const separateRecent = readRecent && agent && !from
@@ -986,7 +986,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
             const href = source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)
             return <GoalRow key={goal.goal_id || goal.key} goal={goal}
               projectName={project ? undefined : projectName(goal.project)}
-              showCreated={order === 'created'} showState={filter === 'all'} showAssessmentNote={signedIn}
+              showCreated={order === 'created'} showState={filter === 'all'} showAssessmentNote
               href={href} onOpen={event => rememberGoal(event, source || goal.goal_id)} />
           })}
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">
