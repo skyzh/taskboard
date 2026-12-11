@@ -5190,7 +5190,7 @@ def create_app(
 
     def read_runtime_timeline(connection, project, start, end, now):
         require_visible_project(connection, project)
-        if actor_key() is None or g.get("personal_agent_api") or project not in runtime_enrollments:
+        if not shared_stats_reader() or project not in runtime_enrollments:
             raise NotFound()
         roster = (project_roster or {}) if project == projects.DEFAULT else {}
         return runtime_observations.listing(connection, project, roster, principal=actor_key(),
@@ -5211,9 +5211,12 @@ def create_app(
             raise NotFound()
         return tasks_delivery_latency.snapshot(connection, start, end, project=project, principal=actor_key())
 
+    def shared_stats_reader():
+        return not g.get("personal_agent_api") and (actor_key() is not None or portal_reader)
+
     @app.get("/api/v1/stats/runtime")
     def stats_runtime():
-        current_actor(required=True)
+        current_actor(required=not portal_reader)
         if len(request.args.getlist("project")) != 1 or not request.args["project"]:
             raise RequestError("Choose one project.")
         project = project_filter(request.args)
@@ -5230,12 +5233,12 @@ def create_app(
             raise RequestError("Choose an hour, day, or week.")
         with tasks_storage.read(db()) as connection:
             project = project_filter(request.args)
-            signed_details = actor_key() is not None and not g.get("personal_agent_api")
+            shared_details = shared_stats_reader()
             result = tasks_stats.snapshot(
                 connection, period, base=base, watcher_task=watcher_task_id(connection), project=project,
-                principal=actor_key(), include_human_attention=signed_details,
+                principal=actor_key(), include_human_attention=shared_details,
             )
-            if signed_details:
+            if shared_details:
                 start = runtime_observations.utc(result["from"])
                 end = runtime_observations.utc(result["to"])
                 now = runtime_observations.utc(ledger.timestamp())
@@ -5252,6 +5255,7 @@ def create_app(
                 result["subagent_parallelism"] = tasks_stats.subagent_parallelism(
                     connection, result, project=project, principal=actor_key(),
                 )
+            if shared_details and actor_key() is not None:
                 result["delivery_latency"] = read_stats_delivery_latency(
                     connection, project, result["from"], result["to"],
                 )
@@ -8433,12 +8437,13 @@ def create_app(
 
     @app.get("/api/v1/tasks/<number>/decision/<int:request_id>")
     def decision_receipt(number, request_id):
-        actor = current_actor("human", sync_profile=False)
+        actor = current_actor(None if portal_reader else "human", sync_profile=False)
+        recipient = actor["ledger_key"] if actor is not None and actor["kind"] == "human" else None
         if not 0 < request_id <= projects.MAX_ID:
             raise NotFound()
         compatible = (request.method == "GET" and compatible_answer_reads()
-                      and actor_key() == actor["ledger_key"])
-        own_session = answer_responder_key() == actor["ledger_key"]
+                      and (portal_reader or actor_key() == recipient))
+        own_session = recipient is not None and answer_responder_key() == recipient
         editable = compatible and own_session and answer_editing_enabled()
         history = None
         if compatible and request.args.get("history") == "true":
@@ -8449,22 +8454,30 @@ def create_app(
             }
         def read_receipt(connection, projection):
             task_id = task_number(number)
-            require_visible_task(connection, task_id)
-            return query(connection).decision_receipt(
-                task_id, request_id, actor["ledger_key"], answer_projection=projection,
-                editable_answers=editable, answer_history=history,
-            )
+            project = require_visible_task(connection, task_id)
+            readings = query(connection)
+            if recipient is not None:
+                result = readings.decision_receipt(
+                    task_id, request_id, recipient, answer_projection=projection,
+                    editable_answers=editable, answer_history=history,
+                )
+                if result is not None:
+                    return result, True
+            if (portal_reader and not g.get("personal_agent_api")
+                    and project is not None and not ring1.private(connection, project)):
+                return readings.decision_receipt(task_id, request_id, None, answer_projection=projection), False
+            return None, False
 
         with tasks_storage.read(db()) as connection:
             projection = decision_edits.AnswerProjection(connection) if compatible else None
-            result = read_receipt(connection, projection)
-        response = result.get("answer") if result is not None else None
-        own_session = own_session and (response is None or response.get("resolved_by", actor["ledger_key"]) == actor["ledger_key"])
+            result, recipient_view = read_receipt(connection, projection)
         if projection is not None and projection.generations:
             with tasks_storage.write(db()) as connection:
                 projection = decision_edits.AnswerProjection(connection)
-                result = read_receipt(connection, projection)
-                if not own_session:
+                result, recipient_view = read_receipt(connection, projection)
+                response = result.get("answer") if result is not None else None
+                own_answer = response is None or response.get("resolved_by", recipient) == recipient
+                if not (own_session and recipient_view and own_answer):
                     decision_edits.freeze_answers(connection, projection.generations,
                                                   reason="disclosure", at=ledger.timestamp())
         if result is None:

@@ -898,7 +898,7 @@ export function TaskDetail({ id, revision, session, onChanged,
           </section>}
           {questionBody && <section className="ticket-focus ticket-attention" id="ticket-question" aria-label="Question"
             tabIndex={-1}>
-            <div className="ticket-focus-heading"><h2>Question</h2>{showQuestionReturn && returnToDecisions}</div>
+            <div className="ticket-focus-heading"><h2>Question</h2>{signedIn && showQuestionReturn && returnToDecisions}</div>
             {questionBody}
           </section>}
           {task && (human || record.ticket_asks?.length) && <AttentionRequestRows

@@ -619,7 +619,8 @@ class TasksServiceTest(BackendTestCase):
         from tasks_storage import write
 
         subjects = {self.provider.people[name]["sub"]: name for name in ("Avery", "Blake")}
-        app = make_app(runtime_pilot=("T", self.provider.people["Avery"]["sub"]), project_roster=subjects)
+        app = make_app(portal_reader=True, runtime_pilot=("T", self.provider.people["Avery"]["sub"]), project_roster=subjects)
+        anonymous = app.test_client()
         owner, owner_id = self.login(app, "Avery")
         peer, _ = self.login(app, "Blake")
         endpoint = "/api/v1/stats/runtime"
@@ -633,8 +634,8 @@ class TasksServiceTest(BackendTestCase):
         sample = {"project": "T", "observed_at": working, "state": "working",
                   "run_id": "123e4567-e89b-12d3-a456-426614174000"}
 
-        self.call(app.test_client(), endpoint, query_string=bounds, status=401)
-        self.action(app.test_client(), coverage, query_string=bounds, status=401)
+        self.action(anonymous, coverage, query_string=bounds, status=401)
+        self.action(anonymous, report, sample, status=401)
         self.call(owner, endpoint, query_string={"from": first, "to": end}, status=400)
         self.call(owner, endpoint, query_string={**bounds, "to": "2026-12-05T18:00:00Z"}, status=400)
         def span(left, right, state, *readings):
@@ -658,6 +659,7 @@ class TasksServiceTest(BackendTestCase):
 
         with patch("tasks_core.timestamp", return_value=end):
             projection = self.call(peer, endpoint, query_string=bounds).get_json()
+            self.assertEqual(self.call(anonymous, endpoint, query_string=bounds).get_json(), projection)
             self.assertEqual(projection["observed_through"], unknown)
             self.assertEqual(projection["agents"][0]["intervals"], [
                 span(first, second, "working", working), span(second, third, "idle", idle),
@@ -705,6 +707,8 @@ class TasksServiceTest(BackendTestCase):
         with closing(open_board()) as db, write(db):
             tasks_ring1.mark_private(db, "T", [owner_id])
         self.call(peer, endpoint, query_string=bounds, status=404)
+        self.call(anonymous, endpoint, query_string=bounds, status=404)
+        self.call(anonymous, "/api/v1/stats", query_string={"project": "T"}, status=404)
         self.action(peer, coverage, query_string=bounds, status=404)
         self.call(peer, "/api/v1/stats", query_string={"project": "T"}, status=404)
         with patch("tasks_core.timestamp", return_value=end):
@@ -792,7 +796,7 @@ class TasksServiceTest(BackendTestCase):
             **expected, "questions_asked": {"count": 0, "status": "recorded"},
             "fyis_posted": {"count": 0, "status": "recorded"},
         })
-        self.assertNotIn("human_attention", read(app.test_client(), end))
+        self.assertEqual(read(app.test_client(), end)["human_attention"], expected)
         self.call(sam, "/api/v1/stats", query_string={"project": "LAB"}, status=404)
         with closing(open_board()) as db, write(db):
             tasks_ring1.set_member(db, "LAB", quinn_id, False)
@@ -15914,9 +15918,12 @@ class TasksServiceTest(BackendTestCase):
         self.call(recipient, path, method="POST", json=answer, status=409)
 
     def test_decision_receipt_follows_the_exact_request_for_its_original_recipient(self):
-        self.replay_original_recipient_decision_receipt(self.app(portal_reader=True))
+        self.replay_original_recipient_decision_receipt(self.app(portal_reader=True), self.connect)
 
-    def replay_original_recipient_decision_receipt(self, app):
+    def replay_original_recipient_decision_receipt(self, app, connect):
+        import tasks_ring1
+
+        anonymous = app.test_client()
         owner, _ = self.login(app, "Avery")
         sam, sam_id = self.login(app, "Sam")
         quinn, quinn_id = self.login(app, "Quinn")
@@ -15947,10 +15954,14 @@ class TasksServiceTest(BackendTestCase):
         for other in (quinn, owner, app.test_client()):
             self.assertIsNone(available_request(other))
         self.assertEqual(receipt(sam, first), {"status": "open", "answer": None})
-        self.assertEqual(receipt(quinn, first, status=404), receipt(sam, first, ticket="T-2", status=404))
+        self.assertEqual(receipt(quinn, first), receipt(sam, first))
+        receipt(anonymous, first, ticket="T-2", status=404)
         self.assertEqual(receipt(sam, 1, status=404), receipt(sam, 9999, status=404))
-        receipt(app.test_client(), first, status=401)
-        receipt(owner, first, status=403)
+        self.assertEqual(receipt(anonymous, first), receipt(sam, first))
+        self.assertEqual(receipt(owner, first), receipt(sam, first))
+        self.call(anonymous, "/api/v1/tasks/T-1/decision", method="POST", json={
+            "request_id": first, "choice": "CSV",
+        }, status=401)
 
         with patch("tasks_core.timestamp", return_value="2026-11-21T12:00:00Z"):
             saved = self.call(sam, "/api/v1/tasks/T-1/decision", method="POST", json={
@@ -15963,7 +15974,8 @@ class TasksServiceTest(BackendTestCase):
             "event_id": posted["event_id"], "at": "2026-11-21T12:00:00Z", "note": "Use the simple format.", "choice": "CSV",
         }}
         self.assertEqual(receipt(sam, first), answer)
-        receipt(quinn, first, status=404)
+        self.assertEqual(receipt(quinn, first), answer)
+        self.assertEqual(receipt(anonymous, first), answer)
 
         advance("start", "Build the CSV.")
         advance("assign-human", "Which delimiter?", on=sam_id, options='["Comma"]', selection_mode="single")
@@ -15980,8 +15992,8 @@ class TasksServiceTest(BackendTestCase):
         redirected = current_request(quinn)
         self.assertIsNone(available_request(sam))
         self.assertEqual(receipt(sam, second), {"status": "closed", "answer": None})
-        receipt(quinn, second, status=404)
-        receipt(sam, redirected, status=404)
+        self.assertEqual(receipt(quinn, second), {"status": "closed", "answer": None})
+        self.assertEqual(receipt(sam, redirected), {"status": "open", "answer": None})
         self.assertEqual(receipt(quinn, redirected), {"status": "open", "answer": None})
         advance("withdraw-decision", "Rerun the export.", reason="Need a fresh sample.")
         self.assertIsNone(available_request(quinn))
@@ -15995,6 +16007,11 @@ class TasksServiceTest(BackendTestCase):
         written = receipt(quinn, last)
         self.assertEqual(written["status"], "answered")
         self.assertEqual((written["answer"]["note"], written["answer"]["choice"]), ("The sample is ready.", "Other"))
+        self.assertEqual(receipt(sam, first), answer)
+        with closing(connect()) as db, write(db):
+            tasks_ring1.mark_private(db, "T", [sam_id])
+        receipt(anonymous, first, status=404)
+        receipt(quinn, first, status=404)
         self.assertEqual(receipt(sam, first), answer)
 
     def test_decision_receipt_preserves_a_newer_profile_and_the_bound_recipient(self):
@@ -19198,7 +19215,10 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(result["subagent_parallelism"], [{"id": actor, "name": "Avery", "launches": 3, "peak": 2,
                          "unmeasured": 1, "overlap_seconds": 60, "presence_covered_seconds": 60,
                          "measured_seconds": 120}])
-        self.assertNotIn("subagent_parallelism", self.call(app.test_client(), path).json)
+        public = self.call(app.test_client(), path).json
+        for field in ("human_attention", "runtime_timeline", "reporter_health", "subagent_parallelism"):
+            self.assertEqual(public[field], result[field])
+        self.assertNotIn("delivery_latency", public)
 
     def test_signed_source_icons(self):
         def create_app(**options):

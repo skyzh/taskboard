@@ -10,16 +10,28 @@ async function checkHumanAttention(page, board) {
   }
   const stats = url => url.pathname === '/tasks/api/v1/stats'
   const day = url => stats(url) && url.searchParams.get('period') === 'day'
-  let releaseDay
+  let releaseDay, releaseRetry
+  let failDay = true
   const dayResponse = new Promise(resolve => { releaseDay = resolve })
+  const retryResponse = new Promise(resolve => { releaseRetry = resolve })
   const handleStats = async route => {
     const response = await route.fetch()
     assert.ok(response.ok())
     const data = await response.json()
     const url = new URL(route.request().url())
-    if (url.searchParams.has('project')) data.human_attention = metrics
+    if (url.searchParams.has('project')) data.human_attention = day(url) ? {
+      ...metrics, questions_asked: { count: 6, status: 'recorded' },
+    } : metrics
     else delete data.human_attention
-    if (day(url)) await dayResponse
+    if (day(url)) {
+      if (failDay) {
+        failDay = false
+        await dayResponse
+        await route.fulfill({ status: 503, json: { message: 'Stats is temporarily unavailable.' } })
+        return
+      }
+      await retryResponse
+    }
     await route.fulfill({ response, json: data })
   }
   await page.route(stats, handleStats)
@@ -39,23 +51,42 @@ async function checkHumanAttention(page, board) {
 
     await page.goto(`${board}/stats?project=T&period=hour`)
     const panel = page.getByRole('region', { name: 'Human attention', exact: true })
+    const hourLabel = panel.getByText('Interaction counts for the past hour.', { exact: true })
     await panel.getByText('Unavailable', { exact: true }).waitFor()
     const period = page.getByLabel('Time period')
     await period.focus()
     const before = await panel.boundingBox()
     const pending = page.waitForRequest(request => day(new URL(request.url())))
-    const saved = page.waitForResponse(response => day(new URL(response.url())) && response.ok())
+    const failed = page.waitForResponse(response => day(new URL(response.url())) && response.status() === 503)
     await period.selectOption('day')
     await pending
     assert.ok(await period.evaluate(node => node === document.activeElement))
     assert.deepEqual(await panel.boundingBox(), before)
+    assert.ok(await hourLabel.isVisible())
+    assert.deepEqual(await panel.locator('dd').allTextContents(), ['0', '4', 'Unavailable'])
     releaseDay()
+    await failed
+
+    const retry = page.getByRole('button', { name: 'Retry', exact: true })
+    await retry.focus()
+    const retryPosition = await retry.boundingBox()
+    assert.ok(await hourLabel.isVisible())
+    assert.deepEqual(await panel.boundingBox(), before)
+    const retryRequest = page.waitForRequest(request => day(new URL(request.url())))
+    const saved = page.waitForResponse(response => day(new URL(response.url())) && response.ok())
+    await retry.press('Enter')
+    await retryRequest
+    assert.ok(await retry.evaluate(node => node === document.activeElement))
+    assert.deepEqual(await retry.boundingBox(), retryPosition)
+    assert.ok(await hourLabel.isVisible())
+    releaseRetry()
     await saved
-    await panel.getByText('Unavailable', { exact: true }).waitFor()
-    assert.ok(await period.evaluate(node => node === document.activeElement))
+    await panel.getByText('Interaction counts for the past day.', { exact: true }).waitFor()
+    assert.deepEqual(await panel.locator('dd').allTextContents(), ['0', '6', 'Unavailable'])
     assert.deepEqual(await panel.boundingBox(), before)
   } finally {
     releaseDay()
+    releaseRetry()
     await page.unroute(stats, handleStats)
   }
 }

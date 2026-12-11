@@ -6,7 +6,7 @@ import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody, emptyAnsw
 import DecisionAnswerReceipt, { decisionReceiptPath } from './DecisionAnswerReceipt.jsx'
 import { Markdown } from './Markdown.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { EvidenceLinks, profileName, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
+import { EvidenceLinks, Options, profileName, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
 import InboxReceiptActions, { InboxReply, useInboxAdvance } from './InboxReceiptActions.jsx'
 
 function recipient(session) {
@@ -76,24 +76,28 @@ export function LinkedDecision({ ticket, requestId, task, session, project, revi
   const viewer = recipient(session)
   const login = useSignInHref(`${taskHref(ticket)}?decision-request=${requestId}`)
   const path = `/tasks/${encodeURIComponent(ticket)}/decision/${requestId}`
-  const receipt = useResource(viewer ? decisionReceiptPath(path) : null, revision)
-  if (session.pending || (session.error && session.error.status !== 401)) {
+  const receipt = useResource(session.pending && !session.data ? null : viewer ? decisionReceiptPath(path) : path, revision)
+  if ((session.pending && !session.data) || (session.error && session.error.status !== 401)) {
     return <ResourceStatus resource={session} label="your session" />
   }
-  if (session.error?.status === 401 || (!viewer && session.data?.actor?.kind !== 'agent')) {
+  if (receipt.error?.status === 401 || (!session.data?.actor && receipt.error?.status === 403)) {
     return <p><a href={login}>Sign in to open this decision</a></p>
   }
-  if (!viewer || receipt.error?.status === 404 || receipt.error?.status === 403) {
-    return <p role="status">This decision request is unavailable to your account.</p>
+  if (receipt.error?.status === 404 || receipt.error?.status === 403) {
+    return <p role="status">This decision request is unavailable.</p>
   }
-  if (receipt.error?.status === 401) return <p><a href={login}>Sign in to open this decision</a></p>
   if (receipt.data?.status === 'answered') {
     return <DecisionAnswerReceipt path={path} requestId={requestId} receipt={receipt} revision={revision}
-      onChanged={onChanged} receiptAction={receiptAction} />
+      onChanged={onChanged} receiptAction={viewer ? receiptAction : null} />
   }
   if (!receipt.data || receipt.error) return <ResourceStatus resource={receipt} label="this decision request" />
   if (receipt.data.status === 'closed') return <DecisionResult attempt={{ status: 'closed', request: { id: requestId } }} />
   const current = task && String(actionableRequestId(task, viewer)) === requestId
+  if (!current && task?.state === 'human_review' && String(task.event_id) === requestId) {
+    return <QuestionPrompt task={task}>
+      <Options options={task.context?.choices} />
+    </QuestionPrompt>
+  }
   return <>
     {current ? <QuestionPrompt task={task} question={ticketQuestion} />
       : <ResourceStatus resource={{ pending: true }} label="this decision request" />}

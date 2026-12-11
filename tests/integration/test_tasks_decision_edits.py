@@ -675,7 +675,6 @@ def replay_original_responder_receipts(test, fixture):
     key = fixture.decision()
     path = f"/api/v1/tasks/{key[0]}/decision/{key[2]}"
     unrelated, _ = fixture.board.login(fixture.app, "Quinn")
-    fixture.board.call(unrelated, path, status=404)
     test.assertEqual(fixture.board.call(unrelated, "/api/v1/notifications/ask-history").json["items"], [])
     test.assertIsNone(fixture.saved(key)["locked_at"])
 
@@ -700,6 +699,11 @@ def replay_original_responder_receipts(test, fixture):
     test.assertEqual((row["request_id"], row["outcome"], row["choice"], row["at"]),
                      (key[2], "Corrected HTTP answer.", "JSON", receipt["answer"]["at"]))
     test.assertIsNone(fixture.saved(key)["locked_at"])
+    shared = fixture.board.call(unrelated, path, query_string={"history": "true"}).json
+    test.assertEqual(shared, {"status": "answered", "answer": {
+        field: value for field, value in receipt["answer"].items() if field not in {"generation", "can_edit"}
+    }})
+    test.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
 
 
 class DecisionEditsAdditionalReadTest(DecisionBackendTest):
@@ -915,10 +919,6 @@ def replay_exact_answer_history(test, fixture):
         "question": original_question,
         "versions": {"items": [first], "next_cursor": None},
     })
-    fixture.board.call(wrong, path, query_string={"history": "true"}, status=404)
-    fixture.board.call(fixture.owner, path, query_string={"history": "true"}, status=403)
-    fixture.board.call(fixture.app.test_client(), path, query_string={"history": "true"}, status=401)
-
     change = {"note": "Corrected answer.", "choice": "JSON", "details": "Changed rationale."}
     updated = update(timestamp=LATER, generation=1, **change).json
     test.assertTrue(updated["answer"]["can_edit"])
@@ -946,6 +946,11 @@ def replay_exact_answer_history(test, fixture):
     })
     test.assertTrue(top["answer"]["can_edit"])
     test.assertIsNone(fixture.saved(key)["locked_at"])
+    for reader in (wrong, fixture.owner, fixture.app.test_client()):
+        public = fixture.board.call(reader, path, query_string={"history": "true"}).json
+        test.assertEqual(public, {"status": "answered", "answer": {
+            field: value for field, value in top["answer"].items() if field not in {"generation", "can_edit"}
+        }})
 
     fixture.board.action(fixture.owner, "advance-task", {
         "id": key[0], "transition": "start", "note": "Use the format.",
