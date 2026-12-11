@@ -350,7 +350,7 @@ def event_time_sql(column, *, trim_fractional_zeros=False):
 
 
 def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, staged_activity=None,
-                      include_completion=False, lookup_current=False):
+                      include_completion=False, lookup_current=False, activity_filter=None):
     # Read pre-migration databases without touching them.
     context = "events.context" if has_event_context(db) else "'{}'"
     columns = task_columns(db)
@@ -368,6 +368,8 @@ def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, st
         candidates = "SELECT id, at FROM events WHERE task_id = tasks.id"
         if "backfill" in tasks_storage.table_columns(db, "events"):
             candidates += " AND NOT events.backfill"
+        if activity_filter:
+            candidates += f" AND ({activity_filter})"
         if staged_activity:
             # A stage event ranks the destination only, even when its source is
             # a completed work ticket that still appears as legacy Knowledge.

@@ -499,13 +499,15 @@ def without_wait_target(context):
 
 class BoardQueries:
     def __init__(self, db, base, *, local_links=False, project_roster=None,
-                 standing_exploration=goals.STANDING_EXPLORATION, principal=None, source_icon_rules=()):
+                 standing_exploration=goals.STANDING_EXPLORATION, principal=None, source_icon_rules=(),
+                 public_reader=False):
         self.db = db
         self.base = base
         self.local_links = local_links
         self.project_roster = project_roster
         self.standing_exploration = standing_exploration
         self.principal = principal
+        self.public_reader = public_reader
         self.source_icon_rules = source_icon_rules
         self.taskboard_source_prefix = source_icons.taskboard_prefix(base)
 
@@ -1012,9 +1014,9 @@ class BoardQueries:
         }
 
     def ticket_activity(self, number, owner, *, limit, before, progression=False, brief_changes=False,
-                        answer_projection=None):
+                        answer_projection=None, public_knowledge=False):
         result = self.events(number=number, limit=limit, before=before, brief_changes=brief_changes,
-                             answer_projection=answer_projection)
+                             answer_projection=answer_projection, public_knowledge=public_knowledge)
         if progression and result["items"] and tasks_storage.table_columns(self.db, "task_goals"):
             is_goal = self.db.execute("SELECT 1 FROM task_goals WHERE task_id = ?", (number,)).fetchone()
             if is_goal:
@@ -1750,17 +1752,20 @@ class BoardQueries:
     def maintained_decision_rows(self, *, search=None, entry=None, source_ticket=None, before=None, limit,
                                  github_url=None, project=None, maintenance_dri=None,
                                  include_activity=False, updated_order=False, area=None, unfiled=False,
-                                 include_before=False, stream_search=False, active_only=False):
+                                 include_before=False, stream_search=False, active_only=False,
+                                 public_knowledge=False):
         scope, bindings = self.project_visibility()
         terms = [maintained_record_scope(self.db), scope]
         if active_only or maintenance_dri is not None or not (search or entry or source_ticket or github_url):
             terms.append(knowledge.active_sql(self.db, "tasks.id"))
         staged_activity = None
+        activity_filter = history.public_knowledge_sql(self.db) if public_knowledge else None
         source_bindings = ()
         if include_activity:
             source_scope, source_bindings = self.project_visibility("source.project_prefix")
-            staged_activity = knowledge.unapplied_stage_activity(self.db, source_scope)
-        args = [*source_bindings, DECISION_RECORD_TAG, *bindings]
+            if not public_knowledge:
+                staged_activity = knowledge.unapplied_stage_activity(self.db, source_scope)
+        args = [*(source_bindings if staged_activity else ()), DECISION_RECORD_TAG, *bindings]
         if project is not None:
             terms.append("tasks.project_prefix = ?")
             args.append(project)
@@ -1812,6 +1817,7 @@ class BoardQueries:
         order = "activity_sort_at DESC, activity_id DESC" if updated_order else "events.id DESC"
         base = ledger.current_tasks_sql(
             self.db, include_knowledge=True, include_activity=include_activity, staged_activity=staged_activity,
+            activity_filter=activity_filter,
             lookup_current=stream_search and isinstance(self.db, tasks_storage.Postgres),
         )
         if search:
@@ -1892,15 +1898,16 @@ class BoardQueries:
             )
             return page(rows, limit, "activity_id" if updated_order else "event_id", render)
 
-    def public_knowledge(self, *, search, entry, project, before, limit):
-        """Project visible content without returning workflow events or drafts."""
+    def public_knowledge(self, *, search, entry, project, before, limit, area=None, unfiled=False,
+                         source_ticket=None, updated_order=False):
+        """Present shared Knowledge and stage history without viewer-owned actions."""
         def render(rows):
             items = []
             states = knowledge.archive_states(self.db, [row["id"] for row in rows])
             for row in rows:
                 number = row["id"]
                 state = states.get(number)
-                meta = knowledge.metadata(self.db, number, principal=None, include_stages=False)
+                meta = knowledge.metadata(self.db, number, principal=None, include_stages=include_detail)
                 sources = []
                 for source in self.decision_sources(number):
                     target = ledger.find_task(self.db, source["task_id"])
@@ -1912,13 +1919,24 @@ class BoardQueries:
                     "title": row["title"], "summary": row["brief"], "sources": sources,
                     "archived": bool(state["archived"]) if state else False, **meta,
                 })
+                if entry is not None:
+                    items[-1].update(
+                        maintenance_dri=knowledge.maintenance_assignments(self.db, (number,)).get(number),
+                        last_activity={
+                            "at": row["activity_at"], "id": row["activity_id"],
+                            "label": ledger.event_label(row["activity_action"], json.loads(row["activity_context"])),
+                        } if row["activity_at"] else None,
+                    )
             return items
 
+        include_detail = entry is not None or source_ticket is not None
         with tasks_storage.read(self.db):
             rows = self.maintained_decision_rows(
                 search=search, entry=entry, project=project, before=before, limit=limit,
+                area=area, unfiled=unfiled, source_ticket=source_ticket, updated_order=updated_order,
+                include_activity=updated_order or entry is not None, public_knowledge=True,
             )
-            return page(rows, limit, "event_id", render)
+            return page(rows, limit, "activity_id" if updated_order else "event_id", render)
 
     def search_with_decisions(self, *, before, limit, search=None, github_url=None, project=None, answer_projection=None):
         """Search ordinary T tickets and maintained decisions on the verified board."""
@@ -2535,9 +2553,17 @@ class BoardQueries:
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
                newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False,
-               brief_changes=False):
+               brief_changes=False, public_knowledge=False):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
+        if public_knowledge:
+            terms.append(history.public_knowledge_sql(self.db))
+        elif self.public_reader:
+            terms.append(knowledge.public_stage_activity_sql(self.db))
+        elif self.principal is not None:
+            stage_scope, stage_args = knowledge.stage_activity_scope(self.db, self.principal)
+            terms.append(stage_scope)
+            args.extend(stage_args)
         visible_activity = activity_deletions.visible_sql(self.db)
         if omit_deleted or brief_changes or outcomes or feed in ("outcomes", "reports") or actor is not None:
             terms.append(visible_activity)
@@ -2678,6 +2704,11 @@ class BoardQueries:
 
         def present(visible):
             items = render(visible, answer_projection=answer_projection)
+            if public_knowledge:
+                for item in items:
+                    for key in ("waiting_on", "waiting_profile", "wait_trigger"):
+                        item.pop(key, None)
+                    item["context"] = {}
             return self.with_goal_outcome_links(items) if goal_delivery else items
 
         return page(

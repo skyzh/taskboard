@@ -1,4 +1,4 @@
-"""Verify signed local and Global Knowledge relationship projections."""
+"""Verify signed and public local and Global Knowledge relationship projections."""
 
 from contextlib import closing
 from unittest.mock import patch
@@ -57,34 +57,36 @@ class KnowledgeRelationshipsTest(BackendTestCase):
         self.board.action(self.owner, "knowledge-archive", {"id": archived, "archived": True, "expected_revision": 0})
         self.board.action(self.owner, "knowledge-stage", {"id": center, "source": staged})
 
-        def read():
+        def read(visitor):
             return (
-                self.graph(self.viewer, center).json,
-                self.global_graph(self.viewer).json,
-                self.board.call(self.viewer, f"/api/v1/knowledge/graph?entry={center}").json,
+                self.graph(visitor, center).json,
+                self.global_graph(visitor).json,
+                self.board.call(visitor, f"/api/v1/knowledge/graph?entry={center}").json,
             )
 
-        baseline = read()
+        baseline = read(self.viewer)
         expected = {(center, other, "content"), (center, moved, "content"),
                     (center, related, "related"), (staged, center, "stage")}
         archived_edge = (center, archived, "content")
+        anonymous = self.app.test_client()
         for index, graph in enumerate(baseline):
             self.assertEqual({(edge["from"], edge["to"], edge["type"]) for edge in graph["edges"]},
                              expected | ({archived_edge} if index == 0 else set()))
             self.assertNotIn(restricted, {node["id"] for node in graph["nodes"]})
             self.assertFalse(graph["truncated"])
+        self.assertEqual(read(anonymous), baseline)
         scoped = self.board.call(self.viewer, f"/api/v1/knowledge/graph?project=T&entry={center}").json
         self.assertNotIn(moved, {node["id"] for node in scoped["nodes"]})
         self.board.call(self.viewer, f"/api/v1/knowledge/graph?entry={restricted}", status=404)
 
         url = f"{base}/tickets/{extra}"
         self.board.action(self.owner, "link-reference", {"id": center, "url": url, "label": "Added later"})
-        for graph in read():
+        for graph in read(self.viewer):
             self.assertIn({"from": center, "to": extra, "type": "source"}, graph["edges"])
         detail = self.board.call(self.owner, f"/api/v1/tasks/{center}").json
         saved = next(source for source in detail["sources"] if source["url"] == url)
         self.board.action(self.owner, "remove-ticket-link", {"id": center, "removal_key": saved["removal_key"]})
-        self.assertEqual(read(), baseline)
+        self.assertEqual(read(self.viewer), baseline)
 
     def test_graph_cursors_continue_after_visible_records(self):
         first = self.entry("First Knowledge")
@@ -97,12 +99,13 @@ class KnowledgeRelationshipsTest(BackendTestCase):
             before = overview["next_before"]
             overview = self.board.call(self.viewer, f"/api/v1/knowledge/graph?before={before}").json
             self.assertEqual([item["id"] for item in overview["nodes"]], [second])
-            for path in (f"/api/v1/knowledge/{third}/relationships?", f"/api/v1/knowledge/graph?entry={third}&"):
-                page = self.board.call(self.viewer, path).json
-                self.assertEqual([item["id"] for item in page["nodes"]], [first])
-                page = self.board.call(self.viewer, f"{path}after={page['next_after']}").json
-                self.assertEqual([item["id"] for item in page["nodes"]], [second])
-                self.assertNotIn("next_after", page)
+            for visitor in (self.viewer, self.app.test_client()):
+                for path in (f"/api/v1/knowledge/{third}/relationships?", f"/api/v1/knowledge/graph?entry={third}&"):
+                    page = self.board.call(visitor, path).json
+                    self.assertEqual([item["id"] for item in page["nodes"]], [first])
+                    page = self.board.call(visitor, f"{path}after={page['next_after']}").json
+                    self.assertEqual([item["id"] for item in page["nodes"]], [second])
+                    self.assertNotIn("next_after", page)
 
     def test_supporting_details_classify_and_deduplicate_visible_links(self):
         base = ORIGIN + BASE
@@ -139,7 +142,12 @@ class KnowledgeRelationshipsTest(BackendTestCase):
              ("https://example.org/service-guide", "External service guide")],
         )
         self.assertEqual(detail(self.viewer, empty)["knowledge_support"], {"related": [], "sources": []})
-        self.assertNotIn("knowledge_support", detail(self.app.test_client(), center))
+        public_support = detail(self.app.test_client(), center)["knowledge_support"]
+        self.assertEqual(public_support["related"], support["related"])
+        self.assertCountEqual(
+            [(source["url"], source["label"]) for source in public_support["sources"]],
+            [(source["url"], source["label"]) for source in support["sources"]],
+        )
         self.assertNotIn("knowledge_support", self.board.call(self.viewer, f"/api/v1/tasks/{center}").json)
         self.assertIn(private, {node["id"] for node in detail(self.owner, center)["knowledge_support"]["related"]})
 
@@ -185,7 +193,10 @@ class KnowledgeRelationshipsTest(BackendTestCase):
         self.assertFalse(graph["truncated"])
         self.graph(self.viewer, hidden, status=404)
         self.graph(self.viewer, source, status=404)
-        self.graph(self.app.test_client(), center, status=401)
+        anonymous = self.app.test_client()
+        self.graph(anonymous, hidden, status=404)
+        self.board.call(anonymous, f"/api/v1/knowledge/graph?entry={hidden}", status=404)
+        self.assertEqual(self.graph(anonymous, center).json, graph)
 
     def test_neighbor_edges_only_search_selected_targets(self):
         center, first, second = [self.entry(title) for title in ("Center", "First", "Second")]
@@ -295,7 +306,32 @@ class KnowledgeRelationshipsTest(BackendTestCase):
         self.assertTrue(all({edge["from"], edge["to"]} == {incoming, center} for edge in scoped["edges"]))
         self.assertEqual(self.global_graph(self.viewer, "EMPTY").json, {"nodes": [], "edges": [], "truncated": False})
         self.global_graph(self.viewer, "LAB", status=404)
-        self.global_graph(self.app.test_client(), status=401)
+        self.assertEqual(self.global_graph(self.app.test_client()).json, graph)
+
+    def test_public_graph_and_backlinks_preserve_stages_and_finalized_evidence(self):
+        center = self.entry("Maintained guidance")
+        source = self.ticket("Finalized evidence")
+        draft = self.ticket("Draft evidence")
+        self.board.action(self.owner, "knowledge-stage", {"id": center, "source": draft})
+        for transition in ("start", "done"):
+            self.board.action(self.owner, "advance-task", {
+                "id": source, "transition": transition, "note": "Check the fixture.",
+            })
+        self.board.action(self.owner, "knowledge-stage", {
+            "id": center, "source": source, "brief": "Use the verified guidance.",
+            "source_event": self.board.task_event(self.owner, source)["event"],
+        })
+        applied, = self.board.action(self.owner, "knowledge-reconcile", {"project": "T"})["applied"]
+        self.assertEqual(applied["entry"], center)
+        anonymous = self.app.test_client()
+        for graph in (self.graph(anonymous, center).json, self.global_graph(anonymous).json):
+            self.assertIn({"from": center, "to": source, "type": "source"}, graph["edges"])
+            self.assertIn({"from": draft, "to": center, "type": "stage"}, graph["edges"])
+        route = "/api/v1/knowledge"
+        for visitor in (anonymous, self.viewer):
+            for linked_source in (source, draft):
+                page = self.board.call(visitor, route, query_string={"source": linked_source}).json
+                self.assertEqual([entry["key"] for entry in page["items"]], [center])
 
     def test_global_graph_limits_only_visible_nodes_and_excludes_edges_to_omitted_nodes(self):
         center = self.entry("Visible Knowledge")

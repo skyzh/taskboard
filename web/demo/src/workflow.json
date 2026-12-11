@@ -348,7 +348,8 @@
       },
       "at": "2026-11-24T06:01:20+00:00",
       "context": {
-        "knowledge_stage": true
+        "knowledge_stage": true,
+        "knowledge_stage_entry_id": 18
       },
       "id": 45,
       "label": "Staged work",

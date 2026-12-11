@@ -50,7 +50,7 @@ export function KnowledgePlacement({ item, onChanged }) {
   )
 }
 
-export function KnowledgeStageApply({ change, revision, onChanged }) {
+export function KnowledgeStageReview({ change, revision, canApply, onChanged }) {
   const [open, setOpen] = useState(false)
   const path = `/knowledge/${encodeURIComponent(change.entry)}/stages/${change.staged_event_id}`
   const review = useResource(open ? path : null, revision)
@@ -66,12 +66,12 @@ export function KnowledgeStageApply({ change, revision, onChanged }) {
         <h4>Proposed brief</h4>
         <Markdown text={review.data.proposed_brief} />
         {review.data.conflict && <p>{review.data.conflict}</p>}
-        {review.data.can_reconcile ? (
+        {canApply && (review.data.can_reconcile ? (
           <button type="button" disabled={mutation.blocked} onClick={() =>
             mutation.submit(`${path}/apply`, { entry_revision: review.data.entry_revision })}>
             {mutation.saving ? 'Applying…' : 'Apply proposal'}
           </button>
-        ) : !review.data.conflict && <p>This proposal is unavailable for application.</p>}
+        ) : !review.data.conflict && <p>This proposal is unavailable for application.</p>)}
       </>}
       <TransitionFeedback mutation={mutation} />
     </details>

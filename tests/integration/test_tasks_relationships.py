@@ -80,6 +80,9 @@ class RelationshipTest(fixtures.BackendTestCase):
         with closing(self.board.connect()) as db, write(db):
             mark_private(db, "LAB", [self.owner_key])
         self.assertEqual(self.detail("T-1", self.reader)["relationships"], [])
+        anonymous = self.app.test_client()
+        self.assertEqual(self.board.call(anonymous, "/api/v1/tasks/T-1").json["relationships"], [])
+        self.board.call(anonymous, f"/api/v1/tasks/{target}", status=404)
         self.assertEqual(self.detail("T-1")["relationships"], [])
         self.save(target_id=target, kind="related_to", status=409)
         self.save(relationship_id=saved["id"], target_id=2, kind="related_to", status=409)
@@ -98,6 +101,16 @@ class RelationshipTest(fixtures.BackendTestCase):
         self.assertFalse(knowledge["can_add_relationships"])
         self.assertEqual(knowledge["relationships"][0]["direction"], "incoming")
         self.assertEqual(knowledge["relationships"][0]["id"], row["id"])
+        anonymous = self.app.test_client()
+        public_knowledge, = self.board.call(anonymous, "/api/v1/knowledge", query_string={"entry": "T-4"}).json["items"]
+        self.assertEqual(public_knowledge["relationships"], knowledge["relationships"])
+        for key in ("T-1", "T-4"):
+            route = f"/api/v1/tasks/{key}"
+            public = self.board.call(anonymous, route).json
+            signed = self.board.call(self.reader, route).json
+            self.assertEqual(public["relationships"], signed["relationships"])
+            self.assertFalse(public["can_add_relationships"])
+            self.assertFalse(public["relationships"][0]["can_edit"])
         self.save(key="T-4", target_id=2, kind="related_to", status=403)
 
     def test_native_and_ticket_backed_goals_share_the_contract(self):

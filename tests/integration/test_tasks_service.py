@@ -2311,9 +2311,9 @@ class TasksServiceTest(BackendTestCase):
         member_all = self.call(member, "/api/v1/dependency-edges").json["items"]
         self.assertEqual({edge["source"]["key"] for edge in member_all}, {private_source, question, public})
         route = "/api/v1/tasks/{}/dependency-edges"
-        self.call(anonymous, route.format(public), status=401)
-        self.call(outsider, route.format(private_target), status=404)
-        self.assertEqual(self.call(outsider, route.format(public)).json["items"], [])
+        for reader in (outsider, anonymous):
+            self.call(reader, route.format(private_target), status=404)
+            self.assertEqual(self.call(reader, route.format(public)).json["items"], [])
         self.assertEqual(self.call(member, route.format(private_target)).json["items"],
                          [edge for edge in member_all if edge["kind"] == "ticket"])
 
@@ -2352,6 +2352,7 @@ class TasksServiceTest(BackendTestCase):
         ])
         route = f"/api/v1/tasks/{focal}/dependency-edges"
         self.assertEqual(self.call(reader, route).json, {"project": None, "items": exact})
+        self.assertEqual(self.call(app.test_client(), route).json, {"project": None, "items": exact})
         advance(dependent, "resume")
         self.assertEqual(self.call(reader, route).json["items"], exact[1:])
         self.call(reader, "/api/v1/tasks/T-99999/dependency-edges", status=404)
@@ -7298,7 +7299,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertNotIn("last_activity", public_item)
             public_keys.append(public_item["key"])
             cursor = public_page["next_cursor"]
-        self.assertEqual(public_keys, ["T-3", "T-2", "T-1"])
+        self.assertEqual(public_keys, ["T-2", "T-1", "T-3"])
         self.assertIsNone(cursor)
 
     def test_staged_knowledge_moves_before_pagination_only_when_the_proposal_changes(self):
@@ -7497,7 +7498,7 @@ class TasksServiceTest(BackendTestCase):
         before_edit = history + str(index["task"]["event_id"])
         self.assertEqual(self.call(agent, before_edit).json["brief"], "Initial guidance.")
         self.assertEqual(self.call(agent, history + str(changed["id"])).json["brief"], "Revised guidance.")
-        self.call(app.test_client(), before_edit, status=401)
+        self.assertEqual(self.call(app.test_client(), before_edit).json["brief"], "Initial guidance.")
 
         status, output, error = self.shared_cli(agent, "edit", "T-1", "Clarify the examples.",
                                                 "--brief", "Agent clarified the guidance.", "--force",
@@ -7743,7 +7744,7 @@ class TasksServiceTest(BackendTestCase):
         public_entry = self.call(app.test_client(), "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
         self.assertEqual(public_entry["summary"], entry["summary"])
         self.assertEqual(public_entry["sources"], [])
-        self.assertNotIn("relationships", public_entry)
+        self.assertEqual(public_entry["relationships"], [])
 
         actions = []
         scoped = self.shared_cli(reader, "search", "sudo", "--project", "T", actions=actions)[1]
@@ -10012,7 +10013,9 @@ class TasksServiceTest(BackendTestCase):
 
         self.action(owner, "task-tag", {"id": "T-1", "action": "add", "tag": "decision-record"})
         self.action(owner, "advance-task", {"id": "T-1", "transition": "done", "note": "Publish Knowledge."})
-        self.call(portal, f"{route}/history/{created}", status=401)
+        public = self.call(portal, f"{route}/history/{created}").json
+        self.assertEqual(public["brief"], "First draft.")
+        self.assertNotIn("note", public)
         self.assertEqual(self.call(owner, f"{route}/history/{created}").json["brief"], "First draft.")
         self.assertEqual(self.call(owner, route).json["brief"], "")
 

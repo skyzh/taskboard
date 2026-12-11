@@ -3,7 +3,7 @@ import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardNavigatio
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance } from './FieldGuidance.jsx'
-import { KnowledgePlacement, KnowledgeReconciliation, KnowledgeStageApply } from './KnowledgeMaintenance.jsx'
+import { KnowledgePlacement, KnowledgeReconciliation, KnowledgeStageReview } from './KnowledgeMaintenance.jsx'
 import KnowledgeRelationships from './KnowledgeRelationships.jsx'
 import GlobalKnowledgeGraph from './GlobalKnowledgeGraph.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -317,11 +317,11 @@ function AreaFolder({ folder, project, selected, order, revision, entryLink, tic
   )
 }
 
-function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, current, selected, signed, project, order, revision }) {
+function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, current, selected, tree, project, order, revision }) {
   const projectTitles = new Map(projects?.map(({ prefix, title }) => [prefix, title]))
   const projectAreas = new Map()
   const indexes = directory.data?.areas || []
-  const unavailable = signed ? directory.data?.unavailable_areas || [] : []
+  const unavailable = tree ? directory.data?.unavailable_areas || [] : []
   for (const area of [...indexes, ...unavailable]) {
     const areas = projectAreas.get(area.project) || []
     areas.push(area)
@@ -341,20 +341,20 @@ function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, curren
   return (
     <>
       <ResourceStatus resource={directory} label="areas" />
-      {(signed || projectAreas.size > 0) && (
-        <nav className={`panel knowledge-directory${signed ? ' knowledge-directory-folders' : ''}`} aria-label="Knowledge areas">
-          <h2>{signed ? 'Browse by area' : 'Areas'}</h2>
+      {(tree || projectAreas.size > 0) && (
+        <nav className={`panel knowledge-directory${tree ? ' knowledge-directory-folders' : ''}`} aria-label="Knowledge areas">
+          <h2>{tree ? 'Browse by area' : 'Areas'}</h2>
           {[...projectAreas].map(([prefix, areas]) => {
             const title = projectTitles.get(prefix) || prefix
-            const folders = signed ? areaTree(areas) : []
-            if (signed && entryCounts) {
+            const folders = tree ? areaTree(areas) : []
+            if (tree && entryCounts) {
               const counts = projectCounts.get(prefix) || new Map()
               for (const folder of folders) countFolder(folder, counts)
             }
             return (
               <section key={prefix} aria-label={title}>
                 <h3>{title}</h3>
-                {signed ? <ul role="list">
+                {tree ? <ul role="list">
                   {folders.map(folder => (
                     <AreaFolder key={folder.path} folder={folder} project={prefix} selected={selected} order={order}
                       revision={revision} entryLink={entryLink} ticketLink={ticketLink} current={current} />
@@ -363,7 +363,7 @@ function KnowledgeDirectory({ directory, projects, entryLink, ticketLink, curren
               </section>
             )
           })}
-          {signed && <ul role="list">
+          {tree && <ul role="list">
             <KnowledgeFolder key={project || 'all'} name="Unfiled" count={entryCounts ? unfiled : undefined}
               active={Boolean(selected && !selected.area && (!project || selected.project === project))}>
               <FolderEntries project={project} order={order} revision={revision} current={current} entryLink={entryLink} />
@@ -419,7 +419,7 @@ export function StageKnowledgeForm({ ticket, sourceEvent, onChanged }) {
   )
 }
 
-export function StagedWork({ changes, ticketLink = taskHref, onWithdraw, withdrawing, canApply, revision, onChanged }) {
+export function StagedWork({ changes, ticketLink = taskHref, onWithdraw, withdrawing, canReview, canApply, revision, onChanged }) {
   return changes?.length > 0 && (
     <section className="knowledge-stages" aria-label="Staged work">
       <h3>Staged work</h3>
@@ -444,7 +444,7 @@ export function StagedWork({ changes, ticketLink = taskHref, onWithdraw, withdra
                   Withdraw proposal
                 </button>}
             </span>
-            {canApply && pendingProposal(change) && <KnowledgeStageApply change={change}
+            {canReview && change.staged_event_id && <KnowledgeStageReview change={change} canApply={canApply && pendingProposal(change)}
               revision={revision} onChanged={onChanged} />}
           </li>
         ))}
@@ -532,9 +532,8 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
         <EditToggle label="Edit knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
     </div>
     <p className="knowledge-ticket-meta">
-      {verified ? <NavigationLink className="ticket-id" href={ticketLink(item.key)}><NavigationLabel>{item.key}</NavigationLabel></NavigationLink>
-        : <span className="ticket-id">{item.key}</span>}
-      {verified && currentHref && <NavigationLink className="history-link" href={historyHref(currentHref)}>
+      <NavigationLink className="ticket-id" href={ticketLink(item.key)}><NavigationLabel>{item.key}</NavigationLabel></NavigationLink>
+      {currentHref && <NavigationLink className="history-link" href={historyHref(currentHref)}>
         <NavigationLabel>History</NavigationLabel>
       </NavigationLink>}
     </p>
@@ -546,7 +545,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
     </div>}
     {archiveError && <p role="alert">{archiveError}</p>}
     {item.area && <p className="knowledge-area-label">{areaIndex ? 'Area index · ' : ''}{item.area}</p>}
-    {verified && maintainer !== undefined && <p className="knowledge-area-label">
+    {maintainer !== undefined && <p className="knowledge-area-label">
       Maintenance DRI <strong>
         {maintainer?.name && <AssigneeAvatar name={maintainer.name} url={maintainer.avatar_url} />}
         {maintainer?.name || 'Unassigned'}
@@ -558,13 +557,13 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
     </p>}
     {editing && canPlace && <KnowledgePlacement item={item} onChanged={onChanged} />}
     <KnowledgeReading item={item} />
-    {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink}
+    <StagedWork changes={item.staged_work} ticketLink={ticketLink} canReview={!preview}
       onWithdraw={editing && canWithdraw ? withdraw : undefined} withdrawing={withdrawal.blocked}
-      canApply={editing && canApply} revision={revision} onChanged={onChanged} />}
+      canApply={editing && canApply} revision={revision} onChanged={onChanged} />
     <TransitionFeedback mutation={withdrawal} />
     <KnowledgeAreaEntries item={item} areaOrder={areaOrder} onAreaOrder={onAreaOrder} entryLink={entryLink} />
-    {verified && !preview && <KnowledgeRelationships entry={item.key} revision={revision} />}
-    {verified && RecordTools ? <RecordTools id={item.key} detail={record} revision={revision}
+    {!preview && <KnowledgeRelationships entry={item.key} revision={revision} />}
+    {RecordTools ? <RecordTools id={item.key} detail={record} revision={revision}
       canEditDetails={canEditDetails} canLogActivity={canLogActivity} editing={editing} onChanged={onChanged}>
       {supporting}
     </RecordTools> : supporting}
@@ -642,12 +641,12 @@ function saveKnowledgeView(changes) {
   window.history.replaceState({ ...state, knowledgeView: { ...state?.knowledgeView, ...changes } }, '')
 }
 
-function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, areaOrder, support, onClose }) {
+function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink, revision, areaOrder, support, onClose }) {
   const dialog = useRef(null)
   const back = useRef(null)
   const heading = useId()
   const [view, setView] = useState(() => window.history.state?.knowledgeView ?? {})
-  const mode = verified && view.mode === 'graph' ? 'graph' : 'entry'
+  const mode = view.mode === 'graph' ? 'graph' : 'entry'
   useLayoutEffect(() => {
     dialog.current.showModal()
     back.current.focus({ preventScroll: true })
@@ -678,19 +677,17 @@ function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink,
       <div>
         <h2 id={heading}><MarkdownInline text={item.title} links={false} /></h2>
         <p className="knowledge-ticket-meta">
-          {verified ? <>
-            <NavigationLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</NavigationLink>
-            <NavigationLink className="history-link" href={historyHref(currentHref)}>History</NavigationLink>
-          </> : <span className="ticket-id">{item.key}</span>}
+          <NavigationLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</NavigationLink>
+          <NavigationLink className="history-link" href={historyHref(currentHref)}>History</NavigationLink>
           {item.area && <span className="knowledge-area-label">{item.area}</span>}
           {item.archived && <span>Archived</span>}
         </p>
       </div>
       <button type="button" ref={back} onClick={onClose}>Back to entry</button>
     </header>
-    {verified && <div className="knowledge-full-tabs">
+    <div className="knowledge-full-tabs">
       <SegmentedControl label="Entry view" value={mode} options={fullViewModes} onChange={changeMode} />
-    </div>}
+    </div>
     {mode === 'graph' ? <KnowledgeRelationships entry={item.key} revision={revision} fullView
       onNavigate={rememberGraphLink} restoreLink={view.link} />
       : <article className="knowledge-full-reading">
@@ -717,7 +714,7 @@ function sortedAreaEntries(entries, order) {
 function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified, areaOrder, onAreaOrder,
   revision, preview, viewerId, onChanged, RecordTools, creationAdvisory, fullView, onFullViewChange }) {
   const currentHref = entry && entryLink(entry)
-  const record = useResource(verified && RecordTools && item && !history
+  const record = useResource(RecordTools && item && !history
     ? queryPath(`/tasks/${encodeURIComponent(item.key)}`, { knowledge_support: 'true' }) : null, revision)
   const viewButton = useRef(null)
   const returnPosition = useRef(null)
@@ -760,17 +757,17 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
   return (
     <section className="knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
       <BackLink className="knowledge-back" href={listHref}>Back to Knowledge</BackLink>
-      {ticket ? <KnowledgeTicket ticket={verified ? ticket : null} revision={revision} /> : <>
+      {ticket ? <KnowledgeTicket ticket={ticket} revision={revision} /> : <>
         <ResourceStatus resource={detail} label="knowledge entry" />
         {detail.data?.items.length === 0 && <p className="section-message">No matching entries.</p>}
-        {item && (history && verified
+        {item && (history
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
           : <KnowledgeEntry key={item.key} item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
             ticketLink={ticketLink} verified={verified} revision={revision} preview={preview} viewerId={viewerId}
             onChanged={onChanged} record={record} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder}
             creationAdvisory={creationAdvisory} viewButton={viewButton} onOpenView={onFullViewChange ? openView : undefined} />)}
         {item && fullView && !history && onFullViewChange && <KnowledgeFullView item={item} currentHref={currentHref}
-          listHref={listHref} entryLink={entryLink} ticketLink={ticketLink} verified={verified} revision={revision}
+          listHref={listHref} entryLink={entryLink} ticketLink={ticketLink} revision={revision}
           areaOrder={areaOrder} support={record.data?.knowledge_support} onClose={closeView} />}
       </>}
     </section>
@@ -788,15 +785,15 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
   }, revision)
   const detail = useLoadedPages(readable && entry ? '/knowledge' : null, { entry }, revision)
   const item = detail.data?.items[0]
-  const signedTree = verified && !preview
+  const browseTree = readable && !preview
   const directory = useResource(readable && !search
-    ? queryPath('/knowledge/areas', { project, tree: signedTree || undefined }) : null, revision)
+    ? queryPath('/knowledge/areas', { project, tree: browseTree || undefined }) : null, revision)
   const listHref = knowledgeListHref(search, { order, project })
   const entryLink = key => entryHref(key, listHref)
-  const ticketLink = verified ? key => knowledgeRecordHref(listHref, 'ticket', key) : taskHref
+  const ticketLink = key => knowledgeRecordHref(listHref, 'ticket', key)
   const selectedTicket = !entry && ticket
   const selected = entry || selectedTicket
-  const showDetail = readable && (entry || (verified && /^[A-Z][A-Z0-9]{0,7}-[1-9]\d*$/i.test(selectedTicket || '')))
+  const showDetail = readable && (entry || /^[A-Z][A-Z0-9]{0,7}-[1-9]\d*$/i.test(selectedTicket || ''))
   const fragment = entry ? entryLink(entry) : selectedTicket ? knowledgeRecordHref(listHref, 'ticket', selectedTicket) : listHref
   const login = useSignInHref(history && entry ? historyHref(fragment, history) : fragment)
   const signIn = session.data?.sign_in_available || session.error?.status === 401
@@ -810,7 +807,8 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
     <section className={`knowledge${showDetail ? ' has-detail' : ''}`} aria-labelledby="knowledge">
       <div className="page-heading">
         <h1 id="knowledge" tabIndex={-1}>Brain</h1>
-        {signedTree && <GlobalKnowledgeGraph key={project || 'all'} project={project} projects={projects} revision={revision} />}
+        {browseTree && <GlobalKnowledgeGraph key={project || 'all'} project={project} projects={projects}
+          revision={revision} alwaysAvailable={publicRead} />}
       </div>
       {readable ? <div className="knowledge-layout">
         <aside className="knowledge-browser" aria-label="Knowledge navigation">
@@ -836,7 +834,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
               entryLink={entryLink} onChanged={onChanged} />}
           </div>}
           {!search && <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink}
-            ticketLink={ticketLink} current={selected} selected={item} signed={signedTree}
+            ticketLink={ticketLink} current={selected} selected={item} tree={browseTree}
             project={project} order={order} revision={revision} />}
           <ResourceStatus resource={page} label="knowledge entries" />
           {page.data?.items.length === 0 && <p className="section-message">
@@ -849,21 +847,20 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
                   <h2><NavigationLink href={entryLink(entry.key)} aria-current={!selectedTicket && selected === entry.key ? 'page' : undefined}>
                     <NavigationLabel><MarkdownInline text={entry.title} links={false} /></NavigationLabel>
                   </NavigationLink></h2>
-                  {verified ? <NavigationLink className="ticket-id" href={ticketLink(entry.key)}
+                  <NavigationLink className="ticket-id" href={ticketLink(entry.key)}
                     aria-current={selectedTicket === entry.key ? 'page' : undefined}><NavigationLabel>{entry.key}</NavigationLabel></NavigationLink>
-                    : <span className="ticket-id">{entry.key}</span>}
-                  {verified && entry.last_activity && <p className="last-activity knowledge-last-activity">
+                  {entry.last_activity && <p className="last-activity knowledge-last-activity">
                     Last activity {entry.last_activity.label && <span>· {entry.last_activity.label} </span>}
                     <BoardLink href={eventHref(entry.last_activity.id)}><ReportTime at={entry.last_activity.at} linked /></BoardLink>
                   </p>}
                   {entry.area && <p className="knowledge-area-label">{entry.area}</p>}
-                  {verified && entry.maintenance_dri !== undefined && <p className="knowledge-area-label">
+                  {entry.maintenance_dri !== undefined && <p className="knowledge-area-label">
                     Maintenance DRI <strong>{entry.maintenance_dri?.name || 'Unassigned'}</strong>
                   </p>}
                   <div className="knowledge-list-context">
                     {entry.summary && <Markdown text={entry.summary} />}
                     <DecisionSources sources={entry.sources} listHref={listHref} ticketLink={ticketLink} />
-                    {verified && <StagedWork changes={entry.staged_work} ticketLink={ticketLink} />}
+                    <StagedWork changes={entry.staged_work} ticketLink={ticketLink} />
                   </div>
                 </li>
               ))}
@@ -876,7 +873,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
           revision={revision} preview={preview} viewerId={session.data?.actor?.id} onChanged={onChanged} RecordTools={RecordTools}
           areaOrder={areaOrder} onAreaOrder={onAreaOrder}
           fullView={fullView} onFullViewChange={!preview ? onFullViewChange : undefined}
-          creationAdvisory={creationReceipt?.id === entry ? creationReceipt.advisory : null} />
+          creationAdvisory={creationReceipt && creationReceipt.id === entry ? creationReceipt.advisory : null} />
           : <p className="knowledge-selection" id={selected ? 'knowledge-detail' : undefined} tabIndex={selected ? -1 : undefined}>
             {selected ? 'Ticket unavailable.' : 'Select an entry to read it here.'}
           </p>}

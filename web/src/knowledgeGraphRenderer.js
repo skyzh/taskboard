@@ -91,6 +91,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
 
   function render() {
     frame = 0
+    if (signal.aborted || !host.isConnected) return
     const active = hovered ?? focused
     const middleX = width / 2
     const middleY = height / 2
