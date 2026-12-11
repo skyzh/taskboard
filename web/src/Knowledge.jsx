@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
@@ -9,6 +9,7 @@ import GlobalKnowledgeGraph from './GlobalKnowledgeGraph.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
+import SegmentedControl from './SegmentedControl.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { AssigneeAvatar, LoadMore, ResourceStatus, Status, Timestamp, eventHref, useSignInHref, taskHref } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
@@ -482,7 +483,7 @@ function KnowledgeTicket({ ticket, revision }) {
 }
 
 function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, viewerId,
-  preview, onChanged, RecordTools, areaOrder, onAreaOrder, creationAdvisory }) {
+  preview, onChanged, RecordTools, areaOrder, onAreaOrder, creationAdvisory, viewButton, onOpenView }) {
   const [editing, setEditing] = useState(false)
   const [savingArchive, setSavingArchive] = useState(false)
   const [archiveError, setArchiveError] = useState(null)
@@ -524,6 +525,8 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
   return <>
     <div className="knowledge-entry-heading">
       <h2><MarkdownInline text={item.title} links={false} /></h2>
+      {onOpenView && <button type="button" className="knowledge-view-button" ref={viewButton}
+        onClick={onOpenView}>View</button>}
       {(canEditDetails || canAssignMaintainer || canPlace || canLogActivity || canApply || canWithdraw || (canChangeArchive && !item.archived)) &&
         <EditToggle label="Edit knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
     </div>
@@ -553,17 +556,33 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
       {creationAdvisory}{canPlace && !editing && <> Open <strong>Edit knowledge entry</strong> to find it.</>}
     </p>}
     {editing && canPlace && <KnowledgePlacement item={item} onChanged={onChanged} />}
-    {item.summary && <Markdown text={item.summary} />}
-    <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
-    <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
+    <KnowledgeReading item={item} listHref={listHref} ticketLink={ticketLink} />
     {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink}
       onWithdraw={editing && canWithdraw ? withdraw : undefined} withdrawing={withdrawal.blocked}
       canApply={editing && canApply} revision={revision} onChanged={onChanged} />}
     <TransitionFeedback mutation={withdrawal} />
-    {item.area_entries?.length > 0 && (
+    <KnowledgeAreaEntries item={item} areaOrder={areaOrder} onAreaOrder={onAreaOrder} entryLink={entryLink} />
+    {verified && !preview && <KnowledgeRelationships entry={item.key} revision={revision} />}
+    {verified && RecordTools && <RecordTools id={item.key} detail={record} revision={revision}
+      canEditDetails={canEditDetails} canLogActivity={canLogActivity} editing={editing} onChanged={onChanged} />}
+  </>
+}
+
+function KnowledgeReading({ item, listHref, ticketLink }) {
+  return <>
+    {item.summary && <Markdown text={item.summary} />}
+    <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
+    <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
+  </>
+}
+
+function KnowledgeAreaEntries({ item, areaOrder, onAreaOrder, entryLink }) {
+  const heading = useId()
+  if (!item.area_entries?.length) return null
+  return (
       <section className="knowledge-area-entries">
         <div className="knowledge-area-heading">
-          <h3 id={`knowledge-area-entries-${item.id}`}>Entries in this area</h3>
+          <h3 id={heading}>Entries in this area</h3>
           {onAreaOrder && <label className="knowledge-order">
             Sort area entries
             <select value={areaOrder} onChange={event => onAreaOrder(event.currentTarget.value)}>
@@ -573,7 +592,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
             </select>
           </label>}
         </div>
-        <ul className="context-list" aria-labelledby={`knowledge-area-entries-${item.id}`} role="list">
+        <ul className="context-list" aria-labelledby={heading} role="list">
           {sortedAreaEntries(item.area_entries, areaOrder).map(note => (
             <li key={note.key}>
               <NavigationLink href={entryLink(note.key)}>
@@ -584,11 +603,72 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
           ))}
         </ul>
       </section>
-    )}
-    {verified && !preview && <KnowledgeRelationships entry={item.key} revision={revision} />}
-    {verified && RecordTools && <RecordTools id={item.key} detail={record} revision={revision}
-      canEditDetails={canEditDetails} canLogActivity={canLogActivity} editing={editing} onChanged={onChanged} />}
-  </>
+  )
+}
+
+const fullViewModes = [{ value: 'entry', label: 'Entry' }, { value: 'graph', label: 'Graph' }]
+
+function saveKnowledgeView(changes) {
+  const state = window.history.state
+  window.history.replaceState({ ...state, knowledgeView: { ...state?.knowledgeView, ...changes } }, '')
+}
+
+function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, areaOrder, onClose }) {
+  const dialog = useRef(null)
+  const back = useRef(null)
+  const heading = useId()
+  const [view, setView] = useState(() => window.history.state?.knowledgeView ?? {})
+  const mode = verified && view.mode === 'graph' ? 'graph' : 'entry'
+  useLayoutEffect(() => {
+    dialog.current.showModal()
+    back.current.focus({ preventScroll: true })
+  }, [])
+
+  function changeMode(next) {
+    const selection = { mode: next, link: null }
+    saveKnowledgeView(selection)
+    setView(selection)
+    dialog.current.scrollTop = 0
+  }
+
+  function rememberGraphLink(event, cursors) {
+    if (event.defaultPrevented || event.button !== 0
+      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const link = event.currentTarget
+    saveKnowledgeView({ link: {
+      node: link.dataset.graphNode,
+      cursors,
+      dialogScroll: dialog.current.scrollTop,
+      listScroll: link.closest('ul').scrollTop,
+    } })
+  }
+
+  return <dialog className="knowledge-full-view" ref={dialog} aria-labelledby={heading}
+    onCancel={event => { event.preventDefault(); onClose() }}>
+    <header className="knowledge-full-heading">
+      <div>
+        <h2 id={heading}><MarkdownInline text={item.title} links={false} /></h2>
+        <p className="knowledge-ticket-meta">
+          {verified ? <>
+            <NavigationLink className="ticket-id" href={ticketLink(item.key)}>{item.key}</NavigationLink>
+            <NavigationLink className="history-link" href={historyHref(currentHref)}>History</NavigationLink>
+          </> : <span className="ticket-id">{item.key}</span>}
+          {item.area && <span className="knowledge-area-label">{item.area}</span>}
+          {item.archived && <span>Archived</span>}
+        </p>
+      </div>
+      <button type="button" ref={back} onClick={onClose}>Back to entry</button>
+    </header>
+    {verified && <div className="knowledge-full-tabs">
+      <SegmentedControl label="Entry view" value={mode} options={fullViewModes} onChange={changeMode} />
+    </div>}
+    {mode === 'graph' ? <KnowledgeRelationships entry={item.key} revision={revision} fullView
+      onNavigate={rememberGraphLink} restoreLink={view.link} />
+      : <article className="knowledge-full-reading">
+        <KnowledgeReading item={item} listHref={listHref} ticketLink={ticketLink} />
+        <KnowledgeAreaEntries item={item} areaOrder={areaOrder} entryLink={entryLink} />
+      </article>}
+  </dialog>
 }
 
 function sortedAreaEntries(entries, order) {
@@ -604,8 +684,46 @@ function sortedAreaEntries(entries, order) {
 }
 
 function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified, areaOrder, onAreaOrder,
-  revision, preview, viewerId, onChanged, RecordTools, creationAdvisory }) {
+  revision, preview, viewerId, onChanged, RecordTools, creationAdvisory, fullView, onFullViewChange }) {
   const currentHref = entry && entryLink(entry)
+  const viewButton = useRef(null)
+  const returnPosition = useRef(null)
+
+  useLayoutEffect(() => {
+    if (fullView) {
+      const saved = window.history.state?.knowledgeView?.opener
+      if (saved?.entry === entry) returnPosition.current = saved
+      else if (returnPosition.current?.entry === entry) saveKnowledgeView({ opener: returnPosition.current })
+      return
+    }
+    if (!returnPosition.current) return
+    if (returnPosition.current.entry !== entry) {
+      returnPosition.current = null
+      return
+    }
+    const { left, top } = returnPosition.current
+    returnPosition.current = null
+    const frame = window.requestAnimationFrame(() => {
+      viewButton.current?.focus({ preventScroll: top !== undefined })
+      if (top !== undefined) window.scrollTo(left, top)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [entry, fullView])
+
+  function openView() {
+    returnPosition.current = { entry, left: window.scrollX, top: window.scrollY }
+    onFullViewChange(true)
+  }
+
+  function closeView() {
+    if (returnPosition.current?.entry === entry) {
+      window.history.back()
+    } else {
+      returnPosition.current = { entry }
+      onFullViewChange(false, true)
+    }
+  }
+
   return (
     <section className="knowledge-detail" id="knowledge-detail" tabIndex={-1} aria-label="Selected knowledge detail">
       <BackLink className="knowledge-back" href={listHref}>Back to Knowledge</BackLink>
@@ -617,14 +735,18 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
           : <KnowledgeEntry key={item.key} item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
             ticketLink={ticketLink} verified={verified} revision={revision} preview={preview} viewerId={viewerId}
             onChanged={onChanged} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder}
-            creationAdvisory={creationAdvisory} />)}
+            creationAdvisory={creationAdvisory} viewButton={viewButton} onOpenView={onFullViewChange ? openView : undefined} />)}
+        {item && fullView && !history && onFullViewChange && <KnowledgeFullView item={item} currentHref={currentHref}
+          listHref={listHref} entryLink={entryLink} ticketLink={ticketLink} verified={verified} revision={revision}
+          areaOrder={areaOrder} onClose={closeView} />}
       </>}
     </section>
   )
 }
 
 export default function Knowledge({ session, verified, publicRead, revision, projects, search, entry, ticket, history,
-  preview, project, order = '', areaOrder = '', onSearch, onOrder, onAreaOrder, onChanged, RecordTools }) {
+  preview, project, order = '', areaOrder = '', onSearch, onOrder, onAreaOrder, onChanged, RecordTools,
+  fullView, onFullViewChange }) {
   const [editing, setEditing] = useState(false)
   const [creationReceipt, setCreationReceipt] = useState(null)
   const readable = verified || publicRead
@@ -720,6 +842,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
           entryLink={entryLink} ticketLink={ticketLink} detail={detail} history={history} verified={verified}
           revision={revision} preview={preview} viewerId={session.data?.actor?.id} onChanged={onChanged} RecordTools={RecordTools}
           areaOrder={areaOrder} onAreaOrder={onAreaOrder}
+          fullView={fullView} onFullViewChange={!preview ? onFullViewChange : undefined}
           creationAdvisory={creationReceipt?.id === entry ? creationReceipt.advisory : null} />
           : <p className="knowledge-selection" id={selected ? 'knowledge-detail' : undefined} tabIndex={selected ? -1 : undefined}>
             {selected ? 'Ticket unavailable.' : 'Select an entry to read it here.'}

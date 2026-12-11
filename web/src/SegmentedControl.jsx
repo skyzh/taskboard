@@ -4,7 +4,7 @@ import './segmented.css'
 
 export default function SegmentedControl({ label, value, options, onChange, className = '' }) {
   return (
-    <ToggleGroup.Root type="single" className={`segmented-control ${className}`.trim()} aria-label={label}
+    <ToggleGroup.Root type="single" role="radiogroup" className={`segmented-control ${className}`.trim()} aria-label={label}
       value={value} onValueChange={next => { if (next) onChange(next) }}>
       {options.map(option => (
         <ToggleGroup.Item key={option.value} value={option.value}>{option.label}</ToggleGroup.Item>
