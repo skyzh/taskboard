@@ -122,6 +122,16 @@ enabling the release that writes revision 0005, verify that the mounted
 rollback target is compatible and that it can read a signed candidate write
 on the same ledger. Other older builds require the pre-upgrade backup.
 
+The rollout for `0006_events_task_current` also starts with a compatibility
+release. Before enabling the release that records `0006`, verify that the
+configured rollback target can reopen an upgraded rehearsal ledger in both
+automatic and validate-only modes. On that rollback target, `check` should
+report `0005_watched_fyi` as its target and `0006_events_task_current` as both
+the recorded and recognized revision. Open the same signed ticket after each
+restart. The rollback target verifies the existing partial index and preserves
+the `0006` receipt. Older builds that reject the receipt require the pre-upgrade
+backup.
+
 Project postboards add their own tables in the existing startup transaction.
 The tables preserve the project opt-in and revision history during database
 backup and SQLite-to-PostgreSQL snapshot import. The postboard tables do not
