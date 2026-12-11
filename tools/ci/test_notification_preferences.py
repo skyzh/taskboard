@@ -44,7 +44,7 @@ from test_tasks_knowledge_sweeps import (
     replay_knowledge_sweeps, replay_recurring_knowledge_stage, replay_typed_goal_knowledge_stage,
 )
 from test_tasks_migrations import (
-    reject_incompatible_profile_definition, replay_additive_rollback, replay_events_index_rollback, replay_extension_migration,
+    reject_incompatible_profile_definition, replay_additive_rollback, replay_events_index_migration, replay_extension_migration,
     replay_validate_only_startup, replay_versioned_profiles,
 )
 from test_tasks_project_move import replay_move
@@ -76,7 +76,7 @@ import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
 from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, WATCHED_FYI, migrate, postgres_engine
+from taskboard_server.migrate import EVENTS_TASK_CURRENT, PROFILE_SHORT_ROLE, migrate, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -832,7 +832,7 @@ class StorageReplayTest(unittest.TestCase):
         self.addCleanup(engine.dispose)
         replay_additive_rollback(self, self.board, lambda: self.postgres_app(dsn), engine)
 
-    def test_postgres_rollback_accepts_only_the_versioned_events_index(self):
+    def test_postgres_current_events_index_is_installed_and_verified_by_migration(self):
         dsn = self.postgres_fixture()
         engine = postgres_engine(dsn)
         self.addCleanup(engine.dispose)
@@ -840,7 +840,7 @@ class StorageReplayTest(unittest.TestCase):
         def restart(**options):
             return self.postgres_app(dsn, **options)
 
-        replay_events_index_rollback(self, self.board, restart, engine)
+        replay_events_index_migration(self, self.board, restart, engine)
 
     def test_postgres_extension_revision_chain_preserves_core_and_rolls_back_failure(self):
         dsn = self.postgres_fixture()
@@ -1276,8 +1276,8 @@ class StorageReplayTest(unittest.TestCase):
         self.assertNotIn(SCHEMA_REVISION_TABLE, imported)
         target_engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
         self.addCleanup(target_engine.dispose)
-        self.assertEqual(migrate(target_engine)["recorded_revision"], WATCHED_FYI)
-        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], WATCHED_FYI)
+        self.assertEqual(migrate(target_engine)["recorded_revision"], EVENTS_TASK_CURRENT)
+        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], EVENTS_TASK_CURRENT)
 
         owner, signed_id = self.board.login(self.postgres_app(dsn), "Avery")
         task = self.board.action(owner, "task", query_string={"id": "T-1"})["task"]
