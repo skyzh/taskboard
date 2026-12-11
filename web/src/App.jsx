@@ -506,8 +506,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     ? historicalProject : undefined
   const settingsProject = historicalPermissions?.prefix || activeProject?.prefix || defaultProject
   const settingsHref = settingsFragment(navigationScope && navigationScope !== 'all' ? navigationScope : null)
-  const signedNavigation = Boolean(session.data?.actor?.id)
-  const agentManagementHref = signedNavigation ? projectHref('#reports?view=agent-management',
+  const agentManagementHref = sharedProjectViewsAvailable ? projectHref('#reports?view=agent-management',
     navigationScope === 'all' ? defaultProject : navigationScope || project) : undefined
   useEffect(() => {
     if (scope && !scopePending && (activeProject || scope === 'all')) rememberScope(scope)
@@ -885,6 +884,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
               : showAgentManagement
               ? <AgentManagement key={`${project}:${sessionResource.data?.actor?.id || ''}`} project={project} revision={revision} signedIn={verified}
+                sharedRead={sharedProjectViewsAvailable}
                 selectedAgent={reportsParams.get('agent')}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
               : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
@@ -954,7 +954,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             revision={revision} project={projectRead} allProjects={allProjectRead} projects={visibleProjects}
             profileResource={assigneeResource} reportSections={assigneeSections}
             reportsHref={profileReportsHref} canEditGoal={canEditAssigneeGoal}
-            viewer={verified ? session.data.actor : null} onWatchChanged={refresh} />}
+            viewer={verified ? session.data.actor : null} portalReader={portalReader} onWatchChanged={refresh} />}
           {view === 'notifications' && <Notifications session={session} verified={verified} revision={revision}
             onChanged={refresh} fragment={fragment} project={projectRead} projects={visibleProjects} />}
           {view === 'activity' && <WorkLog requested={linkedEvent} revision={revision} ownerProfiles={overview.data?.owner_profiles}
