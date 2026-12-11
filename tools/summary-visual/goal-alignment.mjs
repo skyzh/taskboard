@@ -42,12 +42,26 @@ export async function checkGoalAlignment(page, base) {
   const listRoute = candidate => candidate.pathname === listPath
   const goalRoute = candidate => candidate.pathname === goalPath
   const imageRoute = candidate => candidate.pathname === imagePath
+  const sessionRoute = candidate => candidate.pathname === `${mount}/api/v1/session`
   const owner = { name: 'Avery', avatar_url: imagePath }
   const goal = {
-    goal_id: 'G-alignment', project: 'T', state: 'completed', title: 'Verify Goal alignment',
+    goal_id: 'G-alignment', project: 'T', state: 'stopped', title: 'Verify Goal alignment',
     owner: 'Avery', owner_profile: owner, last_activity_at: at,
+    advance_mode: null, idle_advance: { enabled: true }, assessment: {
+      source: 'on_demand', at, event_id: 29, reason: 'Assessment rationale.',
+    },
   }
-  await page.route(listRoute, route => route.fulfill({ json: { project: 'T', items: [goal] } }))
+  const reviewNote = 'Review note for signed-in readers.'
+  const listFragment = '#reports?view=goals&project=T&status=all'
+  const publicUrl = `${url.origin}${mount}/${listFragment}`
+  let signedIn = false
+  await page.route(sessionRoute, route => route.fulfill({ json: {
+    actor: signedIn ? { id: 'Avery', kind: 'human', name: 'Avery' } : { id: null, kind: 'portal', name: 'Portal reader' },
+    sign_in_available: true,
+  } }))
+  await page.route(listRoute, route => route.fulfill({ json: { project: 'T', items: [{ ...goal,
+    latest_review: signedIn ? { at, event_id: 28, note: reviewNote } : null,
+  }] } }))
   await page.route(goalRoute, route => route.fulfill({ json: {
     ...goal,
     outcome: { at, actor: 'Avery', actor_profile: owner, note: 'Goal checked.' },
@@ -55,8 +69,29 @@ export async function checkGoalAlignment(page, base) {
   } }))
   await page.route(imageRoute, route => route.fulfill({ contentType: 'image/png', body: avatar }))
   try {
-    await page.goto(`${url.origin}${mount}/#reports?view=goals&project=T&status=all`)
+    await page.goto(publicUrl)
     const outcomeRow = page.getByRole('list', { name: 'Goal outcomes' }).getByRole('listitem')
+    async function presentation() {
+      await outcomeRow.waitFor()
+      return outcomeRow.evaluate(row => {
+        const heading = row.querySelector('h2')
+        const { x, width } = row.getBoundingClientRect()
+        return { style: row.className, headingStyle: heading.className, x, width }
+      })
+    }
+    const publicPresentation = await presentation()
+    assert.equal(await outcomeRow.getByText(reviewNote).count(), 0)
+    assert.equal(await outcomeRow.getByText('Assessment rationale.').count(), 0)
+    assert.equal(await outcomeRow.getByText('Keep exploring').count(), 0)
+    signedIn = true
+    await page.goto(`${url.origin}${mount}/?fixture=signed${listFragment}`)
+    await outcomeRow.getByText(reviewNote).waitFor()
+    assert.deepEqual(await presentation(), publicPresentation)
+    await outcomeRow.getByRole('link', { name: /Assessed/ }).waitFor()
+    assert.equal(await outcomeRow.getByText('Keep exploring').count(), 0)
+
+    signedIn = false
+    await page.goto(publicUrl)
     await checkByline(outcomeRow.locator('.goal-list-meta').first(), 'strong')
     await page.getByRole('link', { name: goal.title }).press('Enter')
     await checkByline(page.locator('.goal-section[aria-label="Goal outcome"] > .event-meta'), 'strong')
@@ -65,6 +100,7 @@ export async function checkGoalAlignment(page, base) {
     await relationships.getByText('Details for T-1', { exact: true }).click()
     await checkByline(relationships.locator('.goal-linked-details .event-meta'), '.status')
   } finally {
+    await page.unroute(sessionRoute)
     await page.unroute(listRoute)
     await page.unroute(goalRoute)
     await page.unroute(imageRoute)

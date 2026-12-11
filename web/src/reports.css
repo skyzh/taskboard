@@ -488,11 +488,10 @@
   gap: 2rem;
 }
 @container (min-width: 960px) {
-  .goal-detail:has(> .goal-detail-context) {
+  .goal-detail:has(> .goal-detail-primary) {
     grid-template-columns: minmax(0, 1fr) var(--detail-context-width);
     column-gap: var(--detail-column-gap);
   }
-  .goal-detail-primary:only-child { max-inline-size: 45rem; }
 }
 .goal-detail-context .schedule-editor { min-inline-size: 0; }
 .goal-detail-context .schedule-review-form { grid-template-columns: minmax(0, 1fr); }
@@ -541,8 +540,6 @@
   color: var(--muted);
   font-size: .82rem;
 }
-.goal-list-context > a { color: inherit; text-underline-offset: .15em; }
-.goal-list-context > a:hover, .goal-list-context > a:focus-visible { color: var(--ink); }
 .goal-summary-row {
   display: grid;
   gap: .16rem;
@@ -551,6 +548,7 @@
   overflow-wrap: anywhere;
 }
 .goal-activity-list > .goal-summary-row { border-top: 1px solid var(--line); }
+.goal-summary-row > button { justify-self: start; }
 .goal-row-heading {
   --goal-title-lines: 1;
   min-width: 0;
@@ -624,7 +622,6 @@
   color: var(--ink);
   font-size: .88rem;
 }
-.goal-review-note-empty { color: var(--muted); }
 .recent-goal-activity .event-list { margin-block-end: .65rem; }
 .recent-goal-activity > h2 { padding-block: 0; }
 .recent-goal-activity .goal-activity-row > .inline-media {
@@ -801,7 +798,9 @@
 .owner-links strong { color: var(--ink); font-variant-numeric: tabular-nums; }
 
 @media (min-width: 61rem) {
-  .reports-layout.with-sidebar { grid-template-columns: minmax(0, 1fr) minmax(15rem, 25%); }
+  .reports-layout.with-sidebar, .goal-activity > .reports-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 25%);
+  }
 }
 
 @media (max-width: 40rem) {

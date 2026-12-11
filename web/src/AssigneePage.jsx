@@ -214,7 +214,7 @@ export default function AssigneePage({ owner, section, revision, project, allPro
   const content = {
     'postboard-title': <ProjectPostboard key={`${project}:${owner}`} project={project} owner={owner} revision={revision} />,
     'profile-goals-title': <AssigneeGoals entry={entry} owner={owner} project={project} allProjects={allProjects}
-      names={projectNames} signedIn={Boolean(viewer)} editable={canEditGoal} onChanged={resource.retry} />,
+      names={projectNames} editable={canEditGoal} onChanged={resource.retry} />,
     'dri-standing-goal-title': <DriGoal goal={entry.standing_goal} project={project} standing editable={canEditGoal}
       onChanged={resource.retry} />,
     'dri-goal-title': <DriGoal goal={entry.goal} project={project} editable={canEditGoal} onChanged={resource.retry} />,

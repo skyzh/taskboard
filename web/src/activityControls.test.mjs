@@ -700,7 +700,9 @@ test('agent detail uses one Goals section with the old anchors and separate link
     profile: { kind: 'agent', name: 'Avery' }, pending_reports: [],
     standing_goal: standing, milestones: [milestone],
     goal_rows: [
-      { ...standing, key: standing.ticket, kind: 'standing', profile_mode: 'standing-goal' },
+      { ...standing, key: standing.ticket, kind: 'standing', profile_mode: 'standing-goal',
+        latest_review: { at: '2026-12-08T18:00:00Z', event_id: 28, note: 'Scheduled review result.' },
+        assessment: { source: 'on_demand', at: '2026-12-09T18:00:00Z', event_id: 29, reason: 'Assessment details.' } },
       { ...milestone, key: milestone.ticket, kind: 'dated', profile_mode: 'milestone',
         linked_work: [{ ticket: 'T-5', title: 'Check the preview' }] },
     ],
@@ -713,11 +715,14 @@ test('agent detail uses one Goals section with the old anchors and separate link
     ...options, owner: 'Avery', project: 'T', profileResource: { data },
   }))
   assert.match(markup, /<h2 id="profile-goals-title" tabindex="-1">Goals<\/h2>/)
-  assert.match(markup, /<h3 id="dri-standing-goal-title"[^>]*>.*?Keep the work visible<\/a><\/h3>/)
-  assert.match(markup, /<h3 id="dri-milestones-title"[^>]*>.*?Ship the preview<\/a><\/h3>/)
+  assert.match(markup, /<h3 id="dri-standing-goal-title"[^>]*>.*?Keep the work visible<\/a><\/span><\/h3>/)
+  assert.match(markup, /<h3 id="dri-milestones-title"[^>]*>.*?Ship the preview<\/a><\/span><\/h3>/)
   assert.match(markup, /aria-label="Linked tickets".*?href="#task-T-5".*?Check the preview/)
   assert.match(markup, /aria-label="Edit Ship the preview"/)
   assert.match(markup, /Add milestone/)
+  assert.match(markup, /href="#event-28-log"[^>]*>Reviewed /)
+  assert.match(markup, /href="#event-29-log"[^>]*>Assessed /)
+  assert.doesNotMatch(markup, /Assessment details\./)
 })
 
 test('the scoped profile offers a new standing Goal alongside existing editable Goals', () => {
@@ -2148,7 +2153,7 @@ test('Goals filters saved states and orders all visible goals by last activity',
   const render = (status, project) => renderToStaticMarkup(React.createElement(Goals, {
     status, project, projects: [{ prefix: 'OPS', title: 'Operations' }],
   }))
-  const listed = markup => [...markup.matchAll(/<h2><a[^>]*>([^<]*)<\/a><\/h2>/g)].map(match => match[1])
+  const listed = markup => [...markup.matchAll(/<a[^>]*class="goal-row-title"[^>]*>([^<]*)<\/a>/g)].map(match => match[1])
   const openGoals = ['G-open-latest', 'G-open-earlier', 'G-open-tied', 'G-no-activity']
   const completedGoals = ['G-completed-first', 'G-completed-second']
   const stoppedGoals = ['G-stopped-first', 'G-stopped-second']
@@ -2169,7 +2174,7 @@ test('Goals filters saved states and orders all visible goals by last activity',
   }
   const allProjects = render('all')
   assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-open-latest&amp;status=all"/)
-  assert.match(allProjects, /Last activity.*Taskboard.*Operations/)
+  assert.match(allProjects, /Updated.*Taskboard.*Operations/)
   fixture.resources['/goals?project=T'] = { data: { items: [items[0]] } }
   assert.match(render('stopped', 'T'), /role="status">No stopped goals in the selected projects\./)
 })
@@ -2313,6 +2318,24 @@ test('Goal detail summarizes idle Advance once under Schedules', () => {
   } finally {
     delete fixture.resources[path]
   }
+})
+
+test('Goals keeps a stopped Goal inactive and preserves the current assessment note visibility', () => {
+  const goal = { goal_id: 'G-1', title: 'Review the Goal', project: 'T', state: 'stopped', owner: 'Avery',
+    advance_mode: null, idle_advance: { enabled: true }, assessment: {
+      at: '2026-12-09T18:00:00Z', event_id: 29, source: 'on_demand', reason: 'Assessment rationale.',
+    } }
+  fixture.state = []
+  fixture.resources = { '/goals?project=T': { data: { items: [goal] } } }
+  const render = signedIn => renderToStaticMarkup(React.createElement(Goals, { project: 'T', status: 'all', signedIn }))
+  const signed = render(true)
+  const portal = render(false)
+  for (const markup of [signed, portal]) {
+    assert.doesNotMatch(markup, /Keep exploring/)
+    assert.match(markup, /href="#event-29-log"[^>]*>Assessed /)
+  }
+  assert.match(signed, /Assessment rationale\./)
+  assert.doesNotMatch(portal, /Assessment rationale\./)
 })
 
 test('Goals filter owners and carry the signed activity into the matching goal detail', () => {

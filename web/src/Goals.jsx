@@ -17,7 +17,6 @@ import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { manualRelationshipRows, RecordGraph, RecordRelationships, recordGraphHref } from './RecordGraph.jsx'
-import OverviewListRow from './OverviewListRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
@@ -758,48 +757,6 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   </> : body
 }
 
-function goalReceiptHref(evidence) {
-  return markdownHref(evidence?.url) || (evidence?.event_id ? eventHref(evidence.event_id) : null)
-}
-
-export function GoalListRow({ goal, href, signedIn, projectName, original, showCreated, showState,
-  heading, headingId, children, onOpen }) {
-  const ticket = original ? goal.key : goal.legacy_ticket
-  const review = signedIn ? goal.latest_review : null
-  const receipt = goalReceiptHref(review)
-  const hasReviewNote = Boolean(review?.note?.trim())
-  const lastActivity = !review?.at && (goal.last_activity_at || goal.last_completed_at)
-  const mode = goal.idle_advance?.enabled ? (ticket ? 'keep exploring' : 'Advance when idle') : null
-  const title = <MarkdownInline text={goal.title || goal.summary} links={false} />
-  return <OverviewListRow heading={heading} headingId={headingId}
-    title={href ? <BoardLink href={href} onClick={onOpen}>{title}</BoardLink> : title}>
-    <div className="goal-list-meta">
-      <ReportGoalHealth status={goal.health_status} assessment={goal.assessment} showReview={false} />
-      {goal.deadline_missed && !Object.hasOwn(goal, 'health_status') && <strong>Deadline missed</strong>}
-      {showState && Object.hasOwn(goalStates, goal.state) && <strong>{goalStates[goal.state]}</strong>}
-      <GoalPerson person={goal.owner} profile={goal.owner_profile || goal.profile} />
-      {projectName && <span>{projectName}</span>}
-      {original && goal.kind && <span>{goal.kind === 'standing' ? 'Standing goal' : 'Dated goal'}</span>}
-      {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</span>}
-      {showCreated && goal.created_at && <span>Created <ReportTime at={goal.created_at} /></span>}
-    </div>
-    {(mode || ticket || review?.at || receipt || lastActivity) && <div className="goal-list-meta goal-list-context">
-      {mode && <span>{mode}</span>}
-      {ticket && <BoardLink href={taskHref(ticket)} aria-label={`Original goal ticket ${ticket}`}>{ticket}</BoardLink>}
-      {receipt ? <BoardLink href={receipt}>Last review{review.at && <> <ReportTime at={review.at} linked /></>}</BoardLink>
-        : review?.at && <span>Last review <ReportTime at={review.at} /></span>}
-      {lastActivity && <span>{goal.last_activity_at ? 'Last activity' : 'Last completed check'} <ReportTime at={lastActivity} /></span>}
-    </div>}
-    {signedIn && Object.hasOwn(goal, 'latest_review') && (
-      <p className={hasReviewNote ? 'goal-review-note' : 'goal-review-note goal-review-note-empty'}>
-        {hasReviewNote ? <MarkdownInline text={review.note} links={false} />
-          : review ? 'No review note recorded.' : 'No scheduled review recorded.'}
-      </p>
-    )}
-    {children}
-  </OverviewListRow>
-}
-
 const recentKinds = { review: ['Reviewed', FileCheck], explore: ['Advanced', Compass], state: ['State changed', CircleDot] }
 
 function RecentGoalActivity({ resource, project, route, goalTickets }) {
@@ -1027,10 +984,9 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
           {items.map(goal => {
             const source = goal.goal_id ? goal.ticket : goal.key
             const href = source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)
-            const Row = signedIn ? GoalRow : GoalListRow
-            return <Row key={goal.goal_id || goal.key} goal={goal} signedIn={signedIn}
-              original={!goal.goal_id} projectName={project ? undefined : projectName(goal.project)}
-              showCreated={order === 'created'} showState={filter === 'all'}
+            return <GoalRow key={goal.goal_id || goal.key} goal={goal}
+              projectName={project ? undefined : projectName(goal.project)}
+              showCreated={order === 'created'} showState={filter === 'all'} showAssessmentNote={signedIn}
               href={href} onOpen={event => rememberGoal(event, source || goal.goal_id)} />
           })}
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">
