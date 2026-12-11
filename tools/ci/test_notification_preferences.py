@@ -552,7 +552,8 @@ class StorageReplayTest(unittest.TestCase):
         self.board.replay_inbox_revoked_project_access(self.postgres_app(self.postgres_fixture(), project_admin_subject=admin))
 
     def test_postgres_signed_original_recipient_decision_receipt(self):
-        self.board.replay_original_recipient_decision_receipt(self.postgres_app(self.postgres_fixture()))
+        dsn = self.postgres_fixture()
+        self.board.replay_original_recipient_decision_receipt(self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def test_sqlite_signed_cli_lifecycle(self):
         self.replay_signed_cli_lifecycle(self.board.app(portal_reader=True))

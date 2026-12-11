@@ -462,6 +462,21 @@ project and owner filters to read Recent Goal Activity. A final Stop can
 appear as a state update that links to the Goal. Its Decision receipt,
 watching, work settings, and Goal mutations require a signed session.
 
+## Shared decision and Stats reads
+
+On a portal-reader deployment, `GET /api/v1/tasks/{ticket}/decision/{request_id}`
+reads a public ticket's exact Decision status and saved answer when available.
+The recipient's answer history and edit state still require the original
+session. Answering and editing continue to use the existing authenticated write
+routes.
+
+`GET /api/v1/stats` returns scoped Human Attention, runtime, reporter health,
+and subagent data. `GET /api/v1/stats/runtime` reads the timeline for one
+visible enrolled project and its requested UTC range. Portal readers receive
+public project data. Signed readers can also see projects they are authorized
+to access. Delivery latency retains its signed recipient and project-manager
+scope.
+
 ## Manual ticket and Goal relationships
 
 Ticket, Goal, and Knowledge detail include `relationships` and `can_add_relationships`. On a portal-enabled board, signed-out readers see reciprocal rows whose endpoints are both public. Their edit flags are false. Each row has a stable integer `id`, the stored `kind`, `direction` relative to the open record, a `target` with `id`, `key`, `title`, `url` and `record_kind`, and a `can_edit` flag. The two kinds are `related_to` and `supported_by`. An incoming `supported_by` row means **Supports**. The authoring record supplies the edit controls.
