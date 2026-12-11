@@ -2381,6 +2381,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .knowledge-full-heading button { min-block-size: 2.75rem; }
 .knowledge-full-reading { max-inline-size: 72rem; margin-inline: auto; }
 .knowledge-full-tabs { margin-block: .5rem 1rem; }
+.knowledge-support { margin-block: .8rem; }
+.knowledge-support :is(h3, h4, ul) { margin-block: 0; }
 .knowledge-selection { color: var(--muted); }
 .knowledge-detail .ticket-activity { margin-block-start: 1rem; }
 .knowledge-browser a[aria-current="page"] { color: var(--green); }

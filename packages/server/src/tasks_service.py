@@ -2173,6 +2173,11 @@ def create_app(
                 db(), actor, stored, project,
             )
             result.update(relationship_detail(db(), actor, selected))
+            if request.args.get("knowledge_support") == "true" and knowledge_records.is_maintained(db(), stored):
+                external = g.get("external_agent")
+                result["knowledge_support"] = knowledge_relationships.supporting_details(
+                    db(), number, result, base, actor_key(), project=external["project"] if external else None,
+                )
         editable = allowed or (not is_note and key is not None and task["dri"] == key)
         owns = key is not None and key == task["dri"]
         if owns and task["state"] == "waiting":

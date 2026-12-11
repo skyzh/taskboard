@@ -337,7 +337,8 @@ test('Knowledge shows writer controls without granting withdrawal or archive rig
     fixture.state = [true, null, 'Fictional', true]
     return renderToStaticMarkup(React.createElement(Knowledge, { ...props, ...overrides }))
   }
-  fixture.resources['/tasks/OPS-3'] = { data: { task, can_log_activity: true } }
+  const detailUrl = '/tasks/OPS-3?knowledge_support=true'
+  fixture.resources[detailUrl] = { data: { task, can_log_activity: true } }
   try {
     const markup = render({})
     assert.match(markup, /File in a Knowledge area/)
@@ -362,7 +363,7 @@ test('Knowledge shows writer controls without granting withdrawal or archive rig
     assert.doesNotMatch(render({ entry: undefined, projects, preview: true }), /Apply settled proposals/)
   } finally {
     delete fixture.pages['/knowledge']
-    delete fixture.resources['/tasks/OPS-3']
+    delete fixture.resources[detailUrl]
     fixture.state = []
   }
 })
