@@ -28,6 +28,7 @@ PROFILE_SHORT_ROLE = "0002_profile_short_role"
 RECURRING_REVIEW_TICKETS = "0003_recurring_review_tickets"
 AGENT_API_USAGE = "0004_agent_api_usage"
 WATCHED_FYI = "0005_watched_fyi"
+EVENTS_TASK_CURRENT = "0006_events_task_current"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -280,15 +281,56 @@ def migration_config(connection, scripts, version_table):
     return config
 
 
-def revision_report(connection):
-    recognized = recognized_revision(connection)
+def migration_receipt(connection):
     config = migration_config(connection, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
     recorded = MigrationContext.configure(connection, opts={"version_table": SCHEMA_REVISION_TABLE}).get_current_revision()
-    return config, {
+    return config, recorded
+
+
+def require_current_events_index(connection):
+    if connection.dialect.name == "sqlite":
+        definition = connection.exec_driver_sql("""
+            SELECT sql FROM sqlite_schema
+            WHERE type = 'index' AND name = 'events_task_current' AND tbl_name = 'events'
+        """).scalar()
+        expected = "CREATE INDEX events_task_current ON events (task_id, id) WHERE action NOT IN ('source-event', 'log')"
+    else:
+        definition = connection.exec_driver_sql("""
+            SELECT pg_get_indexdef(indexes.indexrelid)
+            FROM pg_index AS indexes
+            JOIN pg_class AS index_class ON index_class.oid = indexes.indexrelid
+            WHERE indexes.indrelid = to_regclass('events') AND index_class.relname = 'events_task_current'
+              AND indexes.indisvalid AND indexes.indisready AND NOT indexes.indisunique
+        """).scalar()
+        if definition is not None:
+            _, _, definition = definition.partition(" USING ")
+        expected = "btree (task_id, id) WHERE (action <> ALL (ARRAY['source-event'::text, 'log'::text]))"
+    if definition != expected:
+        raise ValueError("The recorded Taskboard revision requires the exact events_task_current index.")
+
+
+def schema_report(connection, config, recorded):
+    recognized = recognized_revision(connection)
+    if recorded == EVENTS_TASK_CURRENT and recognized == WATCHED_FYI:
+        require_current_events_index(connection)
+        recognized = EVENTS_TASK_CURRENT
+    return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
         "target_revision": ScriptDirectory.from_config(config).get_current_head(),
     }
+
+
+def revision_report(connection):
+    config, recorded = migration_receipt(connection)
+    return config, schema_report(connection, config, recorded)
+
+
+def compatible_events_index_revision(report):
+    return (
+        report["target_revision"] == WATCHED_FYI
+        and report["recorded_revision"] == report["recognized_revision"] == EVENTS_TASK_CURRENT
+    )
 
 
 @contextmanager
@@ -298,13 +340,16 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             prepare_connection(connection, initialize=prepare is not None)
             if timing is not None:
                 timing.locked_since = perf_counter_ns()
+        config, current = migration_receipt(connection)
         if prepare is not None:
+            if current == EVENTS_TASK_CURRENT:
+                # Inspect the upgraded ledger before the legacy callback can recreate a missing index.
+                require_current_events_index(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
-            config, report = revision_report(connection)
+            report = schema_report(connection, config, current)
             baseline = report["recognized_revision"]
-            current = report["recorded_revision"]
             target = report["target_revision"]
             legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
             if current is not None and current != baseline and not legacy_startup_upgrade:
@@ -314,12 +359,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             return
 
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
+        applied = current if compatible_events_index_revision(report) else target
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

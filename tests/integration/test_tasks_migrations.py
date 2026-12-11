@@ -15,13 +15,15 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.util import CommandError
-from sqlalchemy import create_engine, event, inspect
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.pool import NullPool
 
 import test_tasks_service as fixture
 import tasks_service
 from taskboard_server import external_agents, migrate as migrations, startup_schema
-from taskboard_server.migrate import AGENT_API_USAGE, PROFILE_BASELINE, WATCHED_FYI, migrate, migrate_extension
+from taskboard_server.migrate import (
+    AGENT_API_USAGE, EVENTS_TASK_CURRENT, PROFILE_BASELINE, WATCHED_FYI, migrate, migrate_extension,
+)
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
 
@@ -266,6 +268,53 @@ def replay_additive_rollback(test, board, restart, engine):
         restart()
 
 
+def replay_events_index_rollback(test, board, restart, engine):
+    app = restart()
+    owner, _ = board.login(app, "Avery")
+    title = "Preserve the existing ticket across rollback"
+    board.action(owner, "create-task", {"title": title, "step": "Check the migration receipt."})
+
+    def stamp(connection, revision):
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
+
+    with engine.begin() as connection:
+        stamp(connection, EVENTS_TASK_CURRENT)
+
+    for policy in ("auto", "validate-only"):
+        app = restart(schema_startup=policy)
+        owner, _ = board.login(app, "Avery")
+        test.assertEqual(board.action(owner, "task", query_string={"id": "T-1"})["task"]["title"], title)
+
+    report = migrate(engine, apply=True)
+    test.assertEqual(report["target_revision"], WATCHED_FYI)
+    test.assertEqual(report["applied_revision"], EVENTS_TASK_CURRENT)
+    test.assertEqual(migrate(engine)["recorded_revision"], EVENTS_TASK_CURRENT)
+    test.assertEqual(restart(schema_operation="check")["recorded_revision"], EVENTS_TASK_CURRENT)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], EVENTS_TASK_CURRENT)
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_task_current")
+
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_task_current index"):
+            restart(schema_startup=policy)
+        test.assertNotIn("events_task_current", {index["name"] for index in inspect(engine).get_indexes("events")})
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE INDEX events_task_current ON events (task_id, id) WHERE action <> 'log'")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_task_current index"):
+            restart(schema_startup=policy)
+
+    with engine.begin() as connection:
+        test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
+                         EVENTS_TASK_CURRENT)
+        stamp(connection, "0007_unknown")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "does not match the recognized schema"):
+            restart(schema_startup=policy)
+
+
 def reject_incompatible_profile_definition(test, engine, definition):
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE board_principals DROP COLUMN role")
@@ -479,6 +528,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True)
 
         replay_additive_rollback(self, self.board, restart, self.engine)
+
+    def test_sqlite_rollback_accepts_only_the_versioned_events_index(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_events_index_rollback(self, self.board, restart, self.engine)
 
     def test_unrecognized_profile_layout_is_rejected_before_recording_baseline(self):
         self.board.app(portal_reader=True)
