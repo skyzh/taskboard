@@ -223,6 +223,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "fyi-revisions": ("GET", "id request_id", "before limit"),
             "link-github": ("POST", "id github_url", ""),
             "link-reference": ("POST", "id label url", "icon"),
+            "save-relationship": ("POST", "kind", "id goal_id target_id relationship_id"),
             "remove-ticket-link": ("POST", "id removal_key", ""),
             "fetch-github": ("POST", "id", "merge_url merge_commit"),
             "set-profile": ("POST", "", "role short_role description photo_base64"),

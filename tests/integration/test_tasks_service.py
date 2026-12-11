@@ -2064,6 +2064,8 @@ class TasksServiceTest(BackendTestCase):
                          f"{board}/tickets/{question}?decision-request={current_request}")
         self.assertNotEqual(current_request, old_request)
         self.assertEqual({(edges[key]["kind"], edges[key]["target"]) for key in (automation, request)}, {("legacy", None)})
+        self.assertEqual(self.call(agent, f"/api/v1/tasks/{child}/dependency-edges").json["items"], [edges[named]])
+        self.assertEqual(self.call(agent, f"/api/v1/tasks/{question}/dependency-edges").json["items"], [])
         self.assertNotIn("Internal", json.dumps(browser))
         advance(blocker, "park", review_after="2030-01-01")
         after = {item["source"]["key"]: item for item in self.call(sam, route).json["items"]}
@@ -2308,6 +2310,51 @@ class TasksServiceTest(BackendTestCase):
             self.assertNotIn("Private", json.dumps(visible))
         member_all = self.call(member, "/api/v1/dependency-edges").json["items"]
         self.assertEqual({edge["source"]["key"] for edge in member_all}, {private_source, question, public})
+        route = "/api/v1/tasks/{}/dependency-edges"
+        self.call(anonymous, route.format(public), status=401)
+        self.call(outsider, route.format(private_target), status=404)
+        self.assertEqual(self.call(outsider, route.format(public)).json["items"], [])
+        self.assertEqual(self.call(member, route.format(private_target)).json["items"],
+                         [edge for edge in member_all if edge["kind"] == "ticket"])
+
+    def test_ticket_dependency_edges_scope_current_visible_graph_neighbors(self):
+        from tasks_projects import register
+
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        reader, _ = self.login(app, "Sam")
+        with closing(self.connect()) as db, transaction(db):
+            register(db, "OPS", "Operations", owner_id)
+
+        def advance(ticket, transition, **data):
+            return self.action(owner, "advance-task", {
+                "id": ticket, "transition": transition, "note": "Check the fixture.", **data,
+            })
+
+        def start(title, project="T", steps=()):
+            key = self.action(owner, "create-task", {
+                "project": project, "title": title, "step": "Check the fixture.",
+            })["receipt"].split()[0]
+            advance(key, "start", steps=json.dumps(steps))
+            return key
+
+        prerequisite = start("Prepare the input", steps=("Check the file",))
+        focal = start("Build the report")
+        dependent = start("Read the report", project="OPS")
+        unrelated = start("Prepare another input", project="OPS")
+        advance(focal, "wait", blocked_by=prerequisite, blocked_by_step=1)
+        advance(dependent, "wait", blocked_by=focal)
+        advance(unrelated, "wait", blocked_by=prerequisite)
+        all_edges = self.call(reader, "/api/v1/dependency-edges").json["items"]
+        exact = [edge for edge in all_edges if edge["source"]["key"] in (focal, dependent)]
+        self.assertEqual([(edge["kind"], edge["source"]["key"], edge["target"]["key"]) for edge in exact], [
+            ("ticket", dependent, focal), ("checklist", focal, prerequisite),
+        ])
+        route = f"/api/v1/tasks/{focal}/dependency-edges"
+        self.assertEqual(self.call(reader, route).json, {"project": None, "items": exact})
+        advance(dependent, "resume")
+        self.assertEqual(self.call(reader, route).json["items"], exact[1:])
+        self.call(reader, "/api/v1/tasks/T-99999/dependency-edges", status=404)
 
     def test_enrolled_done_requires_current_exact_independent_verdict(self):
         self.replay_enrolled_done(self.app(portal_reader=True), self.connect)
@@ -7581,9 +7628,12 @@ class TasksServiceTest(BackendTestCase):
         browse = self.call(reader, "/api/v1/knowledge").json["items"]
         self.assertEqual([item["key"] for item in browse], ["T-6", "SRE-2"])
         self.assertNotIn("placement_advisory", browse[1])
+        self.assertNotIn("relationships", browse[1])
         entry = self.call(reader, "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
         self.assertEqual(entry, {
             **browse[1],
+            "relationships": [],
+            "can_add_relationships": False,
             "placement_advisory": "Someone else owns this entry. Saving changes its Knowledge area.",
         })
         self.assertEqual({source["event_id"] for source in entry["sources"]}, set(evidence))
@@ -7595,6 +7645,7 @@ class TasksServiceTest(BackendTestCase):
         public_entry = self.call(app.test_client(), "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
         self.assertEqual(public_entry["summary"], entry["summary"])
         self.assertEqual(public_entry["sources"], [])
+        self.assertNotIn("relationships", public_entry)
 
         actions = []
         scoped = self.shared_cli(reader, "search", "sudo", "--project", "T", actions=actions)[1]

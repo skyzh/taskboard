@@ -16,6 +16,7 @@ import { useFieldGuidance, WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
 import ParkingForm from './ParkingForm.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import { RecordGraph, RecordRelationships, recordGraphHref, useTicketRelationships } from './RecordGraph.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import { GoalReviewCadence, GoalReviewTime } from './Schedules.jsx'
@@ -54,7 +55,7 @@ import { GoalDeadline } from './DriGoal.jsx'
 import GoalOccurrences from './GoalOccurrences.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
+import { projectFilters, projectHref } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
 import PriorityCue from './PriorityCue.jsx'
 
@@ -564,7 +565,7 @@ function TicketLinkRemoval({ removalKey, label, ticket, refreshing, onResult }) 
   </div>
 }
 
-function TicketReferences({ record, showActions, refreshing, onLinkResult }) {
+function TicketReferences({ record, showActions, showRelated = true, refreshing, onLinkResult }) {
   function renderRemoval(item, label) {
     if (!showActions) return null
     if (item.removal_blocker) return <p className="event-meta">{item.removal_blocker}</p>
@@ -579,7 +580,7 @@ function TicketReferences({ record, showActions, refreshing, onLinkResult }) {
         <EvidenceLinks links={record.sources} label="Sources" ticketSources renderActions={renderRemoval} />
       </details>
     )}
-    {!!record.related_tasks?.length && (
+    {showRelated && !!record.related_tasks?.length && (
       <section aria-label="Related tasks">
         <h3>Related tasks</h3>
         <ul className="context-list">
@@ -595,7 +596,8 @@ function TicketReferences({ record, showActions, refreshing, onLinkResult }) {
   </>
 }
 
-function TicketContext({ record, id, task, state, wide, detailed, properties, revision, onChanged, showActions, refreshing, onLinkResult }) {
+function TicketContext({ record, id, task, state, wide, detailed, properties, revision, onChanged, showActions,
+  showRelated, refreshing, onLinkResult }) {
   const [open, setOpen] = useState(false)
   const rollout = record.rollout
   const content = (
@@ -616,7 +618,7 @@ function TicketContext({ record, id, task, state, wide, detailed, properties, re
       )}
       <RecordedActivity activity={record.last_activity} />
       <TicketReferences record={record} showActions={showActions && Boolean(onLinkResult)}
-        refreshing={refreshing} onLinkResult={onLinkResult} />
+        showRelated={showRelated} refreshing={refreshing} onLinkResult={onLinkResult} />
     </div>
   )
   if (!detailed) return <div className="ticket-context">{content}</div>
@@ -764,8 +766,6 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     return () => observer.disconnect()
   }, [])
   const detail = useResource(`/tasks/${id}`, revision)
-  const activity = useLoadedPages(history ? null : `/tasks/${id}/activity`, progression ? { view: 'progression' } : {},
-    revision, activityPageOptions)
   const record = detail.data
   const task = record?.task
   const inlineRelatedTasks = record?.inline_related_tasks ?? record?.related_tasks
@@ -783,6 +783,13 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const project = typeof id === 'string' ? id.split('-')[0] : 'T'
   const taskProject = task?.key?.split('-')[0] || project
   const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
+  const canOpenGraph = Boolean(task && !knowledge && signedIn && !preview)
+  const showGraph = canOpenGraph && !history && !progression && new URLSearchParams(detailContext).get('graph') === 'true'
+  const { relationships, ready: relationshipsReady, status: relationshipStatus } = useTicketRelationships(
+    record, canOpenGraph && !history && !progression, revision,
+  )
+  const activity = useLoadedPages(history || showGraph ? null : `/tasks/${id}/activity`,
+    progression ? { view: 'progression' } : {}, revision, activityPageOptions)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
   const canEditTicket = signedIn && !doneLocked
   const canLogKnowledge = knowledge && signedIn && !preview && !task.archived && record.can_log_activity
@@ -882,6 +889,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   if (attentionRequest) context.set('attention-request', attentionRequest)
   const currentHref = knowledge ? (context.size ? `${anchor}?${context}` : anchor)
     : ticketDetailHref(task?.key || id, detailContext ?? context, allProjects ? undefined : scopeProject)
+  const graphHref = canOpenGraph ? recordGraphHref(currentHref) : undefined
   function handleLinkResult({ label, error, refresh, restoreFocus }) {
     setLinkResult({ id, error, message: error?.message ?? `Removed ${label} from this ticket.` })
     if (restoreFocus) article.current?.focus({ preventScroll: true })
@@ -889,7 +897,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   }
   const ticketContext = task && !knowledge && <TicketContext key={id} record={record} id={id} task={task} state={state}
     wide={sidebar} detailed={showContext} properties={properties} revision={revision} onChanged={onChanged}
-    showActions={showActions && !showProgression} refreshing={detail.pending}
+    showActions={showActions && !showProgression} showRelated={Boolean(showProgression)} refreshing={detail.pending}
     onLinkResult={human && !preview ? handleLinkResult : undefined} />
   const heading = <>
       {!knowledge && (task || showPendingTicketNavigation(detail)) && (
@@ -902,7 +910,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         backLink={knowledge && !fromSearch && !fromDecision
           ? <NavigationLink className="back-link" href={backHref}><NavigationLabel>{backLabel}</NavigationLabel></NavigationLink>
           : <BackLink className="back-link" href={backHref}>{backLabel}</BackLink>}
-        actions={<>
+        actions={!showGraph && <>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
           <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
             watchReference={taskLabel(id, task?.key)}
@@ -914,6 +922,15 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={inlineRelatedTasks} />
       </TicketDetailHeading>
   </>
+  if (showGraph) {
+    return <article ref={article} id={anchor.slice(1)} className="record-detail-frame task-detail"
+      aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
+      {heading}
+      <RecordGraph focal={{ ...task, url: currentHref }} relationships={relationships} ready={relationshipsReady}>
+        {relationshipStatus}
+      </RecordGraph>
+    </article>
+  }
   if (history && task) {
     return (
       <article ref={article} id={anchor.slice(1)} className="record-detail-frame task-detail" aria-label="History" tabIndex={-1}>
@@ -1029,26 +1046,28 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 </ul>
               </section>
             )}
-            {record.linked_goals?.length > 0 && <section aria-labelledby={`linked-goals-${id}`}>
-              <h2 id={`linked-goals-${id}`}>Contributes to</h2>
-              <ul className="context-list">
-                {record.linked_goals.map(goal => <li key={goal.goal_id}>
-                  <BoardLink href={goal.ticket ? goalTicketHref(goal.ticket, goal.project) : goalsHref(goal.project, goal.goal_id)}>
-                    <MarkdownInline text={goal.title} links={false} />
-                  </BoardLink>
-                </li>)}
-              </ul>
-            </section>}
             {record.brief && <section className="detail-brief" aria-labelledby={`task-description-${id}`}>
               <h2 id={`task-description-${id}`}>Description</h2>
               <Markdown text={record.brief} className="prose" relatedTasks={inlineRelatedTasks} />
             </section>}
+            {(graphHref || relationships.length > 0) && <RecordRelationships relationships={relationships}
+              graphHref={graphHref} ready={relationshipsReady} editor={{
+                editing: showActions && !preview,
+                canAdd: record.can_add_relationships,
+                path: `/tasks/${encodeURIComponent(task.key)}/relationships`,
+                onChanged,
+              }} renderActions={showActions && human && !preview ? ({ node, legacy }) => legacy && (
+                node.removal_blocker ? <p className="event-meta">{node.removal_blocker}</p>
+                  : node.removal_key && <TicketLinkRemoval removalKey={node.removal_key} label={node.key}
+                    ticket={task.key} refreshing={detail.pending} onResult={handleLinkResult} />
+              ) : undefined}>
+              {relationshipStatus}
+            </RecordRelationships>}
             {signedIn && !preview && (
               <TicketAttachments key={`${session.data.actor.id}:${task.key || id}`}
                 ticket={task.key || id} revision={revision} enabled={session.data.attachments_enabled !== false}
                 readOnly={doneLocked} onChanged={onChanged} />
             )}
-            {signedIn && <TicketKnowledgeLinks ticket={task.key || id} revision={revision} />}
             {(record.checklist.length > 0 || canEditChecklistText) && (
               <details className="detail-checklist" open={checklistOpen}
                 hidden={!record.checklist.length && !showActions}

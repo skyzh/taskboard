@@ -42,6 +42,7 @@ import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_fyi
 import tasks_resources as resources
+import tasks_relationships as relationships
 import tasks_done_verifier as done_verifier
 import tasks_wait_verifier as wait_verifier
 import tasks_browser_push as browser_push
@@ -352,6 +353,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         ledger.ensure_schema(db, seed_legacy_project=legacy_preview and initial_project is None, versioned=True)
     db.execute(ledger.BOARD_SETTINGS_SCHEMA)
     db.execute(ticket_fields.SCHEMA)
+    relationships.ensure_schema(db)
     projects.bootstrap(db, initial_project, required=require_initial)
     if marketplace:
         db.execute("INSERT INTO board_settings VALUES ('marketplace_server_id', ?) ON CONFLICT (key) DO NOTHING", (server_id,))
@@ -473,6 +475,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
         db.execute(ASK_RECHECK_DEFERRALS)
         db.execute(ticket_fields.SCHEMA)
+        relationships.ensure_schema(db)
         projects.bootstrap(db, initial_project, required=require_initial)
         tasks_recurring.ensure_project_binding(db)
         projects.ensure_alias_schema(db)
@@ -2156,6 +2159,7 @@ def create_app(
                 }
                 if task["context"].get("selection_mode") == "multiple":
                     result["ticket_question"]["selection_mode"] = "multiple"
+        goal = None
         if (key is not None or portal_reader) and not local_readonly and not is_note:
             if linked_goals := goal_outcomes.linked_goals(db(), number, actor_key()):
                 result["linked_goals"] = linked_goals
@@ -2164,6 +2168,11 @@ def create_app(
                 if key is not None:
                     today = goal_outcomes.outcome_timestamp().astimezone(goals.PACIFIC).date().isoformat()
                     result["goal_health"] = goal_list_evidence.goal_health(db(), goal, key, today)
+        if actor_key() is not None and not local_readonly:
+            selected = relationship_goal(db(), actor, goal, task=stored) if goal else relationship_ticket(
+                db(), actor, stored, project,
+            )
+            result.update(relationship_detail(db(), actor, selected))
         editable = allowed or (not is_note and key is not None and task["dri"] == key)
         owns = key is not None and key == task["dri"]
         if owns and task["state"] == "waiting":
@@ -4074,6 +4083,16 @@ def create_app(
         with tasks_storage.read(db()) as connection:
             return query(connection).dependency_edges(None, include_details=request.args.get("details") == "true")
 
+    @app.get("/api/v1/tasks/<identifier>/dependency-edges")
+    def ticket_dependency_edges(identifier):
+        current_actor(required=True)
+        with tasks_storage.read(db()) as connection:
+            readings = query(connection)
+            focal = readings.visible_dependency_ticket(task_number(identifier))
+            if focal is None:
+                raise NotFound()
+            return readings.dependency_edges(None, focal=focal)
+
     @app.route("/api/v1/projects/<project>/owners", methods=("GET", "PUT"))
     def project_owners(project):
         write = request.method == "PUT"
@@ -4445,6 +4464,13 @@ def create_app(
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True, event_evidence=evidence)
             result["routine_explore_paused"] = workflow_settings.routine_explore_paused(connection, goal["project"])
             include_goal_work_setup(connection, goal, principal, result)
+            if principal is not None and not local_readonly:
+                backing = goal["legacy_task_id"]
+                if backing is not None and project_for_task(connection, backing) != goal["project"]:
+                    result.update(relationships=[], can_add_relationships=False)
+                else:
+                    selected = relationship_goal(connection, g.get("actor"), goal)
+                    result.update(relationship_detail(connection, g.get("actor"), selected))
             if result["linked_work"] and "legacy_work_ids" not in goal.keys():
                 result["linked_work_dependencies"] = readings.dependency_edges(None, goal_id=goal["goal_id"])["items"]
             if evidence is not None:
@@ -5317,6 +5343,132 @@ def create_app(
         storage=attachment_storage, mount=urlsplit(base).path.rstrip("/"),
     )
 
+    def relationship_ticket(connection, actor, task, project):
+        knowledge = ledger.is_knowledge(task)
+        editable = (not knowledge and projects.archived_at(connection, project) is None
+                    and can_edit_shared_content(connection, actor, task, project))
+        return relationships.Endpoint(project, task["id"], projects.row_reference(task), task["title"],
+                                      "knowledge" if knowledge else "ticket", editable)
+
+    def relationship_task(connection, actor, number):
+        project = require_visible_task(connection, number)
+        task = ledger.find_task(connection, number)
+        if task is None:
+            raise NotFound()
+        if not ledger.is_knowledge(task) and (goal := goal_outcomes.read_for_ticket(connection, number, actor_key())):
+            return relationship_goal(connection, actor, goal, task=task)
+        return relationship_ticket(connection, actor, task, project)
+
+    def relationship_goal(connection, actor, goal, *, task=None):
+        project = goal["project"]
+        require_visible_project(connection, project)
+        number = goal["legacy_task_id"]
+        if number is not None:
+            if require_visible_task(connection, number) != project:
+                raise NotFound()
+            task = task if task is not None else ledger.get_task(connection, number)
+        key = projects.row_reference(task) if task is not None else goal["goal_id"]
+        principal = actor["ledger_key"] if actor is not None else None
+        editable = (goal["state"] == "open" and not (task is not None and ledger.work_ticket_locked(task))
+                    and projects.archived_at(connection, project) is None
+                    and goal_outcomes.can_edit(connection, goal, principal))
+        return relationships.Endpoint(project, number or goal["goal_id"], key, goal["title"], "goal", editable)
+
+    def relationship_by_identity(connection, actor, identity):
+        kind, identifier = identity.split(":", 1)
+        if kind == "task":
+            return relationship_task(connection, actor, int(identifier))
+        goal = visible_outcome_goal(connection, actor_key(), identifier)
+        return relationship_goal(connection, actor, goal)
+
+    def relationship_target(connection, actor, value):
+        if isinstance(value, str) and value.startswith("G-"):
+            goal = visible_outcome_goal(connection, actor_key(), text({"target_id": value}, "target_id", maximum=64))
+            return relationship_goal(connection, actor, goal)
+        number = task_number(value) if isinstance(value, str) and "-" in value else integer(value, "target_id")
+        return relationship_task(connection, actor, number)
+
+    def relationship_detail(connection, actor, selected):
+        items = []
+        for row in relationships.rows(connection, selected.identity):
+            identity = row["target"] if row["source"] == selected.identity else row["source"]
+            try:
+                other = relationship_by_identity(connection, actor, identity)
+                require_same_ring(connection, selected.project, other.project)
+            except (NotFound, RequestError):
+                continue
+            items.append(relationships.present(row, selected, other, base))
+        return {"relationships": items, "can_add_relationships": selected.editable}
+
+    def save_relationship(actor, data, *, number=None, goal_id=None):
+        if actor_key() is None:
+            raise RequestError("Sign in to save a relationship.", 401)
+        kind = text(data, "kind", maximum=12)
+        if kind not in relationships.KINDS:
+            raise RequestError("Choose related_to or supported_by.")
+        relationship_id = integer(data["relationship_id"], "relationship_id") if "relationship_id" in data else None
+        if relationship_id is None and "target_id" not in data:
+            raise RequestError("Provide target_id to add a relationship.")
+        try:
+            with tasks_storage.write(db()) as connection:
+                if goal_id is None:
+                    source = relationship_task(connection, actor, number)
+                else:
+                    goal = visible_outcome_goal(connection, actor_key(), goal_id, writing=True)
+                    source = relationship_goal(connection, actor, goal)
+                require_active_project(connection, source.project)
+                if isinstance(source.id, int):
+                    require_ticket_editable(ledger.get_task(connection, source.id))
+                if not source.editable:
+                    raise RequestError("You do not have permission to edit relationships on this record.", 403)
+                previous = None
+                if relationship_id is not None:
+                    previous = relationships.by_id(connection, relationship_id, source.identity)
+                    if previous is None:
+                        raise NotFound()
+                    original = relationship_by_identity(connection, actor, previous["target"])
+                    require_same_ring(connection, source.project, original.project)
+                target = (relationship_target(connection, actor, data["target_id"])
+                          if "target_id" in data else original)
+                require_same_ring(connection, source.project, target.project)
+                if source.identity == target.identity:
+                    raise RequestError("Choose a different record for the relationship.")
+                if previous is None:
+                    row = relationships.add(connection, source.identity, target.identity, kind)
+                    changed = row is not None
+                    if row is None:
+                        row = relationships.between(connection, source.identity, target.identity)
+                        if row is None or (row["source"], row["kind"]) != (source.identity, kind):
+                            raise RequestError("A relationship already exists between these records.", 409)
+                else:
+                    changed = (previous["target"], previous["kind"]) != (target.identity, kind)
+                    row = relationships.edit(connection, relationship_id, target.identity, kind) if changed else previous
+                if changed:
+                    audit.record(connection, scope="private", actor=actor["ledger_key"],
+                                 operation="add" if previous is None else "edit", record_type="relationship",
+                                 record_id=str(row["id"]), at=ledger.timestamp())
+                    affected = {source.project, target.project}
+                    if previous is not None:
+                        affected.add(original.project)
+                    for project in sorted(affected):
+                        ledger.bump_revision(connection, project)
+                return {"relationship": relationships.present(row, source, target, base), "changed": changed}
+        except Exception as error:
+            constraint = getattr(getattr(error, "diag", None), "constraint_name", None)
+            if constraint == "task_relationships_pair" or (
+                isinstance(error, sqlite3.IntegrityError) and "task_relationships_pair" in str(error)
+            ):
+                raise RequestError("A relationship already exists between these records.", 409) from error
+            raise
+
+    @app.post("/api/v1/tasks/<number>/relationships")
+    @app.post("/api/v1/goals/<goal_id>/relationships")
+    def write_relationship(number=None, goal_id=None):
+        actor = current_actor(write=True, required=True)
+        data = json_body(relationships.FIELDS, writing=True)
+        return save_relationship(actor, data, number=task_number(number) if number is not None else None,
+                                 goal_id=goal_id)
+
     def remove_ticket_link(actor, number, data):
         key = text(data, "removal_key", maximum=64)
         if not re.fullmatch(r"[0-9a-f]{64}", key):
@@ -6040,6 +6192,9 @@ def create_app(
             key = maintainer["id"]
             profile = profiles.visible_by_keys(db(), [key], base).get(key, {})
             maintainer["avatar_url"] = profile.get("avatar_url")
+        if actor_key() is not None and not local_readonly:
+            selected = relationship_task(db(), actor, item["id"])
+            item.update(relationship_detail(db(), actor, selected))
         files = public_knowledge.active_attachments(db(), item["id"], attachment_storage, base)
         if actor is None or files:
             item["attachments"] = files
@@ -10218,6 +10373,12 @@ def create_app(
                 return {"items": presented_goal_occurrences(connection, key, project)}
         if name == "complete-goal-occurrence":
             return complete_goal_occurrence(key, task_number(data["id"]), data)
+        if name == "save-relationship":
+            if ("id" in data) == ("goal_id" in data):
+                raise RequestError("Provide exactly one ticket id or goal_id.")
+            if "goal_id" in data:
+                return save_relationship(actor, data, goal_id=text(data, "goal_id", maximum=64))
+            return save_relationship(actor, data, number=task_number(data["id"]))
         if name == "goal-outcome":
             ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             return show_outcome_goal(key, goal_id, ticket=ticket, answer_projection=answer_projection)

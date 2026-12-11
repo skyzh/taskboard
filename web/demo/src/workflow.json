@@ -1628,6 +1628,7 @@
       "reason": "The ten-link replay passed on desktop and phone.",
       "status": "on_track"
     },
+    "can_add_relationships": false,
     "can_edit": false,
     "can_edit_work_setup": false,
     "can_transfer_owner": true,
@@ -1693,6 +1694,7 @@
     "owner_transfer_advisory": "This Goal belongs to someone else. Transferring it changes its owner.",
     "priority": "normal",
     "project": "FLOW",
+    "relationships": [],
     "reviews": {
       "items": [
         {
@@ -2237,6 +2239,7 @@
     "FLOW-1": {
       "detail": {
         "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": false,
@@ -2292,6 +2295,7 @@
             "url": "#task-FLOW-13"
           }
         ],
+        "relationships": [],
         "rollout": {
           "current": null,
           "editable": true,
@@ -2552,6 +2556,7 @@
     "FLOW-10": {
       "detail": {
         "brief": "",
+        "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -2580,6 +2585,7 @@
           "reopen"
         ],
         "related_tasks": [],
+        "relationships": [],
         "sources": [],
         "tag_editable": false,
         "task": {
@@ -2725,6 +2731,7 @@
     "FLOW-11": {
       "detail": {
         "brief": "",
+        "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -2752,6 +2759,7 @@
             "url": "#task-FLOW-12"
           }
         ],
+        "relationships": [],
         "sources": [],
         "tag_editable": false,
         "task": {
@@ -3029,6 +3037,7 @@
     "FLOW-12": {
       "detail": {
         "brief": "",
+        "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -3047,6 +3056,7 @@
         },
         "ownership_actions": [],
         "related_tasks": [],
+        "relationships": [],
         "sources": [],
         "tag_editable": false,
         "task": {
@@ -3232,6 +3242,7 @@
     "FLOW-13": {
       "detail": {
         "brief": "Use explicit links when checking project scope.",
+        "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -3264,6 +3275,7 @@
         },
         "ownership_actions": [],
         "related_tasks": [],
+        "relationships": [],
         "sources": [],
         "tag_editable": true,
         "task": {
@@ -3371,6 +3383,7 @@
     "FLOW-14": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -3395,6 +3408,7 @@
             "url": "#task-FLOW-15"
           }
         ],
+        "relationships": [],
         "rollout": {
           "current": null,
           "editable": true,
@@ -3569,6 +3583,7 @@
     "FLOW-15": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -3586,6 +3601,7 @@
         },
         "ownership_actions": [],
         "related_tasks": [],
+        "relationships": [],
         "sources": [],
         "tag_editable": true,
         "task": {
@@ -3705,6 +3721,7 @@
     "FLOW-16": {
       "detail": {
         "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+        "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -3745,6 +3762,7 @@
         },
         "ownership_actions": [],
         "related_tasks": [],
+        "relationships": [],
         "routine_explore_paused": false,
         "sources": [],
         "tag_editable": false,
@@ -3958,6 +3976,7 @@
     "FLOW-2": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -3982,6 +4001,7 @@
             "url": "#task-FLOW-3"
           }
         ],
+        "relationships": [],
         "rollout": {
           "current": null,
           "editable": true,
@@ -4156,6 +4176,7 @@
     "FLOW-3": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -4173,6 +4194,7 @@
         },
         "ownership_actions": [],
         "related_tasks": [],
+        "relationships": [],
         "sources": [],
         "tag_editable": true,
         "task": {
@@ -4259,6 +4281,7 @@
     "FLOW-4": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": true,
@@ -4279,6 +4302,7 @@
         ],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
+        "relationships": [],
         "rollout": {
           "current": null,
           "editable": true,
@@ -4449,6 +4473,7 @@
     "FLOW-5": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": true,
@@ -4469,6 +4494,7 @@
         ],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
+        "relationships": [],
         "rollout": {
           "current": null,
           "editable": true,
@@ -4626,6 +4652,7 @@
     "FLOW-6": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -4646,6 +4673,7 @@
         ],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
+        "relationships": [],
         "rollout": {
           "current": null,
           "editable": true,
@@ -4827,6 +4855,7 @@
     "FLOW-7": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": false,
@@ -4847,6 +4876,7 @@
         ],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
+        "relationships": [],
         "rollout": {
           "current": null,
           "editable": true,
@@ -4933,6 +4963,7 @@
     "FLOW-8": {
       "detail": {
         "brief": "",
+        "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": false,
@@ -4953,6 +4984,7 @@
         ],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
+        "relationships": [],
         "rollout": {
           "current": null,
           "editable": true,
@@ -5077,6 +5109,7 @@
     "FLOW-9": {
       "detail": {
         "brief": "",
+        "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
@@ -5097,6 +5130,7 @@
           "reopen"
         ],
         "related_tasks": [],
+        "relationships": [],
         "sources": [],
         "tag_editable": false,
         "task": {
