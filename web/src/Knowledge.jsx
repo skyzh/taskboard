@@ -527,7 +527,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
     <div className="knowledge-entry-heading">
       <h2><MarkdownInline text={item.title} links={false} /></h2>
       {onOpenView && <button type="button" className="knowledge-view-button" ref={viewButton}
-        onClick={onOpenView}>View</button>}
+        aria-haspopup="dialog" onClick={onOpenView}>Open full screen</button>}
       {(canEditDetails || canAssignMaintainer || canPlace || canLogActivity || canApply || canWithdraw || (canChangeArchive && !item.archived)) &&
         <EditToggle label="Edit knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
     </div>
