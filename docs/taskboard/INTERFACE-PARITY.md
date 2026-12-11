@@ -446,6 +446,22 @@ An older server can still open and create tickets by their current keys after
 a rollback. The ledger reserves previous keys so that writes made during
 rollback cannot change where old links resolve after re-upgrade.
 
+## Public Goal reads
+
+Portal readers on the private-network board can view public Goal rows at
+`GET /api/v1/goals`. Goal detail at `/api/v1/goals/{goal_id}` or
+`/api/v1/tasks/{ticket}/goal` includes a Review page. Append `/reviews` to
+either detail route to page with `before` and `limit` or look up a completed
+Review by `event_id`. The server scopes the Goal and the evidence records
+to the reader's visible projects and applies the configured default-project
+roster to portal Goal evidence. Agent Goals show the same scoped Review and
+assessment fields in their summary rows.
+
+Use `GET /api/v1/reports/goal-activity?include_recent=true` with the existing
+project and owner filters to read Recent Goal Activity. A final Stop can
+appear as a state update that links to the Goal. Its Decision receipt,
+watching, work settings, and Goal mutations require a signed session.
+
 ## Manual ticket and Goal relationships
 
 Signed ticket and Goal detail include `relationships` and `can_add_relationships`. Each row has a stable integer `id`, the stored `kind`, `direction` relative to the open record, a `target` with `id`, `key`, `title`, `url` and `record_kind`, and a `can_edit` flag. The two kinds are `related_to` and `supported_by`. An incoming `supported_by` row means **Supports**. The authoring record supplies the edit controls. Signed Knowledge detail includes reciprocal rows for Knowledge targets.

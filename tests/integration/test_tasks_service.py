@@ -18534,10 +18534,11 @@ class TasksServiceTest(BackendTestCase):
                              ["on_track", "unassessed", "pending_done"])
             self.assertEqual(public["goal_rows"][2]["health_status"], "overdue")
             self.assertEqual(signed["goal_rows"][0]["latest_review"]["note"], "Signed Review receipt.")
-            self.assertTrue(all(row["latest_review"] is None for row in public["goal_rows"]))
-            self.assertEqual(public["goal_rows"][0]["assessment"], {"status": "on_track"})
-            self.assertNotIn("The sample passed.", json.dumps(public))
-            self.assertNotIn("schedules", public["goal_rows"][0])
+            self.assertEqual(public["goal_rows"][0]["latest_review"], signed["goal_rows"][0]["latest_review"])
+            self.assertEqual(public["goal_rows"][0]["assessment"], signed["goal_rows"][0]["assessment"])
+            self.assertEqual(public["goal_rows"][0]["assessment"]["reason"], "The sample passed.")
+            for response in (signed, public):
+                self.assertTrue(all("schedules" not in row for row in response["goal_rows"]))
 
             all_projects = profile(anonymous, scope="all")
             self.assertEqual(all_projects["goal_rows"], [])

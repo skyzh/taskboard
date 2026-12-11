@@ -51,7 +51,8 @@ export async function checkGoalAlignment(page, base) {
       source: 'on_demand', at, event_id: 29, reason: 'Assessment rationale.',
     },
   }
-  const reviewNote = 'Review note for signed-in readers.'
+  const assessmentOnly = { ...goal, goal_id: 'G-assessment', title: 'Verify Goal assessment' }
+  const reviewNote = 'Shared Review note.'
   const listFragment = '#reports?view=goals&project=T&status=all'
   const publicUrl = `${url.origin}${mount}/${listFragment}`
   let signedIn = false
@@ -59,9 +60,9 @@ export async function checkGoalAlignment(page, base) {
     actor: signedIn ? { id: 'Avery', kind: 'human', name: 'Avery' } : { id: null, kind: 'portal', name: 'Portal reader' },
     sign_in_available: true,
   } }))
-  await page.route(listRoute, route => route.fulfill({ json: { project: 'T', items: [{ ...goal,
-    latest_review: signedIn ? { at, event_id: 28, note: reviewNote } : null,
-  }] } }))
+  await page.route(listRoute, route => route.fulfill({ json: { project: 'T', items: [
+    { ...goal, latest_review: { at, event_id: 28, note: reviewNote } }, assessmentOnly,
+  ] } }))
   await page.route(goalRoute, route => route.fulfill({ json: {
     ...goal,
     outcome: { at, actor: 'Avery', actor_profile: owner, note: 'Goal checked.' },
@@ -70,7 +71,9 @@ export async function checkGoalAlignment(page, base) {
   await page.route(imageRoute, route => route.fulfill({ contentType: 'image/png', body: avatar }))
   try {
     await page.goto(publicUrl)
-    const outcomeRow = page.getByRole('list', { name: 'Goal outcomes' }).getByRole('listitem')
+    const rows = page.getByRole('list', { name: 'Goal outcomes' }).getByRole('listitem')
+    const outcomeRow = rows.filter({ has: page.getByRole('link', { name: goal.title, exact: true }) })
+    const assessmentRow = rows.filter({ has: page.getByRole('link', { name: assessmentOnly.title, exact: true }) })
     async function presentation() {
       await outcomeRow.waitFor()
       return outcomeRow.evaluate(row => {
@@ -80,12 +83,14 @@ export async function checkGoalAlignment(page, base) {
       })
     }
     const publicPresentation = await presentation()
-    assert.equal(await outcomeRow.getByText(reviewNote).count(), 0)
-    assert.equal(await outcomeRow.getByText('Assessment rationale.').count(), 0)
+    await outcomeRow.getByText(reviewNote, { exact: true }).waitFor()
+    await assessmentRow.getByText('Assessment rationale.', { exact: true }).waitFor()
+    await outcomeRow.getByRole('link', { name: /Assessed/ }).waitFor()
     assert.equal(await outcomeRow.getByText('Keep exploring').count(), 0)
     signedIn = true
     await page.goto(`${url.origin}${mount}/?fixture=signed${listFragment}`)
-    await outcomeRow.getByText(reviewNote).waitFor()
+    await outcomeRow.getByText(reviewNote, { exact: true }).waitFor()
+    await assessmentRow.getByText('Assessment rationale.', { exact: true }).waitFor()
     assert.deepEqual(await presentation(), publicPresentation)
     await outcomeRow.getByRole('link', { name: /Assessed/ }).waitFor()
     assert.equal(await outcomeRow.getByText('Keep exploring').count(), 0)
