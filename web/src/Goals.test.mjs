@@ -64,16 +64,15 @@ const native = {
 
 function content(schedules, canEdit = true, signedIn = true, goal = {}) {
   return renderToStaticMarkup(React.createElement(GoalSchedules, {
-    goal: { ...goal, can_edit: canEdit, schedules }, path: '/goals/G-1', onChanged() {}, signedIn,
+    goal: { ...goal, can_edit: canEdit, schedules }, signedIn,
   }))
 }
 
-test('links a ticket-owned Review to its schedule control and keeps native schedule editing', () => {
+test('shows saved schedules without editing controls even for the signed owner', () => {
   const html = content([review, native])
   assert.match(html, /href="#task-T-1">Review schedule on T-1<\/a>/)
-  assert.equal((html.match(/<summary>Edit schedule<\/summary>/g) || []).length, 1)
-  assert.match(html, /<summary>Add schedule<\/summary>/)
-  assert.doesNotMatch(content([review]), /<summary>Edit schedule<\/summary>/)
+  assert.match(html, /Daily at <time dateTime="10:30">10:30<\/time> PT/)
+  assert.doesNotMatch(html, /<summary>(Edit|Add) schedule<\/summary>/)
   const reader = content([review, native], false)
   assert.match(reader, /href="#task-T-1">Review schedule on T-1<\/a>/)
   assert.doesNotMatch(reader, /Who advances the goal|Keep exploring when idle/)
@@ -106,22 +105,20 @@ test('native Advance implies Advance and Review and only active schedules show N
   assert.doesNotMatch(idle, /No schedules yet|Next run|<summary>Add schedule<\/summary>/)
 })
 
-test('unset and legacy Review-only setups offer exactly the two owner-based choices', () => {
+test('saved Review-only setups stay visible without a work setup form', () => {
   const reviewSetup = { advance_mode: null, review: { local_time: '08:30', time_zone: 'America/Los_Angeles' } }
   for (const advance_owner of [undefined, null, 'others', 'agent']) {
     const goal = { owner: 'Avery', work_setup: { ...reviewSetup, advance_owner } }
     const html = content([review], false, true, { ...goal, can_edit_work_setup: true })
     assert.match(html, /Saved schedule<\/dt><dd>Review only<\/dd>/)
-    assert.match(html, /<option value="review" selected="">Review only<\/option><option value="advance">Advance and Review<\/option>/)
-    assert.match(html, /The Goal owner reviews\. For a shared outcome, assign linked tickets to contributors\./)
-    assert.doesNotMatch(html, /Who advances the goal|Advance cadence|Advance unset|Unconfigured/)
+    assert.doesNotMatch(html, /Edit Goal schedule|<select|Advance cadence/)
     assert.doesNotMatch(content([review], true, true, goal), /Edit Goal schedule/)
   }
   const combined = content([review], false, true, {
     work_setup: { ...reviewSetup, advance_mode: 'with_review' }, can_edit_work_setup: true,
   })
   assert.match(combined, /Saved schedule<\/dt><dd>Advance and Review<\/dd>.*Advance cadence<\/dt><dd>With scheduled Review<\/dd>/)
-  assert.match(combined, /<option value="advance" selected="">Advance and Review<\/option>/)
+  assert.doesNotMatch(combined, /Edit Goal schedule|<select/)
   assert.doesNotMatch(content([review]), /Edit Goal schedule/)
   assert.match(content([{ ...review, superseded: true }]), /Review · Superseded.*Review schedule on T-1/)
 })
@@ -142,45 +139,23 @@ test('review-only setup hides the prior paused Advance for owners and readers', 
       work_setup: { advance_owner, advance_mode: null },
     })
     assert.match(legacy, /Saved schedule<\/dt><dd>Review only<\/dd>/)
-    assert.match(legacy, /Advance · Paused.*<summary>Edit schedule<\/summary>/)
+    assert.match(legacy, /Advance · Paused/)
   }
   const independent = content([review, { ...pausedAdvance, state: 'active' }], false, true, { work_setup: setup })
   assert.match(independent, /Saved schedule<\/dt><dd>Advance and Review<\/dd>.*Advance · Active/)
 })
 
-test('idle setup distinguishes bounded and unbounded choices in the saved schedule and editor', () => {
+test('saved idle setup distinguishes bounded and unbounded exploration', () => {
   const setup = { advance_owner: 'agent', advance_mode: 'idle', stopping_criterion: null }
   const goal = { owner: 'Avery', legacy_ticket: 'T-1', work_setup: setup, can_edit_work_setup: true }
-  const unbounded = content([review], false, true, goal)
+  const unbounded = content([review], true, true, goal)
   assert.match(unbounded, /Saved schedule<\/dt><dd>Advance and Review<\/dd>.*Advance cadence<\/dt><dd>Keep exploring when idle<\/dd>/)
-  assert.match(unbounded, /<option value="idle" selected="">Keep exploring when idle<\/option>/)
-  assert.doesNotMatch(unbounded, /name="stopping_criterion"/)
+  assert.doesNotMatch(unbounded, /Keep exploring until|Edit Goal schedule/)
 
   const bounded = { ...goal, work_setup: { ...setup, stopping_criterion: 'Verify all three results.' } }
-  const editor = content([review], false, true, bounded)
-  assert.match(editor, /Advance cadence<\/dt><dd>Keep exploring when idle with a stop condition<\/dd>/)
-  assert.match(editor, /Keep exploring until<\/dt><dd>Verify all three results\.<\/dd>/)
-  assert.match(editor, /<option value="idle_with_condition" selected="">Keep exploring when idle with a stop condition<\/option>/)
-  const conditionInput = editor.match(/<input[^>]*name="stopping_criterion"[^>]*>/)?.[0] || ''
-  assert.match(conditionInput, /required=""/)
-  assert.match(conditionInput, /value="Verify all three results\."/)
-  const reader = content([review], false, true, { ...bounded, can_edit_work_setup: false })
-  assert.match(reader, /Keep exploring until<\/dt><dd>Verify all three results\.<\/dd>/)
-  assert.doesNotMatch(reader, /Edit Goal schedule|name="stopping_criterion"/)
-
-  const standalone = content([review], false, true, { ...goal, legacy_ticket: null })
-  assert.match(standalone, /<option value="idle" selected="">Keep exploring when idle<\/option>/)
-  assert.doesNotMatch(standalone, /idle_with_condition|name="stopping_criterion"/)
-})
-
-test('additional timed schedules use the primary Review time zone', () => {
-  const secondReview = { ...native, schedule_id: 'S-2', local_time: '16:00' }
-  const setup = { advance_owner: 'agent', advance_mode: 'with_review',
-    review: { local_time: '09:30', time_zone: 'America/New_York' } }
-  const html = content([review, secondReview], true, true, {
-    work_setup: setup, can_edit_work_setup: true, legacy_ticket: 'T-1',
-  })
-  assert.match(html, /Add a schedule for each extra daily Review or Advance time, or for a fixed interval/)
-  assert.match(html, /<summary>Add schedule<\/summary>.*name="time_zone"[^>]+value="America\/New_York"/)
-  assert.match(html, /Daily at <time dateTime="16:00">16:00<\/time>/)
+  for (const html of [content([review], true, true, bounded), content([review], false, false, bounded)]) {
+    assert.match(html, /Advance cadence<\/dt><dd>Keep exploring when idle with a stop condition<\/dd>/)
+    assert.match(html, /Keep exploring until<\/dt><dd>Verify all three results\.<\/dd>/)
+    assert.doesNotMatch(html, /Edit Goal schedule|name="stopping_criterion"/)
+  }
 })

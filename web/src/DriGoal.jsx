@@ -112,15 +112,15 @@ export function GoalForm({ goal, project, mode, explicitStanding = false, onCanc
           <p id={scheduleHelpId} className="section-message">
             {reviewOnly ? 'The Goal owner reviews. For a shared outcome, assign linked tickets to contributors.'
               : 'The Goal owner advances and reviews in the same scheduled run.'}
-            {' '}Set the Review time in Goal schedules after saving.
+            {' '}Set the Review time with the signed CLI or API after saving.
           </p>
         </>}
         {keepExploring && <label>Stop when <input value={criterion} maxLength={500} disabled={saving}
           required={!standing} placeholder={standing ? 'Optional stopping criterion' : undefined}
           onChange={event => setCriterion(event.target.value)} /></label>}
       </> : <p className="section-message">
-        {goal.ticket ? <BoardLink href={goalTicketHref(goal.ticket, project)}>Edit schedule on the Goal</BoardLink>
-          : 'Edit the schedule in Goal schedules.'}
+        {goal.ticket ? <BoardLink href={goalTicketHref(goal.ticket, project)}>View schedule on the Goal</BoardLink>
+          : 'Use the signed CLI or API to change the schedule.'}
       </p>}
       {!standing && <>
         <label>Deadline<input type="date" value={deadline} required disabled={saving}
