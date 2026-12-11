@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 11, 18:00–24:00 UTC · Shared Goal Reviews and activity.** On the private-network Taskboard, open the same public Goal signed in and signed out. Verify that both views show its latest Review and Recent Goal Activity, and open an original Review by its Activity link. Check that a restricted project's Goal remains unavailable to an anonymous reader. [Public Goal reads](INTERFACE-PARITY.md#public-goal-reads)
+
 - **December 11, 18:00–24:00 UTC · Database rollback compatibility.** Before installing a release that records `0006_events_task_current`, verify that the configured rollback release starts on the same upgraded rehearsal ledger and preserves its migration receipt. Open an existing signed ticket in both startup modes. [Database migration rehearsal](operators/DATABASE-MIGRATIONS.md#rehearse-on-a-restored-backup)
 
 - **December 11, 06:00–12:00 UTC · Ticket and Goal relationships.** On a signed ticket and Goal, check the Relationships list after the description and open its graph. Ticket nodes display their canonical keys, including in the Knowledge and Global Brain graphs. On a disposable pair, use Edit to save a Supported by relationship, check the reciprocal Supports row, and retarget it from the original record. Workflow dependencies and Goal contributions keep their existing controls. [Signed relationship API](INTERFACE-PARITY.md#manual-ticket-and-goal-relationships)
