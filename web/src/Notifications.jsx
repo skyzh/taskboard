@@ -190,13 +190,17 @@ function TaskReminders({ revision, project }) {
   )
 }
 
+function isDeliveryHistory(route, params) {
+  return (route === 'notifications' || route === 'inbox') && params.get('delivery-view') === 'history'
+}
+
 function PersonalNotifications({ revision, session, onChanged, fragment, project, projects }) {
   const [route, query] = fragment.split('?', 2)
   const params = new URLSearchParams(query)
   const scope = project || (params.get('scope') === 'all' ? 'all' : undefined)
   const message = params.get('inbox-event')
   const inbox = route === 'notifications' || route === 'inbox'
-  const deliveryHistory = inbox && params.get('delivery-view') === 'history'
+  const deliveryHistory = isDeliveryHistory(route, params)
   const recipient = params.get('recipient')?.trim().slice(0, 160) || undefined
   const focusedMessage = inbox && /^[1-9]\d{0,18}$/.test(message || '')
   const logFilters = notificationLogFilters(fragment)
@@ -224,26 +228,29 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
 }
 
 export default function Notifications({ session, verified, revision, onChanged, fragment = 'notifications', project, projects }) {
-  const params = new URLSearchParams(fragment.split('?', 2)[1])
+  const [route, query] = fragment.split('?', 2)
+  const params = new URLSearchParams(query)
   const shared = params.get('view') === sharedAsksView
   const viewLink = projectHref(shared ? '#inbox?type=question' : `#inbox?view=${sharedAsksView}`, project || 'all')
   const actor = session.data?.actor
+  const deliveryRead = !shared && (isDeliveryHistory(route, params) || Boolean(notificationLogFilters(fragment)))
+  const portalDelivery = actor?.kind === 'portal' && deliveryRead
   const identity = actor?.id ?? actor?.name
-  useContentTitle(shared ? 'All asks' : null)
+  useContentTitle(shared ? 'All asks' : deliveryRead ? 'Delivery history' : null)
   const login = useSignInHref(`#${fragment}`)
   const sessionFailed = session.error && session.error.status !== 401
   return (
     <>
       <div className="page-heading">
-        <h1 id="notifications">{shared ? 'All asks' : 'Inbox'}</h1>
+        <h1 id="notifications">{shared ? 'All asks' : deliveryRead ? 'Delivery history' : 'Inbox'}</h1>
         {verified && <BoardLink href={viewLink}>{shared ? 'Your questions' : 'All asks'}</BoardLink>}
       </div>
       {(session.pending || (!verified && sessionFailed)) && <ResourceStatus resource={session} label="your session" />}
-      {verified && (shared
+      {(verified || portalDelivery) && (shared
         ? <SharedAsks key={JSON.stringify([identity, project])} project={project} revision={revision} />
         : <PersonalNotifications key={identity} revision={revision} session={session} onChanged={onChanged}
           fragment={fragment} project={project} projects={projects} />)}
-      {!verified && !session.pending && !sessionFailed && (
+      {!verified && !portalDelivery && !session.pending && !sessionFailed && (
         <p className="section-message">
           {session.data?.sign_in_available || session.error?.status === 401
             ? <a href={login}>{shared ? 'Sign in with Raft to view all asks' : 'Sign in with Raft to view your inbox'}</a>

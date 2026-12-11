@@ -141,7 +141,7 @@ export function ProjectDelivery({ row, project, splitRecovery = false }) {
   )
 }
 
-function AgentRow({ row, project, projectDelivery, roster }) {
+function AgentRow({ row, project, projectDelivery, roster, signedIn }) {
   const agent = new URLSearchParams({ dri: row.agent_id, scope: 'all' })
   const pauseReason = row.delivery?.state === 'paused' && row.delivery.reason
   return (
@@ -160,7 +160,9 @@ function AgentRow({ row, project, projectDelivery, roster }) {
       <DeliveryEnrollment agent={row} unavailable={roster.pending || Boolean(roster.error)} onChanged={roster.retry} />
       <DeliveryCoverage agentName={row.name} data={row} />
       <BoardLink href={agentDeliveryHref(project, row.agent_id)}
-        aria-label={`Delivery history and Inbox preview for ${row.name}`}>Delivery history and Inbox preview</BoardLink>
+        aria-label={`${signedIn ? 'Delivery history and Inbox preview' : 'Delivery history'} for ${row.name}`}>
+        {signedIn ? 'Delivery history and Inbox preview' : 'Delivery history'}
+      </BoardLink>
       {projectDelivery && <ProjectDelivery row={projectDelivery} project={project} splitRecovery={Boolean(row.recovery)} />}
     </li>
   )
@@ -269,11 +271,11 @@ function AgentInboxPicker({ project, revision }) {
   )
 }
 
-export default function AgentManagement({ project, revision, signedIn, canViewInbox, selectedAgent }) {
+export default function AgentManagement({ project, revision, signedIn, sharedRead = signedIn, canViewInbox, selectedAgent }) {
   const [refresh, setRefresh] = useState(0)
   const readRevision = `${revision}:${refresh}`
-  const roster = useResource(signedIn ? '/agent-delivery' : null, readRevision)
-  const health = useResource(signedIn && project ? queryPath('/reports/watchers', { project }) : null, readRevision)
+  const roster = useResource(sharedRead ? '/agent-delivery' : null, readRevision)
+  const health = useResource(sharedRead && project ? queryPath('/reports/watchers', { project }) : null, readRevision)
   const rows = roster.data?.items || []
   const selected = rows.find(row => row.agent_id === selectedAgent)
   const projectDelivery = new Map(health.data?.items.map(row => [row.agent, row]))
@@ -282,14 +284,14 @@ export default function AgentManagement({ project, revision, signedIn, canViewIn
       <h1 id="agent-management">Agent management</h1>
       <h2>Delivery enrollment</h2>
       <p>Each agent has one saved choice. Project records and Inbox inspection follow the project filter.</p>
-      {signedIn && <button type="button" onClick={() => setRefresh(value => value + 1)} disabled={roster.pending || health.pending}>Refresh agent status</button>}
+      {sharedRead && <button type="button" onClick={() => setRefresh(value => value + 1)} disabled={roster.pending || health.pending}>Refresh agent status</button>}
       <ResourceStatus resource={roster} label="agent delivery" />
       <ResourceStatus resource={health} label="project delivery records" />
       {selected && <section className="feed-section" aria-label={`Delivery for ${selected.name}`}>
         <h2>{selected.name}</h2>
         <BackLink href={agentDeliveryHref(project)}>Back to agents</BackLink>
         <AppDeliveryHistory project={project} recipient={selected.agent_id} revision={readRevision} />
-        <InboxDeliveryPreview project={project} recipient={selected.agent_id} revision={readRevision} />
+        {signedIn && <InboxDeliveryPreview project={project} recipient={selected.agent_id} revision={readRevision} />}
         <BoardLink href={wakeDiagnosticsHref(project, selected.agent_id)}>Wake diagnostics</BoardLink>
       </section>}
       {selectedAgent && roster.data && !selected &&
@@ -298,7 +300,7 @@ export default function AgentManagement({ project, revision, signedIn, canViewIn
       {rows.length > 0 && (
         <ul className="event-list" aria-label="Taskboard agents">
           {rows.map(row => <AgentRow row={row} project={project} projectDelivery={projectDelivery.get(row.agent_id)}
-            roster={roster} key={row.agent_id} />)}
+            roster={roster} signedIn={signedIn} key={row.agent_id} />)}
         </ul>
       )}
       {canViewInbox && <AgentInboxPicker project={project} revision={revision} />}
