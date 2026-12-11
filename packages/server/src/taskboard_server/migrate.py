@@ -288,6 +288,7 @@ def migration_receipt(connection):
 
 
 def require_current_events_index(connection):
+    """Validate the exact index installed by revision 0006."""
     if connection.dialect.name == "sqlite":
         definition = connection.exec_driver_sql("""
             SELECT sql FROM sqlite_schema
@@ -306,7 +307,7 @@ def require_current_events_index(connection):
             _, _, definition = definition.partition(" USING ")
         expected = "btree (task_id, id) WHERE (action <> ALL (ARRAY['source-event'::text, 'log'::text]))"
     if definition != expected:
-        raise ValueError("The recorded Taskboard revision requires the exact events_task_current index.")
+        raise ValueError("Taskboard revision 0006 requires the exact events_task_current index.")
 
 
 def schema_report(connection, config, recorded):
@@ -326,13 +327,6 @@ def revision_report(connection):
     return config, schema_report(connection, config, recorded)
 
 
-def compatible_events_index_revision(report):
-    return (
-        report["target_revision"] == WATCHED_FYI
-        and report["recorded_revision"] == report["recognized_revision"] == EVENTS_TASK_CURRENT
-    )
-
-
 @contextmanager
 def migration(engine, *, apply=False, prepare=None, timing=None):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
@@ -342,9 +336,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
-            if current == EVENTS_TASK_CURRENT:
-                # Inspect the upgraded ledger before the legacy callback can recreate a missing index.
-                require_current_events_index(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -359,13 +350,12 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             return
 
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
-        applied = current if compatible_events_index_revision(report) else target
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

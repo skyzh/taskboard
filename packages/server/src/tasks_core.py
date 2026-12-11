@@ -122,10 +122,6 @@ BOARD_SETTINGS_SCHEMA = """
     )
 """
 CURRENT_STATE_EVENT = "action NOT IN ('source-event', 'log')"
-# Seek the latest state directly even when a task accumulates Activity-only events.
-CURRENT_STATE_INDEX = (
-    f"CREATE INDEX IF NOT EXISTS events_task_current ON events (task_id, id) WHERE {CURRENT_STATE_EVENT}"
-)
 WORKER_START_RECEIPT = (
     "CASE WHEN {event}action = 'log' THEN "
     "json_extract({event}context, '$.audit.action') = 'worker-start' ELSE FALSE END"
@@ -162,7 +158,6 @@ SCHEMA = (
     """,
     activity_deletions.SCHEMA,
     "CREATE INDEX IF NOT EXISTS events_task ON events (task_id, id)",
-    CURRENT_STATE_INDEX,
     f"""
     CREATE TABLE IF NOT EXISTS task_steps (
         task_id INTEGER NOT NULL REFERENCES tasks (id),

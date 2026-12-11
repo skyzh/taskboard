@@ -167,7 +167,7 @@ startup = "validate-only"
     operator("upgrade")
 
     prepared = snapshot()
-    test.assertEqual(prepared["revision"], WATCHED_FYI)
+    test.assertEqual(prepared["revision"], EVENTS_TASK_CURRENT)
     operator("upgrade")
     test.assertEqual(snapshot(), prepared)
 
@@ -199,7 +199,7 @@ def replay_versioned_profiles(test, board, app, restart, engine):
     owner, owner_id = board.login(app, "Avery")
     board.action(owner, "set-profile", {"role": "Fixture release tester"})
     board.action(owner, "create-task", {"title": "Keep the existing ticket", "step": "Verify the upgrade."})
-    test.assertEqual(migrate(engine)["recorded_revision"], WATCHED_FYI)
+    test.assertEqual(migrate(engine)["recorded_revision"], EVENTS_TASK_CURRENT)
 
     with engine.begin() as connection:
         connection.exec_driver_sql(f"DROP TABLE {SCHEMA_REVISION_TABLE}")
@@ -209,6 +209,7 @@ def replay_versioned_profiles(test, board, app, restart, engine):
         connection.exec_driver_sql("DROP TABLE recurring_review_runs")
         connection.exec_driver_sql("DROP TABLE recurring_review_tickets")
         connection.exec_driver_sql("ALTER TABLE board_principals DROP COLUMN short_role")
+        connection.exec_driver_sql("DROP INDEX events_task_current")
     test.assertEqual(migrate(engine)["recognized_revision"], PROFILE_BASELINE)
 
     upgrade = command.upgrade
@@ -221,6 +222,7 @@ def replay_versioned_profiles(test, board, app, restart, engine):
         with test.assertRaisesRegex(RuntimeError, "Fictional startup migration failure"):
             restart()
     test.assertFalse(inspect(engine).has_table(SCHEMA_REVISION_TABLE))
+    test.assertNotIn("events_task_current", {index["name"] for index in inspect(engine).get_indexes("events")})
     test.assertEqual(migrate(engine)["recognized_revision"], PROFILE_BASELINE)
 
     def interrupt_version_write(connection, cursor, statement, parameters, context, executemany):
@@ -238,7 +240,7 @@ def replay_versioned_profiles(test, board, app, restart, engine):
     test.assertEqual(migrate(engine)["recognized_revision"], PROFILE_BASELINE)
 
     owner, signed_id = board.login(restart(), "Avery")
-    test.assertEqual(migrate(engine, apply=True)["recorded_revision"], WATCHED_FYI)
+    test.assertEqual(migrate(engine, apply=True)["recorded_revision"], EVENTS_TASK_CURRENT)
     profile = board.call(owner, "/api/v1/session").json["actor"]
     task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
     test.assertEqual((signed_id, profile["role"]), (owner_id, "Fixture release tester"))
@@ -247,18 +249,16 @@ def replay_versioned_profiles(test, board, app, restart, engine):
 
 def replay_additive_rollback(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
-    test.assertEqual(migrate(engine)["recorded_revision"], WATCHED_FYI)
+    test.assertEqual(migrate(engine)["recorded_revision"], EVENTS_TASK_CURRENT)
     board.action(owner, "create-task", {"title": "Read after rollback", "step": "Review the signed write."})
     with engine.begin() as connection:
-        connection.exec_driver_sql("DROP INDEX events_task_current")
         connection.exec_driver_sql("INSERT INTO agent_api_usage VALUES ('2026-11-26', 'Avery', 'GET task', 'T', 1, 1)")
     owner, signed_id = board.login(restart(), "Avery")
     task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
     test.assertEqual((task["title"], task["dri"], signed_id), ("Read after rollback", owner_id, owner_id))
     with engine.begin() as connection:
-        test.assertIn("events_task_current", {index["name"] for index in inspect(connection).get_indexes("events")})
         test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                         "0005_watched_fyi")
+                         EVENTS_TASK_CURRENT)
         test.assertEqual(connection.exec_driver_sql("SELECT calls FROM agent_api_usage").scalar(), 1)
         connection.exec_driver_sql("ALTER TABLE agent_api_usage DROP COLUMN calls")
         connection.exec_driver_sql("ALTER TABLE agent_api_usage ADD COLUMN "
@@ -268,27 +268,32 @@ def replay_additive_rollback(test, board, restart, engine):
         restart()
 
 
-def replay_events_index_rollback(test, board, restart, engine):
+def replay_events_index_migration(test, board, restart, engine):
     app = restart()
-    owner, _ = board.login(app, "Avery")
-    title = "Preserve the existing ticket across rollback"
+    owner, owner_id = board.login(app, "Avery")
+    title = "Preserve the existing ticket across the index migration"
     board.action(owner, "create-task", {"title": title, "step": "Check the migration receipt."})
 
     def stamp(connection, revision):
         connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
 
+    def index_exists():
+        return "events_task_current" in {index["name"] for index in inspect(engine).get_indexes("events")}
+
     with engine.begin() as connection:
-        stamp(connection, EVENTS_TASK_CURRENT)
+        stamp(connection, WATCHED_FYI)
+    with test.assertRaisesRegex(ValueError, "pending migrations"):
+        restart(schema_startup="validate-only")
+    report = migrate(engine, apply=True)
+    test.assertEqual((report["recorded_revision"], report["applied_revision"]), (WATCHED_FYI, EVENTS_TASK_CURRENT))
 
     for policy in ("auto", "validate-only"):
         app = restart(schema_startup=policy)
-        owner, _ = board.login(app, "Avery")
-        test.assertEqual(board.action(owner, "task", query_string={"id": "T-1"})["task"]["title"], title)
+        owner, signed_id = board.login(app, "Avery")
+        task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual((task["title"], task["dri"], signed_id), (title, owner_id, owner_id))
 
-    report = migrate(engine, apply=True)
-    test.assertEqual(report["target_revision"], WATCHED_FYI)
-    test.assertEqual(report["applied_revision"], EVENTS_TASK_CURRENT)
-    test.assertEqual(migrate(engine)["recorded_revision"], EVENTS_TASK_CURRENT)
+    test.assertEqual(migrate(engine, apply=True)["recorded_revision"], EVENTS_TASK_CURRENT)
     test.assertEqual(restart(schema_operation="check")["recorded_revision"], EVENTS_TASK_CURRENT)
     test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], EVENTS_TASK_CURRENT)
 
@@ -298,17 +303,37 @@ def replay_events_index_rollback(test, board, restart, engine):
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "requires the exact events_task_current index"):
             restart(schema_startup=policy)
-        test.assertNotIn("events_task_current", {index["name"] for index in inspect(engine).get_indexes("events")})
+        test.assertFalse(index_exists())
+
+    # Fail after 0006 creates the index. Its DDL and receipt must roll back together.
+    with engine.begin() as connection:
+        stamp(connection, WATCHED_FYI)
+    upgrade = command.upgrade
+
+    def interrupt_after_upgrade(config, revision):
+        upgrade(config, revision)
+        migrations.require_current_events_index(config.attributes["connection"])
+        raise RuntimeError("Fictional index migration failure")
+
+    with patch.object(command, "upgrade", side_effect=interrupt_after_upgrade):
+        with test.assertRaisesRegex(RuntimeError, "Fictional index migration failure"):
+            restart()
+    test.assertFalse(index_exists())
+    test.assertEqual(migrate(engine)["recorded_revision"], WATCHED_FYI)
 
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE INDEX events_task_current ON events (task_id, id) WHERE action <> 'log'")
-    for policy in ("auto", "validate-only"):
-        with test.assertRaisesRegex(ValueError, "requires the exact events_task_current index"):
-            restart(schema_startup=policy)
+    with test.assertRaisesRegex(ValueError, "requires the exact events_task_current index"):
+        restart()
+    test.assertTrue(index_exists())
+    test.assertEqual(migrate(engine)["recorded_revision"], WATCHED_FYI)
 
     with engine.begin() as connection:
-        test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                         EVENTS_TASK_CURRENT)
+        connection.exec_driver_sql("DROP INDEX events_task_current")
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], EVENTS_TASK_CURRENT)
+    test.assertTrue(index_exists())
+
+    with engine.begin() as connection:
         stamp(connection, "0007_unknown")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "does not match the recognized schema"):
@@ -332,7 +357,7 @@ def reject_incompatible_profile_definition(test, engine, definition):
             migrate(engine, apply=apply)
     with engine.connect() as connection:
         test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                         WATCHED_FYI)
+                         EVENTS_TASK_CURRENT)
     test.assertEqual(profile_shape(), before)
 
 
@@ -529,12 +554,12 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
         replay_additive_rollback(self, self.board, restart, self.engine)
 
-    def test_sqlite_rollback_accepts_only_the_versioned_events_index(self):
+    def test_sqlite_current_events_index_is_installed_and_verified_by_migration(self):
         def restart(**options):
             self.board.provider = fixture.FixtureRaft()
             return self.board.app(portal_reader=True, **options)
 
-        replay_events_index_rollback(self, self.board, restart, self.engine)
+        replay_events_index_migration(self, self.board, restart, self.engine)
 
     def test_unrecognized_profile_layout_is_rejected_before_recording_baseline(self):
         self.board.app(portal_reader=True)
@@ -544,7 +569,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             migrate(self.engine, apply=True)
         with self.engine.connect() as connection:
             self.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                             WATCHED_FYI)
+                             EVENTS_TASK_CURRENT)
 
     def test_sqlite_rejects_wrong_profile_column_type_without_changes(self):
         self.board.app(portal_reader=True)
