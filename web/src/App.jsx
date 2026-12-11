@@ -96,10 +96,21 @@ function useFragment(preview) {
   const reveal = board?.reveal ?? true
   const explicitAnchor = board?.location.hash.slice(1)
   const navigationKey = board?.location.key
+  const previousFragment = useRef(fragment)
   useEffect(() => {
+    const previous = previousFragment.current
+    previousFragment.current = fragment
     if ((!fragment && !explicitAnchor) || !reveal || rawFragment !== fragment) return
     const [base, query] = fragment.split('?', 2)
     const params = new URLSearchParams(query ?? fragment)
+    if (base === 'knowledge' && params.has('entry') && !params.has('history') && params.get('view') === 'full') return
+    if (!explicitAnchor && base === 'knowledge' && params.has('entry') && previous.startsWith('knowledge?')) {
+      const before = new URLSearchParams(previous.split('?', 2)[1])
+      if (before.get('view') === 'full') {
+        before.delete('view')
+        if (before.toString() === params.toString()) return
+      }
+    }
     const section = params.get('section') || (base === 'settings' && params.has('prompt') ? 'agent-prompts' : null)
     let anchor = /^(?:task-|event-|activity$)/.test(base) || scheduleAnchor.test(base) ? base : fragment
     if (fragment.startsWith('notifications-')) anchor = 'notifications'
@@ -916,6 +927,13 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             onChanged={refresh} RecordTools={KnowledgeRecordTools}
             search={knowledgeFilters.get('q') || ''} order={knowledgeOrder} areaOrder={knowledgeAreaOrder} project={knowledgeProject}
             entry={knowledgeFilters.get('entry')} ticket={knowledgeFilters.get('ticket')} history={knowledgeFilters.get('history')}
+            fullView={knowledgeFilters.get('view') === 'full'}
+            onFullViewChange={(enabled, replace = false) => {
+              const filters = new URLSearchParams(knowledgeFilters)
+              if (enabled) filters.set('view', 'full')
+              else filters.delete('view')
+              writeFilterFragment(`knowledge?${filters}`, replace)
+            }}
             onSearch={value => writeFilterFragment(knowledgeListHref(value,
               { order: knowledgeOrder, project: knowledgeProject }).slice(1), false)}
             onOrder={value => writeFilterFragment(knowledgeListHref(knowledgeFilters.get('q'),
