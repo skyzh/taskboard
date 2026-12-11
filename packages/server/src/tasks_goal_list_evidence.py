@@ -4,6 +4,7 @@ import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_goals as goals
 import tasks_profiles as profiles
+import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
 
@@ -25,7 +26,7 @@ def ensure_indexes(db):
 
 def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
                    goal_id=None, task_id=None, native_assessment=False, completion_window=None,
-                   pending_before=None, goal_ids=None):
+                   pending_before=None, goal_ids=None, portal_roster=None):
     goal_scope, goal_args = ring1.visibility(db, "goal.project", principal)
     anchor_scope, anchor_args = ring1.visibility(db, "anchor.project_prefix", principal)
     scope_args = []
@@ -36,6 +37,14 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
     if owner is not None:
         scope.append("subject.owner = ?")
         scope_args.append(owner)
+    if portal_roster is not None:
+        roster_filter = "subject.project <> ?"
+        scope_args.append(projects.DEFAULT)
+        if portal_roster:
+            marks = ", ".join("?" for _ in portal_roster)
+            roster_filter += f" OR subject.owner IN ({marks})"
+            scope_args.extend(portal_roster)
+        scope.append(roster_filter)
     if native_assessment:
         goal_scope += " AND goal.legacy_task_id IS NULL"
     if goal_id is not None:
@@ -315,14 +324,23 @@ def goal_health(db, goal, principal, today):
     }
 
 
-def recent_activity(db, project, principal, *, owner, watched_ids, limit, base, event_evidence):
-    query, args = _receipt_query(db, project, principal, owner=owner, watched_ids=watched_ids, originals=True)
+def recent_activity(db, project, principal, *, owner, watched_ids, limit, base, event_evidence, portal_roster=None):
+    query, args = _receipt_query(db, project, principal, owner=owner, watched_ids=watched_ids, originals=True,
+                                 portal_roster=portal_roster)
     order = ledger.event_time_sql("at")
     rows = db.execute(f"""
         {query} SELECT * FROM candidates WHERE run_kind IS NOT NULL OR goal_state IS NOT NULL
         ORDER BY {order} DESC, id DESC LIMIT ?
     """, (*args, limit)).fetchall()
-    evidence = event_evidence(rows)
+    # A portal can see that the Goal stopped without receiving the signed Decision receipt.
+    state_only = {row["id"] for row in rows
+                  if principal is None and row["action"] == "log" and row["goal_state"] == "stopped"}
+    evidence = event_evidence(row for row in rows if row["id"] not in state_only)
+    for row in rows:
+        if row["id"] in state_only:
+            evidence[row["id"]] = {
+                "event_id": None, "actor": None, "actor_profile": None, "at": row["at"], "note": "", "url": None,
+            }
     owners = profiles.visible_by_keys(db, (row["owner"] for row in rows if row["owner"]), base)
     return [
         {

@@ -1261,7 +1261,7 @@ def presented_reviews(db, goal, principal, *, before, limit, event_evidence, eve
     selected = rows[:limit] if event_id is None else rows
     events = _goal_activity(db, goal, principal, tuple({
         row["completed_event_id"] for row in selected if row["completed_event_id"] is not None
-    }), allow_native=event_id is not None)
+    }), allow_native=True)
     imported = review_import.review_events(db, goal, principal, tuple({
         row["completed_event_id"] for row in selected
         if row["key"].startswith("recurring-review:R-") and row["completed_event_id"] is not None
@@ -1329,7 +1329,7 @@ def _final_stop(db, goal, principal, event_evidence):
 def presented_outcome(db, goal, principal, event_evidence):
     if goal["state"] == "open" or goal["legacy_task_id"] is None:
         return None
-    if (goal["state"] == "stopped" and "legacy_work_ids" not in goal.keys()
+    if (principal is not None and goal["state"] == "stopped" and "legacy_work_ids" not in goal.keys()
             and (stop := _final_stop(db, goal, principal, event_evidence)) is not None):
         return stop
     event_id = goal["legacy_disposition_event_id"]
