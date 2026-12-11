@@ -684,9 +684,9 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
     details: <LinkedWorkDetails work={item} dependency={dependencies.get(item.ticket)} />,
   }))
   const relationships = [...manualRelationshipRows(goal), ...linkedWork]
-  const workDependencies = dependencies.size > 0 && <details>
+  const workDependencies = linkedWork.length > 0 && <details>
     <summary>Linked work dependencies</summary>
-    <DependencyGraph items={goal.linked_work_dependencies} contributors={work} />
+    <DependencyGraph items={goal.linked_work_dependencies || []} contributors={work} />
   </details>
   const body = graph ? <>
     {!goal.ticket && <h1 id="reports">{title}</h1>}
@@ -971,7 +971,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
     {navigationTicket && <TicketDetailNavigation ticket={navigationTicket}
       currentHref={ticketDetailHref(navigationTicket, detailContext, project)}
-      hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" graphHref={graph ? graphHref : undefined} graph={graph} />}
+      hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" />}
     {selected ? !sharedTicketHeading && backLink
       : from && <BackLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>
         Back to Reports

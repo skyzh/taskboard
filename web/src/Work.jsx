@@ -902,8 +902,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const heading = <>
       {!knowledge && (task || showPendingTicketNavigation(detail)) && (
         <TicketDetailNavigation ticket={task?.key || id} currentHref={currentHref} hasGoal={task ? Boolean(record.goal_ticket) : undefined}
-          current={history ? 'history' : progression ? 'progression' : 'ticket'}
-          graphHref={showGraph ? graphHref : undefined} graph={showGraph} />
+          current={history ? 'history' : progression ? 'progression' : 'ticket'} />
       )}
       <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} longTitle={longTicketTitle}
         goalLabel={!knowledge && record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}

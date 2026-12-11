@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
-import { BoardLink, NavigationLink } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { useLoadedPages, useResource } from './data.js'
 import { entryHref } from './Knowledge.jsx'
 import { MarkdownInline } from './Markdown.jsx'
@@ -98,7 +98,7 @@ export function RecordRelationships({ relationships, ready = true, graphHref, ed
       <h2 id={heading}>Relationships</h2>
       <div className="record-relationship-heading-actions">
         {graphHref && <NavigationLink id="record-relationships" className="record-graph-open"
-          href={graphHref}>Open graph</NavigationLink>}
+          href={graphHref}><NavigationLabel>Open graph</NavigationLabel></NavigationLink>}
         {actionsVisible && editor.canAdd && <button ref={add} type="button"
           onClick={event => setDraft({ opener: event.currentTarget })}>Add relationship</button>}
       </div>
@@ -139,7 +139,9 @@ export function RecordGraph({ focal, relationships, ready, children }) {
   })
   return <div className="record-graph">
     <NavigationLink id="record-graph" className="record-graph-open"
-      href={`${focal.url}&section=record-relationships`}>Back to detail</NavigationLink>
+      href={`${focal.url}&section=record-relationships`}>
+      <NavigationLabel>Back to detail</NavigationLabel>
+    </NavigationLink>
     {nodes.size > 0 && <Suspense fallback={<ResourceStatus resource={{ pending: true }} label="relationship graph" />}>
       <GraphStage controls data={{ center: graphNode(focal), nodes: [...nodes.values()], edges, showKeys: true }} />
     </Suspense>}
