@@ -16,6 +16,7 @@ import { useFieldGuidance, WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
 import ParkingForm from './ParkingForm.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import { recordGraphHref, TicketRecordGraph } from './RecordGraph.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import { GoalReviewCadence, GoalReviewTime } from './Schedules.jsx'
@@ -764,8 +765,6 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     return () => observer.disconnect()
   }, [])
   const detail = useResource(`/tasks/${id}`, revision)
-  const activity = useLoadedPages(history ? null : `/tasks/${id}/activity`, progression ? { view: 'progression' } : {},
-    revision, activityPageOptions)
   const record = detail.data
   const task = record?.task
   const inlineRelatedTasks = record?.inline_related_tasks ?? record?.related_tasks
@@ -783,6 +782,10 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const project = typeof id === 'string' ? id.split('-')[0] : 'T'
   const taskProject = task?.key?.split('-')[0] || project
   const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
+  const canOpenGraph = Boolean(task && !knowledge && signedIn && !preview)
+  const showGraph = canOpenGraph && !history && !progression && new URLSearchParams(detailContext).get('graph') === 'true'
+  const activity = useLoadedPages(history || showGraph ? null : `/tasks/${id}/activity`,
+    progression ? { view: 'progression' } : {}, revision, activityPageOptions)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
   const canEditTicket = signedIn && !doneLocked
   const canLogKnowledge = knowledge && signedIn && !preview && !task.archived && record.can_log_activity
@@ -894,7 +897,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const heading = <>
       {!knowledge && (task || showPendingTicketNavigation(detail)) && (
         <TicketDetailNavigation ticket={task?.key || id} currentHref={currentHref} hasGoal={task ? Boolean(record.goal_ticket) : undefined}
-          current={history ? 'history' : progression ? 'progression' : 'ticket'} />
+          current={history ? 'history' : progression ? 'progression' : 'ticket'}
+          graphHref={canOpenGraph ? recordGraphHref(currentHref) : undefined} graph={showGraph} />
       )}
       <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} longTitle={longTicketTitle}
         goalLabel={!knowledge && record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
@@ -902,7 +906,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         backLink={knowledge && !fromSearch && !fromDecision
           ? <NavigationLink className="back-link" href={backHref}><NavigationLabel>{backLabel}</NavigationLabel></NavigationLink>
           : <BackLink className="back-link" href={backHref}>{backLabel}</BackLink>}
-        actions={<>
+        actions={!showGraph && <>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
           <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
             watchReference={taskLabel(id, task?.key)}
@@ -914,6 +918,13 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={inlineRelatedTasks} />
       </TicketDetailHeading>
   </>
+  if (showGraph) {
+    return <article ref={article} id={anchor.slice(1)} className="record-detail-frame task-detail"
+      aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
+      {heading}
+      <TicketRecordGraph record={record} detailHref={currentHref} revision={revision} />
+    </article>
+  }
   if (history && task) {
     return (
       <article ref={article} id={anchor.slice(1)} className="record-detail-frame task-detail" aria-label="History" tabIndex={-1}>

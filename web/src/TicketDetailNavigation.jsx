@@ -34,18 +34,19 @@ export function showPendingTicketNavigation(resource) {
   return Boolean(resource.pending || error) && ![401, 403, 404].includes(error?.status)
 }
 
-export default function TicketDetailNavigation({ ticket, currentHref, hasGoal, current }) {
+export default function TicketDetailNavigation({ ticket, currentHref, hasGoal, current, graphHref, graph }) {
   const board = useBoardLocation()
   const goal = hasGoal ?? Boolean(ticket && board?.location?.state?.goalTicket === ticket)
   const linkState = board && goal && ticket ? { state: { goalTicket: ticket } } : {}
   const views = [
     ['ticket', 'Ticket', currentHref],
     ...(goal ? [['goal', 'Goal', `${currentHref}&view=goal`]] : []),
+    ...(graphHref ? [['graph', 'Graph', graphHref]] : []),
     ['progression', 'Progression', `${currentHref}&view=progression`],
     ['history', 'History', historyHref(currentHref)],
   ]
   return <nav className="board-section-views ticket-detail-navigation" aria-label="Ticket views">
-    {views.map(([key, label, href]) => key === current
+    {views.map(([key, label, href]) => key === (graph ? 'graph' : current)
       ? <span key={key} className="navigation-link" aria-current="page"><NavigationLabel>{label}</NavigationLabel></span>
       : <NavigationLink key={key} href={href} {...linkState}><NavigationLabel>{label}</NavigationLabel></NavigationLink>)}
   </nav>

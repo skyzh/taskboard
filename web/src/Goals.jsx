@@ -16,6 +16,7 @@ import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './proje
 import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import { RecordGraph, recordGraphHref } from './RecordGraph.jsx'
 import OverviewListRow from './OverviewListRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
@@ -637,7 +638,7 @@ function GoalOwnership({ goal, path, revision, refreshing, open, onChanged, onTr
 }
 
 function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, onTransferred, activity, evidence,
-  signedIn, backLink, activityEvent }) {
+  signedIn, backLink, activityEvent, graph, detailHref }) {
   useContentTitle(goal.title)
   const [ownershipOpen, setOwnershipOpen] = useState(false)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
@@ -667,7 +668,18 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
     {canTransfer && <EditToggle label="Edit Goal" active={ownershipOpen}
       onToggle={() => setOwnershipOpen(open => !open)} />}
   </div>
-  const body = <div className="goal-detail">
+  const body = graph ? <RecordGraph focal={{ key: goal.ticket, title: goal.title, url: detailHref }}
+    relationships={(goal.linked_work || []).map(work => ({
+      label: 'Supported by',
+      node: { key: work.ticket, title: work.title, url: taskHref(work.ticket) },
+    }))}>
+    {dependencies.size > 0 && <details>
+      <summary>Linked work dependencies</summary>
+      <DependencyGraph items={goal.linked_work_dependencies} contributors={goal.linked_work.map(work => ({
+        key: work.ticket, title: work.title, state: work.state, url: taskHref(work.ticket),
+      }))} />
+    </details>}
+  </RecordGraph> : <div className="goal-detail">
     <div className="goal-detail-primary">
       <section className="goal-section schedule-panel" aria-label="Goal outcome"
         id={missingActivity ? activityAnchor : undefined} tabIndex={missingActivity ? -1 : undefined}>
@@ -731,7 +743,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
     </aside>}
   </div>
   return goal.ticket ? <>
-    <TicketDetailHeading ticket={goal.ticket} backLink={backLink} actions={actions || undefined}
+    <TicketDetailHeading ticket={goal.ticket} backLink={backLink} actions={graph ? undefined : actions || undefined}
       titleId={path.startsWith('/tasks/') ? `task-${goal.ticket}` : 'reports'}
       longTitle={goal.title.length >= 70}>{title}</TicketDetailHeading>
     {body}
@@ -924,6 +936,10 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     returnFocus.current = { href: link.getAttribute('href'), record, listHref, offset: link.getBoundingClientRect().top }
   }
   const context = new URLSearchParams(detailContext)
+  const detailHref = showsDetail && detail.ticket
+    ? `${ticketDetailHref(detail.ticket, context, project)}&view=goal` : undefined
+  const graphHref = signedIn && detailHref ? recordGraphHref(detailHref) : undefined
+  const graph = Boolean(graphHref && context.get('graph') === 'true')
   const fromSearch = ticketSearchOrigin(context)
   const fromDecision = context.has('decision-request')
   const backLink = <BackLink className="back-link" href={fromSearch ? searchHref(fromSearch)
@@ -946,7 +962,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
     {navigationTicket && <TicketDetailNavigation ticket={navigationTicket}
       currentHref={ticketDetailHref(navigationTicket, detailContext, project)}
-      hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" />}
+      hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" graphHref={graphHref} graph={graph} />}
     {selected ? !sharedTicketHeading && backLink
       : from && <BackLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>
         Back to Reports
@@ -960,7 +976,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
     {showsDetail && <GoalDetail key={detail.goal_id} goal={detail} projectName={projectName(detail.project)} path={path}
       revision={revision} refreshing={page.pending} onChanged={page.retry} onTransferred={refreshTransferredGoal}
-      activity={activity} evidence={evidence} signedIn={signedIn} backLink={backLink} activityEvent={activityEvent} />}
+      activity={activity} evidence={evidence} signedIn={signedIn} backLink={backLink} activityEvent={activityEvent}
+      graph={graph} detailHref={detailHref} />}
     {fallbackTicket && <>
       <TicketDetailHeading ticket={ticket} backLink={backLink} titleId={`task-${ticket}`}
         longTitle={fallbackTicket.title.length >= 70}>

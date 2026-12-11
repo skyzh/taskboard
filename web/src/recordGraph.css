@@ -1,0 +1,123 @@
+.record-graph {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+  padding-block: 1rem;
+}
+
+.record-graph h2 {
+  margin: 0;
+}
+
+.record-graph-focal {
+  justify-self: center;
+  inline-size: min(100%, 23rem);
+}
+
+.record-graph-node {
+  display: grid;
+  gap: .35rem;
+  align-content: center;
+  padding: .8rem 1rem;
+  min-block-size: 3.75rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--wash);
+  overflow-wrap: anywhere;
+}
+
+.record-graph-focal .record-graph-node {
+  border-color: currentColor;
+  text-align: center;
+}
+
+.record-graph-branches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .8rem;
+  margin: 0;
+  padding: 0;
+  border-block-start: 1px solid var(--line);
+  list-style: none;
+}
+
+.record-graph-branches > li {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.record-graph-edge {
+  align-self: center;
+  padding-block-end: .4rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.record-graph-edge::before {
+  display: block;
+  inline-size: 1px;
+  block-size: .6rem;
+  margin: 0 auto .25rem;
+  background: var(--line);
+  content: '';
+}
+
+.record-graph-focal:has(+ .record-graph-branches) {
+  position: relative;
+}
+
+.record-graph-focal:has(+ .record-graph-branches)::after {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 50%;
+  inline-size: 1px;
+  block-size: 1rem;
+  background: var(--line);
+  content: '';
+}
+
+.record-graph-step {
+  padding: .35rem .75rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .record-graph-branches {
+    grid-template-columns: minmax(0, 1fr);
+    position: relative;
+    border: 0;
+    padding-inline-start: 1rem;
+  }
+
+  .record-graph-branches::before {
+    position: absolute;
+    inset-block: 0 1.4rem;
+    inset-inline-start: 0;
+    inline-size: 1px;
+    background: var(--line);
+    content: '';
+  }
+
+  .record-graph-focal:has(+ .record-graph-branches)::after {
+    inset-inline-start: 0;
+    inline-size: 50%;
+    border-block-end: 1px solid var(--line);
+    border-inline-end: 1px solid var(--line);
+    background: none;
+  }
+
+  .record-graph-edge {
+    display: flex;
+    align-self: start;
+    align-items: center;
+    text-align: start;
+  }
+
+  .record-graph-edge::before {
+    flex: none;
+    inline-size: .8rem;
+    block-size: 1px;
+    margin: 0 .2rem 0 -1rem;
+  }
+}
