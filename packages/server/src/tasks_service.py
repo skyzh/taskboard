@@ -4357,13 +4357,20 @@ def create_app(
             } if profile else None
         return items
 
+    def portal_goal_roster(connection, principal, project):
+        if principal is None and (project is None or project == projects.DEFAULT) and project_roster is not None:
+            return projects.roster_owners(connection, projects.writer_roster(connection, project_roster))
+        return None
+
+    def goal_evidence_visible(goal, roster):
+        return roster is None or goal["project"] != projects.DEFAULT or goal["owner"] in roster
+
     def public_goal_list_health(connection, items, native_goal_ids):
         owners_by_project = {}
         for item in items:
             owners_by_project.setdefault(item["project"], set()).add(item["owner"])
         if project_roster is not None and projects.DEFAULT in owners_by_project:
-            writers = projects.writer_roster(connection, project_roster)
-            owners_by_project[projects.DEFAULT].intersection_update(projects.roster_owners(connection, writers))
+            owners_by_project[projects.DEFAULT].intersection_update(portal_goal_roster(connection, None, projects.DEFAULT))
         visible = {
             (prefix, goal["ticket"]): goal
             for prefix, owners in owners_by_project.items()
@@ -4382,15 +4389,11 @@ def create_app(
             return []
         if principal is not None or portal_reader:
             items = query(connection).goal_list_rows(records, project, owner=owner, answer_projection=projection)
-            if principal is None and project_roster is not None and any(
-                item["project"] == projects.DEFAULT for item in items
-            ):
-                writers = projects.writer_roster(connection, project_roster)
-                visible_owners = set(projects.roster_owners(connection, writers))
-                for item in items:
-                    if item["project"] == projects.DEFAULT and item["owner"] not in visible_owners:
-                        item.update(health_status=None, assessment=None, latest_review=None)
-                        item.pop("lifecycle_evidence", None)
+            roster = portal_goal_roster(connection, principal, project)
+            for item in items:
+                if not goal_evidence_visible(item, roster):
+                    item.update(health_status=None, assessment=None, latest_review=None)
+                    item.pop("lifecycle_evidence", None)
             return present_goal_owner_profiles(connection, items)
         now = goal_outcomes.outcome_timestamp()
         native_goal_ids = {goal["goal_id"] for goal in records if goal["legacy_task_id"] is None}
@@ -4493,7 +4496,9 @@ def create_app(
                 )
                 if result["can_transfer_owner"]:
                     result["owner_transfer_advisory"] = goal_outcomes.owner_transfer_advisory(goal, principal)
-            if signed or portal_reader:
+            if signed or (portal_reader and goal_evidence_visible(
+                goal, portal_goal_roster(connection, principal, goal["project"]),
+            )):
                 today = now.astimezone(goals.PACIFIC).date().isoformat()
                 result.update(goal_list_evidence.goal_health(connection, goal, principal, today))
                 result["outcome"] = goal_outcomes.presented_outcome(connection, goal, principal, evidence)
@@ -4539,6 +4544,8 @@ def create_app(
                 raise RequestError("Provide a cursor returned by this goal's Review history.") from None
         with tasks_storage.read(db()) as connection:
             goal = visible_outcome_goal(connection, principal, goal_id, ticket=ticket)
+            if not goal_evidence_visible(goal, portal_goal_roster(connection, principal, goal["project"])):
+                raise NotFound()
             if before is not None and source != goal["goal_id"]:
                 raise RequestError("Provide a cursor returned by this goal's Review history.")
             return goal_outcomes.presented_reviews(
@@ -6515,6 +6522,7 @@ def create_app(
                     watched = tuple(item["id"] for item in result["items"]) if watching else None
                     result["recent_activity"] = goal_list_evidence.recent_activity(
                         connection, project, principal, owner=owner, watched_ids=watched, limit=limit, base=base,
+                        portal_roster=portal_goal_roster(connection, principal, project),
                         event_evidence=partial(summaries.goal_event_evidence, answer_projection=projection),
                     ) if principal is not None or portal_reader else []
                 return result
@@ -8751,7 +8759,7 @@ def create_app(
         for goal in present_goal_list(connection, records, project, principal, projection, owner=owner):
             item = {field: goal[field] for field in fields}
             item["idle_advance"] = {"enabled": goal["idle_advance"]["enabled"]}
-            if principal is None and item["assessment"] is not None:
+            if principal is None and not portal_reader and item["assessment"] is not None:
                 item["assessment"] = {"status": item["assessment"]["status"]}
             items.append(item)
         mapped = {record["legacy_task_id"]: item for record, item in zip(records, items)
@@ -8761,7 +8769,7 @@ def create_app(
             if row["id"] not in mapped:
                 originals.setdefault(row["project_prefix"], []).append(row["id"])
         fallback = {item["id"]: item for prefix, ids in originals.items()
-                    for item in board.goal_activity(prefix, goal_ids=ids)["items"]}
+                    for item in board.goal_activity(prefix, goal_ids=ids, include_public_evidence=portal_reader)["items"]}
         rows = {}
         modes = {"standing": "standing-goal", "original": "goal", "milestone": "milestone"}
         for row in legacy:
@@ -8826,7 +8834,7 @@ def create_app(
                     ]
                 return info
 
-        return compatible_answer_read(render) if principal is not None else render(None)
+        return compatible_answer_read(render) if principal is not None or portal_reader else render(None)
 
     def postboard_ticket_ids(connection, project, references):
         if not isinstance(references, list) or len(references) > 50:

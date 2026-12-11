@@ -1073,6 +1073,17 @@ def replay_goal_detail_evidence(test, board, app, connect):
     test.assertIn((final["result"]["event_id"], "review"), {(item["event_id"], item["kind"]) for item in rail})
     test.assertIn((answer["answered_event_id"], "stopped"), {(item["event_id"], item["state"]) for item in rail})
     test.assertNotIn("Finished the unrelated check.", json.dumps(rail))
+    portal = app.test_client()
+    portal_rail = board.call(portal, "/api/v1/reports/goal-activity", query_string={
+        "project": "T", "include_recent": "true", "limit": 100,
+    }).json["recent_activity"]
+    portal_stop = next(item for item in portal_rail if item["goal_id"] == "G-1" and item["state"] == "stopped")
+    test.assertEqual((portal_stop["event_id"], portal_stop["actor"], portal_stop["url"], portal_stop["note"]),
+                     (None, None, None, ""))
+    test.assertIsNone(board.call(portal, active_path).json["outcome"])
+    portal_report = board.call(portal, reviews_path, query_string={"event_id": report["event_id"]}).json["items"][0]
+    test.assertEqual(portal_report["result"]["note"], "Exact final Review report.")
+    test.assertIsNone(portal_report.get("final_report_decision"))
     board.action(owner, "delete-activity", {"id": "T-1", "event": legacy["event_id"]})
     test.assertEqual(board.call(viewer, reviews_path, query_string={"event_id": legacy["event_id"]}).json,
                      {"items": [], "next_cursor": None})
@@ -1943,7 +1954,7 @@ class GoalDetailEvidenceTest(TestCase):
         with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
             board.action(owner, "save-goal", {"kind": "standing", "summary": "Roster check"})
             board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
-            board.action(owner, "complete-goal-occurrence", {
+            receipt = board.action(owner, "complete-goal-occurrence", {
                 "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Signed review.",
                 "assessment": assessment,
             })
@@ -1952,11 +1963,21 @@ class GoalDetailEvidenceTest(TestCase):
         before, = board.call(app.test_client(), "/api/v1/goals").json["items"]
         self.assertEqual(before["health_status"], "at_risk")
         restricted = board.app(portal_reader=True, project_roster={})
-        after, = board.call(restricted.test_client(), "/api/v1/goals").json["items"]
+        portal = restricted.test_client()
+        after, = board.call(portal, "/api/v1/goals").json["items"]
         self.assertEqual(after["goal_id"], before["goal_id"])
         self.assertEqual((after["health_status"], after["assessment"]), (None, None))
         self.assertNotIn(assessment["reason"], json.dumps(after))
-        report = board.call(restricted.test_client(), "/api/v1/reports", query_string={"view": "all"}).json
+        detail = board.call(portal, "/api/v1/tasks/T-1/goal").json
+        self.assertNotIn("reviews", detail)
+        self.assertIsNone(detail.get("assessment"))
+        for path in (f"/api/v1/goals/{before['goal_id']}/reviews", "/api/v1/tasks/T-1/goal/reviews"):
+            board.call(portal, path, query_string={"event_id": receipt["event_id"]}, status=404)
+        for scope in ({"project": "T"}, {"scope": "all"}):
+            query = {**scope, "include_recent": "true"}
+            recent = board.call(portal, "/api/v1/reports/goal-activity", query_string=query).json["recent_activity"]
+            self.assertEqual(recent, [])
+        report = board.call(portal, "/api/v1/reports", query_string={"view": "all"}).json
         self.assertEqual(report["items"], [])
 
     def test_signed_goal_activity_metadata(self):

@@ -453,11 +453,14 @@ Portal readers on the private-network board can view public Goal rows at
 `/api/v1/tasks/{ticket}/goal` includes a Review page. Append `/reviews` to
 either detail route to page with `before` and `limit` or look up a completed
 Review by `event_id`. The server scopes the Goal and the evidence records
-to the reader's visible projects.
+to the reader's visible projects and applies the configured default-project
+roster to portal Goal evidence. Agent Goals show the same scoped Review and
+assessment fields in their summary rows.
 
 Use `GET /api/v1/reports/goal-activity?include_recent=true` with the existing
-project and owner filters to read Recent Goal Activity. Watching, work
-settings, and Goal mutations still require a session.
+project and owner filters to read Recent Goal Activity. A final Stop can
+appear as a state update that links to the Goal. Its Decision receipt,
+watching, work settings, and Goal mutations require a signed session.
 
 ## Manual ticket and Goal relationships
 

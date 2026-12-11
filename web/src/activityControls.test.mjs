@@ -2383,15 +2383,17 @@ test('Goals filter owners and carry the signed activity into the matching goal d
 test('Goals shows scoped recent activity to signed-in and portal readers', () => {
   const goal = { goal_id: 'G-42', ticket: 'T-42', project: 'T', state: 'open', owner: 'Avery', title: 'Improve handoffs' }
   const recent = { kind: 'review', goal_id: goal.goal_id, event_id: 28, title: goal.title, note: 'The shared handoff passed.' }
+  const stopped = { kind: 'state', state: 'stopped', goal_id: goal.goal_id, event_id: null, title: goal.title }
   fixture.state = []
   fixture.resources = {
     '/goals?project=T': { data: { items: [goal] } },
-    '/reports/goal-activity?project=T&include_recent=true&limit=20': { data: { items: [], recent_activity: [recent] } },
+    '/reports/goal-activity?project=T&include_recent=true&limit=20': { data: { items: [], recent_activity: [recent, stopped] } },
   }
   for (const signedIn of [true, false]) {
     const markup = renderToStaticMarkup(React.createElement(Goals, { project: 'T', signedIn }))
     assert.match(markup, /Recent Goal activity/)
     assert.match(markup, /href="#task-T-42\?view=goal&amp;project=T&amp;goal-event=28"/)
+    assert.match(markup, /class="activity-result"><a href="#task-T-42\?view=goal&amp;project=T">Improve handoffs<\/a>/)
     assert.match(markup, /The shared handoff passed\./)
   }
 })

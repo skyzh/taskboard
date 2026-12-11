@@ -779,7 +779,8 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
             : goalHref + '&' + new URLSearchParams({ 'goal-event': item.event_id })
         }
         const [label, Icon] = recentKinds[item.kind]
-        return <li className="event-row ticket-event-row goal-activity-row" key={`${item.goal_id || item.legacy_ticket}:${item.event_id}`}>
+        return <li className="event-row ticket-event-row goal-activity-row"
+          key={`${item.goal_id || item.legacy_ticket}:${item.event_id ?? `${item.kind}:${item.state}:${item.at}`}`}>
           <InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>
           <div className="ticket-event-content">
             <h3 className="activity-result"><BoardLink href={href}><MarkdownInline text={item.title} links={false} /></BoardLink></h3>

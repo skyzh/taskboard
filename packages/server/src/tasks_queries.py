@@ -4199,7 +4199,8 @@ class BoardQueries:
         health = {summary["ticket"]: summary for group in summaries.values() for summary in group}
         latest_reviews = {}
         if include_evidence:
-            receipts = goal_cadence.completed_schedule_reviews(self.db, tuple(goals_by_id), limit=1, visible_only=True)
+            review_ids = tuple(number for number, row in goals_by_id.items() if row["owner"] in health_owners)
+            receipts = goal_cadence.completed_schedule_reviews(self.db, review_ids, limit=1, visible_only=True)
             evidence = self.goal_event_evidence(receipts)
             latest_reviews = {
                 receipt["task_id"]: {key: evidence[receipt["id"]][key] for key in ("event_id", "at", "note", "url")}
@@ -4216,11 +4217,13 @@ class BoardQueries:
             row["health_status"] = summary.get("health_status")
             if include_evidence:
                 row.update(assessment=assessment, latest_review=latest_reviews.get(number))
+                if owner not in health_owners:
+                    row.pop("last_activity_at", None)
                 row["priority"] = task_rows[number]["priority"]
                 row["advance_mode"] = "idle" if (
                     row["state"] == "open" and goals.active_exploration_criterion(self.db, number) is not None
                 ) else None
-                if row["state"] == "open" and not row["latest_review"] and not assessment:
+                if owner in health_owners and row["state"] == "open" and not row["latest_review"] and not assessment:
                     row["first_review_at"] = goal_cadence.first_ticket_review_at(self.db, task_rows[number])
             elif assessment is not None:
                 row["assessment"] = {"status": assessment["status"]}
