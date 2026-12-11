@@ -631,19 +631,20 @@ function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink,
     dialog.current.scrollTop = 0
   }
 
-  function rememberGraphLink(event) {
-    const link = event.target.closest('a[data-graph-node]')
-    if (!link || event.defaultPrevented || event.button !== 0
+  function rememberGraphLink(event, cursors) {
+    if (event.defaultPrevented || event.button !== 0
       || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const link = event.currentTarget
     saveKnowledgeView({ link: {
       node: link.dataset.graphNode,
+      cursors,
       dialogScroll: dialog.current.scrollTop,
       listScroll: link.closest('ul').scrollTop,
     } })
   }
 
   return <dialog className="knowledge-full-view" ref={dialog} aria-labelledby={heading}
-    onClickCapture={rememberGraphLink} onCancel={event => { event.preventDefault(); onClose() }}>
+    onCancel={event => { event.preventDefault(); onClose() }}>
     <header className="knowledge-full-heading">
       <div>
         <h2 id={heading}><MarkdownInline text={item.title} links={false} /></h2>
@@ -661,7 +662,8 @@ function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink,
     {verified && <div className="knowledge-full-tabs">
       <SegmentedControl label="Entry view" value={mode} options={fullViewModes} onChange={changeMode} />
     </div>}
-    {mode === 'graph' ? <KnowledgeRelationships entry={item.key} revision={revision} fullView restoreLink={view.link} />
+    {mode === 'graph' ? <KnowledgeRelationships entry={item.key} revision={revision} fullView
+      onNavigate={rememberGraphLink} restoreLink={view.link} />
       : <article className="knowledge-full-reading">
         <KnowledgeReading item={item} listHref={listHref} ticketLink={ticketLink} />
         <KnowledgeAreaEntries item={item} areaOrder={areaOrder} entryLink={entryLink} />

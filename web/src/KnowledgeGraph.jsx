@@ -126,14 +126,15 @@ export function KnowledgeGraphDialog({ label, closeLabel, onClose, children, glo
   </dialog>
 }
 
-export function useGraphPage(path, filters, field, revision) {
-  const [cursors, setCursors] = useState([])
-  const [paged, setPaged] = useState(false)
+export function useGraphPage(path, filters, field, revision, initialCursors = []) {
+  const [cursors, setCursors] = useState(initialCursors)
+  const [paged, setPaged] = useState(initialCursors.length > 0)
   const resource = useResource(queryPath(path, { ...filters, [field]: cursors.at(-1) }), revision)
   const next = resource.data?.[`next_${field}`]
   return {
     resource,
     paged,
+    cursors,
     previous: cursors.length ? () => setCursors(values => values.slice(0, -1)) : null,
     next: next ? () => {
       setPaged(true)
@@ -150,8 +151,8 @@ export function GraphPageButtons({ page, label }) {
   </div>
 }
 
-export default function KnowledgeGraph({ entry, revision, fullView, restoreLink }) {
-  const page = useGraphPage(`/knowledge/${encodeURIComponent(entry)}/relationships`, {}, 'after', revision)
+export default function KnowledgeGraph({ entry, revision, fullView, onNavigate, restoreLink }) {
+  const page = useGraphPage(`/knowledge/${encodeURIComponent(entry)}/relationships`, {}, 'after', revision, restoreLink?.cursors)
   const { resource } = page
   const { data } = resource
   const [expanded, setExpanded] = useState(false)
@@ -162,7 +163,8 @@ export default function KnowledgeGraph({ entry, revision, fullView, restoreLink 
   }
   const content = <>
     <ResourceStatus resource={resource} label="relationships" />
-    {data && (data.nodes.length ? <GraphStage data={data} expanded={expanded} showList={fullView} restoreLink={restoreLink} />
+    {data && (data.nodes.length ? <GraphStage data={data} expanded={expanded} showList={fullView} restoreLink={restoreLink}
+      onNavigate={onNavigate ? event => onNavigate(event, page.cursors) : undefined} />
       : <p className="section-message">No visible relationships.</p>)}
     <GraphPageButtons page={page} label="relationships" />
   </>
