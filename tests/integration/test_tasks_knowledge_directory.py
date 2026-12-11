@@ -108,14 +108,13 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
     test.assertEqual(keys(listing(project="OPS", area="Storage", q="alpha")), [alpha])
     test.assertEqual(keys(listing(project="OPS", area="Storage/Latency")), [nested_child, nested_index])
     test.assertEqual([row["key"] for row in listing(entry=nested_index)["items"][0]["area_entries"]], [nested_child])
-    public_entry = listing(anonymous, entry=nested_index)["items"][0]["area_entries"]
     with open_board() as db, write(db):
         number = projects.resolve(db, nested_child)
         ledger.record(db, number, "log", manager_id, "done", "Internal fixture note.", None, [],
                       at="2099-01-01T00:00:00Z")
     signed_child, = listing(entry=nested_index)["items"][0]["area_entries"]
     test.assertEqual(signed_child["updated_at"], "2099-01-01T00:00:00Z")
-    test.assertEqual(listing(anonymous, entry=nested_index)["items"][0]["area_entries"], public_entry)
+    test.assertEqual(listing(anonymous, entry=nested_index)["items"][0]["area_entries"], [signed_child])
     test.assertEqual(listing(project="OPS", area="Storage/Unknown"), {"items": [], "next_cursor": None})
     test.assertEqual(keys(listing(project="OPS", area="storage")), [])
 
@@ -146,7 +145,7 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
     })
     test.assertEqual(counts(member, project="LAB"), {("LAB", "Storage"): 1, ("LAB", None): 1})
     board.call(manager, AREAS, query_string={"tree": "true", "project": "LAB"}, status=404)
-    board.call(anonymous, AREAS, query_string={"tree": "true"}, status=401)
+    test.assertEqual(counts(anonymous), counts(manager))
 
     old = listing(project="OPS")
     test.assertEqual(listing(project="OPS", unfiled="false"), old)
@@ -156,8 +155,8 @@ def replay_knowledge_directory_filters(test, board, app, open_board):
     for invalid in ({"area": ""}, {"area": " "}, {"unfiled": ""}, {"unfiled": "yes"},
                     {"area": "Storage", "unfiled": "true"}):
         listing(status=400, **invalid)
-    listing(anonymous, area="Storage", status=401)
-    listing(anonymous, unfiled="true", status=401)
+    test.assertEqual(keys(listing(anonymous, area="Storage")), keys(listing(area="Storage")))
+    test.assertEqual(keys(listing(anonymous, unfiled="true")), keys(listing(unfiled="true")))
 
     former_title = "Fictional former index"
     former_index = legacy_index(former_title, "Retired")

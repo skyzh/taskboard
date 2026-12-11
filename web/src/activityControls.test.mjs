@@ -52,7 +52,7 @@ let Stats
 let QueuedAsks
 let MyActivity
 let Knowledge
-let KnowledgeStageApply
+let KnowledgeStageReview
 let StageKnowledgeForm
 let StagedWork
 let knowledgeListHref
@@ -92,7 +92,7 @@ before(async () => {
         export { default as QueuedAsks } from './QueuedAsks.jsx'
         export { default as MyActivity } from './MyActivity.jsx'
         export { default as Knowledge, knowledgeListHref, StageKnowledgeForm, StagedWork } from './Knowledge.jsx'
-        export { KnowledgeStageApply } from './KnowledgeMaintenance.jsx'
+        export { KnowledgeStageReview } from './KnowledgeMaintenance.jsx'
         export { signInHref } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
         export { default as TicketDetailNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
@@ -169,7 +169,7 @@ before(async () => {
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
-    TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageApply,
+    TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageReview,
   } = module.exports)
 })
 
@@ -196,9 +196,11 @@ test('Knowledge areas show configured project names and preserve their index lin
     assert.match(view, /href="#knowledge\?scope=all&amp;entry=T-1323" aria-current="page"[^>]*>.*?<span>Index · Knowledge workflows<\/span>/)
     assert.match(view, /<summary>Access<span class="knowledge-folder-count"> \(0\)<\/span><\/summary>/)
     assert.match(view, /<summary>Unfiled<span class="knowledge-folder-count"> \(1\)<\/span><\/summary>/)
-    const publicView = renderToStaticMarkup(React.createElement(Knowledge, { ...props, verified: false, publicRead: true }))
-    assert.match(publicView, /href="#knowledge\?scope=all&amp;entry=SRE-17"[^>]*>.*?<span>Access<\/span>/)
-    assert.doesNotMatch(publicView, /<summary>Unfiled<\/summary>/)
+    const publicView = renderToStaticMarkup(React.createElement(Knowledge, {
+      ...props, entry: 'T-1323', verified: false, publicRead: true,
+    }))
+    const areaNavigation = /<nav[^>]+aria-label="Knowledge areas">.*?<\/nav>/s
+    assert.equal(publicView.match(areaNavigation)?.[0], view.match(areaNavigation)?.[0])
   } finally {
     delete fixture.resources[path]
     delete fixture.resources[path + '?tree=true']
@@ -267,7 +269,9 @@ test('Knowledge shows all accessible entries while preserving detail links and m
       ...props, verified: false, publicRead: true, entry: 'OPS-1',
     }))
     assert.match(publicEntry, /Runbook/)
-    assert.doesNotMatch(publicEntry, /Assigned to me|History|Change maintenance DRI|River|Knowledge prompt/)
+    assert.match(publicEntry, /History/)
+    assert.match(publicEntry, /Maintenance DRI.*River/)
+    assert.doesNotMatch(publicEntry, /Assigned to me|Change maintenance DRI|Knowledge prompt/)
   } finally {
     delete fixture.pages['/knowledge']
     fixture.state = []
@@ -351,7 +355,8 @@ test('Knowledge shows writer controls without granting withdrawal or archive rig
     assert.match(maintainer, /Withdraw proposal/)
     assert.match(maintainer, />Archive</)
     const archived = render({}, { archived: true })
-    assert.doesNotMatch(archived, /File in a Knowledge area|Change maintenance DRI|Review proposal from|Record Checkpoint/)
+    assert.match(archived, /Review proposal from OPS-4/)
+    assert.doesNotMatch(archived, /File in a Knowledge area|Change maintenance DRI|Apply proposal|Record Checkpoint/)
     const preview = render({ preview: true })
     assert.doesNotMatch(preview, /File in a Knowledge area|Change maintenance DRI|Review proposal from|Record Checkpoint/)
     const projects = [{ prefix: 'OPS', title: 'Operations', can_reconcile_knowledge: true },
@@ -368,13 +373,71 @@ test('Knowledge shows writer controls without granting withdrawal or archive rig
   }
 })
 
+test('the public Brain detail reuses record links, relationships, activity and version history without edits', () => {
+  const entry = {
+    id: 3, key: 'OPS-3', project: 'OPS', title: 'Shared guide', summary: 'Current procedure',
+    maintenance_dri: { name: 'River' }, can_assign_maintenance_dri: true, can_add_activity: true,
+    last_activity: { id: 21, label: 'Procedure updated', at: '2026-12-10T18:30:00Z' },
+    staged_work: [{ entry: 'OPS-3', source: 'OPS-5', staged_event_id: 31 }],
+  }
+  const task = { ...entry, record_kind: 'knowledge' }
+  const support = {
+    related: [{ id: 'OPS-4', type: 'ticket', title: 'Published follow-up' }], sources: [],
+  }
+  const event = {
+    ...entry.last_activity, task_id: entry.id, task_key: entry.key, task_title: entry.title,
+    action: 'log', actor: 'River', note: 'Visible activity',
+  }
+  const detail = '/tasks/OPS-3?knowledge_support=true'
+  const activity = '/tasks/OPS-3/activity'
+  const version = '/tasks/OPS-3/history/21'
+  const props = {
+    session: { data: { actor: { kind: 'portal' } } }, publicRead: true, search: 'Shared',
+    entry: entry.key, project: 'OPS', RecordTools: KnowledgeRecordTools, onFullViewChange() {},
+  }
+  fixture.pages['/knowledge'] = { data: { items: [entry] } }
+  fixture.pages[activity] = { data: { items: [event] } }
+  fixture.resources[detail] = { data: { task, knowledge_support: support, can_log_activity: true, can_edit_details: true } }
+  fixture.resources[version] = { data: { event, title: entry.title, brief: 'Prior procedure' } }
+  fixture.resources['/tasks/OPS-4'] = { data: {
+    task: { key: 'OPS-4', title: 'Published follow-up', state: 'done' }, brief: 'Public ticket context',
+  } }
+  try {
+    const current = renderToStaticMarkup(React.createElement(Knowledge, props))
+    assert.match(current, /Global graph/)
+    assert.match(current, /Maintenance DRI <strong>River<\/strong>/)
+    assert.match(current, /Procedure updated/)
+    assert.match(current, /history=all/)
+    assert.match(current, /Open full screen/)
+    assert.match(current, /ticket=OPS-4[^>]*>[^<]*<span class="ticket-id">OPS-4<\/span> Published follow-up/)
+    assert.match(current, /Visible activity/)
+    assert.match(current, /Review proposal from OPS-5/)
+    assert.doesNotMatch(current, /Apply proposal|Withdraw proposal|Edit knowledge entry|Change maintenance DRI|Record Checkpoint/)
+
+    const history = renderToStaticMarkup(React.createElement(Knowledge, { ...props, history: '21' }))
+    assert.match(history, /History for OPS-3/)
+    assert.match(history, /Prior procedure/)
+    assert.match(history, /Version timeline/)
+    assert.match(history, /Back to current version/)
+    const linked = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: undefined, ticket: 'OPS-4' }))
+    assert.match(linked, /Public ticket context/)
+    assert.match(linked, /Open full ticket/)
+  } finally {
+    delete fixture.pages['/knowledge']
+    delete fixture.pages[activity]
+    delete fixture.resources[detail]
+    delete fixture.resources[version]
+    delete fixture.resources['/tasks/OPS-4']
+  }
+})
+
 test('exact Knowledge review shows the proposed brief and withholds Apply for a conflict', () => {
   const path = '/knowledge/OPS-3/stages/31'
   const props = { change: { entry: 'OPS-3', source: 'OPS-4', staged_event_id: 31 } }
-  function render(data) {
+  function render(data, canApply = true) {
     fixture.state = [true]
     fixture.resources[path] = { data }
-    return renderToStaticMarkup(React.createElement(KnowledgeStageApply, props))
+    return renderToStaticMarkup(React.createElement(KnowledgeStageReview, { ...props, canApply }))
   }
   try {
     const review = { current_brief: 'Current procedure', proposed_brief: 'Proposed procedure', entry_revision: 28 }
@@ -386,6 +449,10 @@ test('exact Knowledge review shows the proposed brief and withholds Apply for a 
     assert.match(conflict, /The current brief changed after staging\./)
     assert.match(conflict, /Proposed procedure/)
     assert.doesNotMatch(conflict, />Apply proposal<\/button>/)
+    const reader = render({ ...review, can_reconcile: true }, false)
+    assert.match(reader, /Current procedure/)
+    assert.match(reader, /Proposed procedure/)
+    assert.doesNotMatch(reader, />Apply proposal<\/button>|unavailable for application/)
   } finally {
     delete fixture.resources[path]
     fixture.state = []
@@ -3262,6 +3329,39 @@ test('ticket detail uses the current record and keeps sources and evidence', () 
   assert.match(markup, /href="https:\/\/example\.test\/runbook">Runbook<\/a>/)
   assert.doesNotMatch(markup, /Edited TaskNote|\/old-note|Current status below/)
   assert.doesNotMatch(markup, /class="detail-checklist"/)
+})
+
+test('the portal can open a public ticket graph without relationship edits', () => {
+  const task = { id: 7, key: 'T-7', title: 'Hosting instructions', state: 'ready' }
+  const dependency = { id: 8, key: 'T-8', title: 'Network setup', url: '/tickets/T-8', record_kind: 'ticket' }
+  fixture.resources = {
+    '/tasks/T-7': { data: { task, checklist: [], sources: [], workers: [], can_add_relationships: true } },
+    '/tasks/T-7/dependency-edges': { data: { items: [{ source: task, target: dependency }] } },
+  }
+  fixture.pages = {
+    '/knowledge': { data: { items: [{ id: 9, key: 'T-9', title: 'Published guidance' }] } },
+  }
+  fixture.state = []
+  const session = { data: { actor: { kind: 'portal' } } }
+  const render = detailContext => renderToStaticMarkup(React.createElement(TaskDetail, {
+    id: task.key, session, detailContext,
+  }))
+  try {
+    const detail = render('')
+    assert.match(detail, /graph=true[^>]*>.*Open graph/)
+    assert.match(detail, /Depends on.*Network setup/)
+    assert.match(detail, /Supported by.*Published guidance/)
+    assert.doesNotMatch(detail, /Edit ticket|Add relationship/)
+
+    const graph = render('graph=true')
+    assert.match(graph, /Back to detail/)
+    assert.match(graph, /Depends on.*Network setup/)
+    assert.match(graph, /Supported by.*Published guidance/)
+    assert.doesNotMatch(graph, /Add relationship/)
+  } finally {
+    fixture.resources = {}
+    fixture.pages = {}
+  }
 })
 
 test('ticket detail keeps Goal health separate from workflow status and links the completed Review', () => {
