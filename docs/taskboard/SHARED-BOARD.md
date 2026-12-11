@@ -1519,7 +1519,7 @@ key.
 ./tasks knowledge-reconcile --project OPS --dri "$identity"
 ```
 
-Use the returned unresolved sources and owners for follow-up. For ordinary tickets, a project-wide pass requires Done. If a source reopens, stage its current conclusion before applying it. Conflicting settled proposals leave the current brief readable and need the owner's judgment. An applied change keeps the prior brief in Activity and links the exact source. Repeating a pass leaves already applied stages alone.
+Use the returned unresolved sources and owners for follow-up. For ordinary tickets, a project-wide pass requires Done. A proposal with deleted source Activity or a deleted Review completion stays unresolved. Stage current evidence before applying the change. If a source reopens, stage its current conclusion before applying it. Conflicting settled proposals leave the current brief readable and need the owner's judgment. An applied change keeps the prior brief in Activity and links the exact source. Repeating a pass leaves already applied stages alone.
 
 To review one proposal, use the `staged_event_id` from the visible Knowledge
 stage. The signed `knowledge-stage-review` read takes
