@@ -21,7 +21,7 @@ TABLES = (
     "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
     "decision_answer_tracking", "decision_answer_corrections",
     "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources",
-    "task_references", "task_link_exclusions", "task_watches", "goal_watches", "assignee_watches",
+    "task_references", "task_relationships", "task_link_exclusions", "task_watches", "goal_watches", "assignee_watches",
     "worker_runs", "peer_asks", "recurring_definitions",
     "recurring_occurrences", "recurring_review_tickets", "recurring_review_runs", "recurring_review_retirements",
     "project_maintenance", "release_batches", "release_events",
@@ -58,7 +58,7 @@ NON_PORTABLE_TABLES = {
     "watcher_health", "runtime_observations", "agent_delivery_runtime", SCHEMA_REVISION_TABLE,
 }
 IDENTITIES = {
-    "tasks": "id", "events": "id", "sources": "id", "worker_runs": "id",
+    "tasks": "id", "events": "id", "task_relationships": "id", "sources": "id", "worker_runs": "id",
     "recurring_definitions": "id", "release_batches": "id", "board_principals": "principal_order",
     "audit_events": "id", "attention_requests": "id", "project_resource_queue": "id",
 }
@@ -176,7 +176,7 @@ def copy_table(source, destination, table):
     if count != actual:
         raise ValueError(f"The row count changed while importing {table}.")
     ordering = {
-        "tasks": "id", "events": "id", "ticket_attachments": "id", "ticket_attachment_bytes": "attachment_id",
+        "tasks": "id", "events": "id", "task_relationships": "id", "ticket_attachments": "id", "ticket_attachment_bytes": "attachment_id",
         "decision_answer_tracking": "answer_event_id", "decision_answer_corrections": "answer_event_id, generation",
         "goal_watches": "task_id, watcher",
         "dri_postboards": "project, dri", "dri_postboard_revisions": "project, dri, revision_id",

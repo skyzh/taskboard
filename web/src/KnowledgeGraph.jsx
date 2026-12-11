@@ -3,7 +3,7 @@ import { Maximize2, X } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import { MarkdownInline } from './Markdown.jsx'
-import { mountKnowledgeGraph } from './knowledgeGraphRenderer.js'
+import { graphNodeKey, mountKnowledgeGraph } from './knowledgeGraphRenderer.js'
 import { ResourceStatus } from './shared.jsx'
 import './knowledgeRelationships.css'
 
@@ -17,15 +17,15 @@ const edgeLabels = {
 function connectionsByNode(nodes, edges) {
   const records = new Map(nodes.map(node => [node.id, node]))
   const connections = new Map(nodes.map(node => [node.id, []]))
-  for (const { from, to, type } of edges) {
-    const [outgoing, incoming] = edgeLabels[type] || edgeLabels.source
+  for (const { from, to, type, label, reverseLabel } of edges) {
+    const [outgoing, incoming] = label ? [label, reverseLabel] : edgeLabels[type] || edgeLabels.source
     connections.get(from).push({ label: outgoing, record: records.get(to), key: type + ':' + to })
     connections.get(to).push({ label: incoming, record: records.get(from), key: type + ':' + from })
   }
   return connections
 }
 
-export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate }) {
+export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls }) {
   const descriptionPrefix = useId()
   const records = data.center ? [data.center, ...data.nodes] : data.nodes
   const connections = connectionsByNode(records, data.edges)
@@ -75,23 +75,29 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
             else links.current.delete(node.id)
           }} data-graph-node={node.id} aria-describedby={descriptionId} onClick={onNavigate}
             onFocus={() => renderer.current?.focus(node.id)} onBlur={() => renderer.current?.focus(null)}>
-            <span data-graph-title><MarkdownInline text={node.title} links={false} /></span>
+            <span data-graph-title>{graphNodeKey(node, data.showKeys)}<MarkdownInline text={node.title} links={false} /></span>
             <span className="visually-hidden">
-              {node.type === 'ticket' ? 'Ticket' : 'Knowledge entry'}.
+              {node.type === 'goal' ? 'Goal' : node.type === 'ticket' ? 'Ticket' : 'Knowledge entry'}.
             </span>
           </BoardLink>
           <span className="visually-hidden" id={descriptionId}>
             {related.length ? related.map(({ label, record, key }) => (
               <React.Fragment key={label + key}>
-                {label} <MarkdownInline text={record.title} links={false} />.{' '}
+                {label} {graphNodeKey(record, data.showKeys)}<MarkdownInline text={record.title} links={false} />.{' '}
               </React.Fragment>
             )) : 'No visible connections.'}
           </span>
         </li>
       })}
     </ul>
+    {controls && !failed && <div className="record-graph-controls" role="group" aria-label="Graph zoom">
+      <button type="button" aria-label="Zoom out" onClick={() => renderer.current?.zoomBy(0.8)}>−</button>
+      <button type="button" onClick={() => renderer.current?.resetZoom()}>Reset</button>
+      <button type="button" aria-label="Zoom in" onClick={() => renderer.current?.zoomBy(1.25)}>+</button>
+    </div>}
   </div>
 }, (previous, next) => previous.expanded === next.expanded
+  && previous.controls === next.controls
   && previous.onNavigate === next.onNavigate
   && JSON.stringify(previous.data) === JSON.stringify(next.data))
 

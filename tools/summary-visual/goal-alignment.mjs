@@ -51,7 +51,7 @@ export async function checkGoalAlignment(page, base) {
   await page.route(goalRoute, route => route.fulfill({ json: {
     ...goal,
     outcome: { at, actor: 'Avery', actor_profile: owner, note: 'Goal checked.' },
-    linked_work: [{ ticket: 'T-1', title: 'Example work', owner: 'Sam', state: 'done' }],
+    linked_work: [{ ticket: 'T-1', title: 'Example work', owner: 'Sam', state: 'done', brief: 'Confirm the linked work.' }],
   } }))
   await page.route(imageRoute, route => route.fulfill({ contentType: 'image/png', body: avatar }))
   try {
@@ -61,7 +61,9 @@ export async function checkGoalAlignment(page, base) {
     await page.getByRole('link', { name: goal.title }).press('Enter')
     await checkByline(page.locator('.goal-section[aria-label="Goal outcome"] > .event-meta'), 'strong')
     await checkByline(page.locator('.goal-final-outcome .event-meta'), 'time')
-    await checkByline(page.locator('.goal-section[aria-label="Linked work"] .event-meta'), '.status')
+    const relationships = page.getByRole('region', { name: 'Relationships' })
+    await relationships.getByText('Details for T-1', { exact: true }).click()
+    await checkByline(relationships.locator('.goal-linked-details .event-meta'), '.status')
   } finally {
     await page.unroute(listRoute)
     await page.unroute(goalRoute)

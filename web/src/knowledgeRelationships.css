@@ -1,13 +1,16 @@
-.knowledge-relationships {
+.knowledge-relationships,
+.record-graph {
   --graph-background: #faf8f8;
   --graph-line: #e5e5e5;
   --graph-neighbor: #727272;
   --graph-text: #2b2b2b;
   --graph-current: #284b63;
   --graph-ring: #587971;
-  margin-block: 1rem;
 }
-:root[data-color-scheme="dark"] .knowledge-relationships {
+
+.knowledge-relationships { margin-block: 1rem; }
+
+:root[data-color-scheme="dark"] :is(.knowledge-relationships, .record-graph) {
   --graph-background: #161618;
   --graph-line: #393639;
   --graph-neighbor: #7f7f7f;
