@@ -117,7 +117,9 @@ def supporting_details(db, number, record, base, principal, project=None):
             evidence.setdefault(source["url"] or source["label"], source)
         elif isinstance(key, int):
             if visible_target(targets.get(key)) is not None:
-                evidence.setdefault(key, source)
+                href = f"{base}/activity/events/{key}"
+                if key not in evidence or source["url"] == href:
+                    evidence[key] = {**source, "url": href}
         else:
             add(targets.get(key))
     return {"related": list(related.values()), "sources": list(evidence.values())}

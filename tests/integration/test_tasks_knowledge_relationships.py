@@ -119,8 +119,8 @@ class KnowledgeRelationshipsTest(BackendTestCase):
                 (f"{base}/#knowledge?entry={entry}", "Duplicate Knowledge"),
                 (f"{base}/knowledge/{private}", "Restricted record link"),
                 (f"{base}/activity/events/{private_event}", "Restricted Activity link"),
-                (f"{base}/#event-{event}-log", "Evidence on the related ticket"),
-                (f"{base}/activity/events/{event}", "Duplicate Activity link"),
+                (f"{base}/#event-{event}-log", "Legacy Activity link"),
+                (f"{base}/activity/events/{event}", "Evidence on the related ticket"),
                 ("https://example.org/service-guide", "External service guide"),
             ):
                 watches.link_reference(db, projects.resolve(db, center), url, label)
@@ -133,8 +133,11 @@ class KnowledgeRelationshipsTest(BackendTestCase):
             {"id": related, "title": "Related ticket", "type": "ticket", "href": f"{base}/tickets/{related}"},
             {"id": entry, "title": "Related Knowledge", "type": "knowledge", "href": f"{base}/knowledge/{entry}"},
         ])
-        self.assertEqual({source["url"] for source in support["sources"]},
-                         {f"{base}/#event-{event}-log", "https://example.org/service-guide"})
+        self.assertCountEqual(
+            [(source["url"], source["label"]) for source in support["sources"]],
+            [(f"{base}/activity/events/{event}", "Evidence on the related ticket"),
+             ("https://example.org/service-guide", "External service guide")],
+        )
         self.assertEqual(detail(self.viewer, empty)["knowledge_support"], {"related": [], "sources": []})
         self.assertNotIn("knowledge_support", detail(self.app.test_client(), center))
         self.assertNotIn("knowledge_support", self.board.call(self.viewer, f"/api/v1/tasks/{center}").json)
