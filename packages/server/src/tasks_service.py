@@ -1005,7 +1005,7 @@ def create_app(
 
         def verify_upgrade(connection):
             report = startup_schema.validate_connection(connection, required, **bindings)
-            return {**report, "applied_revision": report["target_revision"]}
+            return {**report, "applied_revision": report["recorded_revision"]}
 
         verify = verify_upgrade if required is not None else None
         if dsn:
