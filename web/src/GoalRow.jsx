@@ -24,14 +24,14 @@ export function GoalEvidenceDate({ evidence, label, detail = false, fallbackHref
     : <span className="goal-evidence-date">{text}</span>
 }
 
-function rowEvidence(goal) {
+function rowEvidence(goal, showAssessmentNote) {
   const review = goal.latest_review
   const assessment = goal.assessment
   const outcome = goal.lifecycle_evidence
   const firstReview = { at: goal.first_review_at }
   const updated = { at: goal.last_activity_at || goal.last_completed_at }
   if (review?.at) return [review, 'Reviewed', review.note]
-  if (assessment?.at) return [assessment, 'Assessed', assessment.reason]
+  if (assessment?.at) return [assessment, 'Assessed', showAssessmentNote ? assessment.reason : null]
   if (outcome?.at && goalStates[goal.state]) return [outcome, goalStates[goal.state]]
   if (firstReview.at && (goal.health_status === 'pending_done' || !updated.at)) {
     return [firstReview, 'First Review due']
@@ -135,7 +135,7 @@ function observePriorityTitle(heading) {
   return () => observer.disconnect()
 }
 
-export default function GoalRow({ goal, href, projectName, showCreated, showState, summary = false,
+export default function GoalRow({ goal, href, projectName, showCreated, showState, showAssessmentNote, summary = false,
   heading: Heading = 'h2', headingId, onOpen, children }) {
   const heading = useRef(null)
   const titleText = goal.title || goal.summary
@@ -153,11 +153,14 @@ export default function GoalRow({ goal, href, projectName, showCreated, showStat
   </> : title
   const state = goalStates[goal.state] ? goal.state : goal.health_status
   const statusLabel = goalStates[state] || goalHealthLabels[state] || (goal.deadline_missed ? 'Deadline missed' : null)
-  const advanceMode = goal.advance_mode ?? (goal.idle_advance?.enabled ? 'idle' : undefined)
+  const legacyIdle = goal.advance_mode === undefined && goal.state === 'open' && goal.idle_advance?.enabled
+  const advanceMode = legacyIdle ? 'idle' : goal.advance_mode
   const mode = advanceMode === 'idle' && ticket ? 'Keep exploring' : advanceModes[advanceMode]
   const profile = goal.owner_profile || goal.profile
-  const [evidence, label, note] = rowEvidence(goal)
+  const [evidence, label, note] = rowEvidence(goal, showAssessmentNote)
   const evidenceHref = label === 'Updated' ? href : undefined
+  const separateAssessment = goal.latest_review?.at && goal.assessment?.source === 'on_demand'
+    && goal.assessment.event_id !== goal.latest_review.event_id
   return <li className="goal-summary-row">
     <Heading ref={heading} id={headingId} tabIndex={headingId ? -1 : undefined} className="goal-row-heading">
       <span className="goal-row-heading-text">
@@ -178,6 +181,7 @@ export default function GoalRow({ goal, href, projectName, showCreated, showStat
       {projectName && <span>{projectName}</span>}
       {showCreated && goal.created_at && <span>Created <ReportTime at={goal.created_at} /></span>}
       {summary && <GoalEvidenceDate evidence={evidence} label={label} fallbackHref={evidenceHref} />}
+      {!summary && separateAssessment && <GoalEvidenceDate evidence={goal.assessment} label="Assessed" />}
     </div>
     {!summary && <GoalRowEvidence evidence={evidence} label={label} note={note}
       pendingDone={goal.health_status === 'pending_done'} reviewed={Boolean(goal.latest_review?.at)} fallbackHref={evidenceHref} />}

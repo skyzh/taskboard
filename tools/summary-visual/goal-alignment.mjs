@@ -45,8 +45,11 @@ export async function checkGoalAlignment(page, base) {
   const sessionRoute = candidate => candidate.pathname === `${mount}/api/v1/session`
   const owner = { name: 'Avery', avatar_url: imagePath }
   const goal = {
-    goal_id: 'G-alignment', project: 'T', state: 'completed', title: 'Verify Goal alignment',
+    goal_id: 'G-alignment', project: 'T', state: 'stopped', title: 'Verify Goal alignment',
     owner: 'Avery', owner_profile: owner, last_activity_at: at,
+    advance_mode: null, idle_advance: { enabled: true }, assessment: {
+      source: 'on_demand', at, event_id: 29, reason: 'Assessment rationale.',
+    },
   }
   const reviewNote = 'Review note for signed-in readers.'
   const listFragment = '#reports?view=goals&project=T&status=all'
@@ -57,7 +60,7 @@ export async function checkGoalAlignment(page, base) {
     sign_in_available: true,
   } }))
   await page.route(listRoute, route => route.fulfill({ json: { project: 'T', items: [{ ...goal,
-    latest_review: signedIn ? { at, note: reviewNote } : null,
+    latest_review: signedIn ? { at, event_id: 28, note: reviewNote } : null,
   }] } }))
   await page.route(goalRoute, route => route.fulfill({ json: {
     ...goal,
@@ -78,10 +81,14 @@ export async function checkGoalAlignment(page, base) {
     }
     const publicPresentation = await presentation()
     assert.equal(await outcomeRow.getByText(reviewNote).count(), 0)
+    assert.equal(await outcomeRow.getByText('Assessment rationale.').count(), 0)
+    assert.equal(await outcomeRow.getByText('Keep exploring').count(), 0)
     signedIn = true
     await page.goto(`${url.origin}${mount}/?fixture=signed${listFragment}`)
     await outcomeRow.getByText(reviewNote).waitFor()
     assert.deepEqual(await presentation(), publicPresentation)
+    await outcomeRow.getByRole('link', { name: /Assessed/ }).waitFor()
+    assert.equal(await outcomeRow.getByText('Keep exploring').count(), 0)
 
     signedIn = false
     await page.goto(publicUrl)

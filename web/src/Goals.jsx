@@ -986,7 +986,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
             const href = source ? goalTicketHref(source, project, route) : goalsHref(project, goal.goal_id, route)
             return <GoalRow key={goal.goal_id || goal.key} goal={goal}
               projectName={project ? undefined : projectName(goal.project)}
-              showCreated={order === 'created'} showState={filter === 'all'}
+              showCreated={order === 'created'} showState={filter === 'all'} showAssessmentNote={signedIn}
               href={href} onOpen={event => rememberGoal(event, source || goal.goal_id)} />
           })}
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">
