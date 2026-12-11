@@ -2264,8 +2264,17 @@ class BoardQueries:
 
     def decision_receipt(self, number, request_id, recipient, *, answer_projection=None,
                          editable_answers=False, answer_history=None):
+        if recipient is None:
+            recipient_scope = (
+                activity_deletions.visible_sql(self.db, "original.id")
+                + " AND json_extract(original.context, '$.human_wait') IS NULL"
+            )
+            recipient_args = ()
+        else:
+            recipient_scope = "(original.waiting_on = ? OR answer.actor = ?)"
+            recipient_args = (recipient, recipient)
         answer = self.db.execute(
-            """
+            f"""
             SELECT answer.id AS event_id, answer.at, answer.note,
                    json_extract(answer.context, '$.choice') AS choice, answer.actor AS actual_resolver,
                    json_extract(answer.context, '$.routed_to') AS resolved_route,
@@ -2277,11 +2286,11 @@ class BoardQueries:
              AND (answer.actor = original.waiting_on OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
              AND answer.id > original.id AND answer.action = 'decide'
              AND json_extract(answer.context, '$.request_event_id') = original.id
-            WHERE original.task_id = ? AND original.id = ? AND (original.waiting_on = ? OR answer.actor = ?)
+            WHERE original.task_id = ? AND original.id = ? AND {recipient_scope}
               AND original.action IN ('assign-human', 'redirect-decision')
             ORDER BY answer.id LIMIT 1
             """,
-            (number, request_id, recipient, recipient),
+            (number, request_id, *recipient_args),
         ).fetchone()
         if answer is None:
             return None
@@ -2301,9 +2310,13 @@ class BoardQueries:
                     context = ledger.event_context(version)
                     receipt.update(
                         note=version["note"], choice=context.get("choice"), details=context.get("activity_details"),
-                        other=bool(context.get("other_answer")), generation=version["generation"],
-                        can_edit=editable_answers and resolver == recipient and decision_edits.can_edit_answer(self.db, version),
+                        other=bool(context.get("other_answer")),
                     )
+                    if recipient is not None:
+                        receipt.update(
+                            generation=version["generation"],
+                            can_edit=editable_answers and resolver == recipient and decision_edits.can_edit_answer(self.db, version),
+                        )
                     if answer_history is not None and resolver == recipient:
                         result["history"] = decision_edits.answer_history(self.db, version, **answer_history)
             if deleted:

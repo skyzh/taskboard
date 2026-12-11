@@ -999,7 +999,7 @@ test('Stats keeps the agent name in the row header beside a photo or initials', 
   assert.ok(markup.includes(photo))
   assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo<\/span>/)
 
-  fixture.state = ['agent', { path: '/stats?period=day', revision: 0 }, photo]
+  fixture.state = ['agent', null, { path: '/stats?period=day', revision: 0 }, photo]
   const failed = renderToStaticMarkup(React.createElement(Stats))
   assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span>Portrait Agent<\/span>/)
   assert.ok(!failed.includes(photo))
@@ -1098,7 +1098,7 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   assert.match(markup, /<th scope="row">Tasks completed<\/th><td><\/td><td>0<div class="stats-note">1 measured<\/div>/)
 })
 
-test('signed Stats keeps Human attention under the filters when counts are missing', () => {
+test('both Stats sessions render Human attention from the scoped response', () => {
   fixture.state = []
   const from = '2026-11-21T05:00:00Z'
   const to = '2026-11-22T05:00:00Z'
@@ -1119,18 +1119,19 @@ test('signed Stats keeps Human attention under the filters when counts are missi
   for (const project of [undefined, 'T']) {
     for (const period of ['hour', 'day', 'week']) {
       const markup = render(true, { data: { ...data, human_attention: attention } }, period, project)
+      assert.equal(render(false, { data: { ...data, human_attention: attention } }, period, project), markup)
       assert.match(markup, expected)
       assert.ok(markup.indexOf('Time period') < markup.indexOf('Human attention'))
       assert.ok(markup.indexOf('Human attention') < markup.indexOf('Recorded activity and worker time'))
     }
   }
   const omitted = render(true, { data }, 'day', 'T')
-  assert.equal(omitted.match(/<dd>Unavailable<\/dd>/g)?.length, 3)
+  assert.equal(render(false, { data }, 'day', 'T'), omitted)
+  assert.match(omitted, /<dt>Decisions made<\/dt><dd>Unavailable<\/dd>.*<dt>Questions asked<\/dt><dd>Unavailable<\/dd>.*<dt>FYIs posted<\/dt><dd>Unavailable<\/dd>/)
   const missingMetric = render(true, { data: { ...data, human_attention: { decisions_made: attention.decisions_made } } })
   assert.match(missingMetric, /<dt>Questions asked<\/dt><dd>Unavailable<\/dd>/)
   const loading = render(true, { pending: true })
-  assert.match(loading, /<dt>Questions asked<\/dt><dd>—<\/dd>/)
-  assert.doesNotMatch(render(false, { data: { ...data, human_attention: attention } }), /Human attention/)
+  assert.doesNotMatch(loading, /Human attention/)
 })
 
 test('Agent working periods uses finer blocks alongside coarser Stats buckets in both scopes', () => {
@@ -2177,9 +2178,19 @@ test('a linked decision keeps the requested event through sign-in and never answ
   fixture.resources[path].data.answer.can_edit = false
   assert.doesNotMatch(render(replacement), /Edit answer/)
   fixture.resources[path] = { error: { status: 404 } }
-  assert.match(render(replacement), /unavailable to your account/)
+  assert.match(render(replacement), /This decision request is unavailable/)
+  const publicPath = '/tasks/T-7/decision/41'
+  fixture.resources[publicPath] = { error: { status: 401 } }
   assert.match(render(replacement, { error: { status: 401 } }), /return_to=%2Ftickets%2FT-7%3Fdecision-request%3D41/)
-  assert.match(render(replacement, { data: { actor: { kind: 'portal' } } }), /Sign in to open this decision/)
+  const portal = { data: { actor: { kind: 'portal' } } }
+  assert.match(render(replacement, portal), /Sign in to open this decision/)
+  fixture.resources[publicPath] = { data: { status: 'open', answer: null } }
+  assert.match(render(original, portal), /Original question.*Decision options.*CSV/)
+  assert.doesNotMatch(render(original, portal), />Reply</)
+  assert.doesNotMatch(render(replacement, portal), /Replacement question/)
+  fixture.resources[publicPath] = { data: { status: 'answered', answer: { event_id: 44, note: 'CSV' } } }
+  assert.match(render(replacement, portal), /Decision recorded.*event-44-log/)
+  assert.doesNotMatch(render(replacement, portal), /Edit answer|Answer history/)
 })
 
 test('Goals filters saved states and orders all visible goals by last activity', () => {

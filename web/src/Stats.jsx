@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
+import { isBackendError } from './boardAvailability.js'
 import { queryPath, useResource } from './data.js'
 import DeliveryLatency from './DeliveryLatency.jsx'
 import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState, useSignInHref } from './shared.jsx'
@@ -318,11 +319,11 @@ function TicketFlow({ data }) {
   )
 }
 
-function HumanAttention({ attention, loading }) {
+function HumanAttention({ attention, period }) {
   return (
     <section className="panel" aria-labelledby="stats-human-attention">
       <h2 id="stats-human-attention">Human attention</h2>
-      <p className="stats-note">Interaction counts for the selected period.</p>
+      <p className="stats-note">Interaction counts for the past {period}.</p>
       <dl className="stats-totals">
         {HUMAN_ATTENTION_METRICS.map(([key, label]) => {
           const metric = attention?.[key]
@@ -331,7 +332,7 @@ function HumanAttention({ attention, loading }) {
             <div key={key}>
               <dt>{label}</dt>
               <dd>
-                {loading ? '—' : count == null ? 'Unavailable' : number.format(count)}
+                {count == null ? 'Unavailable' : number.format(count)}
                 {count != null && metric.status === 'partial' && <span className="stats-note">Partial history</span>}
               </dd>
             </div>
@@ -544,12 +545,22 @@ export function useStatsResource(path, revision) {
   return resource
 }
 
-export default function Stats({ revision, period = 'day', project, statsResource, signedIn }) {
+export default function Stats({ revision, period = 'day', project, statsResource }) {
   const [group, setGroup] = useState('agent')
+  const [lastAttention, setLastAttention] = useState(null)
   const navigate = useBoardNavigation()
   const localResource = useStatsResource(statsResource ? null : queryPath('/stats', { period, project }), revision)
   const resource = statsResource || localResource
   const data = resource.data
+  const attention = data?.human_attention
+  const attentionPeriod = data?.period ?? period
+  if (data && (!lastAttention || lastAttention.project !== project
+    || lastAttention.period !== attentionPeriod || lastAttention.metrics !== attention)) {
+    setLastAttention({ project, period: attentionPeriod, metrics: attention })
+  }
+  // Keep the previous panel through a same-project period load or retry.
+  const retainAttention = lastAttention && lastAttention.project === project
+    && (isBackendError(resource.error) || resource.pending)
   const runtime = data?.runtime_timeline
   const allRuntime = !project && runtime?.scope === 'all'
   const runtimeMatches = allRuntime || (project && runtime?.project === project)
@@ -569,7 +580,8 @@ export default function Stats({ revision, period = 'day', project, statsResource
           <option value="week">Past week</option>
         </select></label>
       </div>
-      {signedIn && <HumanAttention attention={data?.human_attention} loading={!data && resource.pending} />}
+      {(data || retainAttention) && <HumanAttention attention={data ? attention : lastAttention.metrics}
+        period={data ? attentionPeriod : lastAttention.period} />}
       <ResourceStatus resource={resource} label="stats" />
       {data && (
         <>
