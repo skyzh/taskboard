@@ -36,7 +36,7 @@ import Stats, { statsProjectOptions, useStatsResource } from './Stats.jsx'
 import WaitDependencies from './WaitDependencies.jsx'
 import { BoardBrand, BoardMark, notificationLogFilters, ownerHref, profileName, ResourceStatus, schedulesHref, states, useSignInHref } from './shared.jsx'
 import { LegacySearchResults, SearchResults, TaskSearch } from './TaskSearch.jsx'
-import { searchType, ticketSearchOrigin, ticketSearchParams } from './searchRoutes.js'
+import { searchType, ticketSearchOrigin } from './searchRoutes.js'
 import { KnowledgeRecordTools, TaskDetail, WorkLog, WorkQueue } from './Work.jsx'
 import { useTheme } from './theme.js'
 import { projectFilters, projectHref, validProject } from './projectScope.js'
@@ -341,10 +341,6 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const requestParam = selected && new URLSearchParams(taskContext).get('attention-request')
   const attentionRequest = /^[1-9]\d{0,18}$/.test(requestParam || '') ? requestParam : undefined
   const fromSearch = selected ? ticketSearchOrigin(new URLSearchParams(taskContext)) : null
-  const [ticketMove, setTicketMove] = useState(null)
-  useEffect(() => {
-    setTicketMove(previous => previous?.href === `#${taskAnchor}` ? previous : null)
-  }, [taskAnchor])
   const [lastScope, rememberScope] = useState(null)
   const reportsParams = goalTicket || ['reports', 'reports-all'].includes(taskAnchor) ? new URLSearchParams(taskContext) : null
   const requestedReportsProject = reportsParams?.get('project')
@@ -628,12 +624,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       { route: scopedRoute('#activity').slice(1), target: 'activity', title: 'Activity', text: 'See who reported progress, asked for help, or recorded an outcome, and when.' },
       { route: scopedRoute('#stats').slice(1), target: 'stats', title: 'Stats',
         text: 'Change the time period to see ticket activity over an hour, day, or week.' },
-      ...(verified ? [
-        { route: scopedRoute('#knowledge').slice(1), target: 'knowledge', title: 'Knowledge',
-          text: 'Find shared decisions and notes, with links back to the work they came from.' },
-        { route: scopedRoute('#inbox?type=question').slice(1), target: 'notifications', title: 'Inbox',
-          text: 'Find questions waiting for your answer, FYIs, and updates on tickets you watch.' },
-      ] : []),
+      { route: scopedRoute('#knowledge').slice(1), target: 'knowledge', title: 'Brain',
+        text: 'Find shared decisions and notes, with links back to the work they came from.' },
       { route: integrationsHref.slice(1), target: 'integrations', title: 'Integrations',
         text: 'Choose how you want to work with an agent and copy the matching setup prompt.' },
     ])
@@ -692,9 +684,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     ? queryPath('/stats', { period: statsPeriod, project: statsProject }) : null, revision)
   const assignee = assigneeResource.data
   const assigneeSection = params.get('section')
-  const canEditAssigneeGoal = !allProjectRead && verified && session.data.actor.id === owner
   const assigneeSections = assignee ? assigneeReportSections(assignee, {
-    section: assigneeSection, allProjects: allProjectRead, canEditGoal: canEditAssigneeGoal,
+    section: assigneeSection, allProjects: allProjectRead,
   }) : []
   const showTeamSections = view === 'team-overview' && !projectUnavailable
   const showAssigneeSections = view === 'assignee' && assigneeSections.length > 0
@@ -772,7 +763,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             {hasSession && !preview && !boardUnavailable && <BoardUpdateIndicator connection={connection} state={syncState} />}
             {sessionUnavailable && !hasSession ? <ReadPlaceholder label="Account" compact />
               : <Profile session={session} fragment={`#${fragment}`} theme={theme} settingsHref={settingsHref}
-              agentManagementHref={agentManagementHref} agentManagementActive={activeTab === 'agent-management'}
+              integrationsHref={integrationsHref} agentManagementHref={agentManagementHref} agentManagementActive={activeTab === 'agent-management'}
               freshness={hasSession && !preview && <BoardFreshness connection={connection} state={syncState} />} preview={preview} />}
           </div>
         </div>
@@ -953,7 +944,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'assignee' && <AssigneePage key={`${scope || project}:${owner}`} owner={owner} section={assigneeSection}
             revision={revision} project={projectRead} allProjects={allProjectRead} projects={visibleProjects}
             profileResource={assigneeResource} reportSections={assigneeSections}
-            reportsHref={profileReportsHref} canEditGoal={canEditAssigneeGoal}
+            reportsHref={profileReportsHref}
             viewer={verified ? session.data.actor : null} portalReader={portalReader} onWatchChanged={refresh} />}
           {view === 'notifications' && <Notifications session={session} verified={verified} revision={revision}
             onChanged={refresh} fragment={fragment} project={projectRead} projects={visibleProjects} />}
@@ -988,13 +979,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             allProjects={allProjectRead} detailProject={recordScope ? projectRead : undefined}
             fromSearch={fromSearch} history={recordHistory} progression={progression} detailContext={taskContext}
             decisionProject={decisionProject}
-            attentionRequest={attentionRequest} decisionRequest={decisionRequest} onChanged={refresh} preview={preview}
-            moveReceipt={ticketMove?.href === `#${taskAnchor}` ? ticketMove.receipt : undefined}
-            onMoved={(href, receipt) => {
-              setTicketMove({ href, receipt })
-              navigate(fromSearch ? `${href}?${ticketSearchParams(fromSearch)}` : href)
-              refresh()
-            }} />}
+            attentionRequest={attentionRequest} decisionRequest={decisionRequest} onChanged={refresh} preview={preview} />}
           {view === 'team-overview' && (
             <>
               <div className="page-heading"><h1 id="team-overview">Team overview</h1></div>

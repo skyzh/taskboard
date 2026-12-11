@@ -7,6 +7,7 @@ import { createServer } from 'vite'
 
 let vite
 let ScheduleContents
+let ScheduleDetail
 let RecurringRunList
 let signInHref
 
@@ -17,7 +18,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, ws: false, hmr: false, watch: null },
   })
-  ;({ ScheduleContents } = await vite.ssrLoadModule('/src/Schedules.jsx'))
+  ;({ ScheduleContents, ScheduleDetail } = await vite.ssrLoadModule('/src/Schedules.jsx'))
   ;({ RecurringRunList } = await vite.ssrLoadModule('/src/RecurringRuns.jsx'))
   ;({ signInHref } = await vite.ssrLoadModule('/src/shared.jsx'))
 })
@@ -44,7 +45,7 @@ function overviewRows(html) {
   return (html.match(/<li class="overview-list-row">.*?<\/li>(?=<li class="overview-list-row">|<\/ol>)/g) || [])
 }
 
-test('renders recurring work and keeps permitted edits and issued ticket links', () => {
+test('shows recurring schedules and issued ticket links without editor controls', () => {
   const html = content('COURSE', [schedule], { editable: false, schedule: null })
   assert.match(html, /Review samples/)
   assert.match(html, /href="#schedule-R-1\?project=COURSE" data-schedule-id="R-1">Review samples<\/a>/)
@@ -52,7 +53,7 @@ test('renders recurring work and keeps permitted edits and issued ticket links',
   assert.match(html, /dateTime="2026-11-23T10:00:00Z"/)
   assert.match(html, /href="#task-COURSE-1">COURSE-1<\/a>/)
   assert.match(html, /No ticket issued/)
-  assert.match(html, />Pause<\/button>/)
+  assert.doesNotMatch(html, />Pause<\/button>|Cancel schedule/)
   assert.match(html, /Last activity <time dateTime="2026-11-21T11:00:00Z"/)
   assert.match(html, /Schedule owner <span class="inline-profile"><span class="inline-media inline-avatar">.+<\/span>River<\/span>/)
   assert.doesNotMatch(html, /Edit maintenance schedule|owner-id/)
@@ -142,7 +143,7 @@ test('shows one unboxed row per trigger across actors, ordered by trigger time',
   assert.equal((html.match(/<span>Team workspace<\/span>/g) || []).length, 2)
 })
 
-test('shows goal review times and date-only deadlines and gives only owners the time editor', () => {
+test('shows goal review times and date-only deadlines with owner and reader payloads', () => {
   const html = renderToStaticMarkup(React.createElement(ScheduleContents, {
     allProjects: true,
     data: {
@@ -166,12 +167,8 @@ test('shows goal review times and date-only deadlines and gives only owners the 
   assert.match(html, />09:15<\/time> Pacific/)
   assert.match(html, /href="#task-COURSE-8\?view=goal&amp;scope=all"><span class="ticket-id">COURSE-8<\/span> Ship the fixture<\/a>/)
   assert.match(html, /dateTime="2026-12-06">2026-12-06<\/time>/)
-  assert.equal((html.match(/Edit review schedule/g) || []).length, 1)
-  assert.match(river, /Daily review time \(Pacific\)/)
-  assert.match(river, /Save review schedule<\/button>/)
   assert.match(river, />10:00<\/time> Pacific daily.*>Paused<\/strong>/)
-  assert.match(html, />Resume<\/button>/)
-  assert.match(html, />Cancel schedule<\/button>/)
+  assert.doesNotMatch(html, /Edit review schedule|Save review schedule|>Resume<\/button>|Cancel schedule/)
   assert.match(html, /<h2><a href="#task-COURSE-12\?view=schedule&amp;scope=all" data-schedule-id="#task-COURSE-12"><span class="ticket-id">COURSE-12<\/span> Review samples<\/a><\/h2>/)
   assert.match(html, /<span>Last reviewed <time dateTime="2026-11-22T10:00:00Z"/)
 })
@@ -185,12 +182,22 @@ test('shows per-run outcome on schedule detail and preserves the earlier run tic
     { due_at: '2026-11-22T10:00:00Z', state: 'missed' },
     { due_at: '2026-11-21T10:00:00Z', state: 'completed', task_key: 'COURSE-1', task_id: 5 },
   ]
-  const detail = renderToStaticMarkup(React.createElement(RecurringRunList, { runs, showOutcome: true }))
+  const data = {
+    project: 'COURSE', kind: 'recurring', editable: true, runs,
+    schedule: { ...schedule, can_complete_review: true, review_ready_event_id: 28 },
+  }
+  const renderDetail = payload => renderToStaticMarkup(React.createElement(ScheduleDetail, { data: payload }))
+  const detail = renderDetail(data)
+  assert.match(detail, /<dt>Cadence<\/dt><dd>Daily<\/dd>/)
   assert.match(detail, /Both checks passed/)
   assert.match(detail, /<strong>Fictional evidence<\/strong>/)
   assert.match(detail, />Missed<\/strong>/)
   assert.match(detail, />Canceled<\/strong>/)
   assert.match(detail, /href="#task-COURSE-1"[^>]*>.*?<span class="ticket-id">COURSE-1<\/span>/)
+  assert.doesNotMatch(detail, /Complete review|Record outcome and park ticket|>Pause<\/button>|Cancel schedule/)
+  const maintenance = { ...data, kind: 'maintenance', owner_choices: [{ id: 'owner-id', name: 'River' }] }
+  assert.match(renderDetail(maintenance), /Edit maintenance schedule/)
+  assert.doesNotMatch(renderDetail({ ...maintenance, editable: false }), /Edit maintenance schedule/)
   const compact = renderToStaticMarkup(React.createElement(RecurringRunList, { runs }))
   assert.doesNotMatch(compact, /Both checks passed|Fictional evidence/)
 })

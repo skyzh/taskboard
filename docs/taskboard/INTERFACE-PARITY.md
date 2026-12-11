@@ -427,9 +427,9 @@ project owner and membership checks as Settings.
 
 ## Move a work ticket
 
-If you manage both projects, open **Edit ticket**, then **Move to another
-project**, and choose a destination. Taskboard assigns the next available key
-in that project. The previous key still opens the same ticket and its History.
+If you manage both projects, use the signed move action. Taskboard assigns
+the next available key in the destination. The previous key still opens the
+same ticket and its History.
 Activity records the move. The current owner must be eligible to work in the
 destination project. A ticket in an active release can move once its release
 settles.
