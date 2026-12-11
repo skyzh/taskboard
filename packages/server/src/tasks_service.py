@@ -1736,7 +1736,7 @@ def create_app(
             # Legacy audit events retained the label, but not its destination.
             matching = [{"url": source.url} for source in watches.explicit_source_links(connection, item["task_id"])
                         if source.label == audit["label"]]
-            if not matching or len(visible_record_links(connection, matching, public_reader=public_reader)) != len(matching):
+            if matching and len(visible_record_links(connection, matching, public_reader=public_reader)) != len(matching):
                 audit.pop("label")
         return item
 

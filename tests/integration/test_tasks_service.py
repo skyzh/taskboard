@@ -10013,7 +10013,9 @@ class TasksServiceTest(BackendTestCase):
 
         self.action(owner, "task-tag", {"id": "T-1", "action": "add", "tag": "decision-record"})
         self.action(owner, "advance-task", {"id": "T-1", "transition": "done", "note": "Publish Knowledge."})
-        self.call(portal, f"{route}/history/{created}", status=401)
+        public = self.call(portal, f"{route}/history/{created}").json
+        self.assertEqual(public["brief"], "First draft.")
+        self.assertNotIn("note", public)
         self.assertEqual(self.call(owner, f"{route}/history/{created}").json["brief"], "First draft.")
         self.assertEqual(self.call(owner, route).json["brief"], "")
 
