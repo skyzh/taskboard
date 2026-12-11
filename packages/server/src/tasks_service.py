@@ -5401,6 +5401,8 @@ def create_app(
         return {"relationships": items, "can_add_relationships": selected.editable}
 
     def save_relationship(actor, data, *, number=None, goal_id=None):
+        if actor_key() is None:
+            raise RequestError("Sign in to save a relationship.", 401)
         kind = text(data, "kind", maximum=12)
         if kind not in relationships.KINDS:
             raise RequestError("Choose related_to or supported_by.")

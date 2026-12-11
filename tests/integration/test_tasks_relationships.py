@@ -116,6 +116,7 @@ class RelationshipTest(fixtures.BackendTestCase):
             "target_id": "T-4", "kind": "related_to",
         }).json["relationship"]
         self.assertEqual((saved["target"]["record_kind"], saved["target"]["key"]), ("goal", "T-4"))
+        self.assertEqual(saved["target"]["url"], fixtures.ORIGIN + fixtures.BASE + "/tickets/T-4?view=goal")
         from_ticket = self.board.call(self.owner, "/api/v1/tasks/T-4/goal").json["relationships"][0]
         self.assertEqual((from_ticket["direction"], from_ticket["target"]["id"]), ("incoming", goal_id))
         self.assertEqual(self.detail("T-4")["relationships"][0], from_ticket)

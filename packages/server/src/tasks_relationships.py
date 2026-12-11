@@ -43,6 +43,8 @@ class Endpoint:
             url = f"{base}/knowledge/{self.key}"
         else:
             url = f"{base}/tickets/{self.key}"
+            if self.record_kind == "goal":
+                url += "?view=goal"
         return {"id": self.id, "key": self.key, "title": self.title, "url": url,
                 "record_kind": self.record_kind}
 
