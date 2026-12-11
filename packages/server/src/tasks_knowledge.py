@@ -278,7 +278,7 @@ def stage_review(db, entry, stage, actor, *, writer=False):
 
 def stage_settlement_error(db, stage, *, allow_active_source=False):
     review = stage["exact_review"]
-    if allow_active_source and activity_deletions.deleted_ids(db, (stage["source_event_id"], review)):
+    if activity_deletions.deleted_ids(db, (stage["source_event_id"], review)):
         return "The exact source Activity is no longer available."
     if review is not None:
         if not valid_review(db, stage, stage["source_id"], review, stage["source_event_id"]):

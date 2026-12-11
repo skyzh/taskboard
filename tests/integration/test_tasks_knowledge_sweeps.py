@@ -909,7 +909,8 @@ class KnowledgeSweepTest(unittest.TestCase):
 
         evidence = checkpoint("Twenty samples matched the reference.")
         active = proposal("Sample count", evidence["id"])
-        finished = proposal("Sample count for repeated measurements", evidence["id"])
+        finished_evidence = checkpoint("Twenty samples also matched on repeat.")
+        finished = proposal("Sample count for repeated measurements", finished_evidence["id"])
         removed = checkpoint("Discard this superseded result.")
         deleted = proposal("Sample count pending a correction", removed["id"])
         wrong_ticket_event = board.action(maintainer, "task-activity", query_string={"id": active["id"]})["items"][0]["id"]
@@ -950,14 +951,70 @@ class KnowledgeSweepTest(unittest.TestCase):
             **deleted, "entry_revision": removed_review["entry_revision"],
         }, status=409)
 
+        board.action(author, "delete-activity", {"id": source, "event": evidence["id"]})
         board.action(author, "advance-task", {"id": source, "transition": "done", "note": "Sample size confirmed."})
         self.assertEqual(board.action(maintainer, "knowledge-stage-reconcile", request), receipt)
         finished_review = board.action(maintainer, "knowledge-stage-review", query_string=finished)
         self.assertTrue(finished_review["can_reconcile"])
-        after_done = board.action(maintainer, "knowledge-stage-reconcile", {
-            **finished, "entry_revision": finished_review["entry_revision"],
-        })
-        self.assertEqual(after_done["source_event_id"], evidence["id"])
+        after_done = board.action(maintainer, "knowledge-reconcile", {"project": "T"})
+        self.assertEqual([item["entry"] for item in after_done["applied"]], [finished["id"]])
+        applied, = after_done["applied"]
+        self.assertEqual((applied["entry"], applied["source_event_id"]), (finished["id"], finished_evidence["id"]))
+        unresolved, = after_done["unresolved"]
+        self.assertEqual((unresolved["entry"], unresolved["reason"]),
+                         (deleted["id"], "The exact source Activity is no longer available."))
+        detail = board.action(maintainer, "task", query_string={"id": deleted["id"]})
+        self.assertEqual(detail["brief"], "Use ten samples.")
+
+    def test_project_knowledge_reconciliation_rejects_deleted_recurring_evidence(self):
+        board = self.board
+        owner, owner_id = board.login(board.app(portal_reader=True), "Avery")
+        project = "OPS"
+        with self.open_board() as db, write(db):
+            projects.register(db, project, "Operations", owner_id)
+        source = board.action(owner, "create-task", {
+            "project": project, "title": "Review sample count", "step": "Check the samples.",
+        })["receipt"].split()[0]
+        with patch("tasks_core.timestamp", return_value="2026-11-20T01:00:00Z"):
+            board.action(owner, "ticket-recurrence", {
+                "id": source, "change": "enable", "cadence_hours": 4, "next_at": "2026-11-20T04:00:00Z",
+            })
+        with patch("tasks_core.timestamp", return_value="2026-11-20T05:00:00Z"):
+            self.assertEqual(board.action(owner, "recurring-tick", {"project": project})["issued"], 1)
+            board.action(owner, "advance-task", {"id": source, "transition": "start", "note": "Check the samples."})
+            evidence = board.task_event(owner, source)["event"]
+            board.action(owner, "ticket-recurrence", {"id": source, "change": "complete", "note": "Review passed."})
+            review = board.task_event(owner, source)["event"]
+
+        def propose(title, source_event):
+            entry = board.action(owner, "create-knowledge", {
+                "project": project, "title": title, "brief": "Use ten samples.",
+            })["id"]
+            board.action(owner, "knowledge-stage", {
+                "id": entry, "source": source, "source_event": source_event, "review_event": review,
+                "brief": "Use twenty samples.",
+            })
+            return entry
+
+        removed_evidence = propose("Sample count in Review evidence", evidence)
+        valid = propose("Sample count in Review outcome", review)
+        board.action(owner, "delete-activity", {"id": source, "event": evidence})
+        first = board.action(owner, "knowledge-reconcile", {"project": project})
+        self.assertEqual([item["entry"] for item in first["applied"]], [valid])
+        applied, = first["applied"]
+        self.assertEqual((applied["entry"], applied["review_event_id"]), (valid, review))
+        self.assertEqual([item["entry"] for item in first["unresolved"]], [removed_evidence])
+
+        removed_review = propose("Sample count in the original Review", review)
+        board.action(owner, "delete-activity", {"id": source, "event": review})
+        second = board.action(owner, "knowledge-reconcile", {"project": project})
+        self.assertEqual(second["applied"], [])
+        self.assertEqual({item["entry"] for item in second["unresolved"]}, {removed_evidence, removed_review})
+        self.assertEqual({item["reason"] for item in second["unresolved"]},
+                         {"The exact source Activity is no longer available."})
+        detail = board.action(owner, "task", query_string={"id": valid})
+        self.assertEqual(detail["brief"], "Use twenty samples.")
+        self.assertEqual(detail["knowledge_stages"][0]["applied_event_id"], applied["event_id"])
 
     def test_signed_knowledge_stage_acknowledgment(self):
         board = self.board
