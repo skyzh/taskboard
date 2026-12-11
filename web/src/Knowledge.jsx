@@ -11,7 +11,7 @@ import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { AssigneeAvatar, LoadMore, ResourceStatus, Status, Timestamp, eventHref, useSignInHref, taskHref } from './shared.jsx'
+import { AssigneeAvatar, EvidenceLinks, LoadMore, ResourceStatus, Status, Timestamp, eventHref, useSignInHref, taskHref } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 export function entryHref(key, listHref) {
@@ -483,11 +483,10 @@ function KnowledgeTicket({ ticket, revision }) {
 }
 
 function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, viewerId,
-  preview, onChanged, RecordTools, areaOrder, onAreaOrder, creationAdvisory, viewButton, onOpenView }) {
+  preview, onChanged, record, RecordTools, areaOrder, onAreaOrder, creationAdvisory, viewButton, onOpenView }) {
   const [editing, setEditing] = useState(false)
   const [savingArchive, setSavingArchive] = useState(false)
   const [archiveError, setArchiveError] = useState(null)
-  const record = useResource(verified && RecordTools ? `/tasks/${encodeURIComponent(item.key)}` : null, revision)
   const withdrawal = useTransitionRequest(() => onChanged(), 'Knowledge proposal withdrawn.')
   const canChangeArchive = verified && !preview && item.can_set_archive
   const showArchiveAction = canChangeArchive && (item.archived || editing)
@@ -505,6 +504,8 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
     entry_revision: item.stage_entry_revision,
   })
   const maintainer = item.maintenance_dri
+  const supporting = <KnowledgeSupportingDetails data={record.data?.knowledge_support} item={item}
+    listHref={listHref} entryLink={entryLink} ticketLink={ticketLink} />
 
   async function changeArchive() {
     setArchiveError(null)
@@ -556,24 +557,52 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
       {creationAdvisory}{canPlace && !editing && <> Open <strong>Edit knowledge entry</strong> to find it.</>}
     </p>}
     {editing && canPlace && <KnowledgePlacement item={item} onChanged={onChanged} />}
-    <KnowledgeReading item={item} listHref={listHref} ticketLink={ticketLink} />
+    <KnowledgeReading item={item} />
     {verified && <StagedWork changes={item.staged_work} ticketLink={ticketLink}
       onWithdraw={editing && canWithdraw ? withdraw : undefined} withdrawing={withdrawal.blocked}
       canApply={editing && canApply} revision={revision} onChanged={onChanged} />}
     <TransitionFeedback mutation={withdrawal} />
     <KnowledgeAreaEntries item={item} areaOrder={areaOrder} onAreaOrder={onAreaOrder} entryLink={entryLink} />
     {verified && !preview && <KnowledgeRelationships entry={item.key} revision={revision} />}
-    {verified && RecordTools && <RecordTools id={item.key} detail={record} revision={revision}
-      canEditDetails={canEditDetails} canLogActivity={canLogActivity} editing={editing} onChanged={onChanged} />}
+    {verified && RecordTools ? <RecordTools id={item.key} detail={record} revision={revision}
+      canEditDetails={canEditDetails} canLogActivity={canLogActivity} editing={editing} onChanged={onChanged}>
+      {supporting}
+    </RecordTools> : supporting}
   </>
 }
 
-function KnowledgeReading({ item, listHref, ticketLink }) {
+function KnowledgeReading({ item }) {
   return <>
     {item.summary && <Markdown text={item.summary} />}
-    <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
     <PublicKnowledgeAttachments attachments={item.attachments} label="Knowledge attachments" />
   </>
+}
+
+function KnowledgeSupportingDetails({ data, item, listHref, entryLink, ticketLink }) {
+  const heading = useId()
+  if (!data) return <DecisionSources sources={item.sources} listHref={listHref} ticketLink={ticketLink} />
+  if (!data.related.length && !data.sources.length) return null
+  return <section className="ticket-context-content knowledge-support" aria-labelledby={heading}>
+    <h3 id={heading}>Supporting details</h3>
+    {[['ticket', 'Related tickets', ticketLink], ['knowledge', 'Related Knowledge entries', entryLink]].map(([type, label, href]) => {
+      const links = data.related.filter(link => link.type === type)
+      return links.length > 0 && <div key={type}>
+        <h4>{label}</h4>
+        <ul className="context-list" aria-label={label}>
+          {links.map(link => <li key={link.id}>
+            <NavigationLink href={href(link.id)}>
+              <span className="ticket-id">{link.id}</span>{' '}
+              <MarkdownInline text={link.title} links={false} />
+            </NavigationLink>
+          </li>)}
+        </ul>
+      </div>
+    })}
+    {data.sources.length > 0 && <div>
+      <h4>Sources</h4>
+      <EvidenceLinks links={data.sources} label="Sources" ticketSources />
+    </div>}
+  </section>
 }
 
 function KnowledgeAreaEntries({ item, areaOrder, onAreaOrder, entryLink }) {
@@ -613,7 +642,7 @@ function saveKnowledgeView(changes) {
   window.history.replaceState({ ...state, knowledgeView: { ...state?.knowledgeView, ...changes } }, '')
 }
 
-function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, areaOrder, onClose }) {
+function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, areaOrder, support, onClose }) {
   const dialog = useRef(null)
   const back = useRef(null)
   const heading = useId()
@@ -665,8 +694,10 @@ function KnowledgeFullView({ item, currentHref, listHref, entryLink, ticketLink,
     {mode === 'graph' ? <KnowledgeRelationships entry={item.key} revision={revision} fullView
       onNavigate={rememberGraphLink} restoreLink={view.link} />
       : <article className="knowledge-full-reading">
-        <KnowledgeReading item={item} listHref={listHref} ticketLink={ticketLink} />
+        <KnowledgeReading item={item} />
         <KnowledgeAreaEntries item={item} areaOrder={areaOrder} entryLink={entryLink} />
+        <KnowledgeSupportingDetails data={support} item={item} listHref={listHref}
+          entryLink={entryLink} ticketLink={ticketLink} />
       </article>}
   </dialog>
 }
@@ -686,6 +717,8 @@ function sortedAreaEntries(entries, order) {
 function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified, areaOrder, onAreaOrder,
   revision, preview, viewerId, onChanged, RecordTools, creationAdvisory, fullView, onFullViewChange }) {
   const currentHref = entry && entryLink(entry)
+  const record = useResource(verified && RecordTools && item && !history
+    ? queryPath(`/tasks/${encodeURIComponent(item.key)}`, { knowledge_support: 'true' }) : null, revision)
   const viewButton = useRef(null)
   const returnPosition = useRef(null)
 
@@ -734,11 +767,11 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
           : <KnowledgeEntry key={item.key} item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
             ticketLink={ticketLink} verified={verified} revision={revision} preview={preview} viewerId={viewerId}
-            onChanged={onChanged} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder}
+            onChanged={onChanged} record={record} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder}
             creationAdvisory={creationAdvisory} viewButton={viewButton} onOpenView={onFullViewChange ? openView : undefined} />)}
         {item && fullView && !history && onFullViewChange && <KnowledgeFullView item={item} currentHref={currentHref}
           listHref={listHref} entryLink={entryLink} ticketLink={ticketLink} verified={verified} revision={revision}
-          areaOrder={areaOrder} onClose={closeView} />}
+          areaOrder={areaOrder} support={record.data?.knowledge_support} onClose={closeView} />}
       </>}
     </section>
   )
