@@ -15,6 +15,7 @@ from taskboard_server.managed_ready import (
 )
 from taskboard_server.managed_ready_grant import GrantStopped, RaftRetry
 from taskboard_server.ready_raft import ReadyEventSendError, send_inbox_event
+from taskboard_server.sender_poll_timing import timed
 import tasks_app_wake_activity as app_wake_activity
 from tasks_queries import BoardQueries
 import tasks_ring1 as ring1
@@ -48,6 +49,7 @@ class ReadyBacklogDelivery:
         settings = self.settings(board.db, project)
         return settings["ready_backlog_enabled"], count > settings["ready_backlog_threshold"]
 
+    @timed("ready_count")
     def _counts(self, board, owner, project=None):
         at = self._now().isoformat(timespec="seconds").replace("+00:00", "Z")
         return board.owned_ready_counts(owner, at=at, project=project)

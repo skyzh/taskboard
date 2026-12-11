@@ -19,6 +19,7 @@ from taskboard_server.managed_ready import SAMPLED_STATE_BY_PROJECT, ManagedRead
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant, http_json
 from taskboard_server.ready_command import ReadyCommand
 from taskboard_server.ready_signal import connect
+from taskboard_server.sender_poll_timing import timed
 from taskboard_server.ready_wake_operator import _Parser, _positive_id, _read_token, _token_fd, _uuid
 import tasks_app_wake_activity as app_wake_activity
 import tasks_agent_delivery as agent_delivery
@@ -100,6 +101,7 @@ def _recipient_status(db, identity, *, allow_online=False):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", handle):
         raise ValueError("The enrolled recipient needs a verified Raft handle.")
 
+    @timed("raft_presence", cpu=False)
     def read_status():
         try:
             text = _raft("user", "info", f"@{handle}", "--limit", "1")
