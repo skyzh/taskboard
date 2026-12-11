@@ -135,7 +135,8 @@ function observePriorityTitle(heading) {
   return () => observer.disconnect()
 }
 
-export default function GoalRow({ goal, href, projectName, showCreated, summary = false, heading: Heading = 'h2', onOpen }) {
+export default function GoalRow({ goal, href, projectName, showCreated, showState, summary = false,
+  heading: Heading = 'h2', headingId, onOpen, children }) {
   const heading = useRef(null)
   const titleText = goal.title || goal.summary
   const hasPriority = goal.priority === 'high' || goal.priority === 'low'
@@ -152,12 +153,13 @@ export default function GoalRow({ goal, href, projectName, showCreated, summary 
   </> : title
   const state = goalStates[goal.state] ? goal.state : goal.health_status
   const statusLabel = goalStates[state] || goalHealthLabels[state] || (goal.deadline_missed ? 'Deadline missed' : null)
-  const mode = goal.advance_mode === 'idle' && ticket ? 'Keep exploring' : advanceModes[goal.advance_mode]
+  const advanceMode = goal.advance_mode ?? (goal.idle_advance?.enabled ? 'idle' : undefined)
+  const mode = advanceMode === 'idle' && ticket ? 'Keep exploring' : advanceModes[advanceMode]
   const profile = goal.owner_profile || goal.profile
   const [evidence, label, note] = rowEvidence(goal)
   const evidenceHref = label === 'Updated' ? href : undefined
   return <li className="goal-summary-row">
-    <Heading ref={heading} className="goal-row-heading">
+    <Heading ref={heading} id={headingId} tabIndex={headingId ? -1 : undefined} className="goal-row-heading">
       <span className="goal-row-heading-text">
         {ticket && <><BoardLink className="goal-row-ticket ticket-id" href={taskHref(ticket)}
           aria-label={`Open goal ticket ${ticket}`}>{ticket}</BoardLink>{' '}</>}
@@ -167,9 +169,10 @@ export default function GoalRow({ goal, href, projectName, showCreated, summary 
     </Heading>
     <div className="goal-list-meta goal-row-meta">
       {statusLabel && <strong data-status={state}>{statusLabel}</strong>}
+      {showState && goal.state === 'open' && <strong>Open</strong>}
       {!summary && goal.owner && <InlineProfile name={profileName(goal.owner, profile)} avatarUrl={profile?.avatar_url} />}
       {goal.deadline ? <span>{summary ? <GoalDueDate deadline={goal.deadline} />
-        : <>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time></>}</span>
+        : <>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</>}</span>
         : <span>Standing goal</span>}
       {mode && <span>{mode}</span>}
       {projectName && <span>{projectName}</span>}
@@ -178,5 +181,6 @@ export default function GoalRow({ goal, href, projectName, showCreated, summary 
     </div>
     {!summary && <GoalRowEvidence evidence={evidence} label={label} note={note}
       pendingDone={goal.health_status === 'pending_done'} reviewed={Boolean(goal.latest_review?.at)} fallbackHref={evidenceHref} />}
+    {children}
   </li>
 }

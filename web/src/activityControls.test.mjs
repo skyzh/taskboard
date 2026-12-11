@@ -713,8 +713,8 @@ test('agent detail uses one Goals section with the old anchors and separate link
     ...options, owner: 'Avery', project: 'T', profileResource: { data },
   }))
   assert.match(markup, /<h2 id="profile-goals-title" tabindex="-1">Goals<\/h2>/)
-  assert.match(markup, /<h3 id="dri-standing-goal-title"[^>]*>.*?Keep the work visible<\/a><\/h3>/)
-  assert.match(markup, /<h3 id="dri-milestones-title"[^>]*>.*?Ship the preview<\/a><\/h3>/)
+  assert.match(markup, /<h3 id="dri-standing-goal-title"[^>]*>.*?Keep the work visible<\/a><\/span><\/h3>/)
+  assert.match(markup, /<h3 id="dri-milestones-title"[^>]*>.*?Ship the preview<\/a><\/span><\/h3>/)
   assert.match(markup, /aria-label="Linked tickets".*?href="#task-T-5".*?Check the preview/)
   assert.match(markup, /aria-label="Edit Ship the preview"/)
   assert.match(markup, /Add milestone/)
@@ -2148,7 +2148,7 @@ test('Goals filters saved states and orders all visible goals by last activity',
   const render = (status, project) => renderToStaticMarkup(React.createElement(Goals, {
     status, project, projects: [{ prefix: 'OPS', title: 'Operations' }],
   }))
-  const listed = markup => [...markup.matchAll(/<h2><a[^>]*>([^<]*)<\/a><\/h2>/g)].map(match => match[1])
+  const listed = markup => [...markup.matchAll(/<a[^>]*class="goal-row-title"[^>]*>([^<]*)<\/a>/g)].map(match => match[1])
   const openGoals = ['G-open-latest', 'G-open-earlier', 'G-open-tied', 'G-no-activity']
   const completedGoals = ['G-completed-first', 'G-completed-second']
   const stoppedGoals = ['G-stopped-first', 'G-stopped-second']
@@ -2169,7 +2169,7 @@ test('Goals filters saved states and orders all visible goals by last activity',
   }
   const allProjects = render('all')
   assert.match(allProjects, /href="#reports\?view=goals&amp;scope=all&amp;goal=G-open-latest&amp;status=all"/)
-  assert.match(allProjects, /Last activity.*Taskboard.*Operations/)
+  assert.match(allProjects, /Updated.*Taskboard.*Operations/)
   fixture.resources['/goals?project=T'] = { data: { items: [items[0]] } }
   assert.match(render('stopped', 'T'), /role="status">No stopped goals in the selected projects\./)
 })
