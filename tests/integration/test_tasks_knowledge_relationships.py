@@ -104,6 +104,42 @@ class KnowledgeRelationshipsTest(BackendTestCase):
                 self.assertEqual([item["id"] for item in page["nodes"]], [second])
                 self.assertNotIn("next_after", page)
 
+    def test_supporting_details_classify_and_deduplicate_visible_links(self):
+        base = ORIGIN + BASE
+        related = self.ticket("Related ticket")
+        entry = self.entry("Related Knowledge")
+        private = self.entry("Restricted Knowledge", "LAB")
+        private_event = self.board.task_event(self.owner, private)["event"]
+        event = self.board.task_event(self.owner, related)["event"]
+        center = self.entry("Center", brief=f"See {related} and [this guide]({base}/knowledge/{entry}).")
+        empty = self.entry("No supporting details")
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            for url, label in (
+                (f"{base}/tickets/{related}", "Duplicate ticket"),
+                (f"{base}/#knowledge?entry={entry}", "Duplicate Knowledge"),
+                (f"{base}/knowledge/{private}", "Restricted record link"),
+                (f"{base}/activity/events/{private_event}", "Restricted Activity link"),
+                (f"{base}/#event-{event}-log", "Evidence on the related ticket"),
+                (f"{base}/activity/events/{event}", "Duplicate Activity link"),
+                ("https://example.org/service-guide", "External service guide"),
+            ):
+                watches.link_reference(db, projects.resolve(db, center), url, label)
+
+        def detail(client, key):
+            return self.board.call(client, f"/api/v1/tasks/{key}?knowledge_support=true").json
+
+        support = detail(self.viewer, center)["knowledge_support"]
+        self.assertEqual(support["related"], [
+            {"id": related, "title": "Related ticket", "type": "ticket", "href": f"{base}/tickets/{related}"},
+            {"id": entry, "title": "Related Knowledge", "type": "knowledge", "href": f"{base}/knowledge/{entry}"},
+        ])
+        self.assertEqual({source["url"] for source in support["sources"]},
+                         {f"{base}/#event-{event}-log", "https://example.org/service-guide"})
+        self.assertEqual(detail(self.viewer, empty)["knowledge_support"], {"related": [], "sources": []})
+        self.assertNotIn("knowledge_support", detail(self.app.test_client(), center))
+        self.assertNotIn("knowledge_support", self.board.call(self.viewer, f"/api/v1/tasks/{center}").json)
+        self.assertIn(private, {node["id"] for node in detail(self.owner, center)["knowledge_support"]["related"]})
+
     def test_visible_sources_and_stages_are_directed_and_deduplicated(self):
         center = self.entry("Center")
         other = self.entry("Visible Knowledge")

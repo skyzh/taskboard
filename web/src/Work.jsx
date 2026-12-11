@@ -719,7 +719,7 @@ function TicketProgression({ id, record, activity, context }) {
   )
 }
 
-function KnowledgeRecordActions({ record, id, activity, canEditDetails, canLogActivity, editing, revision, onChanged }) {
+function KnowledgeRecordActions({ record, id, activity, canEditDetails, canLogActivity, editing, revision, onChanged, children }) {
   const project = record.task.key?.split('-')[0]
   const { data: guidance } = useFieldGuidance((canEditDetails || canLogActivity) && editing ? project : null, revision)
   return <>
@@ -729,6 +729,7 @@ function KnowledgeRecordActions({ record, id, activity, canEditDetails, canLogAc
       <TaskTags task={record.task} editable={editing && record.tag_editable} canTagDecisionRecord={false}
         onChanged={onChanged} />
     </div>}
+    {children}
     <RecordActivity id={id} task={record.task} activity={activity} knowledge>
       {canLogActivity && <div hidden={!editing}>
         <TaskActivityUpdate task={record.task} onChanged={onChanged} field={guidance?.fields?.activity}
@@ -740,15 +741,15 @@ function KnowledgeRecordActions({ record, id, activity, canEditDetails, canLogAc
   </>
 }
 
-export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, canLogActivity, editing, onChanged }) {
+export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, canLogActivity, editing, onChanged, children }) {
   const record = detail.data
   const knowledge = record?.task?.record_kind === 'knowledge'
   const activity = useLoadedPages(knowledge ? `/tasks/${encodeURIComponent(id)}/activity` : null, {}, revision, activityPageOptions)
-  if (!record) return <ResourceStatus resource={detail} label="record details" />
-  if (!knowledge) return null
+  if (!record) return <><ResourceStatus resource={detail} label="record details" />{children}</>
+  if (!knowledge) return children
   return <KnowledgeRecordActions record={record} id={id} activity={activity}
     canEditDetails={canEditDetails} canLogActivity={canLogActivity && record.can_log_activity}
-    editing={editing} revision={revision} onChanged={onChanged} />
+    editing={editing} revision={revision} onChanged={onChanged}>{children}</KnowledgeRecordActions>
 }
 
 export function TaskDetail({ id, revision, session, onChanged, onMoved, moveReceipt,

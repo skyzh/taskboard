@@ -76,6 +76,53 @@ def source_target(db, url, base, principal):
     return None
 
 
+def supporting_details(db, number, record, base, principal, project=None):
+    """Resolve the entry's own supporting links without scanning the graph."""
+    authored = dict.fromkeys(key for key, _ in content_keys(record["brief"], base))
+    sources = [(source, source_key(source["url"], base) if source["url"] else None)
+               for source in record["sources"]]
+    targets = resolve_source_keys(db, set(authored) | {key for _, key in sources if key is not None}, principal)
+    related = {}
+    visible = {}
+
+    def visible_target(target):
+        if target not in visible:
+            row = ledger.find_task(db, target) if target is not None else None
+            visible[target] = row if (
+                row is not None and (project is None or row["project_prefix"] == project)
+                and ring1.visible(db, row["project_prefix"], principal)
+            ) else None
+        return visible[target]
+
+    def add(target):
+        if target == number or target in related:
+            return
+        if row := visible_target(target):
+            related[target] = node(row, base, maintained=knowledge.is_maintained(db, row))
+
+    for item in record["related_tasks"]:
+        add(item["id"])
+    for item in record["relationships"]:
+        if isinstance(target := item["target"]["id"], int):
+            add(target)
+    excluded = ledger.link_exclusions(db, number)
+    for key in authored:
+        target = targets.get(key)
+        if ("related", str(target)) not in excluded:
+            add(target)
+
+    evidence = {}
+    for source, key in sources:
+        if key is None:
+            evidence.setdefault(source["url"] or source["label"], source)
+        elif isinstance(key, int):
+            if visible_target(targets.get(key)) is not None:
+                evidence.setdefault(key, source)
+        else:
+            add(targets.get(key))
+    return {"related": list(related.values()), "sources": list(evidence.values())}
+
+
 def source_urls(db, center, base, principal):
     aliases = db.execute("""
         SELECT project_prefix, project_number FROM task_project_aliases WHERE task_id = ?
