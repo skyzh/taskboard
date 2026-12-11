@@ -27,21 +27,13 @@
 
 .record-relationship-list {
   margin: 0;
-  padding: 0;
-  list-style: none;
+  padding-inline-start: 1.25rem;
+  list-style: disc;
 }
 
 .record-relationship-list > li {
-  display: grid;
-  grid-template-columns: 8.25rem minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: .25rem .75rem;
-  padding-block: .6rem;
-  border-block-start: 1px solid var(--line);
-}
-
-.record-relationship-list > li:first-child {
-  border-block-start: 0;
+  padding-block: .2rem;
+  overflow-wrap: anywhere;
 }
 
 .record-relationship-label,
@@ -51,17 +43,7 @@
 }
 
 .record-relationship-link {
-  min-inline-size: 0;
   font-weight: 400;
-  overflow-wrap: anywhere;
-}
-
-@media (min-width: 22.01rem) {
-  .record-relationship-link {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 }
 
 .record-relationship-link .ticket-id {
@@ -70,18 +52,11 @@
 
 .record-relationship-details,
 .record-relationship-actions {
-  grid-column: 2 / -1;
-  min-inline-size: 0;
+  margin-block-start: .25rem;
 }
 
 .record-relationship-actions:empty {
   display: none;
-}
-
-@media (min-width: 42.01rem) {
-  .record-relationship-details:has(> details:not([open])) {
-    grid-column: 3;
-  }
 }
 
 .record-graph {
