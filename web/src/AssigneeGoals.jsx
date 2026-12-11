@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { GoalForm } from './DriGoal.jsx'
-import { GoalListRow } from './Goals.jsx'
+import GoalRow from './GoalRow.jsx'
 import { goalsHref, goalTicketHref } from './projectScope.js'
 import { ownerHref, TaskLink } from './shared.jsx'
 
@@ -11,7 +11,7 @@ const profileAnchors = {
   milestone: 'dri-milestones-title',
 }
 
-function ProfileGoalRows({ entry, owner, project, signedIn, grouped, editable, onChanged }) {
+function ProfileGoalRows({ entry, owner, project, grouped, editable, onChanged }) {
   const [editing, setEditing] = useState(null)
   const [advisory, setAdvisory] = useState('')
   const returnFocus = useRef(null)
@@ -56,7 +56,7 @@ function ProfileGoalRows({ entry, owner, project, signedIn, grouped, editable, o
         if (mode === 'milestone') profileGoal = entry.milestones?.find(item => item.summary === title)
         const headingId = !grouped && mode && !anchored.has(mode) ? profileAnchors[mode] : undefined
         anchored.add(mode)
-        return <GoalListRow key={key} goal={goal} signedIn={signedIn} original={!goal.goal_id}
+        return <GoalRow key={key} goal={goal}
           heading={grouped ? 'h4' : 'h3'} headingId={headingId}
           href={ticket ? goalTicketHref(ticket, project, route)
             : goal.goal_id ? goalsHref(project, goal.goal_id, route) : undefined}>
@@ -69,7 +69,7 @@ function ProfileGoalRows({ entry, owner, project, signedIn, grouped, editable, o
             hidden={Boolean(editing)} aria-label={`Edit ${title}`}
             onClick={event => edit(event, { key, mode, goal: profileGoal })}>Edit</button>}
           {editing && editing.key === key && form()}
-        </GoalListRow>
+        </GoalRow>
       })}
     </ul> : <p className="section-message">No goals in this project.</p>}
     {editable && (!editing || explicitStanding) && <div className="dri-goal-actions">
@@ -83,7 +83,7 @@ function ProfileGoalRows({ entry, owner, project, signedIn, grouped, editable, o
   </>
 }
 
-export default function AssigneeGoals({ entry, owner, project, allProjects, names, signedIn, editable, onChanged }) {
+export default function AssigneeGoals({ entry, owner, project, allProjects, names, editable, onChanged }) {
   return <section className="feed-section" aria-labelledby="profile-goals-title">
     <h2 id="profile-goals-title" tabIndex={-1}>Goals</h2>
     {allProjects ? <div id="profile-project-goals" tabIndex={-1}>
@@ -91,9 +91,9 @@ export default function AssigneeGoals({ entry, owner, project, allProjects, name
         <h3 id={`profile-goals-${group.project}`}><BoardLink href={ownerHref(owner, undefined, group.project)}>
           {names.get(group.project) || group.project}
         </BoardLink></h3>
-        <ProfileGoalRows entry={group} owner={owner} project={group.project} signedIn={signedIn} grouped />
+        <ProfileGoalRows entry={group} owner={owner} project={group.project} grouped />
       </section>)}
-    </div> : <ProfileGoalRows entry={entry} owner={owner} project={project} signedIn={signedIn}
+    </div> : <ProfileGoalRows entry={entry} owner={owner} project={project}
       editable={editable} onChanged={onChanged} />}
   </section>
 }
