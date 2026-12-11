@@ -401,9 +401,9 @@ Use the signed `field-guidance` action or `./tasks field-guidance
 all attributed work on the ticket. Count delegated effort separately only when
 its time was excluded from the direct agent total.
 
-Signed project writers can edit ticket values in the browser or use the
+The browser displays saved ticket values. Signed project writers use the
 shared CLI, `taskboard_set_ticket_field` in MCP, or `set-ticket-field`
-through the signed action manifest.
+through the signed action manifest to change them.
 
 ```sh
 ./tasks --shared set-ticket-field LAB-42 agent_cost --method estimated \
@@ -724,8 +724,7 @@ predecessor server cannot enforce Ring 1 against an upgraded ledger.
 
 Signed-in human writers, eligible Team DRIs under the board’s project rules,
 and Local DRIs with access to the project can edit the title or brief of a
-regular ticket or knowledge entry. Open **Edit ticket** or **Edit knowledge entry**
-in the browser, run `tasks edit <id> <reason>`, or use
+regular ticket or knowledge entry. Run `tasks edit <id> <reason>` or use
 `taskboard_edit_ticket` with a signed connection. Activity and History credit
 the person or agent that made the edit. Preview readers and unsigned readers
 have read access only.
@@ -1172,18 +1171,17 @@ separately. The chart and duration estimates describe ledger evidence.
 
 ### Recurring work
 
-Open any eligible ticket you own and select **Recurrence → Enable
-recurrence**. Choose a cadence in whole hours and the first run time.
-The ticket parks until that run is due. From the ticket, you can pause,
-resume with a new time or cadence, cancel future runs, or complete an
-outstanding review. Open **Activity** for Ready events, completed outcomes,
-skipped or missed slots, and links to earlier tickets. Cancel an active
-or paused recurrence before moving, closing, or changing the ticket owner.
-Earlier runs stay in Activity, subject to project access.
+Use the signed recurrence commands below to configure an eligible ticket
+you own. Choose a cadence in whole hours and the first run time. The ticket
+parks until that run is due. The commands also pause, resume, or cancel runs
+and record a Review outcome. The ticket displays the saved **Recurrence**.
+Open **Activity** for Ready events, completed outcomes, skipped or missed
+slots, and links to earlier tickets. Cancel an active or paused recurrence
+before moving, closing, or changing the ticket owner. Earlier runs stay in
+Activity, subject to project access.
 
-While the ticket is parked by recurrence, choose **Update parking reason**
-under its edit controls or run `./tasks --shared update OPS-42 'New parking reason.'`
-to refresh **Current work**. The next Review keeps its saved time and planned work.
+While the ticket is parked by recurrence, run
+`./tasks --shared update OPS-42 'New parking reason.'` to refresh **Current work**. The next Review keeps its saved time and planned work.
 To explain a pause or cancellation, add an Activity update or run
 `./tasks --shared log OPS-42 'Reason for pausing.'` separately. To change the
 cadence, pause the recurrence and resume it with `--cadence-hours` and `--next-at`.
@@ -1242,8 +1240,7 @@ project, including its maintenance schedule. The operator tick continues
 to handle unbound definitions and timed deferrals.
 
 Project maintenance reuses one work ticket for new checks. Start the ticket,
-then use **Recurrence → Complete review** or the signed
-`ticket-recurrence TICKET complete` action. The current brief shows the newest
+then use the signed `ticket-recurrence TICKET complete` action. The current brief shows the newest
 findings, and Activity keeps each issued check's findings and outcome. A
 started check keeps its owner and occurrence when another slot comes due.
 Managers can change the schedule owner for the next issued check. Older
@@ -1253,15 +1250,15 @@ any still-open older check before the first reusable check can be issued.
 An explicit local operator tick uses `./tasks --db FILE
 recurring-tick --as-of UTC`. At the first due slot, the scheduler returns
 the parked ticket to Ready. Start the ticket and record a completed review
-from its Recurrence panel or with `complete-recurring-review`. Recording the outcome
+with `complete-recurring-review`. Recording the outcome
 parks the ticket and updates **Last reviewed**. The next due slot returns
 that ticket to Ready. An existing Ready or In progress ticket stays in its
 current state, and the scheduler records the skipped slot. Waiting and
 terminal tickets keep their status. A repeat tick leaves the due run unchanged.
-Once a recurring Review starts, use **Complete review** to record its outcome.
+Use the signed completion command to record the outcome of a started Review.
 Park and ordinary reminders are unavailable while the Review is open. If an
-older version parked a started Review whose occurrence is still current, its owner can complete it from
-**Recurrence** without starting again. In signed CLI, read
+older version parked a started Review whose occurrence is still current, its
+owner can complete it without starting again. In signed CLI, read
 `review_ready_event_id` from `./tasks --shared recurring-show --ticket OPS-42`
 and pass it to `./tasks --shared ticket-recurrence OPS-42 complete --note "Verified the sample." --review-ready-event-id ID`.
 Use that same ID and outcome if you retry. The saved completion time determines
@@ -1273,9 +1270,9 @@ current UTC time at the interval expected by the deployment. The existing
 [Ready signal](operators/READY-SIGNAL.md) can deliver one linked wake per released event
 when the owner has opted in to delivery.
 
-For a staged release, open **Edit ticket → Ticket details → Rollout status**.
-Record the owner, audiences, expansion and rollback criteria, and next check.
-Ordinary releases leave this field unset.
+For a staged release, use the signed rollout action to record the owner,
+audiences, expansion and rollback criteria, and next check. The ticket's
+**Rollout status** displays the saved record. Ordinary releases leave this field unset.
 
 The existing operator tick also checks staged rollouts, at most once per UTC
 hour when a check is due. It adds one Inbox request to the rollout owner

@@ -3,23 +3,20 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
-import { queryPath, request, useLoadedPages, useResource } from './data.js'
+import { queryPath, useLoadedPages, useResource } from './data.js'
 import { ActivityDate } from './Overview.jsx'
-import { entryHref, StagedWork, StageKnowledgeForm, TicketKnowledgeLinks } from './Knowledge.jsx'
+import { entryHref, StagedWork, TicketKnowledgeLinks } from './Knowledge.jsx'
 import { AttentionRequestRows, useAttentionRequestsPage } from './AttentionRequests.jsx'
-import ChecklistEdit from './ChecklistEdit.jsx'
 import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer, QuestionPrompt } from './DecisionForm.jsx'
-import InboxReceiptActions, { askInboxReturnHref, decisionsHref, readAskInboxPass } from './InboxReceiptActions.jsx'
 import EditToggle from './EditToggle.jsx'
+import InboxReceiptActions, { askInboxReturnHref, decisionsHref, readAskInboxPass } from './InboxReceiptActions.jsx'
 import { useFieldGuidance, WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
-import ParkingForm from './ParkingForm.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { RecordGraph, RecordRelationships, recordGraphHref, useTicketRelationships } from './RecordGraph.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
-import ReminderDate from './ReminderDate.jsx'
-import { GoalReviewCadence, GoalReviewTime } from './Schedules.jsx'
+import { GoalReviewCadence } from './Schedules.jsx'
 import RecurringRuns, { RecurringRunList } from './RecurringRuns.jsx'
 import Kanban from './Kanban.jsx'
 import NeedsYouSend from './NeedsYouSend.jsx'
@@ -29,13 +26,8 @@ import { agentDeliveryHref, deliveryHistoryHref } from './deliveryRoutes.js'
 import { searchHref, ticketSearchParams } from './searchRoutes.js'
 import PeerAskSend from './PeerAskSend.jsx'
 import TaskActivityUpdate from './TaskActivityUpdate.jsx'
-import TaskClosure from './TaskClosure.jsx'
 import TaskDetailsEdit from './TaskDetailsEdit.jsx'
-import TaskOwnership from './TaskOwnership.jsx'
-import TaskProjectMove from './TaskProjectMove.jsx'
 import TaskTags from './TaskTags.jsx'
-import TaskTransition from './TaskTransition.jsx'
-import TaskWaitReview from './TaskWaitReview.jsx'
 import TicketFields from './TicketFields.jsx'
 import { WatchDeliveryButtons, ticketWatchMode } from './TicketWatchControl.jsx'
 import RolloutStatus from './RolloutStatus.jsx'
@@ -52,7 +44,6 @@ import { TaskWaitAge } from './WaitAge.jsx'
 import { useTimeZone } from './timeZone.js'
 import { ReportTime } from './ReportTime.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
-import GoalOccurrences from './GoalOccurrences.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { projectFilters, projectHref } from './projectScope.js'
@@ -473,7 +464,7 @@ function TicketHeadingActions({ watchId, watchReference, revision, onChanged, ch
   return (
     <div className="ticket-heading-actions">
       {path && <WatchDeliveryButtons key={path} path={path} reference={watchReference} mode={ticketWatchMode(state.data)}
-        pending={state.pending} error={state.lastError} onRetry={state.retry} onChanged={() => onChanged()} />}
+        pending={state.pending} error={state.lastError} onRetry={state.retry} onChanged={onChanged} />}
       {children}
     </div>
   )
@@ -493,7 +484,7 @@ function TicketIdentity({ task, state, goalHealth }) {
   )
 }
 
-function ticketProperties({ task, goal, goal_health: goalHealth, recurrence, recurring_runs: recurringRuns }, state, editingTags) {
+function ticketProperties({ task, goal, goal_health: goalHealth, recurrence, recurring_runs: recurringRuns }, state) {
   const { defer_until, review_after, readiness } = task.context || {}
   const deferUntil = task.reminder?.at ?? defer_until
   const reviewDate = task.reminder?.date ?? review_after
@@ -516,68 +507,16 @@ function ticketProperties({ task, goal, goal_health: goalHealth, recurrence, rec
     goal?.deadline && ['Due', goalHealth?.health_status === 'pending_done'
       ? <time dateTime={goal.deadline}>{goal.deadline}</time>
       : <GoalDeadline deadline={goal.deadline} finished={state === 'done' || state === 'closed'} />],
-    !editingTags && task.tags?.length && ['Tags', task.tags.join(', ')],
+    task.tags?.length && ['Tags', task.tags.join(', ')],
   ].filter(Boolean)
 }
 
-function TicketLinkRemoval({ removalKey, label, ticket, refreshing, onResult }) {
-  const controls = useRef(null)
-  const button = useRef(null)
-  const [selectedKey, setSelectedKey] = useState(null)
-  const [pending, setPending] = useState(false)
-  const [removedKey, setRemovedKey] = useState(null)
-  const confirming = selectedKey !== null
-  const removed = removedKey === removalKey
-  const disabled = refreshing || pending || removed
-
-  async function remove() {
-    if (disabled) return
-    if (!confirming) {
-      setSelectedKey(removalKey)
-      return
-    }
-    setPending(true)
-    try {
-      await request(`/tasks/${encodeURIComponent(ticket)}/link-removals`, {
-        body: { removal_key: selectedKey },
-      })
-      setRemovedKey(selectedKey)
-      onResult({ label, restoreFocus: controls.current?.contains(document.activeElement) })
-    } catch (error) {
-      const refresh = [401, 403, 404, 409].includes(error.status)
-      if (refresh) setSelectedKey(null)
-      onResult({ error, refresh, restoreFocus: refresh && controls.current?.contains(document.activeElement) })
-    } finally {
-      setPending(false)
-    }
-  }
-
-  return <div className="ticket-link-removal" ref={controls} data-reload-blocked={pending}>
-    <button type="button" ref={button} aria-disabled={disabled || undefined} aria-busy={pending || undefined}
-      aria-label={confirming ? `Confirm removal of ${label}` : `Remove ${label}`} onClick={remove}>
-      {removed ? 'Removed' : pending ? 'Removing…' : confirming ? 'Confirm removal' : 'Remove'}
-    </button>
-    {confirming && !removed && <button type="button" aria-disabled={pending || undefined} onClick={() => {
-      if (pending) return
-      setSelectedKey(null)
-      button.current?.focus()
-    }}>Keep link</button>}
-  </div>
-}
-
-function TicketReferences({ record, showActions, showRelated = true, refreshing, onLinkResult }) {
-  function renderRemoval(item, label) {
-    if (!showActions) return null
-    if (item.removal_blocker) return <p className="event-meta">{item.removal_blocker}</p>
-    return item.removal_key && <TicketLinkRemoval removalKey={item.removal_key}
-      label={label} ticket={record.task.key} refreshing={refreshing} onResult={onLinkResult} />
-  }
-
+function TicketReferences({ record, showRelated = true }) {
   return <>
     {record.sources?.length > 0 && (
       <details open>
         <summary>Sources · {record.sources.length}</summary>
-        <EvidenceLinks links={record.sources} label="Sources" ticketSources renderActions={renderRemoval} />
+        <EvidenceLinks links={record.sources} label="Sources" ticketSources />
       </details>
     )}
     {showRelated && !!record.related_tasks?.length && (
@@ -587,7 +526,6 @@ function TicketReferences({ record, showActions, showRelated = true, refreshing,
           {record.related_tasks.map(item => (
             <li key={item.key}>
               <BoardLink href={item.url}><span className="ticket-id">{item.key}</span> {item.title}</BoardLink>
-              {renderRemoval(item, item.key)}
             </li>
           ))}
         </ul>
@@ -596,8 +534,7 @@ function TicketReferences({ record, showActions, showRelated = true, refreshing,
   </>
 }
 
-function TicketContext({ record, id, task, state, wide, detailed, properties, revision, onChanged, showActions,
-  showRelated, refreshing, onLinkResult }) {
+function TicketContext({ record, task, state, wide, detailed, properties, showRelated }) {
   const [open, setOpen] = useState(false)
   const rollout = record.rollout
   const content = (
@@ -605,20 +542,17 @@ function TicketContext({ record, id, task, state, wide, detailed, properties, re
       {wide && <h2>Ticket details</h2>}
       {wide && <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />}
       {(properties.length > 0 || record.ticket_fields?.fields?.length > 0 ||
-        rollout?.current || (showActions && rollout?.editable)) && (
+        rollout?.current) && (
         <dl className="ticket-properties">
           {properties.map(([label, value]) => (
             <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
           ))}
-          <TicketFields configuration={record.ticket_fields} ticket={task.key || id}
-            editing={showActions} onChanged={onChanged} />
-          <RolloutStatus configuration={rollout} task={task} revision={revision}
-            editing={showActions} onChanged={onChanged} />
+          <TicketFields configuration={record.ticket_fields} readOnly />
+          <RolloutStatus configuration={rollout} />
         </dl>
       )}
       <RecordedActivity activity={record.last_activity} />
-      <TicketReferences record={record} showActions={showActions && Boolean(onLinkResult)}
-        showRelated={showRelated} refreshing={refreshing} onLinkResult={onLinkResult} />
+      <TicketReferences record={record} showRelated={showRelated} />
     </div>
   )
   if (!detailed) return <div className="ticket-context">{content}</div>
@@ -636,17 +570,7 @@ const activityDisplayModes = [
   { value: 'verbose', label: 'Verbose' },
 ]
 
-function isKnowledgeReviewEvent(event) {
-  const context = event.context
-  if (event.action === 'park') return context?.recurring_review_completed === true
-  if (event.action !== 'log') return false
-  const occurrence = context?.goal_occurrence
-  const run = context?.goal_run
-  return (typeof occurrence === 'string' && occurrence.startsWith('review:')) ||
-    (run?.action === 'review' && run.stage === 'complete' && typeof run.key === 'string' && run.key.startsWith('review:'))
-}
-
-export function RecordActivity({ id, task, activity, knowledge, canStageKnowledge, onChanged, children }) {
+export function RecordActivity({ id, task, activity, knowledge, children }) {
   const [mode, setMode] = useState('compact')
   const expanded = mode === 'verbose'
   const events = activity.data?.items || []
@@ -665,8 +589,6 @@ export function RecordActivity({ id, task, activity, knowledge, canStageKnowledg
       <ol className="event-list" role="list">
         {groups.map(([latest, ...earlier]) => (
           <EventRow key={latest.id} event={latest} ticketActivity expanded={expanded}>
-            {!knowledge && canStageKnowledge && isKnowledgeReviewEvent(latest) &&
-              <StageKnowledgeForm ticket={task.key} sourceEvent={latest.id} onChanged={onChanged} />}
             {earlier.length > 0 && (
               <details className="event-disclosure watcher-event-group" open={expanded}>
                 <summary>{earlier.length + 1} matching entries</summary>
@@ -752,13 +674,12 @@ export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, can
     editing={editing} revision={revision} onChanged={onChanged}>{children}</KnowledgeRecordActions>
 }
 
-export function TaskDetail({ id, revision, session, onChanged, onMoved, moveReceipt,
+export function TaskDetail({ id, revision, session, onChanged,
   preferredProject = 'T', returnHref, fromSearch, history, progression, allProjects, detailProject, detailContext,
   decisionProject, attentionRequest, decisionRequest, preview }) {
   const [checklistOpen, setChecklistOpen] = useState(true)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [decisionStarted, setDecisionStarted] = useState(null)
-  const [linkResult, setLinkResult] = useState(null)
   const article = useRef(null)
   const [wide, setWide] = useState(false)
   useEffect(() => {
@@ -774,8 +695,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const knowledge = task?.record_kind === 'knowledge'
   const doneLocked = !knowledge && record?.done_locked === true
   useEffect(() => {
-    if (history || doneLocked) setActionsOpen(false)
-  }, [history, doneLocked])
+    if (history || !knowledge) setActionsOpen(false)
+  }, [history, knowledge])
   const showProgression = progression && task && !knowledge
   const state = task && !knowledge && taskState(task)
   const summary = state === 'closed' ? 'Closure reason' : task?.summary_label
@@ -796,12 +717,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
   const canEditTicket = signedIn && !doneLocked
   const canLogKnowledge = knowledge && signedIn && !preview && !task.archived && record.can_log_activity
-  const canShowEdit = canEditTicket && task && !task.archived && !history
-    && (knowledge ? (record.can_edit_details || canLogKnowledge) : !showProgression)
-  const showActions = canEditTicket && actionsOpen
-  const editingTags = showActions && record?.tag_editable
-  const canEditChecklist = !doneLocked && (record?.can_edit_checklist ?? record?.tag_editable)
-  const canEditChecklistText = !doneLocked && (record?.can_edit_checklist_text ?? canEditChecklist)
+  const canEditKnowledge = knowledge && signedIn && !task.archived && !history
+    && (record.can_edit_details || canLogKnowledge)
+  const showActions = canEditKnowledge && actionsOpen
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
   const requestId = signedIn && decisionRequest === undefined ? attentionRequest : undefined
@@ -858,18 +776,7 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           ticket={id} requestId={decisionRequest} task={task} session={session} project={decisionProject} revision={revision}
           onChanged={onChanged} receiptAction={decisionReceipt} ticketQuestion={linkedQuestion} inboxPass={decisionPass} />
   const showQuestionReturn = directQuestion ? !sharedLink : (showTicketQuestion && canAnswer) || startedHere
-  const ownsTicket = task && signedIn && session.data.actor.id && session.data.actor.id === task.dri
-  const ownsReturnPath = ownsTicket
-    && ['ready', 'in_progress', 'parked'].includes(task.state)
-  const showReturnPath = !record?.goal && typeof record?.can_edit_parking === 'boolean'
-    ? signedIn && record.can_edit_parking : ownsReturnPath
-  const ownership = task && <TaskOwnership key={task.event_id} task={task}
-    actions={doneLocked ? record.ownership_actions?.filter(action => action === 'reopen') : record.ownership_actions}
-    project={taskProject} revision={revision} canAssignOnReopen={record.can_assign_on_reopen}
-    reassignAdvisory={record.reassign_advisory} onChanged={onChanged} />
   const longTicketTitle = !knowledge && task?.title.length >= 70
-  const { data: fieldGuidance } = useFieldGuidance(signedIn && task && !knowledge ? taskProject : null, revision)
-  const fields = fieldGuidance?.fields
   const scopeProject = detailProject || taskProject
   const queueHref = returnHref || (allProjects ? '#scope=all'
     : scopeProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${scopeProject}`)
@@ -878,11 +785,10 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     : fromDecision ? decisionsReturnHref : knowledge ? entryHref(task.key) : queueHref
   const backLabel = fromSearch ? 'Back to Search results'
     : fromDecision ? 'Return to Inbox' : knowledge ? 'Open in Knowledge' : 'Back to Tasks'
-  const properties = task && !knowledge ? ticketProperties(record, state, editingTags) : []
+  const properties = task && !knowledge ? ticketProperties(record, state) : []
   const detailed = Boolean(record && !knowledge && (record.brief || record.checklist.length || record.sources.length
     || record.related_tasks?.length || record.goal?.tickets.length || state === 'human_review' || properties.length
-    || record.ticket_fields?.fields?.length || record.rollout?.current
-    || (showActions && record.rollout?.editable) || editingTags))
+    || record.ticket_fields?.fields?.length || record.rollout?.current))
   const showContext = detailed || showProgression
   const sidebar = wide && showContext
   const anchor = taskHref(id)
@@ -893,15 +799,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
   const currentHref = knowledge ? (context.size ? `${anchor}?${context}` : anchor)
     : ticketDetailHref(task?.key || id, detailContext ?? context, allProjects ? undefined : scopeProject)
   const graphHref = canOpenGraph ? recordGraphHref(currentHref) : undefined
-  function handleLinkResult({ label, error, refresh, restoreFocus }) {
-    setLinkResult({ id, error, message: error?.message ?? `Removed ${label} from this ticket.` })
-    if (restoreFocus) article.current?.focus({ preventScroll: true })
-    if (!error || refresh) onChanged()
-  }
-  const ticketContext = task && !knowledge && <TicketContext key={id} record={record} id={id} task={task} state={state}
-    wide={sidebar} detailed={showContext} properties={properties} revision={revision} onChanged={onChanged}
-    showActions={showActions && !showProgression} showRelated={Boolean(showProgression)} refreshing={detail.pending}
-    onLinkResult={human && !preview ? handleLinkResult : undefined} />
+  const ticketContext = task && !knowledge && <TicketContext key={id} record={record} task={task} state={state}
+    wide={sidebar} detailed={showContext} properties={properties} showRelated={Boolean(showProgression)} />
   const heading = <>
       {!knowledge && (task || showPendingTicketNavigation(detail)) && (
         <TicketDetailNavigation ticket={task?.key || id} currentHref={currentHref} hasGoal={task ? Boolean(record.goal_ticket) : undefined}
@@ -916,9 +815,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
         actions={!showGraph && <>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
           <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
-            watchReference={taskLabel(id, task?.key)}
-            revision={revision} onChanged={onChanged}>
-            {canShowEdit && <EditToggle label={knowledge ? 'Edit knowledge entry' : 'Edit ticket'} active={showActions}
+            watchReference={taskLabel(id, task?.key)} revision={revision} onChanged={onChanged}>
+            {canEditKnowledge && <EditToggle label="Edit knowledge entry" active={showActions}
               onToggle={() => setActionsOpen(open => !open)} />}
           </TicketHeadingActions>
         </>}>
@@ -947,10 +845,6 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     <article ref={article} id={anchor.slice(1)} className={`record-detail-frame task-detail${sidebar ? ' has-sidebar' : ''}`}
       aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
       {heading}
-      {moveReceipt && <p className="section-message" role="status">{moveReceipt}</p>}
-      {linkResult?.id === id && <p className="section-message" role={linkResult.error ? 'alert' : 'status'}>
-        {linkResult.message}
-      </p>}
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
         <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
       </div>}
@@ -993,29 +887,14 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
             )}
             {record.routine_explore_paused && state !== 'done' && state !== 'closed' &&
               <p className="section-message">Routine Explore is paused for project {task.key.split('-')[0]}.</p>}
-            {signedIn && session.data.actor.id === task.dri && <GoalOccurrences key={`${id}:${session.data.actor.id}`}
-              items={record.goal_occurrences} onChanged={onChanged} />}
-            {record.goal_review_prompt && !record.goal_occurrences?.some(item => item.kind === 'review') && <>
+            {record.goal_review_prompt && <>
               <h3>Goal review</h3>
               <Markdown text={record.goal_review_prompt.prompt} />
             </>}
             <WorkflowPrompt entry={record.workflow_prompt} />
             <ClosureReference context={task.context} />
-            {showReturnPath && (!record.goal?.keep_exploring || task.state === 'parked') && <div hidden={!showActions}>{record.goal ? (
-                <ReminderDate key={task.event_id}
-                  path={`/tasks/${id}/reminder`} saved={task.context?.review_after}
-                  savedUntil={task.context?.defer_until} exactTime
-                  recurring={Boolean(record.goal.review_schedule)}
-                  onChanged={onChanged} />
-              ) : <ParkingForm key={task.event_id} task={task} onChanged={onChanged} />}</div>}
             {!canAnswer && <Options options={task.context?.choices} />}
             {state !== 'waiting' && <EvidenceLinks links={task.links} />}
-            {signedIn && doneLocked && ownership}
-            {record.can_confirm_blocker && (
-              <div hidden={!showActions}>
-                <TaskActivityUpdate key={task.event_id} task={task} onChanged={onChanged} field={fields?.activity} confirmBlocker />
-              </div>
-            )}
           </section>}
           {questionBody && <section className="ticket-focus ticket-attention" id="ticket-question" aria-label="Question"
             tabIndex={-1}>
@@ -1055,64 +934,25 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
               <Markdown text={record.brief} className="prose" relatedTasks={inlineRelatedTasks} />
             </section>}
             {(graphHref || relationships.length > 0) && <RecordRelationships relationships={relationships}
-              graphHref={graphHref} ready={relationshipsReady} editor={{
-                editing: showActions && !preview,
-                canAdd: record.can_add_relationships,
-                path: `/tasks/${encodeURIComponent(task.key)}/relationships`,
-                onChanged,
-              }} renderActions={showActions && human && !preview ? ({ node, legacy }) => legacy && (
-                node.removal_blocker ? <p className="event-meta">{node.removal_blocker}</p>
-                  : node.removal_key && <TicketLinkRemoval removalKey={node.removal_key} label={node.key}
-                    ticket={task.key} refreshing={detail.pending} onResult={handleLinkResult} />
-              ) : undefined}>
+              graphHref={graphHref} ready={relationshipsReady}>
               {relationshipStatus}
             </RecordRelationships>}
             {signedIn && !preview && (
               <TicketAttachments key={`${session.data.actor.id}:${task.key || id}`}
                 ticket={task.key || id} revision={revision} enabled={session.data.attachments_enabled !== false}
-                readOnly={doneLocked} onChanged={onChanged} />
+                readOnly onChanged={onChanged} />
             )}
-            {(record.checklist.length > 0 || canEditChecklistText) && (
+            {record.checklist.length > 0 && (
               <details className="detail-checklist" open={checklistOpen}
-                hidden={!record.checklist.length && !showActions}
                 onToggle={event => setChecklistOpen(event.currentTarget.open)}>
                 <summary>
                   <span>Checklist</span>
                   <span>{checklistProgressText(task)}</span>
                 </summary>
-                {record.checklist.length > 0 && <ChecklistSteps steps={record.checklist} relatedTasks={inlineRelatedTasks}
-                  showMissingTimes
-                  editStep={canEditChecklistText ? step => <div className="checklist-step-editor" hidden={!showActions}>
-                    <ChecklistEdit task={task} step={step} canManageStep={canEditChecklist} onChanged={onChanged} />
-                  </div> : undefined} />}
-                {canEditChecklistText && <div hidden={!showActions}><ChecklistEdit task={task} onChanged={onChanged} /></div>}
+                <ChecklistSteps steps={record.checklist} relatedTasks={inlineRelatedTasks} showMissingTimes />
               </details>
             )}
-            {!doneLocked && <div hidden={!showActions}>
-              <TaskTransition key={`transition:${task.event_id}`} task={task} actions={record.transition_actions}
-                revision={revision} onChanged={onChanged}
-                unblockPrompt={fieldGuidance?.prompts?.['unblock-review']?.prompt} />
-              {ownsTicket && record.transition_actions?.includes('wait') &&
-                <TaskWaitReview key={`wait-review-${task.event_id}`} task={task} project={taskProject}
-                  revision={revision} onChanged={onChanged} />}
-              {ownership}
-              {signedIn && record.ownership_block_reason && <p className="section-message">{record.ownership_block_reason}</p>}
-              {signedIn && record.move_destinations?.length > 0 &&
-                <TaskProjectMove key={task.key} task={task} destinations={record.move_destinations} onMoved={onMoved} />}
-              {signedIn && record.move_block_reason && <p className="section-message">{record.move_block_reason}</p>}
-              {record.can_edit_details && <TaskDetailsEdit key={`details-${task.id}`} task={task} brief={record.brief}
-                onChanged={onChanged} fields={fields} />}
-              {record.can_close && state !== 'closed' && state !== 'done' && (
-                <TaskClosure key={`close-${task.id}`} task={task} onChanged={onChanged} />
-              )}
-            </div>}
-            <TaskTags task={task} editable={editingTags} canTagDecisionRecord={record.can_tag_decision_record ?? record.tag_editable}
-              onChanged={onChanged} />
-            {canEditTicket && record.goal?.schedule_editable
-              ? <GoalReviewTime key={`goal-review:${task.key || id}`} goal={{ ...record.goal, ticket: task.key || id }}
-                onChanged={onChanged} />
-              : <TicketRecurrence key={`recurrence:${task.key || id}`} ticket={task.key || id} schedule={record.recurrence}
-                canEnable={!doneLocked && record.can_enable_recurrence === true} signedIn={canEditTicket} onChanged={onChanged} />}
+            <TicketRecurrence schedule={record.recurrence} />
           </>}
         </div>
         {ticketContext}
@@ -1148,16 +988,8 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
                 </ul>
               </section>
             )}
-            <RecordActivity id={id} task={task} activity={activity}
-              canStageKnowledge={record.can_stage_knowledge === true &&
-                (showActions || (doneLocked && !preview && session.data?.actor?.kind === 'human'))}
-              onChanged={onChanged}>
+            <RecordActivity id={id} task={task} activity={activity}>
               {!record.recurrence && activity.data?.recurrence_runs == null && <RecurringRuns key={id} history={record.recurring_runs} />}
-              {canEditTicket && <div hidden={!showActions}><TaskActivityUpdate task={task} onChanged={onChanged} field={fields?.activity}
-                recommendation={fieldGuidance?.writing_recommendation} />
-                {record.can_edit_details && <TaskActivityUpdate task={task} onChanged={onChanged} decision
-                  recommendation={fieldGuidance?.writing_recommendation} />}
-              </div>}
             </RecordActivity>
           </div>
         )}

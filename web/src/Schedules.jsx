@@ -92,37 +92,6 @@ export function useScheduleSave(path, onChanged, method = 'POST') {
   return { pending, error, save }
 }
 
-function RecurringControls({ schedule, onChanged }) {
-  const { pending, error, save } = useScheduleSave(`/schedules/${encodeURIComponent(schedule.id)}/state`, onChanged)
-  const [next, setNext] = useState('')
-  const [confirmCancel, setConfirmCancel] = useState(false)
-  if (schedule.state === 'canceled') return null
-  return (
-    <div className="schedule-actions" data-reload-blocked={pending || Boolean(next) || confirmCancel}>
-      {schedule.state === 'active' ? (
-        <button type="button" disabled={pending} onClick={() => save({ change: 'pause' })}>Pause</button>
-      ) : (
-        <form onSubmit={event => {
-          event.preventDefault()
-          save({ change: 'resume', next_at: new Date(next).toISOString() })
-        }}>
-          <label>Resume at (device time)
-            <input type="datetime-local" value={next} disabled={pending} required onChange={event => setNext(event.target.value)} />
-          </label>
-          <button type="submit" disabled={pending}>Resume</button>
-        </form>
-      )}
-      {confirmCancel ? (
-        <div className="schedule-actions">
-          <button type="button" disabled={pending} onClick={() => save({ change: 'cancel' })}>Confirm cancellation</button>
-          <button type="button" disabled={pending} onClick={() => setConfirmCancel(false)}>Keep schedule</button>
-        </div>
-      ) : <button type="button" disabled={pending} onClick={() => setConfirmCancel(true)}>Cancel schedule</button>}
-      {error && <p role="alert">{error}</p>}
-    </div>
-  )
-}
-
 function MaintenanceControls({ project, schedule, owners, onChanged }) {
   const initialNext = asDeviceDate(schedule.next_at)
   const initialMembers = schedule.members || []
@@ -183,13 +152,12 @@ function MaintenanceControls({ project, schedule, owners, onChanged }) {
   )
 }
 
-function ScheduleControls({ project, schedule, ownerChoices, onChanged }) {
-  if (!ownerChoices) return <RecurringControls key={schedule.state} schedule={schedule} onChanged={onChanged} />
+function MaintenanceScheduleEditor({ project, schedule, owners, onChanged }) {
   return (
     <MaintenanceControls
       key={JSON.stringify([schedule.id, schedule.owner, schedule.cadence_hours, schedule.next_at,
         schedule.state, schedule.members])}
-      project={project} schedule={schedule} owners={ownerChoices} onChanged={onChanged} />
+      project={project} schedule={schedule} owners={owners} onChanged={onChanged} />
   )
 }
 
@@ -224,74 +192,6 @@ function longInterval(hours) {
   return hours === 1 ? 'Every hour' : `Every ${hours} hours`
 }
 
-export function GoalReviewTime({ goal, onChanged }) {
-  const schedule = goal.review_schedule
-  const savedMode = schedule?.cadence === 'interval' ? 'interval' : 'daily'
-  const savedTime = schedule?.review_time ?? goal.review_time ?? ''
-  const savedHours = String(schedule?.cadence_hours ?? '')
-  const savedAnchor = asDeviceDate(schedule?.anchor_at, 19)
-  const paused = schedule?.state === 'paused'
-  const [draft, setDraft] = useState({})
-  const { mode = savedMode, time = savedTime, hours = savedHours, anchor = savedAnchor } = draft
-  const dirty = mode !== savedMode || (mode === 'daily' ? time !== savedTime : hours !== savedHours || anchor !== savedAnchor)
-  const ready = mode === 'daily' ? Boolean(time) : Number.isSafeInteger(Number(hours)) && Number(hours) > 0 && Boolean(anchor)
-  const { pending, error, save } = useScheduleSave(
-    `/tasks/${encodeURIComponent(goal.ticket)}/recurrence`, () => { setDraft({}); onChanged() },
-  )
-  return (
-    <details className="schedule-editor">
-      <summary>Edit review schedule</summary>
-      <form className="schedule-review-form" onSubmit={event => {
-        event.preventDefault()
-        if (!ready || !dirty) return
-        const settings = mode === 'daily' ? { review_time: time }
-          : { cadence_hours: Number(hours), next_at: new Date(anchor).toISOString() }
-        save({ change: 'enable', ...settings })
-      }} data-reload-blocked={pending || dirty}>
-        <label>Cadence
-          <select value={mode} disabled={pending} onChange={event => {
-            const value = event.currentTarget.value
-            setDraft(current => ({ ...current, mode: value }))
-          }}>
-            <option value="daily">Daily at a Pacific time</option>
-            <option value="interval">Fixed interval</option>
-          </select>
-        </label>
-        {mode === 'daily' ? <label>Daily review time (Pacific)
-          <input type="time" value={time} required disabled={pending} onChange={event => {
-            const value = event.currentTarget.value
-            setDraft(current => ({ ...current, time: value }))
-          }} />
-        </label> : <>
-          <label>Interval in hours
-            <input type="number" min="1" step="1" value={hours} required disabled={pending}
-              onChange={event => {
-            const value = event.currentTarget.value
-            setDraft(current => ({ ...current, hours: value }))
-          }} />
-          </label>
-          <label>First review (device time)
-            <input type="datetime-local" step="1" value={anchor} required disabled={pending}
-              onChange={event => {
-            const value = event.currentTarget.value
-            setDraft(current => ({ ...current, anchor: value }))
-          }} />
-          </label>
-        </>}
-        <div className="schedule-actions">
-          <button type="submit" disabled={pending || !ready || !dirty}>Save review schedule</button>
-          {(schedule || savedTime) && <>
-            <button type="button" disabled={pending}
-              onClick={() => save({ change: paused ? 'resume' : 'pause' })}>{paused ? 'Resume' : 'Pause'}</button>
-            <button type="button" disabled={pending} onClick={() => save({ change: 'cancel' })}>Cancel schedule</button>
-          </>}
-        </div>
-        {error && <p role="alert">{error}</p>}
-      </form>
-    </details>
-  )
-}
-
 function ScheduleRowIdentity({ schedule, projectName, state, children }) {
   const owner = scheduleOwner(schedule)
   return <div className="goal-list-meta">
@@ -302,7 +202,7 @@ function ScheduleRowIdentity({ schedule, projectName, state, children }) {
   </div>
 }
 
-function GoalScheduleRow({ goal, project, projects, onChanged }) {
+function GoalScheduleRow({ goal, project, projects }) {
   const title = <BoardLink href={goalTicketHref(goal.ticket, project)}>
     <span className="ticket-id">{goal.ticket}</span> <MarkdownInline text={goal.title} links={false} />
   </BoardLink>
@@ -317,7 +217,6 @@ function GoalScheduleRow({ goal, project, projects, onChanged }) {
         {goal.deadline && <span>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time></span>}
       </ScheduleRowIdentity>
       <ScheduleDescription value={goal.description} />
-      {goal.editable === true && <GoalReviewTime goal={goal} onChanged={onChanged} />}
     </OverviewListRow>
   )
 }
@@ -377,28 +276,6 @@ function RecentScheduleActivity({ schedules, goals, project, allProjects }) {
   )
 }
 
-function CompleteScheduleReview({ schedule, onChanged }) {
-  const [note, setNote] = useState('')
-  const { pending, error, save } = useScheduleSave(
-    `/schedules/${encodeURIComponent(schedule.id)}/complete-review`, () => { setNote(''); onChanged() },
-  )
-  return (
-    <details className="schedule-editor">
-      <summary>Complete review</summary>
-      <form className="schedule-review-form" onSubmit={event => {
-        event.preventDefault()
-        save({ note: note.trim(), review_ready_event_id: schedule.review_ready_event_id })
-      }} data-reload-blocked={pending || Boolean(note)}>
-        <label>Review outcome
-          <textarea rows="3" required value={note} disabled={pending} onChange={event => setNote(event.target.value)} />
-        </label>
-        <button type="submit" disabled={pending || !note.trim()}>Record outcome and park ticket</button>
-        {error && <p role="alert">{error}</p>}
-      </form>
-    </details>
-  )
-}
-
 function latestRecurringActivity(occurrences = []) {
   return occurrences.reduce((latest, run) => {
     const triggered = run.task_id != null ? run.due_at : null
@@ -411,7 +288,7 @@ function RecurringScheduleRow({ row, project, projects, allProjects, maintenance
   const { schedule, kind } = row
   const managed = kind === 'maintenance'
   const showHistory = managed || !schedule.reusable_ticket
-  const editable = !allProjects && (managed ? maintenance.editable : showHistory && schedule.editable === true)
+  const editable = managed && !allProjects && maintenance.editable
   const scheduleProject = schedule.project || project
   const title = <ScheduleLink schedule={schedule} project={scheduleProject} allProjects={allProjects} />
   const lastActivity = schedule.last_reviewed_at ? null : latestRecurringActivity(schedule.recent_occurrences)
@@ -430,8 +307,8 @@ function RecurringScheduleRow({ row, project, projects, allProjects, maintenance
       </ScheduleRowIdentity>
       <ScheduleDescription value={schedule.step} />
       {showHistory && <OccurrenceHistory occurrences={schedule.recent_occurrences} />}
-      {editable && <ScheduleControls project={scheduleProject} schedule={schedule}
-        ownerChoices={managed ? maintenance.owner_choices : undefined} onChanged={onChanged} />}
+      {editable && <MaintenanceScheduleEditor project={scheduleProject} schedule={schedule}
+        owners={maintenance.owner_choices} onChanged={onChanged} />}
     </OverviewListRow>
   )
 }
@@ -468,7 +345,7 @@ export function ScheduleContents({ data, project, projects, allProjects, onChang
       {rows.length > 0 && <ol className="goal-activity-list" role="list">
         {rows.map(row => row.kind === 'goal'
           ? <GoalScheduleRow key={row.schedule.ticket} goal={row.schedule}
-            project={allProjects ? undefined : project} projects={projects} onChanged={onChanged} />
+            project={allProjects ? undefined : project} projects={projects} />
           : <RecurringScheduleRow key={row.schedule.id} row={row} project={project} projects={projects}
             allProjects={allProjects} maintenance={maintenance} onChanged={onChanged} />)}
       </ol>}
@@ -482,16 +359,14 @@ export function ScheduleContents({ data, project, projects, allProjects, onChang
   )
 }
 
-function ScheduleDetail({ data, projects, onChanged }) {
+export function ScheduleDetail({ data, projects, onChanged }) {
   const { kind, project, runs, schedule, editable, owner_choices: ownerChoices } = data
   return (
     <>
       <section className="panel schedule-panel" aria-label="Schedule details">
         <ScheduleSummary schedule={schedule} project={projectTitle(projects, project)} />
-        {schedule.can_complete_review === true && <CompleteScheduleReview
-          key={schedule.review_ready_event_id} schedule={schedule} onChanged={onChanged} />}
-        {editable === true && <ScheduleControls project={project} schedule={schedule}
-          ownerChoices={kind === 'maintenance' ? ownerChoices : undefined} onChanged={onChanged} />}
+        {kind === 'maintenance' && editable === true && <MaintenanceScheduleEditor
+          project={project} schedule={schedule} owners={ownerChoices} onChanged={onChanged} />}
       </section>
       <section className="panel schedule-panel" aria-labelledby="schedule-runs">
         <h2 id="schedule-runs">Recent runs</h2>

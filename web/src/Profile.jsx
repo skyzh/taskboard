@@ -84,7 +84,7 @@ const themeActions = [
 ]
 
 export default function Profile({ session, fragment, theme, freshness, settingsHref = '#settings',
-  agentManagementHref, agentManagementActive, preview = false,
+  integrationsHref = '#integrations', agentManagementHref, agentManagementActive, preview = false,
 }) {
   const actor = session.data?.actor
   const panelId = useId()
@@ -193,7 +193,7 @@ export default function Profile({ session, fragment, theme, freshness, settingsH
         </NavigationLink>
         {agentManagementHref && <NavigationLink href={agentManagementHref} onClick={closeAndFocus}
           aria-current={agentManagementActive ? 'page' : undefined}><NavigationLabel>Agent management</NavigationLabel></NavigationLink>}
-        {actor?.kind === 'human' && <NavigationLink href="#integrations" onClick={closeAndFocus}
+        {!preview && <NavigationLink href={integrationsHref} onClick={closeAndFocus}
           aria-current={currentView === '#integrations' ? 'page' : undefined}>
           <NavigationLabel>Integrations</NavigationLabel>
         </NavigationLink>}
