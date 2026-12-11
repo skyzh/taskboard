@@ -3453,7 +3453,8 @@ class TasksServiceTest(BackendTestCase):
         def view(client, **filters):
             return self.call(client, path, query_string=filters).get_json()
 
-        self.call(app.test_client(), path, status=401)
+        visitor = app.test_client()
+        self.assertEqual(view(visitor), view(avery))
         self.assertEqual(view(avery), {"items": [], "next_cursor": None, "agent_options": [], "has_receipts": False})
         pending = receipt("T-1", add("Pending notice"), pending=True, requested="2026-11-21T19:55:00Z")
         avery_subject = self.provider.people["Avery"]["sub"]
@@ -3499,7 +3500,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(manager_rows["T-7"]["recipient"], "Avery")
         self.assertNotIn(avery_key, json.dumps(manager_rows))
 
-        for viewer in (other, avery, blake):
+        for viewer in (visitor, other, avery, blake):
             self.assertEqual(view(viewer), view(manager))
             self.assertEqual([row["task"] for row in view(viewer, recipient=avery_subject)["items"]],
                              ["T-7", "T-3", "T-2", "T-1"])
@@ -3535,7 +3536,8 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([row["task"] for row in all_next["items"]], ["T-5", "T-4"])
         across = view(manager, scope="all", state="pending", recipient=avery_subject)
         self.assertEqual([row["task"] for row in across["items"]], ["COURSE-1", "T-1"])
-        self.call(app.test_client(), path, query_string={"scope": "all"}, status=401)
+        self.assertEqual(view(visitor, scope="all", limit=2), all_first)
+        self.assertEqual(view(visitor, scope="all", limit=2, before=all_first["next_cursor"]), all_next)
         self.call(blake, path, query_string={"scope": "all", "project": "T"}, status=400)
 
         self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Start assigned work."})
@@ -3608,7 +3610,7 @@ class TasksServiceTest(BackendTestCase):
         ):
             self.assertTrue(save(fixture)["changed"])
 
-        self.call(app.test_client(), path, query_string={"kind": "wake"}, status=401)
+        self.assertEqual(view(app.test_client(), kind="wake"), view(blake, kind="wake"))
         self.assertEqual([row["task"] for row in view(blake, kind="wake", recipient=avery_subject)["items"]],
                          ["T-6", "T-3", "T-2", "T-1"])
         self.call(other, path, query_string={"project": "COURSE", "kind": "wake", "recipient": blake_subject}, status=404)
@@ -3662,6 +3664,50 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([(row["task"], row["kind"]) for row in second["items"]], [("T-2", "ready")])
         third = view(avery, recipient=avery_subject, limit=1, before=second["next_cursor"])
         self.assertEqual([(row["task"], row["kind"]) for row in third["items"]], [("T-1", "wake")])
+
+    def test_public_wake_retains_outcome_without_a_restricted_different_work_start(self):
+        from tasks_projects import move
+
+        app = self.app(portal_reader=True)
+        owner, principal = self.login(app, "Avery")
+        reader, _ = self.login(app, "Quinn")
+        visitor = app.test_client()
+        with patch("tasks_core.timestamp", return_value="2030-01-01T00:00:00Z"):
+            for title in ("Public wake source", "Different work fixture"):
+                self.action(owner, "create-task", {"title": title, "step": "Check the evidence."})
+        source = self.task_event(owner, "T-1")
+        with patch("tasks_core.timestamp", return_value="2030-01-01T00:00:05Z"):
+            self.action(owner, "advance-task", {"id": "T-2", "transition": "start", "note": "Start different work."})
+        start = self.task_event(owner, "T-2")
+        with closing(self.connect()) as db:
+            import_notification_on(db, {
+                "schema": WAKE_SCHEMA, "source": source, "recipient": principal,
+                "observations": {"carrier": "raft_app", "start_event_id": start["event"],
+                                 "acceptance": {"status": "accepted", "at": source["at"]},
+                                 "next_result": {"status": "different_work", "at": source["at"]}},
+            })
+
+        def wake(client, path, filters):
+            rows = self.call(client, path, query_string={"project": "T", **filters}).json["items"]
+            return next(row for row in rows if row["id"] == source["event"])
+
+        routes = (("/api/v1/notifications/log", {"kind": "wake"}),
+                  ("/api/v1/activity", {"action": "wake", "wake_status": "all"}))
+        for path, filters in routes:
+            self.assertEqual(wake(visitor, path, filters)["start_event_id"], start["event"])
+        with closing(self.connect()) as db, write(db):
+            register(db, "LAB", "Restricted fixture", principal)
+            mark_private(db, "LAB", (principal,))
+            move(db, find_task(db, resolve(db, "T-2")), "LAB")
+
+        for path, filters in routes:
+            self.assertEqual(wake(owner, path, filters)["start_event_id"], start["event"])
+            for client in (visitor, reader):
+                public = wake(client, path, filters)
+                self.assertEqual((public["task"], public["next_result"]), ("T-1", "different_work"))
+                self.assertEqual(public["next_at"], observed_time(source["at"]))
+                self.assertIsNone(public["start_event_id"])
+                self.assertIsNone(public["started_at"])
 
     def test_sender_commands_publish_scoped_pending_and_confirmed_notices(self):
         app = self.app(portal_reader=True)
@@ -5067,7 +5113,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(started["acceptance_at"], accepted["acceptance_at"])
         self.assertEqual(notice("ready"), fallback)
 
-    def test_watcher_reports_are_signed_project_scoped_and_time_bounded(self):
+    def test_public_watcher_reports_are_project_scoped_and_time_bounded(self):
         admin = self.provider.people["Sam"]["sub"]
         app = self.app(portal_reader=True, project_admin_subject=admin)
         avery, owner = self.login(app, "Avery")
@@ -5080,6 +5126,7 @@ class TasksServiceTest(BackendTestCase):
         for client, project in ((avery, "T"), (blake, "T"), (avery, "LAB")):
             self.action(client, "create-task", {"project": project, "title": "Fixture", "step": "Read sample."})
         path = "/api/v1/reports/watchers"
+        visitor = app.test_client()
         fields = {"state": "running", "stalled": "true", "goals": "false", "revision": "a" * 40}
         self.action(blake, "report-watcher-health", {"project": "LAB", **fields}, status=404)
         self.action(avery, "report-watcher-health", {**fields, "revision": "/private/path"}, status=400)
@@ -5094,13 +5141,41 @@ class TasksServiceTest(BackendTestCase):
             })
             self.assertIsNone(data[0]["pickup"])
             self.call(blake, path, query_string={"project": "LAB"}, status=404)
-            self.call(app.test_client(), path, query_string={"project": "T"}, status=401)
+            self.call(visitor, path, query_string={"project": "LAB"}, status=404)
+            self.assertEqual(self.call(visitor, path, query_string={"project": "T"}).json["items"], data)
             self.assertEqual(self.call(avery, path, query_string={"project": "LAB"}).json["items"][0]["watcher"]["revision"], "b" * 40)
         with patch("tasks_core.timestamp", return_value="2026-11-27T07:25:00Z"):
             self.assertTrue(self.call(blake, path).json["items"][0]["watcher"]["stale"])
             self.action(avery, "report-watcher-health", {**fields, "state": "exited"})
             exited = self.call(blake, path).json["items"][0]["watcher"]
             self.assertEqual((exited["state"], exited["stale"]), ("exited", False))
+
+        from taskboard_server import wake_reports
+        from tasks_projects import move
+
+        ticket = self.action(avery, "create-task", {
+            "title": "Moved watcher fixture", "step": "Read the sample.",
+        })["receipt"].split()[0]
+        visible, restricted = (self.task_event(avery, key) for key in ("T-1", ticket))
+        with closing(self.connect()) as db, write(db):
+            db.execute(wake_reports.SCHEMA)
+            for index, source in enumerate((visible, restricted), start=1):
+                at = f"2030-01-01T00:00:0{index}.000000Z"
+                wake_reports.record(db, owner, {
+                    "project": "T", "ticket": source["task"], "source_event": source["event"],
+                    "attempt_id": str(UUID(int=index)), "carrier": "fixture-runner", "outcome": "accepted",
+                    "observed_at": at, "reason": None,
+                }, current=True, source_at=source["at"], now=datetime.fromisoformat(at))
+            move(db, find_task(db, resolve(db, ticket)), "LAB")
+        for client in (visitor, blake):
+            report = self.call(client, path).json["items"][0]["external_report"]
+            self.assertEqual((report["ticket"], report["source_event"]), ("T-1", visible["event"]))
+            self.assertEqual(set(report), {
+                "schema", "project", "recipient", "ticket", "source_event", "attempt_id", "carrier",
+                "acceptance", "delivery",
+            })
+        authorized = self.call(avery, path).json["items"][0]["external_report"]
+        self.assertEqual(authorized["source_event"], restricted["event"])
 
     def test_agent_delivery_runtime_upgrade_preserves_explicit_off_and_reports_default(self):
         def restart():
@@ -5329,7 +5404,7 @@ class TasksServiceTest(BackendTestCase):
         endpoint = "/api/v1/agent-delivery"
         avery_path = f"{endpoint}/{owner}"
         blake_path = f"{endpoint}/{private_owner}"
-        self.call(app.test_client(), endpoint, status=401)
+        visitor = app.test_client()
         self.action(avery, "create-task", {"title": "Public work", "step": "Check the result."})
         self.call(sam, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Restricted work", "visibility": "ring1",
@@ -5342,12 +5417,16 @@ class TasksServiceTest(BackendTestCase):
             self.action(agent, "create-task", {"project": "LAB", "title": "Private work", "step": "Check the result."})
 
         public, = self.call(quinn, endpoint).json["items"]
+        self.assertEqual(self.call(visitor, endpoint).json["items"], [public])
+        self.assertEqual(self.call(visitor, avery_path).json, public)
+        self.call(visitor, blake_path, status=404)
         self.assertEqual((public["agent_id"], public["project_scopes"], public["can_edit"]), (owner, ["T"], False))
         self.assertEqual((public["mechanism"], public["revision"], public["runtime"]["state"]), ("raft_app", 0, "unknown"))
         self.assertEqual(public["delivery"], {"state": "unknown"})
         self.assertEqual({row["state"] for row in public["cues"]}, {"unknown"})
         self.assertIn("in_progress", {row["kind"] for row in public["cues"]})
         self.call(quinn, blake_path, status=404)
+        self.call(visitor, avery_path, method="PUT", json={"mechanism": "raft_app", "revision": 0}, status=401)
         self.call(avery, blake_path, method="PUT", json={"mechanism": "raft_app", "revision": 0}, status=403)
         self.call(quinn, avery_path, method="PUT", json={"mechanism": "raft_app", "revision": 0}, status=403)
         self.call(avery, avery_path, method="PUT", json={"mechanism": "raft_app", "revision": True}, status=400)
@@ -5372,7 +5451,10 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(running["delivery"], {"state": "enabled"})
         self.assertEqual({row["state"] for row in running["cues"]}, {"enabled"})
         summary = "/api/v1/notifications/app-delivery-summary"
-        self.call(app.test_client(), summary, status=401)
+        self.assertEqual(self.call(visitor, summary, query_string={"scope": "all"}).json,
+                         self.call(quinn, summary, query_string={"scope": "all"}).json)
+        self.call(visitor, summary, query_string={"project": "LAB"}, status=404)
+        self.call(visitor, summary, query_string={"recipient": private_owner}, status=404)
         self.call(quinn, summary, query_string={"project": "LAB"}, status=404)
         self.call(avery, summary, query_string={"recipient": private_owner}, status=404)
         public_coverage = {"configured": 1, "handled": 1, "stopped": 0, "unknown": 0}
@@ -5408,6 +5490,11 @@ class TasksServiceTest(BackendTestCase):
             ("private", owner, "set", "agent_delivery_enrollment", owner),
             ("private", admin, "set", "agent_delivery_enrollment", owner),
         ])
+        signed_board = self.app(portal_reader=False).test_client()
+        for path in (endpoint, avery_path, summary, "/api/v1/notifications/app-deliveries",
+                     "/api/v1/notifications/log", "/api/v1/notifications/wake-members",
+                     "/api/v1/activity?action=wake", "/api/v1/reports/watchers"):
+            self.call(signed_board, path, status=401)
 
     def test_human_agent_inbox_uses_signed_pickup_order_and_project_access(self):
         app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
@@ -5607,8 +5694,9 @@ class TasksServiceTest(BackendTestCase):
         self.call(visitor, "/api/v1/activity", query_string={"project": "T"})
         for selection in ({}, {"wake_status": "pending"}, {"wake_status": "goals"}, {"wake_status": "all"}):
             with self.subTest(selection=selection):
-                self.call(visitor, "/api/v1/activity",
-                          query_string={"project": "T", "action": "wake", **selection}, status=401)
+                filters = {"project": "T", "action": "wake", **selection}
+                self.assertEqual(self.call(visitor, "/api/v1/activity", query_string=filters).json,
+                                 self.call(normal, "/api/v1/activity", query_string=filters).json)
         self.call(sam, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Restricted examples", "visibility": "ring1",
         })
@@ -5636,6 +5724,7 @@ class TasksServiceTest(BackendTestCase):
 
         receipt(rejected, acceptance={"status": "rejected", "at": rejected["at"]})
         receipt(partial, acceptance={"status": "accepted", "at": partial["at"]})
+        receipt(restricted, acceptance={"status": "accepted", "at": restricted["at"]})
         receipt(observed, carrier="raft_app", acceptance={"status": "accepted", "at": observed["at"]},
                 delivery={"status": "delivered", "at": observed["at"]},
                 next_result={"status": "offered", "at": observed["at"]})
@@ -5650,8 +5739,10 @@ class TasksServiceTest(BackendTestCase):
 
         self.assertEqual([row["id"] for row in wakes(normal, scope="all")["items"]],
                          [source["event"] for source in (observed, partial, rejected, missing)])
+        self.assertEqual(wakes(visitor, scope="all"), wakes(normal, scope="all"))
         self.assertEqual(wakes(normal, project="T", actor="no-matching-agent")["items"], [])
         self.call(normal, "/api/v1/activity", query_string={"action": "wake", "project": "LAB"}, status=404)
+        self.call(visitor, "/api/v1/activity", query_string={"action": "wake", "project": "LAB"}, status=404)
         self.assertEqual([row["id"] for row in wakes(avery, project="LAB")["items"]], [restricted["event"]])
         first = wakes(normal, project="T", actor=owner, limit=2)
         second = wakes(normal, project="T", actor=owner, before=first["next_cursor"], limit=2)
@@ -5673,6 +5764,10 @@ class TasksServiceTest(BackendTestCase):
         self.assertIsNone(second["next_cursor"])
         old_log = self.call(normal, "/api/v1/notifications/log", query_string={"project": "T"}).json
         self.assertNotIn(missing["event"], {row["id"] for row in old_log["items"]})
+        for client in (visitor, normal):
+            all_log = self.call(client, "/api/v1/notifications/log", query_string={"scope": "all"}).json
+            self.assertEqual(all_log["items"], old_log["items"])
+            self.call(client, "/api/v1/notifications/log", query_string={"project": "LAB"}, status=404)
 
         dispatched = create("Delivered, waiting for Start")
         queued = create("Dispatch pending")
@@ -5683,6 +5778,7 @@ class TasksServiceTest(BackendTestCase):
         receipt(suppressed, acceptance={"status": "accepted", "at": suppressed["at"]},
                 delivery={"status": "suppressed", "at": suppressed["at"]})
         pending = wakes(normal, scope="all", wake_status="pending")["items"]
+        self.assertEqual(wakes(visitor, scope="all", wake_status="pending")["items"], pending)
         self.assertEqual([row["id"] for row in pending], [
             source["event"] for source in (suppressed, queued, dispatched, partial, rejected, missing)
         ])
@@ -5779,7 +5875,8 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([item["task"] for item in permitted["items"]], ["LAB-1"])
         self.assertEqual(permitted["items"][0]["goal_outcome"], {"id": restricted_outcome, "at": at})
         self.call(outsider, path, query_string={**filters, "before": "bad"}, status=400)
-        self.call(app.test_client(), path, query_string=filters, status=401)
+        visitor = app.test_client()
+        self.assertEqual(self.call(visitor, path, query_string=filters).json, first)
 
         history = {**filters, "wake_status": "all", "actor": owner_key}
         self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Continue the fixture."})
@@ -5816,7 +5913,8 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn("delivery", received)
         self.assertTrue(all("cursor" not in item for item in rows))
         self.call(outsider, path, query_string={**history, "before": '{"ready":["bad",0]}'}, status=400)
-        self.call(app.test_client(), path, query_string=history, status=401)
+        self.assertEqual(self.call(visitor, path, query_string=history).json,
+                         self.call(outsider, path, query_string=history).json)
 
     def test_wake_log_links_only_the_exact_signed_request_acknowledgment(self):
         app = self.app(portal_reader=True)
@@ -5873,7 +5971,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn("request_acknowledgment", rows[canceled])
         self.assertEqual(wakes(peer)[returned]["request_acknowledgment"], expected)
         self.assertNotIn("request_acknowledgment", wakes(peer)[opened])
-        self.call(app.test_client(), path, query_string={"kind": "wake"}, status=401)
+        self.assertEqual(wakes(app.test_client())[returned]["request_acknowledgment"], expected)
 
     def test_ready_wake_fixture_retries_unknown_with_same_id_after_reopening_ledger(self):
         app = self.app(portal_reader=True)

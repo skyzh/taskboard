@@ -480,15 +480,21 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
               AND NOT EXISTS (SELECT 1 FROM wake_log WHERE source_event_id = events.id)
     """ if include_triggers and carrier is None else ""
     pickup_fields, pickup_join = "", ""
+    start_scope, start_args = ring1.visibility(db, "started_task.project_prefix", principal)
+    wake_fields = ", ".join(
+        "started.id AS start_event_id" if column == "start_event_id" else f"notices.{column}"
+        for column in (*TIME_COLUMNS, *WAKE_COLUMNS)
+    )
     if exact_pickups:
         pickup_fields = ", offer.offered_at AS signed_offer_at, pickup.id AS pickup_id, pickup.at AS pickup_at"
-        pickup_join = """
+        pickup_join = f"""
             LEFT JOIN inbox_wake_members AS member ON notices.carrier = 'raft_app' AND member.cue_kind = 'ready'
                 AND member.acceptance = 'accepted' AND member.recipient = notices.recipient
                 AND member.source_event_id = notices.source_event_id
                 AND member.receipt_ref = 'taskboard-inbox-' || notices.receipt_ref
             LEFT JOIN inbox_wake_ready_offers AS offer ON offer.member_id = member.id
             LEFT JOIN events AS pickup ON pickup.id = offer.start_event_id
+                AND EXISTS (SELECT 1 FROM tasks AS started_task WHERE started_task.id = pickup.task_id AND {start_scope})
         """
     rows = db.execute(
         f"""
@@ -505,7 +511,7 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
         )
         SELECT notices.source_event_id, notices.kind, principals.name AS recipient_name,
                events.at AS source_at, events.action AS source_action, notices.status_at, notices.status,
-               {', '.join(f'notices.{column}' for column in (*TIME_COLUMNS, *WAKE_COLUMNS))}, started.at AS started_at,
+               {wake_fields}, started.at AS started_at,
                tasks.id, tasks.project_prefix, tasks.project_number,
                CASE WHEN peer_asks.result_event_id = events.id THEN 'review_result'
                     WHEN peer_asks.review_run_id IS NOT NULL THEN 'review_request'
@@ -519,6 +525,7 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
         JOIN tasks ON tasks.id = events.task_id
         JOIN board_principals AS principals ON principals.ledger_key = notices.recipient
         LEFT JOIN events AS started ON started.id = notices.start_event_id
+            AND EXISTS (SELECT 1 FROM tasks AS started_task WHERE started_task.id = started.task_id AND {start_scope})
         {pickup_join}
         LEFT JOIN peer_asks ON notices.kind = 'wake' AND peer_asks.task_id = tasks.id
         -- The first terminal event distinguishes acknowledgment from a cancellation followed by reconciliation.
@@ -530,7 +537,7 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
         ) AND acknowledged.action = 'done' AND acknowledged.actor = peer_asks.requester
         WHERE {' AND '.join(filters)}
         ORDER BY {order}notices.source_event_id DESC, CASE WHEN notices.kind = 'wake' THEN 0 ELSE 1 END LIMIT ?
-        """, (*bindings, limit + 1),
+        """, (*start_args, *(start_args if exact_pickups else ()), *bindings, limit + 1),
     ).fetchall()
     cursor = None
     if len(rows) > limit:

@@ -88,15 +88,15 @@ function PendingReviews({ owner, scope, revision }) {
   )
 }
 
-function WakeHistory({ owner, scope, routeProject, revision, signed }) {
+function WakeHistory({ owner, scope, routeProject, revision, sharedRead }) {
   const page = useLoadedPages('/activity', {
-    action: 'wake', actor: owner, ...scope, ...(signed && { wake_status: 'all' }),
+    action: 'wake', actor: owner, ...scope, ...(sharedRead && { wake_status: 'all' }),
   }, revision, { limit: 10 })
   const items = page.data?.items ?? []
   return (
     <section className="feed-section" aria-labelledby="assignee-wake-history">
       <h2 id="assignee-wake-history" tabIndex={-1}>Wake diagnostics</h2>
-      {signed && <BoardLink href={deliveryHistoryHref(routeProject, owner)}>App delivery history</BoardLink>}
+      {sharedRead && <BoardLink href={deliveryHistoryHref(routeProject, owner)}>App delivery history</BoardLink>}
       {items[0] && <p>Latest wake reason: {wakeReason(items[0])}{' · '}
         <TaskLink id={items[0].task_id} reference={items[0].task} />
       </p>}
@@ -190,7 +190,7 @@ export function assigneeReportSections(entry, { section, allProjects, canEditGoa
 }
 
 export default function AssigneePage({ owner, section, revision, project, allProjects = false, projects = [], profileResource,
-  reportsHref = '#reports', canEditGoal, viewer, onWatchChanged, reportSections }) {
+  reportsHref = '#reports', canEditGoal, viewer, portalReader = false, onWatchChanged, reportSections }) {
   const scope = allProjects ? { scope: 'all' } : { project }
   const routeProject = allProjects ? 'all' : project
   const localResource = useResource(profileResource ? null : queryPath('/assignee', { owner, ...scope }), revision)
@@ -224,7 +224,8 @@ export default function AssigneePage({ owner, section, revision, project, allPro
     'outcomes-title': <Outcomes revision={revision} owner={owner} project={project} allProjects={allProjects} showWeek={agentReport} />,
     'assignee-activity-title': <AssigneeActivity owner={owner} scope={scope} revision={revision} />,
     'assignee-pending-reviews': <PendingReviews owner={owner} scope={scope} revision={revision} />,
-    'assignee-wake-history': <WakeHistory owner={owner} scope={scope} routeProject={routeProject} revision={revision} signed={Boolean(viewer)} />,
+    'assignee-wake-history': <WakeHistory owner={owner} scope={scope} routeProject={routeProject} revision={revision}
+      sharedRead={Boolean(viewer) || portalReader} />,
     'reports-pending-title': <section className="feed-section" aria-labelledby="reports-pending-title">
       <h2 id="reports-pending-title" tabIndex={-1}>Worker reports to review</h2>
       {reports.length > 0 ? <PendingReports owner={owner} project={project} name={name} initial={reports}

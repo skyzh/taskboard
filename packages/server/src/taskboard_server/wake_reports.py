@@ -5,6 +5,7 @@ import re
 from uuid import UUID
 
 from tasks_notification_log import observed_time
+import tasks_ring1 as ring1
 from tasks_storage import has_table
 
 
@@ -129,15 +130,19 @@ def record(db, recipient, report, current, source_at, now):
         raise Conflict("That attempt already has a different wake observation.")
 
 
-def latest(db, project, recipient):
+def latest(db, project, recipient, *, principal=None):
     """Read one recipient's latest report for an already authorized project viewer."""
     if not has_table(db, "external_wake_reports"):
         return None
-    row = db.execute("""
-        SELECT * FROM external_wake_reports WHERE project = ? AND recipient = ?
+    scope, bindings = ring1.visibility(db, "ticket.project_prefix", principal)
+    row = db.execute(f"""
+        SELECT report.* FROM external_wake_reports AS report
+        JOIN events AS source ON source.id = report.source_event
+        JOIN tasks AS ticket ON ticket.id = source.task_id
+        WHERE report.project = ? AND report.recipient = ? AND {scope}
         ORDER BY CASE WHEN COALESCE(delivery_at, '') > COALESCE(acceptance_at, '')
                       THEN delivery_at ELSE acceptance_at END DESC, attempt_id DESC LIMIT 1
-    """, (project, recipient)).fetchone()
+    """, (project, recipient, *bindings)).fetchone()
     if row is None:
         return None
     return {
