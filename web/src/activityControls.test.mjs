@@ -949,7 +949,7 @@ test('task reminder edits retain the exact instant in the selected board time zo
   assert.doesNotMatch(dateOnly, /Exact time|datetime-local/)
 })
 
-test('parking follows ticket capabilities and parked work needs a return path', () => {
+test('ticket detail shows saved return paths without agent parking controls', () => {
   const task = { id: 1, key: 'T-1', event_id: 1, title: 'Check the export', state: 'ready',
     summary_label: 'Next step', dri: 'Avery', note: 'Inspect the export.', links: [] }
   const session = { data: { actor: { id: 'Avery', kind: 'agent' } } }
@@ -962,35 +962,18 @@ test('parking follows ticket capabilities and parked work needs a return path', 
     return renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session: viewer }))
   }
 
-  const ready = detail({})
-  assert.match(ready, /<summary>Park work<\/summary>/)
-  assert.match(ready, /use Waiting on/)
-  assert.match(ready, /Dependency review/)
-  assert.match(ready, /type="submit" disabled="">Park task<\/button>/)
-  assert.doesNotMatch(detail({}, null, {}), /<summary>Park work<\/summary>/)
-  assert.doesNotMatch(detail({}, null, session, false), /<summary>Park work<\/summary>/)
-  assert.match(detail({ state: 'waiting' }, null, session, true), /<summary>Park work<\/summary>/)
-  assert.doesNotMatch(detail({}, null, {}, true), /<summary>Park work<\/summary>/)
-  const teammate = { data: { actor: { id: 'Blake', kind: 'agent' } } }
-  assert.match(detail({}, null, teammate, true), /<summary>Park work<\/summary>/)
-  assert.doesNotMatch(detail({}, null, teammate), /<summary>Park work<\/summary>/)
-
   const parked = { state: 'parked' }
-  const legacy = detail(parked)
-  assert.match(legacy, /<summary>Add a return path<\/summary>/)
-  assert.doesNotMatch(legacy, /Keep current return path|Clear reminder/)
   const context = { review_after: '2030-04-01' }
-  const scheduled = detail({ ...parked, context })
-  assert.match(scheduled, /Keep current return path/)
-  assert.doesNotMatch(scheduled, /Clear reminder/)
   const readiness = { source_id: 2, source_key: 'T-2', criteria: 'Check the updated export.' }
-  const redundant = detail({ ...parked, context: { ...context, readiness } })
-  assert.match(redundant, /Review after <a href="#task-2"><span class="ticket-id">T-2<\/span> <\/a> changes/)
-  assert.match(redundant, /Clear reminder/)
-
-  const goal = detail(parked, { kind: 'standing', tickets: [] }, session, false)
-  assert.match(goal, /<summary>Set a reminder<\/summary>/)
-  assert.doesNotMatch(goal, /Return to Inbox|Add a return path/)
+  for (const viewer of [session, {}]) {
+    const ready = detail({}, null, viewer, true)
+    assert.match(ready, /Inspect the export\./)
+    assert.doesNotMatch(ready, /Park work|Dependency review|Park task/)
+    const scheduled = detail({ ...parked, context: { ...context, readiness } }, null, viewer, true)
+    assert.match(scheduled, /<dt>Review date<\/dt><dd><time dateTime="2030-04-01">2030-04-01<\/time>/)
+    assert.match(scheduled, /<dt>Review after<\/dt><dd><a href="#task-2">/)
+    assert.doesNotMatch(scheduled, /Add a return path|Keep current return path|Clear reminder/)
+  }
 })
 
 test('Stats keeps the agent name in the row header beside a photo or initials', () => {
@@ -1827,7 +1810,7 @@ test('Inbox handles dated goals as its only content and accepts older work respo
   assert.match(render({ standing_goals: [] }), /No open Inbox items/)
 })
 
-test('goal work uses an exact occurrence, retains its receipt, and is shown in signed Inbox and owner ticket', async () => {
+test('goal work uses an exact occurrence and retains its receipt in signed Inbox', async () => {
   const pause = { until: '2030-04-01T16:30:00Z', reason: 'Waiting for the sample.' }
   const explore = { kind: 'explore', key: 'explore:T-3:2030-04-01', ticket: 'T-3',
     watcher_pause: pause }
@@ -1856,12 +1839,12 @@ test('goal work uses an exact occurrence, retains its receipt, and is shown in s
     task: { id: 3, key: 'T-3', title: 'Check the sample', state: 'parked', summary_label: 'Next step', dri: 'Avery' },
     goal: { kind: 'milestone', tickets: [] }, goal_occurrences: items, checklist: [], sources: [], workers: [],
   } }
-  for (const [actor, visible] of [['Avery', true], ['Blake', false]]) {
+  for (const actor of ['Avery', 'Blake']) {
     fixture.state = [true]
     const view = renderToStaticMarkup(React.createElement(TaskDetail, {
       id: 3, session: { data: { actor: { id: actor, kind: 'agent' } } },
     }))
-    assert.equal(view.includes('<summary>Explore</summary>'), visible)
+    assert.doesNotMatch(view, /<summary>Explore<\/summary>|<summary>Scheduled Review<\/summary>/)
   }
 
   const sent = []
@@ -3417,7 +3400,7 @@ test('the named decision recipient can answer from ticket reading mode', () => {
   assert.match(assigned, /Sam Example/)
   assert.match(assigned, /<section[^>]+aria-label="Question"[^>]*>.*<h2>Question<\/h2>.*Which format/)
   assert.doesNotMatch(assigned, /aria-label="Ask"/)
-  assert.match(assigned, /aria-label="Edit ticket" aria-pressed="false"/)
+  assert.doesNotMatch(assigned, /aria-label="Edit ticket"/)
   assert.match(assigned, /<form class="ownership-form decision-form"/)
   assert.match(assigned, /href="#inbox\?type=question"[^>]*><span class="navigation-label"><span[^>]*>Return to Inbox<\/span><span>Return to Inbox<\/span>/)
   assert.match(assigned, /name="decision-choice" value="CSV"/)
@@ -3497,77 +3480,48 @@ test('wait cycle escalation appears in project agent prompts and can be edited b
   }
 })
 
-test('ticket editors share the signed guidance read for the ticket project', () => {
-  const path = '/projects/COURSE/field-guidance'
+test('ticket reading shows the saved brief without mounting editor guidance', () => {
   fixture.resources = {
     '/tasks/7': { data: {
       task: { id: 7, key: 'COURSE-7', title: 'Review the sample', state: 'in_progress', summary_label: 'Current step' },
       brief: 'Original instructions.', checklist: [], sources: [], workers: [], can_edit_details: true,
     } },
-    [path]: { data: { fields: {
-      title: { guidance: 'Start with the action.', where: 'List rows.', example: 'Review the sample.' },
-      brief: { guidance: 'Describe the outcome.', where: 'Ticket details.', example: 'Check two viewports.' },
-      activity: { guidance: 'Report what changed.', where: 'Activity feed.', example: 'All checks passed.',
-        format: 'Inline Markdown headlines and block Markdown details.' },
-    } } },
   }
   fixture.pages = {}
-  const render = kind => {
-    fixture.state = []
-    return renderToStaticMarkup(React.createElement(TaskDetail, { id: 7, session: { data: { actor: { kind, id: 'Avery' } } } }))
-  }
+  fixture.resourceReads = []
   try {
-    fixture.resourceReads = []
-    const signed = render('agent')
-    assert.deepEqual(fixture.resourceReads.filter(path => path?.endsWith('/field-guidance')), [path])
-    assert.match(signed, /aria-describedby="ticket-title-guidance-7".*id="ticket-title-guidance-7".*Start with the action\..*List rows\..*Review the sample\./)
-    assert.match(signed, /aria-describedby="ticket-brief-guidance-7".*id="ticket-brief-guidance-7".*Describe the outcome\..*Ticket details\..*Check two viewports\./)
-    const activityHelpId = signed.match(/<label>Update<textarea[^>]+aria-describedby="([^"]+)"/)[1]
-    assert.ok(signed.includes(`id="${activityHelpId}"><p>Report what changed.</p><p>Activity feed.</p><p><strong>Format</strong> Inline Markdown headlines and block Markdown details.</p><p><strong>Example</strong> All checks passed.</p>`))
-
-    fixture.resourceReads = []
-    assert.doesNotMatch(render('portal'), /field-guidance-help/)
-    assert.equal(fixture.resourceReads.filter(path => path?.endsWith('/field-guidance')).length, 0)
-
-    fixture.resources[path] = { error: { status: 404, message: 'Not found' } }
-    const olderServer = render('agent')
-    assert.match(olderServer, /Save details.*Post update/)
-    assert.doesNotMatch(olderServer, /field-guidance-help|Not found/)
+    for (const kind of ['agent', 'human', 'portal']) {
+      fixture.state = []
+      const session = { data: { actor: { kind, id: 'Avery' } } }
+      const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: 7, session }))
+      assert.match(markup, /Original instructions\./)
+      assert.doesNotMatch(markup, /Edit ticket|Save details|Post update|field-guidance-help/)
+    }
+    assert.ok(!fixture.resourceReads.some(path => path?.endsWith('/field-guidance')))
   } finally {
     delete fixture.resourceReads
   }
 })
 
-test('ticket writers can edit content and only owners and managers can reopen or remove steps', () => {
+test('ticket readers see checklists and fields even when the API marks them editable', () => {
   const record = {
     task: { id: 1, key: 'T-1', title: 'Check the CSV', state: 'in_progress', dri: 'Morgan',
-      checklist_completed: 1, checklist_total: 1, tags: ['decision-record', 'sample'] },
+      checklist_completed: 1, checklist_total: 1, tags: ['sample'] },
     checklist: [{ position: 1, label: 'Read the input', checked: 1 }],
-    sources: [], workers: [], can_edit_details: true, can_edit_checklist: false, can_edit_checklist_text: true,
-    tag_editable: true, can_tag_decision_record: false,
+    sources: [], workers: [], can_edit_details: true, can_edit_checklist: true, can_edit_checklist_text: true,
+    tag_editable: true, ticket_fields: { editable: true, fields: [{ key: 'hours', label: 'Agent hours', value: 75 }] },
   }
   fixture.resources = { '/tasks/1': { data: record } }
   fixture.pages = {}
-  function render() {
-    fixture.state = [true, true]
-    const session = { data: { actor: { kind: 'human', id: 'Avery' } } }
-    return renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session }))
+  for (const kind of ['agent', 'human', 'portal']) {
+    fixture.state = []
+    const session = { data: { actor: { kind, id: 'Morgan' } } }
+    const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session }))
+    assert.match(markup, /Read the input/)
+    assert.match(markup, /<dt>Agent hours<\/dt>/)
+    assert.match(markup, /<dt>Tags<\/dt><dd>sample<\/dd>/)
+    assert.doesNotMatch(markup, /Save details|Edit step 1|Add checklist step|Reopen step|Remove step|Remove tag|<textarea/)
   }
-  const peer = render()
-  assert.match(peer, /Save details/)
-  assert.match(peer, /Read the input/)
-  assert.match(peer, /Edit step 1.*Add checklist step/)
-  assert.match(peer, /Remove tag sample/)
-  assert.doesNotMatch(peer, /Reopen step|Remove step|Remove tag decision-record/)
-
-  record.can_edit_checklist = true
-  assert.match(render(), /Reopen step.*Remove step/)
-  delete record.can_edit_checklist
-  delete record.can_edit_checklist_text
-  record.tag_editable = false
-  assert.doesNotMatch(render(), /Add checklist step|Edit step 1/)
-  record.tag_editable = true
-  assert.match(render(), /Edit step 1.*Add checklist step/)
 })
 
 test('ticket detail opens its checklist with a progress count and readable step states', () => {
@@ -3753,41 +3707,36 @@ test('the ticket Activity display opens available details without changing links
   assert.doesNotMatch(render(null, initial, { knowledge: true }), /aria-label="Activity display"/)
 })
 
-test('only exact completed Reviews offer Knowledge staging in edit mode to a signed viewer with permission', () => {
-  const task = { id: 7, key: 'COURSE-7', title: 'Review the sample', note: 'Schedule the next review.',
-    state: 'parked', summary_label: 'Reason for parking', dri: 'Avery', priority: 'normal', links: [] }
-  const recurringReview = { ...selected, id: 51, action: 'park', label: 'Recurring review completed',
-    context: { recurring_review_completed: true } }
-  const ready = { ...recurringReview, id: 52, action: 'unpark', label: 'Returned to Ready' }
-  const ordinary = { ...recurringReview, id: 53, label: 'Parked', context: {} }
-  const goalReview = { ...selected, id: 54, action: 'log', label: 'Goal review completed',
-    context: { goal_occurrence: 'review:COURSE-7:2099-01-09T13:00:00Z' } }
-  const explore = { ...goalReview, id: 55, label: 'Goal Explore completed',
-    context: { goal_occurrence: 'explore:COURSE-7:2099-01-09' } }
-  const inferred = { ...ordinary, id: 56, goal_review_completed: true }
-  const pending = { ...goalReview, id: 57, label: 'Goal review pending', context: {} }
-  const run = { goal_id: 'G-7', key: 'review:G-7:S-2:2099-01-09T13:00:00Z', action: 'review', stage: 'complete' }
-  const completedRun = { ...goalReview, id: 58, context: { goal_run: run } }
-  const startedRun = { ...completedRun, id: 59, context: { goal_run: { ...run, stage: 'start' } } }
-  const advanceRun = { ...completedRun, id: 60, context: { goal_run: { ...run, action: 'advance' } } }
-  const finalRun = { ...completedRun, id: 61, context: { goal_run: { ...run, key: `final-${run.key}` } } }
-  const signed = { data: { actor: { id: 'Sam', kind: 'human' } } }
-  const hidden = [ready, ordinary, explore, inferred, pending, startedRun, advanceRun, finalRun]
-  const render = (session, capability, events, editing = true) => {
-    fixture.state = [true, editing]
-    fixture.pages = { '/tasks/COURSE-7/activity': { data: { items: events } } }
-    fixture.resources = { '/tasks/COURSE-7': { data: {
-      task, checklist: [], sources: [], workers: [], can_stage_knowledge: capability,
-    } } }
+test('ticket Activity keeps completed Reviews readable without offering Knowledge authoring', () => {
+  const task = { id: 7, key: 'COURSE-7', title: 'Review the sample', state: 'parked',
+    summary_label: 'Reason for parking', dri: 'Avery', links: [] }
+  const review = { ...selected, id: 54, action: 'log', label: 'Goal review completed',
+    headline: 'The sample passed Review.', context: { goal_occurrence: 'review:COURSE-7:2099-01-09' } }
+  fixture.pages = { '/tasks/COURSE-7/activity': { data: { items: [review] } } }
+  fixture.resources = { '/tasks/COURSE-7': { data: {
+    task, checklist: [], sources: [], workers: [], can_stage_knowledge: true,
+  } } }
+  for (const kind of ['agent', 'human', 'portal']) {
+    fixture.state = []
+    const session = { data: { actor: { id: 'Avery', kind } } }
+    const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session }))
+    assert.match(markup, /The sample passed Review\./)
+    assert.match(markup, /#event-54-log/)
+    assert.doesNotMatch(markup, /Stage for knowledge/)
+  }
+})
+
+test('legacy Knowledge detail keeps the authorized edit control without a watch control', () => {
+  const task = { id: 7, key: 'T-7', title: 'Sample Knowledge', dri: 'Avery', record_kind: 'knowledge', links: [] }
+  fixture.pages = { '/tasks/T-7/activity': { data: { items: [] } } }
+  fixture.resources = { '/tasks/T-7': { data: { task, can_edit_details: true, checklist: [], sources: [] } } }
+  const render = kind => {
+    fixture.state = []
+    const session = { data: { actor: { id: 'Avery', kind } } }
     return renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session }))
   }
-  for (const review of [recurringReview, goalReview, completedRun]) {
-    assert.equal((render(signed, true, [review, ...hidden]).match(/<summary>Stage for knowledge<\/summary>/g) || []).length, 1)
-    assert.doesNotMatch(render(signed, true, [review], false), /Stage for knowledge/)
-    assert.doesNotMatch(render(signed, false, [review]), /Stage for knowledge/)
-    assert.doesNotMatch(render({}, true, [review]), /Stage for knowledge/)
-  }
-  assert.doesNotMatch(render(signed, true, hidden), /Stage for knowledge/)
+  assert.match(render('human'), /aria-label="Edit knowledge entry"/)
+  assert.doesNotMatch(render('portal'), /aria-label="Edit knowledge entry"/)
 })
 
 test('Knowledge staging sends the selected Review and uses the returned receipt', async () => {
@@ -3864,9 +3813,8 @@ test('a task with no owner shows Unassigned in the queue and detail at any open 
   const readOnly = detail({ task: { ...task, state: 'ready' }, ownership_actions: [] })
   assert.doesNotMatch(readOnly, /Change ownership|#dri=/)
   const allowed = detail({ task: { ...task, state: 'ready' }, ownership_actions: ['reassign'] })
-  assert.match(allowed, /<summary>Change ownership<\/summary>/)
-  assert.match(allowed, /<option value="reassign" selected="">Reassign<\/option>/)
-  assert.doesNotMatch(allowed, /<option value="(?:unassign|reopen)"/)
+  assert.match(allowed, /class="assignee">Unassigned<\/span>/)
+  assert.doesNotMatch(allowed, /Change ownership|#dri=/)
 })
 
 test('the Unassigned filter applies to list and Kanban without sending an owner', () => {
@@ -3945,7 +3893,7 @@ test('Closed is a distinct filter and Kanban column when the board supports it',
   assert.ok(!calls.includes('closed'))
 })
 
-test('closed tickets show their reason and related ticket and retain the manager reopen action', () => {
+test('closed tickets show their reason and related ticket without workflow controls', () => {
   const context = { closure: { related: 'COURSE-2' } }
   const task = {
     id: 7, key: 'COURSE-7', title: 'Duplicate sample', state: 'done', display_state: 'closed',
@@ -3970,11 +3918,8 @@ test('closed tickets show their reason and related ticket and retain the manager
     if (displayState) {
       assert.match(detail, /aria-label="Closure reason" id="ticket-outcome"><h2>Closure reason<\/h2>/)
       assert.match(detail, /href="#task-COURSE-2"/)
-      assert.match(detail, /<summary>Reopen ticket<\/summary>/)
-      assert.match(detail, /Keep (?:current owner|unassigned)/)
     }
-    if (state === 'ready' && canClose) assert.match(detail, /<summary>Close task<\/summary>/)
-    else assert.doesNotMatch(detail, /<summary>Close task<\/summary>/)
+    assert.doesNotMatch(detail, /<summary>(?:Close task|Reopen ticket)<\/summary>/)
   }
   const event = { ...selected, action: 'update', label: 'Closed', context, note: task.note, headline: task.note }
   for (const ticketActivity of [false, true]) {
@@ -4127,50 +4072,22 @@ test('the Tag filter uses the current project in both task layouts', () => {
   }
 })
 
-test('the ticket shows its tags and enables changes in authorized Edit mode', () => {
-  const task = { id: 7, key: 'COURSE-7', title: 'Review the sample', state: 'ready',
+test('ticket tags remain visible and old ticket links still return to the current project', () => {
+  const task = { id: 7, key: 'COURSE-2', title: 'Review the sample', state: 'ready',
     summary_label: 'Next step', tags: ['reflection'] }
-  const detail = (task, editable, session = {}, editing = false) => {
-    fixture.resources = { '/tasks/COURSE-7': { data: {
-      task, tag_editable: editable, checklist: [], sources: [], workers: [],
-    } } }
-    fixture.pages = {}
-    fixture.state = [true, editing]
-    return renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session }))
+  fixture.resources = { '/tasks/7': { data: {
+    task, tag_editable: true, checklist: [], sources: [], workers: [],
+    move_destinations: [{ prefix: 'LAB', title: 'Research Lab' }],
+  } } }
+  fixture.pages = {}
+  for (const kind of ['agent', 'human', 'portal']) {
+    fixture.state = []
+    const session = { data: { actor: { kind, id: 'Avery' } } }
+    const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: 7, session }))
+    assert.match(markup, /<dt>Tags<\/dt><dd>reflection<\/dd>/)
+    assert.match(markup, /href="#project=COURSE"[^>]*>.*?<span>Back to Tasks<\/span>/)
+    assert.doesNotMatch(markup, /Remove tag|Add tag|Move to another project/)
   }
-  assert.match(detail(task, false), /<dt>Tags<\/dt><dd>reflection<\/dd>/)
-  assert.doesNotMatch(detail(task, false), /Remove tag reflection|Add tag/)
-  assert.doesNotMatch(detail(task, true, { pending: true }), /Remove tag reflection|Add tag/)
-  const signedAgent = { data: { actor: { kind: 'agent', id: 'fixture-agent' } } }
-  assert.doesNotMatch(detail(task, true, signedAgent), /Remove tag reflection|Add tag/)
-  assert.doesNotMatch(detail(task, false, signedAgent, true), /Remove tag reflection|Add tag/)
-  const editable = detail(task, true, signedAgent, true)
-  assert.match(editable, /aria-label="Remove tag reflection"/)
-  assert.match(editable, /<label>Tag<input[^>]*maxLength="32"/)
-  assert.match(editable, />Add tag<\/button>/)
-  assert.doesNotMatch(editable, /<dt>Tags<\/dt>/)
-  assert.doesNotMatch(detail({ ...task, tags: undefined }, undefined), /<dt>Tags<\/dt>|Add tag/)
-})
-
-test('ticket move controls use permitted destinations and old ticket links return to the current project', () => {
-  const task = { id: 7, key: 'COURSE-2', title: 'Review the sample', state: 'ready', summary_label: 'Next step' }
-  const session = { data: { actor: { kind: 'human', id: 'fixture-manager' } } }
-  const destinations = [{ prefix: 'LAB', title: 'Research Lab' }]
-  const render = (moveDestinations, viewer, editing) => {
-    fixture.resources = { '/tasks/7': { data: {
-      task, checklist: [], sources: [], workers: [], move_destinations: moveDestinations,
-    } } }
-    fixture.pages = {}
-    fixture.state = [true, editing]
-    return renderToStaticMarkup(React.createElement(TaskDetail, { id: 7, session: viewer }))
-  }
-  assert.doesNotMatch(render(undefined, session, true), /Move to another project/)
-  assert.doesNotMatch(render(destinations, {}, true), /Move to another project/)
-  assert.match(render(destinations, session, false), /<div hidden=""><details class="task-ownership"><summary>Move to another project/)
-  const editing = render(destinations, session, true)
-  assert.match(editing, /href="#project=COURSE"[^>]*>.*?<span>Back to Tasks<\/span>/)
-  assert.match(editing, /<summary>Move to another project<\/summary>.*<option value="LAB">Research Lab \(LAB\)<\/option>/)
-  assert.match(editing, /<button type="submit" disabled="">Move ticket<\/button>/)
 })
 
 test('project move uses the current ticket key and retains the selection when the server rejects it', async () => {
