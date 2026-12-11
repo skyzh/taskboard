@@ -16,7 +16,7 @@ import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './proje
 import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { asDeviceDate, useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
-import { RecordGraph, recordGraphHref } from './RecordGraph.jsx'
+import { manualRelationshipRows, RecordGraph, RecordRelationships, recordGraphHref } from './RecordGraph.jsx'
 import OverviewListRow from './OverviewListRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
@@ -570,16 +570,20 @@ function WorkPrerequisite({ dependency }) {
   </p>
 }
 
-function LinkedWorkDetails({ work }) {
-  if (!Object.hasOwn(work, 'brief') && !Object.hasOwn(work, 'outcome')) return null
+function LinkedWorkDetails({ work, dependency }) {
+  const signedDetails = Object.hasOwn(work, 'brief') || Object.hasOwn(work, 'outcome')
   return <details className="goal-linked-details">
     <summary>Details for {work.ticket}</summary>
     <div>
-      <h3>Ticket description</h3>
-      {work.brief ? <Markdown text={work.brief} /> : <p className="schedule-muted">No description is available.</p>}
-      <h3>Latest signed outcome</h3>
-      {work.outcome ? <GoalEvidence evidence={work.outcome} linkLabel="Outcome activity" />
-        : <p className="schedule-muted">No signed outcome is available.</p>}
+      <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /></p>
+      {dependency && <WorkPrerequisite dependency={dependency} />}
+      {signedDetails && <>
+        <h3>Ticket description</h3>
+        {work.brief ? <Markdown text={work.brief} /> : <p className="schedule-muted">No description is available.</p>}
+        <h3>Latest signed outcome</h3>
+        {work.outcome ? <GoalEvidence evidence={work.outcome} linkLabel="Outcome activity" />
+          : <p className="schedule-muted">No signed outcome is available.</p>}
+      </>}
     </div>
   </details>
 }
@@ -638,7 +642,7 @@ function GoalOwnership({ goal, path, revision, refreshing, open, onChanged, onTr
 }
 
 function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, onTransferred, activity, evidence,
-  signedIn, backLink, activityEvent, graph, detailHref }) {
+  signedIn, backLink, activityEvent, graph, graphHref, detailHref }) {
   useContentTitle(goal.title)
   const [ownershipOpen, setOwnershipOpen] = useState(false)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
@@ -662,24 +666,31 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   const title = <MarkdownInline text={goal.title} links={false} />
   const watchPath = signedIn && goal.ticket ? `/goals/${encodeURIComponent(goal.ticket)}/watch` : null
   const canTransfer = signedIn && goal.can_transfer_owner
-  const actions = (watchPath || canTransfer) && <div className="ticket-heading-actions">
+  const canEditRelationships = signedIn && (goal.can_add_relationships || goal.relationships?.some(row => row.can_edit))
+  const canEdit = canTransfer || canEditRelationships
+  const actions = (watchPath || canEdit) && <div className="ticket-heading-actions">
     {watchPath && <WatchDeliveryButtons key={watchPath} path={watchPath} reference={`Goal ${goal.ticket}`}
       mode={ticketWatchMode(goal)} pending={refreshing} onChanged={() => onChanged()} />}
-    {canTransfer && <EditToggle label="Edit Goal" active={ownershipOpen}
+    {canEdit && <EditToggle label="Edit Goal" active={ownershipOpen}
       onToggle={() => setOwnershipOpen(open => !open)} />}
   </div>
-  const body = graph ? <RecordGraph focal={{ key: goal.ticket, title: goal.title, url: detailHref }}
-    relationships={(goal.linked_work || []).map(work => ({
-      label: 'Supported by',
-      node: { key: work.ticket, title: work.title, url: taskHref(work.ticket) },
-    }))}>
-    {dependencies.size > 0 && <details>
-      <summary>Linked work dependencies</summary>
-      <DependencyGraph items={goal.linked_work_dependencies} contributors={goal.linked_work.map(work => ({
-        key: work.ticket, title: work.title, state: work.state, url: taskHref(work.ticket),
-      }))} />
-    </details>}
-  </RecordGraph> : <div className="goal-detail">
+  const work = (goal.linked_work || []).map(item => ({
+    key: item.ticket, title: item.title, state: item.state, url: taskHref(item.ticket),
+  }))
+  const linkedWork = (goal.linked_work || []).map((item, index) => ({
+    label: 'Linked work', reverseLabel: 'Contributes to', node: work[index],
+    details: <LinkedWorkDetails work={item} dependency={dependencies.get(item.ticket)} />,
+  }))
+  const relationships = [...manualRelationshipRows(goal), ...linkedWork]
+  const workDependencies = dependencies.size > 0 && <details>
+    <summary>Linked work dependencies</summary>
+    <DependencyGraph items={goal.linked_work_dependencies} contributors={work} />
+  </details>
+  const body = graph ? <>
+    {!goal.ticket && <h1 id="reports">{title}</h1>}
+    <RecordGraph focal={{ key: goal.ticket || goal.goal_id, title: goal.title, url: detailHref, type: 'goal' }}
+      relationships={relationships}>{workDependencies}</RecordGraph>
+  </> : <div className="goal-detail">
     <div className="goal-detail-primary">
       <section className="goal-section schedule-panel" aria-label="Goal outcome"
         id={missingActivity ? activityAnchor : undefined} tabIndex={missingActivity ? -1 : undefined}>
@@ -698,6 +709,15 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
             <GoalEvidenceDate evidence={goal.assessment} label="Assessed" detail />}
         </ReportGoalHealth>
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
+        {(graphHref || relationships.length > 0) && <RecordRelationships relationships={relationships}
+          graphHref={graphHref} editor={{
+            editing: Boolean(ownershipOpen && canEditRelationships),
+            canAdd: goal.can_add_relationships,
+            path: `${mutationPath}/relationships`,
+            onChanged,
+          }}>
+          {workDependencies}
+        </RecordRelationships>}
         {goal.state === 'open' && goal.routine_explore_paused && <p className="schedule-muted">
           Routine Explore is paused for {projectName || goal.project}. Scheduled Reviews and Advances follow their saved schedules.
         </p>}
@@ -720,20 +740,6 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
       {evidence && <GoalActivityEvidence goal={evidence} />}
       {goal.reviews && <GoalReviews reviews={goal.reviews} path={path} mutationPath={mutationPath} revision={revision}
         onChanged={onChanged} runs={runs} linkedReview={linkedReview} activityAnchor={activityAnchor} />}
-      {Boolean(goal.linked_work?.length) && <section className="goal-section schedule-panel" aria-label="Linked work">
-        <h2>Linked work</h2>
-        <DependencyGraph items={goal.linked_work_dependencies || []} contributors={goal.linked_work.map(work => ({
-          key: work.ticket, title: work.title, state: work.state, url: taskHref(work.ticket),
-        }))} />
-        <ul className="event-list" role="list">
-          {goal.linked_work.map(work => <li key={work.ticket} className="event-row">
-            <p><TaskLink reference={work.ticket} title={work.title} /></p>
-            <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /></p>
-            {dependencies.has(work.ticket) && <WorkPrerequisite dependency={dependencies.get(work.ticket)} />}
-            <LinkedWorkDetails work={work} />
-          </li>)}
-        </ul>
-      </section>}
     </div>
     {(showSchedules || runs.length > 0) && <aside className="goal-detail-context record-context-panel" aria-label="Goal scheduling and runs">
       {showSchedules && <GoalSchedules goal={goal} path={mutationPath} onChanged={onChanged} signedIn={signedIn} />}
@@ -936,8 +942,9 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     returnFocus.current = { href: link.getAttribute('href'), record, listHref, offset: link.getBoundingClientRect().top }
   }
   const context = new URLSearchParams(detailContext)
-  const detailHref = showsDetail && detail.ticket
-    ? `${ticketDetailHref(detail.ticket, context, project)}&view=goal` : undefined
+  const detailHref = showsDetail && (detail.ticket
+    ? `${ticketDetailHref(detail.ticket, context, project)}&view=goal`
+    : goalsHref(project, detail.goal_id, route))
   const graphHref = signedIn && detailHref ? recordGraphHref(detailHref) : undefined
   const graph = Boolean(graphHref && context.get('graph') === 'true')
   const fromSearch = ticketSearchOrigin(context)
@@ -962,7 +969,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
     {navigationTicket && <TicketDetailNavigation ticket={navigationTicket}
       currentHref={ticketDetailHref(navigationTicket, detailContext, project)}
-      hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" graphHref={graphHref} graph={graph} />}
+      hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" graphHref={graph ? graphHref : undefined} graph={graph} />}
     {selected ? !sharedTicketHeading && backLink
       : from && <BackLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>
         Back to Reports
@@ -977,7 +984,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
     {showsDetail && <GoalDetail key={detail.goal_id} goal={detail} projectName={projectName(detail.project)} path={path}
       revision={revision} refreshing={page.pending} onChanged={page.retry} onTransferred={refreshTransferredGoal}
       activity={activity} evidence={evidence} signedIn={signedIn} backLink={backLink} activityEvent={activityEvent}
-      graph={graph} detailHref={detailHref} />}
+      graph={graph} graphHref={graphHref} detailHref={detailHref} />}
     {fallbackTicket && <>
       <TicketDetailHeading ticket={ticket} backLink={backLink} titleId={`task-${ticket}`}
         longTitle={fallbackTicket.title.length >= 70}>

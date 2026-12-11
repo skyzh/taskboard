@@ -1,3 +1,83 @@
+.record-relationships {
+  min-inline-size: 0;
+  padding-block: .65rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.record-relationships > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35rem .75rem;
+  margin-block-end: .25rem;
+}
+
+.record-relationships h2 {
+  margin: 0;
+}
+
+.record-relationship-heading-actions,
+.record-relationship-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .75rem;
+}
+
+.record-relationship-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record-relationship-list > li {
+  display: grid;
+  grid-template-columns: 8.25rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: .25rem .75rem;
+  padding-block: .6rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.record-relationship-list > li:first-child {
+  border-block-start: 0;
+}
+
+.record-relationship-label,
+.record-relationship-status {
+  color: var(--muted);
+  font-size: .86rem;
+}
+
+.record-relationship-link {
+  min-inline-size: 0;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 22.01rem) {
+  .record-relationship-link {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.record-relationship-link .ticket-id {
+  white-space: nowrap;
+}
+
+.record-relationship-details,
+.record-relationship-actions {
+  grid-column: 2 / -1;
+  min-inline-size: 0;
+}
+
+.record-relationship-actions:empty {
+  display: none;
+}
+
 .record-graph {
   display: grid;
   gap: 1rem;
@@ -5,119 +85,62 @@
   padding-block: 1rem;
 }
 
-.record-graph h2 {
-  margin: 0;
+.record-graph-open {
+  justify-self: start;
+  font-size: .9rem;
 }
 
-.record-graph-focal {
-  justify-self: center;
-  inline-size: min(100%, 23rem);
+.record-graph-controls {
+  position: absolute;
+  inset-inline-end: .5rem;
+  inset-block-end: .5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
 }
 
-.record-graph-node {
-  display: grid;
-  gap: .35rem;
-  align-content: center;
-  padding: .8rem 1rem;
-  min-block-size: 3.75rem;
+.record-relationship-editor {
+  max-inline-size: min(30rem, calc(100% - 2rem));
   border: 1px solid var(--line);
   border-radius: .65rem;
-  background: var(--wash);
-  overflow-wrap: anywhere;
+  background: var(--paper);
+  color: var(--ink);
 }
 
-.record-graph-focal .record-graph-node {
-  border-color: currentColor;
-  text-align: center;
+.record-relationship-editor::backdrop {
+  background: rgb(0 0 0 / .25);
 }
 
-.record-graph-branches {
+.record-relationship-editor form,
+.record-relationship-editor label {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: .8rem;
-  margin: 0;
-  padding: 0;
-  border-block-start: 1px solid var(--line);
-  list-style: none;
+  gap: .55rem;
 }
 
-.record-graph-branches > li {
-  display: flex;
-  flex-direction: column;
+.record-relationship-editor input,
+.record-relationship-editor select {
+  max-inline-size: 100%;
   min-inline-size: 0;
 }
 
-.record-graph-edge {
-  align-self: center;
-  padding-block-end: .4rem;
-  text-align: center;
-  overflow-wrap: anywhere;
+@media (max-width: 42rem) {
+  .record-relationship-list > li {
+    grid-template-columns: minmax(6.1rem, 27%) minmax(0, 1fr);
+  }
+
+  .record-relationship-status {
+    grid-column: 2;
+  }
 }
 
-.record-graph-edge::before {
-  display: block;
-  inline-size: 1px;
-  block-size: .6rem;
-  margin: 0 auto .25rem;
-  background: var(--line);
-  content: '';
-}
-
-.record-graph-focal:has(+ .record-graph-branches) {
-  position: relative;
-}
-
-.record-graph-focal:has(+ .record-graph-branches)::after {
-  position: absolute;
-  inset-block-start: 100%;
-  inset-inline-start: 50%;
-  inline-size: 1px;
-  block-size: 1rem;
-  background: var(--line);
-  content: '';
-}
-
-.record-graph-step {
-  padding: .35rem .75rem;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 40rem) {
-  .record-graph-branches {
+@media (max-width: 22rem) {
+  .record-relationship-list > li {
     grid-template-columns: minmax(0, 1fr);
-    position: relative;
-    border: 0;
-    padding-inline-start: 1rem;
   }
 
-  .record-graph-branches::before {
-    position: absolute;
-    inset-block: 0 1.4rem;
-    inset-inline-start: 0;
-    inline-size: 1px;
-    background: var(--line);
-    content: '';
-  }
-
-  .record-graph-focal:has(+ .record-graph-branches)::after {
-    inset-inline-start: 0;
-    inline-size: 50%;
-    border-block-end: 1px solid var(--line);
-    border-inline-end: 1px solid var(--line);
-    background: none;
-  }
-
-  .record-graph-edge {
-    display: flex;
-    align-self: start;
-    align-items: center;
-    text-align: start;
-  }
-
-  .record-graph-edge::before {
-    flex: none;
-    inline-size: .8rem;
-    block-size: 1px;
-    margin: 0 .2rem 0 -1rem;
+  .record-relationship-status,
+  .record-relationship-details,
+  .record-relationship-actions {
+    grid-column: 1;
   }
 }
