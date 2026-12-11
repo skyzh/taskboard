@@ -377,6 +377,21 @@ the desktop and phone widths and exact preview evidence for affected visual
 behavior. When no visual case applies, explain why. Return missing cases to the
 owning ticket and verify them on the candidate before approving.
 
+**Public views.** For PRs that change public views, shared navigation, or the data
+shown on a public page, authors include paired browser evidence and reviewers
+verify it on the exact candidate. Open the same public URL in a signed-out
+reader session and an ordinary signed-in session using the same project and
+fictional fixture records. At phone and desktop widths, compare shared
+navigation, layout, eligible fields, and record links. Record the URL or route
+and scope, both viewport widths, and the results for both sessions. Link the
+evidence to the reviewed revision and record any limitations of live readback.
+
+Explain expected differences for viewer-specific pages, restricted data, or
+actions. Check that server-side visibility and write permissions still apply,
+including to linked records. If the PR adds a sign-in requirement to a public
+read, state the specific access boundary that requires it and show how the
+server enforces that boundary.
+
 For work within your area, assign the review to a subagent that had no part in
 building the change. Give it the full candidate head and base, scope, acceptance
 criteria, and a clean checkout or artifact it can verify. Ask another DRI when

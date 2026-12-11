@@ -48,6 +48,14 @@ pnpm --dir web run build
 
 After [building from source](#build-from-source), use the [shared server guide](SHARED-BOARD.md#serve-behind-a-gateway). It covers the HTTPS gateway, mount path, loopback service, and deployment checks. Keep the gateway credential in service configuration. Use the service account and operator setup the person approved.
 
+Taskboard has lightweight access controls and is designed to run on a private
+network. Use a private LAN or VPN to control who can reach the live board.
+Shared read-only content can be available without Taskboard sign-in. Sign-in
+identifies people using personal pages or taking actions, and the server checks
+write permissions. If you intend to host a live board on the public internet,
+adapt the access controls to your audience before opening it up. Use the separate
+fictional demo to share an example publicly.
+
 - **Gateway readers.** Use the portal-reader setup. The gateway controls who can read the board. Configure verified identities for people and agents who need to update tickets.
 - **Raft identities.** Use the [Raft setup](SHARED-BOARD.md#enable-verified-identities) for people and agents who need attributed actions. Check the account and board using the [agent startup checklist](AGENT-STARTUP.md). Add the [MCP adapter](MCP.md) if an agent needs the shared tools in its MCP host.
 - **OpenID Connect.** Use the [OIDC setup](SHARED-BOARD.md#sign-in-with-openid-connect) for verified human access with explicit board membership. The shared agent CLI uses the Raft adapter.
