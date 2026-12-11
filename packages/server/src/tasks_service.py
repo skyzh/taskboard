@@ -1379,6 +1379,7 @@ def create_app(
         return BoardQueries(
             connection if connection is not None else db(), base, local_links=local_readonly, project_roster=project_roster, principal=actor_key(),
             standing_exploration=agent_guidance["standing-exploration"], source_icon_rules=source_icon_rules,
+            public_reader=portal_reader and g.get("actor") is None,
         )
 
     if webhook_secrets:
@@ -1702,6 +1703,34 @@ def create_app(
         else:
             return None
         return reference_project(connection, reference)
+
+    def visible_record_links(connection, links, *, public_reader=False):
+        visible = []
+        for link in links:
+            if url := link["url"]:
+                try:
+                    internal_link_project(connection, url)
+                except (NotFound, RequestError):
+                    continue
+                if public_reader and isinstance(key := knowledge_relationships.source_key(url, base), int):
+                    if connection.execute(
+                        f"SELECT 1 FROM events WHERE id = ? AND {knowledge_records.public_stage_activity_sql(connection)}",
+                        (key,),
+                    ).fetchone() is None:
+                        continue
+            visible.append(link)
+        return visible
+
+    def scope_record_activity(connection, item, *, public_reader):
+        item["links"] = visible_record_links(connection, item.get("links", ()), public_reader=public_reader)
+        audit = item.get("context", {}).get("audit", {})
+        if audit.get("action") in ("reference-add", "reference-relabel", "reference-icon") and audit.get("label"):
+            # Legacy audit events retained the label, but not its destination.
+            matching = [{"url": source.url} for source in watches.explicit_source_links(connection, item["task_id"])
+                        if source.label == audit["label"]]
+            if not matching or len(visible_record_links(connection, matching, public_reader=public_reader)) != len(matching):
+                audit.pop("label")
+        return item
 
     if personal_api_enabled:
         def personal_api_response(result, status=200):
@@ -2167,15 +2196,24 @@ def create_app(
                 if key is not None:
                     today = goal_outcomes.outcome_timestamp().astimezone(goals.PACIFIC).date().isoformat()
                     result["goal_health"] = goal_list_evidence.goal_health(db(), goal, key, today)
-        if actor_key() is not None and not local_readonly:
+        if (actor_key() is not None or portal_reader) and not local_readonly:
             selected = relationship_goal(db(), actor, goal, task=stored) if goal else relationship_ticket(
                 db(), actor, stored, project,
             )
             result.update(relationship_detail(db(), actor, selected))
             if request.args.get("knowledge_support") == "true" and knowledge_records.is_maintained(db(), stored):
                 external = g.get("external_agent")
+                support = result
+                if actor is None:
+                    sources = query().links(
+                        [(source.label, source.url) for source in watches.explicit_source_links(db(), number)],
+                        allow_slack=True,
+                    )
+                    support = {**result, "related_tasks": [], "sources": visible_record_links(
+                        db(), sources, public_reader=True,
+                    )}
                 result["knowledge_support"] = knowledge_relationships.supporting_details(
-                    db(), number, result, base, actor_key(), project=external["project"] if external else None,
+                    db(), number, support, base, actor_key(), project=external["project"] if external else None,
                 )
         editable = allowed or (not is_note and key is not None and task["dri"] == key)
         owns = key is not None and key == task["dri"]
@@ -2245,7 +2283,7 @@ def create_app(
         labels = ledger.task_tags(db(), task["id"])
         if labels:
             task["tags"] = labels
-        if key is not None and (staged := knowledge_records.links(
+        if (key is not None or portal_reader) and (staged := knowledge_records.links(
             db(), number, principal=actor_key(), include_source=True,
         )):
             result["knowledge_stages"] = staged
@@ -4089,7 +4127,7 @@ def create_app(
 
     @app.get("/api/v1/tasks/<identifier>/dependency-edges")
     def ticket_dependency_edges(identifier):
-        current_actor(required=True)
+        current_actor(required=not portal_reader)
         with tasks_storage.read(db()) as connection:
             readings = query(connection)
             focal = readings.visible_dependency_ticket(task_number(identifier))
@@ -4468,7 +4506,7 @@ def create_app(
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True, event_evidence=evidence)
             result["routine_explore_paused"] = workflow_settings.routine_explore_paused(connection, goal["project"])
             include_goal_work_setup(connection, goal, principal, result)
-            if principal is not None and not local_readonly:
+            if (principal is not None or portal_reader) and not local_readonly:
                 backing = goal["legacy_task_id"]
                 if backing is not None and project_for_task(connection, backing) != goal["project"]:
                     result.update(relationships=[], can_add_relationships=False)
@@ -5740,7 +5778,7 @@ def create_app(
             raise RequestError(str(error), 409) from error
 
     def review_knowledge_stage(actor, data, action):
-        key = actor["ledger_key"]
+        key = actor["ledger_key"] if actor is not None else None
         stage_id = integer(data["staged_event"], "staged_event")
         writing = action != "knowledge-stage-review"
         revision = integer(data.get("entry_revision"), "entry_revision") if writing else None
@@ -5773,7 +5811,11 @@ def create_app(
                 writer = project_writer_in_scope(actor, entry_project)
                 if action == "knowledge-stage-reconcile":
                     return knowledge_records.reconcile_stage(connection, entry, stage, key, revision, base, writer=writer)
-                return knowledge_records.stage_review(connection, entry, stage, key, writer=writer)
+                shared_read = (request.endpoint == "knowledge_proposal" and portal_reader
+                               and not ring1.private(connection, entry_project)
+                               and not ring1.private(connection, source_project))
+                return knowledge_records.stage_review(connection, entry, stage, key, writer=writer,
+                                                      shared_read=shared_read)
         except RequestError:
             raise
         except PermissionError as error:
@@ -5798,28 +5840,43 @@ def create_app(
     def task_activity(number):
         actor = current_actor()
         view = request.args.get("view")
-        return compatible_answer_read(lambda projection: query().ticket_activity(
-            task_number(number), actor["ledger_key"] if actor else None,
-            progression=view == "progression", brief_changes=view == "brief-history",
-            answer_projection=projection, **page_args(request.args),
-        ))
+        task_id = task_number(number)
+        maintained = knowledge_records.is_maintained(db(), ledger.get_task(db(), task_id))
+        public_reader = actor is None and portal_reader
+        public_knowledge = public_reader and maintained
+
+        def render(projection):
+            result = query().ticket_activity(
+                task_id, actor["ledger_key"] if actor else None,
+                public_knowledge=public_knowledge,
+                progression=view == "progression", brief_changes=view == "brief-history",
+                answer_projection=projection, **page_args(request.args),
+            )
+            if maintained or public_reader:
+                for item in result["items"]:
+                    scope_record_activity(db(), item, public_reader=public_reader)
+            return result
+
+        return render(None) if public_knowledge else compatible_answer_read(render)
 
     @app.get("/api/v1/tasks/<number>/history/<event>")
     def task_history(number, event):
         actor = current_actor()
+        task_id = task_number(number)
+        task = ledger.find_task(db(), task_id)
+        if task is None:
+            raise RequestError("Ticket not found.", 404)
+        public_knowledge = actor is None and portal_reader and knowledge_records.is_maintained(db(), task)
 
         def render(projection):
-            task_id = task_number(number)
             event_id = integer(event, "event ID")
             with tasks_storage.read(db()) as connection:
-                task = ledger.find_task(connection, task_id)
-                if task is None:
-                    raise RequestError("Ticket not found.", 404)
-                if actor is None and knowledge_records.is_maintained(connection, task):
+                if actor is None and not portal_reader and knowledge_records.is_maintained(connection, task):
                     current_actor(required=True)
                 result = history.version(connection, task, event_id,
                                          brief_changes=request.args.get("view") == "brief-history",
-                                         answer_projection=projection)
+                                         answer_projection=projection, public_knowledge=public_knowledge,
+                                         public_reader=actor is None and portal_reader, principal=actor_key())
                 if result is None:
                     raise RequestError("Activity event not found on this ticket.", 404)
                 entry = result["event"]
@@ -5827,7 +5884,7 @@ def create_app(
                     entry["actor_profile"] = profiles.visible_by_keys(connection, [entry["actor"]], base).get(entry["actor"])
             return result
 
-        return compatible_answer_read(render)
+        return render(None) if public_knowledge else compatible_answer_read(render)
 
     def delete_activity(actor, number, event_id):
         key = actor["ledger_key"]
@@ -6020,7 +6077,10 @@ def create_app(
         results = query().events(event_id=event_id, limit=1, answer_projection=answer_projection)["items"]
         if not results:
             raise RequestError("Activity event not found.", 404)
-        return results[0]
+        item = results[0]
+        if not local_readonly:
+            scope_record_activity(db(), item, public_reader=portal_reader and g.get("actor") is None)
+        return item
 
     @app.get("/api/v1/activity/<int:number>")
     def event(number):
@@ -6192,11 +6252,11 @@ def create_app(
             raise NotFound()
         item = response["items"][0]
         maintainer = item.get("maintenance_dri")
-        if actor is not None and maintainer is not None:
+        if maintainer is not None:
             key = maintainer["id"]
             profile = profiles.visible_by_keys(db(), [key], base).get(key, {})
             maintainer["avatar_url"] = profile.get("avatar_url")
-        if actor_key() is not None and not local_readonly:
+        if (actor_key() is not None or portal_reader) and not local_readonly:
             selected = relationship_task(db(), actor, item["id"])
             item.update(relationship_detail(db(), actor, selected))
         files = public_knowledge.active_attachments(db(), item["id"], attachment_storage, base)
@@ -6208,24 +6268,25 @@ def create_app(
     def knowledge():
         actor = current_actor(required=not portal_reader)
         args = request.args
+        area = text(args, "area", optional=True, maximum=240, strip=False)
+        unfiled = args.get("unfiled")
+        if unfiled not in (None, "true", "false"):
+            raise RequestError("Use true or false for unfiled.")
+        if area is not None and unfiled == "true":
+            raise RequestError("Choose an area or unfiled Knowledge entries.")
         if actor is not None:
-            area = text(args, "area", optional=True, maximum=240, strip=False)
-            unfiled = args.get("unfiled")
-            if unfiled not in (None, "true", "false"):
-                raise RequestError("Use true or false for unfiled.")
-            if area is not None and unfiled == "true":
-                raise RequestError("Choose an area or unfiled Knowledge entries.")
             response = knowledge_page(actor, args, area=area, unfiled=unfiled == "true")
         else:
-            if "area" in args or "unfiled" in args:
-                raise RequestError("Sign in to filter Knowledge by area or unfiled entries.", 401)
-            if args.get("scope") not in (None, "board") or args.get("source") is not None:
-                raise RequestError("Sign in to view assigned entries or source-ticket relations.", 401)
+            if args.get("scope") not in (None, "board"):
+                raise RequestError("Sign in to view assigned entries.", 401)
             if args.get("order") not in (None, "", "updated"):
                 raise RequestError("Choose last-updated Knowledge ordering.")
             entry = text(args, "entry", optional=True, maximum=28)
+            source = text(args, "source", optional=True, maximum=28)
             response = query().public_knowledge(
                 project=project_filter(args), entry=task_number(entry) if entry else None,
+                source_ticket=task_number(source) if source else None,
+                area=area, unfiled=unfiled == "true", updated_order=args.get("order") == "updated",
                 search=text(args, "q", optional=True, maximum=160), **page_args(args),
             )
         if args.get("entry"):
@@ -6332,7 +6393,7 @@ def create_app(
 
     @app.get("/api/v1/knowledge/graph")
     def global_knowledge_graph():
-        current_actor(required=True)
+        actor = current_actor(required=not portal_reader)
         args = request.args
         project = project_filter(args)
         if project is None and (external := g.get("external_agent")) is not None:
@@ -6352,16 +6413,17 @@ def create_app(
                     raise NotFound()
                 graph = knowledge_relationships.relationships(
                     connection, rows[0], base, actor_key(), project=project, after=after, active_only=True,
+                    public_reader=actor is None,
                 )
             else:
                 graph = knowledge_relationships.global_relationships(
-                    connection, rows, base, actor_key(), project=project,
+                    connection, rows, base, actor_key(), project=project, public_reader=actor is None,
                 )
         return jsonify(graph), {"Cache-Control": "private, no-store"}
 
     @app.get("/api/v1/knowledge/<identifier>/relationships")
     def knowledge_graph(identifier):
-        current_actor(required=True)
+        actor = current_actor(required=not portal_reader)
         after = integer(request.args["after"], "after") if "after" in request.args else 0
         with tasks_storage.read(db()) as connection:
             entry = ledger.find_task(connection, task_number(identifier))
@@ -6370,12 +6432,13 @@ def create_app(
             external = g.get("external_agent")
             graph = knowledge_relationships.relationships(
                 connection, entry, base, actor_key(), project=external["project"] if external else None, after=after,
+                public_reader=actor is None,
             )
         return jsonify(graph), {"Cache-Control": "private, no-store"}
 
     @app.get("/api/v1/knowledge/<identifier>/stages/<event>")
     def knowledge_proposal(identifier, event):
-        actor = current_actor(required=True)
+        actor = current_actor(required=not portal_reader)
         return review_knowledge_stage(actor, {"id": identifier, "staged_event": event}, "knowledge-stage-review")
 
     @app.post("/api/v1/knowledge/<identifier>/stages/<event>/apply")
@@ -6416,10 +6479,12 @@ def create_app(
         actor = current_actor(write=True, required=True)
         return create_knowledge(actor, json_body({"project", "title", "brief", "area"}, writing=True)), 201
 
-    def knowledge_directory(project=None, *, tree=False):
+    def knowledge_directory(project=None, *, tree=False, available_only=False):
         with tasks_storage.read(db()) as connection:
             principal = actor_key()
             response = {"areas": knowledge_records.directory(connection, project=project, principal=principal)}
+            if available_only:
+                response["areas"] = [area for area in response["areas"] if area["available"]]
             if tree:
                 counts = knowledge_records.directory_entry_counts(
                     connection, project=project, principal=principal,
@@ -6437,10 +6502,8 @@ def create_app(
     @app.get("/api/v1/knowledge/areas")
     def knowledge_areas():
         tree = request.args.get("tree") == "true"
-        actor = current_actor(required=tree or not portal_reader)
-        response = knowledge_directory(project_filter(request.args), tree=tree)
-        if actor is None:
-            response["areas"] = [area for area in response["areas"] if area["available"]]
+        actor = current_actor(required=not portal_reader)
+        response = knowledge_directory(project_filter(request.args), tree=tree, available_only=actor is None)
         return jsonify(response), {"Cache-Control": "private, no-store"}
 
     def agent_usage_report():

@@ -783,8 +783,10 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
     && <p><Dependency task={task} /></p>
   const project = typeof id === 'string' ? id.split('-')[0] : 'T'
   const taskProject = task?.key?.split('-')[0] || project
-  const signedIn = ['agent', 'human'].includes(session.data?.actor?.kind)
-  const canOpenGraph = Boolean(task && !knowledge && signedIn && !preview)
+  const actorKind = session.data?.actor?.kind
+  const signedIn = ['agent', 'human'].includes(actorKind)
+  const sharedRead = signedIn || actorKind === 'portal'
+  const canOpenGraph = Boolean(task && !knowledge && sharedRead && !preview)
   const showGraph = canOpenGraph && !history && !progression && new URLSearchParams(detailContext).get('graph') === 'true'
   const { relationships, ready: relationshipsReady, status: relationshipStatus } = useTicketRelationships(
     record, canOpenGraph && !history && !progression, revision,
@@ -958,8 +960,9 @@ export function TaskDetail({ id, revision, session, onChanged, onMoved, moveRece
           {record.brief && <Markdown text={record.brief} className="prose detail-brief" relatedTasks={inlineRelatedTasks} />}
           {Boolean(record.sources?.length || record.related_tasks?.length) &&
             <div className="ticket-context-content"><TicketReferences record={record} /></div>}
-          <StagedWork changes={record.knowledge_stages?.filter(change => change.entry === task.key)} />
-          {signedIn && <TicketKnowledgeLinks ticket={task.key} revision={revision} />}
+          <StagedWork changes={record.knowledge_stages?.filter(change => change.entry === task.key)}
+            canReview={sharedRead && !preview} revision={revision} />
+          {sharedRead && <TicketKnowledgeLinks ticket={task.key} revision={revision} />}
           <KnowledgeRecordActions record={record} id={id} activity={activity}
             canEditDetails={signedIn && record.can_edit_details} canLogActivity={canLogKnowledge} editing={showActions}
             revision={revision} onChanged={onChanged} />

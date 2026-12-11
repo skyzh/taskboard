@@ -109,6 +109,11 @@ SOURCE_REOPENED = """EXISTS (SELECT 1 FROM events AS later WHERE later.task_id =
     AND json_extract(later.context, '$.ownership_action') = 'reopen')"""
 ACKNOWLEDGMENT = "knowledge_stage_acknowledgment"
 WITHDRAWAL = "knowledge_stage_withdrawal"
+
+NON_STAGE_ACTIVITY_SQL = " AND ".join(
+    f"json_type(events.context, '$.{field}') IS NULL"
+    for field in ("knowledge_stage", APPLIED_STAGE, ACKNOWLEDGMENT, WITHDRAWAL, "knowledge_source_event")
+)
 ACKNOWLEDGED = f"CASE WHEN resolution.action = 'log' THEN json_type(resolution.context, '$.{ACKNOWLEDGMENT}') = 'object' ELSE FALSE END"
 
 
@@ -122,6 +127,38 @@ def stage_rows(db):
         UNION ALL
         SELECT {STAGE_FIELDS}, review_event_id, TRUE AS recurring_stage FROM knowledge_recurring_stages
     """
+
+
+def public_stage_activity_sql(db):
+    return stage_activity_scope(db)[0]
+
+
+def stage_activity_scope(db, principal=None):
+    """A stage Activity item is visible only when both records are visible."""
+    if principal is None:
+        source_scope = "NOT EXISTS (SELECT 1 FROM project_ring1 WHERE project = source.project_prefix)"
+        entry_scope = "NOT EXISTS (SELECT 1 FROM project_ring1 WHERE project = entry.project_prefix)"
+        source_args = entry_args = ()
+    else:
+        source_scope, source_args = ring1.visibility(db, "source.project_prefix", principal)
+        entry_scope, entry_args = ring1.visibility(db, "entry.project_prefix", principal)
+    return f"""({NON_STAGE_ACTIVITY_SQL} OR EXISTS (
+        SELECT 1 FROM ({stage_rows(db)}) AS stage
+        JOIN tasks AS source ON source.id = stage.source_id
+        JOIN tasks AS entry ON entry.id = stage.entry_id
+        WHERE (stage.staged_event_id = events.id OR stage.applied_event_id = events.id)
+          AND {source_scope} AND {entry_scope}
+    ) OR EXISTS (
+        SELECT 1 FROM events AS staged
+        JOIN tasks AS source ON source.id = staged.task_id
+        WHERE staged.id = CAST(json_extract(events.context, '$.{WITHDRAWAL}.staged_event_id') AS BIGINT)
+          AND {source_scope}
+    ) OR EXISTS (
+        SELECT 1 FROM events AS withdrawal
+        JOIN tasks AS entry ON entry.id = withdrawal.task_id
+        WHERE CAST(json_extract(withdrawal.context, '$.{WITHDRAWAL}.staged_event_id') AS BIGINT) = events.id
+          AND {entry_scope}
+    ))""", (*source_args, *entry_args, *source_args, *entry_args)
 
 
 def exact_stage(db, entry, staged_event):
@@ -245,9 +282,9 @@ def withdraw_stage(db, entry, stage, previous, actor, staged_event, reviewed_rev
     return {"receipt": note, **review, "event_id": event}
 
 
-def stage_review(db, entry, stage, actor, *, writer=False):
-    maintainer = can_reconcile_stage(db, entry, actor)
-    if not (writer or maintainer):
+def stage_review(db, entry, stage, actor, *, writer=False, shared_read=False):
+    maintainer = actor is not None and can_reconcile_stage(db, entry, actor)
+    if not (writer or maintainer or shared_read):
         raise PermissionError("You need project write access or maintenance permission to review the proposal.")
     resolution = stage["applied_event_id"]
     acknowledgment = stage_acknowledgment(stage)
@@ -268,9 +305,9 @@ def stage_review(db, entry, stage, actor, *, writer=False):
         "applied_event_id": resolution if acknowledgment is None else None,
         "acknowledged_event_id": resolution if acknowledgment is not None else None,
         "can_withdraw": maintainer and not archived and resolution is None,
-        "can_acknowledge": not archived and ledger.may_tag(db, entry, actor)
+        "can_acknowledge": actor is not None and not archived and ledger.may_tag(db, entry, actor)
         and resolution is None and stage["proposed_brief"] is not None,
-        "can_reconcile": not archived and resolution is None
+        "can_reconcile": (writer or maintainer) and not archived and resolution is None
         and stage["proposed_brief"] is not None and stage["exact_source_event"] is not None
         and not stage_settlement_error(db, stage, allow_active_source=True) and not stage_conflict(entry, stage),
     }

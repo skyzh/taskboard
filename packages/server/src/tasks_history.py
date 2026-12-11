@@ -2,6 +2,7 @@
 
 import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
+import tasks_knowledge as knowledge
 import tasks_peer_asks as peer_asks
 import tasks_projects as projects
 import watches
@@ -14,6 +15,9 @@ BRIEF_CHANGE_SQL = """(
     AND json_type(events.context, '$.audit.current.brief') = 'text'
     AND json_extract(events.context, '$.audit.previous.brief') <> json_extract(events.context, '$.audit.current.brief')
 )"""
+
+def public_knowledge_sql(db):
+    return f"events.action IN ('add', 'log', 'done') AND {knowledge.public_stage_activity_sql(db)}"
 
 
 def previous_content(db, task, event_id, *, has_backfill=False):
@@ -62,9 +66,12 @@ def previous_content(db, task, event_id, *, has_backfill=False):
     return fields
 
 
-def neighbor(db, task_id, event_id, *, newer, chronological, brief_changes=False):
+def neighbor(db, task_id, event_id, *, newer, chronological, brief_changes=False, event_scope=None):
     comparison, order = (">", "ASC") if newer else ("<", "DESC")
     brief_filter = (f"AND {BRIEF_CHANGE_SQL} AND {activity_deletions.visible_sql(db)}" if brief_changes else "")
+    scope, scope_args = event_scope or (None, ())
+    if scope:
+        brief_filter += f" AND ({scope})"
     if chronological:
         effective_at = "COALESCE(occurred_at, at)"
         event_time = ledger.event_time_sql(effective_at, trim_fractional_zeros=True)
@@ -72,18 +79,27 @@ def neighbor(db, task_id, event_id, *, newer, chronological, brief_changes=False
             SELECT id, {effective_at} AS at FROM events WHERE task_id = ? {brief_filter}
               AND ({event_time}, id) {comparison} (SELECT {event_time}, id FROM events WHERE id = ?)
             ORDER BY {event_time} {order}, id {order} LIMIT 1
-        """, (task_id, event_id)).fetchone()
+        """, (task_id, *scope_args, event_id)).fetchone()
     else:
         row = db.execute(
             f"SELECT id, at FROM events WHERE task_id = ? {brief_filter} AND id {comparison} ? ORDER BY id {order} LIMIT 1",
-            (task_id, event_id),
+            (task_id, *scope_args, event_id),
         ).fetchone()
     return dict(row) if row is not None else None
 
 
-def version(db, task, event_id, *, brief_changes=False, answer_projection=None):
-    event = db.execute("SELECT * FROM events WHERE task_id = ? AND id = ?",
-                       (task["id"], event_id)).fetchone()
+def version(db, task, event_id, *, brief_changes=False, answer_projection=None,
+            public_knowledge=False, public_reader=False, principal=None):
+    if public_knowledge:
+        event_scope = (public_knowledge_sql(db), ())
+    elif public_reader or principal is not None:
+        event_scope = knowledge.stage_activity_scope(db, principal)
+    else:
+        event_scope = (None, ())
+    event_filter, scope_args = event_scope
+    scope = f" AND ({event_filter})" if event_filter else ""
+    event = db.execute(f"SELECT * FROM events WHERE task_id = ? AND id = ?{scope}",
+                       (task["id"], event_id, *scope_args)).fetchone()
     if event is None:
         return None
     has_backfill = "backfill" in event.keys()
@@ -100,7 +116,7 @@ def version(db, task, event_id, *, brief_changes=False, answer_projection=None):
             SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = ? AND NOT backfill
               AND {ledger.event_time_sql('at', trim_fractional_zeros=True)} <= ?
         """, (task["id"], occurred)).fetchone()[0]
-    state = db.execute(
+    state = None if public_knowledge else db.execute(
         """
         SELECT * FROM events WHERE task_id = ? AND id <= ? AND action NOT IN ('source-event', 'log')
         ORDER BY id DESC LIMIT 1
@@ -119,9 +135,9 @@ def version(db, task, event_id, *, brief_changes=False, answer_projection=None):
             "label": ledger.event_label(visible["action"], ledger.event_context(visible)),
         },
         "previous": neighbor(db, task["id"], event_id, newer=False, chronological=chronological,
-                             brief_changes=brief_changes),
+                             brief_changes=brief_changes, event_scope=event_scope),
         "next": neighbor(db, task["id"], event_id, newer=True, chronological=chronological,
-                         brief_changes=brief_changes),
+                         brief_changes=brief_changes, event_scope=event_scope),
     }
     if event_id in deleted:
         result["event"].update(actor="", action="deleted", label="Deleted", note=activity_deletions.MESSAGE)

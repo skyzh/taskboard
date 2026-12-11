@@ -22,6 +22,7 @@ function GlobalGraphTrigger({ project, projects, revision }) {
   </>
 }
 
-export default function GlobalKnowledgeGraph(props) {
-  return useKnowledgeGraphPreference() ? <GlobalGraphTrigger {...props} /> : null
+export default function GlobalKnowledgeGraph({ alwaysAvailable, ...props }) {
+  const preferred = useKnowledgeGraphPreference()
+  return (alwaysAvailable || preferred) ? <GlobalGraphTrigger {...props} /> : null
 }

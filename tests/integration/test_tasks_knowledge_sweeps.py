@@ -1167,7 +1167,11 @@ class KnowledgeSweepTest(unittest.TestCase):
 
         staged, evidence = stage(entry)
         proposal = f"{path}/stages/{staged}"
-        board.call(reader, proposal, status=403)
+        read_only = board.call(reader, proposal).json
+        self.assertEqual((read_only["proposed_brief"], read_only["source_event_id"]),
+                         ("Use the verified example.", evidence))
+        for flag in ("can_acknowledge", "can_reconcile", "can_withdraw"):
+            self.assertFalse(read_only[flag])
         review = board.call(browser, proposal).json
         self.assertTrue(review["can_reconcile"])
         self.assertFalse(review["can_withdraw"])

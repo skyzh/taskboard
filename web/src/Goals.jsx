@@ -904,7 +904,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const detailHref = showsDetail && (detail.ticket
     ? `${ticketDetailHref(detail.ticket, context, project)}&view=goal`
     : goalsHref(project, detail.goal_id, route))
-  const graphHref = signedIn && detailHref ? recordGraphHref(detailHref) : undefined
+  const graphHref = detailHref && Array.isArray(detail.relationships) ? recordGraphHref(detailHref) : undefined
   const graph = Boolean(graphHref && context.get('graph') === 'true')
   const fromSearch = ticketSearchOrigin(context)
   const fromDecision = context.has('decision-request')

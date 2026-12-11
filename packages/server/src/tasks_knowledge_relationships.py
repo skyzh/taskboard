@@ -1,4 +1,4 @@
-"""Signed graphs of Knowledge content, saved references and stages."""
+"""Graphs of visible Knowledge content, saved references and stages."""
 
 from collections import defaultdict
 import re
@@ -169,16 +169,18 @@ def content_keys(value, base):
             yield key, "content"
 
 
-def content_edges(db, entries, base, principal):
+def content_edges(db, entries, base, principal, *, public_reader=False):
     """Read current authored fields. Resolve aliases once per request."""
     requested = defaultdict(set)
     rows = list(entries)
-    projection = decision_edits.AnswerProjection(db)
+    projection = None if public_reader else decision_edits.AnswerProjection(db)
     for offset in range(0, len(rows), QUERY_BATCH):
-        batch = projection.tasks(rows[offset:offset + QUERY_BATCH], disclose=False)
+        batch = rows[offset:offset + QUERY_BATCH]
+        if projection is not None:
+            batch = projection.tasks(batch, disclose=False)
         deleted = activity_deletions.deleted_ids(db, (row["event_id"] for row in batch if row["note"]))
         for row in batch:
-            note = row["note"] if row["event_id"] not in deleted else None
+            note = row["note"] if not public_reader and row["event_id"] not in deleted else None
             for key, kind in content_keys("\n".join(filter(None, (row["brief"], note))), base):
                 requested[key].add((row["id"], kind))
     resolved = resolve_source_keys(db, requested, principal)
@@ -198,7 +200,7 @@ def content_edges(db, entries, base, principal):
     return {edge for edge in edges if edge[2] != "related" or (*edge[:2], "content") not in edges}
 
 
-def relationships(db, center, base, principal, *, project=None, after=0, active_only=False):
+def relationships(db, center, base, principal, *, project=None, after=0, active_only=False, public_reader=False):
     number = center["id"]
     scope, bindings = visible_scope(db, "neighbor.project_prefix", principal, project)
     if active_only:
@@ -244,7 +246,7 @@ def relationships(db, center, base, principal, *, project=None, after=0, active_
     add(f"SELECT source_id AS task_id FROM ({stages}) AS stage WHERE entry_id = ?", (number,), "stage", outgoing=False)
 
     entries = {row["id"]: row for row in knowledge_rows(db, principal, project)}
-    authored = content_edges(db, entries.values(), base, principal)
+    authored = content_edges(db, entries.values(), base, principal, public_reader=public_reader)
     direct = sorted({
         neighbor
         for source, target, _ in authored
@@ -400,12 +402,12 @@ def linked_tickets(db, entries, base, principal, project, stages, authored):
     return tickets
 
 
-def global_relationships(db, maintained, base, principal, *, project=None):
+def global_relationships(db, maintained, base, principal, *, project=None, public_reader=False):
     entries = {row["id"]: row for row in maintained[:GLOBAL_KNOWLEDGE_LIMIT]}
     if not entries:
         return {"nodes": [], "edges": [], "truncated": False}
     stages = knowledge.stage_rows(db)
-    authored = content_edges(db, entries.values(), base, principal)
+    authored = content_edges(db, entries.values(), base, principal, public_reader=public_reader)
     tickets = linked_tickets(db, entries, base, principal, project, stages, authored)
     records = {**entries, **dict(list(tickets.items())[:GLOBAL_TICKET_LIMIT])}
     visible = {number: node(row, base, maintained=number in entries) for number, row in records.items()}

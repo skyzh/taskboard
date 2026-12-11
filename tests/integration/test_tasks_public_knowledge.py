@@ -10,6 +10,8 @@ from uuid import uuid4
 
 import test_tasks_service as fixtures
 from tasks_attachments import FilesystemStorage
+from tasks_ring1 import mark_private
+from tasks_storage import write
 
 
 PUBLIC = "/api/v1/public/knowledge"
@@ -83,10 +85,12 @@ class PublicKnowledgeTest(fixtures.BackendTestCase):
         self.assertEqual(view.headers["Cache-Control"], "private, no-store")
         self.assertEqual(self.board.call(self.anonymous, route, query_string={"q": "Restricted"}).json["items"], [])
         self.board.call(self.anonymous, route, query_string={"scope": "assigned"}, status=401)
-        self.board.call(self.anonymous, route, query_string={"source": restricted}, status=401)
+        self.board.call(self.anonymous, route, query_string={"source": restricted}, status=404)
+        restricted_event = self.board.task_event(self.avery, restricted)["event"]
         for visitor in (self.anonymous, self.blake):
             self.board.call(visitor, route, query_string={"entry": restricted}, status=404)
             self.board.call(visitor, f"/knowledge/{restricted}", status=404)
+            self.board.call(visitor, f"/api/v1/tasks/{restricted}/history/{restricted_event}", status=404)
         self.board.call(self.anonymous, f"/knowledge/{public}")
         self.board.action(self.avery, "knowledge-place", {"id": restricted, "area": "Protected area", "index": "true"})
         for visitor in (self.anonymous, self.blake):
@@ -108,6 +112,153 @@ class PublicKnowledgeTest(fixtures.BackendTestCase):
         self.board.call(visitor, "/api/v1/knowledge", status=401)
         self.board.call(visitor, "/api/v1/knowledge/areas", status=401)
         self.board.call(visitor, "/api/v1/knowledge", query_string={"entry": "T-1"}, status=401)
+        self.board.call(visitor, "/api/v1/knowledge/graph", status=401)
+        self.board.call(visitor, "/api/v1/knowledge/T-1/relationships", status=401)
+
+    def test_area_tree_and_filters_share_public_project_scope(self):
+        self.board.call(self.sam, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Protected sample", "visibility": "ring1", "dri": self.avery_id,
+        })
+        index = self.create().split("/")[-2]
+        child = self.create().split("/")[-2]
+        unfiled = self.create().split("/")[-2]
+        restricted = self.create("LAB").split("/")[-2]
+        area = "Operator references"
+        for key, path, is_index in ((index, area, "true"), (child, area, "false"),
+                                    (restricted, "Restricted references", "true")):
+            self.board.action(self.avery, "knowledge-place", {"id": key, "area": path, "index": is_index})
+        route = "/api/v1/knowledge"
+        signed_tree = self.board.call(self.blake, route + "/areas", query_string={"tree": "true"}).json
+        public_tree = self.board.call(self.anonymous, route + "/areas", query_string={"tree": "true"}).json
+        self.assertEqual(public_tree, signed_tree)
+        self.assertEqual([row["index"] for row in public_tree["areas"]], [index])
+        self.assertCountEqual(public_tree["entry_counts"], [
+            {"project": "T", "path": area, "count": 2},
+            {"project": "T", "path": None, "count": 1},
+        ])
+        for filters, expected in (({"area": area}, [index, child]), ({"unfiled": "true"}, [unfiled])):
+            for visitor in (self.anonymous, self.blake):
+                page = self.board.call(visitor, route, query_string={"project": "T", **filters}).json
+                self.assertCountEqual([row["key"] for row in page["items"]], expected)
+        self.board.call(self.anonymous, route + "/areas", query_string={"tree": "true", "project": "LAB"}, status=404)
+        self.board.call(self.anonymous, route, query_string={"area": "Restricted references", "project": "LAB"}, status=404)
+
+    def test_public_record_history_uses_the_same_versions_and_maintainer(self):
+        entry = self.create().split("/")[-2]
+        initial = self.board.task_event(self.avery, entry)["event"]
+        self.board.action(self.avery, "knowledge-assign", {"id": entry, "dri": self.avery_id})
+        self.board.action(self.avery, "edit-task-details", {
+            "id": entry, "brief": "The current verified guidance.", "reason": "Record the verified guidance.",
+        })
+        entry_detail = f"/api/v1/tasks/{entry}"
+        public_timeline = self.board.call(self.anonymous, entry_detail + "/activity").json["items"]
+        signed_timeline = self.board.call(self.blake, entry_detail + "/activity").json["items"]
+        fields = ("id", "at", "action", "note", "details")
+        self.assertEqual(
+            [{key: item.get(key) for key in fields} for item in public_timeline],
+            [{key: item.get(key) for key in fields} for item in signed_timeline],
+        )
+        revised = signed_timeline[0]["id"]
+        self.assertEqual(self.board.call(self.anonymous, entry_detail).json["last_activity"]["id"], revised)
+        for event, brief in ((initial, "Internal draft details."), (revised, "The current verified guidance.")):
+            path = f"{entry_detail}/history/{event}"
+            public = self.board.call(self.anonymous, path).json
+            signed = self.board.call(self.blake, path).json
+            for key in ("key", "title", "brief", "event", "previous", "next"):
+                self.assertEqual(public[key], signed[key])
+            self.assertEqual((public["event"]["id"], public["brief"]), (event, brief))
+
+        def knowledge(visitor):
+            return self.board.call(visitor, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+
+        public, signed = knowledge(self.anonymous), knowledge(self.blake)
+        self.assertEqual(public["maintenance_dri"], signed["maintenance_dri"])
+        self.assertEqual(public["maintenance_dri"]["id"], self.avery_id)
+        self.assertEqual(public["last_activity"]["id"], revised)
+        self.board.call(self.anonymous, entry_detail + "/details", method="POST", json={
+            "reason": "Attempt to edit.", "brief": "Never saved.",
+        }, status=401)
+
+    def test_public_history_exposes_public_proposals_and_omits_restricted_endpoints(self):
+        entry = self.create().split("/")[-2]
+        source = self.board.action(self.avery, "create-task", {
+            "project": "T", "title": "Public investigation", "step": "Check the evidence.",
+        })["receipt"].split()[0]
+        source_detail = f"/api/v1/tasks/{source}"
+        self.board.action(self.avery, "advance-task", {
+            "id": source, "transition": "start", "note": "Check the evidence.",
+        })
+        evidence = self.board.task_event(self.avery, source)["event"]
+        proposed = "Use the proposed public guidance."
+        self.board.action(self.avery, "knowledge-stage", {
+            "id": entry, "source": source, "brief": proposed, "source_event": evidence,
+        })
+        stage = self.board.call(self.avery, source_detail + "/activity").json["items"][0]["id"]
+        proposal = f"/api/v1/knowledge/{entry}/stages/{stage}"
+        for visitor in (self.anonymous, self.blake):
+            response = self.board.call(visitor, proposal).json
+            self.assertEqual((response["entry"], response["source"], response["proposed_brief"]),
+                             (entry, source, proposed))
+            for flag in ("can_acknowledge", "can_reconcile", "can_withdraw"):
+                self.assertFalse(response[flag])
+            self.assertEqual(self.board.call(visitor, f"/api/v1/activity/{stage}").json["id"], stage)
+            self.assertEqual(self.board.call(visitor, f"{source_detail}/history/{stage}").json["event"]["id"], stage)
+        self.board.call(self.anonymous, proposal + "/apply", method="POST", status=401, json={"entry_revision": 1})
+
+        self.board.call(self.sam, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Fixture project", "dri": self.avery_id,
+        })
+        hidden_entry = self.create("LAB").split("/")[-2]
+        restricted_label = "Formerly visible fixture evidence"
+        self.board.action(self.avery, "link-reference", {
+            "id": entry, "label": restricted_label,
+            "url": f"{fixtures.ORIGIN}{fixtures.BASE}/knowledge/{hidden_entry}",
+        })
+        entry_activity = f"/api/v1/tasks/{entry}/activity"
+        reference_event = self.board.call(self.avery, entry_activity).json["items"][0]["id"]
+        hidden_source = self.board.action(self.avery, "create-task", {
+            "project": "LAB", "title": "Restricted investigation", "step": "Check the evidence.",
+        })["receipt"].split()[0]
+        hidden_stages = []
+        for target, staged_source in ((hidden_entry, source), (entry, hidden_source)):
+            self.board.action(self.avery, "knowledge-stage", {"id": target, "source": staged_source})
+            page = self.board.call(self.avery, f"/api/v1/tasks/{staged_source}/activity").json
+            hidden_stages.append((target, page["items"][0]["id"]))
+        with closing(self.board.connect()) as db, write(db):
+            mark_private(db, "LAB", [self.avery_id])
+
+        for visitor in (self.anonymous, self.blake):
+            for path in (entry_activity, f"/api/v1/activity/{reference_event}"):
+                activity = self.board.call(visitor, path).get_data(as_text=True)
+                self.assertNotIn(restricted_label, activity)
+                self.assertNotIn(hidden_entry, activity)
+
+        self.board.action(self.avery, "record-activity", {"id": source, "note": "Record a public finding."})
+        latest = self.board.call(self.avery, source_detail + "/activity").json["items"][0]["id"]
+        for visitor in (self.anonymous, self.blake):
+            for target, restricted_stage in hidden_stages:
+                self.board.call(visitor, f"/api/v1/knowledge/{target}/stages/{restricted_stage}", status=404)
+                self.board.call(visitor, f"/api/v1/activity/{restricted_stage}", status=404)
+            self.board.call(visitor, f"{source_detail}/history/{hidden_stages[0][1]}", status=404)
+            newest = self.board.call(visitor, f"{source_detail}/history/{latest}").json
+            self.assertEqual(newest["previous"]["id"], stage)
+            first = self.board.call(visitor, source_detail + "/activity", query_string={"limit": 1}).json
+            self.assertEqual(first["items"][0]["id"], latest)
+            following = self.board.call(visitor, source_detail + "/activity", query_string={
+                "limit": 1, "before": first["next_cursor"],
+            }).json
+            self.assertEqual(following["items"][0]["id"], stage)
+
+        def knowledge(visitor):
+            return self.board.call(visitor, "/api/v1/knowledge", query_string={"entry": entry}).json["items"][0]
+
+        for visitor in (self.anonymous, self.blake):
+            self.assertEqual([item["staged_event_id"] for item in knowledge(visitor)["staged_work"]], [stage])
+        graph = self.board.call(self.anonymous, f"/api/v1/knowledge/{entry}/relationships").json
+        self.assertIn({"from": source, "to": entry, "type": "stage"}, graph["edges"])
+        self.assertNotIn(hidden_source, {node["id"] for node in graph["nodes"]})
+        backlinks = self.board.call(self.anonymous, "/api/v1/knowledge", query_string={"source": source}).json
+        self.assertEqual([item["key"] for item in backlinks["items"]], [entry])
 
     def test_anonymous_sources_link_to_current_knowledge_without_workflow_metadata(self):
         entry = self.create().split("/")[-2]
