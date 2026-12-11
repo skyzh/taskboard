@@ -34,7 +34,7 @@
 .knowledge-graph-surface { position: absolute; inset: 0; }
 .knowledge-graph-surface canvas { display: block; touch-action: none; }
 .knowledge-graph-links { list-style: none; padding: 0; }
-.knowledge-graph-stage[data-failed="false"] .knowledge-graph-links a {
+.knowledge-graph-stage[data-failed="false"]:not([data-show-list]) .knowledge-graph-links a {
   position: absolute;
   display: block;
   inline-size: 1.25rem;
@@ -49,6 +49,40 @@
   padding: .75rem;
 }
 .knowledge-graph-stage[data-failed="true"] .knowledge-graph-surface { display: none; }
+.knowledge-relationship-graph[data-full-view] { max-inline-size: none; }
+.knowledge-graph-stage[data-show-list] {
+  block-size: auto;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+.knowledge-graph-stage[data-show-list] .knowledge-graph-surface {
+  position: relative;
+  block-size: min(60dvh, 38rem);
+  background: var(--graph-background);
+  border: 1px solid var(--graph-line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.knowledge-graph-stage[data-show-list] .knowledge-graph-links {
+  min-inline-size: 0;
+  padding-inline: .75rem;
+  overflow-wrap: anywhere;
+}
+.knowledge-graph-stage[data-show-list] .knowledge-graph-links a {
+  display: block;
+  padding-block: .35rem;
+}
+@media (min-width: 56rem) {
+  .knowledge-graph-stage[data-show-list][data-failed="false"] {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  }
+  .knowledge-graph-stage[data-show-list] .knowledge-graph-links {
+    max-block-size: min(60dvh, 38rem);
+    overflow-y: auto;
+  }
+}
 .knowledge-graph-expand {
   position: absolute;
   display: grid;

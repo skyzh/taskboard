@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Maximize2, X } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
@@ -25,7 +25,7 @@ function connectionsByNode(nodes, edges) {
   return connections
 }
 
-export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls }) {
+export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, showList, restoreLink }) {
   const descriptionPrefix = useId()
   const records = data.center ? [data.center, ...data.nodes] : data.nodes
   const connections = connectionsByNode(records, data.edges)
@@ -33,6 +33,17 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
   const links = useRef(new Map())
   const renderer = useRef(null)
   const [failed, setFailed] = useState(false)
+
+  useLayoutEffect(() => {
+    const link = restoreLink && links.current.get(restoreLink.node)
+    if (!link) return
+    const frame = window.requestAnimationFrame(() => {
+      link.closest('dialog').scrollTop = restoreLink.dialogScroll
+      link.closest('ul').scrollTop = restoreLink.listScroll
+      link.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [restoreLink])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -62,7 +73,8 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
     renderer.current.zoomBy(event.key === '-' ? 0.8 : 1.25)
   }
 
-  return <div className="knowledge-graph-stage" data-expanded={expanded} data-failed={failed} onKeyDown={keyDown}>
+  return <div className="knowledge-graph-stage" data-expanded={expanded} data-failed={failed}
+    data-show-list={showList || undefined} onKeyDown={keyDown}>
     <div className="knowledge-graph-surface" ref={surface} />
     {failed && <p role="status">The graph could not be drawn. Use the relationship links below.</p>}
     <ul className="knowledge-graph-links" aria-label="Graph nodes">
@@ -98,6 +110,8 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
   </div>
 }, (previous, next) => previous.expanded === next.expanded
   && previous.controls === next.controls
+  && previous.showList === next.showList
+  && previous.restoreLink === next.restoreLink
   && previous.onNavigate === next.onNavigate
   && JSON.stringify(previous.data) === JSON.stringify(next.data))
 
@@ -112,14 +126,15 @@ export function KnowledgeGraphDialog({ label, closeLabel, onClose, children, glo
   </dialog>
 }
 
-export function useGraphPage(path, filters, field, revision) {
-  const [cursors, setCursors] = useState([])
-  const [paged, setPaged] = useState(false)
+export function useGraphPage(path, filters, field, revision, initialCursors = []) {
+  const [cursors, setCursors] = useState(initialCursors)
+  const [paged, setPaged] = useState(initialCursors.length > 0)
   const resource = useResource(queryPath(path, { ...filters, [field]: cursors.at(-1) }), revision)
   const next = resource.data?.[`next_${field}`]
   return {
     resource,
     paged,
+    cursors,
     previous: cursors.length ? () => setCursors(values => values.slice(0, -1)) : null,
     next: next ? () => {
       setPaged(true)
@@ -136,8 +151,8 @@ export function GraphPageButtons({ page, label }) {
   </div>
 }
 
-export default function KnowledgeGraph({ entry, revision }) {
-  const page = useGraphPage(`/knowledge/${encodeURIComponent(entry)}/relationships`, {}, 'after', revision)
+export default function KnowledgeGraph({ entry, revision, fullView, onNavigate, restoreLink }) {
+  const page = useGraphPage(`/knowledge/${encodeURIComponent(entry)}/relationships`, {}, 'after', revision, restoreLink?.cursors)
   const { resource } = page
   const { data } = resource
   const [expanded, setExpanded] = useState(false)
@@ -148,15 +163,16 @@ export default function KnowledgeGraph({ entry, revision }) {
   }
   const content = <>
     <ResourceStatus resource={resource} label="relationships" />
-    {data && (data.nodes.length ? <GraphStage data={data} expanded={expanded} />
+    {data && (data.nodes.length ? <GraphStage data={data} expanded={expanded} showList={fullView} restoreLink={restoreLink}
+      onNavigate={onNavigate ? event => onNavigate(event, page.cursors) : undefined} />
       : <p className="section-message">No visible relationships.</p>)}
     <GraphPageButtons page={page} label="relationships" />
   </>
-  return <div className="knowledge-relationship-graph">
+  return <div className="knowledge-relationship-graph" data-full-view={fullView || undefined}>
     {expanded ? <KnowledgeGraphDialog label="Expanded graph view" closeLabel="Close expanded graph" onClose={closeExpanded}>
       {content}
     </KnowledgeGraphDialog> : content}
-    {(data?.nodes.length || expanded) && <button type="button" className="knowledge-graph-expand" ref={expand}
+    {!fullView && (data?.nodes.length || expanded) && <button type="button" className="knowledge-graph-expand" ref={expand}
       aria-label="Expand graph" onClick={() => setExpanded(true)}><Maximize2 size={16} aria-hidden="true" /></button>}
   </div>
 }

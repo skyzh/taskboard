@@ -2352,6 +2352,35 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .knowledge-entry-heading .record-edit-toggle { flex: none; }
 .knowledge-detail > h2, .knowledge-entry-heading > h2 { margin-block: .55rem .3rem; }
 .knowledge-ticket-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .65rem; }
+.knowledge-view-button { flex: none; }
+.knowledge-full-view {
+  color: var(--ink);
+  background: var(--paper);
+  max-inline-size: none;
+  max-block-size: none;
+  inline-size: 100%;
+  block-size: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  padding: clamp(.65rem, 3vw, 2rem);
+  overflow-wrap: anywhere;
+}
+.knowledge-full-heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: .6rem 1rem;
+  background: var(--paper);
+}
+.knowledge-full-heading > div { flex: 1 1 15rem; min-inline-size: 0; }
+.knowledge-full-heading h2 { margin: 0; }
+.knowledge-full-heading button { min-block-size: 2.75rem; }
+.knowledge-full-reading { max-inline-size: 72rem; margin-inline: auto; }
+.knowledge-full-tabs { margin-block: .5rem 1rem; }
 .knowledge-selection { color: var(--muted); }
 .knowledge-detail .ticket-activity { margin-block-start: 1rem; }
 .knowledge-browser a[aria-current="page"] { color: var(--green); }
