@@ -7628,9 +7628,12 @@ class TasksServiceTest(BackendTestCase):
         browse = self.call(reader, "/api/v1/knowledge").json["items"]
         self.assertEqual([item["key"] for item in browse], ["T-6", "SRE-2"])
         self.assertNotIn("placement_advisory", browse[1])
+        self.assertNotIn("relationships", browse[1])
         entry = self.call(reader, "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
         self.assertEqual(entry, {
             **browse[1],
+            "relationships": [],
+            "can_add_relationships": False,
             "placement_advisory": "Someone else owns this entry. Saving changes its Knowledge area.",
         })
         self.assertEqual({source["event_id"] for source in entry["sources"]}, set(evidence))
@@ -7642,6 +7645,7 @@ class TasksServiceTest(BackendTestCase):
         public_entry = self.call(app.test_client(), "/api/v1/knowledge", query_string={"entry": "SRE-2"}).json["items"][0]
         self.assertEqual(public_entry["summary"], entry["summary"])
         self.assertEqual(public_entry["sources"], [])
+        self.assertNotIn("relationships", public_entry)
 
         actions = []
         scoped = self.shared_cli(reader, "search", "sudo", "--project", "T", actions=actions)[1]
