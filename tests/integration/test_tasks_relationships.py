@@ -1,0 +1,132 @@
+"""Exercise relationship writes and reciprocal reads through signed entry points."""
+
+from contextlib import closing
+
+import test_tasks_service as fixtures
+from tasks_core import record
+from tasks_projects import register
+from tasks_ring1 import mark_private
+from tasks_storage import write
+
+
+class RelationshipTest(fixtures.BackendTestCase):
+    def setUp(self):
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        self.app = self.board.app(
+            portal_reader=True, project_roster={self.board.provider.people["Avery"]["sub"]: "Avery"},
+        )
+        self.owner, self.owner_key = self.board.login(self.app, "Avery")
+        self.reader, _ = self.board.login(self.app, "Blake")
+        for title, brief in (("Authoring ticket", "See T-2."), ("Fixture evidence", "Check the receipt."), ("New evidence", "Check the follow-up.")):
+            self.board.action(self.owner, "create-task", {
+                "title": title, "brief": brief, "step": "Check the relationship.",
+            })
+
+    def detail(self, key, client=None):
+        return self.board.action(client or self.owner, "task", query_string={"id": key})
+
+    def save(self, key="T-1", client=None, status=200, **fields):
+        return self.board.action(client or self.owner, "save-relationship", {"id": key, **fields}, status=status)
+
+    def test_signed_create_retry_relabel_and_retarget_preserve_legacy_references(self):
+        self.assertEqual(self.detail("T-1")["relationships"], [])
+        saved = self.save(target_id="T-2", kind="supported_by")
+        row = saved["relationship"]
+        self.assertEqual((row["kind"], row["direction"], row["target"]["key"], row["can_edit"]),
+                         ("supported_by", "outgoing", "T-2", True))
+        self.assertTrue(saved["changed"])
+        replay = self.save(target_id=2, kind="supported_by")
+        self.assertEqual(replay["relationship"], row)
+        self.assertFalse(replay["changed"])
+        self.assertEqual(self.detail("T-1")["related_tasks"][0]["key"], "T-2")
+        incoming = self.detail("T-2")["relationships"][0]
+        self.assertEqual((incoming["id"], incoming["direction"], incoming["target"]["key"], incoming["can_edit"]),
+                         (row["id"], "incoming", "T-1", False))
+        self.save(key="T-2", relationship_id=row["id"], kind="related_to", status=404)
+        self.save(key="T-2", target_id="T-1", kind="related_to", status=409)
+        self.save(target_id=3, kind="related_to")
+        self.save(relationship_id=row["id"], target_id=3, kind="related_to", status=409)
+
+        changed = self.board.call(self.owner, "/api/v1/tasks/T-1/relationships", method="POST", json={
+            "relationship_id": row["id"], "kind": "related_to",
+        }).json
+        self.assertEqual(changed["relationship"]["kind"], "related_to")
+        self.assertEqual(self.detail("T-2")["relationships"][0]["kind"], "related_to")
+
+        new_target = self.board.action(self.owner, "create-task", {
+            "title": "Replacement evidence", "step": "Check the result.",
+        })["receipt"].split()[0]
+        adjusted = self.save(relationship_id=row["id"], target_id=new_target, kind="related_to")["relationship"]
+        self.assertEqual((adjusted["id"], adjusted["target"]["key"]), (row["id"], new_target))
+        self.assertEqual(self.detail("T-2")["relationships"], [])
+        self.assertEqual(self.detail(new_target)["relationships"][0]["id"], row["id"])
+        self.assertEqual(self.detail("T-1")["related_tasks"][0]["key"], "T-2")
+
+    def test_relationships_require_source_edit_access_and_both_endpoints_visible(self):
+        self.assertFalse(self.detail("T-1", self.reader)["can_add_relationships"])
+        self.save(client=self.reader, target_id=2, kind="supported_by", status=403)
+        self.save(target_id=1, kind="supported_by", status=400)
+        self.board.call(self.app.test_client(), "/api/v1/tasks/T-1/relationships", method="POST",
+                        json={"target_id": 2, "kind": "related_to"}, status=401)
+        with closing(self.board.connect()) as db, write(db):
+            register(db, "LAB", "Fixture project", self.owner_key)
+        target = self.board.action(self.owner, "create-task", {
+            "title": "Visible project fixture", "step": "Check access.", "project": "LAB",
+        })["receipt"].split()[0]
+        saved = self.save(target_id=target, kind="related_to")["relationship"]
+        self.assertEqual(self.detail("T-1", self.reader)["relationships"][0]["target"]["key"], target)
+        with closing(self.board.connect()) as db, write(db):
+            mark_private(db, "LAB", [self.owner_key])
+        self.assertEqual(self.detail("T-1", self.reader)["relationships"], [])
+        self.assertEqual(self.detail("T-1")["relationships"], [])
+        self.save(target_id=target, kind="related_to", status=409)
+        self.save(relationship_id=saved["id"], target_id=2, kind="related_to", status=409)
+        with closing(self.board.connect()) as db, write(db):
+            record(db, 1, "done", self.owner_key, "done", "Closed for the permission check.", None, [])
+        self.assertFalse(self.detail("T-1")["can_add_relationships"])
+        self.save(target_id=2, kind="related_to", status=409)
+
+    def test_knowledge_target_is_visible_reciprocally_without_edit_controls(self):
+        self.board.action(self.owner, "create-knowledge", {
+            "project": "T", "title": "Verified evidence", "brief": "Read the signed result.",
+        })
+        row = self.save(target_id="T-4", kind="supported_by")["relationship"]
+        self.assertEqual(row["target"]["record_kind"], "knowledge")
+        knowledge = self.board.call(self.reader, "/api/v1/knowledge", query_string={"entry": "T-4"}).json["items"][0]
+        self.assertFalse(knowledge["can_add_relationships"])
+        self.assertEqual(knowledge["relationships"][0]["direction"], "incoming")
+        self.assertEqual(knowledge["relationships"][0]["id"], row["id"])
+        self.save(key="T-4", target_id=2, kind="related_to", status=403)
+
+    def test_native_and_ticket_backed_goals_share_the_contract(self):
+        goal_id = "G-762"
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("""INSERT INTO goal_outcomes (goal_id, project, owner, author, title, state)
+                       VALUES (?, 'T', ?, ?, 'Native fixture Goal', 'open')""",
+                       (goal_id, self.owner_key, self.owner_key))
+        self.board.action(self.owner, "save-goal", {
+            "project": "T", "kind": "standing", "summary": "Ticket-backed fixture Goal",
+        })
+        native_path = f"/api/v1/goals/{goal_id}"
+        self.assertTrue(self.board.call(self.owner, native_path).json["can_add_relationships"])
+        self.assertFalse(self.board.call(self.reader, native_path).json["can_add_relationships"])
+        saved = self.board.call(self.owner, native_path + "/relationships", method="POST", json={
+            "target_id": "T-4", "kind": "related_to",
+        }).json["relationship"]
+        self.assertEqual((saved["target"]["record_kind"], saved["target"]["key"]), ("goal", "T-4"))
+        from_ticket = self.board.call(self.owner, "/api/v1/tasks/T-4/goal").json["relationships"][0]
+        self.assertEqual((from_ticket["direction"], from_ticket["target"]["id"]), ("incoming", goal_id))
+        self.assertEqual(self.detail("T-4")["relationships"][0], from_ticket)
+        read = self.board.action(self.owner, "goal-outcome", query_string={"goal_id": goal_id})
+        self.assertEqual(read["relationships"], [saved])
+        result = self.board.action(self.owner, "save-relationship", {
+            "goal_id": goal_id, "relationship_id": saved["id"], "target_id": 2, "kind": "supported_by",
+        })
+        self.assertEqual(result["relationship"]["target"]["key"], "T-2")
+        self.assertEqual(self.detail("T-4")["relationships"], [])
+        self.assertEqual(self.detail("T-2")["relationships"][0]["target"]["id"], goal_id)
+        inbound = self.save(target_id=goal_id, kind="supported_by")["relationship"]
+        self.assertEqual(inbound["target"]["record_kind"], "goal")
+        self.assertEqual(len(self.board.call(self.owner, native_path).json["relationships"]), 2)

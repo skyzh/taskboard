@@ -445,3 +445,13 @@ succeeded leaves Activity unchanged.
 An older server can still open and create tickets by their current keys after
 a rollback. The ledger reserves previous keys so that writes made during
 rollback cannot change where old links resolve after re-upgrade.
+
+## Manual ticket and Goal relationships
+
+Signed ticket and Goal detail include `relationships` and `can_add_relationships`. Each row has a stable integer `id`, the stored `kind`, `direction` relative to the open record, a `target` with `id`, `key`, `title`, `url` and `record_kind`, and a `can_edit` flag. The two kinds are `related_to` and `supported_by`. An incoming `supported_by` row means **Supports**. The authoring record supplies the edit controls. Signed Knowledge detail includes reciprocal rows for Knowledge targets.
+
+Post to `/api/v1/tasks/{id}/relationships` or `/api/v1/goals/{goal_id}/relationships` with `target_id` and `kind` to add a relationship. Use a canonical project ticket key, the numeric task ID returned by a signed read, or an exact Goal ID beginning with `G-`. For a task in project G, use its numeric task ID to distinguish it from a Goal ID. The signed `save-relationship` action takes the same fields and exactly one of `id` or `goal_id` to identify the authoring record.
+
+Send `relationship_id` and `kind` to edit the outgoing row. Include `target_id` to change its target. The response contains the saved `relationship` and a `changed` flag. Repeating the same add or edit returns the same row with `changed: false`. Both endpoints must be visible, and a relationship between two records is unique regardless of direction. Editing requires permission on the original ticket or Goal.
+
+Existing `related_tasks`, workflow waits, and Goal contributions keep their current representations. A saved relationship can label an existing general link. When displaying both sources together, deduplicate the general link using the target task ID.
