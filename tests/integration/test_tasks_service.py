@@ -3665,6 +3665,50 @@ class TasksServiceTest(BackendTestCase):
         third = view(avery, recipient=avery_subject, limit=1, before=second["next_cursor"])
         self.assertEqual([(row["task"], row["kind"]) for row in third["items"]], [("T-1", "wake")])
 
+    def test_public_wake_retains_outcome_without_a_restricted_different_work_start(self):
+        from tasks_projects import move
+
+        app = self.app(portal_reader=True)
+        owner, principal = self.login(app, "Avery")
+        reader, _ = self.login(app, "Quinn")
+        visitor = app.test_client()
+        with patch("tasks_core.timestamp", return_value="2030-01-01T00:00:00Z"):
+            for title in ("Public wake source", "Different work fixture"):
+                self.action(owner, "create-task", {"title": title, "step": "Check the evidence."})
+        source = self.task_event(owner, "T-1")
+        with patch("tasks_core.timestamp", return_value="2030-01-01T00:00:05Z"):
+            self.action(owner, "advance-task", {"id": "T-2", "transition": "start", "note": "Start different work."})
+        start = self.task_event(owner, "T-2")
+        with closing(self.connect()) as db:
+            import_notification_on(db, {
+                "schema": WAKE_SCHEMA, "source": source, "recipient": principal,
+                "observations": {"carrier": "raft_app", "start_event_id": start["event"],
+                                 "acceptance": {"status": "accepted", "at": source["at"]},
+                                 "next_result": {"status": "different_work", "at": source["at"]}},
+            })
+
+        def wake(client, path, filters):
+            rows = self.call(client, path, query_string={"project": "T", **filters}).json["items"]
+            return next(row for row in rows if row["id"] == source["event"])
+
+        routes = (("/api/v1/notifications/log", {"kind": "wake"}),
+                  ("/api/v1/activity", {"action": "wake", "wake_status": "all"}))
+        for path, filters in routes:
+            self.assertEqual(wake(visitor, path, filters)["start_event_id"], start["event"])
+        with closing(self.connect()) as db, write(db):
+            register(db, "LAB", "Restricted fixture", principal)
+            mark_private(db, "LAB", (principal,))
+            move(db, find_task(db, resolve(db, "T-2")), "LAB")
+
+        for path, filters in routes:
+            self.assertEqual(wake(owner, path, filters)["start_event_id"], start["event"])
+            for client in (visitor, reader):
+                public = wake(client, path, filters)
+                self.assertEqual((public["task"], public["next_result"]), ("T-1", "different_work"))
+                self.assertEqual(public["next_at"], observed_time(source["at"]))
+                self.assertIsNone(public["start_event_id"])
+                self.assertIsNone(public["started_at"])
+
     def test_sender_commands_publish_scoped_pending_and_confirmed_notices(self):
         app = self.app(portal_reader=True)
         avery, avery_key = self.login(app, "Avery")
