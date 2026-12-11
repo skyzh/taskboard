@@ -5982,7 +5982,7 @@ def create_app(
         if api_usage and action in {"decision", "decide"}:
             g.usage_lookup = "decision-lookup"
         if action == "wake":
-            current_actor(required=True)
+            current_actor(required=not portal_reader)
             if args.get("wake_status") == "all":
                 before = text(args, "before", optional=True, maximum=1800)
                 limit = integer(args.get("limit", 20), "limit", maximum=100)
@@ -6598,7 +6598,7 @@ def create_app(
 
     @app.get("/api/v1/notifications/log")
     def project_notification_log():
-        current_actor(required=True)
+        current_actor(required=not portal_reader)
         state = request.args.get("state", "all")
         kind = request.args.get("kind")
         if state not in ("all", "pending", "history"):
@@ -6631,8 +6631,8 @@ def create_app(
 
     @app.get("/api/v1/notifications/wake-members")
     def wake_member_history():
-        actor = current_actor(required=True)
-        principal = actor["ledger_key"]
+        current_actor(required=not portal_reader)
+        principal = actor_key()
         project = project_scope(request.args, use_default=False)
         limit = integer(request.args.get("limit", 20), "limit", maximum=100)
         before = text(request.args, "before", optional=True, maximum=256)
@@ -6650,15 +6650,16 @@ def create_app(
                                                principal=principal)), {"Cache-Control": "no-store"}
 
     def delivery_directory(connection, actor):
-        entries = agent_delivery.directory(connection, actor["ledger_key"], projects.DEFAULT, project_roster or {})
-        if actor["kind"] == "agent":
+        principal = actor["ledger_key"] if actor is not None else None
+        entries = agent_delivery.directory(connection, principal, projects.DEFAULT, project_roster or {})
+        if actor is not None and actor["kind"] == "agent":
             owner = actor["ledger_key"]
             entries.setdefault(owner, {"agent_id": owner, "name": actor["name"], "project_scopes": []})
         return entries
 
     def app_delivery_recipient(actor):
         owner = text(request.args, "recipient", optional=True, maximum=160)
-        if actor["kind"] == "agent":
+        if actor is not None and actor["kind"] == "agent":
             if owner is not None and owner != actor["ledger_key"]:
                 raise NotFound()
             return actor["ledger_key"]
@@ -6666,7 +6667,7 @@ def create_app(
 
     @app.get("/api/v1/notifications/app-deliveries")
     def notification_app_deliveries():
-        actor = current_actor(required=True, sync_profile=False)
+        actor = current_actor(required=not portal_reader, sync_profile=False)
         principal = actor_key()
         project = project_scope(request.args, use_default=False)
         limit = integer(request.args.get("limit", 20), "limit", maximum=100)
@@ -6685,7 +6686,7 @@ def create_app(
 
     @app.get("/api/v1/notifications/app-delivery-summary")
     def notification_app_delivery_summary():
-        actor = current_actor(required=True, sync_profile=False)
+        actor = current_actor(required=not portal_reader, sync_profile=False)
         project = project_scope(request.args, use_default=False)
         owner = app_delivery_recipient(actor)
         now = datetime.fromisoformat(ledger.timestamp())
@@ -6718,7 +6719,9 @@ def create_app(
         return jsonify(result), {"Cache-Control": "no-store"}
 
     def can_edit_delivery(actor, owner):
-        return (actor["kind"] == "agent" and actor["ledger_key"] == owner) or manages_project_admin_permissions(actor)
+        return actor is not None and (
+            (actor["kind"] == "agent" and actor["ledger_key"] == owner) or manages_project_admin_permissions(actor)
+        )
 
     def save_delivery_choice(connection, actor, owner, mechanism, revision, *, same_choice=False):
         changed = agent_delivery.save(connection, owner, mechanism, revision, same_choice=same_choice)
@@ -6749,7 +6752,7 @@ def create_app(
 
     @app.get("/api/v1/agent-delivery")
     def agent_delivery_directory():
-        actor = current_actor(required=True)
+        actor = current_actor(required=not portal_reader)
         with tasks_storage.read(db()) as connection:
             entries = sorted(delivery_directory(connection, actor).values(),
                              key=lambda entry: (entry["name"].casefold(), entry["agent_id"]))
@@ -6762,7 +6765,7 @@ def create_app(
     @app.route("/api/v1/agent-delivery/<owner>", methods=["GET", "PUT"])
     def agent_delivery_enrollment(owner):
         write = request.method == "PUT"
-        actor = current_actor(required=True, write=write)
+        actor = current_actor(required=write or not portal_reader, write=write)
         transaction = tasks_storage.write if write else tasks_storage.read
         with transaction(db()) as connection:
             entry = delivery_directory(connection, actor).get(owner)
@@ -6788,7 +6791,7 @@ def create_app(
 
     @app.get("/api/v1/reports/watchers")
     def project_watchers():
-        current_actor(required=True)
+        current_actor(required=not portal_reader)
         project = project_filter(request.args, use_default=True)
         roster = (project_roster or {}) if project == projects.DEFAULT else {}
         with tasks_storage.read(db()) as connection:

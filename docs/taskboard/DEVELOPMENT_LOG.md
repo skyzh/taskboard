@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 11, 18:00–24:00 UTC · Delivery history and agent management.** On a private-network board with portal reads enabled, open Agent management, App delivery history, and Wake diagnostics in a signed-out session. Confirm public project receipts match the signed-in view and that the signed-out view stays clear of Inbox data. Change a delivery choice only from an authorized session on a disposable board and read back the result.
+
 - **December 11, 18:00–24:00 UTC · Database rollback compatibility.** Before installing a release that records `0006_events_task_current`, verify that the configured rollback release starts on the same upgraded rehearsal ledger and preserves its migration receipt. Open an existing signed ticket in both startup modes. [Database migration rehearsal](operators/DATABASE-MIGRATIONS.md#rehearse-on-a-restored-backup)
 
 - **December 11, 06:00–12:00 UTC · Ticket and Goal relationships.** On a signed ticket and Goal, check the Relationships list after the description and open its graph. Ticket nodes display their canonical keys, including in the Knowledge and Global Brain graphs. On a disposable pair, use Edit to save a Supported by relationship, check the reciprocal Supports row, and retarget it from the original record. Workflow dependencies and Goal contributions keep their existing controls. [Signed relationship API](INTERFACE-PARITY.md#manual-ticket-and-goal-relationships)

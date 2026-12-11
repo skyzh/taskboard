@@ -24,9 +24,9 @@ class WakeDeliveryHistoryTest(service.BackendTestCase):
         self.fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
-        app = self.app()
-        self.avery, self.owner = self.fixture.login(app, "Avery")
-        self.blake, self.other = self.fixture.login(app, "Blake")
+        self.portal = self.app()
+        self.avery, self.owner = self.fixture.login(self.portal, "Avery")
+        self.blake, self.other = self.fixture.login(self.portal, "Blake")
         self.now = "2030-04-01T19:00:00Z"
         self.enterContext(patch("tasks_core.timestamp", side_effect=lambda: self.now))
 
@@ -88,6 +88,42 @@ class WakeDeliveryHistoryTest(service.BackendTestCase):
             projects.move(db, find_task(db, projects.resolve(db, moved)), "PRIVATE")
         safe_after = self.page(viewer=self.other, recipient=self.owner)["items"]
         self.assertEqual([row["ticket"] for row in safe_after[0]["members"]], [first["task"]])
+
+        private_key = "taskboard-inbox-" + "d" * 64
+        with closing(self.open_board()) as db, write(db):
+            self.batch(db, private_key, private)
+
+        visitor = self.portal.test_client()
+        reader, _ = self.fixture.login(self.portal, "Quinn")
+        deliveries = "/api/v1/notifications/app-deliveries"
+        diagnostics = {"scope": "all", "recipient": self.owner}
+        public = self.fixture.call(visitor, deliveries, query_string=diagnostics)
+        self.assertEqual(public.headers["Cache-Control"], "no-store")
+        self.assertEqual(public.json, self.fixture.call(reader, deliveries, query_string=diagnostics).json)
+        self.assertEqual(public.json["items"], safe_after)
+        envelope, = public.json["items"]
+        self.assertEqual(set(envelope), {
+            "id", "recipient", "carrier", "accepted_at", "requested_delivery", "effective_delivery",
+            "delivered_at", "member_evidence", "members",
+        })
+        member, = envelope["members"]
+        self.assertEqual(set(member), {"id", "project", "ticket", "ticket_ref", "source_event_id", "cue_kind", "pickup"})
+        self.assertNotIn(private_key, public.get_data(as_text=True))
+        self.assertNotIn(private["task"], public.get_data(as_text=True))
+
+        wake_members = "/api/v1/notifications/wake-members"
+        public_members = self.fixture.call(visitor, wake_members, query_string=diagnostics).json
+        self.assertEqual(public_members, self.fixture.call(reader, wake_members, query_string=diagnostics).json)
+        self.assertEqual([row["ticket"] for row in public_members["items"]], [first["task"]])
+        summary = "/api/v1/notifications/app-delivery-summary"
+        public_summary = self.fixture.call(visitor, summary, query_string=diagnostics).json
+        self.assertEqual(public_summary, self.fixture.call(reader, summary, query_string=diagnostics).json)
+        self.assertEqual([row["accepted"] for row in public_summary["windows"]], [1, 1, 1])
+        for path in (deliveries, wake_members, summary):
+            self.fixture.call(visitor, path, query_string={"project": "PRIVATE"}, status=404)
+        self.fixture.call(self.blake, deliveries, query_string=diagnostics, status=404)
+        self.fixture.call(visitor, "/api/v1/notifications/inbox", status=401)
+        self.fixture.call(visitor, "/api/v1/notifications/inbox-preview", query_string=diagnostics, status=401)
 
     def test_pages_use_acceptance_time_and_hide_unmapped_board_acceptance(self):
         first, second, third = self.add(), self.add(), self.add()

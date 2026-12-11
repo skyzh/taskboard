@@ -121,7 +121,7 @@ def listing(db, project, roster, *, principal, now):
         result.append({
             "agent": owner, "name": agent["name"], "watcher": watcher, "pickup": pickup,
             "app_delivery": app_delivery(db, project, owner, principal=principal, last_ready_pickup=pickup),
-            "external_report": wake_reports.latest(db, project, owner),
+            "external_report": wake_reports.latest(db, project, owner, principal=principal),
             **({"app_pause": app_activity.status(db, owner, project)} if project in MANAGED_READY_PROJECTS else {}),
         })
     return {"project": project, "items": result}
