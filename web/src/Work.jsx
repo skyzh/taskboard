@@ -9,9 +9,8 @@ import { entryHref, StagedWork, TicketKnowledgeLinks } from './Knowledge.jsx'
 import { AttentionRequestRows, useAttentionRequestsPage } from './AttentionRequests.jsx'
 import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer, QuestionPrompt } from './DecisionForm.jsx'
-import EditToggle from './EditToggle.jsx'
 import InboxReceiptActions, { askInboxReturnHref, decisionsHref, readAskInboxPass } from './InboxReceiptActions.jsx'
-import { useFieldGuidance, WorkflowPrompt } from './FieldGuidance.jsx'
+import { WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { RecordGraph, RecordRelationships, recordGraphHref, useTicketRelationships } from './RecordGraph.jsx'
@@ -25,9 +24,6 @@ import { NotificationLogEntry } from './NotificationLog.jsx'
 import { agentDeliveryHref, deliveryHistoryHref } from './deliveryRoutes.js'
 import { searchHref, ticketSearchParams } from './searchRoutes.js'
 import PeerAskSend from './PeerAskSend.jsx'
-import TaskActivityUpdate from './TaskActivityUpdate.jsx'
-import TaskDetailsEdit from './TaskDetailsEdit.jsx'
-import TaskTags from './TaskTags.jsx'
 import TicketFields from './TicketFields.jsx'
 import { WatchDeliveryButtons, ticketWatchMode } from './TicketWatchControl.jsx'
 import RolloutStatus from './RolloutStatus.jsx'
@@ -641,44 +637,22 @@ function TicketProgression({ id, record, activity, context }) {
   )
 }
 
-function KnowledgeRecordActions({ record, id, activity, canEditDetails, canLogActivity, editing, revision, onChanged, children }) {
-  const project = record.task.key?.split('-')[0]
-  const { data: guidance } = useFieldGuidance((canEditDetails || canLogActivity) && editing ? project : null, revision)
-  return <>
-    {canEditDetails && <div hidden={!editing}>
-      <TaskDetailsEdit key={id} task={record.task} brief={record.brief} onChanged={onChanged}
-        recommendation={guidance?.knowledge_writing_recommendation} />
-      <TaskTags task={record.task} editable={editing && record.tag_editable} canTagDecisionRecord={false}
-        onChanged={onChanged} />
-    </div>}
-    {children}
-    <RecordActivity id={id} task={record.task} activity={activity} knowledge>
-      {canLogActivity && <div hidden={!editing}>
-        <TaskActivityUpdate task={record.task} onChanged={onChanged} field={guidance?.fields?.activity}
-          recommendation={guidance?.writing_recommendation} />
-        <TaskActivityUpdate task={record.task} onChanged={onChanged} checkpoint
-          recommendation={guidance?.writing_recommendation} />
-      </div>}
-    </RecordActivity>
-  </>
-}
-
-export function KnowledgeRecordTools({ id, detail, revision, canEditDetails, canLogActivity, editing, onChanged, children }) {
+export function KnowledgeRecordTools({ id, detail, revision, children }) {
   const record = detail.data
   const knowledge = record?.task?.record_kind === 'knowledge'
   const activity = useLoadedPages(knowledge ? `/tasks/${encodeURIComponent(id)}/activity` : null, {}, revision, activityPageOptions)
   if (!record) return <><ResourceStatus resource={detail} label="record details" />{children}</>
   if (!knowledge) return children
-  return <KnowledgeRecordActions record={record} id={id} activity={activity}
-    canEditDetails={canEditDetails} canLogActivity={canLogActivity && record.can_log_activity}
-    editing={editing} revision={revision} onChanged={onChanged}>{children}</KnowledgeRecordActions>
+  return <>
+    {children}
+    <RecordActivity id={id} task={record.task} activity={activity} knowledge />
+  </>
 }
 
 export function TaskDetail({ id, revision, session, onChanged,
   preferredProject = 'T', returnHref, fromSearch, history, progression, allProjects, detailProject, detailContext,
   decisionProject, attentionRequest, decisionRequest, preview }) {
   const [checklistOpen, setChecklistOpen] = useState(true)
-  const [actionsOpen, setActionsOpen] = useState(false)
   const [decisionStarted, setDecisionStarted] = useState(null)
   const article = useRef(null)
   const [wide, setWide] = useState(false)
@@ -694,9 +668,6 @@ export function TaskDetail({ id, revision, session, onChanged,
   useContentTitle(task?.title ? `${taskLabel(id, task.key)} · ${task.title}` : null)
   const knowledge = task?.record_kind === 'knowledge'
   const doneLocked = !knowledge && record?.done_locked === true
-  useEffect(() => {
-    if (history || !knowledge) setActionsOpen(false)
-  }, [history, knowledge])
   const showProgression = progression && task && !knowledge
   const state = task && !knowledge && taskState(task)
   const summary = state === 'closed' ? 'Closure reason' : task?.summary_label
@@ -716,10 +687,6 @@ export function TaskDetail({ id, revision, session, onChanged,
     progression ? { view: 'progression' } : {}, revision, activityPageOptions)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
   const canEditTicket = signedIn && !doneLocked
-  const canLogKnowledge = knowledge && signedIn && !preview && !task.archived && record.can_log_activity
-  const canEditKnowledge = knowledge && signedIn && !task.archived && !history
-    && (record.can_edit_details || canLogKnowledge)
-  const showActions = canEditKnowledge && actionsOpen
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
   const requestId = signedIn && decisionRequest === undefined ? attentionRequest : undefined
@@ -815,10 +782,7 @@ export function TaskDetail({ id, revision, session, onChanged,
         actions={!showGraph && <>
           {knowledge && <BoardLink className="history-link" href={historyHref(currentHref)}>History</BoardLink>}
           <TicketHeadingActions key={session.data?.actor?.id} watchId={canWatch ? id : undefined}
-            watchReference={taskLabel(id, task?.key)} revision={revision} onChanged={onChanged}>
-            {canEditKnowledge && <EditToggle label="Edit knowledge entry" active={showActions}
-              onToggle={() => setActionsOpen(open => !open)} />}
-          </TicketHeadingActions>
+            watchReference={taskLabel(id, task?.key)} revision={revision} onChanged={onChanged} />
         </>}>
         <MarkdownInline text={task?.title || `Task ${taskLabel(id)}`} relatedTasks={inlineRelatedTasks} />
       </TicketDetailHeading>
@@ -857,9 +821,7 @@ export function TaskDetail({ id, revision, session, onChanged,
           <StagedWork changes={record.knowledge_stages?.filter(change => change.entry === task.key)}
             canReview={sharedRead && !preview} revision={revision} />
           {sharedRead && <TicketKnowledgeLinks ticket={task.key} revision={revision} />}
-          <KnowledgeRecordActions record={record} id={id} activity={activity}
-            canEditDetails={signedIn && record.can_edit_details} canLogActivity={canLogKnowledge} editing={showActions}
-            revision={revision} onChanged={onChanged} />
+          <RecordActivity id={id} task={task} activity={activity} knowledge />
         </div>
       ) : loadingAttention ? <ResourceStatus resource={{ pending: true }} label="ticket content" /> : <div className="ticket-detail-layout">
         <div className="ticket-detail-work">

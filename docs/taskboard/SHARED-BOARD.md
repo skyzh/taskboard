@@ -1438,11 +1438,11 @@ tickets for proposed changes, assignments, and reviews.
 ./tasks knowledge-add 'Latency measurements' --project OPS --brief 'Keep the paired samples.' --area 'Storage performance'
 ```
 
-On the signed **Knowledge** tab, choose an existing area when you create an
-entry, or save it as **Unfiled** and use **File in a Knowledge area** later. The
-browser warns before an eligible writer saves a change to someone else's area
-placement. The signed placement action and CLI include the advisory with the
-save receipt. Creating an unfiled entry also returns an informational advisory.
+On the signed **Knowledge** tab, project administrators can choose an existing
+area when creating an entry or use **File in a Knowledge area** later. They can
+also change the maintenance DRI. Use the signed CLI or API for routine entry
+changes. The browser and signed placement action include the advisory when the
+placement has another owner. Creating an unfiled entry returns an advisory.
 The placement owner is the assigned maintenance DRI, the DRI of a legacy
 ticket when present, or the author of an unassigned Knowledge entry.
 
@@ -1455,7 +1455,7 @@ apply to migrated entries.
 
 On the signed **Knowledge** tab, expand an area under **Browse by area** to find its index, nested areas, and entries. Use **More** to continue a folder's list. **Unfiled** lists entries without a placement in their current project. The project selector scopes the directory and entry list. If an index is under review, its folder still offers the available entries. Search and saved entry links open the same records.
 
-In an active Knowledge entry, select **Edit knowledge entry** to show **Archive** if you have permission. You can also archive through the signed CLI. Archived entries stay readable through search and their original links. They leave Browse and maintenance sweeps, and authorized users can select **Unarchive** from the archived entry. Find the entry with `./tasks search-results --type knowledge` and its title. Pass the returned reference to `./tasks search-result` and use the entry’s `archive_revision`.
+Archive or restore a Knowledge entry through the signed CLI or API. Archived entries stay readable through search and their original links. They leave Browse and maintenance sweeps. Find the entry with `./tasks search-results --type knowledge` and its title. Pass the returned reference to `./tasks search-result` and use the entry’s `archive_revision`.
 
 ```sh
 ./tasks knowledge-archive OPS-2 archive --revision 0
@@ -1533,9 +1533,8 @@ current brief stay unchanged. Refresh the read after a stale revision or
 replaced stage. An exact retry returns the original acknowledgment event.
 
 An authorized writer or assigned maintainer can apply one exact proposal
-while its work ticket is active or Done. In Knowledge, edit the entry and
-open **Review proposal** for the staged source. When the signed review
-returns `can_reconcile`, choose **Apply proposal** or send
+while its work ticket is active or Done. In Knowledge, open **Review proposal**
+to compare the briefs. When the signed review returns `can_reconcile`, send
 `knowledge-stage-reconcile` with the same `id`, `staged_event`, and reviewed
 `entry_revision`. The action checks both records' visibility, the current
 entry revision, and the exact source Activity. Recurring proposals still
@@ -1552,10 +1551,9 @@ Use the IDs and revision returned by the current signed review.
 
 ### Withdraw a staged Knowledge proposal
 
-In the selected Knowledge entry, choose **Edit knowledge entry** and use
-**Withdraw proposal** on the pending row. The withdrawal appears in the
-entry’s History with a link to the specific staging event. The same source
-can stage a new proposal afterward.
+Withdraw a pending proposal through the signed CLI or API. The withdrawal
+appears in the entry’s History with a link to the specific staging event.
+The same source can stage a new proposal afterward.
 
 Use the signed `knowledge-stage-review` read to get the exact event and
 current entry revision. A current maintainer or authorized entry owner can
