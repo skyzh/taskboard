@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
+import AgentFilter from './AgentFilter.jsx'
 import { BackLink, BoardLink, useBoardLocation, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import DateCountStrip from './DateCountStrip.jsx'
@@ -544,10 +545,10 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const readRecent = !selected && (!watching || signedIn)
   // Keep the unfiltered original goals for the owner picker while asking the
   // server for the latest activity within a manually selected owner's scope.
-  const separateRecent = readRecent && agent && !from
+  const separateRecent = readRecent && agent && !watching
   const recentFilters = readRecent && !separateRecent ? { include_recent: true, limit: 20 } : undefined
   const activity = useResource(readScopedActivity || detail?.legacy_ticket ? queryPath('/reports/goal-activity',
-    readScopedActivity ? { ...summaryScope, owner: from ? agent : undefined, watching: watching || undefined, ...recentFilters }
+    readScopedActivity ? { ...summaryScope, owner: watching || selected ? agent : undefined, watching: watching || undefined, ...recentFilters }
       : { project: detail.project },
   ) : null, revision)
   const ownerRecent = useResource(separateRecent ? queryPath('/reports/goal-activity', {
@@ -562,8 +563,9 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const originals = activityItems.filter(goal => !mappedKeys.has(goal.key))
   const owners = [...new Map(goals.filter(goal => goal.owner)
     .map(goal => [goal.owner, ownerName(goal.owner, goal.owner_profile)])
-    .concat(originals.map(goal => [goal.owner, ownerName(goal.owner, goal.profile)])))]
+    .concat(originals.filter(goal => goal.owner).map(goal => [goal.owner, ownerName(goal.owner, goal.profile)])))]
     .sort((left, right) => left[1].localeCompare(right[1]))
+    .map(([id, name]) => ({ id, name }))
   const items = [...goals.filter(goal => !watchedKeys || watchedKeys.has(goal.legacy_ticket)), ...originals]
     .filter(goal => (!agent || goal.owner === agent) && (filter === 'all' || goal.state === filter))
     .sort((left, right) => compareGoalValues(sortValue(left, order), sortValue(right, order))
@@ -577,7 +579,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   useEffect(() => {
     if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: Boolean(activityEvent), preserveHash: true })
   }, [activityEvent, canonicalHref, navigate])
-  const showsList = !selected && list.data && (!watching || activity.data)
+  const showsList = !selected && list.data
   useLayoutEffect(() => {
     const previous = returnFocus.current
     if (!previous) return
@@ -673,14 +675,11 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
         <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters}
           onChange={value => onFilter(goalsHref(project, null, { ...route, status: value }))} />
         <div className="goal-activity-filters">
-          {!from && owners.length > 0 && <label>Owner<span className="embedded-picker">
-            <select aria-label="Owner" value={agent || ''}
-              onChange={event => onFilter(goalsHref(project, null, { ...route, agent: event.target.value }))}>
-              <option value="">All owners</option>
-              {owners.map(([owner, name]) => <option key={owner} value={owner}>{name}</option>)}
-            </select>
+          <label>Agent<span className="embedded-picker">
+            <AgentFilter agent={agent} options={owners}
+              onChange={value => onFilter(goalsHref(project, null, { ...route, agent: value }))} />
             <ChevronDown size={14} aria-hidden="true" focusable="false" />
-          </span></label>}
+          </span></label>
           <label>Sort by<span className="embedded-picker">
             <select aria-label="Sort Goals" value={order}
               onChange={event => onFilter(goalsHref(project, null, { ...route, sort: event.target.value }))}>

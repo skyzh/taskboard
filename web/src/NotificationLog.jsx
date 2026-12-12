@@ -1,4 +1,5 @@
 import React from 'react'
+import AgentFilter from './AgentFilter.jsx'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { useLoadedPages } from './data.js'
 import { ReportTime } from './ReportTime.jsx'
@@ -194,10 +195,7 @@ export default function NotificationLog({ project, state, kind, agent, allProjec
         </label>
         {agentOptions && (
           <label>Agent
-            <select value={agent} onChange={event => chooseFilters({ agent: event.target.value })}>
-              <option value="">All agents</option>
-              {agentOptions.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-            </select>
+            <AgentFilter agent={agent} options={agentOptions} onChange={value => chooseFilters({ agent: value })} />
           </label>
         )}
       </div>

@@ -365,7 +365,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const goalKey = legacyGoalActivity ? null : reportsParams?.get('goal')
   const legacyGoal = reportsParams?.get(legacyGoalActivity ? 'goal' : 'legacy')
   const goalFrom = reportsParams?.get('from')
-  const goalSummaryView = goalAgent && ['active', 'all', 'watching'].includes(goalFrom) ? goalFrom : undefined
+  const goalSummaryView = ['active', 'all', 'watching'].includes(goalFrom) ? goalFrom : undefined
   useEffect(() => {
     if (!legacyGoalActivity) return
     const target = new URLSearchParams(taskContext)
