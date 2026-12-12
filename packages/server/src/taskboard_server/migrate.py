@@ -389,11 +389,6 @@ def require_report_indexes(connection):
         raise ValueError("Taskboard revision 0012 requires the exact events_task_report_outcome index.")
 
 
-def compatible_report_revision(report):
-    return (report["target_revision"] == EVENTS_TASK
-            and report["recorded_revision"] == report["recognized_revision"] == REPORT_INDEXES)
-
-
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == WATCHED_FYI:
@@ -438,9 +433,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
-            # Legacy startup would otherwise recreate missing indexes before validation.
-            if current == REPORT_INDEXES:
-                require_report_indexes(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -454,14 +446,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
-        applied = current if compatible_report_revision(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:
