@@ -518,6 +518,72 @@ class GoalWakeTest(unittest.TestCase):
                               goal_state=self.path, notify_goal=deliver, goal_occurrences=True)
         self.assertIsNone(GoalWake(board, self.open_state(), include_occurrences=True).lookup())
 
+    def test_signed_stalled_retry_tracks_the_source_event_across_pending_and_delivery(self):
+        clock = 0
+        attempts = []
+        receipts = []
+
+        class StalledFixture(SignedFixture):
+            def invoke(self, action, data=None, *, write=False):
+                if action == "context":
+                    return {**super().invoke(action, data, write=write), "inbox_wake_cues": True}
+                if action == "my-inbox-wake":
+                    event = 11 if 40 <= clock < 60 else 10
+                    return {"work": {"id": 1, "kind": "in_progress", "key": "T-1", "source_event": event}}
+                return super().invoke(action, data, write=write)
+
+        def sleep_for(seconds):
+            nonlocal clock
+            clock += seconds
+
+        def deliver(offer, can_wake):
+            self.assertTrue(can_wake())
+            attempts.append((clock, offer["event_id"]))
+            return "pending-stalled-wake" if len(attempts) == 1 else "wake-requested"
+
+        with (
+            patch("taskboard_cli.ready_checkpoint.monotonic", side_effect=lambda: clock),
+            patch("taskboard_cli.ready_checkpoint.sleep", side_effect=sleep_for),
+        ):
+            watch_ready_count(StalledFixture(), OWNER, lambda _: True, self.fail, receipts.append,
+                              notify_inbox=self.fail, notify_stalled=deliver, stop_requested=lambda: clock >= 270)
+        self.assertEqual(attempts, [(30, 10), (40, 11), (150, 10)])
+        self.assertEqual([item["event_id"] for item in receipts], [11, 10])
+
+    def test_shared_goal_preflight_rejects_a_different_occurrence_on_the_same_ticket(self):
+        clock = 0
+        review = occurrence("T-15", "review")
+        explore = occurrence("T-15", "explore")
+        selections = iter([review, explore])
+        checks = []
+
+        class ChangedFixture(OccurrenceFixture):
+            def invoke(self, action, data=None, *, write=False):
+                if action == "context":
+                    return {**super().invoke(action, data, write=write), "inbox_wake_cues": True}
+                if action == "my-inbox-wake":
+                    return {"goal_candidates": [next(selections)]}
+                if action == "my-goal-cues":
+                    return {**snapshot(), "occurrences": [review, explore]}
+                return super().invoke(action, data, write=write)
+
+        def sleep_for(seconds):
+            nonlocal clock
+            clock += seconds
+
+        def deliver(offer, can_wake, record):
+            self.assertEqual(offer["goal_key"], review["key"])
+            checks.append(can_wake())
+
+        with (
+            patch("taskboard_cli.ready_checkpoint.monotonic", side_effect=lambda: clock),
+            patch("taskboard_cli.ready_checkpoint.sleep", side_effect=sleep_for),
+        ):
+            watch_ready_count(ChangedFixture(), OWNER, lambda _: True, self.fail, self.fail,
+                              goal_state=self.path, notify_goal=deliver, notify_inbox=self.fail,
+                              goal_occurrences=True, stop_requested=lambda: clock >= 40)
+        self.assertEqual(checks, [False])
+
     def test_shared_idle_uses_occurrences_only_with_flag_and_capability(self):
         exact = occurrence("T-4", "explore")
 
