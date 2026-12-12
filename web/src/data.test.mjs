@@ -409,3 +409,19 @@ test('requested frontend reload waits for concurrent mutations after navigation 
     stop()
   }
 })
+
+test('only a duplicate source conflict supplies matching source keys', async t => {
+  const originalFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = originalFetch })
+  for (const [status, code, expected] of [
+    [409, 'DUPLICATE_SOURCE', ['visible']],
+    [403, 'DUPLICATE_SOURCE', undefined],
+    [409, 'DUPLICATE_RELATIONSHIP', undefined],
+  ]) {
+    globalThis.fetch = async () => Response.json({ code, matching_keys: ['visible', null, 42] }, { status })
+    await assert.rejects(request('/tasks/1/references', { body: {} }), error => {
+      assert.deepEqual(error.matchingKeys, expected)
+      return true
+    })
+  }
+})

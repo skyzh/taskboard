@@ -883,7 +883,7 @@ button, input[type="file"] {
   color: var(--ink);
 }
 :where(input:not([type]), input[type="text"], input[type="search"], input[type="date"], input[type="time"],
-  .stamp-integration input[type="url"], :is(.watcher-settings, .advanced-settings) input[type="number"], select, textarea) {
+  :is(.stamp-integration, .ticket-source-form) input[type="url"], :is(.watcher-settings, .advanced-settings) input[type="number"], select, textarea) {
   min-inline-size: 0;
   min-block-size: 2.5rem;
   padding: .4rem .6rem;
