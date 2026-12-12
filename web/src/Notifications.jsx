@@ -61,7 +61,7 @@ function InboxWork({ items, project }) {
             {item.priority && <TaskPriority priority={item.priority} short />}
           </p>
           {item.kind === 'ready' && item.feedback_event && item.feedback_previous_park_reason &&
-            <p>Previously Parked · {item.feedback_previous_park_reason}</p>}
+            <p className="feedback-park-reason">Previously Parked · {item.feedback_previous_park_reason}</p>}
           {item.kind === 'goal_timed' && <p>After checking the reminder, open the goal, select Edit ticket, and choose Clear reminder.</p>}
         </li>
       ))}

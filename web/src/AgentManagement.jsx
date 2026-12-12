@@ -198,7 +198,7 @@ function InboxRows({ label, items }) {
               {href ? <BoardLink href={href}>{name}</BoardLink> : name}
               {at && <Timestamp at={at} />}
             </p>
-            {parkReason && <p>Previously Parked · {parkReason}</p>}
+            {parkReason && <p className="feedback-park-reason">Previously Parked · {parkReason}</p>}
           </li>
         ))}
       </ol>
