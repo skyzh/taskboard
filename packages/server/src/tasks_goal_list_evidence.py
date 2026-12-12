@@ -9,21 +9,6 @@ import tasks_ring1 as ring1
 import tasks_storage
 
 
-def ensure_indexes(db):
-    # Review and Explore receipts share their original occurrence keys. Keep
-    # deduplication lookups independent of the volume of other ticket Activity.
-    db.execute("""
-        CREATE INDEX IF NOT EXISTS events_goal_occurrence ON events
-            (task_id, actor, json_extract(context, '$.goal_occurrence'), id)
-        WHERE action = 'log' AND json_extract(context, '$.goal_occurrence') IS NOT NULL
-    """)
-    db.execute(f"""
-        CREATE INDEX IF NOT EXISTS events_goal_assessment ON events
-            (task_id, actor, {ledger.event_time_sql('at')} DESC, id DESC)
-        WHERE action = 'log' AND json_type(context, '$.goal_assessment') = 'object'
-    """)
-
-
 def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, originals=False, reviews_only=False,
                    goal_id=None, task_id=None, native_assessment=False, completion_window=None,
                    pending_before=None, goal_ids=None, portal_roster=None):
