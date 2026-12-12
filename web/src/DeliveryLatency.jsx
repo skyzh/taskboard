@@ -2,7 +2,7 @@ import React from 'react'
 
 const counts = new Intl.NumberFormat('en-US')
 const durations = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
-const carriers = { raft_app: 'Raft App', raft_reminder: 'Raft reminder', local_command: 'Local command' }
+const carriers = { raft_app: 'Raft App', raft_reminder: 'Raft reminder', local_command: 'Local command', external: 'External carrier' }
 const cueKinds = { ready: 'Ready', in_progress: 'Stalled work', goal_review: 'Goal review', goal_explore: 'Goal exploration' }
 const stages = [
   ['eligible_to_acceptance', 'Eligible to accepted'],
@@ -22,17 +22,19 @@ function outcomes(values, labels) {
   return labels.flatMap(([key, label]) => values[key] ? [counts.format(values[key]) + ' ' + label] : [])
 }
 
-export default function DeliveryLatency({ groups }) {
+export default function DeliveryLatency({ groups, shared = false, showScope = false }) {
+  const headingId = shared ? 'stats-shared-delivery-latency' : 'stats-delivery-latency'
+  const heading = showScope ? 'Delivery and pickup latency for your scope' : 'Delivery and pickup latency'
   return (
-    <section className="panel" aria-labelledby="stats-delivery-latency">
-      <h2 id="stats-delivery-latency">Delivery and pickup latency</h2>
+    <section className="panel" aria-labelledby={headingId}>
+      <h2 id={headingId}>{heading}</h2>
       {groups.length ? (
         <>
           <p className="stats-note">
             Eligibility uses a recorded Ready transition or scheduled due time. Linked pickups have a signed cue reference.
             Manual pickup requires separate evidence.
           </p>
-          <table className="stats-table stats-delivery-latency" aria-labelledby="stats-delivery-latency">
+          <table className="stats-table stats-delivery-latency" aria-labelledby={headingId}>
             <thead><tr>
               <th scope="col">Stage</th>
               <th scope="col">Samples</th>

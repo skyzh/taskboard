@@ -36,9 +36,9 @@ def replay_delivery_latency(test, board, app, connect):
                                             projects.resolve(db, source["task"]), source["event"], source["at"])
                                 for source in sources])
 
-    def read(client, project=None, status=200):
+    def read(client, project=None, status=200, through="2030-04-01T19:10:00Z"):
         with patch("tasks_stats.datetime", wraps=datetime) as clock:
-            clock.now.return_value = datetime.fromisoformat("2030-04-01T19:10:00Z")
+            clock.now.return_value = datetime.fromisoformat(through)
             return board.call(client, endpoint, query_string={
                 "period": "hour", **({"project": project} if project else {}),
             }, status=status).json
@@ -71,16 +71,18 @@ def replay_delivery_latency(test, board, app, connect):
                             projects.resolve(db, unknown["task"]), unknown["event"], unknown["at"]),
             ])
             members.open_ready_offer(db, members.ready_member(db, members.member_id(retry, 0), owner_id), later)
-            for source, attempt, acceptance, sent in (
-                (external, "fixture-1", "accepted", later),
-                (delivered_only, "fixture-2", None, None),
+            for source, attempt, carrier, sent, delivered_at in (
+                (external, "fixture-1", "fixture_carrier", later, "2030-04-01T19:00:40Z"),
+                (delivered_only, "fixture-2", "fixture_carrier", None, "2030-04-01T19:00:40Z"),
+                (external, "fixture-3", "other_carrier", "2030-04-01T19:00:44Z", "2030-04-01T19:00:55Z"),
+                (external, "fixture-4", "fixture_carrier", "2030-04-01T19:00:53Z", "2030-04-01T19:01:05Z"),
             ):
                 db.execute("""INSERT INTO external_wake_reports
                               (recipient, attempt_id, project, ticket, source_event, carrier,
                                acceptance, acceptance_at, delivery_at)
-                              VALUES (?, ?, 'T', ?, ?, 'fixture_carrier', ?, ?, ?)""",
-                           (owner_id, attempt, source["task"], source["event"], acceptance, sent,
-                            "2030-04-01T19:00:40.000000Z"))
+                              VALUES (?, ?, 'T', ?, ?, ?, ?, ?, ?)""",
+                           (owner_id, attempt, source["task"], source["event"], carrier,
+                            "accepted" if sent else None, sent, delivered_at))
             goal = projects.resolve(db, standing)
             goal_receipts.record_in_transaction(
                 db, owner_id, f"final-review:{standing}:2030-04-01", goal, acceptance="unsendable",
@@ -153,9 +155,11 @@ def replay_delivery_latency(test, board, app, connect):
         "acceptance_to_delivery": {"samples": 1, "p50_ms": 3741.408, "p95_ms": 3741.408},
     })
     provider = groups["fixture_carrier", "ready"]
+    test.assertEqual(provider["cues"], 2)
     test.assertEqual(provider["delivery_observed"], 2)
     test.assertEqual(provider["intervals"]["acceptance_to_delivery"]["samples"], 1)
     test.assertEqual(provider["intervals"]["acceptance_to_pickup"], {"samples": 0, "p50_ms": None, "p95_ms": None})
+    test.assertEqual(groups["other_carrier", "ready"]["cues"], 1)
     test.assertEqual(groups["raft_app", "goal_review"]["suppressed"], 1)
     stalled = groups["raft_app", "in_progress"]
     test.assertEqual(stalled["cues"], 1)
@@ -165,7 +169,33 @@ def replay_delivery_latency(test, board, app, connect):
     test.assertEqual(read(viewer)["delivery_latency"], {"groups": []})
     test.assertEqual(read(owner, "LAB")["delivery_latency"]["groups"][0]["cues"], 1)
     read(viewer, "LAB", status=404)
-    test.assertNotIn("delivery_latency", read(app.test_client()))
+    public_viewer = app.test_client()
+    public = read(public_viewer, "T")
+    test.assertNotIn("delivery_latency", public)
+    shared = {"groups": [
+        {
+            "carrier": "external", "kind": "ready", "cues": 3, "suppressed": 0, "delivery_observed": 3,
+            "acceptance": {"accepted": 2, "unknown": 1, "pending": 0, "rejected": 0},
+            "pickup": {"linked": 0, "manual": None, "fallback": 0, "unknown": 3},
+            "intervals": {
+                "eligible_to_acceptance": {"samples": 2, "p50_ms": 30000.0, "p95_ms": 44000.0},
+                "acceptance_to_pickup": {"samples": 0, "p50_ms": None, "p95_ms": None},
+                "acceptance_to_delivery": {"samples": 2, "p50_ms": 10000.0, "p95_ms": 11000.0},
+            },
+        },
+        groups["raft_app", "goal_review"],
+        stalled,
+        app_ready,
+    ]}
+    test.assertEqual(public["shared_delivery_latency"], shared)
+    for client in (owner, viewer, manager):
+        test.assertEqual(read(client, "T")["shared_delivery_latency"], shared)
+        test.assertEqual(read(client)["shared_delivery_latency"], shared)
+    test.assertEqual(read(public_viewer)["shared_delivery_latency"], shared)
+    test.assertEqual(read(public_viewer, "T", through="2030-04-01T20:10:00Z")["shared_delivery_latency"],
+                     {"groups": []})
+    test.assertNotIn("shared_delivery_latency", read(owner, "LAB"))
+    read(public_viewer, "LAB", status=404)
 
 
 class DeliveryLatencyTest(service.BackendTestCase):
