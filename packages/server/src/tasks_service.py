@@ -5396,6 +5396,8 @@ def create_app(
         tag = tag_filter(args)
         if tag is not None and project is None:
             raise RequestError("Choose one project when filtering by tag.")
+        if args.get("open_for_feedback") not in (None, "true"):
+            raise RequestError("Use open_for_feedback=true to find records accepting feedback.")
         work = args.get("current_work")
         unfinished = args.get("unfinished")
         watching = args.get("watching")
@@ -5409,6 +5411,7 @@ def create_app(
             waiting_on=text(args, "waiting_on", optional=True, maximum=160),
             search=search, project=project, tag=tag, hide_requests=args.get("hide_requests") == "true",
             include_last_activity=args.get("include_last_activity") == "true",
+            open_for_feedback=args.get("open_for_feedback") == "true",
             current_work=work == "all", unfinished=unfinished == "true",
             summary_personal_owner=actor["ledger_key"] if actor and actor["kind"] == "human" else None,
             watching_viewer=watcher, answer_projection=projection, **queue_page_args(args, state),

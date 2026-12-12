@@ -24,6 +24,7 @@ function KanbanColumn({ state, count, filters, project, allProjects, revision, n
   const page = useLoadedPages('/tasks', {
     ...(allProjects ? { scope: 'all' } : { project }),
     state, dri: filters.dri, unassigned: filters.unassigned, waiting_on: filters.waiting_on, tag: filters.tag,
+    open_for_feedback: filters.open_for_feedback,
     ...(filters.hide_requests && { hide_requests: true }),
     order: state === 'ready' ? 'priority' : undefined,
   }, revision, { rememberedNavigation: navigation })

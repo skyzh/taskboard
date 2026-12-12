@@ -531,6 +531,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   queueLinkParams.delete('hide_requests')
   queueLinkParams.delete('state')
   queueLinkParams.delete('tag')
+  queueLinkParams.delete('open_for_feedback')
   const linkedQueue = linkedOwner ? queueLinkParams.toString() : null
   const fromQueue = view === 'task' && queueReturn.current?.ticket === `#${taskAnchor}`
   // Apply a new queue link before the work list loads with the previous filters.
@@ -571,6 +572,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       const ownerLink = new URLSearchParams(query)
       ownerLink.delete('hide_requests')
       ownerLink.delete('state')
+      ownerLink.delete('open_for_feedback')
       setAppliedQueueLink(ownerLink.toString())
     }
     setQueueFilters(previous => ({ ...previous, current_work: undefined, unfinished: undefined, watching: undefined }))
