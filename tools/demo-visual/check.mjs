@@ -29,7 +29,7 @@ const tourTargets = [
   ['/integrations?project=T', '.integration-paths li:nth-child(4) button'],
   ['/reports?view=goals&project=FLOW', '[aria-label="Goal outcomes"]'],
   ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal outcome"]'],
-  ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Linked work"]'],
+  ['/tickets/FLOW-16?view=goal&project=FLOW', '.record-relationship-list > li:has(> a[href="#/tickets/FLOW-10"])'],
   ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal review history"]'],
 ]
 const contentTypes = {
