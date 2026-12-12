@@ -3,7 +3,7 @@ import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardNavigatio
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import EditToggle from './EditToggle.jsx'
 import { useFieldGuidance } from './FieldGuidance.jsx'
-import { KnowledgePlacement, KnowledgeReconciliation, KnowledgeStageReview } from './KnowledgeMaintenance.jsx'
+import { KnowledgePlacement, KnowledgeStageReview } from './KnowledgeMaintenance.jsx'
 import KnowledgeRelationships from './KnowledgeRelationships.jsx'
 import GlobalKnowledgeGraph from './GlobalKnowledgeGraph.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -419,7 +419,7 @@ export function StageKnowledgeForm({ ticket, sourceEvent, onChanged }) {
   )
 }
 
-export function StagedWork({ changes, ticketLink = taskHref, onWithdraw, withdrawing, canReview, canApply, revision, onChanged }) {
+export function StagedWork({ changes, ticketLink = taskHref, canReview, revision }) {
   return changes?.length > 0 && (
     <section className="knowledge-stages" aria-label="Staged work">
       <h3>Staged work</h3>
@@ -438,23 +438,13 @@ export function StagedWork({ changes, ticketLink = taskHref, onWithdraw, withdra
                 <BoardLink href={eventHref(change.review_event_id)}>Review #{change.review_event_id}</BoardLink>}
               {change.source_event_id && change.source_event_id !== change.review_event_id &&
                 <BoardLink href={eventHref(change.source_event_id)}>Source event</BoardLink>}
-              {onWithdraw && pendingProposal(change) &&
-                <button type="button" onClick={() => onWithdraw(change.staged_event_id)} disabled={withdrawing}
-                  aria-label={`Withdraw proposal from ${change.source}${change.review_event_id ? `, Review ${change.review_event_id}` : ''}`}>
-                  Withdraw proposal
-                </button>}
             </span>
-            {canReview && change.staged_event_id && <KnowledgeStageReview change={change} canApply={canApply && pendingProposal(change)}
-              revision={revision} onChanged={onChanged} />}
+            {canReview && change.staged_event_id && <KnowledgeStageReview change={change} revision={revision} />}
           </li>
         ))}
       </ul>
     </section>
   )
-}
-
-function pendingProposal(change) {
-  return change.staged_event_id && !change.applied_event_id && !change.acknowledged_event_id
 }
 
 function KnowledgeTicket({ ticket, revision }) {
@@ -482,54 +472,23 @@ function KnowledgeTicket({ ticket, revision }) {
   )
 }
 
-function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, verified, revision, viewerId,
+function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, canManage, revision, viewerId,
   preview, onChanged, record, RecordTools, areaOrder, onAreaOrder, creationAdvisory, viewButton, onOpenView }) {
   const [editing, setEditing] = useState(false)
-  const [savingArchive, setSavingArchive] = useState(false)
-  const [archiveError, setArchiveError] = useState(null)
-  const withdrawal = useTransitionRequest(() => onChanged(), 'Knowledge proposal withdrawn.')
-  const canChangeArchive = verified && !preview && item.can_set_archive
-  const showArchiveAction = canChangeArchive && (item.archived || editing)
-  const canAssignMaintainer = verified && !preview && !item.archived && item.can_assign_maintenance_dri
+  const canAssignMaintainer = canManage && !item.archived && item.can_assign_maintenance_dri
   const areaIndex = Array.isArray(item.area_entries)
-  const canPlace = verified && !preview && !item.archived && item.can_place && !areaIndex
-  const canLogActivity = verified && !preview && !item.archived && item.can_add_activity
-  const canEditDetails = verified && !preview && !item.archived
-    && record.data?.task?.record_kind === 'knowledge' && record.data.can_edit_details
-  const hasPendingProposal = item.staged_work?.some(pendingProposal)
-  const canApply = verified && !preview && !item.archived && item.can_apply_stage && hasPendingProposal
-  const canWithdraw = verified && !preview && !item.archived && item.can_withdraw_stage
-    && item.stage_entry_revision && hasPendingProposal
-  const withdraw = stagedEvent => withdrawal.submit(`/tasks/${encodeURIComponent(item.key)}/knowledge-stages/${stagedEvent}/withdraw`, {
-    entry_revision: item.stage_entry_revision,
-  })
+  const canPlace = canManage && !item.archived && item.can_place && !areaIndex
   const maintainer = item.maintenance_dri
   const supporting = <KnowledgeSupportingDetails data={record.data?.knowledge_support} item={item}
     listHref={listHref} entryLink={entryLink} ticketLink={ticketLink} />
-
-  async function changeArchive() {
-    setArchiveError(null)
-    setSavingArchive(true)
-    try {
-      await request(`/knowledge/${encodeURIComponent(item.key)}/archive`, {
-        method: 'PUT', body: { archived: !item.archived, expected_revision: item.archive_revision },
-      })
-      setEditing(false)
-      onChanged()
-    } catch (error) {
-      setArchiveError(error.message)
-    } finally {
-      setSavingArchive(false)
-    }
-  }
 
   return <>
     <div className="knowledge-entry-heading">
       <h2><MarkdownInline text={item.title} links={false} /></h2>
       {onOpenView && <button type="button" className="knowledge-view-button" ref={viewButton}
         aria-haspopup="dialog" onClick={onOpenView}>Open full screen</button>}
-      {(canEditDetails || canAssignMaintainer || canPlace || canLogActivity || canApply || canWithdraw || (canChangeArchive && !item.archived)) &&
-        <EditToggle label="Edit knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
+      {(canAssignMaintainer || canPlace) &&
+        <EditToggle label="Manage knowledge entry" active={editing} onToggle={() => setEditing(value => !value)} />}
     </div>
     <p className="knowledge-ticket-meta">
       <NavigationLink className="ticket-id" href={ticketLink(item.key)}><NavigationLabel>{item.key}</NavigationLabel></NavigationLink>
@@ -537,13 +496,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
         <NavigationLabel>History</NavigationLabel>
       </NavigationLink>}
     </p>
-    {(item.archived || showArchiveAction) && <div className="knowledge-ticket-meta">
-      {item.archived && <span>Archived</span>}
-      {showArchiveAction && <button type="button" disabled={savingArchive} onClick={changeArchive}>
-        {item.archived ? 'Unarchive' : 'Archive'}
-      </button>}
-    </div>}
-    {archiveError && <p role="alert">{archiveError}</p>}
+    {item.archived && <p className="knowledge-ticket-meta"><span>Archived</span></p>}
     {item.area && <p className="knowledge-area-label">{areaIndex ? 'Area index · ' : ''}{item.area}</p>}
     {maintainer !== undefined && <p className="knowledge-area-label">
       Maintenance DRI <strong>
@@ -553,18 +506,14 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ve
     </p>}
     {editing && canAssignMaintainer && <MaintenanceDriForm item={item} revision={revision} viewerId={viewerId} onChanged={onChanged} />}
     {!item.area && creationAdvisory && <p role="status">
-      {creationAdvisory}{canPlace && !editing && <> Open <strong>Edit knowledge entry</strong> to find it.</>}
+      {creationAdvisory}{canPlace && !editing && <> Open <strong>Manage knowledge entry</strong> to find it.</>}
     </p>}
     {editing && canPlace && <KnowledgePlacement item={item} onChanged={onChanged} />}
     <KnowledgeReading item={item} />
-    <StagedWork changes={item.staged_work} ticketLink={ticketLink} canReview={!preview}
-      onWithdraw={editing && canWithdraw ? withdraw : undefined} withdrawing={withdrawal.blocked}
-      canApply={editing && canApply} revision={revision} onChanged={onChanged} />
-    <TransitionFeedback mutation={withdrawal} />
+    <StagedWork changes={item.staged_work} ticketLink={ticketLink} canReview={!preview} revision={revision} />
     <KnowledgeAreaEntries item={item} areaOrder={areaOrder} onAreaOrder={onAreaOrder} entryLink={entryLink} />
     {!preview && <KnowledgeRelationships entry={item.key} revision={revision} />}
-    {RecordTools ? <RecordTools id={item.key} detail={record} revision={revision}
-      canEditDetails={canEditDetails} canLogActivity={canLogActivity} editing={editing} onChanged={onChanged}>
+    {RecordTools ? <RecordTools id={item.key} detail={record} revision={revision}>
       {supporting}
     </RecordTools> : supporting}
   </>
@@ -711,7 +660,7 @@ function sortedAreaEntries(entries, order) {
   })
 }
 
-function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, verified, areaOrder, onAreaOrder,
+function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink, detail, history, canManage, areaOrder, onAreaOrder,
   revision, preview, viewerId, onChanged, RecordTools, creationAdvisory, fullView, onFullViewChange }) {
   const currentHref = entry && entryLink(entry)
   const record = useResource(RecordTools && item && !history
@@ -763,7 +712,7 @@ function KnowledgeDetail({ item, entry, ticket, listHref, entryLink, ticketLink,
         {item && (history
           ? <RecordHistory record={entry} currentHref={currentHref} history={history} revision={revision} knowledge />
           : <KnowledgeEntry key={item.key} item={item} currentHref={currentHref} listHref={listHref} entryLink={entryLink}
-            ticketLink={ticketLink} verified={verified} revision={revision} preview={preview} viewerId={viewerId}
+            ticketLink={ticketLink} canManage={canManage} revision={revision} preview={preview} viewerId={viewerId}
             onChanged={onChanged} record={record} RecordTools={RecordTools} areaOrder={areaOrder} onAreaOrder={onAreaOrder}
             creationAdvisory={creationAdvisory} viewButton={viewButton} onOpenView={onFullViewChange ? openView : undefined} />)}
         {item && fullView && !history && onFullViewChange && <KnowledgeFullView item={item} currentHref={currentHref}
@@ -797,10 +746,10 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
   const fragment = entry ? entryLink(entry) : selectedTicket ? knowledgeRecordHref(listHref, 'ticket', selectedTicket) : listHref
   const login = useSignInHref(history && entry ? historyHref(fragment, history) : fragment)
   const signIn = session.data?.sign_in_available || session.error?.status === 401
-  const writableProjects = projects?.filter(project => project.can_create_knowledge === true) || []
-  const proposalProjects = projects?.filter(item => item.can_reconcile_knowledge === true
-    && (!project || project === item.prefix)) || []
-  const editControls = verified && !preview && (writableProjects.length > 0 || proposalProjects.length > 0)
+  const managedProjects = verified && !preview
+    ? projects?.filter(project => project.can_manage_lifecycle === true) ?? [] : []
+  const setupProjects = managedProjects.filter(project => project.can_create_knowledge === true)
+  const canManageEntry = managedProjects.some(project => project.prefix === item?.project)
   useContentTitle(readable && item ? `${entry} · ${item.title}` : null)
 
   return (
@@ -821,17 +770,15 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
                 <option value="updated">Last updated</option>
               </select>
             </label>}
-            {editControls &&
-              <EditToggle label="Edit Knowledge" active={editing} onToggle={() => setEditing(value => !value)} />}
+            {setupProjects.length > 0 &&
+              <EditToggle label="Manage Knowledge" active={editing} onToggle={() => setEditing(value => !value)} />}
           </div>
-          {editControls && <div hidden={!editing}>
-            {writableProjects.length > 0 && <KnowledgeCreate projects={writableProjects} active={editing}
+          {setupProjects.length > 0 && <div hidden={!editing}>
+            <KnowledgeCreate projects={setupProjects} active={editing}
               revision={revision} onCreated={(id, advisory) => {
                 setCreationReceipt(advisory ? { id, advisory } : null)
                 onChanged()
-              }} />}
-            {proposalProjects.length > 0 && <KnowledgeReconciliation key={project || 'all'} projects={proposalProjects}
-              entryLink={entryLink} onChanged={onChanged} />}
+              }} />
           </div>}
           {!search && <KnowledgeDirectory directory={directory} projects={projects} entryLink={entryLink}
             ticketLink={ticketLink} current={selected} selected={item} tree={browseTree}
@@ -869,7 +816,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
           <LoadMore page={page} label="Knowledge entries" />
         </aside>
         {showDetail ? <KnowledgeDetail key={selected} item={item} entry={entry} ticket={selectedTicket} listHref={listHref}
-          entryLink={entryLink} ticketLink={ticketLink} detail={detail} history={history} verified={verified}
+          entryLink={entryLink} ticketLink={ticketLink} detail={detail} history={history} canManage={canManageEntry}
           revision={revision} preview={preview} viewerId={session.data?.actor?.id} onChanged={onChanged} RecordTools={RecordTools}
           areaOrder={areaOrder} onAreaOrder={onAreaOrder}
           fullView={fullView} onFullViewChange={!preview ? onFullViewChange : undefined}
