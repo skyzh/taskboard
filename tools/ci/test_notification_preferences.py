@@ -44,7 +44,7 @@ from test_tasks_knowledge_sweeps import (
     replay_knowledge_sweeps, replay_recurring_knowledge_stage, replay_typed_goal_knowledge_stage,
 )
 from test_tasks_migrations import (
-    reject_incompatible_profile_definition, replay_additive_rollback, replay_events_action_rollback,
+    reject_incompatible_profile_definition, replay_additive_rollback, replay_events_action_migration,
     replay_events_index_migration, replay_extension_migration,
     replay_relationship_successor, replay_tasks_dri_migration, replay_validate_only_startup, replay_versioned_profiles,
 )
@@ -77,7 +77,7 @@ import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
 from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, RELATIONSHIP_KINDS, migrate, postgres_engine
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, EVENTS_ACTION, migrate, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -847,7 +847,7 @@ class StorageReplayTest(unittest.TestCase):
 
         replay_events_index_migration(self, self.board, restart, engine)
 
-    def test_postgres_preserves_the_events_action_successor(self):
+    def test_postgres_installs_or_adopts_the_exact_events_action_index(self):
         dsn = self.postgres_fixture()
         engine = postgres_engine(dsn)
         self.addCleanup(engine.dispose)
@@ -855,7 +855,7 @@ class StorageReplayTest(unittest.TestCase):
         def restart(**options):
             return self.postgres_app(dsn, **options)
 
-        replay_events_action_rollback(self, self.board, restart, engine)
+        replay_events_action_migration(self, self.board, restart, engine)
 
     def test_postgres_preserves_the_relationship_successor(self):
         dsn = self.postgres_fixture()
@@ -1311,8 +1311,8 @@ class StorageReplayTest(unittest.TestCase):
         self.assertNotIn(SCHEMA_REVISION_TABLE, imported)
         target_engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
         self.addCleanup(target_engine.dispose)
-        self.assertEqual(migrate(target_engine)["recorded_revision"], RELATIONSHIP_KINDS)
-        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], RELATIONSHIP_KINDS)
+        self.assertEqual(migrate(target_engine)["recorded_revision"], EVENTS_ACTION)
+        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], EVENTS_ACTION)
 
         owner, signed_id = self.board.login(self.postgres_app(dsn), "Avery")
         task = self.board.action(owner, "task", query_string={"id": "T-1"})["task"]

@@ -155,6 +155,12 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Revision `0009_events_action` moves creation of `events_action` from service
+startup to the migration. It adopts the existing nonunique index on
+`events (action, id)` or creates it if absent. A conflicting definition
+stops the upgrade. A missing index on a ledger already stamped 0009 also
+fails validation.
+
 Before deploying `0009_events_action`, rehearse rollback on a disposable
 copy with the compatible build targeting `0008_relationship_kinds`. Check
 that both automatic and validate-only startup preserve the recorded
