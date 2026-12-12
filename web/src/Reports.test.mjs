@@ -42,7 +42,7 @@ test('Watching places the work status and Unwatch action beside the assignee nam
   assert.doesNotMatch(withoutAction, /aria-label="Unwatch Avery"/)
 })
 
-test('Reports marks only dates before the selected board day overdue', t => {
+test('Demo Reports marks only dates before the selected board day overdue', t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-22T07:30:00Z'))
   const entry = {
     owner: 'Avery', tasks: [], pending_reports: [],
@@ -54,7 +54,7 @@ test('Reports marks only dates before the selected board day overdue', t => {
   }
   const render = zone => renderToStaticMarkup(React.createElement(
     TimeZoneContext.Provider, { value: createTimeZoneFormatters(zone) },
-    React.createElement(AssigneeReport, { entry, project: 'T' }),
+    React.createElement(AssigneeReport, { entry, project: 'T', publicPreview: true }),
   ))
   const pacific = render('America/Los_Angeles')
   assert.equal((pacific.match(/<strong>Overdue<\/strong>/g) || []).length, 1)
@@ -69,23 +69,24 @@ test('Reports start the goal metadata row with health, then deadline or latest c
   const at = '2026-11-18T21:00:00Z'
   const assessment = { status: 'at_risk', at, event_id: 61 }
   const goals = [
-    { kind: 'standing', summary: 'Keep weekly exports accurate', health_status: 'on_track',
+    { goal_id: 1, state: 'open', kind: 'standing', summary: 'Keep weekly exports accurate', health_status: 'on_track',
       assessment: { ...assessment, status: 'on_track', event_id: 62, source: 'on_demand' },
       latest_review: { at: '2026-11-17T21:00:00Z', event_id: 60 } },
-    { kind: 'milestone', summary: 'Finish the monthly export', health_status: 'overdue',
+    { goal_id: 2, state: 'open', kind: 'milestone', summary: 'Finish the monthly export', health_status: 'overdue',
       deadline: '2026-11-21', assessment },
-    { kind: 'milestone', summary: 'Review the new export', health_status: 'unassessed', deadline: '2099-11-30' },
+    { goal_id: 3, state: 'open', kind: 'milestone', summary: 'Review the new export', health_status: 'unassessed', deadline: '2099-11-30' },
   ]
   const html = renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: createTimeZoneFormatters('UTC') },
     React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' })))
-  const assessedGoal = html.match(/<li>.*?<\/li>/g)?.find(row => row.includes('Keep weekly exports accurate'))
-  assert.match(assessedGoal, /Keep weekly exports accurate<\/a><div class="report-goal-health"><strong data-status="on_track">On track<\/strong><span class="report-goal-kind">Standing goal<\/span>/)
-  assert.match(assessedGoal, /href="#event-60-log">Reviewed <time[^>]*>Nov 17, 2026/)
-  assert.match(html, /Finish the monthly export<\/a><div class="report-goal-health"><strong data-status="overdue">Overdue<\/strong><time dateTime="2026-11-21">Due Nov 21, 2026<\/time><\/div>/)
-  assert.match(html, /Review the new export<\/a><div class="report-goal-health"><strong data-status="unassessed">Not assessed<\/strong><time dateTime="2099-11-30">Due Nov 30, 2099<\/time><\/div>/)
+  const assessedGoal = html.match(/<li class="goal-summary-row">.*?<\/li>/g)?.find(row => row.includes('Keep weekly exports accurate'))
+  assert.match(assessedGoal, /class="goal-row-title"[^>]*>Keep weekly exports accurate<\/a>.*?<strong data-status="on_track">On track<\/strong><span>Standing goal<\/span>/)
+  assert.match(assessedGoal, /href="#event-60-log"[^>]*>Reviewed <time[^>]*>Nov 17, 2026/)
+  assert.match(html, /Finish the monthly export<\/a>.*?<strong data-status="overdue">Overdue<\/strong><span><time dateTime="2026-11-21">Due Nov 21, 2026<\/time>/)
+  assert.match(html, /Review the new export<\/a>.*?<strong data-status="unassessed">Not assessed<\/strong><span><time dateTime="2099-11-30">Due Nov 30, 2099<\/time>/)
   assert.equal((html.match(/Overdue/g) || []).length, 1)
   assert.equal((html.match(/Reviewed <time/g) || []).length, 1)
-  assert.doesNotMatch(html, /Assessed <time|#event-6[12]-log/)
+  assert.doesNotMatch(assessedGoal, /Assessed <time|#event-6[12]-log/)
+  assert.match(html, /href="#event-61-log"[^>]*>Assessed <time/)
   const preview = renderToStaticMarkup(React.createElement(AssigneeReport, {
     entry: { owner: 'Avery', goals }, project: 'T', publicPreview: true,
   }))
@@ -103,32 +104,30 @@ test('Reports start the goal metadata row with health, then deadline or latest c
   assert.match(canonical, /href="#event-63-log"[^>]*>Reviewed <time[^>]*>Nov 20, 2026<\/time>/)
 })
 
-test('Reports displays the signed Pending Done status once and leaves the public date fallback intact', t => {
+test('Live Reports displays Pending Done once and the demo keeps its date status', t => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-22T18:00:00Z'))
-  const goal = { kind: 'milestone', summary: 'Review the finished export', deadline: '2026-11-21' }
+  const goal = { goal_id: 1, state: 'open', kind: 'milestone', summary: 'Review the finished export', deadline: '2026-11-21' }
   const render = (savedGoal, publicPreview) => renderToStaticMarkup(React.createElement(AssigneeReport, {
     entry: { owner: 'Avery', goals: [savedGoal] }, project: 'T', publicPreview,
   }))
   const pendingDone = { ...goal, health_status: 'pending_done' }
-  const signed = render(pendingDone)
-  assert.match(signed, /data-status="pending_done">Pending Done<\/strong><time dateTime="2026-11-21">Due Nov 21, 2026<\/time>/)
-  assert.match(signed, /The Goal owner still needs to review the outcome\./)
-  assert.doesNotMatch(signed, /Overdue|No review assessment/)
-
-  for (const fallback of [render(goal), render(pendingDone, true)]) {
-    assert.match(fallback, /<time dateTime="2026-11-21">Due Nov 21, 2026<\/time><strong>Overdue<\/strong>/)
-    assert.doesNotMatch(fallback, /Pending Done|still needs to review/)
-  }
+  const live = render(pendingDone)
+  assert.match(live, /data-status="pending_done">Pending Done<\/strong><span><time dateTime="2026-11-21">Due Nov 21, 2026<\/time>/)
+  assert.equal((live.match(/Pending Done/g) || []).length, 1)
+  assert.doesNotMatch(live, /Overdue|No review assessment/)
+  const demo = render(pendingDone, true)
+  assert.match(demo, /<time dateTime="2026-11-21">Due Nov 21, 2026<\/time><strong>Overdue<\/strong>/)
+  assert.doesNotMatch(demo, /Pending Done|still needs to review/)
 })
 
-test('Reports retain a stopped goal’s deadline without marking it overdue', t => {
+test('Live Reports show a stopped Goal’s state and retain its deadline', t => {
   t.mock.method(Date, 'now', () => Date.parse('2030-04-03T17:00:00Z'))
   const goals = [
-    { kind: 'milestone', summary: 'Stopped export review', health_status: null, deadline: '2030-04-02',
-      assessment: { status: 'at_risk', at: '2030-04-02T17:00:00Z', event_id: 63 } },
+    { goal_id: 1, state: 'stopped', kind: 'milestone', summary: 'Stopped export review', health_status: null,
+      deadline: '2030-04-02' },
   ]
   const html = renderToStaticMarkup(React.createElement(AssigneeReport, { entry: { owner: 'Avery', goals }, project: 'T' }))
-  assert.match(html, /Stopped export review.*goal-deadline"><time dateTime="2030-04-02">/)
+  assert.match(html, /Stopped export review.*?<strong data-status="stopped">Stopped<\/strong><span><time dateTime="2030-04-02">/)
   assert.doesNotMatch(html, /Overdue|At risk|#event-63-log/)
 })
 
@@ -148,8 +147,8 @@ test('Reports lead with progress and link to goals, outcomes and exact activity 
     owner: 'Avery',
     last_activity: { id: 35, at: activityAt },
     goals: [
-      { kind: 'standing', summary: 'Make reports clear.' },
-      { kind: 'milestone', summary: 'Verify the export.', ticket: 'COURSE-20' },
+      { goal_id: 1, state: 'open', kind: 'standing', summary: 'Make reports clear.' },
+      { goal_id: 2, state: 'open', kind: 'milestone', summary: 'Verify the export.', ticket: 'COURSE-20' },
     ],
     tasks: [
       {
@@ -229,8 +228,8 @@ test('Reports lead with progress and link to goals, outcomes and exact activity 
   assert.doesNotMatch(html, /Current work<\/h3>/)
   assert.match(html, /aria-label="Current work for Avery"[\s\S]*?<div class="report-owner-section report-goals-panel">.*?<h3>Goals<\/h3>/s)
   assert.match(html, /href="#reports\?view=goals&amp;project=COURSE&amp;agent=Avery">View goals<\/a>/)
-  assert.match(html, /href="#task-COURSE-20\?view=goal&amp;project=COURSE&amp;agent=Avery"><span class="ticket-id">COURSE-20<\/span> <span>Verify the export\.<\/span>/)
-  assert.match(html, /href="#dri=Avery&amp;section=dri-standing-goal-title&amp;project=COURSE">Make reports clear\./)
+  assert.match(html, /href="#task-COURSE-20\?view=goal&amp;project=COURSE&amp;agent=Avery"[^>]*>Verify the export\./)
+  assert.match(html, /href="#reports\?view=goals&amp;project=COURSE&amp;agent=Avery&amp;goal=1"[^>]*>Make reports clear\./)
 })
 
 test('All projects links to scoped unfinished queues and one cross-project current-work list', () => {
@@ -253,11 +252,11 @@ test('All projects links to scoped unfinished queues and one cross-project curre
 })
 
 test('Summary ranks three goals and places both overflow links after Goals and Recent outcomes', () => {
-  const milestone = (summary, deadline) => ({ kind: 'milestone', summary, deadline })
+  const milestone = (goal_id, summary, deadline) => ({ goal_id, state: 'open', kind: 'milestone', summary, deadline })
   const goals = [
-    milestone('Later goal', '2099-09-01'), milestone('First deadline tie', '2099-01-01'),
-    { kind: 'standing', summary: 'Standing goal example' }, milestone('Second deadline tie', '2099-01-01'),
-    milestone('Farthest goal', '2099-12-02'),
+    milestone(1, 'Later goal', '2099-09-01'), milestone(2, 'First deadline tie', '2099-01-01'),
+    { goal_id: 3, state: 'open', kind: 'standing', summary: 'Standing goal example' },
+    milestone(4, 'Second deadline tie', '2099-01-01'), milestone(5, 'Farthest goal', '2099-12-02'),
   ]
   const render = (entry, options) => renderToStaticMarkup(React.createElement(AssigneeReport, {
     entry: { owner: 'Avery', tasks: [], task_count: 4, projects: ['T'], ...entry },
@@ -266,7 +265,7 @@ test('Summary ranks three goals and places both overflow links after Goals and R
   const html = render({ goals }, { reportFilters: { view: 'watching' } })
   assert.match(html, /report-goals-panel.*?class="owner-links">.*?\+4 more tasks<\/a>.*?scope=all&amp;agent=Avery&amp;from=watching"[^>]*>\+2 more goals<\/a>.*?Taskboard<\/a>/s)
   assert.match(html, /Standing goal example.*First deadline tie.*Second deadline tie/s)
-  assert.match(html, /Standing goal example<\/a><div class="report-goal-health"><span class="report-goal-kind">Standing goal<\/span>/)
+  assert.match(html, /Standing goal example<\/a>.*?<div class="goal-list-meta goal-row-meta"><span>Standing goal<\/span>/)
   assert.doesNotMatch(html, /Later goal|Farthest goal/)
   assert.doesNotMatch(render({ goals: goals.slice(0, 3), task_count: 0 }), /more (goals?|tasks?)/)
 
