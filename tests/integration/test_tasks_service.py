@@ -57,6 +57,7 @@ from watches import link_source
 SERVER = str(UUID(int=17))
 INSTALLATION = str(UUID(int=18))
 ORIGIN = "https://tasks.example.test"
+RAFT_API_ORIGIN = "https://raft.example.test"
 BASE = "/tasks"
 CLIENT = "fixture-tasks"
 PORTAL_HEADER = "X-Portal-Upstream-Token"
@@ -155,6 +156,22 @@ class FixtureRaftInstallation(FixtureRaft):
         return super().__call__(upstream)
 
 
+def signed_app(database, provider, *, api_origin=RAFT_API_ORIGIN, session_dir=None,
+               human_session_installation_id=None, **options):
+    """Build a signed fixture without choosing storage or resetting the caller's provider."""
+    options.setdefault("initial_project", ("T", "Taskboard"))
+    return create_app(
+        database, public_url=ORIGIN + BASE, portal_upstream_token=PORTAL_FIXTURE,
+        raft_config={
+            "api_origin": api_origin, "server_id": SERVER, "client_id": CLIENT,
+            "client_secret": "synthetic-fixture-only", "transport": provider,
+            "session_dir": session_dir,
+            "human_session_installation_id": human_session_installation_id,
+        },
+        **options,
+    )
+
+
 class BackendTestCase(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
@@ -243,22 +260,13 @@ class TasksServiceTest(BackendTestCase):
         else:
             yield ["--offline", "--db", str(self.database)]
 
-    def app(self, github=None, session_dir=None, api_origin="https://raft.example.test",
+    def app(self, github=None, session_dir=None, api_origin=RAFT_API_ORIGIN,
             human_session_installation_id=None, **kwargs):
-        kwargs.setdefault("initial_project", ("T", "Taskboard"))
         kwargs.setdefault("postgres_dsn", self.postgres_dsn)
-        app = create_app(
-            None if self.postgres_dsn else self.database,
-            public_url=ORIGIN + BASE, github_reader=github,
-            portal_upstream_token=PORTAL_FIXTURE,
-            raft_config={
-                "api_origin": api_origin,
-                "server_id": SERVER, "client_id": CLIENT,
-                "client_secret": "synthetic-fixture-only", "transport": self.provider,
-                "session_dir": session_dir,
-                "human_session_installation_id": human_session_installation_id,
-            },
-            **kwargs,
+        app = signed_app(
+            None if self.postgres_dsn else self.database, self.provider,
+            github_reader=github, api_origin=api_origin, session_dir=session_dir,
+            human_session_installation_id=human_session_installation_id, **kwargs,
         )
         self.ledger_prepared = True
         return app

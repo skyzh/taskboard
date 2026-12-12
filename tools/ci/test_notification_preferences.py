@@ -80,7 +80,6 @@ from taskboard_server.migrate import PROFILE_SHORT_ROLE, TASKS_DRI, migrate, pos
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
-from tasks_service import create_app
 from tasks_storage import Postgres, SCHEMA_REVISION_TABLE, open_sqlite, write
 from tasks_storage_import import copy_table, import_snapshot
 from tasks_wake_subscriptions import OWNED_READY, has_subscription
@@ -178,19 +177,9 @@ class StorageReplayTest(unittest.TestCase):
         self.board.replay_fyi_writers(self.postgres_app(dsn), lambda: Postgres(dsn))
 
     def postgres_app(self, dsn, **options):
-        options.setdefault("initial_project", ("T", "Taskboard"))
         options.setdefault("portal_reader", True)
         self.board.provider = fixture.FixtureRaft()
-        return create_app(
-            None, public_url=fixture.ORIGIN + fixture.BASE, postgres_dsn=dsn,
-            portal_upstream_token=fixture.PORTAL_FIXTURE,
-            raft_config={
-                "api_origin": "https://raft.example.test", "server_id": fixture.SERVER,
-                "client_id": fixture.CLIENT, "client_secret": "synthetic-fixture-only",
-                "transport": self.board.provider,
-            },
-            **options,
-        )
+        return fixture.signed_app(None, self.board.provider, postgres_dsn=dsn, **options)
 
     def replay(self, app):
         client, _ = self.board.login(app, "Sam")
@@ -210,6 +199,20 @@ class StorageReplayTest(unittest.TestCase):
 
     def test_sqlite(self):
         self.replay(self.board.app(portal_reader=True))
+
+    def test_postgres_fixture_reopens_with_a_fresh_provider_and_keeps_sqlite_separate(self):
+        dsn = self.postgres_fixture()
+        first = self.postgres_app(dsn, initial_project=("NEW", "New Project"))
+        _, actor = self.board.login(first, "Avery")
+        provider = self.board.provider
+        self.assertIn("Avery", provider.issued)
+        reopened = self.postgres_app(dsn, initial_project=None)
+        self.assertIsNot(self.board.provider, provider)
+        self.assertEqual(self.board.provider.issued, set())
+        self.assertEqual(self.board.call(reopened.test_client(), "/api/v1/projects").json["default_project"], "NEW")
+        self.assertEqual(self.board.login(reopened, "Avery")[1], actor)
+        self.assertFalse(self.board.ledger_prepared)
+        self.assertFalse(self.board.database.exists())
 
     def test_postgres_worker_launch_rollups(self):
         dsn = self.postgres_fixture()
