@@ -4,11 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timezone
+from fcntl import flock, LOCK_EX, LOCK_NB
 from functools import partial
 from hashlib import sha256
 from io import StringIO
 import json
 import os
+import runpy
 import sqlite3
 import subprocess
 import sys
@@ -21,6 +23,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from taskboard_cli.ready_checkpoint import disposition, offer_work
+from taskboard_server import sender_stats
 from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate, SenderScope, initialize
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant
 from taskboard_server.managed_ready_operator import _check_run_mode, locked_state, main as managed_ready
@@ -32,6 +35,7 @@ from tasks_core import import_notification_on, timestamp
 from tasks_goal_wake_receipts import receipt as goal_receipt
 from tasks_notification_log import WAKE_SCHEMA
 from tasks_release_info import release_info
+import tasks_runtime_observations as runtime
 from tasks_ring1 import mark_private
 from tasks_storage import open_sqlite, write
 from tasks_wake_subscriptions import GOAL_OCCURRENCES, OWNED_READY
@@ -438,12 +442,33 @@ class ManagedSenderTest(unittest.TestCase):
     def test_server_wide_service_keeps_one_worker_and_journal_per_agent(self):
         self.replay_shared_service_isolation(board_wide=True)
 
+    def test_stats_resumes_after_failure_without_backfilling_or_repeating_a_minute(self):
+        stop = Event()
+        now = datetime(2026, 12, 12, 16, 0, 10, tzinfo=timezone.utc)
+        moments = iter([now, now, now, now, now.replace(minute=3), now.replace(minute=3)])
+        receipts = []
+        sampler = Mock(side_effect=[OSError("private detail"), {"status": "completed"}])
+
+        def report(receipt):
+            receipts.append(receipt)
+            if len(receipts) == 2:
+                stop.set()
+
+        with patch.object(stop, "wait"):
+            sender_stats.run(self.ledger, self.identity.server_id, stop, report,
+                             collect=sampler, clock=lambda: next(moments))
+        self.assertEqual(sampler.call_count, 2)
+        self.assertEqual(receipts, [{"slot": "2026-12-12T16:00:00Z", "status": "failed"},
+                                    {"status": "completed"}])
+
     def test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals(self):
+        self.ledger = self.ledger.resolve()
         app = self.service.app(portal_reader=True)
         root = self.ledger.parent
         scopes = []
         handles = []
-        for number in range(16):
+        owners = []
+        for number in range(17):
             name = f"Fixture-agent-{number}"
             handle = name.lower()
             self.service.provider.people[name] = {
@@ -463,11 +488,72 @@ class ManagedSenderTest(unittest.TestCase):
             scopes.append(Enrollment(identity.subject, PROJECT, journal, "fixture-client", None,
                                      True, True, board_wide=True))
             handles.append(handle)
+            owners.append(owner)
         inodes = {scope.state: scope.state.stat().st_ino for scope in scopes}
         status = root / "status.json"
         denied_detail = "fixture upstream detail"
 
-        def run_service(build, *, identity_timeout=False, counters=False):
+        installation = str(UUID(int=819))
+        settings = {
+            "TASKS_RAFT_SERVER_ID": self.identity.server_id,
+            "TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID": installation,
+            "TASKS_RAFT_CLIENT_ID": "fixture-client", "TASKS_RAFT_CLIENT_SECRET": denied_detail,
+            "TASKS_PROJECT_ROSTER": json.dumps({scope.recipient: name for scope, name in zip(scopes, handles)}),
+            "TASKS_RUNTIME_ENROLLMENTS": json.dumps([
+                {"project": PROJECT, "agent_subject": scope.recipient} for scope in scopes[:8]
+            ]),
+        }
+        at = datetime(2026, 12, 12, 16, 0, 10, tzinfo=timezone.utc)
+        directory_calls = []
+        assignment, lock = root / "minutes.json", root / "release.lock"
+        lock.touch()
+        policy = {"server": self.identity.server_id, "project": PROJECT,
+                  "subjects": [scope.recipient for scope in scopes[:8]],
+                  "from": "2026-12-12T16:01:00Z", "until": "2026-12-12T16:03:00Z"}
+        assignment.write_text(json.dumps(policy))
+        assignment.chmod(0o600)
+
+        def directory(request):
+            with lock.open("rb") as free:
+                flock(free, LOCK_EX | LOCK_NB)
+            directory_calls.append(urlsplit(request.full_url).path)
+            binding = {"server_id": self.identity.server_id, "installation_id": installation}
+            if request.full_url.endswith("/lookup"):
+                return 200, binding
+            if request.full_url.endswith("/installation-token"):
+                return 200, {**binding, "groups": ["agent"], "token_type": "Bearer",
+                             "access_token": "fixture-token", "expires_in": 60}
+            return 200, {**binding, "agents": [
+                {"id": scope.recipient, "status": "active", "activity": "busy"} for scope in scopes
+            ]}
+
+        collect = partial(sender_stats.sample, environ=settings, clock=lambda: at, transport=directory)
+        with self.assertRaises(ValueError):
+            collect(self.ledger, str(UUID(int=820)))
+        self.assertFalse(directory_calls)
+
+        def run_example(release, sampler):
+            config = root / "host.json"
+            secret = root / "fixture-secret"
+            secret.write_text("fixture-secret")
+            secret.chmod(0o600)
+            config.write_text(json.dumps({
+                "ledger": str(self.ledger), "server": self.identity.server_id, "slug": "fixture",
+                "board_wide": True, "scopes": [
+                    {"project": PROJECT, "recipient": scope.recipient, "state": str(scope.state),
+                     "client": scope.client, "secret": str(secret), "goals": True, "batches": True}
+                    for scope in scopes
+                ],
+            }))
+            config.chmod(0o600)
+            host = runpy.run_path(str(ROOT / "examples" / "shared_sender.py"))
+            with patch.object(sender_stats, "run", partial(sender_stats.run, collect=sampler, clock=lambda: at)):
+                self.assertEqual(host["main"]([str(release), "--config", str(config), "--status", str(status),
+                                               "--stats-transfer", str(assignment), str(lock)]), 0)
+
+        def run_service(build, *, identity_timeout=False, counters=False, failure=False):
+            directory_calls.clear()
+            sampler = Mock(side_effect=OSError(denied_detail)) if failure else collect
             release = root / build / "release"
             release.mkdir(parents=True, exist_ok=True)
             manifest = b"fixture artifact"
@@ -490,7 +576,7 @@ class ManagedSenderTest(unittest.TestCase):
 
             def write_status(path, data):
                 snapshots.append(data)
-                if data["active"] == 16:
+                if data["active"] == 17 and data.get("stats", {}).get("status") != "starting":
                     for scope in scopes:
                         with self.assertRaises(BlockingIOError):
                             with locked_state(scope.state, self.ledger):
@@ -509,19 +595,48 @@ class ManagedSenderTest(unittest.TestCase):
             ):
                 timer.start()
                 try:
-                    serve(status, release, self.ledger, self.identity.server_id, "fixture", scopes, stop,
-                          "fixture-secret", transport=transport)
+                    if counters:
+                        with patch("taskboard_server.managed_ready_service.Event", return_value=stop):
+                            run_example(release, sampler)
+                    else:
+                        serve(status, release, self.ledger, self.identity.server_id, "fixture", scopes, stop,
+                              "fixture-secret", transport=transport, stats=sender_stats.run if identity_timeout else None)
                 finally:
                     timer.cancel()
                     timer.join()
             transport.assert_not_called()
             snapshot = snapshots[-1]
-            self.assertEqual((snapshot["commit"], snapshot["enrolled"]), (build, 16))
+            self.assertEqual((snapshot["commit"], snapshot["enrolled"]), (build, 17))
+            if identity_timeout:
+                self.assertEqual(snapshot["stats"], {"status": "identity_failed"})
+                self.assertFalse(directory_calls)
+            elif failure:
+                self.assertEqual(snapshot["stats"]["status"], "failed")
+                self.assertNotIn(denied_detail, json.dumps(snapshots))
+            elif counters and at.minute == 0:
+                self.assertEqual(snapshot["stats"]["status"], "preview")
+                self.assertEqual(snapshot["stats"]["counts"]["preview"], 8)
+                self.assertEqual(snapshot["stats"]["counts"]["recorded"], 0)
+            elif counters:
+                self.assertEqual(snapshot["stats"]["status"], "completed", snapshot["stats"])
+                self.assertEqual(snapshot["stats"]["counts"]["recorded"], 8)
+                self.assertEqual(directory_calls.count("/api/app-installation/agents"), 1)
+                self.assertNotIn(denied_detail, json.dumps(snapshots))
+                with closing(open_sqlite(self.ledger)) as db:
+                    self.assertEqual(db.execute(
+                        "SELECT COUNT(*) FROM runtime_observations WHERE run_id = ?",
+                        (snapshot["stats"]["run_id"],),
+                    ).fetchone()[0], 8)
+                repeat = collect(self.ledger, self.identity.server_id, transfer=(assignment, lock))
+                self.assertEqual(repeat["counts"]["already_sampled"], 8)
+                self.assertEqual(repeat["counts"]["recorded"], 0)
+            else:
+                self.assertNotIn("stats", snapshot)
             if counters:
                 values = snapshot["scheduler_counts"]
                 self.assertEqual(set(values), {"monotonic_ns", "parent_cpu_ns", "events"})
-                self.assertEqual(values["events"]["iterations"], 16)
-                self.assertEqual(values["events"]["ticks"], 16)
+                self.assertEqual(values["events"].get("iterations"), 17, snapshot["scopes"][0])
+                self.assertEqual(values["events"]["ticks"], 17)
                 self.assertTrue(all(type(value) is int for value in values["events"].values()))
                 self.assertNotIn(handles[0], json.dumps(values))
             else:
@@ -537,9 +652,9 @@ class ManagedSenderTest(unittest.TestCase):
                 self.assertNotIn(denied_detail, json.dumps(snapshots))
             else:
                 self.assertCountEqual(calls[1:], [("user", "info", f"@{handle}", "--limit", "1") for handle in handles])
-                self.assertEqual(snapshot["active"], 16)
+                self.assertEqual(snapshot["active"], 17)
                 self.assertTrue(all(row["status"] in {"idle", "awaiting_idle"} for row in snapshot["scopes"]))
-                self.assertEqual(lock_journal.call_count, 16)
+                self.assertEqual(lock_journal.call_count, 17)
             self.assertEqual({path: path.stat().st_ino for path in inodes}, inodes)
 
         def runtime_rows():
@@ -554,7 +669,7 @@ class ManagedSenderTest(unittest.TestCase):
 
         original_build = "a" * 40
         run_service(original_build)
-        running = [("raft_app", original_build, "running")] * 16
+        running = [("raft_app", original_build, "running")] * 17
         self.assertEqual(runtime_rows(), running)
         originals = {path: path.read_bytes() for path in inodes}
         run_service("b" * 40, identity_timeout=True)
@@ -562,6 +677,45 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual({path: path.read_bytes() for path in inodes}, originals)
         run_service(original_build, counters=True)
         self.assertEqual(runtime_rows(), running)
+
+        def standalone():
+            with closing(open_sqlite(self.ledger)) as db, write(db):
+                return sum(runtime.record(db, PROJECT, owner, runtime.timestamp(at), str(UUID(int=821)),
+                                          "thinking", "active; thinking") for owner in owners[:8])
+
+        self.assertEqual(standalone(), 8)
+        run_service(original_build, counters=True, failure=True)
+        at = at.replace(minute=1)
+        assignment.write_text(json.dumps({**policy, "subjects": policy["subjects"][:-1]}))
+        with self.assertRaisesRegex(ValueError, "exact enrolled"):
+            collect(self.ledger, self.identity.server_id, transfer=(assignment, lock))
+        assignment.write_text(json.dumps(policy))
+        self.assertEqual(collect(self.ledger, self.identity.server_id)["counts"]["preview"], 8)
+        original_record = runtime.record_directory
+
+        def interrupted(*args):
+            with lock.open("rb") as probe, self.assertRaises(BlockingIOError):
+                flock(probe, LOCK_EX | LOCK_NB)
+            original_record(*args)
+            raise OSError("rollback")
+
+        with patch.object(runtime, "record_directory", interrupted), self.assertRaisesRegex(OSError, "rollback"):
+            collect(self.ledger, self.identity.server_id, transfer=(assignment, lock))
+        run_service(original_build, counters=True)
+        self.assertEqual(standalone(), 0)  # Count all eight rejected late attempts.
+        at = at.replace(minute=2)
+        run_service(original_build, counters=True)  # Restart retains the original journal identities.
+        at = at.replace(minute=3)
+        result = collect(self.ledger, self.identity.server_id, transfer=(assignment, lock))
+        self.assertEqual(result["status"], "preview")
+        self.assertEqual(standalone(), 8)
+        with closing(open_sqlite(self.ledger)) as db:
+            rows = db.execute("""SELECT slot, COUNT(DISTINCT owner), COUNT(directory_activity),
+                                 COUNT(raft_status) FROM runtime_observations GROUP BY slot ORDER BY slot""")
+            self.assertEqual([tuple(row) for row in rows], [
+                (f"2026-12-12T16:0{minute}:00Z", 8, shared, 8 - shared)
+                for minute, shared in enumerate((0, 8, 8, 0))
+            ])
 
     def test_fresh_server_enrollment_requires_restoring_an_existing_legacy_journal(self):
         self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",

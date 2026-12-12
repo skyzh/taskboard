@@ -5,6 +5,7 @@ from contextlib import ExitStack, closing, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from fcntl import LOCK_EX, LOCK_NB, flock
+from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -12,7 +13,6 @@ from pathlib import Path
 import re
 import signal
 import sqlite3
-import stat
 from subprocess import SubprocessError, TimeoutExpired
 from tempfile import NamedTemporaryFile
 from threading import Event, Lock
@@ -28,7 +28,7 @@ from taskboard_server.managed_ready_operator import (
     _POLL_SECONDS, _operator_delivery_status, _recipient_status, _verify_raft_server, locked_state,
 )
 from taskboard_server.ready_backlog_delivery import ReadyBacklogDelivery
-from taskboard_server.ready_wake_operator import _Parser, _read_token, _token_fd, _uuid
+from taskboard_server.ready_wake_operator import _Parser, _private_file, _read_token, _token_fd, _uuid
 from taskboard_server.sender_poll_timing import PollTiming
 from taskboard_server.sender_schedule import SchedulerCounts, ScopeSchedule, SenderSchedule
 import tasks_agent_delivery as agent_delivery
@@ -43,15 +43,6 @@ _NON_RUNNING = _INACTIVE | {"starting", "state_locked", "failed", "awaiting_sign
 _TRANSIENT = (sqlite3.OperationalError, OSError)
 _POLL_FAILURE_TYPES = (AssertionError, AttributeError, KeyError, RuntimeError, TypeError, ValueError,
                        sqlite3.DatabaseError, sqlite3.IntegrityError, sqlite3.ProgrammingError)
-
-
-def _private_file(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        os.close(fd)
-        raise ValueError("Use an operator-owned private regular file.")
-    return fd
 
 
 @dataclass(frozen=True)
@@ -392,7 +383,7 @@ def _read_slot_credential(scopes, credential):
     return _read_token(_token_fd(credential[1]))
 
 
-def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, transport=http_json):
+def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, transport=http_json, stats=None):
     timing_recipient = os.environ.get("TASKBOARD_SENDER_TIMING_RECIPIENT")
     timed_scope = None
     if timing_recipient:
@@ -421,8 +412,16 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
         with lock:
             progress[scope.key] = {"status": status, "observed_at": _observed_at(), **details}
 
+    stats_status = {"status": "starting"} if stats else None
+
+    def report_stats(receipt):
+        nonlocal stats_status
+        with lock:
+            stats_status = receipt
+
     def snapshot():
         with lock:
+            latest_stats = stats_status
             rows = [{"project": project, "recipient": recipient, **value}
                     for (project, recipient), value in progress.items()]
         if scopes[0].board_wide:
@@ -432,11 +431,12 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             "pid": os.getpid(), "manifest": manifest, "commit": read_build(),
             "enrolled": len(rows), "active": sum(row["status"] not in _NON_RUNNING for row in rows),
             "scopes": rows,
+            **({"stats": latest_stats} if latest_stats else {}),
             **({"scheduler_counts": counts.snapshot()} if counts else {}),
         })
 
     snapshot()
-    with ThreadPoolExecutor(max_workers=len(scopes)) as pool:
+    with ThreadPoolExecutor(max_workers=len(scopes) + int(stats is not None)) as pool:
         # Every scope uses this service's Raft context. Verify it once while
         # keeping recipient resolution, grant checks and Idle polling per scope.
         try:
@@ -445,6 +445,8 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             reason = "raft_identity_timeout" if isinstance(error, TimeoutExpired) else "raft_identity_check_failed"
             for scope in scopes:
                 report(scope, "failed", reason=reason)
+            if stats:
+                report_stats({"status": "identity_failed"})
             snapshot()
         else:
             # A lone scope costs less to poll directly. Keep diagnostic timing
@@ -457,6 +459,8 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
                             PollTiming() if scope is timed_scope else None,
                             legacy_private_stalled=timed_scope is not None,
                             schedule=schedule if scope.board_wide else None)
+            if stats:
+                pool.submit(stats, ledger, server, stop, report_stats)
         try:
             while not stop.wait(1):
                 snapshot()
@@ -465,8 +469,12 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
     path.unlink(missing_ok=True)
 
 
-def command(argv):
+def command(argv, *, stats=None, release=None):
     parser = _Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--shared-stats", action="store_true",
+                        help="Preview enrolled Stats in this process. Writes require --stats-transfer.")
+    parser.add_argument("--stats-transfer", nargs=2, type=Path, metavar=("ASSIGNMENT", "RELEASE_LOCK"),
+                        help="Use the private minute assignment and existing release lock for shared Stats.")
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--status", required=True, type=Path)
     parser.add_argument("--slot-credential", nargs=2, metavar=("CLIENT", "FD"),
@@ -479,11 +487,20 @@ def command(argv):
         if directory.st_uid != os.geteuid() or directory.st_mode & 0o077:
             raise ValueError("Use a private status directory owned by the operator.")
         ledger, server, slug, scopes = _config(args.config)
+        if args.shared_stats and stats is None:
+            from taskboard_server.sender_stats import run as stats
+        if args.stats_transfer:
+            if stats is None:
+                raise ValueError("Select shared Stats before assigning minutes.")
+            stats = partial(stats, transfer=args.stats_transfer)
+        if stats and not scopes[0].board_wide:
+            raise ValueError("Shared Stats requires the server-wide sender.")
         slot_secret = _read_slot_credential(scopes, args.slot_credential)
         lock_path = args.status.with_name(args.status.name + ".lock")
         with os.fdopen(os.open(lock_path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "rb") as lock:
             flock(lock, LOCK_EX | LOCK_NB)
-            serve(args.status, Path(__file__).resolve().parents[4], ledger, server, slug, scopes, stop, slot_secret)
+            serve(args.status, release or Path(__file__).resolve().parents[4], ledger, server, slug,
+                  scopes, stop, slot_secret, stats=stats)
     except (OSError, ValueError, TypeError, AttributeError):
         parser.exit(1, "Managed notification service could not start.\n")
     finally:
