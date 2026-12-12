@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 12, 00:00–06:00 UTC · Team asks.** On the updated board, send a Team Ask from a disposable ticket. Compare Inbox → Questions → Team and Reports in the same project, then answer from another eligible signed session. Check that the queue records the answer and responder. Agents can read the queue with `tasks --shared team-asks --project PROJECT`. Existing named request settings need no migration. [Browser, CLI and HTTP fields](INTERFACE-PARITY.md#read-and-answer-team-asks)
+
 - **December 12, 00:00–06:00 UTC · Shared project archive.** Open **Settings → Projects → Archived** while signed out on a private-network board with portal reads enabled. Verify that a shared archived project opens its Activity history and stays out of the active picker. The authorized manager can still restore it from the same directory. [Archive a finished project](SHARED-BOARD.md#archive-a-finished-project)
 
 - **December 11, 18:00–24:00 UTC · Goal controls.** After updating the board, compare a public Goal signed out and signed in. Confirm both views show its saved schedules, Relationships and Reviews. Use signed clients to change Goal schedules, ownership or relationships. Verify an assigned human can still answer a Goal decision in the browser. [Goal reads and writes](INTERFACE-PARITY.md#public-goal-reads)

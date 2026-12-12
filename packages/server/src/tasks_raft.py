@@ -181,6 +181,11 @@ _ACTIONS = {
         "request_id": "Read one exact Question or Decision by its ID.",
         "count": "Use true to include the count of remaining visible rows.",
     }),
+    "team-asks": _Action("GET", "Read the shared Team ask queue on projects you can see.", optional=_PROJECT | _PAGINATION | {
+        "scope": "Use all to read across visible projects. This is the default.",
+        "state": "Choose open or history. The default is open.",
+        "count": "Use true to include the count of remaining visible rows.",
+    }),
     "acknowledge-ask-recheck": _Action("POST", "Acknowledge a due recheck without changing the original ask.", {
         "cue_key": "Exact due cue key returned by the signed Inbox.",
     }),
@@ -400,7 +405,7 @@ _ACTIONS = {
         **_TASK, "tag": "Tag to change.", "action": "Choose add or remove.",
     }),
     "task": _Action("GET", "Read a task, its current step, handoffs, and any due owner progress prompt.", _TASK),
-    "resolve-ticket-ask": _Action("POST", "Answer a nonblocking Question or older request from its visible ticket.", {
+    "resolve-ticket-ask": _Action("POST", "Answer a Team ask or nonblocking Question from its visible ticket.", {
         **_TASK, "request_id": "Exact request ID from the task.",
     }, {"answer": "Written reply. Required for Other and for older requests without choices.",
         "choice": "A listed option.", "selected_choices": "Selected saved labels encoded as a JSON array.",

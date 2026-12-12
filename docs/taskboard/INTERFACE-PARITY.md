@@ -340,6 +340,40 @@ access checks apply to the list, count, and exact lookup. The shared list
 carries question text, participants, status, and the source ticket. Personal
 reminders and replies stay in the existing Inbox and ticket workflows.
 
+### Read and answer Team asks
+
+Team Ask accepts a written reply. Team Question offers saved choices with the
+usual selection mode. From an owned ticket, use **Send…**, choose **Ask** or
+**Question**, and select **Team**. The request uses the source ticket's project
+and appears in its shared queue. It leaves the ticket's state in place.
+
+Use **Inbox → Questions → Team**, the **Team asks** section in Reports, or the
+signed CLI to find the same requests. Portal readers can see Team asks in their
+visible projects and must sign in to answer.
+
+```sh
+tasks --shared team-asks --project LAB --count
+tasks --shared team-asks --scope all --state history
+tasks --shared resolve-ask LAB-42 123 'I checked the logs and will take this.'
+```
+
+`GET /api/v1/notifications/team-asks` and the signed `team-asks` action accept
+`project` or `scope=all`, `state=open|history`, `limit`, `before` and
+`count=true`. Pass `next_cursor` back unchanged with the same scope and state.
+Signed readers can combine personal and Team Questions with `view=unified`,
+`type=question` and `audience=all` on `/api/v1/notifications/inbox`. The
+default on that route remains the personal view.
+
+For browser compose, `POST /api/v1/tasks/{ticket}/needs-you` takes
+`audience=team`, `kind=ask|attention`, `reason` and `request_key`. Use `attention`
+with `options` and optional `selection_mode` for a Team Question. Both kinds
+accept optional `priority`. Reuse the same key and payload on retry. Use a new
+key if the audience or project changes. The ticket's `ticket_asks` entries
+carry `audience=team` and the saved response. Reply using
+`POST /api/v1/tasks/{ticket}/requests/{id}/resolve` or the signed action
+`resolve-ticket-ask`. The first valid signed answer settles the request. Any
+subsequent eligible reply returns the saved answer, responder and time.
+
 ### Ask priority
 
 On the shared board, use `--priority high|normal|low` with `raise-attention`

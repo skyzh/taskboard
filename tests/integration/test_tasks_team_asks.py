@@ -1,0 +1,224 @@
+"""Replay Team requests with verified sessions on each shared storage engine."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from threading import Barrier
+from unittest.mock import Mock, patch
+
+import test_tasks_service as service
+from tasks_browser_push import Configuration
+import tasks_projects as projects
+from tasks_storage import write
+
+
+TEAM_QUEUE = "/api/v1/notifications/team-asks"
+INBOX = "/api/v1/notifications/inbox"
+PERSONAL_REQUESTS = "/api/v1/notifications/requests"
+
+
+class TeamAsksTest(service.BackendTestCase):
+    def setUp(self):
+        self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        self.app = self.board.app(
+            portal_reader=True, project_admin_subject=self.board.provider.people["Sam"]["sub"],
+            browser_push_config=Configuration("fixture-public-key", Mock()),
+        )
+        self.owner, self.owner_id = self.board.login(self.app, "Avery")
+        self.agent, self.agent_id = self.board.login(self.app, "Blake")
+        self.human, self.human_id = self.board.login(self.app, "Sam")
+        self.other, self.other_id = self.board.login(self.app, "Quinn")
+        self.portal = self.app.test_client()
+        self.call, self.action = self.board.call, self.board.action
+
+    def ticket(self, title, project="T"):
+        return self.action(self.owner, "create-task", {
+            "project": project, "title": title, "step": "Check the sample.",
+        })["receipt"].split()[0]
+
+    def send(self, ticket, body, *, status=200):
+        return self.call(self.owner, f"/api/v1/tasks/{ticket}/needs-you", method="POST", status=status,
+                         json=body).json
+
+    def queue(self, client, *, status=200, **filters):
+        return self.call(client, TEAM_QUEUE, status=status, query_string={"count": "true", **filters}).json
+
+    def inbox(self, client, **filters):
+        return self.call(client, INBOX, query_string={
+            "view": "unified", "type": "question", "project": "T", "count": "true", **filters,
+        }).json
+
+    def membership(self, principal, allowed):
+        self.call(self.human, "/api/v1/projects/LAB/ring1", method="PUT",
+                  json={"principal": principal, "allowed": allowed})
+
+    def test_compose_retry_queue_and_personal_inbox_stay_distinct(self):
+        ticket = self.ticket("Choose the sample format")
+        draft = {"kind": "attention", "audience": "team", "reason": "Which sample format?",
+                 "options": ["CSV", "JSON"], "selection_mode": "single", "priority": "high",
+                 "request_key": "sample-format"}
+        with patch("tasks_browser_push.Delivery.submit") as push:
+            question = self.send(ticket, draft)
+            self.assertEqual(self.send(ticket, draft), question)
+            self.send(ticket, {**draft, "reason": "Which archived format?"}, status=409)
+            self.send(ticket, {**draft, "audience": "person", "recipient": self.human_id}, status=409)
+            ask = self.send(ticket, {
+                "kind": "ask", "audience": "team", "reason": "What did you check?", "request_key": "sample-checks",
+            })
+            push.assert_not_called()
+            person = self.send(ticket, {
+                "kind": "attention", "recipient": self.human_id, "reason": "Which personal sample?",
+                "options": ["Small", "Large"], "selection_mode": "single", "request_key": "personal-sample",
+            })
+            push.assert_called_once()
+
+        self.assertEqual([row["id"] for row in self.inbox(self.human)["items"]], [person["id"]])
+        self.assertEqual(self.inbox(self.other)["items"], [])
+        first = self.queue(self.human, project="T", state="open", limit=1)
+        row, = first["items"]
+        self.assertEqual(first["actionable_count"], 2)
+        self.assertEqual((row["id"], row["kind"], row["type"], row["audience"]),
+                         (question["id"], "request", "question", "team"))
+        self.assertEqual((row["item"]["task_key"], row["item"]["reason"]), (ticket, draft["reason"]))
+        signed = self.action(self.agent, "team-asks", query_string={
+            "project": "T", "state": "open", "limit": 1, "count": "true",
+        })
+        signed.pop("next_step", None)
+        self.assertEqual(signed, first)
+        second = self.queue(self.human, project="T", state="open", limit=1, before=first["next_cursor"])
+        self.assertEqual([row["id"] for row in second["items"]], [ask["id"]])
+        self.assertIsNone(second["next_cursor"])
+        combined = self.inbox(self.human, audience="all")
+        self.assertEqual(combined["actionable_count"], 3)
+        self.assertCountEqual([item["id"] for item in combined["items"]], [question["id"], ask["id"], person["id"]])
+        self.assertEqual(next(item for item in combined["items"] if item["id"] == question["id"]), row)
+        self.assertEqual([item["id"] for item in self.call(self.human, PERSONAL_REQUESTS).json["items"]], [person["id"]])
+
+    def test_public_portal_and_restricted_membership_apply_to_reads_and_answers(self):
+        self.call(self.human, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Restricted sample project", "visibility": "ring1",
+        })
+        for principal in (self.owner_id, self.other_id):
+            self.membership(principal, True)
+        public = self.ticket("Public sample")
+        restricted = self.ticket("Restricted sample", "LAB")
+        draft = {"kind": "attention", "audience": "team", "reason": "Which format?",
+                 "options": ["CSV", "JSON"], "selection_mode": "single", "request_key": "sample-format"}
+        public_id = self.send(public, draft)["id"]
+        restricted_id = self.send(restricted, draft)["id"]
+        self.assertEqual(self.portal.get(service.BASE + TEAM_QUEUE, base_url=service.ORIGIN).status_code, 403)
+        public_feed = self.queue(self.portal, scope="all", state="open")
+        self.assertEqual(public_feed["actionable_count"], 1)
+        self.assertEqual([row["id"] for row in public_feed["items"]], [public_id])
+        self.assertEqual(self.queue(self.other, scope="all", state="open")["actionable_count"], 2)
+        for outsider in (self.portal, self.agent):
+            self.queue(outsider, project="LAB", status=404)
+            self.call(outsider, f"/api/v1/tasks/{restricted}", status=404)
+
+        path = f"/api/v1/tasks/{public}"
+        portal_request, = self.call(self.portal, path).json["ticket_asks"]
+        signed_request, = self.call(self.other, path).json["ticket_asks"]
+        self.assertEqual((portal_request["id"], portal_request["audience"], portal_request["project"]),
+                         (public_id, "team", "T"))
+        self.assertFalse(portal_request["can_resolve"])
+        self.assertFalse(signed_request["assigned_to_viewer"])
+        self.assertTrue(signed_request["can_resolve"])
+        self.call(self.portal, f"{path}/requests/{public_id}/resolve", method="POST", status=401, json={"choice": "CSV"})
+
+        self.membership(self.other_id, False)
+        self.assertEqual(self.queue(self.other, scope="all", state="open")["actionable_count"], 1)
+        answer = {"id": restricted, "request_id": restricted_id, "choice": "CSV"}
+        self.call(self.other, f"/api/v1/tasks/{restricted}/requests/{restricted_id}/resolve", method="POST", status=404,
+                  json={"choice": "CSV"})
+        self.action(self.agent, "resolve-ticket-ask", answer, status=404)
+        self.membership(self.agent_id, True)
+        saved = self.action(self.agent, "resolve-ticket-ask", answer)
+        self.assertEqual((saved["answer_choice"], saved["resolved_by"]), ("CSV", self.agent_id))
+        self.membership(self.agent_id, False)
+        self.action(self.agent, "resolve-ticket-ask", answer, status=404)
+
+    def test_browser_and_signed_agent_receive_the_same_first_answer(self):
+        ticket = self.ticket("On-call sample triage")
+        wrong_ticket = self.ticket("Unrelated sample")
+        before = self.board.task_event(self.owner, ticket)
+        ask_id = self.send(ticket, {
+            "kind": "ask", "audience": "team", "reason": "What did you check?", "request_key": "sample-checks",
+        })["id"]
+        suffix = f"/requests/{ask_id}/resolve"
+        browser_path = f"/api/v1/tasks/{ticket}{suffix}"
+        human_answer = "I checked the sample with the browser."
+        agent_answer = "I checked the sample with the signed client."
+        agent_body = {"id": ticket, "request_id": ask_id, "answer": agent_answer}
+        self.call(self.human, browser_path, method="POST", status=400, json={"answer": "  "})
+        self.call(self.human, f"/api/v1/tasks/{wrong_ticket}{suffix}", method="POST", status=404,
+                  json={"answer": human_answer})
+        barrier = Barrier(2, timeout=10)
+
+        def answer(client, path, body):
+            barrier.wait()
+            return self.call(client, path, method="POST", json=body).json
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            human = pool.submit(answer, self.human, browser_path, {"answer": human_answer})
+            agent = pool.submit(answer, self.agent, "/api/v1/raft/resolve-ticket-ask", agent_body)
+            receipt = human.result()
+            signed = agent.result()
+        signed.pop("next_step", None)
+        self.assertEqual(signed, receipt)
+        self.assertIn((receipt["resolved_by"], receipt["answer"]), {
+            (self.human_id, human_answer), (self.agent_id, agent_answer),
+        })
+        self.assertTrue(receipt["handled_at"])
+        signed_retry = self.action(self.agent, "resolve-ticket-ask", agent_body)
+        signed_retry.pop("next_step", None)
+        self.assertEqual(signed_retry, receipt)
+        self.assertEqual(self.call(self.human, browser_path, method="POST", json={"answer": human_answer}).json, receipt)
+        self.assertEqual(self.queue(self.human, project="T", state="open")["actionable_count"], 0)
+        history, = self.queue(self.human, project="T", state="history")["items"]
+        self.assertEqual(history["id"], ask_id)
+        self.assertEqual(history["item"]["resolved_by"], receipt["resolved_by"])
+        self.assertEqual(history["item"]["answer"], receipt["answer"])
+        settled, = self.call(self.human, f"/api/v1/tasks/{ticket}").json["ticket_asks"]
+        self.assertEqual(settled["resolved_by"], receipt["resolved_by"])
+        self.assertFalse(settled["can_resolve"])
+        self.assertEqual(self.board.task_event(self.owner, ticket), before)
+
+    def test_team_scope_survives_a_move_without_affecting_human_attention_or_archive(self):
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "T", "Taskboard", self.human_id)
+        self.call(self.human, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Public lab", "dri": self.human_id,
+        })
+        self.call(self.human, "/api/v1/schedules/maintenance", method="POST", json={"project": "LAB", "state": "paused"})
+        ticket = self.ticket("Move the finished sample")
+        personal_ticket = self.ticket("Pick a personal sample")
+        sampled = datetime.now(timezone.utc) - timedelta(minutes=10)
+        at = sampled.strftime("%Y-%m-%dT%H:%M:%SZ")
+        with patch("tasks_core.timestamp", return_value=at):
+            self.send(personal_ticket, {
+                "kind": "attention", "recipient": self.human_id, "reason": "What format?", "options": ["CSV"],
+                "request_key": "personal-format",
+            })
+        stats = "/api/v1/stats?project=T&period=hour"
+        prior = self.call(self.human, stats).json["human_attention"]
+        self.assertEqual(prior["questions_asked"], {"count": 1, "status": "recorded"})
+        draft = {"kind": "ask", "audience": "team", "reason": "What did triage find?", "request_key": "triage-sample"}
+        with patch("tasks_core.timestamp", return_value=at):
+            ask = self.send(ticket, draft)["id"]
+        self.assertEqual(self.call(self.human, stats).json["human_attention"], prior)
+
+        moved = self.call(self.human, f"/api/v1/tasks/{ticket}/project", method="POST", json={"project": "LAB"}).json["key"]
+        self.send(moved, draft, status=409)
+        self.assertEqual(self.queue(self.human, scope="all", state="open")["items"], [])
+        for reference in (ticket, moved):
+            path = f"/api/v1/tasks/{reference}"
+            self.assertNotIn("ticket_asks", self.call(self.human, path).json)
+            self.call(self.human, f"{path}/requests/{ask}/resolve", method="POST", status=404, json={"answer": "Checked."})
+
+        for transition in ("start", "done"):
+            self.action(self.owner, "advance-task", {"id": moved, "transition": transition, "note": "Check the result."})
+        archive = "/api/v1/projects/LAB/archive"
+        self.assertEqual(self.call(self.human, archive).json["blockers"], [])
+        self.call(self.human, archive, method="POST", json={})
