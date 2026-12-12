@@ -1,8 +1,9 @@
 import React from 'react'
+import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import { projectFilters, projectHref, projectTitle } from './projectScope.js'
-import { profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
+import { eventHref, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 
 function Sources({ tickets, project }) {
@@ -49,6 +50,39 @@ function Rows({ title, items, project, decision = false }) {
   </>
 }
 
+function Delivery({ delivery, project }) {
+  const { formatTimestamp } = useTimeZone()
+  const { status, observed_at, exceptions = [] } = delivery || {}
+  const count = exceptions.length
+  const labels = {
+    current: 'Delivery · Current',
+    no_delivery_due: 'Delivery · No delivery due',
+    stopped: 'Delivery stopped for affected recipients',
+  }
+  const summary = status === 'exceptions' && count ? 'Delivery' : labels[status] || 'Delivery · Unknown'
+  const line = <>
+    {summary}
+    {count > 0 && <> · {count} {count === 1 ? 'exception' : 'exceptions'}</>}
+    {observed_at && <> · Last observed <time dateTime={observed_at}>{formatTimestamp(observed_at)}</time></>}
+    {(status === 'stopped' || count > 0) && ' · Operator Lens'}
+  </>
+  if (!count) return <div>{line}</div>
+  return <details>
+    <summary>{line}</summary>
+    {exceptions.map(item => <div className="briefing-row" key={item.ticket}>
+      <div className="briefing-owner">
+        {item.status === 'accepted_awaiting_start' ? 'Accepted, awaiting start' : 'Acceptance unconfirmed'}
+        {item.observed_at && <time dateTime={item.observed_at}>{formatTimestamp(item.observed_at)}</time>}
+      </div>
+      <div>
+        <TaskLink reference={item.ticket} detailHref={projectHref(taskHref(undefined, item.ticket), project || 'all')} />
+        {item.event_id && <> · <BoardLink href={eventHref(item.event_id)} aria-label={'View evidence for ' + item.ticket}>View evidence</BoardLink></>}
+        {item.retry_at && <div>Next retry <time dateTime={item.retry_at}>{formatTimestamp(item.retry_at)}</time></div>}
+      </div>
+    </div>)}
+  </details>
+}
+
 export default function TeamBriefing({ revision, project, projects, enabled = true }) {
   const resource = useResource(enabled ? queryPath('/team-briefing', projectFilters(project)) : null, revision)
   const { data } = resource
@@ -62,6 +96,7 @@ export default function TeamBriefing({ revision, project, projects, enabled = tr
         <time dateTime={data.observed_at}>{formatTimestamp(data.observed_at)}</time>
         {' · '}{data.partial ? 'Partial coverage' : 'Complete coverage'}
       </div>
+      <Delivery delivery={data.delivery} project={project} />
       <Rows title="Needs you" items={data.decisions} project={project} decision />
       <Rows title="Nonblocking questions" items={data.questions} project={project} />
       <Rows title="Next across the team" items={data.actions} project={project} />

@@ -5366,3 +5366,37 @@ test('Goals keeps the Agent filter on empty lists and every Reports entry path',
     fixture.resources = {}
   }
 })
+
+test('Team briefing separates delivery evidence from work dependencies', () => {
+  const path = queryPath('/team-briefing', { project: 'T' })
+  const observed_at = '2026-12-12T21:00:00Z'
+  const render = delivery => {
+    fixture.resources[path] = { data: {
+      observed_at, delivery, actions: [], decisions: [], questions: [], owners: [], timed: [],
+      conditional: [{ ticket: 'T-2', waiting_for: ['T-1'], releases: [], release_count: 0 }],
+    } }
+    return renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
+  }
+  try {
+    assert.match(render(), /Delivery · Unknown/)
+    for (const [status, label] of [['unknown', 'Unknown'], ['current', 'Current'], ['no_delivery_due', 'No delivery due']]) {
+      const html = render({ status, observed_at, exceptions: [] })
+      assert.ok(html.includes('Delivery · ' + label))
+      assert.doesNotMatch(html, /<details/)
+      assert.match(html, /Waiting for.*#task-T-1\?project=T/)
+    }
+    assert.match(render({ status: 'stopped' }), /Delivery stopped for affected recipients.*Lens.*Waiting for/)
+    const exceptions = [
+      { ticket: 'T-2', status: 'acceptance_unconfirmed', observed_at, event_id: 42, retry_at: '2026-12-12T21:05:00Z' },
+      { ticket: 'T-3', status: 'accepted_awaiting_start', observed_at: null, event_id: null, retry_at: null },
+    ]
+    assert.match(render({ status: 'unknown', exceptions }), /Unknown · 2 exceptions.*Acceptance unconfirmed/)
+    const html = render({ status: 'exceptions', observed_at, exceptions })
+    assert.match(html, /<summary>Delivery · 2 exceptions.*<\/summary>/)
+    assert.match(html, /Acceptance unconfirmed.*#task-T-2\?project=T.*#event-42-log.*Next retry.*21:05:00Z/)
+    assert.match(html, /Accepted, awaiting start.*#task-T-3\?project=T/)
+    assert.doesNotMatch(html, /event-null|Invalid Date|1970-/)
+  } finally {
+    delete fixture.resources[path]
+  }
+})
