@@ -57,7 +57,7 @@ function InboxPageStatus({ page, label, heading }) {
     page.retry()
   }
 
-  return <ResourceStatus resource={{ ...page, retry }} label={label} />
+  return (page.error || page.retryError) && <ResourceStatus resource={{ ...page, retry }} label={label} />
 }
 
 function readActivePage(page) {
@@ -326,6 +326,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const openHeading = useRef(null)
   const deferredHeading = useRef(null)
   const historyHeading = useRef(null)
+  const activeLabel = teamOnly ? 'team asks' : 'your inbox'
   const activeItems = (active.data?.items || []).filter(row => (active.pending && !active.error) || !readKeys.includes(row.key))
   const visibleNotice = notice && !notice.awaitingRefresh ? notice : null
   useEffect(() => {
@@ -387,14 +388,11 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
         const page = historical ? history : active
         const rows = historical ? history.data?.items || [] : activeItems.filter(row => row.state === state)
         const heading = historical ? historyHeading : state === 'open' ? openHeading : deferredHeading
-        const showActiveStatus = state === (teamOnly ? 'open' : 'deferred')
-        const pageStatus = historical || showActiveStatus
-          ? <InboxPageStatus page={page} heading={historical ? historyHeading : openHeading}
-              label={historical ? 'inbox history' : teamOnly ? 'team asks' : 'your inbox'} />
-          : null
+        const initialRead = (historical || state === 'open') && !page.data && !page.error && !page.retryError
         return (
           <section className="unified-inbox-section" data-state={state} aria-label={label} key={state}>
             <h2 ref={heading} tabIndex={-1}>{label}</h2>
+            {initialRead && <ResourceStatus resource={page} label={historical ? 'inbox history' : activeLabel} />}
             {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{teamOnly
               ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
@@ -403,10 +401,11 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
                 allowQuestionReply={allowQuestionReply} />)}
             </ol>}
             {historical && <LoadMore page={history} label="history items" />}
-            {pageStatus}
           </section>
         )
       })}
+      <InboxPageStatus page={active} heading={openHeading} label={activeLabel} />
+      <InboxPageStatus page={history} heading={historyHeading} label="inbox history" />
     </section>
   )
 }
