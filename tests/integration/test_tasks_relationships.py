@@ -31,6 +31,21 @@ class RelationshipTest(fixtures.BackendTestCase):
     def save(self, key="T-1", client=None, status=200, **fields):
         return self.board.action(client or self.owner, "save-relationship", {"id": key, **fields}, status=status)
 
+    def test_removed_identity_cannot_edit_or_remove_a_replacement_after_restart(self):
+        old = self.save(target_id="T-2", kind="part_of")["relationship"]["id"]
+        removal = {"id": "T-1", "relationship_id": old}
+        self.board.action(self.owner, "remove-relationship", removal)
+        self.board.provider = fixtures.FixtureRaft()
+        reopened = self.board.app(
+            portal_reader=True, project_roster={self.board.provider.people["Avery"]["sub"]: "Avery"},
+        )
+        owner, _ = self.board.login(reopened, "Avery")
+        replacement = self.save(client=owner, target_id="T-3", kind="depends_on")["relationship"]
+        self.save(client=owner, relationship_id=old, kind="supported_by", status=404)
+        self.board.action(owner, "remove-relationship", removal, status=404)
+        self.assertNotEqual(replacement["id"], old)
+        self.assertEqual(self.detail("T-1", owner)["relationships"], [replacement])
+
     def test_hierarchy_removal_and_peer_links_are_independent_of_waits(self):
         first = self.save(target_id="T-2", kind="part_of")["relationship"]
         self.save(key="T-2", target_id="T-3", kind="part_of")
