@@ -30,6 +30,7 @@ AGENT_API_USAGE = "0004_agent_api_usage"
 WATCHED_FYI = "0005_watched_fyi"
 EVENTS_TASK_CURRENT = "0006_events_task_current"
 TASKS_DRI = "0007_tasks_dri"
+RELATIONSHIP_KINDS = "0008_relationship_kinds"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -326,14 +327,42 @@ def require_tasks_dri_index(connection):
         raise ValueError("Taskboard revision 0007 requires the exact tasks_dri index.")
 
 
+def require_relationship_kinds(connection):
+    """Recognize only the expanded kind constraint from the next release."""
+    kinds = ("related_to", "supported_by", "originated_from", "part_of", "depends_on")
+    if connection.dialect.name == "sqlite":
+        definition = connection.exec_driver_sql(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'task_relationships'"
+        ).scalar()
+        valid = definition and f"CHECK (kind IN {kinds})" in definition
+    else:
+        definition = connection.exec_driver_sql("""
+            SELECT pg_get_constraintdef(oid) FROM pg_constraint
+            WHERE conrelid = to_regclass('task_relationships') AND conname = 'task_relationships_kind_check'
+              AND contype = 'c' AND convalidated
+        """).scalar()
+        values = ", ".join(f"'{kind}'::text" for kind in kinds)
+        valid = definition == f"CHECK ((kind = ANY (ARRAY[{values}])))"
+    if not valid:
+        raise ValueError("Taskboard revision 0008 requires the expanded relationship kinds.")
+
+
+def compatible_relationship_revision(report):
+    return (report["target_revision"] == TASKS_DRI
+            and report["recorded_revision"] == report["recognized_revision"] == RELATIONSHIP_KINDS)
+
+
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
-    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI) and recognized == WATCHED_FYI:
+    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS) and recognized == WATCHED_FYI:
         require_current_events_index(connection)
         recognized = EVENTS_TASK_CURRENT
-    if recorded == TASKS_DRI and recognized == EVENTS_TASK_CURRENT:
+    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS) and recognized == EVENTS_TASK_CURRENT:
         require_tasks_dri_index(connection)
         recognized = TASKS_DRI
+    if recorded == RELATIONSHIP_KINDS and recognized == TASKS_DRI:
+        require_relationship_kinds(connection)
+        recognized = RELATIONSHIP_KINDS
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -369,12 +398,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             return
 
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
+        applied = current if compatible_relationship_revision(report) else target
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

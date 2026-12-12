@@ -340,6 +340,38 @@ def replay_events_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_relationship_successor(test, restart, engine):
+    import tasks_relationships
+
+    restart()
+    with engine.begin() as connection:
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"),
+                           {"revision": migrations.RELATIONSHIP_KINDS})
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the expanded relationship kinds"):
+            restart(schema_startup=policy)
+
+    with engine.begin() as connection:
+        kinds = "('related_to', 'supported_by', 'originated_from', 'part_of', 'depends_on')"
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("DROP TABLE task_relationships")
+            for statement in tasks_relationships.SCHEMA:
+                connection.exec_driver_sql(statement.replace("('related_to', 'supported_by')", kinds))
+        else:
+            connection.exec_driver_sql("ALTER TABLE task_relationships DROP CONSTRAINT task_relationships_kind_check")
+            connection.exec_driver_sql(f"ALTER TABLE task_relationships ADD CHECK (kind IN {kinds})")
+        connection.exec_driver_sql(
+            "INSERT INTO task_relationships (source, target, kind) VALUES ('task:1', 'task:2', 'part_of')"
+        )
+    for policy in ("auto", "validate-only"):
+        restart(schema_startup=policy)
+        test.assertEqual(migrate(engine), {"target_revision": TASKS_DRI,
+                                          "recorded_revision": migrations.RELATIONSHIP_KINDS,
+                                          "recognized_revision": migrations.RELATIONSHIP_KINDS})
+        with engine.connect() as connection:
+            test.assertEqual(connection.exec_driver_sql("SELECT kind FROM task_relationships").scalar(), "part_of")
+
+
 def replay_tasks_dri_migration(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
     title = "Read the same ticket after the owner index migration"
@@ -662,6 +694,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True, **options)
 
         replay_events_index_migration(self, self.board, restart, self.engine)
+
+    def test_sqlite_preserves_the_relationship_successor(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_relationship_successor(self, restart, self.engine)
 
     def test_sqlite_installs_or_adopts_the_exact_tasks_dri_index(self):
         def restart(**options):
