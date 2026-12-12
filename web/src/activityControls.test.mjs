@@ -173,6 +173,19 @@ before(async () => {
   } = module.exports)
 })
 
+function directForm(tree) {
+  return React.Children.toArray(tree.props.children).find(child => child.type === 'form')
+}
+
+test('form lookup selects the first direct form and leaves absent controls absent', () => {
+  const nested = React.createElement('div', null, React.createElement('form'))
+  const parent = (...children) => React.createElement('section', null, ...children)
+  assert.equal(directForm(parent(nested)), undefined)
+  const first = React.createElement('form', { id: 'first' })
+  const second = React.createElement('form', { id: 'second' })
+  assert.equal(directForm(parent(nested, first, second)).props.id, 'first')
+})
+
 test('Knowledge areas show configured project names and preserve their index links', () => {
   const path = '/knowledge/areas'
   const areas = [
@@ -1883,7 +1896,7 @@ test('goal work uses an exact occurrence and retains its receipt in signed Inbox
       fixture.captureEffect = () => {}
       try {
         const fields = element.type(element.props)
-        return React.Children.toArray(fields.props.children).find(child => child.type === 'form')
+        return directForm(fields)
       } finally {
         delete fixture.directIds
         delete fixture.refs
@@ -3794,7 +3807,7 @@ test('Knowledge staging sends the selected Review and uses the returned receipt'
     assert.match(markup, /Proposed replacement brief/)
     assert.doesNotMatch(markup, /type="url"|source_event/)
     fixture.state = [' T-1323 ', ' Keep the original samples.\n\nSet the new baseline. ']
-    const form = React.Children.toArray(StageKnowledgeForm(props).props.children).find(child => child.type === 'form')
+    const form = directForm(StageKnowledgeForm(props))
     await form.props.onSubmit({ preventDefault() {} })
     assert.deepEqual(sent, [{
       path: '/tasks/COURSE-7/knowledge-stage',
@@ -3983,7 +3996,7 @@ test('closing a task submits its reason and optional related ticket and retains 
   fixture.onSetState = value => updates.push(value)
   function form(reason, related, saving = false) {
     fixture.state = [reason, related, saving, null]
-    return React.Children.toArray(TaskClosure(props).props.children).find(child => child.type === 'form')
+    return directForm(TaskClosure(props))
   }
   try {
     await form('   ', 'COURSE-1').props.onSubmit(event)
@@ -4026,7 +4039,7 @@ test('editing task details sends only changed fields and keeps the draft if the 
   fixture.onSetState = value => updates.push(value)
   function form(draft, reason) {
     fixture.state = [draft, reason, false, null]
-    return React.Children.toArray(TaskDetailsEdit(props).props.children).find(child => child.type === 'form')
+    return directForm(TaskDetailsEdit(props))
   }
   try {
     await form({ brief: '' }, ' ').props.onSubmit(event)
@@ -4061,7 +4074,7 @@ test('title edits submit longer titles intact and preserve unchanged older title
     fixture.state = [draft, 'Clarify the scope.', false, null]
     const markup = renderToStaticMarkup(React.createElement(TaskDetailsEdit, props))
     fixture.state = [draft, 'Clarify the scope.', false, null]
-    const form = React.Children.toArray(TaskDetailsEdit(props).props.children).find(child => child.type === 'form')
+    const form = directForm(TaskDetailsEdit(props))
     await form.props.onSubmit(event)
     return markup
   }
@@ -4143,7 +4156,7 @@ test('project move uses the current ticket key and retains the selection when th
   fixture.onSetState = value => updates.push(value)
   function form(project, moving) {
     fixture.state = [project, moving, null]
-    return React.Children.toArray(TaskProjectMove(props).props.children).find(child => child.type === 'form')
+    return directForm(TaskProjectMove(props))
   }
   const event = { preventDefault() {} }
   try {
@@ -4244,7 +4257,7 @@ test('ownership forms post allowed changes and keep the reason and owner after f
   function form(action, draftOwner, draftReason) {
     fixture.state = [true, '', draftOwner, draftReason, false, null]
     const screen = TaskOwnership(props(action))
-    return React.Children.toArray(screen.props.children).find(child => child.type === 'form')
+    return directForm(screen)
   }
   const event = { preventDefault() {} }
   try {
@@ -4481,7 +4494,7 @@ test('text and workflow confirmations each add only their own override in either
   }
   function form(warning = null) {
     fixture.state = ['', note, 'ticket', '', '', '', false, warning, reason]
-    return React.Children.toArray(TaskTransition(props).props.children).find(child => child.type === 'form')
+    return directForm(TaskTransition(props))
   }
   function confirm(warning) {
     const feedbackNode = React.Children.toArray(form(warning).props.children)
@@ -4614,7 +4627,7 @@ test('ticket status controls submit the chosen transition and require an unblock
   fixture.request = async (path, options) => { sent.push({ path, ...options }) }
   function form(action, note, waitKind, target, recheck = '', reason = '') {
     fixture.state = [action, note, waitKind, target, recheck, reason, false, null, '', null, false]
-    return React.Children.toArray(TaskTransition(props).props.children).find(child => child.type === 'form')
+    return directForm(TaskTransition(props))
   }
   try {
     fixture.state = ['wait']
@@ -4659,7 +4672,7 @@ test('recording a Decision sends the choice, rationale and next change to ticket
     assert.match(markup, /Rationale and what changes next/)
     fixture.directIds = ['decision']
     fixture.state = [' Use CSV. ', ' Consumers need a flat format. Update the export. ', ' https://example.test/evidence ']
-    const form = React.Children.toArray(TaskActivityUpdate(props).props.children).find(child => child.type === 'form')
+    const form = directForm(TaskActivityUpdate(props))
     await form.props.onSubmit({ preventDefault() {} })
     assert.deepEqual(sent, [{ path: '/tasks/COURSE-7/activity/decision', method: 'POST',
       body: { note: 'Use CSV.', details: 'Consumers need a flat format. Update the export.',
@@ -4683,7 +4696,7 @@ test('confirming a blocker retains the exact waiting event and offers no overrid
   try {
     fixture.directIds = ['evidence']
     fixture.state = [' Export verified. ', '', ' https://example.test/check ']
-    const form = React.Children.toArray(TaskActivityUpdate(props).props.children).find(child => child.type === 'form')
+    const form = directForm(TaskActivityUpdate(props))
     await form.props.onSubmit({ preventDefault() {} })
     assert.deepEqual(sent, [{ path: '/tasks/COURSE-7/confirm-blocker', method: 'POST',
       body: { note: 'Export verified.', wait_event: 41, url: 'https://example.test/check' },
@@ -4729,7 +4742,6 @@ test('a lost decision response checks the same request and unlocks a retry only 
   const changedTask = { ...task, event_id: 43, state: 'ready', waiting_on: null, decision_request_id: null }
   const newRequest = { ...task, event_id: 44, decision_request_id: 44 }
   const event = { preventDefault() {} }
-  const form = tree => React.Children.toArray(tree.props.children).find(child => child.type === 'form')
 
   for (const scenario of ['open', 'open-other', 'answered', 'closed', 'superseded-after-open']) {
     const other = scenario === 'open-other'
@@ -4769,7 +4781,7 @@ test('a lost decision response checks the same request and unlocks a retry only 
     }
 
     try {
-      const original = form(render(task))
+      const original = directForm(render(task))
       await original.props.onSubmit(event)
       const checking = updates.at(-1)
       assert.equal(checking.status, 'checking')
@@ -4812,7 +4824,7 @@ test('a lost decision response checks the same request and unlocks a retry only 
         assert.match(verifying, /Checking whether your answer was recorded/)
         assert.match(verifying, />My answer<\/textarea>/)
         assert.doesNotMatch(verifying, /Retry recording/)
-        await form(view).props.onSubmit(event)
+        await directForm(view).props.onSubmit(event)
         assert.equal(sent.length, 2)
         const stopSuperseded = checkSupersededReceipt()
         assert.equal(sent[2].path, '/tasks/COURSE-7/decision/41')
@@ -4828,14 +4840,14 @@ test('a lost decision response checks the same request and unlocks a retry only 
         assert.equal(changes, 1)
       } else if (status === 'open') {
         assert.match(result, /<button class="acknowledgment-action acknowledgment-reply" type="submit" form="decision-form-41">.*<span>Retry recording<\/span><\/button>/)
-        await form(view).props.onSubmit(event)
+        await directForm(view).props.onSubmit(event)
         assert.deepEqual(sent[2].body, sent[0].body)
         assert.deepEqual(sent[2].body, { request_id: 41, note: 'My answer', details: 'My draft details',
           ...(other ? { other: true } : { choice: 'CSV' }) })
         assert.equal(attempts, 2)
         assert.equal(changes, 1)
       } else {
-        assert.equal(form(view), undefined)
+        assert.equal(directForm(view), undefined)
         if (status === 'answered') {
           assert.match(result, /href="#event-42-log">View your answer<\/a>/)
           assert.match(result, /The recorded answer/)
