@@ -37,6 +37,7 @@ EVENTS_TASK = "0011_events_task"
 REPORT_INDEXES = "0012_report_indexes"
 BACKFILL_KEY = "0013_backfill_key"
 WORKER_START = "0014_worker_start"
+GOAL_EVIDENCE = "0015_goal_evidence"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -420,35 +421,72 @@ def require_worker_start_index(connection):
         raise ValueError("Taskboard revision 0014 requires the exact events_task_worker_start index.")
 
 
+def require_goal_evidence_indexes(connection):
+    if connection.dialect.name == "sqlite":
+        occurrence = (
+            "CREATE INDEX events_goal_occurrence ON events "
+            "(task_id, actor, json_extract(context, '$.goal_occurrence'), id) "
+            "WHERE action = 'log' AND json_extract(context, '$.goal_occurrence') IS NOT NULL"
+        )
+        assessment = (
+            "CREATE INDEX events_goal_assessment ON events "
+            "(task_id, actor, RTRIM(REPLACE(at, '+00:00', ''), 'Z') DESC, id DESC) "
+            "WHERE action = 'log' AND json_type(context, '$.goal_assessment') = 'object'"
+        )
+    else:
+        occurrence = (
+            "btree (task_id, actor, (((context)::jsonb #>> '{goal_occurrence}'::text[])), id) "
+            "WHERE ((action = 'log'::text) AND (((context)::jsonb #>> '{goal_occurrence}'::text[]) IS NOT NULL))"
+        )
+        assessment = (
+            "btree (task_id, actor, rtrim(replace(at, '+00:00'::text, ''::text), 'Z'::text) DESC, id DESC) "
+            "WHERE ((action = 'log'::text) AND ( CASE jsonb_typeof(((context)::jsonb #> '{goal_assessment}'::text[])) "
+            "WHEN 'string'::text THEN 'text'::text ELSE jsonb_typeof(((context)::jsonb #> '{goal_assessment}'::text[])) "
+            "END = 'object'::text))"
+        )
+    for name, expected in (("events_goal_occurrence", occurrence), ("events_goal_assessment", assessment)):
+        definition = index_definition(connection, "events", name)
+        if " ".join((definition or "").split()) != expected:
+            raise ValueError(f"Taskboard revision 0015 requires the exact {name} index.")
+
+
+def compatible_goal_evidence_revision(report):
+    return (report["target_revision"] == WORKER_START
+            and report["recorded_revision"] == report["recognized_revision"] == GOAL_EVIDENCE)
+
+
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
-    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == WATCHED_FYI:
+    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == WATCHED_FYI:
         require_current_events_index(connection)
         recognized = EVENTS_TASK_CURRENT
-    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == EVENTS_TASK_CURRENT:
+    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == EVENTS_TASK_CURRENT:
         require_tasks_dri_index(connection)
         recognized = TASKS_DRI
-    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == TASKS_DRI:
+    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == TASKS_DRI:
         require_relationship_kinds(connection)
         recognized = RELATIONSHIP_KINDS
-    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == RELATIONSHIP_KINDS:
+    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == RELATIONSHIP_KINDS:
         require_events_action_index(connection)
         recognized = EVENTS_ACTION
-    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == EVENTS_ACTION:
+    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == EVENTS_ACTION:
         require_review_recipient_index(connection)
         recognized = REVIEW_RECIPIENT
-    if recorded in (EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == REVIEW_RECIPIENT:
+    if recorded in (EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == REVIEW_RECIPIENT:
         require_events_task_index(connection)
         recognized = EVENTS_TASK
-    if recorded in (REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == EVENTS_TASK:
+    if recorded in (REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == EVENTS_TASK:
         require_report_indexes(connection)
         recognized = REPORT_INDEXES
-    if recorded in (BACKFILL_KEY, WORKER_START) and recognized == REPORT_INDEXES:
+    if recorded in (BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == REPORT_INDEXES:
         require_backfill_index(connection)
         recognized = BACKFILL_KEY
-    if recorded == WORKER_START and recognized == BACKFILL_KEY:
+    if recorded in (WORKER_START, GOAL_EVIDENCE) and recognized == BACKFILL_KEY:
         require_worker_start_index(connection)
         recognized = WORKER_START
+    if recorded == GOAL_EVIDENCE and recognized == WORKER_START:
+        require_goal_evidence_indexes(connection)
+        recognized = GOAL_EVIDENCE
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -470,6 +508,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
+            # Check before legacy startup can recreate a missing Goal index.
+            if current == GOAL_EVIDENCE:
+                require_goal_evidence_indexes(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -483,13 +524,14 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
+        applied = current if compatible_goal_evidence_revision(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:
