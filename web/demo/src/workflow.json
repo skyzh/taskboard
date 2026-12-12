@@ -2246,6 +2246,7 @@
     "FLOW-1": {
       "detail": {
         "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
@@ -2569,6 +2570,7 @@
     "FLOW-10": {
       "detail": {
         "brief": "",
+        "can_add_reference": false,
         "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -2750,6 +2752,7 @@
     "FLOW-11": {
       "detail": {
         "brief": "",
+        "can_add_reference": false,
         "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -3062,6 +3065,7 @@
     "FLOW-12": {
       "detail": {
         "brief": "",
+        "can_add_reference": false,
         "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -3273,6 +3277,7 @@
     "FLOW-13": {
       "detail": {
         "brief": "Use explicit links when checking project scope.",
+        "can_add_reference": true,
         "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -3414,6 +3419,7 @@
     "FLOW-14": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -3620,6 +3626,7 @@
     "FLOW-15": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -3764,6 +3771,7 @@
     "FLOW-16": {
       "detail": {
         "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+        "can_add_reference": false,
         "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -4025,6 +4033,7 @@
     "FLOW-2": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -4231,6 +4240,7 @@
     "FLOW-3": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -4342,6 +4352,7 @@
     "FLOW-4": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
@@ -4540,6 +4551,7 @@
     "FLOW-5": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
@@ -4725,6 +4737,7 @@
     "FLOW-6": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": false,
@@ -4934,6 +4947,7 @@
     "FLOW-7": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
@@ -5048,6 +5062,7 @@
     "FLOW-8": {
       "detail": {
         "brief": "",
+        "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
         "can_close": true,
@@ -5200,6 +5215,7 @@
     "FLOW-9": {
       "detail": {
         "brief": "",
+        "can_add_reference": false,
         "can_add_relationships": false,
         "can_assign_on_reopen": false,
         "can_close": false,
