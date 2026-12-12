@@ -22,7 +22,7 @@ import test_tasks_service as fixture
 import tasks_service
 from taskboard_server import external_agents, migrate as migrations, startup_schema
 from taskboard_server.migrate import (
-    AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, PROFILE_BASELINE, RELATIONSHIP_KINDS, WATCHED_FYI, migrate, migrate_extension,
+    AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, REVIEW_RECIPIENT, PROFILE_BASELINE, RELATIONSHIP_KINDS, WATCHED_FYI, migrate, migrate_extension,
 )
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
@@ -439,6 +439,59 @@ def replay_events_action_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_review_recipient_rollback(test, board, restart, engine):
+    owner, owner_id = board.login(restart(), "Avery")
+    title = "Keep the same ticket after rollback"
+    board.action(owner, "create-task", {"title": title, "step": "Read the saved ticket."})
+    test.assertEqual(migrate(engine)["recorded_revision"], EVENTS_ACTION)
+    test.assertNotIn("events_review_recipient", {i["name"] for i in inspect(engine).get_indexes("events")})
+
+    def stamp(connection, revision):
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
+
+    expected = "CREATE INDEX events_review_recipient ON events (waiting_on, task_id) WHERE state = 'human_review'"
+    with engine.begin() as connection:
+        stamp(connection, REVIEW_RECIPIENT)
+        connection.exec_driver_sql(expected)
+
+    for policy in ("auto", "validate-only"):
+        reader, signed_id = board.login(restart(schema_startup=policy), "Avery")
+        ticket = board.action(reader, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual((ticket["title"], ticket["dri"], signed_id), (title, owner_id, owner_id))
+
+    successor = {"target_revision": EVENTS_ACTION, "recorded_revision": REVIEW_RECIPIENT,
+                 "recognized_revision": REVIEW_RECIPIENT}
+    test.assertEqual(restart(schema_operation="check"), successor)
+    test.assertEqual(restart(schema_operation="upgrade"), {**successor, "applied_revision": REVIEW_RECIPIENT})
+    test.assertEqual(migrate(engine), successor)
+
+    for definition in (
+        None,
+        expected.replace("waiting_on, task_id", "task_id, waiting_on"),
+        expected.partition(" WHERE")[0],
+        expected.replace("human_review", "ready"),
+        expected.replace("CREATE INDEX", "CREATE UNIQUE INDEX"),
+    ):
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP INDEX IF EXISTS events_review_recipient")
+            if definition:
+                connection.exec_driver_sql(definition)
+        for policy in ("auto", "validate-only"):
+            with test.assertRaisesRegex(ValueError, "requires the exact events_review_recipient index"):
+                restart(schema_startup=policy)
+        with engine.connect() as connection:
+            test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
+                             REVIEW_RECIPIENT)
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_review_recipient")
+        connection.exec_driver_sql(expected)
+        connection.exec_driver_sql("DROP INDEX events_action")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_action index"):
+            restart(schema_startup=policy)
+
+
 def replay_relationship_successor(test, restart, engine):
     import tasks_relationships
     from tasks_storage import postgres_ddl
@@ -800,6 +853,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True, **options)
 
         replay_events_action_migration(self, self.board, restart, self.engine)
+
+    def test_sqlite_preserves_the_review_recipient_successor(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_review_recipient_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_preserves_the_relationship_successor(self):
         def restart(**options):
