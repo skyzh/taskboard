@@ -261,6 +261,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 12, 12:00–18:00 UTC · Signed replay CI.** Two jobs share the [signed workflow tests](BACKEND-COVERAGE.md). Both feed the existing required check. Local discovery still runs all cases. Compare hosted timings after merge.
+
 - **December 12, 06:00–12:00 UTC · Relationship rollback.** Automatic and validate-only startup preserved a simulated 0008 receipt and a Part of row on SQLite and PostgreSQL 16. Both rejected the old constraint with that receipt. Verify this build as the rollback candidate before installing the writer migration.
 
 - Independent CI jobs now report through the two existing required checks. The local PostgreSQL test runner accepts `--shard 1/2` and `--shard 2/2` after test selection. Local discovery verified that the two groups cover the full selection exactly once. Hosted timing remains to be measured.

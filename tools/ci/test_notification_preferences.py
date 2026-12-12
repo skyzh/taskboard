@@ -96,6 +96,16 @@ ORIGIN = {"Origin": fixture.ORIGIN}
 INSTRUCTIONS = {"instructions": "Keep the fictional test private.\nUse verified evidence 🚲."}
 
 
+def load_tests(loader, standard_tests, pattern):
+    """Keep local discovery complete and alternate cases between the two CI jobs."""
+    shard = os.environ.get("TASKBOARD_SIGNED_SHARD")
+    if shard is None:
+        return standard_tests
+    offset = {"1/2": 0, "2/2": 1}[shard]
+    cases = [case for group in standard_tests for case in group]
+    return unittest.TestSuite(cases[offset::2])
+
+
 class StorageReplayTest(unittest.TestCase):
     def setUp(self):
         self.board = fixture.TasksServiceTest()

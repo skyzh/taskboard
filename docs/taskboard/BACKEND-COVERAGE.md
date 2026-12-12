@@ -2,6 +2,8 @@
 
 The portable job runs the SQLite integration suite and browser component tests. The required storage job runs the [signed storage replay](../../tools/ci/test_notification_preferences.py) and [deployment-mode replay](../../tools/ci/postgres_deployment.py) on disposable PostgreSQL 16 schemas. Browser API assertions exercise signed server endpoints. The mounted browser replays also use real Chromium and a fixture identity provider. Operator rollout and live account acceptance have their own evidence.
 
+The two signed replay jobs alternate cases in unittest discovery order. Both must pass. Local discovery without `TASKBOARD_SIGNED_SHARD` runs the full suite.
+
 | Workflow | SQLite coverage | PostgreSQL coverage and limits |
 | --- | --- | --- |
 | Signed work | CLI start, linked wait, resume and Done with browser API readback. Project access, move and aliases, and exact checklist transitions. | Same signed CLI lifecycle and browser API readback. Storage replays project moves, alias import and exact checklist waits. |

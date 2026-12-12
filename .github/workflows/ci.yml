@@ -143,7 +143,11 @@ jobs:
             shard: 3/3
             name: PostgreSQL backend tests (3 of 3)
           - suite: signed
-            name: Signed workflows and upgrades
+            shard: 1/2
+            name: Signed workflows and upgrades (1 of 2)
+          - suite: signed
+            shard: 2/2
+            name: Signed workflows and upgrades (2 of 2)
           - suite: deployment
             name: PostgreSQL mounted clients and restart
     services:
@@ -203,6 +207,7 @@ jobs:
       - name: Replay signed workflows and upgrades on both engines
         if: matrix.suite == 'signed'
         env:
+          TASKBOARD_SIGNED_SHARD: ${{ matrix.shard }}
           TASKBOARD_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: >-
           env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning -m unittest
