@@ -7,7 +7,9 @@ description: Use the signed Taskboard API to convert an existing ticket between 
 
 Use the running release and the configured signed connection. Confirm the board and identity with `./tasks context`. Use the project ticket key from `./tasks show T-123` for the current work. Keep historical `R-` and `G-` references resolvable for old receipts and any released action that still requires one.
 
-Before changing a live ticket, read its current state, owner, Activity, reminders, and any schedule or exact run. Agree with the owner about any run already issued or started. After an uncertain write, read the current record before retrying. A conversion applies to the current attachment, so check for an intervening reconversion before repeating an earlier request.
+Before changing a live ticket, read its current state, owner, Activity, reminders, and any schedule or exact run. Use the owner’s recorded handling for any issued or started run. Resolve an outstanding choice about its disposition with the owner. After an uncertain write, read the current record before retrying. A conversion applies to the current attachment, so check for an intervening reconversion before repeating an earlier request.
+
+For a migration plan only, describe the affected runs, target state, checks and reversal. For an authorized conversion, carry it through readback. Resume any work the change returns to you or verify the handoff and next trigger with its owner.
 
 ## Enable recurrence on an existing ticket
 

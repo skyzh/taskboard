@@ -10,14 +10,18 @@ Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) befo
    knowledge. Read another owner's visible related ticket or handoff when it
    affects the work. Record each ongoing investigation on a ticket with an owner, sources,
    and a checkpoint teammates can use to resume.
-2. Route scoped work through the existing workers. Workers with their own signed
-   assignment record their work under their own identities. For other workers,
-   the coordinator records results with attribution. It verifies the combined
-   outcome and links the evidence and next owner in Activity.
+2. Have the coordinator make routine choices and launch independent parts
+   of substantial work in parallel through the existing workers. Workers
+   sign their own reports when authorized. Otherwise the coordinator
+   attributes their evidence. Follow approved work through implementation
+   and verification. Stop at the plan for a plan-only request.
+   The coordinator verifies the combined result and links it in Activity.
 3. Read back the outcome on the ticket. Stage durable guidance against the relevant
    knowledge entry with the exact source Activity if permitted. Otherwise leave
    the source-linked proposal on the work ticket for a project writer. Use
-   unattended pickup only when configured.
+   unattended pickup only when configured. For Feedback, follow the project's
+   End task guidance to send each author a separate outcome FYI on the
+   original record if authorized. Verify access, recipient and saved message.
 
 [Coordinator setup](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md#ai-factory)
 · [Find and record Knowledge](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md#instructions-for-an-on-demand-session)
