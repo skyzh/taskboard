@@ -87,10 +87,17 @@ export function DetailRelationships(props) {
   return <RecordRelationships {...props} />
 }
 
-function RecordRelationships({ relationships, ready = true, graphHref, editor, renderActions, children }) {
+function RecordRelationships({ relationships, initialLimit = Infinity, ready = true, graphHref, editor, renderActions, children }) {
   const heading = useId()
   const [draft, setDraft] = useState(null)
   const add = useRef(null)
+  const firstExtra = useRef(null)
+  const [expanded, setExpanded] = useState(false)
+  const limited = !expanded && relationships.length > initialLimit
+  const rows = limited ? relationships.slice(0, initialLimit) : relationships
+  useEffect(() => {
+    if (expanded) firstExtra.current?.querySelector('a')?.focus()
+  }, [expanded])
   function closeEditor() {
     const opener = draft?.opener
     setDraft(null)
@@ -109,9 +116,9 @@ function RecordRelationships({ relationships, ready = true, graphHref, editor, r
       </div>
     </header>
     {relationships.length > 0 ? <ul className="record-relationship-list" aria-label="Relationship list" role="list">
-      {relationships.map(relation => {
+      {rows.map((relation, index) => {
         const { label, node, step, status, details, relationship } = relation
-        return <li key={relationship?.id ?? JSON.stringify([label, node.key, step?.position])}>
+        return <li ref={index === initialLimit ? firstExtra : undefined} key={relationship?.id ?? JSON.stringify([label, node.key, step?.position])}>
           <span className="record-relationship-label">{label}</span>{' '}
           <RecordLink node={node} />
           {step && <span className="record-relationship-status">{' · '}Step {step.position}. {step.label}</span>}
@@ -126,6 +133,7 @@ function RecordRelationships({ relationships, ready = true, graphHref, editor, r
         </li>
       })}
     </ul> : ready && <p className="section-message">No visible relationships.</p>}
+    {limited && <button type="button" onClick={() => setExpanded(true)}>Show more</button>}
     {children}
     {actionsVisible && draft && <RelationshipEditor path={editor.path} draft={draft}
       onChanged={editor.onChanged} onClose={closeEditor} />}
