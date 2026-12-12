@@ -330,16 +330,20 @@ def dri_intervals(db, bounds, first, end, scope, context, totals, by_owner):
         """, (*params, bounds[0], *bounds),
     )
     for _, history in groupby(rows, key=lambda row: row["task_id"]):
-        opened = pause = None
+        opened = pause = latest_at = None
         for event in history:
             at = ledger_seconds(event["at"])
+            # Ledger order is authoritative. A backdated state cannot begin a
+            # measurable delay until timestamps catch up to the latest transition.
+            if at is not None and (latest_at is None or at > latest_at):
+                latest_at = at
             # A carried-in state ending exactly at the window start has no overlap.
             if pause and not (at == first and pause[2] is not None and pause[2] < first):
                 for group in (totals, by_owner[owner_group(event)]):
                     group.pause(*pause, at, first)
             pause = None
             if event["track_state"] and event["pause_state"] in totals.pauses:
-                pause = (event["pause_state"], event["participant"], at)
+                pause = (event["pause_state"], event["participant"], at if at == latest_at else None)
             if not event["boundary"]:
                 continue
             if at is not None and opened is not None and opened[1] < at:

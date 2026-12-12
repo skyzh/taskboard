@@ -216,6 +216,29 @@ class StatsTest(unittest.TestCase):
             self.assertEqual(sum(row[state]["seconds"] for row in metrics["by_dri"]), metrics[state]["seconds"])
         self.assertNotIn("Private body", str(metrics))
 
+    def test_backdated_park_cannot_overlap_measured_wait_for_ticket_or_dri(self):
+        self.event(2, "wait", "Avery", "11:00", "waiting")
+        self.event(2, "resume", "Avery", "11:50", "in_progress")
+        self.event(2, "park", "Avery", "11:10", "parked")
+
+        def check(parked, unknown):
+            totals = tasks_stats.snapshot(self.db, "hour", NOW)["ticket_flow"]["lifecycle"]
+            dri, = totals["by_dri"]
+            self.assertEqual(dri["id"], "Avery")
+            for row in (totals, dri):
+                with self.subTest(scope=row.get("name", "overall"), unknown=unknown):
+                    self.assertEqual(row["waiting"]["seconds"], 3000)
+                    self.assertEqual(row["parked"]["seconds"], parked)
+                    self.assertEqual(row["unknown_intervals"], unknown)
+
+        check(0, 1)
+        # Increasing times that still precede Resume remain untrustworthy.
+        self.event(2, "unpark", "Avery", "11:20", "ready")
+        self.event(2, "park", "Avery", "11:30", "parked")
+        self.event(2, "unpark", "Avery", "11:51", "ready")
+        self.event(2, "park", "Avery", "11:55", "parked")
+        check(300, 2)
+
     def test_ticket_turnaround_pairs_episodes_and_reports_unknowns(self):
         start = self.event(1, "start", "Avery", "10:40", "in_progress")
         self.event(1, "transfer", "Avery", "10:45", "ready")
