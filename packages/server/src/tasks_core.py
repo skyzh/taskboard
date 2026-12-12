@@ -189,7 +189,6 @@ SCHEMA = (
         PRIMARY KEY (task_id, tag)
     )
     """,
-    "CREATE INDEX IF NOT EXISTS task_tags_by_tag ON task_tags (tag, task_id)",
     TASKNOTE_SCHEMA,
 ) + watches.SCHEMA + workers.SCHEMA + tasks_recurring.SCHEMA + peer_asks.SCHEMA
 CURRENT_TASKS = """

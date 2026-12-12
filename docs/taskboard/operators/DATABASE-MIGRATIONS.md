@@ -155,15 +155,17 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
-The rollback build for `0016_core_indexes` still targets
-`0015_goal_evidence`. Before a separate upgrade, check a disposable
-copy with the 0016 receipt under automatic startup, validate-only startup
-and explicit upgrade. All three must preserve the receipt and data.
-The build checks the preceding schema and requires the ordinary indexes
+Revision `0016_core_indexes` installs or adopts three ordinary indexes on
+SQLite and PostgreSQL, replacing their startup creation. It requires
 `task_tags_by_tag (tag, task_id)`, `worker_runs_task (task_id, id)` and
 `peer_asks_source (source_task_id, task_id)` on their respective tables.
-It rejects a missing, partial, unique or reordered index before startup
-can recreate it. This build does not install revision 0016.
+An existing partial, unique or reordered definition stops the upgrade.
+Validate-only installations must run the configured upgrade first.
+
+Before deploying 0016, verify that the rollback build targeting 0015
+preserves the 0016 receipt and data on a disposable upgraded copy under
+automatic startup, validate-only startup and explicit upgrade. Earlier
+builds without that compatibility check cannot reopen this receipt.
 
 Revision `0015_goal_evidence` installs both Goal evidence indexes on
 shared ledgers. It adopts matching indexes, creates missing ones and
