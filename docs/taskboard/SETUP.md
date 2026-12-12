@@ -1,5 +1,25 @@
 # Set up Taskboard with an agent
 
+## Try one ticket offline
+
+From a source checkout with Python 3.11 or later and SQLite, run this
+command in the repository root. No package installation or sign-in is needed.
+
+```sh
+python3 -I -B -S tools/try_taskboard.py
+```
+
+A scripted agent starts a ticket about an empty list and records a checkpoint.
+In the terminal Inbox, choose **1** or **2** to answer its blocking question.
+The trial reopens the ledger and displays your saved answer. Check that T-1
+is Ready again and your Inbox is empty.
+
+Press **q** at the prompt or **Ctrl+C** to stop. The command removes its own
+temporary SQLite ledger and board snapshot on normal exit or interruption.
+Run it again to start fresh. It opens no network listener, uses no shared
+credentials and leaves your project files alone. The two roles exist only
+inside the trial. For a real agent and a persistent board, continue below.
+
 ## Initial agent prompt
 
 For an existing board, start with the [agent setup guide](PERSONAL-AGENTS.md).
