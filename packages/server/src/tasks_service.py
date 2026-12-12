@@ -36,7 +36,7 @@ import tasks_codex_usage
 import tasks_attachments
 from taskboard_server import (
     attachment_routes, board_watcher_config, hourly_alerts, inbox_preview, notification_plan, public_knowledge,
-    runtime_stage_sample, shared_asks, unified_inbox,
+    runtime_stage_sample, shared_asks, team_briefing, unified_inbox,
 )
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -111,7 +111,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
-from taskboard_server import startup_schema
+from taskboard_server import done_evidence, startup_schema
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
     ACTION_ERROR_CODES,
@@ -154,7 +154,7 @@ FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in 
 LOCAL_ADDRESS = "127.0.0.1"
 PORTAL_TOKEN_HEADER = "HTTP_X_PORTAL_UPSTREAM_TOKEN"
 SAVED_PROFILE_READS = {
-    "task", "report_overview", "report_request_log", "raft_action_task", "raft_action_reports-summary",
+    "task", "team_briefing_read", "report_overview", "report_request_log", "raft_action_task", "raft_action_reports-summary",
     "notification_shared_asks", "raft_action_shared-asks", "notification_team_asks", "raft_action_team-asks",
 }
 ADVANCES = frozenset({
@@ -1035,7 +1035,7 @@ def create_app(
     @app.errorhandler(RequestError)
     def invalid(error):
         payload = {"error": str(error)}
-        if isinstance(error, (AskAlreadyPending, PeerContentConfirmationRequired, AdvisoryReasonRequired)):
+        if isinstance(error, (AskAlreadyPending, PeerContentConfirmationRequired, AdvisoryReasonRequired, done_evidence.Advisory)):
             code = getattr(error, "code", "ADVISORY_REASON_REQUIRED")
             payload.update(code=code, feedback=override_feedback(
                 code, str(error), getattr(error, "override", "force"),
@@ -2832,6 +2832,8 @@ def create_app(
 
         args.authorize = authorize
         if command == "done":
+            if actor["kind"] == "agent":
+                args.confirm_done = done_evidence.confirm
             args.verify_done = lambda connection, task, args, links: done_verifier.done(
                 connection, task, args, links, check_reviewer=lambda db, reviewer, item: require_done_reviewer(
                     db, actor, reviewer, item,
@@ -5271,6 +5273,16 @@ def create_app(
             item["owner_profile"] = owners.get(item["owner"])
         return result
 
+    @app.get("/api/v1/team-briefing")
+    def team_briefing_read():
+        actor = current_actor()
+        with tasks_storage.read(db()):
+            result = team_briefing.read(
+                query(), project_scope(request.args), ledger.timestamp(),
+                can_answer=can_resolve_ticket_request(actor),
+            )
+        return result, {"Cache-Control": "no-store"}
+
     @app.get("/api/v1/overview")
     def overview():
         actor = current_actor()
@@ -5772,7 +5784,7 @@ def create_app(
             "recheck_at", "recheck_local", "recheck_time_zone",
             "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "standing_pass",
             "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
-            "verification_attempt", "verification_revision", "wait_attempt_id", "confirm_long_park",
+            "verification_attempt", "verification_revision", "verified_by", "remaining", "wait_attempt_id", "confirm_long_park",
             *TRANSITION_OVERRIDE_FIELDS,
         }, writing=True)
         if text(data, "transition", maximum=30) not in ledger.PROJECT_WRITER_TRANSITIONS:
@@ -9845,7 +9857,9 @@ def create_app(
         priority = question_priority(data)
         verification = {}
         if command == "done":
-            verification = {"verification_attempt": None, "verification_revision": None}
+            verification = {"verification_attempt": None, "verification_revision": None,
+                            "verified_by": text(data, "verified_by", optional=True),
+                            "remaining": text(data, "remaining", optional=True)}
             if "verification_attempt" in data:
                 verification["verification_attempt"] = integer(data["verification_attempt"], "verification_attempt")
             if "verification_revision" in data:
@@ -9853,7 +9867,7 @@ def create_app(
                     verification["verification_revision"] = done_verifier.revision(data["verification_revision"])
                 except ValueError as error:
                     raise RequestError(str(error)) from error
-        elif {"verification_attempt", "verification_revision"} & data.keys():
+        elif {"verification_attempt", "verification_revision", "verified_by", "remaining"} & data.keys():
             raise RequestError("Use completion verification only with Done.")
         on = text(data, "on", optional=True, maximum=160)
         if on and command not in ("wait", "assign-human", "redirect-decision"):

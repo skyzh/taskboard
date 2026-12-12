@@ -2,13 +2,18 @@
 
 import re
 
+FOLLOW_THROUGH = (
+    "Decide routine matters within scope. For an explicit plan-only request, deliver the plan and stop there. "
+    "Carry an approved plan through implementation and verification. Follow required review and release gates. "
+    "Ask only about consequential ambiguity or missing authority."
+)
 EXECUTION_DELEGATION = (
-    "Delegate independent execution by default where subagents are supported. "
+    "For substantial work, launch independent parts in parallel with subagents where supported. "
     "The lead decides, coordinates, and verifies."
 )
 DIRECT_WORK_REASON = (
-    "If you work without a subagent, record one concrete reason in the ticket handoff or result. "
-    "Name the failed operation if a required capability was unavailable."
+    "Handle small tasks directly. If substantial work stays with one agent, record why. "
+    "Identify any failed launch."
 )
 SUBAGENT_REPORT = (
     "Use signed worker Start and Report for registered runs. Workers record their own progress and evidence as they work "
@@ -28,30 +33,26 @@ INBOX_BATCH_GUIDANCE = (
 )
 
 KNOWLEDGE_WORKFLOW = (
-    "Read maintained knowledge and relevant visible tickets or handoffs across owners. "
-    "Stage durable changes with exact source Activity if permitted. Otherwise link a proposal for a writer."
+    "Check maintained Knowledge and relevant handoffs. Stage durable changes with exact source Activity "
+    "when permitted, or link a proposal."
 )
 
 SHARED_DRI_BRIEF = (
-    f"Read the ticket and latest checkpoint. {KNOWLEDGE_WORKFLOW} Write a brief for this run with the objective, "
-    "acceptance checks, current decision or blocker, and exact source links. Reuse it across children, with each "
-    "assignment, access limits, and expected evidence. Scale the split to the task, let children choose their "
-    "methods, and refresh the brief when facts change."
+    f"Use the ticket and latest checkpoint as the shared brief. {KNOWLEDGE_WORKFLOW} "
+    "Give each child its scope, access limits, sources and expected evidence. Keep checks per ticket."
 )
 
 APP_DELIVERY_GUIDANCE = (
-    "Open signed Inbox. Check requests and Ready work by priority, urgency and age. When comparable, take recent "
-    "work first. Read the ticket, checkpoint, linked evidence and maintained Knowledge. Stage durable updates "
-    "against the existing entry with exact source Activity, or link the proposal. "
-    "For substantial work, delegate independent slices and batch related tickets sharing a worktree or verification "
-    "pass. Give children the ticket, scope and relevant private instructions. Keep checks and evidence per ticket. "
-    "Record signed Worker Start and Report or attribute the runtime child's report. Record why substantial work "
-    "stays direct. The lead verifies and collects. "
-    "For stalled children, verify the owner and next runnable step. Continue work you own or route it to its owner. "
-    "Wait on a named prerequisite with clearing evidence, Park for a known revisit, or use a Question for a human "
-    "decision. The child ticket owner records the result and closes it when its checks pass. The lead links any "
-    "actual dependency, continues independent work, and checks the parent's acceptance. Follow the Taskboard "
-    "skill and saved Goal mode. Recheck signed Inbox after each outcome until actionable work is clear."
+    "Open signed Inbox. Check requests and Ready work by priority, urgency and age. Prefer recent work on ties. "
+    "Read the ticket, checkpoint and Knowledge. Stage durable updates against the existing entry "
+    "with exact source Activity when allowed, or link a proposal. "
+    f"{FOLLOW_THROUGH} "
+    "For substantial work, launch independent parts in parallel with subagents where supported. "
+    "Batch related work. Share the ticket, scope and relevant private instructions. "
+    "Record signed Worker Start and Report or attribute the runtime child's report. Record why substantial work stays direct. "
+    "The child ticket owner records the result and closes it after verification. The lead verifies and collects. "
+    "Resume or route stalled work. Wait on a named prerequisite or Park until a known revisit. "
+    "Follow the Taskboard skill and saved Goal mode. Recheck signed Inbox after each outcome until actionable work is clear."
 )
 APP_DELIVERY_PROMPT_LIMIT = 1200
 STALLED_WORK_DISPOSITION = (

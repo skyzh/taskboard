@@ -101,7 +101,7 @@ The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) handles
 | `taskboard_wait_verification` | Read a signed proposal, verdict, and commit receipt. Supply `attempt_id` to select an exact attempt. |
 | `taskboard_record_wait_verdict` | Record `pass`, `narrow-trigger`, or `actionable-path` as the designated reviewer. A pass requires evidence. |
 | `taskboard_confirm_external_wait` | Resume your exact reviewed external wait using its `wait_event_id` and evidence URL. |
-| `taskboard_done` | Complete an active ticket and record the checked outcome. Optionally pass `checked`. |
+| `taskboard_done` | Complete an active ticket. Pass `checked` for finished steps and `verified_by` and `remaining` for [agent Done evidence](ADVANCED-SETTINGS.md#agent-done-evidence). |
 | `taskboard_reopen` | Return completed or closed work to Ready and keep its assignee. |
 
 For additional writes, run

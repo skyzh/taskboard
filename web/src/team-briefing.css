@@ -1,0 +1,20 @@
+.team-briefing { overflow-wrap: anywhere; }
+.team-briefing h3 { margin: 1.25rem 0 .35rem; font-size: 1rem; }
+.team-briefing summary { padding-block: .65rem; cursor: pointer; }
+.team-briefing details, .briefing-row { border-block-start: 1px solid var(--line); }
+.briefing-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 22%) minmax(0, 1fr);
+  gap: 1rem;
+  padding-block: .7rem;
+}
+.briefing-owner, .team-briefing summary { font-weight: var(--weight-emphasis); }
+.briefing-note, .briefing-owner time {
+  display: block;
+  color: var(--muted);
+  font-size: .9rem;
+  font-weight: normal;
+}
+@media (max-width: 40rem) {
+  .briefing-row { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
+}

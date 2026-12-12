@@ -18,7 +18,7 @@ Search the project before creating work. Record the problem, intended outcome, a
 
 ## Handoffs and blocked work
 
-Handoff the existing ticket when the owner changes. Record the result so far, evidence, next action, and receiving owner. Use Waiting for a concrete dependency, **Assigned to human** for a blocking decision, and Parked for a meaningful timed revisit. Record who or what can unblock the work, the observable condition for resuming, and the saved follow-up. Link any separate dependency and reuse an existing wake for the same condition.
+Hand off the existing ticket when the owner changes. Verify pickup and follow the result through acceptance. Record the result so far, evidence, next action, and receiving owner. Use Waiting for a concrete dependency, **Assigned to human** for a blocking decision, and Parked for a meaningful timed revisit. Record who or what can unblock the work, the observable condition for resuming, and the saved follow-up. Link any separate dependency and reuse an existing wake for the same condition.
 
 ## Decisions and independent review
 
@@ -26,7 +26,7 @@ Record the exact decision needed and route it to the accountable person. Keep th
 
 ## Release and follow-up
 
-Record the reviewed artifact and its checks. Route activation to the project's authorized release owner or runner. Verify the published or deployed result against the agreed acceptance criteria and record the readback. Track deferred verification with a named owner, trigger, and an existing or scheduled wake.
+Record the reviewed artifact and its checks. Route activation to the project's authorized release owner or runner. Verify the published or deployed result against the agreed acceptance criteria and record the readback. Track deferred verification with a named owner, trigger, and an existing or scheduled wake. For Feedback, send the author an outcome FYI on the original ticket or Goal. Verify access and check the saved recipient and result. Only update your own pending FYI to that author. Track other authors separately for follow-up.
 
 ## Knowledge maintenance and reflection
 
@@ -52,5 +52,7 @@ Reconciliation applies eligible changes from completed work tickets and keeps th
 Read the selected entries and exact staged sources. Group the entries by project. In assigned mode, reconcile each represented project where you can write with `./tasks knowledge-reconcile --project "$project" --dri "$maintenance_dri"`. In whole-board mode, apply each project's settled changes with the existing project-level reconciliation command. Use `can_reconcile` to identify entries that need a handoff to an eligible project writer. Share the selected entry and source links. Verify the applied entries and preserved sources. Record updates and unresolved conflicts on the issued ticket.
 
 **Reflection step.** Read recent completed work, decisions, and compaction receipts for the selected scope. Record the owner, scope, period, findings, evidence, and next action in Activity or a Report on the issued ticket. Use the scheduled occurrence's due time or the external wake's recorded reporting period end, normalized to UTC. Keep the scope and period stable across retries, and reuse any recorded outcome for that occurrence. Link exact sources and any follow-up tickets with their owners. If one scheduled run covers compaction and reflection, reconcile first so the reflection can cite the compaction receipt.
+
+In a daily reflection, compare recent decisions and user requests with completed work. Check for missed rules and dropped handoffs. Start or route each authorized correction and verify the result on follow-up.
 
 Use the Knowledge maintenance steps above when a durable conclusion from the reflection changes future work. Link any staged correction or new source-linked entry from the reflection outcome. Keep earlier reflection records and their links available.
