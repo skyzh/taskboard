@@ -37,7 +37,6 @@ SCHEMA = (
         finalized_at TEXT
     )
     """,
-    "CREATE INDEX IF NOT EXISTS worker_runs_task ON worker_runs (task_id, id)",
 )
 
 def ensure_runtime_schema(db):

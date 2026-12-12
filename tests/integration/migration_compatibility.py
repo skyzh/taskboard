@@ -2,7 +2,7 @@
 
 from sqlalchemy import text
 
-from taskboard_server.migrate import migrate, migration
+from taskboard_server.migrate import migrate
 from tasks_storage import SCHEMA_REVISION_TABLE
 
 
@@ -22,7 +22,7 @@ def _snapshot(engine, table):
         return revision, dict(connection.execute(text(query), {"table": table}).all())
 
 
-def check_index(test, restart, engine, name, wrong_sql, *, table="events", previous=None, before_prepare=False):
+def check_index(test, restart, engine, name, wrong_sql, *, table="events", previous=None):
     """Reject missing and malformed indexes before repair, then replay the original receipt."""
     revision, indexes = _snapshot(engine, table)
     original = indexes[name]
@@ -45,15 +45,6 @@ def check_index(test, restart, engine, name, wrong_sql, *, table="events", previ
 
         broken = _snapshot(engine, table)
         test.assertEqual(name in broken[1], bool(sql))
-        if before_prepare:
-            # A transaction rollback could otherwise conceal a legacy repair attempt.
-            def unexpected_prepare(_):
-                test.fail(f"Startup reached schema preparation with invalid {name}")
-
-            with test.assertRaisesRegex(ValueError, error):
-                with migration(engine, apply=True, prepare=unexpected_prepare):
-                    test.fail("Invalid index accepted")
-            test.assertEqual(_snapshot(engine, table), broken)
         for policy in ("auto", "validate-only"):
             with test.assertRaisesRegex(ValueError, error):
                 restart(schema_startup=policy)

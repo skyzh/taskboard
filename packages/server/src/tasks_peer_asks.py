@@ -24,7 +24,6 @@ SCHEMA = (
         result_event_id INTEGER REFERENCES events (id)
     )
     """,
-    "CREATE INDEX IF NOT EXISTS peer_asks_source ON peer_asks (source_task_id, task_id)",
 )
 DELIVERY_WARNING = "Watcher delivery could not be verified. Pickup may take longer. You can DM the recipient with the ask link."
 
