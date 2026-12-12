@@ -23,14 +23,15 @@ export default function RecordFeedback({ recordKey, feedback, signedIn, onChange
 
   if (!feedback?.enabled && !responses.length) return null
 
-  function submit({ answer }) {
+  function submit({ answer, ...selection }) {
     if (!canSubmit || mutation.blocked) return
-    const response = answer.trim()
+    const body = { ...selection, ...(answer?.trim() && { answer: answer.trim() }) }
+    const response = JSON.stringify(body)
     if (attempt.current?.response !== response) {
       attempt.current = { response, key: crypto.randomUUID() }
     }
     return mutation.submit(`/tasks/${encodeURIComponent(recordKey)}/feedback`, {
-      answer: response, request_key: attempt.current.key,
+      ...body, request_key: attempt.current.key,
     })
   }
 
@@ -40,8 +41,8 @@ export default function RecordFeedback({ recordKey, feedback, signedIn, onChange
       {feedback?.enabled && feedback.question && <Markdown text={feedback.question} />}
       {canSubmit && <>
         <p>Feedback is saved on this record for its owner.</p>
-        <AskReplyForm id={id} resetKey={resetKey} pending={mutation.saving} disabled={mutation.blocked}
-          onEdit={mutation.clear} onAnswer={submit} submitLabel="Send feedback" />
+        <AskReplyForm inline id={id} choices={feedback.options || []} resetKey={resetKey} pending={mutation.saving} disabled={mutation.blocked}
+          onEdit={mutation.clear} onAnswer={submit} />
         <TransitionFeedback mutation={mutation} stableSuccess />
       </>}
       {responses.length > 0 && <ol className="event-list" aria-label="Recorded feedback">
