@@ -468,6 +468,39 @@ class SharedConnectionTest(unittest.TestCase):
                 self.assertEqual(explanation in str(failure.exception), status == "http-403")
                 invoke.assert_called_once()
 
+    def test_attention_owner_denial_requires_verified_action_response(self):
+        board = SharedBoard("fixture-board")
+        explanation = "Only the task owner can raise an attention request."
+        feedback = [{"code": "FORBIDDEN", "level": "error", "message": explanation}]
+        prefix = "service session was rejected or expired (HTTP 403); response body: "
+        body = {"error": explanation, "feedback": feedback}
+        for domain, payload, denied in (
+            ("integration_action", json.dumps(body), True),
+            (None, json.dumps({"error": explanation}), True),
+            ("integration_action_transport", json.dumps(body), False),
+            ("integration_session_transport", json.dumps(body), False),
+            (None, json.dumps({"error": "private text"}), False),
+            (None, json.dumps(body)[:-1], False),
+            (None, json.dumps({**body, "code": "OTHER"}), False),
+        ):
+            error = {"message": prefix + payload, "fault_domain": domain}
+            result = subprocess.CompletedProcess([], 1, "", json.dumps({"ok": False, "error": error}))
+            with self.subTest(domain=domain, payload=payload), patch(
+                "taskboard_client.connection.subprocess.run", return_value=result,
+            ) as invoke:
+                with self.assertRaises(RuntimeError) as caught:
+                    board.raise_attention("T-7", "private text", intent="fyi", request_key="fixture-key")
+                message = str(caught.exception)
+                self.assertNotIn("private text", message)
+                self.assertEqual("Ask the task owner" in message, denied)
+                self.assertEqual("HTTP 403" in message, denied)
+                self.assertEqual("Retry the same request with key fixture-key" in message, not denied)
+                invoke.assert_called_once()
+        with patch("taskboard_client.connection.subprocess.run", side_effect=subprocess.TimeoutExpired([], 45)) as invoke:
+            with self.assertRaisesRegex(RuntimeError, "outcome unknown.*key fixture-key"):
+                board.raise_attention("T-7", "private text", intent="fyi", request_key="fixture-key")
+            invoke.assert_called_once()
+
     def test_extension_health_manager_denial_from_the_installed_raft_carrier(self):
         explanation = "Only this project's manager can read its extension health."
         prefix = "service session was rejected or expired (HTTP 403); response body: "
