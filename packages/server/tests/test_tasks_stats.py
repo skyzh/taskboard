@@ -175,6 +175,31 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(sum(bucket["done"] for bucket in stats["buckets"]), 6)
         self.assertEqual((stats["buckets"][1]["done"], stats["buckets"][6]["closed"]), (1, 1))
 
+    def test_peer_cohort_includes_backfilled_add_but_live_activity_does_not(self):
+        tasks_projects.ensure_schema(self.db)
+        self.db.execute("ALTER TABLE events ADD COLUMN backfill INTEGER NOT NULL DEFAULT 0")
+        self.db.execute("UPDATE tasks SET project_prefix = 'DEMO', project_number = id WHERE id IN (2, 3)")
+        self.db.executemany(
+            "INSERT INTO peer_asks (task_id, source_task_id, requester, recipient) VALUES (?, 1, 'Blake', 'Avery')",
+            [(2,), (3,)],
+        )
+        added = self.event(2, "add", "Blake", "11:00", "ready")
+        self.db.execute("UPDATE events SET backfill = 1 WHERE id = ?", (added,))
+        self.event(2, "start", "Avery", "11:00", "in_progress")
+        self.event(3, "add", "Blake", "12:00", "ready")
+        self.event(1, "log", "Avery", "11:59", "ready")
+
+        for project, expected in (("DEMO", 1), (None, 2)):
+            with self.subTest(project=project):
+                snapshot = tasks_stats.snapshot(self.db, "hour", NOW, project=project)
+                self.assertEqual(snapshot["peer_requests"]["opened"], 1)
+                activity = snapshot["activity"]
+                self.assertEqual(activity["events"], expected)
+                self.assertEqual(sum(row["events"] for row in activity["tasks"]), expected)
+                self.assertEqual(activity["agents"][0]["events"], expected)
+                for groups in activity["series"].values():
+                    self.assertEqual(sum(sum(group["counts"]) for group in groups), expected)
+
     def test_peer_request_timings_use_linked_results_and_requester_acknowledgments(self):
         self.db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (6, 'Outside window', 'Blake', '')")
         run = self.worker("Avery", "collected", "10:40", "10:45", "11:15", "11:16")
