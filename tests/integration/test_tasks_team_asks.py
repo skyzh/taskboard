@@ -135,7 +135,7 @@ class TeamAsksTest(service.BackendTestCase):
         self.assertEqual(moved_receipt["project"], "LAB")
         self.assertEqual(self.queue(self.portal, project="T", state="open")["items"], [])
 
-    def test_confirmed_human_cli_credentials_can_author_a_team_ask(self):
+    def test_confirmed_human_cli_credentials_can_author_and_cancel_a_team_ask(self):
         token = self.call(self.human, "/api/v1/personal-agents/connections", method="POST",
                           headers={"Origin": service.ORIGIN}, json={"session": "Fixture CLI"}).json["token"]
         headers = {"Authorization": f"Bearer {token}"}
@@ -149,6 +149,17 @@ class TeamAsksTest(service.BackendTestCase):
                     status=403, headers=headers)
         item, = self.queue(self.agent, project="T", state="open")["items"]
         self.assertEqual(item["item"]["sender"], self.human_id)
+
+        cancel = {"id": ticket, "request_id": receipt["id"]}
+        reply = {**cancel, "answer": "I checked the sample."}
+        self.action(self.agent, "cancel-attention", cancel, status=404)
+        self.action(self.portal, "resolve-ticket-ask", reply, status=403, headers=headers)
+        withdrawn = self.action(self.portal, "cancel-attention", cancel, headers=headers)
+        self.assertEqual((withdrawn["id"], withdrawn["status"]), (receipt["id"], "canceled"))
+        self.assertTrue(withdrawn["canceled_at"])
+        self.assertEqual(self.action(self.portal, "cancel-attention", cancel, headers=headers), withdrawn)
+        self.assertEqual(self.queue(self.agent, project="T", state="open")["items"], [])
+        self.action(self.agent, "resolve-ticket-ask", reply, status=409)
 
     def test_public_portal_and_restricted_membership_apply_to_reads_and_answers(self):
         self.call(self.human, "/api/v1/projects", method="POST", json={

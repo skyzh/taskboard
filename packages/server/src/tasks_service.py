@@ -2148,6 +2148,10 @@ def create_app(
     def can_answer_team_ask(connection, actor, project):
         return can_resolve_ticket_request(actor) and team_ask_project_open(connection, actor, project)
 
+    def can_author_team_ask(connection, actor, project):
+        approved_human_cli = actor["kind"] == "human" and g.get("personal_agent_api") == "login_required"
+        return (can_resolve_ticket_request(actor) or approved_human_cli) and team_ask_project_open(connection, actor, project)
+
     def answer_editing_enabled():
         fixture_replay = app.testing and app.extensions.get("decision_answer_replay") is True
         return compatible_answer_reads() and (decision_answer_edits or fixture_replay)
@@ -7977,7 +7981,8 @@ def create_app(
     def settle_team_ask(connection, actor, number, row, question, project, *, cancel, reply):
         if question[TEAM_ASK_PROJECT] != project:
             raise NotFound()
-        if not can_answer_team_ask(connection, actor, project):
+        eligible = can_author_team_ask if cancel else can_answer_team_ask
+        if not eligible(connection, actor, project):
             raise RequestError("Use an eligible signed-in project member for this Team ask.", 403)
         if cancel:
             if row["handled_at"] is not None:
@@ -8423,9 +8428,7 @@ def create_app(
                 raise NotFound()
             project = projects.row_project(task)
             require_visible_project(connection, project)
-            approved_human_cli = actor["kind"] == "human" and g.get("personal_agent_api") == "login_required"
-            if (not (can_resolve_ticket_request(actor) or approved_human_cli)
-                    or not team_ask_project_open(connection, actor, project) or task["dri"] != sender):
+            if not can_author_team_ask(connection, actor, project) or task["dri"] != sender:
                 raise RequestError("Only an eligible signed-in ticket owner can send a Team ask.", 403)
             if ledger.is_knowledge(task):
                 raise RequestError("Send a Team ask from a work ticket.", 409)
