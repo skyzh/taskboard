@@ -183,6 +183,13 @@ ATTENTION_SELECT = f"""
            wait_links.ready_event_id
     {ATTENTION_FROM}
 """
+TEAM_ASK_PROJECT = "team_project"
+
+
+def team_ask_scope(alias, project):
+    return f"{alias}.recipient = '' AND json_extract({alias}.question, '$.{TEAM_ASK_PROJECT}') = {project}"
+
+
 TICKET_ASK_VISIBLE = """
     (attention_requests.intent = 'ask' OR blocked.id IS NOT NULL
      OR (attention_requests.intent IS NULL AND attention_requests.recipient = ?))
@@ -4508,7 +4515,7 @@ class BoardQueries:
                        original.remind_on, original.handled_at IS NULL AND original.canceled_at IS NULL,
                        CASE WHEN original.handled_at IS NULL THEN NULL ELSE 'Handled' END, NULL
                 FROM visible_tasks AS task JOIN attention_requests AS original ON original.task_id = task.id
-                WHERE original.sender = ?
+                WHERE original.sender = ? AND original.recipient <> ''
             )
             SELECT asks.* FROM asks WHERE {predicate}
             ORDER BY CASE WHEN remind_on IS NULL THEN 1 ELSE 0 END, remind_on, kind, request_id
@@ -5315,18 +5322,23 @@ class BoardQueries:
         return readiness.page(self.db, current_tasks, owner, project, before, limit, bindings=bindings)
 
     def attention_rows(self, rows, *, with_ticket_priority=False):
-        senders = profiles.visible_by_keys(self.db, [row["sender"] for row in rows], self.base)
+        people = profiles.visible_by_keys(self.db, {
+            key for row in rows for key in (row["sender"], row["resolved_by"] if not row["recipient"] else None) if key
+        }, self.base)
         fyi_revisions = tasks_fyi.revisions(self.db, [row["id"] for row in rows if row["intent"] == "fyi"])
         items = []
         for row in rows:
             rollout_check = row["sender"] == "Taskboard" and (row["request_key"] or "").startswith("rollout-")
             question = json.loads(row["question"]) if row["question"] is not None else None
+            team_project = question.get(TEAM_ASK_PROJECT) if question and not row["recipient"] else None
             items.append({
                 **{key: row[key] for key in (
                     "id", "task_id", "task_key", "task_title", "sender", "reason", "raised_at", "handled_at", "remind_on",
                 )},
-                "sender_profile": senders.get(row["sender"]),
+                "sender_profile": people.get(row["sender"]),
                 "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "ask",
+                **({"audience": "team", "project": team_project, "resolved_by": row["resolved_by"],
+                    "resolver_profile": people.get(row["resolved_by"])} if team_project else {}),
                 **({"choices": question["choices"], "answer_choice": question.get("choice")} if question else {}),
                 **({key: question[key] for key in ("selection_mode", "selected_choices") if key in question}
                    if question else {}),
@@ -5377,15 +5389,18 @@ class BoardQueries:
 
         return page(rows, limit, "id", partial(self.attention_rows, with_ticket_priority=with_ticket_priority))
 
-    def ticket_asks(self, task_id, viewer):
+    def ticket_asks(self, task_id, viewer, *, include_person, team_can_resolve):
         visibility, bindings = self.project_visibility("blocked.project_prefix")
+        team_scope = team_ask_scope("attention_requests", "tasks.project_prefix")
+        scope = f"(({TICKET_ASK_VISIBLE}) OR ({team_scope}))" if include_person else team_scope
+        viewers = (viewer,) if include_person else ()
         rows = self.db.execute(
             f"""
             {ATTENTION_SELECT}
             WHERE attention_requests.task_id = ?
-              AND {TICKET_ASK_VISIBLE} AND (blocked.id IS NULL OR ({visibility}))
+              AND {scope} AND (blocked.id IS NULL OR ({visibility}))
             ORDER BY attention_requests.id DESC
-            """, (task_id, viewer, *bindings),
+            """, (task_id, *viewers, *bindings),
         ).fetchall()
         people = profiles.visible_by_keys(
             self.db, list({key for row in rows for key in (row["recipient"], row["resolved_by"]) if key}), self.base,
@@ -5393,6 +5408,10 @@ class BoardQueries:
         result = []
         for row, item in zip(rows, self.attention_rows(rows), strict=True):
             if item.get("rollout_check"):
+                continue
+            if item.get("audience") == "team":
+                result.append({**item, "assigned_to_viewer": False,
+                               "can_resolve": team_can_resolve and row["handled_at"] is None and row["canceled_at"] is None})
                 continue
             resolved_by = (row["resolved_by"] or row["recipient"]) if row["answer"] is not None else None
             result.append({
@@ -5410,6 +5429,7 @@ class BoardQueries:
             f"""
             {ATTENTION_SELECT}
             WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
+              AND attention_requests.recipient <> ''
               AND attention_requests.id < ?
               AND ((handled_at IS NULL AND canceled_at IS NULL) OR (? AND answer IS NOT NULL)
                    OR (? AND attention_requests.intent = 'fyi'))
@@ -5463,6 +5483,7 @@ class BoardQueries:
             WITH asks AS (
                 SELECT DISTINCT attention_requests.id, attention_requests.raised_at AS at {ATTENTION_FROM}
                 WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
+                  AND attention_requests.recipient <> ''
                   AND (attention_requests.intent = 'ask' OR attention_requests.intent IS NULL OR blocked.id IS NOT NULL)
                   AND (blocked.id IS NULL OR ({visibility}))
                 UNION ALL

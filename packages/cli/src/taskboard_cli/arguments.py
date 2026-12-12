@@ -151,7 +151,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     reminder.set_defaults(note="Update the task reminder.")
 
     attention = commands.add_parser("raise-attention", help="Send a nonblocking Question or FYI from an owned ticket.")
-    resolve_ask = commands.add_parser("resolve-ask", help="Answer a nonblocking Question or an older request from its ticket.")
+    resolve_ask = commands.add_parser("resolve-ask", help="Answer a Team ask or nonblocking Question from its ticket.")
     resolve_ask.add_argument("id", type=task_id, metavar="TICKET")
     resolve_ask.add_argument("request_id", type=int)
     resolve_ask.add_argument("answer", nargs="?", type=full_text)
@@ -199,6 +199,14 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     shared_asks.add_argument("--limit", type=int, help="Results per page (1–100).")
     shared_asks.add_argument("--before", type=nonblank, help="next_cursor from the previous page.")
     shared_asks.add_argument("--count", action="store_true", help="Include a count of remaining visible rows.")
+    team_asks = commands.add_parser("team-asks", help="Read the shared Team ask queue as JSON.")
+    team_ask_scope = team_asks.add_mutually_exclusive_group()
+    team_ask_scope.add_argument("--project", type=nonblank, help="Limit results to one project.")
+    team_ask_scope.add_argument("--scope", choices=("all",), help="Read across visible projects.")
+    team_asks.add_argument("--state", choices=("open", "history"), help="Choose open asks or history.")
+    team_asks.add_argument("--limit", type=int, help="Results per page (1–100).")
+    team_asks.add_argument("--before", type=nonblank, help="next_cursor from the previous page.")
+    team_asks.add_argument("--count", action="store_true", help="Include a count of remaining visible rows.")
     ask_ack = commands.add_parser("ask-recheck-ack", help="Acknowledge one due sender-side ask recheck.")
     ask_ack.add_argument("cue_key", type=nonblank)
     ask_defer = commands.add_parser("ask-recheck-defer", help="Defer one due sender-side ask recheck.")
@@ -1249,7 +1257,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal", "transfer-goal-owner",
         "ready-wake-history", "recurring-list", "reminder-list",
-        "resolve-ask", "resolve-question", "requested-asks", "shared-asks", "ask-recheck-ack", "ask-recheck-defer",
+        "resolve-ask", "resolve-question", "requested-asks", "shared-asks", "team-asks", "ask-recheck-ack", "ask-recheck-defer",
         "sent-requests", "cancel-attention", "edit-fyi",
         "decision-delivery", "fyi-revisions",
         "my-activity",

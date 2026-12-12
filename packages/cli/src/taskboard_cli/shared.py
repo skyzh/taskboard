@@ -51,7 +51,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "project-extension-health", "reports-summary", "dependency-edges", "project-resources", "resource-history",
          "stats-runtime-coverage", "dri-postboard", "dri-postboard-history",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
-         "reminder-list", "requested-asks", "shared-asks", "sent-requests", "decision-delivery", "fyi-revisions", "my-activity",
+         "reminder-list", "requested-asks", "shared-asks", "team-asks", "sent-requests", "decision-delivery", "fyi-revisions", "my-activity",
          ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
@@ -1145,14 +1145,14 @@ def shared_command(args):
             "scope": args.scope, "cue_key": args.cue_key,
         }.items() if value is not None}
         return json.dumps(board.invoke("my-requested-asks", params), ensure_ascii=False)
-    if command == "shared-asks":
-        params = {key: getattr(args, key) for key in ("scope", "kind", "request_id", "before", "limit")
-                  if getattr(args, key) is not None}
+    if command in ("shared-asks", "team-asks"):
+        fields = ("scope", "before", "limit") + (("state",) if command == "team-asks" else ("kind", "request_id"))
+        params = {key: getattr(args, key) for key in fields if getattr(args, key) is not None}
         if args.project:
             params["project"] = projects.prefix(args.project)
         if args.count:
             params["count"] = "true"
-        return json.dumps(board.invoke("shared-asks", params), ensure_ascii=False)
+        return json.dumps(board.invoke(command, params), ensure_ascii=False)
     if command == "ask-recheck-ack":
         return json.dumps(board.invoke("acknowledge-ask-recheck", {"cue_key": args.cue_key}, write=True))
     if command == "ask-recheck-defer":
