@@ -29,10 +29,10 @@ comment on an opted-in ticket or Goal. When Feedback returns the work to
 **Ready**, the current owner reads the saved response on that record and takes
 the next useful step. For a reply from a particular person or team, use a
 directed Ask or Question. Use a Decision when the work must wait for the answer.
-Taskboard saves Feedback while a blocking Decision, reviewed external wait,
-or named peer wait is open. The assigned person can still answer the Decision.
-The reviewed external wait keeps its evidence check, and the named peer wait
-keeps its handback. The owner sees the saved response when the wait clears.
+Taskboard saves Feedback while a Decision, reviewed external wait, named peer
+wait, or ticket dependency is open. The Decision remains answerable, and the
+wait keeps its evidence check, peer handback, or prerequisite. The owner sees
+the saved response when the wait clears.
 
 When a desired trigger is unavailable, record the concrete limitation and use the board's supported follow-up for the real event or a meaningful revisit. A date written in a note does not schedule a revisit. Check that the right owner can receive the saved offer or find it in Inbox. Keep the review or approval open if it is required.
 
