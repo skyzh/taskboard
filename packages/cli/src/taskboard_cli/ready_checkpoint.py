@@ -393,6 +393,24 @@ class ReadyReadStopped(RuntimeError):
         super().__init__(f"Ready watcher stopped during {stage} read ({reason}). {self.guidance}")
 
 
+def _match_goal_candidates(candidates, project_goals):
+    """Match signed Inbox order to one fresh offer per project for this read only."""
+    offers = {}
+    for item in candidates:
+        ticket = item.get("ticket") if isinstance(item, dict) else None
+        if (not isinstance(ticket, str) or not re.fullmatch(r"[A-Z][A-Z0-9]*-[1-9][0-9]*", ticket)
+                or not isinstance(item.get("key"), str)):
+            raise SharedReadError("The signed Inbox wake returned an invalid goal candidate.", reason="queue-scope")
+        project = ticket.rsplit("-", 1)[0]
+        if project not in offers:
+            watcher = project_goals(project)
+            offers[project] = watcher, watcher.lookup()
+        watcher, offer = offers[project]
+        if offer and offer["task"] == ticket and offer["goal_key"] == item["key"]:
+            return watcher, offer
+    return None, None
+
+
 def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
                       idle_delay=MINIMUM_CONFIRMED_IDLE_SECONDS, *, observe_status=None,
                       notify_stalled=None, goal_state=None, notify_goal=None, notify_ask=None, notify_inbox=None,
@@ -524,6 +542,16 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             worker_wakes_available = False
         return None
 
+    def defer_stalled(event_id):
+        # Both a pending reminder and a new delivery give this event time for a disposition.
+        next_stalled_attempt[event_id] = monotonic() + STALLED_IDLE_SECONDS
+
+    def stalled_outcome(offer, outcome, *, changed=False):
+        if outcome == "pending-stalled-wake":
+            defer_stalled(offer["event_id"])
+            return None
+        return "stalled-step-changed" if changed else outcome
+
     def stalled_offer():
         nonlocal stage
         stage = STALLED_READ
@@ -575,19 +603,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
         if not isinstance(candidates, list):
             raise SharedReadError("The signed Inbox wake returned invalid goal candidates.", reason="queue-scope")
         stage = GOAL_READ
-        offers = {}
-        for item in candidates:
-            ticket = item.get("ticket") if isinstance(item, dict) else None
-            if (not isinstance(ticket, str) or not re.fullmatch(r"[A-Z][A-Z0-9]*-[1-9][0-9]*", ticket)
-                    or not isinstance(item.get("key"), str)):
-                raise SharedReadError("The signed Inbox wake returned an invalid goal candidate.", reason="queue-scope")
-            project = ticket.rsplit("-", 1)[0]
-            if project not in offers:
-                offers[project] = project_goals(project).lookup()
-            offer = offers[project]
-            if offer and offer["task"] == ticket and offer["goal_key"] == item["key"]:
-                return project_goals(project), offer
-        return None, None
+        return _match_goal_candidates(candidates, project_goals)
 
     def next_inbox():
         nonlocal stage, selected_goal, stalled_context
@@ -669,11 +685,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             if notice.get("requires_disposition"):
                 offer = {"kind": "in_progress", "task": work["key"], "task_id": work["id"],
                          "event_id": work["source_event"], "requires_disposition": True, "board": notice["board"]}
-                outcome = notify_stalled(with_context(offer), still_selected)
-                if outcome == "pending-stalled-wake":
-                    next_stalled_attempt[work["source_event"]] = monotonic() + STALLED_IDLE_SECONDS
-                    return None
-                return outcome
+                return stalled_outcome(offer, notify_stalled(with_context(offer), still_selected))
             if work["kind"] == "worker_checkpoint" and notify_stalled is not None:
                 return notify_stalled(with_context({
                     "kind": "worker", "task": work["key"], "task_id": work["id"], "board": notice["board"],
@@ -753,15 +765,12 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             return not changed and can_wake()
 
         outcome = notify_stalled(notice, still_current)
-        if outcome == "pending-stalled-wake":
-            next_stalled_attempt[notice["event_id"]] = monotonic() + STALLED_IDLE_SECONDS
-            return None
-        return "stalled-step-changed" if changed else outcome
+        return stalled_outcome(notice, outcome, changed=changed)
 
     def continue_after(result):
         if result["outcome"] != "wake-requested" or not result.get("requires_disposition"):
             return False
-        next_stalled_attempt[result["event_id"]] = monotonic() + STALLED_IDLE_SECONDS
+        defer_stalled(result["event_id"])
         emit(result)
         return True
 
