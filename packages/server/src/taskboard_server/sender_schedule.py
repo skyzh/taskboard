@@ -14,6 +14,7 @@ from taskboard_server.managed_ready import IDLE_RECOVERY_PROFILES
 from tasks_app_wake_activity import IDLE_RECOVERY_INTERVAL
 from tasks_core import CURRENT_STATE_EVENT
 from tasks_storage import read
+from tasks_wake_subscriptions import conflict_watches
 from workers import LATEST_WAKE_CHECK
 
 
@@ -46,6 +47,10 @@ def _signals(db, now):
     ):
         common.append(tuple(map(tuple, db.execute(query))))
 
+    watchers = defaultdict(list)
+    for watcher, number, _ in conflict_watches(db):
+        watchers[number].append(watcher)
+
     for row in db.execute(f"""
         SELECT tasks.id, tasks.dri, tasks.project_prefix, tasks.priority, e.id, e.state, e.at, e.waiting_on,
                (SELECT MAX(id) FROM events WHERE task_id = tasks.id)
@@ -58,6 +63,8 @@ def _signals(db, now):
             common.append(tuple(row))
         else:
             owners[owner].append(tuple(row))
+        for watcher in watchers.get(row[0], ()):
+            owners[watcher].append((row[0], row[-1]))
         if waiting:
             owners[waiting].append(tuple(row))
         if state == "ready":
