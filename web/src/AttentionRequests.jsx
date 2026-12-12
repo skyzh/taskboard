@@ -30,7 +30,7 @@ function recipientAsk(item) {
 }
 
 export function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions,
-  submitClassName, submitLabel = 'Send reply', resetKey }) {
+  inline, resetKey }) {
   const form = useRef(null)
   const [answer, setAnswer] = useState(emptyAnswer)
   const [savingDefer, setSavingDefer] = useState(false)
@@ -62,9 +62,9 @@ export function AskReplyForm({ id, choices = [], multiple, pending, disabled, on
           <textarea name="answer" value={answer.note} rows={3} required disabled={pending}
             onChange={event => edit({ note: event.target.value })} />
         </label>}
-        {!actions && <button className={submitClassName} type="submit"
+        {!actions && <button className={inline ? 'acknowledgment-action acknowledgment-reply' : undefined} type="submit"
           disabled={incomplete || (disabled && !pending)}
-          aria-disabled={pending || undefined} aria-busy={pending || undefined}>{submitLabel}</button>}
+          aria-disabled={pending || undefined} aria-busy={pending || undefined}>Send reply</button>}
       </form>
       {actions && <InboxReceiptActions project={actions.project} revision={actions.revision}
         after={{ kind: 'request', id }} pass={actions.inboxPass} showNext={actions.showNext} disabled={disabled || savingDefer}
