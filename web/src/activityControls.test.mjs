@@ -1294,12 +1294,21 @@ test('Activity shows the linked event first and opens only its details', () => {
   const linked = { ...selected, details: 'The linked event has extra details.' }
   const other = { ...linked, id: 19, details: 'The other event has extra details.' }
   const markup = renderLog([other, linked], { data: { event: linked } }, 'event-18-log?project=T', 'T')
-  const rows = [...markup.matchAll(/<li class="event-row activity-entry with-mark" id="event-(\d+)-log"[^>]*>(.*?)<\/li>/gs)]
+  const rows = [...markup.matchAll(/<li class="event-row activity-entry" id="event-(\d+)-log"[^>]*>(.*?)<\/li>/gs)]
   assert.deepEqual(rows.map(row => row[1]), ['18', '19'])
   assert.match(rows[0][2], /<details class="event-disclosure" open=""><summary>Details<\/summary>/)
   assert.match(rows[1][2], /<details class="event-disclosure"><summary>Details<\/summary>/)
   assert.match(rows[0][2], /href="#event-18-log\?project=T"/)
   assert.match(rows[1][2], /href="#event-19-log\?project=T"/)
+})
+
+test('Activity keeps audit labels in the same content column as the headline and metadata', () => {
+  const reference = {
+    ...selected, id: 19, note: 'Reference added.', headline: 'Reference added.',
+    context: { audit: { action: 'reference-add', label: 'Request and design notes' } },
+  }
+  const markup = renderLog([reference], {}, 'activity?project=T', 'T')
+  assert.match(markup, /class="activity-entry-content"><p[^>]*>Reference added\.<\/p><div class="activity-entry-line event-meta">.*?<\/div><p class="event-meta">Request and design notes<\/p>/s)
 })
 
 test('the Checkpoint filter preserves significance and restores the exact linked Activity request', () => {

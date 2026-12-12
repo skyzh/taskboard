@@ -958,34 +958,32 @@ export function ActivityEntry({ event, selected = false, project }) {
   const label = isDecisionActivity(event) ? actions.decision : isCheckpointActivity(event) ? actions.checkpoint : event.label
   const href = projectHref(eventHref(event.id), project)
   return (
-    <li className="event-row activity-entry with-mark" id={eventHref(event.id).slice(1)}
+    <li className="event-row activity-entry" id={eventHref(event.id).slice(1)}
       tabIndex={-1} aria-current={selected ? 'location' : undefined}>
-      <div className="activity-entry-main">
-        <ActivityMark event={event} />
-        <div>
-          {(result || event.context?.choice) && <p className="activity-result event-summary">
-            {event.context?.choice && <strong><MarkdownInline text={event.context.choice} />{result && ' · '}</strong>}
-            <MarkdownInline text={result} relatedTasks={event.related_tasks} />
-          </p>}
-          <div className="activity-entry-line event-meta">
-            <TaskLink reference={event.task_key} id={event.task_id} title={event.task_title} />
-            <span>{actor}</span>
-            {selected && <BoardLink href={href}>Linked event</BoardLink>}
-            <ActivityWait event={event} headline={result} />
-            {label && <span>{label}</span>}
-            {selected ? <ReportTime at={event.at} /> : (
-              <BoardLink href={href} aria-label={`Open activity by ${actor} at ${formatTimestamp(event.at)}`}>
-                <ReportTime at={event.at} linked />
-              </BoardLink>
-            )}
-          </div>
+      <ActivityMark event={event} />
+      <div className="activity-entry-content">
+        {(result || event.context?.choice) && <p className="activity-result event-summary">
+          {event.context?.choice && <strong><MarkdownInline text={event.context.choice} />{result && ' · '}</strong>}
+          <MarkdownInline text={result} relatedTasks={event.related_tasks} />
+        </p>}
+        <div className="activity-entry-line event-meta">
+          <TaskLink reference={event.task_key} id={event.task_id} title={event.task_title} />
+          <span>{actor}</span>
+          {selected && <BoardLink href={href}>Linked event</BoardLink>}
+          <ActivityWait event={event} headline={result} />
+          {label && <span>{label}</span>}
+          {selected ? <ReportTime at={event.at} /> : (
+            <BoardLink href={href} aria-label={`Open activity by ${actor} at ${formatTimestamp(event.at)}`}>
+              <ReportTime at={event.at} linked />
+            </BoardLink>
+          )}
         </div>
+        <ActivityChanges event={event} />
+        {!scheduledReturn && <EvidenceLinks links={event.links} />}
+        <OutcomeNote event={event} headline={result} disclosure="event-disclosure"
+          disclosureLabel={scheduledReturn ? 'Previous handoff' : 'Details'} disclosureOpen={selected}
+          withEvidence={scheduledReturn} choiceShown waitShown={event.action === 'wait'} />
       </div>
-      <ActivityChanges event={event} />
-      {!scheduledReturn && <EvidenceLinks links={event.links} />}
-      <OutcomeNote event={event} headline={result} disclosure="event-disclosure"
-        disclosureLabel={scheduledReturn ? 'Previous handoff' : 'Details'} disclosureOpen={selected}
-        withEvidence={scheduledReturn} choiceShown waitShown={event.action === 'wait'} />
     </li>
   )
 }
