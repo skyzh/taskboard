@@ -5383,6 +5383,9 @@ def create_app(
                 result["shared_delivery_latency"] = tasks_delivery_latency.snapshot(
                     connection, result["from"], result["to"], project=project, principal=actor_key(), shared=True,
                 )
+            # The optional board-wide snapshot stays out of periodic Stats reads.
+            if personal_api_enabled and shared_details and actor_key() is not None and not g.get("external_agent"):
+                result["can_read_agent_usage"] = True
             result["integrations"] = integration_stats.snapshot(
                 connection, (result["from"], result["to"]), project=project,
                 actor=actor["ledger_key"] if actor else None,

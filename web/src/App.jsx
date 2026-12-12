@@ -906,7 +906,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 teamAsks={!preview && session.data?.capabilities?.team_asks === true}
                 presenceScope={preview ? undefined : scope} />)}
           {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject}
-            statsResource={statsResource} />}
+            statsResource={statsResource} usageViewer={verified && !preview ? session.data.actor.id : null} />}
           {view === 'settings' && <Settings session={session} theme={theme} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
