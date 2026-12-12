@@ -47,6 +47,16 @@ def select_backend(cases, dsn):
     return selected, excluded, separate
 
 
+def parse_shard(value):
+    try:
+        index, total = map(int, value.split("/"))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("Use INDEX/TOTAL for the PostgreSQL shard.") from error
+    if not 1 <= index <= total:
+        raise argparse.ArgumentTypeError("The shard index must be between 1 and TOTAL.")
+    return index, total
+
+
 @dataclass
 class TestRun:
     counts: Counter
@@ -127,12 +137,16 @@ def main():
     parser.add_argument("--backend", choices=("sqlite", "postgres"), default="sqlite",
                         help="Use the offline/default suite or run the shared backend cases on disposable PostgreSQL.")
     parser.add_argument("--jobs", type=int, default=1, help="Run PostgreSQL fixture groups in parallel processes.")
+    parser.add_argument("--shard", type=parse_shard, metavar="INDEX/TOTAL",
+                        help="Run one disjoint shard of the selected PostgreSQL cases.")
     parser.add_argument("--matrix-summary", type=Path, help="Append test counts and exclusions to a Markdown report.")
     parser.add_argument("--require-no-skips", action="store_true", help="Require every selected test to run.")
     parser.add_argument("--durations", type=int, metavar="N", help="Report the N slowest tests on Python 3.12 or newer.")
     args = parser.parse_args()
     if args.jobs < 1 or (args.jobs > 1 and args.backend != "postgres"):
         parser.error("--jobs must be positive and parallel jobs require --backend postgres.")
+    if args.shard is not None and args.backend != "postgres":
+        parser.error("--shard requires --backend postgres.")
     runner_options = {"verbosity": 1, "resultclass": CountedResult}
     if args.durations is not None:
         if args.durations < 1:
@@ -158,6 +172,10 @@ def main():
                 print(error, file=sys.stderr)
             return 1
         selected, excluded, separate = select_backend(cases, dsn)
+        if args.shard is not None:
+            index, total = args.shard
+            selected = selected[index - 1::total]
+            print(f"PostgreSQL shard {index}/{total}: {len(selected)} selected cases.", flush=True)
         suite = unittest.TestSuite(selected)
     selected_count = suite.countTestCases()
     if args.jobs > 1:

@@ -14,36 +14,41 @@ permissions:
   contents: read
 
 jobs:
-  portable:
-    name: Portable checks
+  portable-support:
+    name: Portable build, packages and integration checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Check out the event revision
+      - &portable-checkout
+        name: Check out the event revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Set up Node.js
+      - &portable-node
+        name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.3'
           package-manager-cache: false
 
-      - name: Set up Python and uv
+      - &portable-python-setup
+        name: Set up Python and uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: '0.13.9'
           python-version: '3.14.10'
           enable-cache: false
 
-      - name: Install the locked dependencies
+      - &portable-install
+        name: Install the locked dependencies
         run: |
           uv sync --locked --extra websocket --extra webpush --group lint
           python3 -B tools/release/web_dependencies.py web install
 
-      - name: Build the web app
+      - &portable-build
+        name: Build the web app
         run: python3 -B tools/release/web_dependencies.py web build
 
       - name: Lint Python, JavaScript and HTML
@@ -53,11 +58,6 @@ jobs:
 
       - name: Check clean package installs
         run: uv run --no-sync python -B tools/check_package_installs.py
-
-      - name: Run Python tests
-        run: >-
-          uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
-          --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Run Node tests
         working-directory: web
@@ -97,10 +97,52 @@ jobs:
           uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py \
             --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_tasks_oidc
 
-  postgres-preferences:
-    name: SQLite and PostgreSQL preference replay
+  portable-python:
+    name: Portable Python tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *portable-checkout
+      - *portable-node
+      - *portable-python-setup
+      - *portable-install
+      - *portable-build
+      - name: Run Python tests
+        run: >-
+          uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
+          --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
+
+  portable:
+    name: Portable checks
+    needs: [portable-support, portable-python]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require both portable jobs to pass
+        env:
+          SUPPORT_RESULT: ${{ needs.portable-support.result }}
+          PYTHON_RESULT: ${{ needs.portable-python.result }}
+        run: test "$SUPPORT_RESULT" = success && test "$PYTHON_RESULT" = success
+
+  postgres-tests:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: backend
+            shard: 1/2
+            name: PostgreSQL backend tests (1 of 2)
+          - suite: backend
+            shard: 2/2
+            name: PostgreSQL backend tests (2 of 2)
+          - suite: signed
+            name: Signed workflows and upgrades
+          - suite: deployment
+            name: PostgreSQL mounted clients and restart
     services:
       postgres:
         image: postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f # 16.16, published by November 15
@@ -146,13 +188,17 @@ jobs:
           python3 -B tools/release/web_dependencies.py web build
 
       - name: Run the shared backend suite on PostgreSQL
+        if: matrix.suite == 'backend'
         env:
           TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
+          TASKBOARD_TEST_SHARD: ${{ matrix.shard }}
         run: >-
           uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
-          --backend postgres --jobs 3 --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
+          --backend postgres --jobs 3 --shard "$TASKBOARD_TEST_SHARD"
+          --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Replay signed workflows and upgrades on both engines
+        if: matrix.suite == 'signed'
         env:
           TASKBOARD_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: >-
@@ -160,6 +206,7 @@ jobs:
           discover -s tools/ci -p test_notification_preferences.py
 
       - name: Build the first-parent browser client and install Chromium
+        if: matrix.suite == 'deployment'
         run: |
           predecessor="$RUNNER_TEMP/taskboard-predecessor"
           git worktree add --detach "$predecessor" HEAD^1
@@ -168,12 +215,14 @@ jobs:
           web/node_modules/.bin/playwright install --with-deps --only-shell chromium
 
       - name: Install the locked MCP client SDK
+        if: matrix.suite == 'deployment'
         run: |
           uv export --locked --script tasks_mcp.py --output-file "$RUNNER_TEMP/taskboard-mcp-requirements.txt"
           uv venv --python .venv/bin/python "$RUNNER_TEMP/taskboard-mcp"
           uv pip sync --require-hashes --python "$RUNNER_TEMP/taskboard-mcp/bin/python" "$RUNNER_TEMP/taskboard-mcp-requirements.txt"
 
       - name: Replay PostgreSQL OIDC, attachments and mounted clients
+        if: matrix.suite == 'deployment'
         env:
           TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
         run: |
@@ -181,12 +230,25 @@ jobs:
             --predecessor "$RUNNER_TEMP/taskboard-predecessor" --mcp-python "$RUNNER_TEMP/taskboard-mcp/bin/python"
 
       - name: Replay the PostgreSQL server command through a database restart
+        if: matrix.suite == 'deployment'
         env:
           TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
           TASKBOARD_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning tools/ci/postgres_server_restart.py \
             --predecessor "$RUNNER_TEMP/taskboard-predecessor" --container "$TASKBOARD_TEST_POSTGRES_CONTAINER"
+
+  postgres-preferences:
+    name: SQLite and PostgreSQL preference replay
+    needs: postgres-tests
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require the PostgreSQL matrix to pass
+        env:
+          MATRIX_RESULT: ${{ needs.postgres-tests.result }}
+        run: test "$MATRIX_RESULT" = success
 
   public-release-qualification:
     name: Public release qualification
