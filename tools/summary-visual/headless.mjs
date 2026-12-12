@@ -15,6 +15,23 @@ const viewports = {
   wide: { ...phone, viewport: { ...phone.viewport, width: 768 } },
 }
 
+async function checkNavbarSearch(page, layout) {
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    await page.locator(`html[data-color-scheme="${colorScheme}"]`).waitFor()
+    const search = page.locator('.task-search')
+    if (!await search.isVisible()) await page.locator('.task-search-toggle').press('Enter')
+    const submit = search.locator('button[type="submit"]')
+    await submit.waitFor()
+    await page.locator('.app-header').screenshot({ path: join(evidence, `search-${layout}-${colorScheme}.png`) })
+    assert.equal(await submit.evaluate(node =>
+      getComputedStyle(node).backgroundColor === getComputedStyle(node.form.querySelector('input')).backgroundColor
+    ), true, 'Navbar Search should have the neutral input background')
+    await search.locator('input').press('Tab')
+    assert.ok(await submit.evaluate(node => node.matches(':focus-visible') && getComputedStyle(node).outlineStyle !== 'none'))
+  }
+}
+
 async function checkTableKeyboard(page) {
   const fixtures = JSON.parse(await readFile(new URL('synthetic-api.json', import.meta.url), 'utf8'))
   const reports = fixtures['/tasks/api/v1/reports?project=T&limit=20']
@@ -71,6 +88,7 @@ for (const engine of [chromium, webkit]) {
         await page.screenshot({ path: join(evidence, `${layout}.png`) })
         if (layout === 'compact') await checkTableKeyboard(page)
         await checkGoalAlignment(page, url)
+        await checkNavbarSearch(page, layout)
       } finally {
         await page.close()
       }
