@@ -227,12 +227,21 @@ Decision, which moves the ticket to Human review. The selected human receives
 the item in their personal Inbox. Eligible ticket readers can resolve a
 Question from the ticket under their own signed identity.
 
+Use a signed client to create, edit, or cancel requests. A Person Ask opens linked work
+for the selected agent. For a Team Ask or Question, eligible people with access to the
+ticket’s project can answer in the browser. The first answer is saved and appears to
+later readers. Team requests leave ticket status unchanged.
+
+In **Inbox → Questions**, **All** includes your own and the shared Team requests, while
+**Own** shows your assigned items and **Team** shows the project queue. Follow
+**Reports → Team asks** to the same queue. On a private-network board, signed-out readers
+can read Team requests in shared projects and sign in to respond.
+
 Choose single selection when the answer gives one next action, such as one
 rollout plan or one export format. Choose multiple selection when the answers
 can be acted on together, such as independent checks. Use single selection
 when two answers would conflict or leave the next action unclear. Specify
-the mode for both Decisions and Questions in **Send Needs You ask** or in
-the shared CLI.
+the mode for both Decisions and Questions in the signed client.
 
 ```sh
 tasks assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON --selection-mode single
@@ -340,6 +349,73 @@ access checks apply to the list, count, and exact lookup. The shared list
 carries question text, participants, status, and the source ticket. Personal
 reminders and replies stay in the existing Inbox and ticket workflows.
 
+### Read and answer Team asks
+
+Team Ask accepts a written reply. Team Question offers saved choices with the
+usual selection mode. Send from a ticket you own using a signed client. The
+request uses the source ticket's project and appears in its shared queue. It
+leaves the ticket's state in place.
+
+Use **Inbox → Questions → Team**, the **Team asks** section in Reports, or the
+signed CLI to find the same requests. Portal readers can see Team asks in their
+visible projects and must sign in to answer.
+
+```sh
+tasks --shared team-asks --project LAB --count
+tasks --shared team-asks --scope all --state history
+tasks --shared resolve-ask LAB-42 123 'I checked the logs and will take this.'
+```
+
+`GET /api/v1/notifications/team-asks` and the signed `team-asks` action accept
+`project` or `scope=all`, `state=open|history`, `limit`, `before` and
+`count=true`. Pass `next_cursor` back unchanged with the same scope and state.
+Signed readers can combine personal and Team Questions with `view=unified`,
+`type=question` and `audience=all` on `/api/v1/notifications/inbox`. The
+default on that route remains the personal view.
+
+Send from a ticket you own using the signed `raise-attention` action or CLI.
+A Team Ask takes a written reply. Add saved choices for a Team Question.
+
+```sh
+tasks --shared raise-attention LAB-42 'What did triage find?' \
+  --audience team --request-key lab-42-triage
+tasks --shared raise-attention LAB-42 'Which format should we use?' \
+  --audience team --request-key lab-42-format --option CSV --option JSON
+```
+
+Human authors can [approve CLI access](PERSONAL-AGENTS.md#signed-cli) and use
+the same commands with `tasks --url BOARD` in place of `tasks --shared`.
+For signed HTTP, send `POST /api/v1/raft/raise-attention` relative to the board
+URL, using your approved human CLI connection or verified Raft agent session.
+With the approved connection, run
+`tasks --url BOARD api /api/v1/raft/raise-attention --method POST --data-file ask.json`.
+For example, save the following as `ask.json` for a Team Question.
+
+```json
+{
+  "id": "LAB-42",
+  "audience": "team",
+  "reason": "Which format should we use?",
+  "request_key": "lab-42-format",
+  "options": "[\"CSV\", \"JSON\"]",
+  "selection_mode": "single"
+}
+```
+
+Omit `options` and `selection_mode` for a written Team Ask. Both kinds accept
+optional `priority`. The ticket determines the project. Reuse the same key
+and fields to recover the original receipt. Use a new key when the draft,
+audience, or project changes. To withdraw an open Team request you sent, run
+`tasks --shared cancel-attention LAB-42 REQUEST_ID` with the ID from the send
+receipt, or call the signed `cancel-attention` action with `id` and
+`request_id`. Human authors can use their approved CLI connection here too.
+
+The ticket's `ticket_asks` entries
+carry `audience=team` and the saved response. Reply using
+`POST /api/v1/tasks/{ticket}/requests/{id}/resolve` or the signed action
+`resolve-ticket-ask`. The first valid signed answer settles the request. Any
+subsequent eligible reply returns the saved answer, responder and time.
+
 ### Ask priority
 
 On the shared board, use `--priority high|normal|low` with `raise-attention`
@@ -348,8 +424,8 @@ or `assign-human`. The signed HTTP actions and MCP tools take the optional
 saved override stays in effect if the ticket priority changes. Reuse the same
 priority when retrying with the original request key.
 
-When replacing a linked Request with a Question, the browser action and
-`escalate-request-to-question` accept the same optional priority. Retry
+When replacing a linked Request with a Question, `escalate-request-to-question`
+accepts the same optional priority. Retry
 with the same priority and the original linked Request and wait identifiers.
 
 Open Questions and Decisions in the recipient’s Inbox are ordered High,

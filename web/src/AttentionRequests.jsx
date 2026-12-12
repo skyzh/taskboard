@@ -3,7 +3,7 @@ import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import { BackLink, BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
-import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskLabel } from './shared.jsx'
+import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskHref, taskLabel, useSignInHref } from './shared.jsx'
 import { Markdown } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import { deferralDeadline, deferralLabel } from './inboxDeferrals.js'
@@ -20,6 +20,7 @@ import DecisionAnswerFields, { SelectedChoices, answerIsIncomplete, answerSelect
 import { textLengthWarning } from './TransitionFeedback.jsx'
 
 function requestKind(item) {
+  if (item.audience === 'team') return 'ask'
   return item.intent || (item.unblocks || item.rollout_check ? 'ask' : 'request')
 }
 
@@ -151,6 +152,8 @@ export default function AttentionRequests(props) {
 export function AttentionRequestRows({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState,
   ticketAsks, viewer, page, state, setState, inboxPass }) {
   const { formatTimestamp } = useTimeZone()
+  const signIn = useSignInHref(requestId ? attentionTicketHref(taskId, null, requestId, project)
+    : taskId != null ? taskHref(taskId) : '#inbox')
   const { celebrate } = useAnswerCelebrations()
   const onTicket = taskId != null
   const [pending, setPending] = useState(null)
@@ -267,7 +270,8 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
   const asks = new Map(items.filter(item => requestKind(item) === 'ask').map(item => [item.id, item]))
   for (const item of sharedAsks) {
     asks.delete(item.id)
-    if (item.handled_at || !handledIds.includes(item.id)) asks.set(item.id, item)
+    const settled = item.audience === 'team' && notice?.receipt?.id === item.id ? notice.receipt : null
+    if (settled || item.handled_at || !handledIds.includes(item.id)) asks.set(item.id, settled ? { ...item, ...settled } : item)
   }
   const now = Date.now()
   const visibleAsks = [...asks.values()].filter(item => recipientAsk(item) && item.remind_on)
@@ -292,7 +296,8 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
   if (onlyOpen && page.data && !page.error && items.length === 0 && !notice) return null
 
   function renderMessage(item, kind, closedAt, children) {
-    const waitingQuestion = onTicket && !closedAt && kind === 'ask' && item.can_resolve && item.choices?.length > 0
+    const team = item.audience === 'team'
+    const waitingQuestion = onTicket && !team && !closedAt && kind === 'ask' && item.can_resolve && item.choices?.length > 0
     return <div>
       {!onTicket && <p className="event-ticket"><TaskLink reference={item.task_key} id={item.task_id} title={item.task_title}
         publicHref={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')} /></p>}
@@ -303,6 +308,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
             : <WaitAge since={item.raised_at} label="Unanswered" />)}>
           {item.rollout_check ? <span>Rollout check</span>
             : <RequestParticipant identity={item.sender} profile={item.sender_profile} />}
+          {team && <span>Team{item.project && ` · ${item.project}`}</span>}
         </RequestMetadata>
       </p>
       {deferredAsks.has(item.id) && recipientAsk(item) && <p className="attention-deferral" role="status">
@@ -325,24 +331,27 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         const kind = requestKind(item)
         const readsMessage = kind !== 'ask'
         const closedAt = item.canceled_at || item.handled_at
-        const personal = item.assigned_to_viewer !== false
+        const team = item.audience === 'team'
+        const personal = !team && item.assigned_to_viewer !== false
         const isDeferred = recipientAsk(item) && deferredAsks.has(item.id)
         const saved = !recipientAsk(item) || isDeferred ? item.remind_on : undefined
         const canReply = !closedAt && !readsMessage && !item.rollout_check && item.can_resolve !== false
-        const questionActions = canReply && item.choices?.length > 0 && {
+        const questionActions = !team && canReply && item.choices?.length > 0 && {
           project, revision, inboxPass, showNext: onTicket && personal,
           defer: personal && { path: `/notifications/requests/${item.id}/reminder`, saved, onChanged: requestsChanged },
         }
-        const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, item.resolver_profile)}`
+        const resolver = item.resolver_profile || (viewer?.id === item.resolved_by ? viewer : null)
+        const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, resolver)}`
           : item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
         return (
           <li className="event-row attention-row" key={item.id}>
             {renderMessage(item, kind, closedAt, <>
-              {item.can_resolve && !isDeferred && <p className="event-meta">
+              {!team && item.can_resolve && !isDeferred && <p className="event-meta">
                 Waiting on {profileName(item.recipient, item.recipient_profile)}
                 {onTicket && !closedAt && item.choices?.length > 0 && <> · <ReportTime at={item.raised_at} /></>}
                 {!personal && '. You can also resolve it.'}
               </p>}
+              {team && !closedAt && viewer?.kind === 'portal' && <p><a href={signIn}>Sign in to answer</a></p>}
               {notice?.receipt?.id !== item.id && <AttentionAnswer item={item} />}
               {canReply && <AskReplyForm
                 id={item.id} choices={item.choices} multiple={item.selection_mode === 'multiple'} pending={pending === item.id}

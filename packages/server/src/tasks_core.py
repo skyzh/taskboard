@@ -1276,7 +1276,7 @@ def link_attention_wait(db, args, event_id, request_id, previous_event_id):
     request = db.execute(
         """
         SELECT id FROM attention_requests
-        WHERE id = ? AND handled_at IS NULL AND canceled_at IS NULL
+        WHERE id = ? AND recipient <> '' AND handled_at IS NULL AND canceled_at IS NULL
           AND (unblocks_task_id = ? OR (unblocks_task_id IS NULL AND task_id = ? AND sender = ?))
         """,
         (request_id, args.id, args.id, args.by),

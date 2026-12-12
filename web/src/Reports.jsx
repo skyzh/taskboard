@@ -456,7 +456,7 @@ export function NeedsYou({ project, revision }) {
   return <NeedsYouSection page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus }) {
+function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus, teamAsks }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
   const visible = Boolean(items?.length || error || otherProjectRequestCount > 0)
@@ -499,7 +499,9 @@ function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjec
     <section className="reports-needs-you" aria-labelledby="reports-needs-you-title">
       <div className="needs-you-heading">
         <h2 id="reports-needs-you-title" ref={heading} tabIndex={-1}>Needs you</h2>
-        {showQuestionsLink && visible && <BoardLink href="#inbox?type=question">Your questions</BoardLink>}
+        {showQuestionsLink && visible && <BoardLink href={teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'}>
+          Your questions
+        </BoardLink>}
       </div>
       {(loading || error) && <ResourceStatus resource={showQuestionsLink ? { ...page, retry } : page}
         label="work that needs you" />}
@@ -545,7 +547,53 @@ function OtherProjectRequests({ count }) {
   )
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading }) {
+function TeamAsksSection({ project, revision }) {
+  const page = useLoadedPages('/notifications/team-asks', { ...(project ? { project } : { scope: 'all' }),
+    state: 'open', count: 'true' }, revision, { limit: 3, keepErrorWhilePending: true })
+  const items = page.data?.items
+  const heading = useRef(null)
+  const retryFocus = useRef(null)
+  useLayoutEffect(() => {
+    if (page.pending || !retryFocus.current) return
+    if (!retryFocus.current.isConnected && document.activeElement === document.body) {
+      heading.current?.focus({ preventScroll: true })
+    }
+    retryFocus.current = null
+  }, [page.pending])
+  function retry() {
+    retryFocus.current = document.activeElement
+    page.retry()
+  }
+  return <section className="reports-needs-you" aria-labelledby="reports-team-asks-title">
+    <div className="needs-you-heading">
+      <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
+      {Number.isInteger(page.data?.actionable_count) && <span>{page.data.actionable_count} open</span>}
+      <BoardLink href={projectHref('#inbox?type=question&audience=team', project || 'all')}>View team asks</BoardLink>
+    </div>
+    {items?.length === 0 && <p className="section-message">No open Team requests.</p>}
+    {items?.length > 0 && <ul role="list">
+      {items.map(({ item, effective_priority: priority }) => <li key={item.id}>
+        <BoardLink href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}>
+          <span className="team-ask-preview">
+            <span className="needs-you-task">
+              <span className="ticket-id">{item.task_key}</span> <MarkdownInline text={item.task_title} links={false} />
+            </span>
+            <span className="team-ask-prompt"><MarkdownInline text={item.reason} links={false} /></span>
+          </span>
+          <span className="needs-you-action">
+            <RequestKind kind="ask" hasChoices={item.choices?.length > 0} />
+            <PriorityCue priority={priority} />
+            <RequestParticipant identity={item.sender} profile={item.sender_profile} />
+            <span className="needs-you-age"><ReportTime at={item.raised_at} linked /></span>
+          </span>
+        </BoardLink>
+      </li>)}
+    </ul>}
+    <ResourceStatus resource={{ ...page, retry }} label="team asks" />
+  </section>
+}
+
+function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, teamAsks }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
@@ -634,9 +682,12 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
-      {(showNeedsYou || otherProjectRequestCount > 0) &&
-        <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
-          otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} />}
+      <div className={teamAsks && !watching ? 'report-request-panels' : undefined}>
+        {(showNeedsYou || otherProjectRequestCount > 0) &&
+          <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
+            otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} teamAsks={teamAsks} />}
+        {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} />}
+      </div>
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
@@ -660,10 +711,10 @@ const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watc
 
 export default function Reports({
   revision, viewer, project, projects, assigneeView = 'active',
-  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests,
+  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
-  const reportProps = { revision, viewer, view, hideRequests }
+  const reportProps = { revision, viewer, view, hideRequests, teamAsks }
   const heading = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (

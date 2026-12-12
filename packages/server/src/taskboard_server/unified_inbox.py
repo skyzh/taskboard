@@ -5,9 +5,10 @@ import json
 
 import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
+import tasks_projects as projects
 from tasks_queries import (
     ATTENTION_DUE, ATTENTION_SELECT, FYI_EVENTS, PACIFIC, REMINDER_DEFERRED, TASK_REFERENCE,
-    pacific_day, reminder_due,
+    pacific_day, reminder_due, team_ask_scope,
 )
 
 
@@ -66,7 +67,7 @@ def watch_visible(board, recipient, event_id):
 
 
 def _candidates(board, recipient, *, state, category, project, now, before, limit, event_id, after, count,
-                track_deadline, prioritized):
+                track_deadline, prioritized, include_team):
     current, bindings = board.current_visible_tasks()
     scope, scope_args = board.project_visibility()
     if state == "history":
@@ -105,6 +106,12 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
             WHERE receipt.event_id IS NULL AND {activity_deletions.visible_sql(board.db, "watched.id")}
         """
 
+    audience = "request.recipient = ?"
+    if include_team:
+        team = team_ask_scope("request", "visible.project_prefix")
+        if state != "history":
+            team = f"({team}) AND {projects.active_sql('visible.project_prefix')}"
+        audience = f"({audience} OR ({team}))"
     args = [recipient] * (3 if state == "history" else 7)
     filters = []
     if state in ("open", "deferred"):
@@ -171,7 +178,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         """
     return board.db.execute(f"""
         WITH current AS ({current}),
-        visible AS (SELECT id, priority FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
+        visible AS (SELECT id, priority, project_prefix FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
         candidates (at, source, id, task_id, category, remind_on, receipt_at, ask_priority, ticket_priority) AS (
             {decisions}
             UNION ALL
@@ -180,7 +187,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
                    request.remind_on, COALESCE(request.handled_at, request.canceled_at),
                    json_extract(request.question, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority
             FROM attention_requests AS request JOIN visible ON visible.id = request.task_id
-            WHERE request.recipient = ? AND ({requests})
+            WHERE {audience} AND ({requests})
             UNION ALL {watched}
         ),
         ordered_candidates AS (SELECT *{f', {PRIORITY_RANK_SQL} AS priority_rank' if prioritized else ''} FROM candidates),
@@ -217,7 +224,7 @@ def _payloads(board, rows, state, answer_projection):
 
 
 def listing(board, recipient, *, state, category, project, now, before, limit, answer_projection,
-            event_id=None, after=None, count=False, track_deadline=False):
+            event_id=None, after=None, count=False, track_deadline=False, include_team=False):
     # The first active page already reports the deadline for the entire list.
     # A later page may be read after that deadline and must not replace it.
     if state == "active" and before is not None:
@@ -225,7 +232,7 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
     prioritized = priority_ordered(state, category)
     candidates = _candidates(board, recipient, state=state, category=category, project=project,
                              now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
-                             track_deadline=track_deadline, prioritized=prioritized)
+                             track_deadline=track_deadline, prioritized=prioritized, include_team=include_team)
     deadlines = []
     if track_deadline:
         first = candidates[0]
@@ -274,6 +281,7 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
         items.append({
             "key": f"{source}:{number}", "id": number, "type": row["category"], "kind": source,
             "state": row_state, "at": row["at"], "remind_on": row["remind_on"], "item": item, "receipt": receipt,
+            **({"audience": "team"} if item.get("audience") == "team" else {}),
             **priority_fields,
         })
     cursor = None

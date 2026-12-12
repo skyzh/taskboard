@@ -98,7 +98,7 @@ from raft_auth import RaftAuth
 from tasks_evidence_preview import read_image
 from tasks_github import linked_source
 import tasks_github_webhooks as github_webhooks
-from tasks_queries import BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, pacific_day, task_creation
+from tasks_queries import BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, TEAM_ASK_PROJECT, pacific_day, task_creation
 from tasks_raft import signed_write_feedback
 from tasks_ui_routes import BoardPage, board_return_allowed
 
@@ -151,7 +151,7 @@ LOCAL_ADDRESS = "127.0.0.1"
 PORTAL_TOKEN_HEADER = "HTTP_X_PORTAL_UPSTREAM_TOKEN"
 SAVED_PROFILE_READS = {
     "task", "report_overview", "report_request_log", "raft_action_task", "raft_action_reports-summary",
-    "notification_shared_asks", "raft_action_shared-asks",
+    "notification_shared_asks", "raft_action_shared-asks", "notification_team_asks", "raft_action_team-asks",
 }
 ADVANCES = frozenset({
     *ledger.PROJECT_WRITER_TRANSITIONS,
@@ -2141,6 +2141,17 @@ def create_app(
         return (actor is not None and actor["kind"] in {"human", "agent"} and actor_key() is not None
                 and not g.get("personal_agent_api") and not g.get("external_agent"))
 
+    def team_ask_project_open(connection, actor, project):
+        return (not ring1.dri_removed(connection, project, actor["ledger_key"])
+                and projects.archived_at(connection, project) is None)
+
+    def can_answer_team_ask(connection, actor, project):
+        return can_resolve_ticket_request(actor) and team_ask_project_open(connection, actor, project)
+
+    def can_author_team_ask(connection, actor, project):
+        approved_human_cli = actor["kind"] == "human" and g.get("personal_agent_api") == "login_required"
+        return (can_resolve_ticket_request(actor) or approved_human_cli) and team_ask_project_open(connection, actor, project)
+
     def answer_editing_enabled():
         fixture_replay = app.testing and app.extensions.get("decision_answer_replay") is True
         return compatible_answer_reads() and (decision_answer_edits or fixture_replay)
@@ -2183,9 +2194,12 @@ def create_app(
         project, _ = projects.identifier(task["key"])
         allowed = key is not None and projects.manages(db(), project, key)
         is_note = ledger.is_knowledge(task)
-        if not is_note and can_resolve_ticket_request(actor):
-            if asks := query().ticket_asks(number, key):
+        ticket_requests = can_resolve_ticket_request(actor)
+        team_can_resolve = not is_note and ticket_requests and can_answer_team_ask(db(), actor, project)
+        if not is_note and (key is not None or portal_reader) and not local_readonly:
+            if asks := query().ticket_asks(number, key, include_person=ticket_requests, team_can_resolve=team_can_resolve):
                 result["ticket_asks"] = asks
+        if not is_note and ticket_requests:
             if task["state"] == "human_review" and task["waiting_on"]:
                 recipient = task["waiting_on"]
                 result["ticket_question"] = {
@@ -3282,11 +3296,12 @@ def create_app(
     @app.get("/api/v1/session")
     def session():
         attachments = {"attachments_enabled": attachment_storage is not None}
+        team = {"capabilities": {"team_asks": True}}
         if member_login is not None:
             actor = member_login.actor()
             return {"actor": actor_profile(actor) if actor else None,
                     "sign_in_available": True, "sign_in_provider": member_mode,
-                    **registration_capability(actor), **(attachments if actor else {})}
+                    **registration_capability(actor), **({**attachments, **team} if actor else {})}
         if marketplace and raft.identity() is None:
             return {"actor": None, "sign_in_available": True}
         actor = current_actor()
@@ -3296,11 +3311,12 @@ def create_app(
                 return {
                     "actor": {"id": None, "name": "Portal reader", "kind": "portal", "role": None, "avatar_url": None},
                     "sign_in_available": raft_config is not None,
-                    **transport,
+                    **transport, **team,
                 }
             return {"actor": {"id": None, "name": "Local reader", "kind": "local", "role": None, "avatar_url": None},
                     **transport}
-        return {"actor": actor_profile(actor), **registration_capability(actor), **transport, **attachments}
+        return {"actor": actor_profile(actor), **registration_capability(actor), **transport, **attachments,
+                **(team if actor_key() is not None else {})}
 
     @app.get("/api/v1/account/codex-usage")
     def account_codex_usage():
@@ -5613,9 +5629,16 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/needs-you")
     def task_needs_you(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"kind", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key", "priority",
+        data = json_body({"kind", "audience", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key", "priority",
                           *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         kind = data.pop("kind", None)
+        audience = data.pop("audience", "person")
+        if audience == "team":
+            if "options" in data:
+                data["options"] = json.dumps(data["options"])
+            return raise_team_ask(actor, task_number(number), kind, data)
+        if audience != "person":
+            raise RequestError("Choose Person or Team for the request audience.")
         if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "request_key", "priority",
                                                    "force_text", *TRANSITION_OVERRIDE_FIELDS}:
             if "options" in data:
@@ -7229,6 +7252,24 @@ def create_app(
         current_actor(required=True)
         return shared_ask_rows(request.args), {"Cache-Control": "no-store"}
 
+    def team_ask_rows(data):
+        state = data.get("state", "open")
+        if state not in ("open", "history"):
+            raise RequestError("Choose open Team asks or Team ask history.")
+        project = project_scope(data, use_default=False)
+        before = ordered_feed_cursor(data, ("request",), "Team asks", priorities=ledger.PRIORITIES if state == "open" else ())
+        limit = integer(data.get("limit", 20), "limit", maximum=100)
+        with tasks_storage.read(db()) as connection:
+            return unified_inbox.listing(
+                query(connection), None, state=state, category="question", project=project, now=ledger.timestamp(),
+                before=before, limit=limit, answer_projection=None, count=data.get("count") == "true", include_team=True,
+            )
+
+    @app.get("/api/v1/notifications/team-asks")
+    def notification_team_asks():
+        current_actor(required=not portal_reader)
+        return team_ask_rows(request.args), {"Cache-Control": "no-store"}
+
     @app.get("/api/v1/notifications/inbox")
     def notification_inbox():
         actor = current_actor(required=True)
@@ -7237,6 +7278,9 @@ def create_app(
         if view == "unified":
             state = request.args.get("state", "open")
             category = request.args.get("type")
+            audience = request.args.get("audience", "own")
+            if audience != "own" and (audience != "all" or category != "question"):
+                raise RequestError("Choose All or Own for the Questions audience.")
             if state not in (*unified_inbox.STATES, "active") or category not in (None, *unified_inbox.TYPES):
                 raise RequestError("Choose an Inbox type and an active, open, deferred, or history view.")
             project = project_scope(request.args, use_default=False)
@@ -7264,6 +7308,7 @@ def create_app(
                             board, actor["ledger_key"], state=selected_state, category=category, project=project,
                             now=now, before=before, limit=limit, answer_projection=projection,
                             event_id=event_id, after=after, count=count or after is not None,
+                            include_team=audience == "all",
                             track_deadline=(request.args.get("track_deadline") == "true"
                                             and state != "history" and event_id is None and after is None),
                         )
@@ -7781,8 +7826,11 @@ def create_app(
     def resolve_ticket_ask(actor, task_id, request_id, data):
         if not can_resolve_ticket_request(actor):
             raise RequestError("Use a signed project member to resolve a ticket Ask.", 403)
+        other = data.get("other")
+        if request.endpoint == "raft_action_resolve-ticket-ask" and other in ("true", "false"):
+            data = {**data, "other": other == "true"}
         result = settle_attention(actor, request_id, ticket_context=task_id, reply=data)
-        return {**result, "receipt": f"Ask {request_id} · Answered", "resolved_by": actor["ledger_key"]}
+        return {"resolved_by": actor["ledger_key"], **result, "receipt": f"Ask {request_id} · Answered"}
 
     @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/resolve")
     def answer_ticket_ask(number, request_id):
@@ -7930,6 +7978,46 @@ def create_app(
             raise RequestError("Choose a listed option or write an Other answer.")
         return answer, choice, None
 
+    def settle_team_ask(connection, actor, number, row, question, project, *, cancel, reply):
+        if question[TEAM_ASK_PROJECT] != project:
+            raise NotFound()
+        eligible = can_author_team_ask if cancel else can_answer_team_ask
+        if not eligible(connection, actor, project):
+            raise RequestError("Use an eligible signed-in project member for this Team ask.", 403)
+        if cancel:
+            if row["handled_at"] is not None:
+                return {"id": number, "status": "handled", "handled_at": row["handled_at"]}
+            canceled_at = row["canceled_at"]
+            if canceled_at is None:
+                canceled_at = ledger.timestamp()
+                connection.execute("UPDATE attention_requests SET canceled_at = ? WHERE id = ?", (canceled_at, number))
+                audit.record(connection, scope="private", actor=actor["ledger_key"], operation="cancel-attention",
+                             record_type="attention_request", record_id=number, at=canceled_at)
+                ledger.bump_revision(connection, project)
+            return {"id": number, "status": "canceled", "canceled_at": canceled_at}
+        if row["canceled_at"] is not None:
+            raise RequestError("This Team ask was canceled.", 409)
+        answer, choice, selection = attention_answer(reply, question if question["choices"] else None)
+        handled_at, resolved_by = row["handled_at"], row["resolved_by"]
+        if handled_at is None:
+            handled_at, resolved_by = ledger.timestamp(), actor["ledger_key"]
+            question.update(choice=choice)
+            if selection is not None:
+                question["selected_choices"] = selection
+            connection.execute(
+                "UPDATE attention_requests SET handled_at = ?, answer = ?, resolved_by = ?, question = ? WHERE id = ?",
+                (handled_at, answer, resolved_by, json.dumps(question), number),
+            )
+            ledger.bump_revision(connection, project)
+        else:
+            answer, choice, selection = row["answer"], question.get("choice"), question.get("selected_choices")
+        receipt = {"id": number, "handled_at": handled_at, "answer": answer, "resolved_by": resolved_by}
+        if choice is not None:
+            receipt["answer_choice"] = choice
+        if selection is not None:
+            receipt["selected_choices"] = selection
+        return receipt
+
     def settle_attention(actor, number, *, source=None, ticket_context=None, reply=None, expected_revision=None,
                          include_read_receipt=False):
         cancel = source is not None
@@ -7959,6 +8047,9 @@ def create_app(
             if row is None:
                 raise NotFound()
             project = require_visible_task(connection, row["origin_task"])
+            question = json.loads(row["question"]) if row["question"] is not None else None
+            if not row["recipient"] and question and TEAM_ASK_PROJECT in question:
+                return settle_team_ask(connection, actor, number, row, question, project, cancel=cancel, reply=reply)
             linked_task = row["task_id"]
             related_project = require_visible_task(connection, linked_task) if linked_task is not None else None
             if cancel and row["unblocks_task_id"] is not None and row["unblocks_task_id"] != linked_task:
@@ -7976,7 +8067,6 @@ def create_app(
             elif expected_revision is not None:
                 raise RequestError("Only an FYI has an acknowledgment revision.")
             answer = choice = selection = None
-            question = json.loads(row["question"]) if row["question"] is not None else None
             if reply is not None:
                 if not ask:
                     raise RequestError("Only a Question can be answered.", 409)
@@ -8313,6 +8403,67 @@ def create_app(
         if priority is not None and priority not in ledger.PRIORITIES:
             raise RequestError("Choose high, normal, or low priority.")
         return priority
+
+    def raise_team_ask(actor, number, kind, data):
+        fields = {"reason", "request_key", "priority", "force_text", "force_text_reason"}
+        if kind == "attention":
+            fields.update(("options", "selection_mode"))
+        if kind not in ("ask", "attention") or data.keys() - fields:
+            raise RequestError("Send Team Ask or Team Question using its documented fields.")
+        reason = text(data, "reason", maximum=None)
+        priority = question_priority(data)
+        request_key = ask_request_key(data)
+        if request_key is None:
+            raise RequestError("Provide a request key so this Team ask can be retried.")
+        options = []
+        mode = None
+        if kind == "attention":
+            options = question_options(data)
+            require_question_choices(options)
+            mode = question_selection_mode(data) or default_question_selection_mode(actor)
+        sender = actor["ledger_key"]
+        with tasks_storage.write(db()) as connection:
+            task = ledger.find_task(connection, number)
+            if task is None:
+                raise NotFound()
+            project = projects.row_project(task)
+            require_visible_project(connection, project)
+            if not can_author_team_ask(connection, actor, project) or task["dri"] != sender:
+                raise RequestError("Only an eligible signed-in ticket owner can send a Team ask.", 403)
+            if ledger.is_knowledge(task):
+                raise RequestError("Send a Team ask from a work ticket.", 409)
+            question = {"choices": options, TEAM_ASK_PROJECT: project}
+            if mode == "multiple":
+                question["selection_mode"] = mode
+            if priority is not None:
+                question[ledger.ASK_PRIORITY_FIELD] = priority
+            previous = connection.execute(
+                """SELECT id, recipient, reason, question, raised_at FROM attention_requests
+                   WHERE task_id = ? AND sender = ? AND request_key = ?""",
+                (number, sender, request_key),
+            ).fetchone()
+            if previous is not None:
+                saved = json.loads(previous["question"]) if previous["question"] is not None else {}
+                if (previous["recipient"] or previous["reason"] != reason
+                        or any(saved.get(field) != question.get(field) for field in (
+                            TEAM_ASK_PROJECT, "choices", "selection_mode", ledger.ASK_PRIORITY_FIELD,
+                        ))):
+                    raise RequestError("This request key was already used for a different attention request.", 409)
+                identifier, raised_at = previous["id"], previous["raised_at"]
+            else:
+                require_editable_archive_state(connection, number, project=project)
+                require_ticket_editable(task)
+                confirm_ask_text(connection, project, data, "reason")
+                raised_at = ledger.timestamp()
+                # Recipient-less rows use the existing receipt storage and remain invisible to personal routing.
+                identifier = tasks_storage.insert_id(connection, """
+                    INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, request_key, question)
+                    VALUES (?, ?, '', ?, '[]', ?, ?, ?)
+                """, (number, sender, reason, raised_at, request_key, json.dumps(question)))
+                ledger.bump_revision(connection, project)
+            receipt = f"{projects.row_reference(task)} · Team ask sent"
+            return {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt,
+                    "audience": "team", "project": project}
 
     def raise_attention(actor, number, data):
         local = g.get("local_dri")
@@ -9999,6 +10150,8 @@ def create_app(
             return report_projection(data, actor, answer_projection, summary=True)
         if name == "shared-asks":
             return shared_ask_rows(data)
+        if name == "team-asks":
+            return team_ask_rows(data)
         if name == "stats-runtime-coverage":
             project = project_filter({"project": text(data, "project", maximum=8)})
             start, end = runtime_timeline_range(data)
@@ -10914,6 +11067,16 @@ def create_app(
         if name == "edit-checklist":
             return edit_ticket_checklist(actor, number, data)
         if name == "raise-attention":
+            audience = data.pop("audience", "person")
+            if audience == "team":
+                intent = data.pop("intent", "ask")
+                if intent != "ask":
+                    raise RequestError("Choose Team Ask or Team Question. FYI requires a Person recipient.")
+                fields = {key: value for key, value in data.items() if key != "id"}
+                kind = "attention" if "options" in fields else "ask"
+                return raise_team_ask(actor, number, kind, fields)
+            if audience != "person":
+                raise RequestError("Choose Person or Team for the request audience.")
             return raise_attention(actor, number, data)
         if name == "my-sent-requests":
             return sent_attention_rows(actor, number, data)

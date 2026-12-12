@@ -890,6 +890,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 )}
                 hideRequests={hideReportRequests} onClearHiddenRequests={clearHiddenRequests}
                 projects={showAllReports ? visibleProjects : undefined} viewer={verified ? session.data.actor : null}
+                teamAsks={!preview && session.data?.capabilities?.team_asks === true}
                 presenceScope={preview ? undefined : scope} />)}
           {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject}
             statsResource={statsResource} />}
