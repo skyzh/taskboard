@@ -242,10 +242,13 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   }
 
   const title = 'Check the goal ' + 'LongUnbrokenReference'.repeat(14)
+  const goal = page.getByRole('link', { name: title, exact: true })
+  const goalRow = page.locator('.report-goals').getByRole('listitem').filter({ has: goal })
   await page.route(reportsRoute, route => route.fulfill({ json: { items: [{
     owner: 'avery',
     profile: { name: 'Avery', kind: 'agent' },
-    goals: [{ kind: 'original', ticket: 'T-4', summary: title, deadline: '2030-04-01', health_status: 'at_risk' }],
+    goals: [{ kind: 'original', ticket: 'T-4', project: 'T', title, summary: title, state: 'open',
+      deadline: '2030-04-01', health_status: 'at_risk' }],
     recent_outcomes: [{ id: 1, action: 'done', task_id: 1, task_key: 'T-1', task_title: 'Check the outcome',
       at: '2026-11-30T18:00:00Z' }],
   }], next_cursor: null } }))
@@ -254,25 +257,25 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await visit(reports)
     await emptyNeedsYou.received
     emptyNeedsYou.release()
-    const goal = page.getByRole('link', { name: `T-4 ${title}`, exact: true })
-    const titleText = goal.getByText(title, { exact: true })
     const outcome = page.getByRole('link', { name: 'T-1 Check the outcome', exact: true })
-    await titleText.waitFor()
+    await goal.waitFor()
+    const heading = goalRow.getByRole('heading')
+    await heading.getByRole('link', { name: 'Open goal ticket T-4', exact: true }).waitFor()
     await page.locator('.reports-needs-you').waitFor({ state: 'detached' })
     const fontSize = locator => locator.evaluate(node => parseFloat(getComputedStyle(node).fontSize))
-    const size = await fontSize(titleText)
+    const size = await fontSize(goal)
     assert.equal(size, await fontSize(outcome))
-    assert.ok(await fontSize(page.locator('.report-goals time')) < size)
-    assert.ok(await fontSize(page.getByText('At risk', { exact: true })) < size)
+    assert.ok(await fontSize(goalRow.locator('time')) < size)
+    assert.ok(await fontSize(goalRow.getByText('At risk', { exact: true })) < size)
     await goal.focus()
     const goalLink = new URL(await goal.getAttribute('href'), page.url())
     assert.equal(goalLink.pathname, '/tasks/tickets/T-4')
     assert.deepEqual(Object.fromEntries(goalLink.searchParams), {
       view: 'goal', project: 'T', agent: 'avery', from: 'active',
     })
-    const lines = await goal.evaluate(node =>
+    const lines = await heading.evaluate(node =>
       node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))
-    assert.ok(lines > 1.5 && lines <= 2.1, `Expected a wrapped goal link, got ${lines} lines`)
+    assert.ok(lines > 1.5 && lines <= 2.1, `Expected a wrapped goal heading, got ${lines} lines`)
     await checkFocusAndOverflow(goal)
   } finally {
     await emptyNeedsYou.clear()
@@ -284,7 +287,6 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   // Changing the initial revision after the route settles mirrors a later board write.
   for (const status of [403, 500]) {
     const rejected = await holdResponse(page, '/notifications/needs-you', { status, json: {} })
-    const goal = page.getByRole('link', { name: `T-4 ${title}`, exact: true })
     try {
       const confirmed = page.waitForResponse(response => revisionRoute(new URL(response.url())) && response.ok())
       await visit(reports)
