@@ -171,6 +171,7 @@ export function previewRequest(path, method) {
       (!filters.has('dri') || filters.get('dri') === item.dri) &&
       (!states.length || states.includes(item.display_state || item.state)) &&
       (!filters.has('waiting_on') || filters.get('waiting_on') === item.waiting_on) &&
+      (filters.get('open_for_feedback') !== 'true' || workflowRecords.get(item.key)?.detail.feedback?.enabled) &&
       (filters.get('hide_requests') !== 'true' || !item.peer_request) &&
       matches(item)))
   }

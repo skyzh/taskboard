@@ -127,7 +127,9 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   const { tag: selectedTag, ...otherFilters } = filters
   const projectTag = selectedTag?.project === project ? selectedTag?.name : undefined
   const tag = allProjects ? undefined : board ? routeFilters.get('tag') || undefined : projectTag
+  const openForFeedback = board ? routeFilters.get('open_for_feedback') === 'true' : filters.open_for_feedback
   const taskFilters = { ...otherFilters, dri: filters.unassigned ? undefined : filters.dri, tag,
+    open_for_feedback: openForFeedback || undefined,
     ...(hideRequests && { hide_requests: true }) }
   const readyOnly = kanban ? filters.state === 'ready' : listStates.length === 1 && listStates[0] === 'ready'
   const projectTags = useResource(project && !allProjects ? queryPath('/tags', { project }) : null, revision)
@@ -175,6 +177,11 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
     setColumnPages(previous => ({ ...previous, [state]: data }))
   }, [])
   const update = (name, value) => setFilters(previous => ({ ...previous, [name]: value }))
+  function setRouteFilter(key, value) {
+    if (value) routeFilters.set(key, value)
+    else routeFilters.delete(key)
+    board.navigate(routeFilters.size ? `board?${routeFilters}` : 'board', { reveal: false, preserveHash: true })
+  }
   const ownerSelection = filters.unassigned ? 'unassigned' : filters.dri ? ownerOptionPrefix + filters.dri : ''
   function updateOwner(event) {
     const value = event.target.value
@@ -195,7 +202,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   ]
   for (const task of visibleTasks) addFilterName(waitingOn, task.waiting_on, task.waiting_profile)
   const selectedOwnerProfile = visibleTasks.find(task => task.dri === filters.dri && task.dri_profile)?.dri_profile
-  const otherFilterCount = [ownerSelection, filters.waiting_on, tag, hideRequests].filter(Boolean).length
+  const otherFilterCount = [ownerSelection, filters.waiting_on, tag, hideRequests, openForFeedback].filter(Boolean).length
   const groupedStatus = filters.current_work ? 'Current work' : filters.unfinished ? 'Unfinished' : ''
   const listStatus = listStates.length > 1 ? `${listStates.length} statuses` : states[listStates[0]]
   const status = kanban ? groupedStatus || states[filters.state] : [listStatus, groupedStatus].filter(Boolean).join(' · ')
@@ -278,15 +285,21 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
                   update('tag', name ? { project, name } : undefined)
                   return
                 }
-                if (name) routeFilters.set('tag', name)
-                else routeFilters.delete('tag')
-                board.navigate(routeFilters.size ? `board?${routeFilters}` : 'board', { reveal: false, preserveHash: true })
+                setRouteFilter('tag', name)
               }}>
                 <option value="">All tags</option>
                 {[...tagOptions].sort().map(name => <option key={name} value={name}>{name}</option>)}
               </select>
             </label>
           )}
+          <label className="queue-feedback-filter">
+            <input type="checkbox" checked={Boolean(openForFeedback)} onChange={event => {
+              const checked = event.target.checked
+              if (!board) return update('open_for_feedback', checked || undefined)
+              setRouteFilter('open_for_feedback', checked && 'true')
+            }} />
+            Open for feedback
+          </label>
         </div>
         {kanban ? <Kanban key={allProjects ? 'all' : project} project={allProjects ? undefined : project} allProjects={allProjects}
           filters={taskFilters} revision={revision}
