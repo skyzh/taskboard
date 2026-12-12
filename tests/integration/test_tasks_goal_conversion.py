@@ -31,6 +31,9 @@ def replay_goal_conversion(test, board, owner):
         board.action(owner, "goal-outcome", query_string={"ticket": TICKET}, status=404)
         archived = board.action(owner, "goal-outcome", query_string={"goal_id": disabled["goal_id"]})
         test.assertEqual((archived["state"], archived["ticket"], archived["legacy_ticket"]), ("stopped", None, TICKET))
+        matching = [goal for goal in board.call(owner, "/api/v1/goals", query_string={"project": "T"}).json["items"]
+                    if goal["legacy_ticket"] == TICKET]
+        test.assertEqual([(goal["state"], goal["ticket"]) for goal in matching], [("stopped", None)])
         enabled = board.action(owner, ACTION, {"ticket": TICKET, "change": "enable"})
         test.assertEqual(enabled["goal_id"], disabled["goal_id"])
         history = board.action(owner, "goal-reviews", query_string={"ticket": TICKET})["items"]
@@ -69,6 +72,57 @@ class GoalConversionTest(TestCase):
 
     def test_signed_legacy_conversion_storage_parity(self):
         replay_goal_conversion(self, self.board, self.owner)
+
+    def test_shared_index_includes_unmaterialized_goal_tickets(self):
+        from tasks_goals import save_milestone
+        from tasks_ring1 import mark_private
+
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            projects.register(db, "ONLY", "Native-only sample", self.owner_id)
+            projects.register(db, "LAB", "Restricted sample", self.owner_id)
+            mark_private(db, "LAB", [self.owner_id])
+
+            def milestone(project, title, deadline="2030-04-08"):
+                _, number = save_milestone(db, project, self.owner_id, None, (title, deadline, []))
+                return projects.row_reference(db.execute("SELECT * FROM tasks WHERE id = ?", (number,)).fetchone())
+
+            open_goal = milestone("T", "Open ticket Goal", deadline="2030-03-31")
+            closed_goal = milestone("T", "Completed ticket Goal")
+            retired = milestone("T", "Retired ticket Goal")
+            db.execute("UPDATE task_goals SET retired = 1 WHERE task_id = ?", (projects.resolve(db, retired),))
+            only = milestone("ONLY", "Only ticket Goal")
+            private = milestone("LAB", "Private ticket Goal")
+
+        materialized = self.action("save-goal", {"kind": "standing", "summary": "Saved outcome Goal"})["ticket"]
+        self.action("set-goal-review-time", {"id": open_goal, "time": "09:00"})
+        review = self.action("complete-goal-occurrence", {
+            "id": open_goal, "occurrence_key": f"review:{open_goal}:2030-04-01", "note": "The fixture passed.",
+            "assessment": {"status": "on_track", "reason": "Expected evidence found.", "next_action": "Continue."},
+        })
+        for transition in ("start", "done"):
+            self.action("advance-task", {"id": closed_goal, "transition": transition, "note": "Verified the sample."})
+
+        def index(viewer, **scope):
+            return self.board.call(viewer, "/api/v1/goals", query_string=scope).json["items"]
+
+        portal = self.app.test_client()
+        for viewer in (self.owner, self.peer, portal):
+            mixed = {row["ticket"]: row for row in index(viewer, project="T")}
+            self.assertEqual(set(mixed), {open_goal, closed_goal, materialized})
+            self.assertEqual(mixed[closed_goal]["state"], "completed")
+            self.assertEqual(mixed[open_goal]["latest_review"]["event_id"], review["event_id"])
+            detail = self.board.call(viewer, f"/api/v1/tasks/{open_goal}/goal").json
+            for field in ("goal_id", "ticket", "title", "state", "deadline", "health_status", "assessment", "can_edit"):
+                self.assertEqual(mixed[open_goal][field], detail[field])
+            self.assertFalse(mixed[open_goal]["can_edit"])
+            self.assertEqual(detail["goal_id"], open_goal)
+            self.assertEqual([row["ticket"] for row in index(viewer, project="ONLY")], [only])
+            visible = {row["ticket"] for row in index(viewer, scope="all")}
+            self.assertEqual(private in visible, viewer is self.owner)
+        self.board.call(portal, "/api/v1/goals", query_string={"project": "LAB"}, status=404)
+        with closing(self.board.connect()) as db:
+            ids = [projects.resolve(db, key) for key in (open_goal, closed_goal, only, private)]
+            self.assertTrue(all(outcomes.bound_to_ticket(db, number) is None for number in ids))
 
     def test_existing_link_can_be_removed_after_linked_ticket_becomes_goal(self):
         self.action("create-task", {"title": "Review the fixture", "step": "Inspect the result."})

@@ -307,10 +307,15 @@ def read_for_ticket(db, task_id, principal):
         return None if returned_to_work(db, goal) else goal
     if db.execute("SELECT 1 FROM task_goals WHERE task_id = ?", (task_id,)).fetchone() is None:
         return None
+    return ticket_only_goal(db, task)
+
+
+def ticket_only_goal(db, task):
+    task_id = task["id"]
     item = created_item(db, task["project_prefix"], task_id)
     return {
         **{field: item[field] for field in ("legacy_task_id", "project", "owner", "author", "creation_event_id",
-                                            "title", "completion_check", "state", "deadline")},
+                                            "created_at", "title", "completion_check", "state", "deadline")},
         "goal_id": projects.row_reference(task),
         "idle_criterion": item["idle_advance"]["criterion"],
         "legacy_disposition_event_id": item["history"]["latest_event_id"]
@@ -320,6 +325,30 @@ def read_for_ticket(db, task_id, principal):
             SELECT MAX({ledger.event_time_sql('at')}) || 'Z' FROM events WHERE task_id = ? AND NOT backfill
         """, (task_id,)).fetchone()[0],
     }
+
+
+def ticket_only_listing(db, project, principal):
+    """Project visible Goal tickets that have no saved outcome row."""
+    scope, args = ring1.visibility(db, "anchor.project_prefix", principal)
+    if project is not None:
+        scope += " AND anchor.project_prefix = ?"
+        args += (project,)
+    rows = db.execute(f"""
+        SELECT anchor.id, anchor.project_prefix, anchor.project_number,
+               assessment.id AS assessment_event_id, assessment.at AS assessment_at,
+               assessment.context AS assessment_context
+        FROM task_goals AS original
+        JOIN tasks AS anchor ON anchor.id = original.task_id
+        {goals.assessment_join("anchor")}
+        WHERE original.retired = 0 AND anchor.record_kind = 'work' AND {scope}
+          AND NOT EXISTS (SELECT 1 FROM goal_outcomes WHERE legacy_task_id = anchor.id)
+        ORDER BY anchor.project_prefix, anchor.project_number
+    """, args).fetchall()
+    return [
+        {**ticket_only_goal(db, row),
+         **{field: row[field] for field in ("assessment_event_id", "assessment_at", "assessment_context")}}
+        for row in rows
+    ]
 
 
 def bound_to_ticket(db, task_id):

@@ -1771,7 +1771,8 @@ def replay_original_goal_list(test, board, app, connect):
         return {goal["key"]: goal for goal in board.call(viewer, path, query_string=scope).json["items"]}
 
     with patch("tasks_core.timestamp", return_value=latest_at):
-        test.assertEqual(board.call(reader, "/api/v1/goals").json["items"], [])
+        listed, = board.call(reader, "/api/v1/goals").json["items"]
+        test.assertEqual((listed["goal_id"], listed["ticket"]), ("T-1", "T-1"))
         row = activity(reader, project="T")["T-1"]
         test.assertEqual(row, activity(reader, scope="all")["T-1"])
         test.assertEqual(row, activity(reader, project="T", owner=owner_id)["T-1"])
@@ -1786,7 +1787,11 @@ def replay_original_goal_list(test, board, app, connect):
         detail = board.call(reader, "/api/v1/tasks/T-1").json["goal_health"]
         test.assertEqual(detail["assessment"], row["assessment"])
         test.assertEqual(detail["latest_review"]["event_id"], latest["event_id"])
+        test.assertEqual(listed["assessment"], detail["assessment"])
+        test.assertEqual(listed["latest_review"]["event_id"], latest["event_id"])
         anonymous = app.test_client()
+        public_listed, = board.call(anonymous, "/api/v1/goals").json["items"]
+        test.assertEqual(public_listed["latest_review"], listed["latest_review"])
         public = activity(anonymous, scope="all")["T-1"]
         test.assertEqual(public["health_status"], row["health_status"])
         test.assertEqual(public["assessment"], row["assessment"])
@@ -1892,8 +1897,9 @@ class GoalDetailEvidenceTest(TestCase):
                                                "G-3": "pending_done", "G-4": "overdue"})
             self.assertEqual(reports(anonymous), {"T-1": "overdue", "T-2": "unassessed", "T-3": "overdue"})
             self.assertEqual(listed(viewer), {"G-1": "pending_done", "G-2": "unassessed",
-                                              "G-3": "pending_done", "G-4": "overdue"})
+                                              "G-3": "pending_done", "G-4": "overdue", "T-3": "pending_done"})
             self.assertEqual(listed(anonymous)["G-3"], "overdue")
+            self.assertEqual(listed(anonymous)["T-3"], "overdue")
             self.assertEqual(board.call(viewer, "/api/v1/goals/G-3").json["health_status"], "pending_done")
             self.assertEqual(board.call(viewer, "/api/v1/goals/G-4").json["health_status"], "overdue")
             self.assertEqual(board.call(viewer, "/api/v1/tasks/T-3/goal").json["health_status"], "pending_done")
