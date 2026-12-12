@@ -1759,6 +1759,44 @@ p.ticket-heading-kind { margin: .25rem 0; }
   gap: .45rem;
   padding-block: .3rem;
 }
+.ticket-progression .ticket-activity > .event-list > .ticket-event-row {
+  position: relative;
+  align-items: start;
+  border: 0;
+  padding-block: 0 1.2rem;
+}
+.ticket-progression .progression-dot {
+  justify-self: center;
+  margin-block-start: .36rem;
+  inline-size: .65rem;
+  block-size: .65rem;
+  border-radius: 50%;
+  background: var(--green);
+}
+.ticket-progression .ticket-event-row:not(:last-child) > .progression-dot::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(.525rem - 1px);
+  inset-block: 1.2rem -.15rem;
+  border-inline-start: 3px solid var(--segment, var(--line));
+}
+.progression-dot[data-interval="in_progress"] { --segment: var(--green); }
+.progression-dot:is([data-interval="waiting"], [data-interval="human_review"]) { --segment: #d7a523; }
+.progression-dot[data-interval="parked"] { --segment: #73809d; }
+.ticket-progression .progression-dot:is([data-state="waiting"], [data-state="human_review"]) { background: #d7a523; }
+.ticket-progression .progression-dot[data-state="parked"] { background: #73809d; }
+.ticket-progression .ticket-event-content > .event-meta a,
+.ticket-progression .ticket-event-content > a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.ticket-progression .ticket-event-content > a { font-size: .875rem; }
+.ticket-progression .ticket-event-content > .event-meta a:is(:hover, :focus-visible),
+.ticket-progression .ticket-event-content > a:is(:hover, :focus-visible) {
+  color: var(--green);
+  text-decoration: underline;
+}
+.progression-summary { border-block-end: 1px solid var(--line); padding-block: .5rem 1rem; margin-bottom: 1rem; overflow-wrap: anywhere; }
 .ticket-event-content { min-width: 0; overflow-wrap: anywhere; }
 .ticket-event-row .event-meta { gap: .1rem .55rem; }
 .activity-changes { margin-block: .5rem; }
