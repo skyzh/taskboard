@@ -1882,6 +1882,8 @@ class StorageReplayTest(unittest.TestCase):
         with closing(Postgres(dsn)) as db:
             self.assertEqual(db.execute("SELECT schema_version FROM taskboard_writer WHERE id = 1").fetchone()[0], 1)
             # Recreate the previous table layout in this throwaway schema without Git history.
+            # This layout predates the migration receipt and its required peer request index.
+            db.execute(f"DROP TABLE {SCHEMA_REVISION_TABLE}")
             db.execute("DROP TABLE board_standing_goals, board_goal_milestones, notification_log, peer_asks")
             db.execute("DROP TABLE wake_subscriptions")
             db.execute("DROP TABLE goal_idle_offers")
