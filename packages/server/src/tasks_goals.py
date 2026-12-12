@@ -575,9 +575,10 @@ def save_standing(db, project, owner, summary, *, create=False, ticket_id=None, 
     return standing_summary(saved, include_ticket=True), created, True
 
 
-def pending_legacy_reviews(db, project, principal, rows, today, *, owner=None):
-    if principal is None or not any(row["state"] != "closed" and row["deadline"] and row["deadline"] < today
-                                    for row in rows):
+def pending_legacy_reviews(db, project, principal, rows, today, *, owner=None, include_public=False):
+    if (principal is None and not include_public) or not any(
+        row["state"] != "closed" and row["deadline"] and row["deadline"] < today for row in rows
+    ):
         return set()
     from tasks_goal_list_evidence import pending_first_review_ids
 
@@ -586,17 +587,17 @@ def pending_legacy_reviews(db, project, principal, rows, today, *, owner=None):
 
 
 def report_summaries(db, project, owners, *, exclude_watched_by=None, include_latest_review=False,
-                     signed_summary=False, principal=None, review_evidence=None):
+                     summary_rows=False, principal=None, review_evidence=None):
     summaries = {}
     review_summaries = {}
     now = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC)
     today = now.date().isoformat()
     rows = list(goal_rows(db, owners, project, exclude_watched_by=exclude_watched_by, include_assessment=True))
-    pending = pending_legacy_reviews(db, project, principal, rows, today)
+    pending = pending_legacy_reviews(db, project, principal, rows, today, include_public=summary_rows)
     deleted = activity_deletions.deleted_ids(db, (row["assessment_event_id"] for row in rows
                                                  if row["assessment_event_id"] is not None))
     for row in rows:
-        if signed_summary and (row["state"] == "closed" or row["native_state"] not in (None, "open")):
+        if summary_rows and (row["state"] == "closed" or row["native_state"] not in (None, "open")):
             continue
         assessment = present_assessment(row, deleted=deleted)
         health = health_status(
@@ -609,27 +610,27 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
             "assessment": assessment,
             "health_status": "pending_done" if health == "overdue" and row["id"] in pending else health,
         }
-        if signed_summary:
+        if summary_rows:
             setup = json.loads(row["native_work_setup"]) if row["native_work_setup"] is not None else None
             idle = row["stopping_criterion"] is not None and (setup is None or setup["advance_mode"] == "idle")
-            summary.update(project=row["project_prefix"], state="open", priority=row["priority"],
+            summary.update(project=row["project_prefix"], title=row["summary"], state="open", priority=row["priority"],
                            advance_mode="idle" if idle else None)
         summaries.setdefault(row["owner"], []).append(summary)
         if include_latest_review and (
-            signed_summary
+            summary_rows
             or (assessment and assessment.get("source") == "on_demand")
         ):
             review_summaries[row["id"]] = summary
     if review_summaries:
         from tasks_goal_cadence import completed_schedule_reviews, first_ticket_review_dates
 
-        receipts = completed_schedule_reviews(db, tuple(review_summaries), limit=1, visible_only=signed_summary)
+        receipts = completed_schedule_reviews(db, tuple(review_summaries), limit=1, visible_only=summary_rows)
         evidence = review_evidence(receipts) if review_evidence is not None else {}
         for event in receipts:
             review_summaries[event["task_id"]]["latest_review"] = evidence.get(
                 event["id"], {"event_id": event["id"], "at": event["at"]},
             )
-        if signed_summary:
+        if summary_rows:
             deleted_events = activity_deletions.deleted_ids(db, (row["event_id"] for row in rows))
             first_reviews = first_ticket_review_dates(db, [
                 row for row in rows

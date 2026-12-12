@@ -242,7 +242,7 @@ def latest_reviews(db, project, principal, *, event_evidence, owner=None, goal_i
 
 def pending_first_review_ids(db, project, principal, today, *, owner=None, goal_id=None, task_id=None, originals=False):
     """Return Goal and legacy task IDs for visible overdue Goals awaiting their first Review."""
-    if principal is None or not tasks_storage.has_table(db, "goal_outcomes"):
+    if not tasks_storage.has_table(db, "goal_outcomes"):
         return set(), set()
     query, args = _receipt_query(
         db, project, principal, owner=owner, goal_id=goal_id, task_id=task_id, originals=originals,
@@ -313,7 +313,7 @@ def goal_health(db, goal, principal, today):
         assessment = native_assessments(db, project, principal, goal_id=goal_id).get(goal_id)
     review = next(iter(_latest_reviews(db, project, principal, **scope)), None)
     health = goals.health_status(assessment, goal["deadline"], open_goal=goal["state"] == "open", today=today)
-    if health == "overdue":
+    if health == "overdue" and principal is not None:
         native, legacy = pending_first_review_ids(db, project, principal, today, **scope, originals="task_id" in scope)
         if goal["goal_id"] in native or source in legacy:
             health = "pending_done"

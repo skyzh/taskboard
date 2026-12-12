@@ -1169,7 +1169,8 @@ class BoardQueries:
                 evidence[event_id]["assessment"] = assessment
         return evidence
 
-    def goal_list_rows(self, records, project, *, owner=None, include_work=True, answer_projection=None):
+    def goal_list_rows(self, records, project, *, owner=None, include_work=True, include_public_pending=False,
+                       answer_projection=None):
         if not records:
             return []
         now = goal_outcomes.outcome_timestamp()
@@ -1195,7 +1196,9 @@ class BoardQueries:
             self.db, (row["assessment_event_id"] for row in records if row["assessment_event_id"] is not None),
         )
         pending = set()
-        if any(row["state"] == "open" and row["deadline"] and row["deadline"] < today for row in records):
+        if (self.principal is not None or include_public_pending) and any(
+            row["state"] == "open" and row["deadline"] and row["deadline"] < today for row in records
+        ):
             pending, pending_originals = goal_list_evidence.pending_first_review_ids(
                 self.db, project, self.principal, today, owner=owner, originals=bool(originals),
             )
@@ -1235,13 +1238,15 @@ class BoardQueries:
             items.append(item)
         return items
 
-    def signed_summary_goals(self, project, people, legacy, *, answer_projection=None):
+    def summary_goal_rows(self, project, people, legacy, *, answer_projection=None):
         records = goal_outcomes.listing(self.db, project, self.principal, owners=people, open_only=True)
         legacy_tickets = {goal["ticket"] for rows in legacy.values() for goal in rows}
         records = [row for row in records if row["legacy_task_id"] is None or (
             f'{row["project"]}-{row["source_ticket_number"] or row["legacy_task_id"]}' in legacy_tickets
         )]
-        items = self.goal_list_rows(records, project, include_work=False, answer_projection=answer_projection)
+        items = self.goal_list_rows(
+            records, project, include_work=False, include_public_pending=True, answer_projection=answer_projection,
+        )
         by_ticket = {item["ticket"]: item for item in items if item["ticket"] is not None}
         fields = ("goal_id", "project", "title", "state", "deadline", "priority", "health_status", "assessment",
                   "advance_mode", "first_review_at", "last_activity_at", "latest_review")
@@ -3779,6 +3784,7 @@ class BoardQueries:
 
     def project_reports(self, view, before, limit, project, hide_requests, personal_owner, *, owner=None, watcher=None,
                         summary_view=None, viewer=None, human_cutoff=None, goal_window=None, answer_projection=None):
+        shared_goal_rows = bool(summary_view and (self.principal is not None or self.public_reader))
         current = ledger.current_tasks_sql(self.db) + " WHERE tasks.project_prefix = ?"
         peer_work = watches.has_table(self.db, "peer_asks")
         exclude_requests = ""
@@ -3810,7 +3816,7 @@ class BoardQueries:
         if local_dris:
             owner_source += " UNION SELECT actor FROM local_dris WHERE project = ?"
             owner_args += (project,)
-        if summary_view and self.principal is not None:
+        if shared_goal_rows:
             owner_source += """
                 UNION SELECT owner FROM goal_outcomes
                 WHERE project = ? AND legacy_task_id IS NULL AND state = 'open'
@@ -4052,14 +4058,14 @@ class BoardQueries:
                     for row in visible if row["in_progress"] and row["task_count"]
                     and directory.get(row["dri"], {}).get("dri_kind") == "local"
                 })
-            signed_summary = bool(summary_view and self.principal is not None)
             goal_summaries = goals.report_summaries(
-                self.db, project, people, exclude_watched_by=watcher, include_latest_review=self.principal is not None,
-                signed_summary=signed_summary, principal=self.principal,
-                review_evidence=partial(self.goal_event_evidence, answer_projection=answer_projection) if signed_summary else None,
+                self.db, project, people, exclude_watched_by=watcher,
+                include_latest_review=shared_goal_rows or self.principal is not None,
+                summary_rows=shared_goal_rows, principal=self.principal,
+                review_evidence=partial(self.goal_event_evidence, answer_projection=answer_projection) if shared_goal_rows else None,
             )
-            if signed_summary:
-                goal_summaries = self.signed_summary_goals(
+            if shared_goal_rows:
+                goal_summaries = self.summary_goal_rows(
                     project, people, goal_summaries, answer_projection=answer_projection,
                 )
             summaries = {}
