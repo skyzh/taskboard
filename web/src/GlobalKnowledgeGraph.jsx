@@ -2,6 +2,15 @@ import React, { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { useKnowledgeGraphPreference } from './knowledgeGraphPreference.js'
 
 const GlobalGraphDialog = lazy(() => import('./GlobalGraphDialog.jsx'))
+const GlobalGraphPanel = lazy(() => import('./GlobalGraphDialog.jsx').then(module => ({ default: module.GlobalGraphPanel })))
+
+export function FocusedGlobalGraph(props) {
+  return <section className="knowledge-relationships" aria-label="Global graph">
+    <Suspense fallback={<p className="section-message" role="status">Loading graph…</p>}>
+      <GlobalGraphPanel {...props} fullView />
+    </Suspense>
+  </section>
+}
 
 function GlobalGraphTrigger({ project, projects, revision }) {
   const [open, setOpen] = useState(false)

@@ -10,14 +10,11 @@ function numberColor(style, name) {
   return Number.parseInt(style.getPropertyValue(`--graph-${name}`).trim().slice(1), 16)
 }
 
-export function graphNodeKey(node, showKeys) {
-  return showKeys || node.type === 'ticket' ? `${node.id} ` : ''
-}
-
-export async function mountKnowledgeGraph(host, data, { signal, links, reduceMotion }) {
+export async function mountKnowledgeGraph(host, data, { signal, links, reduceMotion, fit }) {
   const records = data.center ? [data.center, ...data.nodes] : data.nodes
   const nodes = records.map(record => ({
     ...record, degree: 0, element: links.get(record.id),
+    ...(record.id === data.center?.id && { fx: 0, fy: 0 }),
   }))
   const byId = new Map(nodes.map(node => [node.id, node]))
   const labelRows = new Map()
@@ -67,10 +64,10 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
 
   const simulation = forceSimulation(nodes)
     .force('charge', forceManyBody().strength(-50))
-    .force('center', forceCenter().strength(0.3))
-    .force('link', forceLink(edges).distance(data.showKeys ? Math.min(width * 0.27, 105) : 30))
-    .force('collide', forceCollide().radius(node => data.showKeys ? Math.max(radius(node), 14) : radius(node)).iterations(3))
-  if (!data.center) simulation.force('radial', forceRadial(Math.min(width, height) * 0.4).strength(0.2))
+    .force('link', forceLink(edges).distance(fit ? Math.min(width * 0.27, 105) : 38))
+    .force('collide', forceCollide().radius(node => Math.max(radius(node), 16)).iterations(3))
+  if (!data.center) simulation.force('center', forceCenter().strength(0.3))
+    .force('radial', forceRadial(Math.min(width, height) * 0.4).strength(0.2))
   let transform = zoomIdentity
   let hovered = null
   let focused = null
@@ -81,7 +78,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   function makeLabel(text) {
     const label = new Text({
       text,
-      style: { fontSize: data.showKeys ? 12 : 9, fill: color('text'), fontFamily: 'system-ui' },
+      style: { fontSize: fit ? 12 : 10, fill: color('text'), fontFamily: 'system-ui' },
       resolution: Math.min(4, (window.devicePixelRatio || 1) * 2),
     })
     label.anchor.set(0.5, 1.2)
@@ -118,7 +115,6 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     }
     regularEdges.stroke({ width: 1, color: color('line'), alpha: active ? 0.2 : 1 })
     activeEdges.stroke({ width: 1, color: color('neighbor') })
-    const zoomOpacity = Math.max((transform.k - 1) / 3.75, 0)
     for (const node of nodes) {
       const x = node.x + middleX
       const y = node.y + middleY
@@ -128,16 +124,12 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
         node.element.style.top = `${transform.applyY(y)}px`
       }
       if (node === focused) keyboardRing.circle(x, y, radius(node) + 3).stroke({ width: 1, color: color('current') })
-      const alpha = node === active || data.showKeys ? 1 : zoomOpacity
-      if (alpha > 0) {
-        const text = data.showKeys && node !== active ? node.id : (node.fullLabel ??=
-          node.element?.querySelector('[data-graph-title]').textContent || graphNodeKey(node, data.showKeys) + node.title)
-        const label = node.label ??= makeLabel(text)
-        if (label.text !== text) label.text = text
-        label.position.set(x, y)
-        label.alpha = alpha
-        label.visible = true
-      } else if (node.label) node.label.visible = false
+      const text = node === active ? (node.fullLabel ??=
+        node.element?.querySelector('[data-graph-title]').textContent || `${node.id} ${node.title}`) : node.id
+      const label = node.label ??= makeLabel(text)
+      if (label.text !== text) label.text = text
+      label.position.set(x, y)
+      label.scale.set(Math.max(1, Math.min(transform.k, 1.5)) / transform.k)
     }
     app.render()
   }
@@ -170,6 +162,17 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     stage.position.set(transform.x, transform.y)
     redraw()
   })
+
+  function resetZoom() {
+    let next = zoomIdentity
+    if (fit) {
+      const horizontal = Math.max(1, ...nodes.map(node => Math.abs(node.x)))
+      const vertical = Math.max(1, ...nodes.map(node => Math.abs(node.y)))
+      const scale = Math.max(0.25, Math.min(2.5, (width / 2 - 36) / horizontal, (height / 2 - 42) / vertical))
+      next = next.translate(width / 2, height / 2).scale(scale).translate(-width / 2, -height / 2)
+    }
+    selection.call(zoomBehavior.transform, next)
+  }
   const dragBehavior = drag().container(canvas).subject(event => hit(event.x, event.y))
     .clickDistance(4)
     .on('start', event => {
@@ -190,8 +193,10 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     })
     .on('end', event => {
       const node = event.subject
-      node.fx = null
-      node.fy = null
+      if (node.id !== data.center?.id) {
+        node.fx = null
+        node.fy = null
+      }
       dragging = false
       if (!event.active) simulation.alphaTarget(0)
       if (Math.hypot(event.x - gestureStart[0], event.y - gestureStart[1]) < 4 && performance.now() - gestureStart[2] < 500) {
@@ -208,18 +213,19 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     width = nextWidth
     height = nextHeight
     app.renderer.resize(width, height)
-    selection.call(zoomBehavior.transform, zoomIdentity)
+    resetZoom()
     redraw()
   })
   resize.observe(host)
-  if (reduceMotion) simulation.stop().tick(300)
+  if (reduceMotion || fit) simulation.stop().tick(300)
   else simulation.on('tick', redraw)
+  resetZoom()
   redraw()
 
   return {
     focus(id) { focused = byId.get(id) ?? null; redraw() },
     zoomBy(factor) { selection.call(zoomBehavior.scaleBy, factor) },
-    resetZoom() { selection.call(zoomBehavior.transform, zoomIdentity) },
+    resetZoom,
     destroy() {
       resize.disconnect()
       simulation.stop()

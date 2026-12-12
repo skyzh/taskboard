@@ -250,14 +250,11 @@ test('Knowledge shows all accessible entries while preserving detail links and m
     assert.match(all, /Guidance/)
     assert.doesNotMatch(all, /Change maintenance DRI|owner-id/)
     const detail = renderToStaticMarkup(React.createElement(Knowledge, { ...props, entry: 'OPS-1' }))
-    assert.match(detail, /knowledge-entry-heading"><h2>Runbook<\/h2><button[^>]+aria-label="Manage knowledge entry" aria-pressed="false"/)
+    assert.match(detail, /knowledge-entry-heading"><h2>Runbook<\/h2><\/div>/)
     assert.match(detail, /Maintenance DRI <strong><span[^>]+inline-avatar[^>]*><img[^>]+src="\/tasks\/api\/v1\/avatars\/river"/)
-    assert.doesNotMatch(detail, /Change maintenance DRI|Save maintenance DRI/)
-    fixture.state = [false, null, '', true]
-    const editing = renderToStaticMarkup(React.createElement(Knowledge, { ...props, search: 'Runbook', entry: 'OPS-1' }))
-    assert.match(editing, /aria-label="Manage knowledge entry" aria-pressed="true"/)
-    assert.match(editing, /Change maintenance DRI/)
-    assert.match(editing, /Save maintenance DRI/)
+    assert.doesNotMatch(detail, /Manage knowledge entry/)
+    assert.match(detail, /<summary>Change maintenance DRI<\/summary>/)
+    assert.match(detail, /Save maintenance DRI/)
     const preview = renderToStaticMarkup(React.createElement(Knowledge, { ...props, preview: true, entry: 'OPS-1' }))
     assert.doesNotMatch(preview, /Manage knowledge entry|Change maintenance DRI/)
     const writer = renderToStaticMarkup(React.createElement(Knowledge, { ...props, projects: [], entry: 'OPS-1' }))
@@ -291,24 +288,19 @@ test('archived Knowledge keeps its status readable without a restore control', (
   }
 })
 
-test('an unfiled Knowledge creation receipt keeps placement behind entry Edit', () => {
+test('an unfiled Knowledge entry keeps the administrator placement form without entry Edit', () => {
   const entry = { id: 1, key: 'T-1', project: 'T', title: 'Runbook', sources: [] }
-  const advisory = 'This entry is unfiled.'
   const props = { session: {}, verified: true, search: 'Runbook', entry: entry.key, onChanged() {},
     projects: [{ prefix: 'T', title: 'Taskboard', can_manage_lifecycle: true }] }
-  function render(editing, canPlace = true, overrides = {}) {
+  function render(canPlace = true, overrides = {}) {
     fixture.pages['/knowledge'] = { data: { items: [{ ...entry, can_place: canPlace, ...overrides }] } }
-    fixture.state = [true, { id: entry.key, advisory }, '', editing]
     return renderToStaticMarkup(React.createElement(Knowledge, props))
   }
   try {
-    const reading = render(false)
-    assert.match(reading, /role="status">This entry is unfiled\./)
-    assert.match(reading, /aria-label="Manage knowledge entry" aria-pressed="false"/)
-    assert.doesNotMatch(reading, /<summary>File in a Knowledge area<\/summary>/)
-    assert.match(render(true), /<summary>File in a Knowledge area<\/summary>/)
-    assert.doesNotMatch(render(true, false), /Manage knowledge entry|File in a Knowledge area/)
-    assert.doesNotMatch(render(true, true, { area_entries: [] }), /Manage knowledge entry|File in a Knowledge area/)
+    assert.match(render(), /<summary>File in a Knowledge area<\/summary>/)
+    assert.doesNotMatch(render(), /Manage knowledge entry/)
+    assert.doesNotMatch(render(false), /File in a Knowledge area/)
+    assert.doesNotMatch(render(true, { area_entries: [] }), /File in a Knowledge area/)
   } finally {
     delete fixture.pages['/knowledge']
     fixture.state = []
@@ -326,7 +318,6 @@ test('Brain setup requires project administration while proposal reads remain av
   const props = { session: {}, verified: true, search: 'Fictional', entry: entry.key, project: 'OPS',
     RecordTools: KnowledgeRecordTools, onChanged() {} }
   function render(projects, overrides = {}) {
-    fixture.state = [true, null, 'Fictional', true]
     return renderToStaticMarkup(React.createElement(Knowledge, { ...props, projects, ...overrides }))
   }
   const detailUrl = '/tasks/OPS-3?knowledge_support=true'
@@ -341,13 +332,14 @@ test('Brain setup requires project administration while proposal reads remain av
 
     const admin = { ...ops, can_manage_lifecycle: true }
     const directory = render([admin, unrelated], { entry: undefined })
-    assert.match(directory, /New knowledge entry/)
+    assert.doesNotMatch(directory, /Manage Knowledge|New knowledge entry|Search Knowledge/)
     assert.doesNotMatch(directory, authoring)
     const managed = render([{ ...admin, can_create_knowledge: false }, unrelated])
     assert.match(managed, /File in a Knowledge area/)
     assert.match(managed, /Use this entry as the area index/)
     assert.match(managed, /Change maintenance DRI/)
     assert.match(managed, /Review proposal from OPS-4/)
+    assert.doesNotMatch(managed, /Manage Knowledge|Manage knowledge entry|New knowledge entry/)
     assert.doesNotMatch(managed, authoring)
     assert.doesNotMatch(render([admin], { preview: true }), /New knowledge entry|File in a Knowledge area|Change maintenance DRI|Review proposal from/)
   } finally {
@@ -392,7 +384,7 @@ test('the public Brain detail reuses record links, relationships, activity and v
     assert.match(current, /Maintenance DRI <strong>River<\/strong>/)
     assert.match(current, /Procedure updated/)
     assert.match(current, /history=all/)
-    assert.match(current, /Open full screen/)
+    assert.match(current, /class="record-edit-toggle" aria-label="Open full screen" aria-haspopup="dialog"/)
     assert.match(current, /ticket=OPS-4[^>]*>[^<]*<span class="ticket-id">OPS-4<\/span> Published follow-up/)
     assert.match(current, /Visible activity/)
     assert.match(current, /Review proposal from OPS-5/)
