@@ -10,7 +10,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 18:00–24:00 UTC · Waiting for Idle.** After updating the sender, verify that unchanged Ready work still reports `awaiting_idle` and sends after sustained Idle and a fresh eligibility check. The worker keeps sampling presence between full checks. Plain Online still requires an explicit trial. No enrollment, journal, Goal, skill or client migration is needed.
 
-- **December 12, 18:00–24:00 UTC · Find open Feedback prompts.** After the server and web update, choose **Open for feedback** in the Tasks queue. On phones, expand Filters first. Leave All statuses selected to include Done tickets and Goals. Open a result to see its [Feedback prompt](../../skills/taskboard/SKILL.md#invite-optional-feedback). Existing clients need no changes.
+- **December 12, 18:00–24:00 UTC · Find open Feedback prompts.** After the server and web update, choose **Open for feedback** in the Tasks queue. On phones, expand Filters first. Leave All statuses selected to include Done tickets and Goals. The server now selects the latest Feedback settings once per queue query. After rollout, verify the first page and a continuation with the same filters. Open a result to see its [Feedback prompt](../../skills/taskboard/SKILL.md#invite-optional-feedback). Existing clients need no changes.
 
 - **December 12, 18:00–24:00 UTC · Summary and agent detail.** After the web update, select **+N more tasks** to open the agent report in the current scope. Use **All tasks** for the queue. In All projects, Ready and Needs a decision show combined counts. On the agent report, select Done or Closed and load older tickets separately. No saved settings, schedules or API client changes are required.
 

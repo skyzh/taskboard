@@ -68,6 +68,33 @@ class FeedbackTest(service.BackendTestCase):
         self.assertEqual(len(queue(self.reader, "&state=done")["items"]), 1)
         self.assertEqual(len(self.board.call(self.reader, "/api/v1/tasks?project=T").json["items"]), 3)
 
+    def test_feedback_queue_selects_latest_prompts_together_before_paging(self):
+        from tasks_feedback import OPEN_FOR_FEEDBACK
+
+        def create(title):
+            return self.action(self.owner, "create-task", {"title": title, "step": "Review."})["key"]
+
+        middle = create("Disabled after the first prompt")
+        newest = create("Still open")
+        for ticket in (self.ticket, middle, newest):
+            self.action(self.owner, "set-ticket-feedback", {"id": ticket, "enabled": True})
+        self.action(self.owner, "set-ticket-feedback", {"id": middle, "enabled": False})
+        self.configure(self.owner, enabled=False)
+        self.configure(self.owner)
+
+        # Prompt edits must neither reorder tickets nor leave an older enabled prompt on page two.
+        path = "/api/v1/tasks?project=T&open_for_feedback=true&limit=1"
+        first = self.board.call(self.reader, path).json
+        second = self.board.call(self.reader, f"{path}&before={first['next_cursor']}").json
+        self.assertEqual([row["key"] for row in first["items"] + second["items"]], [newest, self.ticket])
+        self.assertIsNone(second["next_cursor"])
+
+        if not self.postgres_dsn:
+            # Isolate the prompt predicate from unrelated current-state lookups in the queue.
+            with closing(self.board.connect()) as db:
+                plan = db.execute(f"EXPLAIN QUERY PLAN SELECT tasks.id FROM tasks WHERE {OPEN_FOR_FEEDBACK}")
+                self.assertNotIn("CORRELATED", "\n".join(row[3] for row in plan))
+
     def test_feedback_queue_scopes_private_projects_and_hides_reply_handoffs(self):
         from tasks_projects import register
         from tasks_ring1 import mark_private
