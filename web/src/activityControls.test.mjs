@@ -36,6 +36,7 @@ let assigneeReportSections
 let EventRow
 let OutcomeRow
 let Outcomes
+let TeamBriefing
 let TimeZoneContext
 let createTimeZoneFormatters
 let Notifications
@@ -79,6 +80,7 @@ before(async () => {
         export { default as ReminderDate } from './ReminderDate.jsx'
         export { default as Reports, PendingReports } from './Reports.jsx'
         export { default as AssigneePage, assigneeReportSections } from './AssigneePage.jsx'
+        export { default as TeamBriefing } from './TeamBriefing.jsx'
         export { OutcomeRow, Outcomes } from './Overview.jsx'
         export { TimeZoneContext, createTimeZoneFormatters } from './timeZone.js'
         export { default as AgentManagement } from './AgentManagement.jsx'
@@ -167,7 +169,7 @@ before(async () => {
   ;({
     WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
     TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
-    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, OutcomeRow, Outcomes,
+    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, OutcomeRow, Outcomes, TeamBriefing,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
@@ -5132,5 +5134,39 @@ test('ticket relationships keep origin, hierarchy, dependency, waits and peer re
     fixture.resources = {}
     fixture.pages = {}
     fixture.state = []
+  }
+})
+
+test('Team briefing preserves scoped ordering, answer links, ties and separate waits', () => {
+  const action = { ticket: 'T-90', title: 'Review change', owner: 'Avery', step: 'Check the diff',
+    reason: 'Urgent', order_unset: true, releases: ['T-43'], release_count: 2 }
+  const next = { ...action, ticket: 'T-2', title: 'Prepare release' }
+  const data = {
+    observed_at: '2026-12-12T21:05:00Z', partial: true,
+    decisions: [{ ...action, ask_id: 3, question: 'Ship now?' }],
+    questions: [{ ...next, ask_id: 4, question: 'Any suggestions?' }],
+    actions: [action, next], owners: [{ owner: 'Avery', now: action, next }],
+    timed: [{ ...action, return_at: '2026-12-13T10:00:00Z' }, { ...next, return_at: '2026-12-15' }],
+    conditional: [{ ...next, waiting_for: ['T-55'] }],
+  }
+  const path = queryPath('/team-briefing', { project: 'T' })
+  const all = queryPath('/team-briefing', { scope: 'all' })
+  fixture.resources[path] = { data }
+  fixture.resources[all] = { data: { observed_at: data.observed_at, partial: false,
+    decisions: [], questions: [], actions: [], owners: [], timed: [], conditional: [] } }
+  try {
+    const html = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
+    assert.match(html, /Partial coverage.*Needs you.*Ship now.*Nonblocking questions.*Any suggestions/)
+    assert.match(html, /#task-T-90\?decision-scope=T&amp;decision-request=3/)
+    assert.match(html, /#task-T-2\?attention-request=4&amp;decision-scope=T/)
+    assert.match(html, /Next across the team.*Order unset.*T-90.*Check the diff.*Urgent.*T-43.*1 more.*T-2/)
+    assert.match(html, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
+    assert.match(html, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
+    const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
+    assert.match(empty, /All projects.*No actions or waits/)
+    assert.doesNotMatch(empty, /Needs you|Avery|Coming up/)
+  } finally {
+    delete fixture.resources[path]
+    delete fixture.resources[all]
   }
 })
