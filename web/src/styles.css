@@ -1343,7 +1343,57 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .worker-run-summary-time { position: relative; color: var(--muted); font-size: .82rem; }
 .worker-run-summary-time .relative-time-accessible { inset-block-start: 0; inset-inline-start: 0; }
 .worker-run-details > section { margin-block: .75rem; }
-.worker-run-details h4 { margin-block: 0 .25rem; }
+.worker-run-details > section > h3 { margin-block: 0 .25rem; }
+
+.record-detail-frame.record-detail-typography {
+  --record-title-size: clamp(1.375rem, 1rem + 1.25vw, 2rem);
+  --record-section-size: 1.125rem;
+  --record-text-size: .9375rem;
+  --record-meta-size: .8125rem;
+}
+.record-detail-frame.record-detail-typography .record-ticket-title {
+  font-size: var(--record-title-size);
+  font-weight: var(--weight-heading);
+  line-height: 1.25;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+.record-detail-frame.record-detail-typography h2:not(:where(.markdown *, dialog *)),
+.record-detail-frame.record-detail-typography :is(.detail-checklist, .ticket-context) > summary {
+  color: var(--ink);
+  font-size: var(--record-section-size);
+  font-weight: var(--weight-heading);
+  line-height: 1.3;
+}
+.record-detail-frame.record-detail-typography h3:not(:where(.markdown *, dialog *)),
+.record-detail-frame.record-detail-typography .worker-run-details > summary,
+.record-detail-frame.record-detail-typography .markdown :is(h1, h2) {
+  color: var(--ink);
+  font-size: var(--record-text-size);
+  font-weight: var(--weight-emphasis);
+  line-height: 1.4;
+  letter-spacing: normal;
+}
+.record-detail-frame.record-detail-typography :is(.detail-brief, .markdown, .ticket-event-row, .goal-review,
+  .schedule-item, .ticket-properties, .detail-checklist .checklist-step) {
+  font-size: var(--record-text-size);
+}
+.record-detail-frame.record-detail-typography .ticket-event-row .activity-result {
+  font-weight: 500;
+}
+.record-detail-frame.record-detail-typography :is(.ticket-properties dt, .schedule-summary dt,
+  .goal-activity-counts dt, .goal-assessment-details dt, .worker-run-details > section > h3, .markdown :is(h3, h4, h5, h6),
+  .goal-review .markdown :is(h1, h2, h3, h4, h5, h6)) {
+  color: var(--muted);
+  font-size: var(--record-meta-size);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.record-detail-frame.record-detail-typography :is(.detail-meta, .detail-owner, .event-meta,
+  .event-disclosure, .worker-run-summary-time, .detail-checklist > summary > span:last-child, .schedule-muted, .goal-next-run) {
+  font-size: var(--record-meta-size);
+  font-weight: var(--weight-body);
+}
 .profile-form, .ownership-form {
   display: grid;
   gap: .5rem;
@@ -2174,7 +2224,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .schedule-review-form textarea { width: min(100%, 36rem); }
 .schedule-review-form label:has(textarea) { width: 100%; }
 .ticket-recurrence { margin-block-start: .8rem; }
-.ticket-recurrence h3 { margin-block-end: .35rem; }
+.ticket-recurrence h2 { margin-block-end: .35rem; }
 .ticket-recurrence-actions { display: grid; justify-items: start; gap: .4rem; margin-block-start: .5rem; }
 .ticket-recurrence-actions label { display: grid; gap: .25rem; }
 .ticket-recurrence-actions :is(input, textarea) { max-width: 100%; }
