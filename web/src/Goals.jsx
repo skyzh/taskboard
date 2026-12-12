@@ -5,7 +5,7 @@ import { queryPath, useLoadedPages, useResource } from './data.js'
 import DateCountStrip from './DateCountStrip.jsx'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import GoalRow, { GoalEvidenceDate } from './GoalRow.jsx'
-import { decisionsHref } from './InboxReceiptActions.jsx'
+import { decisionsHref, InboxReply } from './InboxReceiptActions.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import { WatchDeliveryButtons, ticketWatchMode } from './TicketWatchControl.jsx'
 import InlineMedia from './InlineMedia.jsx'
@@ -196,7 +196,7 @@ function GoalDecisionForm({ decision, path, runKey, onChanged }) {
       </label>)}
     </fieldset>
     {error && <p role="alert">{error}</p>}
-    <button type="submit" disabled={pending || !choice}>{pending ? 'Recording…' : 'Record decision'}</button>
+    <InboxReply disabled={!choice} busy={pending}>{pending ? 'Recording…' : 'Record decision'}</InboxReply>
   </form>
 }
 

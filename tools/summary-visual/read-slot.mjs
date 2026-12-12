@@ -61,6 +61,15 @@ export async function checkReadSlot(browser, base, evidence, layout) {
       await original.waitFor()
       const deferral = region.getByText(/^Deferred until/)
       if (deferred) await deferral.waitFor()
+      const highlighted = button => button.evaluate(node => {
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--green)'
+        node.append(probe)
+        const result = getComputedStyle(node).backgroundColor === getComputedStyle(probe).color
+        probe.remove()
+        return result
+      })
+      assert.equal(await highlighted(original), true, 'Mark read is primary on the last actionable item')
       const before = await geometry(original)
       const capture = phase => actions.screenshot({ path: join(evidence, `inbox-read-${kind}-${width}${deferred ? '-deferred' : ''}-${phase}.png`) })
       await capture('before')
@@ -74,6 +83,7 @@ export async function checkReadSlot(browser, base, evidence, layout) {
         await receipt.waitFor()
         assert.equal(await receipt.getAttribute('aria-disabled'), 'true')
         if (deferred) assert.equal(await deferral.count(), 0)
+        assert.equal(await highlighted(receipt), false, 'Read history stays neutral')
         const after = await geometry(receipt)
         for (const key of Object.keys(before)) {
           assert.ok(Math.abs(after[key] - before[key]) <= 1, `${kind} at ${width}px, ${phase} ${key}: ${before[key]} → ${after[key]}`)
