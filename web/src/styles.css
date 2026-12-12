@@ -233,7 +233,8 @@ main [id] { scroll-margin-top: .8rem; }
   align-items: center;
   justify-content: center;
   gap: .35rem;
-  min-block-size: 2.75rem;
+  min-block-size: 2.25rem;
+  margin-block: .25rem;
   min-inline-size: 2.75rem;
   padding-inline: .45rem;
   border-color: var(--line);
@@ -242,6 +243,9 @@ main [id] { scroll-margin-top: .8rem; }
   font-size: .82rem;
   white-space: nowrap;
 }
+/* Keep the full reload slot clickable while the visible border clears the loading strip. */
+.frontend-reload-trigger::after { content: ""; position: absolute; inset: 0; }
+.frontend-reload-trigger:focus-visible { outline-offset: -2px; }
 .frontend-reload-trigger:hover { color: var(--ink); }
 .frontend-reload-message {
   position: absolute;
