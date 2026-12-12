@@ -240,6 +240,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     feedback_state.add_argument("--enable", dest="enabled", action="store_true", help="Invite optional feedback.")
     feedback_state.add_argument("--disable", dest="enabled", action="store_false", help="Close the feedback prompt.")
     set_feedback.add_argument("--question", type=nonblank, help="Optional question for an enabled prompt.")
+    set_feedback.add_argument("--option", action="append", type=nonblank,
+                              help="Repeat for each choice. Other is included automatically. Omit for text.")
 
     submit_feedback = commands.add_parser(
         "submit-feedback", help="Leave optional feedback on a ticket or Goal with an open prompt.",
@@ -248,7 +250,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         epilog="Use resolve-ask or resolve-question for a reply to a directed request.",
     )
     submit_feedback.add_argument("id", type=task_id, metavar="TICKET")
-    submit_feedback.add_argument("answer", type=nonblank, help="Feedback to save on the ticket.")
+    submit_feedback.add_argument("answer", nargs="?", type=nonblank, help="Written feedback or optional choice note.")
+    selection = submit_feedback.add_mutually_exclusive_group()
+    selection.add_argument("--choice", type=nonblank, help="One exact saved Feedback label.")
+    selection.add_argument("--other", action="store_true", help="Write an alternative to the listed choices.")
     submit_feedback.add_argument("--request-key", type=nonblank, required=True,
                                  help="Unique key for this submission. Reuse it with the same answer on retry.")
 
@@ -1205,6 +1210,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
     if args.command == "set-feedback" and not args.enabled and args.question is not None:
         parser.error("Use --question with --enable.")
+    if args.command == "set-feedback" and not args.enabled and args.option:
+        parser.error("Use --option with --enable.")
+    if args.command == "submit-feedback" and not args.choice and not args.answer:
+        parser.error("Provide a written answer or choose a listed option with --choice.")
     if args.command == "wait" and args.wait_attempt is not None:
         if args.mode != "shared" or args.wait_attempt < 1:
             parser.error("Use --wait-attempt with --shared and a positive event ID.")

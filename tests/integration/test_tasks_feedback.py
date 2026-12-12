@@ -1,5 +1,6 @@
 """Optional feedback uses the signed workflow and the existing ledger."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import UUID
@@ -39,6 +40,77 @@ class FeedbackTest(service.BackendTestCase):
 
     def detail(self, client):
         return self.board.call(client, f"/api/v1/tasks/{self.ticket}").json
+
+    def test_choices_and_other_keep_history_and_retry_identity_on_tickets_and_goals(self):
+        self.action(self.owner, "save-goal", {"kind": "standing", "summary": "Follow up on feedback."})
+        for reference in (self.ticket, "T-2"):
+            prompt = {"id": reference, "enabled": True, "question": "How was this?",
+                      "options": json.dumps(["Helpful", "Needs work"])}
+            self.action(self.reader, "set-ticket-feedback", prompt, status=403)
+            saved = self.action(self.owner, "set-ticket-feedback", prompt)
+            self.assertEqual(saved["options"], ["Helpful", "Needs work"])
+            path = f"/api/v1/tasks/{reference}/feedback"
+            reply = {"choice": "Helpful", "request_key": "choice"}
+            result = self.board.call(self.reader, path, method="POST", json=reply).json
+            self.assertEqual(result["feedback"]["answer"], "Helpful")
+            self.assertEqual(result["feedback"]["selected_choices"], ["Helpful"])
+            signed = {"id": reference, "choice": "Needs work", "answer": "Clarify.", "request_key": "note"}
+            note = self.action(self.reader, "submit-ticket-feedback", signed)["feedback"]
+            self.assertEqual((note["selected_choices"], note["answer"]), (["Needs work"], "Clarify."))
+            self.action(self.reader, "submit-ticket-feedback", {**signed, "choice": "Helpful"}, status=409)
+            other = self.board.call(self.reader, path, method="POST", json={
+                "other": True, "answer": "Something else.", "request_key": "other",
+            }).json["feedback"]
+            self.assertTrue(other["other"])
+            self.assertEqual(other["selected_choices"], [])
+            self.action(self.owner, "set-ticket-feedback", {"id": reference, "enabled": True})
+            self.assertEqual(self.board.call(self.reader, path, method="POST", json=reply).json, result)
+            self.board.call(self.reader, path, method="POST", json={**reply, "request_key": "stale"}, status=409)
+            written = self.board.call(self.reader, path, method="POST", json={
+                "answer": "Text reply", "request_key": "written",
+            }).json["feedback"]
+            detail = self.action(self.owner, "task", query_string={"id": reference})["feedback"]
+            self.assertNotIn("options", detail)
+            self.assertEqual(detail["responses"], [written, other, note, result["feedback"]])
+            self.assertEqual(note["options"], saved["options"])
+            self.assertEqual(note["question"], prompt["question"])
+
+    def test_choice_note_reaches_owner_recheck_and_preserves_blocking_decision(self):
+        self.action(self.owner, "set-ticket-feedback", {
+            "id": self.ticket, "enabled": True, "options": '["Revise", "Keep"]',
+        })
+        self.advance("start")
+        self.advance("assign-human", on=self.reader_id, options='["Continue"]', selection_mode="single")
+        before = self.detail(self.reader)
+        saved = self.action(self.reader, "submit-ticket-feedback", {
+            "id": self.ticket, "choice": "Revise", "answer": "Add an example.", "request_key": "revise",
+        })
+        self.assertIsNone(saved["ready_event_id"])
+        self.assertEqual(self.detail(self.reader)["ticket_question"], before["ticket_question"])
+        self.assertEqual(self.detail(self.reader)["feedback"]["responses"][0]["answer"], "Add an example.")
+        inbox = self.action(self.owner, "my-next", query_string={
+            "project": "T", "timed_ask_rechecks": "true", "feedback_rechecks": "true",
+        })
+        rechecks = [item["recheck"] for item in inbox["ranked_items"] if "recheck" in item]
+        self.assertIn("Revise\n\nAdd an example.", [item["question"] for item in rechecks])
+        self.board.call(self.reader, f"/api/v1/tasks/{self.ticket}/decision/resolve", method="POST", json={
+            "request_id": before["ticket_question"]["request_id"], "choice": "Continue",
+        })
+        self.assertEqual(self.detail(self.reader)["task"]["state"], "ready")
+
+    def test_invalid_options_and_conflicting_answers_are_rejected(self):
+        settings = {"id": self.ticket, "enabled": True}
+        for options in ([" "], ["Other"], ["A", " A "], ["x" * 121], list("abcdefghijk")):
+            self.action(self.owner, "set-ticket-feedback", {
+                **settings, "options": json.dumps(options),
+            }, status=400)
+        self.action(self.owner, "set-ticket-feedback", {**settings, "options": '["A","B"]'})
+        for reply, status in (({"choice": "C"}, 409), ({"answer": "A"}, 409),
+                              ({"other": True}, 400), ({"choice": "A", "other": True}, 400)):
+            self.action(self.reader, "submit-ticket-feedback", {
+                "id": self.ticket, "request_key": "invalid", **reply,
+            }, status=status)
+        self.assertEqual(self.detail(self.owner)["feedback"]["responses"], [])
 
     def test_completed_ticket_reopens_once_and_keeps_independent_feedback(self):
         self.assertFalse(self.detail(self.portal)["feedback"]["enabled"])
