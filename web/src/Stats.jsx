@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import DailyTokens from './DailyTokens.jsx'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, useResource } from './data.js'
@@ -545,7 +546,7 @@ export function useStatsResource(path, revision) {
   return resource
 }
 
-export default function Stats({ revision, period = 'day', project, statsResource }) {
+export default function Stats({ revision, period = 'day', project, statsResource, usageViewer }) {
   const [group, setGroup] = useState('agent')
   const [lastAttention, setLastAttention] = useState(null)
   const navigate = useBoardNavigation()
@@ -622,6 +623,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
             <WatcherStats cohorts={data.watcher_measurements.cohorts} />
           )}
           <Breakdown activity={data.activity} />
+          {usageViewer && data.can_read_agent_usage === true && <DailyTokens key={usageViewer} />}
         </>
       )}
     </div>
