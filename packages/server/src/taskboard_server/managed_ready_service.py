@@ -150,6 +150,15 @@ def _config(path):
     return ledger, _uuid(data["server"]), slug, scopes
 
 
+def _delivery_gate(db, identity, enrolled):
+    # Explicit trials retain their signed revision, expiry and ticket-only path.
+    return SampledIdleGate(
+        _recipient_status(db, identity, allow_online=enrolled.board_wide),
+        clock=monotonic, include_boundary=True,
+        allow_online=enrolled.board_wide and enrolled.online_ready is None,
+    )
+
+
 def _observed_at():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -209,12 +218,12 @@ def _join_board_wide(db, state, enrolled, saved, ledger):
                 )
 
 
-def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_inbox=False, recovery_profile=None):
+def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_inbox=False, recovery_profile=None, scan=None):
     if build:
         with write(db):
             agent_delivery.report(db, owner, enrollment["revision"], revision=build,
                                   state=observed_state, observed_at=_observed_at(), quiet_inbox=quiet_inbox,
-                                  recovery_profile=recovery_profile)
+                                  recovery_profile=recovery_profile, scan=scan)
 
 
 def _backlog_settings(db, project):
@@ -257,10 +266,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             failure_reason = "sender_setup_failed"
             if not enrolled.board_wide:
                 _operator_delivery_status(db, state, scope, resume=False)
-            gate = SampledIdleGate(
-                _recipient_status(db, identity, allow_online=enrolled.online_ready is not None),
-                clock=monotonic, include_boundary=True,
-            )
+            gate = _delivery_gate(db, identity, enrolled)
             secret = slot_secret if enrolled.secret is None else _read_token(_private_file(enrolled.secret))
             grant = ManagedReadyGrant(enrolled.client, secret, server_slug=slug, identity=identity, transport=transport)
             del secret
@@ -297,6 +303,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                     gate.reset()
                                     grant.invalidate()
                                     next_readback = 0
+                                    sender.inbox_batch.scan = None
                                     sender.enrollment_revision = enrollment["revision"]
                                     last_enrollment = enrollment
                             if enrollment is not None and enrollment["mechanism"] == "off":
@@ -325,6 +332,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                     db, saved["owner"], enrollment, read_build(), observed_state,
                                     quiet_inbox=enrolled.app_delivery == "inbox",
                                     recovery_profile=enrolled.recovery_profile,
+                                    scan=sender.inbox_batch.scan if observed_state == "running" else None,
                                 )
                                 next_readback = monotonic() + 30
                             # A skip follows a settled poll. This scope holds the

@@ -168,6 +168,8 @@ class RaftActionRoutesTest(unittest.TestCase):
             "recurring-show": ("GET", "", "id ticket"),
             "maintenance-show": ("GET", "project", ""),
             "project-watcher-config": ("GET", "project", ""),
+            "project-self-diagnostics": ("GET", "project", ""),
+            "set-project-self-diagnostics": ("POST", "project settings", ""),
             "set-project-watcher-config": ("POST", "project expected_revision settings", ""),
             "project-advanced-settings": ("GET", "project", ""),
             "set-project-advanced-settings": ("POST", "project revision settings", ""),
@@ -194,7 +196,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "peer-ask": ("POST", "id transition note", "recipient title prerequisite_ticket review review_pr review_head review_base resume_source park_source_until label url force_text force_delivery"),
             "handoff": ("POST", "id note", "owner owner_name url label force_text"),
             "change-ownership": ("POST", "id action reason", "owner url label force force_reason force_text"),
-            "close-task": ("POST", "id reason", "related url label force force_reason force_text"),
+            "close-task": ("POST", "id reason", "related verified_by remaining url label force force_reason force_text"),
             "set-ticket-field": ("POST", "id field method basis", "value currency coverage url label"),
             "set-rollout-status": (
                 "POST", "id status owner current_audience intended_audience expansion_criteria rollback_criteria",
@@ -204,7 +206,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "move-task": ("POST", "id project", ""),
             "edit-checklist": ("POST", "id action", "position label"),
             "set-priority": ("POST", "id priority", ""),
-            "record-activity": ("POST", "id note", "details url label force force_reason"),
+            "record-activity": ("POST", "id note", "details response_ref disposition url label force force_reason"),
             "delete-activity": ("POST", "id event", ""),
             "backfill-activity": ("POST", "id kind note occurred_at source_url request_key",
                                   "source_author details url label force_text"),
@@ -299,6 +301,21 @@ class RaftActionRoutesTest(unittest.TestCase):
         result = self.post("set-profile", json={"photo_base64": "aW1hZ2UtZml4dHVyZQ=="})
         self.assertEqual(result.status_code, 200)
         self.assertEqual(self.calls[-1][1], {"photo_base64": "aW1hZ2UtZml4dHVyZQ=="})
+
+    def test_post_forwards_response_outcomes_and_closure_evidence(self):
+        for reference, disposition, note in (
+            ("ask:12", "action", "Added the requested export."),
+            ("decision:35", "handoff", "The release owner will verify the export."),
+            ("feedback:78", "decline", "The existing export already includes that field."),
+        ):
+            with self.subTest(reference=reference):
+                data = {"id": "T-49", "note": note, "response_ref": reference, "disposition": disposition}
+                self.assertEqual(self.post("record-activity", json=data).status_code, 200)
+                self.assertEqual(self.calls[-1], ("record-activity", data, ""))
+        data = {"id": "T-49", "reason": "Duplicate of T-50.", "related": "T-50",
+                "verified_by": "Compared the two export requests.", "remaining": "Avery owns T-50."}
+        self.assertEqual(self.post("close-task", json=data).status_code, 200)
+        self.assertEqual(self.calls[-1], ("close-task", data, ""))
 
     def test_invalid_methods_and_undeclared_actions_never_dispatch(self):
         self.assertEqual(self.get("create-task").status_code, 405)

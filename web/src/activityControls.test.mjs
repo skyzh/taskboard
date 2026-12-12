@@ -34,6 +34,8 @@ let Reports
 let AssigneePage
 let assigneeReportSections
 let EventRow
+let progressionRows
+let AssigneeAvatar
 let OutcomeRow
 let Outcomes
 let TeamBriefing
@@ -67,7 +69,7 @@ before(async () => {
   const result = await build({
     stdin: {
       contents: `
-        export { WorkLog, WorkQueue, EventRow, TaskDetail, RecordActivity, KnowledgeRecordTools } from './Work.jsx'
+        export { WorkLog, WorkQueue, EventRow, progressionRows, TaskDetail, RecordActivity, KnowledgeRecordTools } from './Work.jsx'
         export { default as DecisionForm, LinkedDecision } from './DecisionForm.jsx'
         export { default as TaskClosure } from './TaskClosure.jsx'
         export { default as TaskDetailsEdit } from './TaskDetailsEdit.jsx'
@@ -97,7 +99,7 @@ before(async () => {
         export { default as MyActivity } from './MyActivity.jsx'
         export { default as Knowledge, knowledgeListHref, StageKnowledgeForm, StagedWork } from './Knowledge.jsx'
         export { KnowledgeStageReview } from './KnowledgeMaintenance.jsx'
-        export { signInHref } from './shared.jsx'
+        export { signInHref, AssigneeAvatar } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
         export { default as TicketDetailNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
         export { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
@@ -169,10 +171,10 @@ before(async () => {
   ;({
     WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
     TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
-    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, OutcomeRow, Outcomes, TeamBriefing,
+    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
+    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
     TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageReview,
   } = module.exports)
 })
@@ -579,7 +581,9 @@ test('Ticket and Goal details show opted-in feedback with scoped replies and sav
       const choiceForm = renderToStaticMarkup(detail({ ...feedback, options }, true))
       assert.match(choiceForm, /Choose an option.*type="radio".*Keep it.*Change it.*Other \(write an answer\)/)
       assert.doesNotMatch(renderToStaticMarkup(detail({ ...feedback, options: [] }, true)), /decision-choice/)
-      assert.match(signed, />Send reply<\/button>/)
+      for (const form of [signed, choiceForm]) {
+        assert.match(form, /<button class="acknowledgment-action acknowledgment-reply" type="submit" disabled="" aria-disabled="true"><svg[^>]*class="lucide lucide-reply"[^>]*aria-hidden="true".*?<\/svg><span>Send reply<\/span><\/button>/)
+      }
       assert.match(signed, /Recorded feedback.*Avery.*What was missing\?.*Another example would help\./)
       const portal = renderToStaticMarkup(detail(feedback, false))
       assert.match(portal, /Another example would help\./)
@@ -734,7 +738,7 @@ test('agent report headings follow its section links and retain a directly linke
   const data = {
     profile: { kind: 'agent', name: 'Avery' },
     pending_reports: [],
-    task_counts: { ready: 3, in_progress: 1, waiting: 0, human_review: 0 },
+    task_counts: { ready: 3, in_progress: 1, waiting: 0, human_review: 0, done: 0, closed: 0 },
   }
   const options = { allProjects: false, canEditGoal: true }
   const section = 'waiting-title'
@@ -749,6 +753,38 @@ test('agent report headings follow its section links and retain a directly linke
     ...options, section, owner: 'Avery', project: 'T', profileResource: { data },
   }))
   assert.deepEqual(Array.from(markup.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), links)
+})
+
+test('agent detail pages Done and Closed independently for the same assignee and project scope', () => {
+  const owner = 'Avery'
+  const data = {
+    profile: { kind: 'agent', name: owner }, pending_reports: [],
+    task_counts: { ready: 0, in_progress: 0, waiting: 0, human_review: 0, done: 23, closed: 21 },
+  }
+  const reads = []
+  fixture.pages['/tasks'] = filters => {
+    reads.push(filters)
+    return { data: { items: [], next_cursor: 'next' }, loadMore() {} }
+  }
+  try {
+    for (const allProjects of [false, true]) {
+      const scope = allProjects ? { scope: 'all' } : { project: 'LAB' }
+      const sections = assigneeReportSections(data, { allProjects })
+      assert.deepEqual(sections.filter(section => section.state).map(({ id, count }) => [id, count]),
+        [['done-title', 23], ['closed-title', 21]])
+      const markup = renderToStaticMarkup(React.createElement(AssigneePage, {
+        owner, project: 'LAB', allProjects, profileResource: { data },
+      }))
+      assert.deepEqual(reads.splice(0), [
+        { dri: owner, state: 'done', ...scope, order: 'completed' },
+        { dri: owner, state: 'closed', ...scope, order: undefined },
+      ])
+      assert.match(markup, /id="done-title" tabindex="-1">Done<\/h2>.*aria-label="Load more completed tasks"/)
+      assert.match(markup, /id="closed-title" tabindex="-1">Closed<\/h2>.*aria-label="Load more closed tasks"/)
+    }
+  } finally {
+    delete fixture.pages['/tasks']
+  }
 })
 
 test('signed agent detail labels the compact Watch and Unwatch buttons', () => {
@@ -1035,13 +1071,13 @@ test('Stats keeps the agent name in the row header beside a photo or initials', 
   }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(markup, /<th scope="row"><span class="inline-profile stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar" src="[^"]+" width="20" height="20" alt=""\/><\/span>Portrait Agent<\/span><\/th><td>4<\/td><td>2<\/td>/)
+  assert.match(markup, /<th scope="row"><span class="inline-profile stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar agent-avatar" src="[^"]+" width="20" height="20" alt=""\/><\/span>Portrait Agent<\/span><\/th><td>4<\/td><td>2<\/td>/)
   assert.ok(markup.includes(photo))
-  assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo<\/span>/)
+  assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar agent-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo<\/span>/)
 
   fixture.state = ['agent', null, { path: '/stats?period=day', revision: 0 }, photo]
   const failed = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span>Portrait Agent<\/span>/)
+  assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar agent-avatar initials" aria-hidden="true">PA<\/span><\/span>Portrait Agent<\/span>/)
   assert.ok(!failed.includes(photo))
 })
 
@@ -1058,6 +1094,40 @@ const selected = {
   links: [],
 }
 
+test('Stats separates creation timing from in-window delay totals and covers missing history', () => {
+  const from = '2026-11-20T05:00:00Z'
+  const to = '2026-11-20T06:00:00Z'
+  fixture.state = []
+  const timing = { measured: 1, eligible: 2, unknown: 1, median_seconds: 900, examples: [] }
+  const metrics = {
+    creation_to_done: { ...timing, mean_seconds: 900 },
+    waiting: { seconds: 180, agent: 120, human: 60, other: 0 },
+    parked: { seconds: 300, human: 0, agent: 120, other: 180 }, unknown_intervals: 1,
+  }
+  const data = {
+    from, to, period: 'hour', bucket_seconds: 300,
+    buckets: [{ from, to, dris: 1, workers: 0, new: 1, done: 2, closed: 0 }],
+    worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
+    activity: { events: 1, completions: 2, tasks: [], task_count: 0, agents: [], agent_count: 0, other_events: 1 },
+    ticket_flow: { new: 1, done: 2, closed: 0, start_to_done: timing, lifecycle: {
+      ...metrics, by_dri: [{ id: 'agent-1', name: 'Avery', ...metrics }],
+    } },
+  }
+  const zone = createTimeZoneFormatters('America/Los_Angeles')
+  const render = () => renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: zone },
+    React.createElement(Stats, { period: 'hour', statsResource: { data } })))
+  const markup = render()
+  assert.match(markup, /Mean creation to Done<\/dt><dd>15 min/)
+  assert.match(markup, /Median creation to Done<\/dt><dd>15 min/)
+  assert.match(markup, /Total<\/th><td>3 min<\/td><td>5 min/)
+  assert.match(markup, /Human<\/th><td>1 min<\/td><td>0 s/)
+  assert.match(markup, /Incomplete totals/)
+  assert.match(markup, /Break down by current DRI.*<summary>Avery<\/summary>/)
+  delete data.ticket_flow.lifecycle
+  fixture.state = []
+  assert.doesNotMatch(render(), /Ticket lifetime and delays/)
+})
+
 test('Stats uses current states and keeps window and agent completion totals', () => {
   const from = '2026-11-20T05:00:00Z'
   const to = '2026-11-21T05:00:00Z'
@@ -1069,13 +1139,15 @@ test('Stats uses current states and keeps window and agent completion totals', (
       activity: {
         events: 9, completions: 2, tasknote_events: 1,
         tasks: [
+          { id: 5, key: 'T-5', title: 'Active work', state: 'in_progress', events: 1,
+            reported_progress: { id: 91, at: from } },
           { id: 1, key: 'T-1', title: 'Historical completion', state: 'done', events: 4, completions: 0, has_tasknote: 1, tasknote_events: 1 },
           { id: 2, key: 'DEMO-1', title: 'Document the caveats', state: 'human_review', events: 3, completions: 2 },
           { id: 3, title: 'Legacy snapshot', events: 1, completions: 0 },
           { id: 4, key: 'DEMO-2', title: 'An abandoned duplicate', state: 'done', display_state: 'closed',
             events: 1, completions: 0 },
         ],
-        task_count: 4,
+        task_count: 5,
         agents: [{ name: 'Avery Agent', events: 5, completions: 2 }],
         agent_count: 1, other_events: 4,
       },
@@ -1096,6 +1168,8 @@ test('Stats uses current states and keeps window and agent completion totals', (
   assert.match(markup, /class="status closed">Closed<\/span>/)
   assert.match(markup, /<td>Unavailable<\/td>/)
   assert.match(markup, />Avery Agent<\/span><\/th><td>5<\/td><td>2<\/td>/)
+  assert.match(markup, /Active work.*?class="status in_progress"/)
+  assert.doesNotMatch(markup, /Last reported|event-91-log/)
   assert.doesNotMatch(markup, /TaskNote|Note events/i)
   assert.doesNotMatch(markup, />Refresh<\/button>/)
   assert.doesNotMatch(markup, />Retry<\/button>/)
@@ -1104,6 +1178,44 @@ test('Stats uses current states and keeps window and agent completion totals', (
   const failed = renderToStaticMarkup(React.createElement(Stats))
   assert.match(failed, /Unable to load stats. Temporary failure./)
   assert.match(failed, />Retry<\/button>/)
+})
+
+test('Stats displays one authorized delivery scope and distinguishes unsupported stages from missing pairs', () => {
+  const from = '2026-11-20T05:00:00Z'
+  const to = '2026-11-21T05:00:00Z'
+  const empty = { samples: 0 }
+  const zero = { samples: 1, p50_ms: 0, p95_ms: 0 }
+  function group(carrier, kind, pickup = empty) {
+    return { carrier, kind, cues: 1, acceptance: { accepted: 1 }, pickup: {},
+      intervals: { eligible_to_acceptance: zero, acceptance_to_pickup: pickup, acceptance_to_delivery: empty } }
+  }
+  function render(fields) {
+    fixture.state = []
+    const data = {
+      from, to, bucket_seconds: 3600, buckets: [{ from, to, dris: 1, workers: 1 }],
+      worker_hours: { elapsed_seconds: 0 }, activity: { events: 1, completions: 0, tasks: [], agents: [] },
+      ...fields,
+    }
+    return renderToStaticMarkup(React.createElement(Stats, { statsResource: { data } }))
+  }
+  const shared = { shared_delivery_latency: { groups: [group('external', 'ready')] } }
+  const stalled = group('raft_app', 'in_progress')
+  stalled.intervals.eligible_to_acceptance = empty
+  const scoped = { delivery_latency: { groups: [stalled] } }
+  const both = render({ ...shared, ...scoped })
+  assert.equal(both.match(/Delivery and pickup latency/g)?.length, 1)
+  assert.match(both, /role="radiogroup"[^>]*aria-label="Delivery metrics"/)
+  assert.match(both, />Shared<.*>For your scope</)
+  assert.match(both, /External carrier.*0 ms.*No paired timestamps/)
+  assert.doesNotMatch(both, /Stalled work|Accepted to signed pickup/)
+  const personal = render(scoped)
+  assert.match(personal, /Stalled work.*Accepted to signed pickup.*No paired timestamps/)
+  assert.doesNotMatch(personal, /Delivery metrics|Eligible to accepted|Accepted to observed delivery|Shared metrics/)
+  assert.doesNotMatch(render(shared), /Delivery metrics|For your scope|Your scope/)
+  assert.doesNotMatch(render({}), /Delivery and pickup latency|Delivery metrics/)
+  assert.match(render({ delivery_latency: { groups: [] } }), /No delivery cues/)
+  assert.match(render({ delivery_latency: { groups: [group('external', 'ready')] } }), /Accepted to signed pickup/)
+  assert.match(render({ shared_delivery_latency: { groups: [group('external', 'ready', zero)] } }), /Accepted to signed pickup/)
 })
 
 test('Stats shows watcher coverage, leaves missing baseline values blank, and displays measured zero', () => {
@@ -1242,6 +1354,39 @@ test('Agent working periods uses finer blocks alongside coarser Stats buckets in
       assert.match(markup, /<li>Offline · .*? · stopped<\/span><span> · Reading at/)
     }
   }
+})
+
+test('Runtime metrics keep measured zero, gaps, elapsed time and additive agent hours distinct', () => {
+  const from = '2026-11-20T05:00:00Z'
+  const to = '2026-11-20T06:00:00Z'
+  const subagents = { peak: 2, average: 1.25, active_seconds: 3600, additive_seconds: 4500, measured: 2, unmeasured: 1 }
+  const data = {
+    project: 'T', period: 'hour', from, to, bucket_seconds: 300, buckets: [{ from, to, dris: 0, workers: 0 }],
+    activity: { events: 0, completions: 0, tasks: [], agents: [] },
+    worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
+    runtime_metrics: {
+      window_seconds: 3600, subagents,
+      agents: { peak: 0, average: 0, active_seconds: 0, additive_seconds: 0, covered_seconds: 60, possible_seconds: 3600, longest_seconds: 0 },
+      by_dri: [{ id: 'sample', name: 'Sample', active_seconds: null, longest_seconds: null, in_timeline: false, subagents }],
+    },
+  }
+  const render = (project = 'T', period = 'hour') => {
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, {
+      value: createTimeZoneFormatters('UTC'),
+    }, React.createElement(Stats, { project, period, statsResource: { data } })))
+  }
+  const markup = render()
+  assert.match(markup, /Average concurrent<\/th><td>0<\/td><td>1.25/)
+  assert.match(markup, /Active time<\/th><td>0 s<\/td><td>1 hr/)
+  assert.match(markup, /Agent hours<\/th><td>0 h<\/td><td>1.25 h/)
+  assert.match(markup, /3,540 s missing/)
+  assert.match(markup, /2 measured subagent runs · 1 untimed/)
+  assert.match(markup, /No timeline.*Longest activity<\/dt><dd>Unavailable/)
+  assert.doesNotMatch(render('LAB'), /Concurrency and active time/)
+  assert.doesNotMatch(render('T', 'day'), /Concurrency and active time/)
+  delete data.runtime_metrics
+  assert.doesNotMatch(render(), /Concurrency and active time/)
 })
 
 test('Agent working periods shows directory readings distinctly alongside historical samples and gaps', () => {
@@ -1634,13 +1779,14 @@ test('a linked ticket request shows the exact update and labeled acknowledgment 
   assert.match(markup, /<button[^>]*aria-label="Mark read"[^>]*><svg.*?<\/svg><span>Mark read<\/span><\/button>/)
   assert.match(markup, /<summary[^>]*aria-label="Defer"[^>]*><svg.*?<\/svg><span>Defer<\/span><\/summary>/)
   assert.doesNotMatch(markup, /Next inbox item|Skip to next Inbox item|Read and next/)
+  assert.match(markup, /data-primary-action="current"/)
   assert.match(markup, /aria-live="polite"/)
   assert.match(render({ ...item, remind_on: '2026-12-01' }),
     /<summary[^>]*aria-label="Change deferral"[^>]*><svg.*?<\/svg><span>Change deferral<\/span><\/summary>/)
   const read = render({ ...item, handled_at: '2026-11-26T17:00:00Z' })
   assert.match(read,
     /<button[^>]*class="acknowledgment-action acknowledgment-read"[^>]*aria-label="Read"[^>]*aria-disabled="true"[^>]*><svg.*?<\/svg><span>Read<\/span><\/button>/)
-  assert.doesNotMatch(read, /aria-label="Defer"|aria-label="Mark read"/)
+  assert.doesNotMatch(read, /aria-label="Defer"|aria-label="Mark read"|data-primary-action=/)
 })
 
 test('refreshing an exact Ask receipt keeps loading inside the Ask section', () => {
@@ -1658,6 +1804,31 @@ test('refreshing an exact Ask receipt keeps loading inside the Ask section', () 
   assert.match(markup, /aria-label="Ask".*acknowledgment-status.*Refreshing attention requests/)
   assert.doesNotMatch(markup, /data-section-loading/)
   assert.doesNotMatch(markup, /aria-label="Acknowledgment"/)
+})
+
+test('Inbox highlights the current action only when no advance action is rendered', () => {
+  const path = '/notifications/inbox?project=T&view=unified&limit=1&count=true'
+  const next = { items: [{ kind: 'request', id: 9 }], actionable_count: 1 }
+  const render = (resource, actionBar) => {
+    fixture.resources[path] = resource
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(InboxReceiptActions, { project: 'T', actionBar }))
+  }
+  try {
+    for (const label of ['Reply', 'Mark read']) {
+      const advance = { label: label === 'Reply' ? 'Reply and next' : 'Read and next' }
+      const actions = { primary: () => React.createElement('button', null, label), advance }
+      assert.match(render({ data: next, pending: true }, actions), /data-primary-action="advance".*data-inbox-advance="true"/)
+      for (const resource of [{ data: { items: [] } }, { pending: true }, { data: next, lastError: Error('Offline') }]) {
+        const markup = render(resource, actions)
+        assert.match(markup, /data-primary-action="current"/)
+        assert.doesNotMatch(markup, /data-inbox-advance|Skip to next/)
+      }
+    }
+    assert.doesNotMatch(render({ data: next }, {}), /data-primary-action/)
+  } finally {
+    delete fixture.resources[path]
+  }
 })
 
 test('Inbox receipts keep the last successful state during a same-scope refresh', () => {
@@ -2928,6 +3099,33 @@ test('an event already in the activity list stays in the linked section with one
   assert.doesNotMatch(renderLog([selected], { pending: true }), /id="event-18-log"/)
 })
 
+test('Progression pairs visible blockers and owner follow-ups and separates merges from deployment', () => {
+  const events = [
+    ['wait', 'waiting'], ['log', 'waiting'], ['resume', 'in_progress'],
+    ['log', 'in_progress', { ticket_feedback: { question: 'Which option?' } }],
+    ['update', 'in_progress'], ['park', 'parked'], ['park', 'parked'], ['unpark', 'ready'],
+    ['start', 'in_progress'], ['log', 'in_progress', { manual_review_result: {} }],
+    ['log', 'in_progress', { work_kind: 'pull-merged' }],
+    ['log', 'in_progress', { work_kind: 'release-released' }], ['done', 'done'], ['reopen', 'ready'],
+  ].map(([action, state, context], i) => ({ id: i + 1, at: selected.at, actor: 'Avery', action, state, context }))
+  const rows = progressionRows(events.reverse(), 'Avery')
+  assert.deepEqual(rows.map(row => row.label), ['Reopened', 'Completed', 'Deployed', 'Merged', 'Review verdict',
+    'Work started', 'Returned to Ready', 'Parked', 'Owner follow-up', 'Feedback', 'Resumed', 'Blocked'])
+  assert.equal(rows.at(-2).source.id, 1)
+  assert.equal(rows.at(-4).source.id, 4)
+  assert.equal(progressionRows(events.slice(0, -1), 'Avery').at(-1).source, undefined)
+})
+
+test('Progression links the exact time before each result and leaves Activity unchanged', () => {
+  const row = progression => renderToStaticMarkup(React.createElement(EventRow, {
+    event: selected, ticketActivity: true, progression,
+  }))
+  const timeline = row(true)
+  assert.match(timeline, /progression-dot.*<a [^>]*href="[^"]*event-18-log[^"]*"[^>]*><time[^>]*>[^<]+<\/time><\/a>.*activity-result/)
+  assert.equal(timeline.split('<time ').length, 2)
+  assert.doesNotMatch(row(false), /progression-dot/)
+})
+
 test('a scheduled return gives the transition its own headline and keeps the saved handoff in details', () => {
   const event = {
     ...selected, action: 'unpark', label: 'Returned to Ready', actor: 'Taskboard', headline: null,
@@ -3179,7 +3377,7 @@ test('Summary uses the route’s assignee filter, including when the project has
   }
 })
 
-test('All projects shows one assignee and one request log with project-specific links', () => {
+test('All projects shows combined owner status links and retains project labels on task rows', () => {
   const projects = [
     { prefix: 'T', title: 'Taskboard' },
     { prefix: 'DEMO', title: 'Demo project' },
@@ -3200,7 +3398,7 @@ test('All projects shows one assignee and one request log with project-specific 
     '/reports': filters => {
       assert.deepEqual(filters, { view: 'active', scope: 'all', summary: true })
       return { data: { items: [{ ...primary, projects: ['T', 'DEMO'],
-        tasks: [...primary.tasks, ...secondary.tasks], task_count: 2,
+        tasks: [...primary.tasks, ...secondary.tasks], task_count: 2, task_counts: { ready: 2, human_review: 0 },
         project_unfinished_counts: { T: 3, DEMO: 4 },
         pending_reports: [...secondary.pending_reports, ...primary.pending_reports], report_count: 3,
       }] } }
@@ -3224,8 +3422,8 @@ test('All projects shows one assignee and one request log with project-specific 
   assert.equal((markup.match(/<h1 id="reports">Reports<\/h1>/g) || []).length, 1)
   assert.match(markup, /class="report-project-label">Taskboard<\/span>/)
   assert.match(markup, /class="report-project-label">Demo project<\/span>/)
-  assert.match(markup, /href="#project=T&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Taskboard \(3\)/)
-  assert.match(markup, /href="#project=DEMO&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Demo project \(4\)/)
+  assert.match(markup, /href="#dri=Avery&amp;section=ready-title&amp;scope=all">Ready <strong>2<\/strong>/)
+  assert.doesNotMatch(markup, /unfinished=true|human_review-title/)
   assert.match(markup, /href="#task-DEMO-1"/)
   assert.match(markup, /href="#task-DEMO-2"[^>]*>Review the sample/)
   assert.doesNotMatch(markup, /Empty project|Worker reports to review|Load more reports for Avery/)
@@ -3943,6 +4141,33 @@ test('a task with no owner shows Unassigned in the queue and detail at any open 
   const allowed = detail({ task: { ...task, state: 'ready' }, ownership_actions: ['reassign'] })
   assert.match(allowed, /class="assignee">Unassigned<\/span>/)
   assert.doesNotMatch(allowed, /Change ownership|#dri=/)
+})
+
+test('Open for feedback composes with list and Kanban scope and suppresses unfiltered counts', () => {
+  const calls = []
+  fixture.resources = {}
+  fixture.pages = { '/tasks': filters => {
+    calls.push(queryPath('/tasks', filters))
+    return { data: { items: [] } }
+  } }
+  for (const layout of ['list', 'kanban']) {
+    for (const allProjects of [false, true]) {
+      fixture.state = [{}, false]
+      const markup = renderToStaticMarkup(React.createElement(WorkQueue, {
+        layout, project: 'T', allProjects, overview: { counts: { done: 18 } },
+        filters: { state: 'done', open_for_feedback: true, dri: 'Avery' }, listStates: ['done'],
+      }))
+      assert.match(markup, /type="checkbox" checked=""\/>Open for feedback/)
+      assert.doesNotMatch(markup, /Done \(18\)/)
+      assert.equal(calls.length, 1)
+      const params = new URLSearchParams(calls.pop().split('?')[1])
+      assert.equal(params.get('open_for_feedback'), 'true')
+      assert.equal(params.get('dri'), 'Avery')
+      assert.equal(params.get('state'), 'done')
+      assert.equal(params.get('project'), allProjects ? null : 'T')
+      assert.equal(params.get('scope'), allProjects ? 'all' : null)
+    }
+  }
 })
 
 test('the Unassigned filter applies to list and Kanban without sending an owner', () => {
@@ -5105,6 +5330,16 @@ test('ticket relationships keep origin, hierarchy, dependency, waits and peer re
   }
 })
 
+test('agent avatars keep a rounded square for pictures and initials, leaving other identities round', () => {
+  for (const kind of ['agent', 'human', undefined]) {
+    for (const url of ['https://example.test/photo.png', null]) {
+      const html = renderToStaticMarkup(React.createElement(AssigneeAvatar, { name: 'Avery Hill', kind, url }))
+      assert.equal(html.includes('agent-avatar'), kind === 'agent')
+      assert.match(html, url ? /<img .*alt=""/ : /aria-hidden="true">AH/)
+    }
+  }
+})
+
 test('Team briefing preserves scoped ordering, answer links, ties and separate waits', () => {
   const action = { ticket: 'T-90', title: 'Review change', owner: 'Avery', step: 'Check the diff',
     reason: 'Urgent', order_unset: true, releases: ['T-43'], release_count: 2 }
@@ -5124,17 +5359,100 @@ test('Team briefing preserves scoped ordering, answer links, ties and separate w
     decisions: [], questions: [], actions: [], owners: [], timed: [], conditional: [] } }
   try {
     const html = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(html, /Partial coverage.*Needs you.*Ship now.*Nonblocking questions.*Any suggestions/)
+    const [preview, more] = html.split('<details class="briefing-more"><summary>More</summary>')
+    assert.match(preview, /Needs you · Unknown.*Next ranked Goal · Unknown/)
+    assert.doesNotMatch(preview, /T-90|T-2|Ship now|Check the diff|Urgent/)
+    assert.match(more, /Partial coverage.*Decisions.*Ship now.*Nonblocking questions.*Any suggestions/)
+    data.handoffs = [{ ...next, rank: 1, goal_ticket: 'T-10', goal_title: 'Release', tied: true,
+      stage: 'review', next_step: 'Verify the build', stages: [{ stage: 'review', owner: 'Avery', event_id: 42 }] }]
+    data.needs_you = { status: 'available', items: [{ ...data.decisions[0], kind: 'decision' }] }
+    data.working = { status: 'available', items: [{ owner: 'Avery', observed_at: data.observed_at }] }
+    const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })).split('briefing-more')[0]
+    assert.match(card, /1 working.*Needs you · 1.*decision-request=3.*Ship now.*Rank 1 · Tied.*T-10.*T-2.*#event-42-log.*Verify the build/)
+    assert.doesNotMatch(card, /Replay|Check the diff/)
+    data.handoffs = []
     assert.match(html, /#task-T-90\?decision-scope=T&amp;decision-request=3/)
     assert.match(html, /#task-T-2\?attention-request=4&amp;decision-scope=T/)
     assert.match(html, /Next across the team.*Order unset.*T-90.*Check the diff.*Urgent.*T-43.*1 more.*T-2/)
-    assert.match(html, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
-    assert.match(html, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
+    const team = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T', mode: 'team' }))
+    assert.doesNotMatch(team, /Team briefing|Next ranked Goal/)
+    assert.doesNotMatch(html, /Scheduled returns|Conditional waits/)
+    assert.match(team, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
+    assert.match(team, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
-    assert.match(empty, /All projects.*No actions or waits/)
-    assert.doesNotMatch(empty, /Needs you|Avery|Coming up/)
+    assert.match(empty, /Next ranked Goal · Unknown.*<summary>More<.*All projects.*No actions in this view/)
+    data.actions = []
+    assert.match(renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })),
+      /Next ranked Goal · Unknown.*<summary>More.*Decisions/)
+    assert.doesNotMatch(empty, /Ship now|Avery|Coming up/)
   } finally {
     delete fixture.resources[path]
     delete fixture.resources[all]
+  }
+})
+
+test('Goals keeps the Agent filter on empty lists and every Reports entry path', () => {
+  const items = ['Avery', 'Blake'].map((owner, i) => ({
+    owner, goal_id: 'G-' + i, title: 'Review ' + i, project: 'T', state: 'open',
+  }))
+  const render = props => renderToStaticMarkup(React.createElement(Goals, props))
+  fixture.resources = {
+    '/goals': { data: { items: [] } },
+    '/goals?project=T': { data: { items }, pending: true },
+    '/reports/goal-activity?project=T': { data: { items: [{ owner: 'Casey', key: 'T-3' }] } },
+    '/reports/goal-activity?project=T&owner=Avery&watching=true&include_recent=true&limit=20': { data: { items: [] } },
+  }
+  try {
+    for (const from of ['active', 'all', 'watching']) {
+      const html = render({ project: 'T', from, agent: 'Avery', signedIn: true, status: 'stopped', sort: 'owner' })
+      assert.match(html, /aria-label="Agent".*All agents.*value="Avery" selected="">Avery.*value="Blake">Blake/)
+      if (from !== 'watching') assert.match(html, /value="Casey">Casey/)
+      assert.match(html, /No stopped goals/)
+      assert.match(html, /Back to Reports/)
+      assert.doesNotMatch(html, /class="goal-row-title"/)
+    }
+    const manual = render({ project: 'T', agent: 'Blake', from: 'watching', watchingOnly: false, sort: 'owner' })
+    assert.match(manual, /view=watching.*Back to Reports/)
+    assert.match(manual, /from=watching&amp;watching=false.*Review 1/)
+    assert.doesNotMatch(manual, /Review 0/)
+    assert.match(render({}), /aria-label="Agent".*All agents/)
+    assert.match(render({ agent: 'missing' }), /value="missing" selected="">Selected agent/)
+    assert.doesNotMatch(render({ goalId: 'G-1' }), /aria-label="Agent"/)
+  } finally {
+    fixture.resources = {}
+  }
+})
+
+test('Team briefing separates delivery evidence from work dependencies', () => {
+  const path = queryPath('/team-briefing', { project: 'T' })
+  const observed_at = '2026-12-12T21:00:00Z'
+  const render = delivery => {
+    fixture.resources[path] = { data: {
+      observed_at, delivery, actions: [], decisions: [], questions: [], owners: [], timed: [],
+      conditional: [{ ticket: 'T-2', waiting_for: ['T-1'], releases: [], release_count: 0 }],
+    } }
+    return renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T', mode: 'team' }))
+  }
+  try {
+    assert.match(render(), /Delivery · Unknown/)
+    for (const [status, label] of [['unknown', 'Unknown'], ['current', 'Current'], ['no_delivery_due', 'No delivery due']]) {
+      const html = render({ status, observed_at, exceptions: [] })
+      assert.ok(html.includes('Delivery · ' + label))
+      assert.doesNotMatch(html, /<summary>Delivery/)
+      assert.match(html, /Waiting for.*#task-T-1\?project=T/)
+    }
+    assert.match(render({ status: 'stopped' }), /Delivery stopped for affected recipients.*Lens.*Waiting for/)
+    const exceptions = [
+      { ticket: 'T-2', status: 'acceptance_unconfirmed', observed_at, event_id: 42, retry_at: '2026-12-12T21:05:00Z' },
+      { ticket: 'T-3', status: 'accepted_awaiting_start', observed_at: null, event_id: null, retry_at: null },
+    ]
+    assert.match(render({ status: 'unknown', exceptions }), /Unknown · 2 exceptions.*Acceptance unconfirmed/)
+    const html = render({ status: 'exceptions', observed_at, exceptions })
+    assert.match(html, /<summary>Delivery · 2 exceptions.*<\/summary>/)
+    assert.match(html, /Acceptance unconfirmed.*#task-T-2\?project=T.*#event-42-log.*Next retry.*21:05:00Z/)
+    assert.match(html, /Accepted, awaiting start.*#task-T-3\?project=T/)
+    assert.doesNotMatch(html, /event-null|Invalid Date|1970-/)
+  } finally {
+    delete fixture.resources[path]
   }
 })

@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react'
+import DailyTokens from './DailyTokens.jsx'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, useResource } from './data.js'
 import DeliveryLatency from './DeliveryLatency.jsx'
-import { InlineProfile, LastReported, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState, useSignInHref } from './shared.jsx'
+import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState, useSignInHref } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 import RuntimeTimeline from './RuntimeTimeline.jsx'
 import ReporterHealth from './ReporterHealth.jsx'
+import RuntimeMetrics from './RuntimeMetrics.jsx'
 import './stats.css'
 
 const number = new Intl.NumberFormat('en-US')
@@ -284,6 +286,45 @@ function ActivityTrend({ data, group, onGroupChange }) {
   )
 }
 
+function LifecycleTimes({ metrics }) {
+  const timing = metrics.creation_to_done
+  return <>
+    <dl className="stats-lifecycle">
+      <div><dt>Mean creation to Done</dt><dd>{elapsed(timing.mean_seconds)}</dd></div>
+      <div><dt>Median creation to Done</dt><dd>{elapsed(timing.median_seconds)}</dd></div>
+    </dl>
+    <TimingCoverage timing={timing} population="Done records" />
+    <table className="stats-table stats-pauses">
+      <caption className="visually-hidden">Ticket time in the selected period</caption>
+      <thead><tr><th scope="col">Time</th><th scope="col">Waiting</th><th scope="col">Parked</th></tr></thead>
+      <tbody>{[['seconds', 'Total'], ['human', 'Human'], ['agent', 'Agent'], ['other', 'Other or unknown']].map(([key, label]) =>
+        <tr key={key}><th scope="row">{label}</th>
+          <td>{elapsed(metrics.waiting[key])}</td><td>{elapsed(metrics.parked[key])}</td>
+        </tr>)}</tbody>
+    </table>
+    {metrics.unknown_intervals > 0 && <p className="stats-note">
+      Incomplete totals · {number.format(metrics.unknown_intervals)} missing or invalid {metrics.unknown_intervals === 1 ? 'interval' : 'intervals'}
+    </p>}
+  </>
+}
+
+function TicketLifecycle({ metrics }) {
+  return <section className="panel" aria-labelledby="stats-lifecycle-title">
+    <h2 id="stats-lifecycle-title">Ticket lifetime and delays</h2>
+    <p className="stats-note">Each Done in this period uses the original creation time, even after reopening. Closed tickets without a Done are excluded.</p>
+    <LifecycleTimes metrics={metrics} />
+    <p className="stats-note">Totals count time inside this period, including ongoing delays. Waiting groups by who was asked, including explicit human waits. Parked groups by who recorded the state. Other includes automation and unidentified participants.</p>
+    {metrics.by_dri.length > 0 && <details className="stats-bucket-list">
+      <summary>Break down by current DRI</summary>
+      <p className="stats-note">A transfer moves the whole ticket history to the current DRI. Human owners are grouped together.</p>
+      {metrics.by_dri.map(row => <details key={row.id ? `agent-${row.id}` : row.name} className="stats-dri-times">
+        <summary>{row.name}</summary>
+        <LifecycleTimes metrics={row} />
+      </details>)}
+    </details>}
+  </section>
+}
+
 function TicketFlow({ data }) {
   const flow = data.ticket_flow
   const timing = flow.start_to_done
@@ -398,7 +439,7 @@ function Breakdown({ activity }) {
                 <tr key={row.id} role="row">
                   <th scope="row"><TaskLink id={row.id} reference={row.key} title={row.title} /></th>
                   <td>{row.events}</td>
-                  <td>{row.state ? <><Status state={taskState(row)} /> <LastReported task={row} /></> : 'Unavailable'}</td>
+                  <td>{row.state ? <Status state={taskState(row)} /> : 'Unavailable'}</td>
                 </tr>
               ))}
             </tbody>
@@ -415,7 +456,7 @@ function Breakdown({ activity }) {
               {agents.map((row, index) => (
                 <tr key={index}>
                   <th scope="row">
-                    <InlineProfile className="stats-agent" name={row.name} avatarUrl={row.avatar_url} />
+                    <InlineProfile className="stats-agent" name={row.name} kind="agent" avatarUrl={row.avatar_url} />
                   </th>
                   <td>{row.events}</td><td>{row.completions}</td>
                 </tr>
@@ -545,7 +586,7 @@ export function useStatsResource(path, revision) {
   return resource
 }
 
-export default function Stats({ revision, period = 'day', project, statsResource }) {
+export default function Stats({ revision, period = 'day', project, statsResource, usageViewer }) {
   const [group, setGroup] = useState('agent')
   const [lastAttention, setLastAttention] = useState(null)
   const navigate = useBoardNavigation()
@@ -586,13 +627,13 @@ export default function Stats({ revision, period = 'day', project, statsResource
       {data && (
         <>
           {data.ticket_flow && <TicketFlow data={data} />}
+          {data.ticket_flow?.lifecycle && <TicketLifecycle metrics={data.ticket_flow.lifecycle} />}
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
-          {data.shared_delivery_latency && <DeliveryLatency groups={data.shared_delivery_latency.groups} shared />}
-          {data.delivery_latency && <DeliveryLatency
-            groups={data.delivery_latency.groups} showScope={Boolean(data.shared_delivery_latency)}
-          />}
+          {(data.shared_delivery_latency || data.delivery_latency) && (
+            <DeliveryLatency shared={data.shared_delivery_latency} scoped={data.delivery_latency} />
+          )}
           {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={runtimeBucketSeconds[data.period ?? period]} />}
           {data.reporter_health && <ReporterHealth health={data.reporter_health} showProject={!project} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
@@ -617,11 +658,14 @@ export default function Stats({ revision, period = 'day', project, statsResource
               Subagent counts cover launches registered with Taskboard.
             </p>}
           </section>
+          {data.runtime_metrics && (data.project ?? null) === (project ?? null) && data.period === period &&
+            <RuntimeMetrics metrics={data.runtime_metrics} project={project} elapsed={elapsed} />}
           {data.subagent_parallelism?.length > 0 && <SubagentParallelism rows={data.subagent_parallelism} />}
           {data.watcher_measurements?.cohorts.length > 0 && (
             <WatcherStats cohorts={data.watcher_measurements.cohorts} />
           )}
           <Breakdown activity={data.activity} />
+          {usageViewer && data.can_read_agent_usage === true && <DailyTokens key={usageViewer} />}
         </>
       )}
     </div>

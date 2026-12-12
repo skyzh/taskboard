@@ -38,6 +38,8 @@ REPORT_INDEXES = "0012_report_indexes"
 BACKFILL_KEY = "0013_backfill_key"
 WORKER_START = "0014_worker_start"
 GOAL_EVIDENCE = "0015_goal_evidence"
+CORE_INDEXES = "0016_core_indexes"
+TASKNOTE_SNAPSHOTS = "0017_tasknote_snapshots"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -450,38 +452,82 @@ def require_goal_evidence_indexes(connection):
             raise ValueError(f"Taskboard revision 0015 requires the exact {name} index.")
 
 
+def require_core_indexes(connection):
+    for table, name, columns in (
+        ("task_tags", "task_tags_by_tag", "tag, task_id"),
+        ("worker_runs", "worker_runs_task", "task_id, id"),
+        ("peer_asks", "peer_asks_source", "source_task_id, task_id"),
+    ):
+        prefix = f"CREATE INDEX {name} ON {table}" if connection.dialect.name == "sqlite" else "btree"
+        definition = index_definition(connection, table, name)
+        if " ".join((definition or "").split()) != f"{prefix} ({columns})":
+            raise ValueError(f"Taskboard revision 0016 requires the exact {name} index.")
+
+
+def require_tasknote_snapshots(connection):
+    catalog = inspect(connection)
+    table = "tasknote_snapshots"
+    if catalog.has_table(table):
+        columns = catalog.get_columns(table)
+        keys = catalog.get_foreign_keys(table)
+        id_type = "BIGINT" if connection.dialect.name == "postgresql" else "INTEGER"
+        if ([(c["name"], str(c["type"])) for c in columns] == [("task_id", id_type), ("digest", "TEXT")]
+                and not columns[1]["nullable"]
+                and catalog.get_pk_constraint(table)["constrained_columns"] == ["task_id"]
+                and len(keys) == 1 and keys[0]["constrained_columns"] == ["task_id"]
+                and keys[0]["referred_table"] == "tasks" and keys[0]["referred_columns"] == ["id"]):
+            # Different PostgreSQL schemas can each have a table named tasks.
+            if connection.dialect.name != "postgresql" or connection.exec_driver_sql(
+                "SELECT confrelid = 'tasks'::regclass FROM pg_catalog.pg_constraint "
+                "WHERE conrelid = 'tasknote_snapshots'::regclass AND contype = 'f'"
+            ).scalar_one():
+                return
+    raise ValueError("Taskboard revision 0017 requires the tasknote_snapshots table, digest and task reference.")
+
+
+def compatible_snapshots(report):
+    return (report["target_revision"] == CORE_INDEXES
+            and report["recorded_revision"] == report["recognized_revision"] == TASKNOTE_SNAPSHOTS)
+
+
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
-    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == WATCHED_FYI:
+    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == WATCHED_FYI:
         require_current_events_index(connection)
         recognized = EVENTS_TASK_CURRENT
-    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == EVENTS_TASK_CURRENT:
+    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == EVENTS_TASK_CURRENT:
         require_tasks_dri_index(connection)
         recognized = TASKS_DRI
-    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == TASKS_DRI:
+    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == TASKS_DRI:
         require_relationship_kinds(connection)
         recognized = RELATIONSHIP_KINDS
-    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == RELATIONSHIP_KINDS:
+    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == RELATIONSHIP_KINDS:
         require_events_action_index(connection)
         recognized = EVENTS_ACTION
-    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == EVENTS_ACTION:
+    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == EVENTS_ACTION:
         require_review_recipient_index(connection)
         recognized = REVIEW_RECIPIENT
-    if recorded in (EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == REVIEW_RECIPIENT:
+    if recorded in (EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == REVIEW_RECIPIENT:
         require_events_task_index(connection)
         recognized = EVENTS_TASK
-    if recorded in (REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == EVENTS_TASK:
+    if recorded in (REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == EVENTS_TASK:
         require_report_indexes(connection)
         recognized = REPORT_INDEXES
-    if recorded in (BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == REPORT_INDEXES:
+    if recorded in (BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == REPORT_INDEXES:
         require_backfill_index(connection)
         recognized = BACKFILL_KEY
-    if recorded in (WORKER_START, GOAL_EVIDENCE) and recognized == BACKFILL_KEY:
+    if recorded in (WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == BACKFILL_KEY:
         require_worker_start_index(connection)
         recognized = WORKER_START
-    if recorded == GOAL_EVIDENCE and recognized == WORKER_START:
+    if recorded in (GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == WORKER_START:
         require_goal_evidence_indexes(connection)
         recognized = GOAL_EVIDENCE
+    if recorded in (CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == GOAL_EVIDENCE:
+        require_core_indexes(connection)
+        recognized = CORE_INDEXES
+    if recorded == TASKNOTE_SNAPSHOTS and recognized == CORE_INDEXES:
+        require_tasknote_snapshots(connection)
+        recognized = TASKNOTE_SNAPSHOTS
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -503,6 +549,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
+            # Reject a missing table before legacy preparation can recreate it empty.
+            if current == TASKNOTE_SNAPSHOTS:
+                require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -516,13 +565,14 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
+        applied = current if compatible_snapshots(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

@@ -2831,9 +2831,9 @@ def create_app(
             return project
 
         args.authorize = authorize
+        if command in ("done", "close") and actor["kind"] == "agent":
+            args.confirm_done = done_evidence.confirm
         if command == "done":
-            if actor["kind"] == "agent":
-                args.confirm_done = done_evidence.confirm
             args.verify_done = lambda connection, task, args, links: done_verifier.done(
                 connection, task, args, links, check_reviewer=lambda db, reviewer, item: require_done_reviewer(
                     db, actor, reviewer, item,
@@ -3071,7 +3071,8 @@ def create_app(
         if related and g.get("local_dri") is not None:
             task_number(related)
         return mutate("close", actor, data, id=number, note=text(data, "reason", maximum=180),
-                      related=related)
+                      related=related, check=(), verified_by=text(data, "verified_by", optional=True),
+                      remaining=text(data, "remaining", optional=True))
 
     def edit_ticket(actor, number, data):
         return mutate("edit", actor, data, id=number, note=writing_text(data, "reason"),
@@ -4251,6 +4252,63 @@ def create_app(
         data = json_body({"principal", "allowed"}) if write else None
         return change_project_owners(actor, project_filter({"project": project}), data)
 
+    @app.route("/api/v1/projects/<project>/self-diagnostics", methods=("GET", "PUT"))
+    def project_self_diagnostics(project):
+        from taskboard_server import self_diagnostics as diagnostics
+
+        write = request.method == "PUT"
+        current_actor(required=True, write=write)
+        data = json_body(set(diagnostics.defaults(project))) if write else None
+        return diagnostic_settings(project_filter({"project": project}), data)
+
+    def diagnostic_settings(source, data=None):
+        from taskboard_server import self_diagnostics as diagnostics
+
+        write = data is not None
+        principal = actor_key()
+        editable = principal is not None and projects.manages(db(), source, principal)
+        if not editable:
+            if write:
+                raise RequestError("Only a project owner can configure diagnostics.", 403)
+            return {"enabled": diagnostics.load(db(), source)["settings"]["enabled"], "can_edit": False}
+        if write:
+            if not isinstance(data, dict) or data.keys() - diagnostics.defaults(source).keys():
+                raise RequestError("Use the project self-diagnostics settings fields.")
+            try:
+                diagnostics.validate(data)
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+            dest = project_filter({"project": data.get("destination_project") or source})
+            data.update(destination_project=dest, investigator=data.get("investigator"))
+            with tasks_storage.write(db()) as connection:
+                require_active_project(connection, source)
+                require_active_project(connection, dest)
+                require_same_ring(connection, source, dest)
+                if not all(projects.manages(connection, key, principal) for key in (source, dest)):
+                    raise RequestError("Choose projects you manage.", 403)
+                if data["investigator"] is not None:
+                    require_person(data["investigator"], "agent", project=dest)
+                if data["enabled"] and not diagnostics.human_owner(connection, dest):
+                    raise RequestError("Choose a destination with a human project owner.")
+                saved = diagnostics.load(connection, source)
+                # An older Settings form must not broaden an existing selection.
+                if "agent_scope" not in data:
+                    prior = saved["settings"]
+                    data.update(agent_scope=prior.get("agent_scope", "all"),
+                                selected_agents=prior.get("selected_agents", []))
+                data["selected_agents"] = list(dict.fromkeys(
+                    require_person(key, "agent", project=source) for key in data["selected_agents"]
+                ))
+                saved.update(settings=data, by=principal)
+                diagnostics.store(connection, source, saved)
+                audit.record(connection, scope="private", actor=principal, operation="set-self-diagnostics",
+                             record_type="project", record_id=source, at=ledger.timestamp())
+                ledger.bump_revision(connection, source)
+        settings = {**diagnostics.defaults(source), **diagnostics.load(db(), source)["settings"]}
+        if not ring1.visible(db(), settings["destination_project"], principal):
+            settings = {**settings, "destination_project": source, "investigator": None}
+        return {**settings, "can_edit": True}
+
     @app.route("/api/v1/projects/<project>/raft-channel", methods=("GET", "PUT"))
     def project_raft_channel(project):
         write = request.method == "PUT"
@@ -5280,6 +5338,7 @@ def create_app(
             result = team_briefing.read(
                 query(), project_scope(request.args), ledger.timestamp(),
                 can_answer=can_resolve_ticket_request(actor),
+                enrollments=runtime_enrollments if shared_stats_reader() else {}, roster=project_roster,
             )
         return result, {"Cache-Control": "no-store"}
 
@@ -5371,7 +5430,7 @@ def create_app(
                 result["reporter_health"] = runtime_observations.reporter_health(
                     connection, runtime_enrollments, project_roster or {}, project=project, principal=actor_key(), now=now,
                 )
-                result["subagent_parallelism"] = tasks_stats.subagent_parallelism(
+                result["subagent_parallelism"], result["runtime_metrics"] = tasks_stats.subagent_parallelism(
                     connection, result, project=project, principal=actor_key(),
                 )
             if shared_details and actor_key() is not None:
@@ -5382,6 +5441,9 @@ def create_app(
                 result["shared_delivery_latency"] = tasks_delivery_latency.snapshot(
                     connection, result["from"], result["to"], project=project, principal=actor_key(), shared=True,
                 )
+            # The optional board-wide snapshot stays out of periodic Stats reads.
+            if personal_api_enabled and shared_details and actor_key() is not None and not g.get("external_agent"):
+                result["can_read_agent_usage"] = True
             result["integrations"] = integration_stats.snapshot(
                 connection, (result["from"], result["to"]), project=project,
                 actor=actor["ledger_key"] if actor else None,
@@ -5406,6 +5468,8 @@ def create_app(
         tag = tag_filter(args)
         if tag is not None and project is None:
             raise RequestError("Choose one project when filtering by tag.")
+        if args.get("open_for_feedback") not in (None, "true"):
+            raise RequestError("Use open_for_feedback=true to find records accepting feedback.")
         work = args.get("current_work")
         unfinished = args.get("unfinished")
         watching = args.get("watching")
@@ -5419,6 +5483,7 @@ def create_app(
             waiting_on=text(args, "waiting_on", optional=True, maximum=160),
             search=search, project=project, tag=tag, hide_requests=args.get("hide_requests") == "true",
             include_last_activity=args.get("include_last_activity") == "true",
+            open_for_feedback=args.get("open_for_feedback") == "true",
             current_work=work == "all", unfinished=unfinished == "true",
             summary_personal_owner=actor["ledger_key"] if actor and actor["kind"] == "human" else None,
             watching_viewer=watcher, answer_projection=projection, **queue_page_args(args, state),
@@ -5843,7 +5908,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/closure")
     def task_closure(number):
         actor = current_actor(write=True)
-        data = json_body({"reason", "related", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+        data = json_body({"reason", "related", "verified_by", "remaining", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         return close_ticket(actor, task_number(number), data)
 
     @app.post("/api/v1/tasks/<number>/confirm-blocker")
@@ -6152,6 +6217,10 @@ def create_app(
             raise RequestError(str(error)) from error
         if measurements is not None and number != watcher_task_id(db()):
             raise RequestError("Use the configured watcher measurement ticket.", 403)
+        if "response_ref" in data or "disposition" in data:
+            fields.update(response_ref=text(data, "response_ref", maximum=40),
+                          disposition=text(data, "disposition", maximum=12),
+                          acknowledge_response=done_evidence.acknowledge)
         return mutate("log", actor, data, id=number, watcher_measurements=measurements,
                       peer_content_action="record-activity" if measurements is None else None, **fields)
 
@@ -6244,7 +6313,8 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/activity")
     def task_activity_add(number):
         actor = current_actor(write=True)
-        data = json_body({"note", "details", "label", "url", *TRANSITION_OVERRIDE_FIELDS})
+        data = json_body({"note", "details", "label", "url", "response_ref", "disposition",
+                          *TRANSITION_OVERRIDE_FIELDS})
         return record_activity(actor, task_number(number), data)
 
     @app.post("/api/v1/tasks/<number>/activity/checkpoint")
@@ -10548,6 +10618,19 @@ def create_app(
             return {"receipt": f"{project} · Watcher status recorded"}
         if name in {"raft-channel-show", "raft-channel-set"}:
             return project_channel(actor, project_filter(data), data if write else None)
+        if name == "project-self-diagnostics":
+            return diagnostic_settings(project_filter(data))
+        if name == "set-project-self-diagnostics":
+            settings = data["settings"]
+            if isinstance(settings, str):
+                try:
+                    settings = json.loads(settings)
+                except ValueError as error:
+                    raise RequestError("Encode diagnostics settings as a JSON object.") from error
+            if not isinstance(settings, dict):
+                raise RequestError("Supply diagnostics settings as a JSON object.")
+            project = project_filter(data)
+            return {**diagnostic_settings(project, settings), "receipt": f"{project} · Self-diagnostics saved"}
         if name == "project-watcher-config":
             return project_watcher_settings(project_filter(data))
         if name == "set-project-watcher-config":

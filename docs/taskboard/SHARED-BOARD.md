@@ -52,6 +52,13 @@ Collection failures leave the original response intact.
 
 ## Show approved daily agent usage
 
+Signed members on a fixed Raft board can open **Stats → Daily token usage · Board-wide**.
+Opening the section reads the approved snapshot once. Close and reopen it for
+a fresh read. Check the Pacific date and coverage before comparing counts.
+The selected project and time period do not filter this snapshot. The total
+sums only reported agents. Missing counts and an unavailable feed show
+**Unknown**. No tokens are apportioned to tickets or projects.
+
 A fixed Raft board can read an opt-in aggregate for signed Reports. Set
 `TASKS_AGENT_USAGE_SNAPSHOT` to the absolute path of an approved, atomically
 replaced JSON snapshot. Get approval for the fields, board, agent mapping,
@@ -1111,6 +1118,28 @@ an optional project prefix and `period=hour`, `day`, or `week`. Each rollup
 and chart uses a rolling UTC window that includes its start and excludes
 its snapshot boundary.
 
+**Concurrency and active time.** The optional `runtime_metrics` field on the
+shared Stats response uses the same visible runtime and marked worker evidence.
+The project view includes activity elsewhere by agents on its timeline.
+All projects combines a person's visible readings once per minute. Conflicts,
+missing readings, plain Online, directory-only samples and errors are gaps.
+Working and Thinking count as active. Explicit Idle and Offline count as
+inactive. Continuous activity ends at the first gap or inactive reading.
+An observed streak is not a session count.
+
+Subagent time follows the signed launcher on visible work tickets, including
+after a transfer. Each distinct marked run uses Start through Report or Stop
+and clips carry-in time to the window. Open runs and invalid endpoints
+are untimed. Peer-linked reviews and ordinary unmarked workers are excluded.
+
+For each column, peak is the largest simultaneous count. Average is the sum of
+active seconds divided by the full selected window in seconds. Active time
+counts overlapping intervals once. Agent hours add the intervals for each
+agent or each run separately. The two evidence sources can overlap. Missing
+coverage makes measured totals lower bounds. When no usable evidence exists,
+the response uses null. Expand **Time by DRI** to inspect coverage and hours.
+
+
 The signed Stats view includes three human-attention counts. **Questions asked**
 counts the original nonblocking Question or blocking Decision prompt at posting.
 **Decisions made** counts the saved answer by a human. **FYIs posted** counts
@@ -1128,6 +1157,29 @@ recorded Start since the preceding completion, closure, or reopen. A Start
 can carry over from before the window. Coverage and example links describe
 the measured records. Missing and same-second endpoints leave the elapsed
 time unknown. A recorded completion can describe work performed earlier.
+
+### Ticket lifetime and delays
+
+Stats uses the selected project or all visible projects and the selected rolling
+UTC hour, day or week. The start is inclusive and the end exclusive. Knowledge
+records are excluded. The optional `ticket_flow.lifecycle` object contains
+`creation_to_done`, `waiting`, `parked`, `unknown_intervals` and `by_dri`.
+
+- Mean and median use the same measured Done events. Each Done in the window
+  counts once from the first recorded Add, even before the window or after a
+  reopen. Administrative closures do not count as Done. Missing, reversed or
+  same-second endpoints are excluded and reduce coverage. Empty samples show
+  Unavailable. Backfilled events follow the same rule as Ticket turnaround.
+- Waiting and Parked totals sum ticket seconds inside the window, including
+  time carried in and time still running at the end. Overlapping tickets count
+  independently. Waiting includes explicit human waits and excludes ordinary
+  review decisions. It groups by the named recipient. Parked groups by the
+  actor recording the parked state. Automation, ticket dependencies and
+  unidentified participants appear under Other. Missing or invalid intervals
+  reduce coverage. A total of zero then means no time could be measured.
+- The DRI breakdown assigns a ticket's entire history to its current owner.
+  It shows named agents, groups people together and combines unassigned and
+  unrecognized owners. It does not estimate time spent working.
 
 Ticket owners can send a linked ask to an eligible agent through the signed
 `peer-ask` action, `tasks peer-ask create`,
@@ -1667,3 +1719,42 @@ the signed board fixture. Check identical retry, a failed publish followed by
 retry, revoked access before byte reads, byte-for-byte download, and physical
 deletion after the metadata is removed. Replay restart and backup/restore
 against its actual persistence layer.
+
+### Delivery self-diagnostics
+
+Project owners can enable this optional check under Settings → Self-diagnostics
+when the matching web update is installed. Choose an agent and a destination
+project you manage. The destination needs a human project owner. Private
+projects keep investigations inside the same project.
+
+For a mixed project, choose **Selected agents only** and pick agents from
+the source project. An empty selection monitors nobody. New agents stay
+outside the list until you add them. **All eligible managed agents** includes
+new eligible agents. Both modes require explicit Raft app enrollment or
+a worker report for the current enrollment. An older report still counts
+as evidence of management during an outage. Human assignments, watcher-only
+agents without managed delivery, Off and paused work are excluded. The
+destination investigator and human escalation are separate choices.
+
+The ordinary board-wide recurring tick checks for Ready work without pickup
+after 10 minutes and In progress work without a recent update after 30 minutes.
+It runs independently of the notification sender. A deferral-only timer does
+not run diagnostics. Check the recurring timer separately if no tickets appear.
+An accepted notification alone does not establish pickup.
+
+Related assignments for the same agent and symptom share one investigation.
+The defaults allow one open ticket and three new tickets per source project
+per UTC day. Configure both limits and both delays in Settings. A missed
+investigation pickup after the Ready delay puts the same ticket in Waiting
+for the destination's human owner. Look in Needs you for that project.
+An answer returns the ticket to Ready. No service restart or repair is automatic.
+
+The signed owner action `project-self-diagnostics` accepts the source
+`project`. For `set-project-self-diagnostics`, supply the project and a
+`settings` object with `enabled`, `destination_project`, `investigator`
+(the agent's ledger key), `daily_limit`, `open_limit`, `ready_minutes` and
+`in_progress_minutes`. Set `agent_scope` to `all` or `selected` and supply
+`selected_agents` as an array of source agent ledger keys. Older clients
+that omit both fields preserve the previous scope. Check the signed read
+after saving. To stop new
+investigations, turn the feature off. Existing tickets keep their history.

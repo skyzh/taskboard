@@ -750,7 +750,7 @@ class ManagedSenderTest(unittest.TestCase):
             initialize(self.state, db, fresh, sampled=True)
             with locked_state(self.state, self.ledger) as state:
                 sender = ManagedReadySender(db, state, fresh, grant, clock=lambda: self.now,
-                                            idle_gate=Mock(eligible=Mock(return_value=True)), sampled=True,
+                                            idle_gate=Mock(status="idle", eligible=Mock(return_value=True)), sampled=True,
                                             inbox_batches=True, enrollment_revision=0)
                 self.assertEqual(sender.tick(), ("grant_stopped", None))
             self.assertEqual([route for route, _ in provider.calls], ["agent"])
@@ -860,7 +860,7 @@ class ManagedSenderTest(unittest.TestCase):
                 "taskboard_server.managed_ready_service._verify_raft_server",
             ), patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "idle"), patch(
                 "taskboard_server.managed_ready_service.SampledIdleGate",
-                side_effect=lambda *args, **kwargs: Mock(eligible=Mock(return_value=True)),
+                side_effect=lambda *args, **kwargs: Mock(status="idle", eligible=Mock(return_value=True)),
             ), patch("taskboard_server.managed_ready_service._POLL_SECONDS", .02), patch(
                 "taskboard_server.managed_ready_service._observed_at", side_effect=self.fixture_timestamp,
             ), patch("taskboard_server.managed_ready_service.release_info", side_effect=read_release):

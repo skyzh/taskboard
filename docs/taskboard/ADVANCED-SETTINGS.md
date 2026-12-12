@@ -23,7 +23,7 @@ On upgrade, the original `writing_recommendation` remains the ticket setting. Th
 
 ## Agent Done evidence
 
-The API setting `done_evidence_advisory` defaults to false in existing and new projects. It applies to agent Done submissions through the signed service. Human completion, offline commands and closing unfinished work are unchanged.
+The API setting `done_evidence_advisory` defaults to false in existing and new projects. It applies to agent Done and Closed submissions through the signed service. Human completion and offline commands are unchanged.
 
 After deploying the server, update agent clients. To opt in only Project T, a project manager reads `project-advanced-settings` with `project=T`, copies the returned settings and changes only `done_evidence_advisory` to true. Send the complete settings with the same project and revision to `set-project-advanced-settings`. Read the project again and verify the flag and revision. Check a second project's unchanged value. Roll back by repeating this procedure with false at the latest revision. If the revision changed, reload before editing. No schedule or database migration is needed.
 
@@ -35,9 +35,19 @@ Use the Done note to say which requested outcome is complete. Give the check and
   --remaining "Implementation is assigned to Avery on T-124."
 ```
 
-Missing fields, unanswered Asks sent by the agent on this ticket, outstanding worker handoffs or checklist steps left open after this submission trigger `DONE_EVIDENCE_REQUIRED`. The rejected attempt saves nothing. If delivery is still in scope, keep the ticket open. For a completed narrower scope, record why with `--force --force-reason "Only the proposal was requested. Avery owns T-124."` or `force=true` with `force_reason`. The reason does not grant access or bypass mandatory completion verification. The advisory checks supplied fields and known open work. Agents must still judge whether the evidence proves the outcome.
+When closing unfinished work, provide the same two evidence fields alongside the closure reason. Missing fields, pending Asks from anyone on the ticket, answers or Feedback without owner acknowledgment, outstanding worker handoffs or checklist steps left open after this submission trigger `DONE_EVIDENCE_REQUIRED`. The rejected attempt saves nothing. If delivery is still in scope, keep the ticket open. For a completed narrower scope, record why with `--force --force-reason "Only the proposal was requested. Avery owns T-124."` or `force=true` with `force_reason`. The reason does not grant access or bypass mandatory completion verification. The advisory checks supplied fields and known open work. Agents must still judge whether the evidence proves the outcome.
 
-Verify the saved Done event in Activity or read `task.context.done_evidence` with `./tasks --shared show T-123 --json`. After a lost reply, inspect the saved event before retrying.
+The ticket owner records one Activity entry for each response. Describe what changed, who owns the next step or why the request was declined. Use the exact reference in the advisory. Questions use the request ID, Decisions use the answer event ID and Feedback uses the submission event ID.
+
+```sh
+./tasks --shared log T-123 "Added the requested comparison." --response-ref ask:42 --disposition action
+./tasks --shared log T-123 "Avery owns implementation on T-124." --response-ref decision:87 --disposition handoff
+./tasks --shared log T-123 "Declined the export because it would expose private data." --response-ref feedback:92 --disposition decline
+```
+
+Signed `record-activity` and MCP take `response_ref` and `disposition` together with the note. Reading a response or posting an ordinary note leaves it outstanding. Inspect `context.response_acknowledgment` in Activity to verify each link.
+
+Verify the saved Done or Closed event in Activity or read `task.context.done_evidence` with `./tasks --shared show T-123 --json`. After a lost reply, inspect the saved event before retrying.
 
 ## Configure Park and Waiting reviews
 

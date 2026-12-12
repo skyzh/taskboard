@@ -88,11 +88,11 @@ def _reference(item, project, board_url):
     if item.kind == "wait-review" and item.due_at:
         label += " (Waiting review due)"
     if item.kind == "ask_recheck" and item.key.startswith("conflict:") and board_url:
-        label += f" ([PR conflicts with main]({board_url.rstrip('/')}/#event-{item.source_event}-log))"
+        label += f" ([PR conflicts with main]({board_url.rstrip('/')}/activity/events/{item.source_event}))"
     if item.kind == "ask_recheck" and item.feedback_recheck_event is not None and board_url:
-        label += f" ([Feedback recheck due]({board_url.rstrip('/')}/#event-{item.feedback_recheck_event}-log))"
+        label += f" ([Feedback recheck due]({board_url.rstrip('/')}/activity/events/{item.feedback_recheck_event}))"
     if item.kind == "ready" and item.feedback_event is not None and board_url:
-        label += f" ([Feedback received]({board_url.rstrip('/')}/#event-{item.feedback_event}-log))"
+        label += f" ([Feedback received]({board_url.rstrip('/')}/activity/events/{item.feedback_event}))"
         if reason := _preview_text(item.feedback_previous_park_reason, _MAX_PARK_REASON):
             label += f" (Previously Parked: {reason})"
     if item.blocker_ticket is not None:

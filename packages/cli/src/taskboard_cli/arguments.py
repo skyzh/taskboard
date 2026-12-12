@@ -324,9 +324,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             command.add_argument("--review-wait", type=int, help="Exact signed Inbox wait event to resume for preparation.")
         if action == "start":
             command.add_argument("--wake-member", type=nonblank, help="Exact member opened in your signed Inbox.")
+        if action in ("done", "close"):
+            command.add_argument("--verified-by", type=nonblank, help="Shared evidence for completion or closure.")
+            command.add_argument("--remaining", type=nonblank, help="Shared follow-up and owner, or None.")
         if action == "done":
-            command.add_argument("--verified-by", type=nonblank, help="Shared Done evidence for the requested outcome.")
-            command.add_argument("--remaining", type=nonblank, help="Shared Done follow-up and owner, or None.")
             command.add_argument("--verification-attempt", type=int, metavar="ID",
                                  help="Shared: exact passing completion verification attempt.")
             command.add_argument("--verification-revision", type=nonblank, metavar="DIGEST",
@@ -454,6 +455,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     activity_type = log.add_mutually_exclusive_group()
     activity_type.add_argument("--decision", action="store_true", help="Record a Decision with rationale and next change in --details.")
     activity_type.add_argument("--checkpoint", action="store_true", help="Record a Checkpoint without changing the current handoff.")
+    activity_type.add_argument("--response-ref", type=nonblank,
+                               help="With --disposition, cite ask:ID (attention request), decision:EVENT (answer) or feedback:EVENT.")
+    log.add_argument("--disposition", choices=("action", "handoff", "decline"),
+                     help="Use with --response-ref and explain the outcome in the note.")
     log.add_argument("--wait-review-key", help="Exact signed Inbox cue key when the wait remains open.")
     add_transition_override(log, help_text="Confirm an advisory for manual Activity or Checkpoints on a record you do not own.")
     add_details_flag(log)
@@ -1066,7 +1071,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         command.add_argument("--by", type=nonblank)
         if action == "delegate":
             command.add_argument("id", type=task_id)
-            command.add_argument("worker", type=nonblank)
+            command.add_argument("worker", type=nonblank,
+                                 help="Signed worker, or the public runtime handle when using --subagent.")
+            command.add_argument("--subagent", action="store_true",
+                                 help="Register your already launched child under your signed identity and record Start.")
             command.add_argument("brief", type=nonblank)
             command.add_argument("--role", required=True, choices=("build", "review"))
             command.add_argument("--effort", type=nonblank, default="high")
@@ -1232,8 +1240,13 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     if args.command == "wait" and args.wait_attempt is not None:
         if args.mode != "shared" or args.wait_attempt < 1:
             parser.error("Use --wait-attempt with --shared and a positive event ID.")
-    if args.command == "done" and (args.verified_by or args.remaining) and args.mode != "shared":
-        parser.error("Use shared Done for --verified-by and --remaining.")
+    if args.command in ("done", "close") and (args.verified_by or args.remaining) and args.mode != "shared":
+        parser.error(f"Use shared {args.command.title()} for --verified-by and --remaining.")
+    if args.command == "log" and (args.response_ref or args.disposition):
+        if args.mode != "shared" or not (args.response_ref and args.disposition):
+            parser.error("Use --response-ref and --disposition together with --shared log.")
+        if not re.fullmatch(r"(ask|decision|feedback):[1-9][0-9]*", args.response_ref):
+            parser.error("Use ask:ID, decision:EVENT or feedback:EVENT with a positive integer.")
     if args.command == "done" and (args.verification_attempt is not None or args.verification_revision is not None):
         if args.mode != "shared":
             parser.error("Completion verification requires --shared.")
@@ -1271,8 +1284,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Use --stamp-review when creating or refreshing a peer request.")
         if args.manual_review is not None and args.change not in ("create", "result"):
             parser.error("Use --manual-review when opening, refreshing, or returning a manual PR review.")
-    if args.command == "worker-start" and args.subagent and args.mode != "shared":
-        parser.error("Use --shared worker-start --subagent to verify the launcher.")
+    if args.command in ("delegate", "worker-start") and args.subagent and args.mode != "shared":
+        parser.error(f"Use --shared {args.command} --subagent to verify the launcher.")
     if args.command == "log" and args.wait_review_key is not None and (args.mode != "shared" or not args.checkpoint):
         parser.error("Use --shared log --checkpoint to record a signed wait review.")
     if args.command == "capabilities" and args.mode != "shared":

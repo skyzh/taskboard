@@ -1,4 +1,10 @@
-import React from 'react'
+import React, { useState } from 'react'
+import SegmentedControl from './SegmentedControl.jsx'
+
+const scopes = [
+  { value: 'shared', label: 'Shared' },
+  { value: 'scoped', label: 'For your scope' },
+]
 
 const counts = new Intl.NumberFormat('en-US')
 const durations = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
@@ -22,12 +28,28 @@ function outcomes(values, labels) {
   return labels.flatMap(([key, label]) => values[key] ? [counts.format(values[key]) + ' ' + label] : [])
 }
 
-export default function DeliveryLatency({ groups, shared = false, showScope = false }) {
-  const headingId = shared ? 'stats-shared-delivery-latency' : 'stats-delivery-latency'
-  const heading = showScope ? 'Delivery and pickup latency for your scope' : 'Delivery and pickup latency'
+// Stalled App cues have neither a Ready/due time nor a delivery receipt.
+// Only the shared external aggregate identifies external reports unambiguously.
+function supportsStage(carrier, kind, key, shared) {
+  if (carrier === 'raft_app' && kind === 'in_progress') return key === 'acceptance_to_pickup'
+  return !(shared && carrier === 'external' && key === 'acceptance_to_pickup')
+}
+
+export default function DeliveryLatency({ shared, scoped }) {
+  const [selection, setSelection] = useState('shared')
+  const both = shared && scoped
+  const showShared = both ? selection === 'shared' : Boolean(shared)
+  const { groups } = showShared ? shared : scoped
+  const headingId = showShared ? 'stats-shared-delivery-latency' : 'stats-delivery-latency'
   return (
     <section className="panel" aria-labelledby={headingId}>
-      <h2 id={headingId}>{heading}</h2>
+      <div className="stats-flow-heading">
+        <h2 id={headingId}>Delivery and pickup latency</h2>
+        {both && <SegmentedControl label="Delivery metrics" options={scopes} value={selection} onChange={setSelection} />}
+      </div>
+      <p className="stats-note">{showShared
+        ? 'Shared metrics cover public projects.'
+        : 'Your scope covers deliveries to you and projects you manage.'}</p>
       {groups.length ? (
         <>
           <p className="stats-note">
@@ -63,6 +85,7 @@ export default function DeliveryLatency({ groups, shared = false, showScope = fa
                   </tr>
                   {stages.map(([key, label]) => {
                     const timing = intervals[key]
+                    if (!timing.samples && !supportsStage(carrier, kind, key, showShared)) return null
                     return (
                       <tr key={key}>
                         <th scope="row">{label}</th>
@@ -70,7 +93,7 @@ export default function DeliveryLatency({ groups, shared = false, showScope = fa
                           <td>{counts.format(timing.samples)}</td>
                           <td>{elapsed(timing.p50_ms)}</td>
                           <td>{elapsed(timing.p95_ms)}</td>
-                        </> : <td colSpan={3}>No samples</td>}
+                        </> : <td colSpan={3}>No paired timestamps</td>}
                       </tr>
                     )
                   })}

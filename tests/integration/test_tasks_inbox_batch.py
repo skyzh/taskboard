@@ -116,12 +116,15 @@ class InboxBatchTest(service.BackendTestCase):
         fixture.now = self.origin + offset
         with (patch("tasks_core.timestamp", return_value=self.stamp(offset)),
               closing(fixture.service.connect()) as db, locked_state(fixture.state, fixture.ledger) as state):
-            return ManagedReadySender(
+            sender = ManagedReadySender(
                 db, state, fixture.scope, self.grant, clock=lambda: fixture.now, idle_gate=self.gate, sampled=True,
                 goal_occurrences=goals, inbox_batches=batches, enrollment_revision=enrollment_revision,
                 online_ready=online_ready, app_delivery=app_delivery, recovery_profile=recovery_profile,
                 legacy_private_stalled=legacy_private_stalled,
-            ).tick()
+            )
+            result = sender.tick()
+            self.scan = sender.inbox_batch.scan if sender.inbox_batch else None
+            return result
 
     def journal(self):
         with closing(sqlite3.connect(self.fixture.state)) as state:
@@ -329,6 +332,10 @@ class InboxBatchTest(service.BackendTestCase):
         fixture.provider.on_event = lose_reply
         status, key = self.quiet_poll(0)
         self.assertEqual(status, "retry")
+        self.assertFalse(self.scan["empty"])
+        self.assertCountEqual([(a["ticket"], a["event_id"]) for a in self.scan["attempts"]],
+                              [(item["task"], item["event"]) for item in ready])
+        self.assertNotIn("summary", str(self.scan))
         self.restart()
         fixture.provider.on_event = fixture.provider.accept
         self.assertEqual(self.quiet_poll(10), ("accepted", key))
@@ -531,6 +538,11 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual([call.args[0] for call in report.call_args_list],
                          ["starting", "idle", "idle", "accepted", "idle"])
         self.assertEqual(polls, [0, 20, 30])
+        with closing(fixture.service.connect()) as db:
+            scan = json.loads(db.execute("SELECT scan FROM agent_delivery_runtime WHERE owner = ?",
+                                         (fixture.owner,)).fetchone()[0])
+        self.assertEqual(datetime.fromisoformat(scan["at"]).timestamp(), self.origin + 30)
+        self.assertTrue(scan["empty"])
         self.assertEqual(skipped_reads, [])
         self.assertEqual(report.call_args_list[2].kwargs, report.call_args_list[1].kwargs)
         # No history scan when empty, one across preflights, then a fresh
@@ -2823,7 +2835,7 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertIn(f"#event-{first['request_id']}-log", first["source_url"])
         self.established_idle()
         self.assertEqual(self.poll(30)[0], "accepted")
-        self.assertIn(f"#event-{first['request_id']}-log", json.loads(self.wire[0])["summary"])
+        self.assertIn(f"/activity/events/{first['request_id']}", json.loads(self.wire[0])["summary"])
         for state in (None, False):
             self.assertEqual(self.observe_pull(state), 0)
         self.assertEqual(self.poll(40)[0], "idle")
@@ -2950,7 +2962,7 @@ class InboxBatchTest(service.BackendTestCase):
         document, = map(json.loads, self.wire)
         self.assertEqual(document["delivery"], "inbox")
         self.assertIn(ticket, document["summary"])
-        self.assertIn(f"#event-{event}-log", document["summary"])
+        self.assertIn(f"/activity/events/{event}", document["summary"])
         self.observe_pull(True)
         self.observe_pull(False)
         f.provider.on_event = Mock(side_effect=TimeoutError("Lost reply"))

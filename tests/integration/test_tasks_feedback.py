@@ -1,6 +1,7 @@
 """Optional feedback uses the signed workflow and the existing ledger."""
 
 import json
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import UUID
@@ -14,7 +15,7 @@ class FeedbackTest(service.BackendTestCase):
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         self.app = self.board.app(portal_reader=True)
-        self.owner, _ = self.board.login(self.app, "Avery")
+        self.owner, self.owner_id = self.board.login(self.app, "Avery")
         self.reader, self.reader_id = self.board.login(self.app, "Sam")
         self.portal = self.app.test_client()
         self.action = self.board.action
@@ -40,6 +41,90 @@ class FeedbackTest(service.BackendTestCase):
 
     def detail(self, client):
         return self.board.call(client, f"/api/v1/tasks/{self.ticket}").json
+
+    def test_feedback_queue_filters_before_paging_and_uses_latest_setting(self):
+        path = "/api/v1/tasks?project=T&open_for_feedback=true"
+
+        def queue(client, suffix=""):
+            return self.board.call(client, path + suffix).json
+
+        self.configure(self.owner)
+        self.advance("start")
+        self.advance("done")
+        self.action(self.owner, "save-goal", {"kind": "standing", "summary": "Collect feedback."})
+        self.action(self.owner, "set-ticket-feedback", {"id": "T-2", "enabled": True})
+        self.action(self.owner, "create-task", {"project": "T", "title": "No feedback.", "step": "Skip."})
+        for client in (self.reader, self.portal):
+            first = queue(client, "&limit=1")
+            goal, = first["items"]
+            self.assertEqual((goal["key"], goal["goal_kind"]), ("T-2", "standing"))
+            last = queue(client, f"&limit=1&before={first['next_cursor']}")
+            self.assertEqual([item["key"] for item in last["items"]], [self.ticket])
+            self.assertIsNone(last["next_cursor"])
+            self.assertEqual(queue(client, "&state=done")["items"], last["items"])
+        self.configure(self.owner, enabled=False)
+        self.assertEqual(queue(self.reader, "&state=done")["items"], [])
+        self.configure(self.owner)
+        self.assertEqual(len(queue(self.reader, "&state=done")["items"]), 1)
+        self.assertEqual(len(self.board.call(self.reader, "/api/v1/tasks?project=T").json["items"]), 3)
+
+    def test_feedback_queue_selects_latest_prompts_together_before_paging(self):
+        from tasks_feedback import OPEN_FOR_FEEDBACK
+
+        def create(title):
+            return self.action(self.owner, "create-task", {"title": title, "step": "Review."})["key"]
+
+        middle = create("Disabled after the first prompt")
+        newest = create("Still open")
+        for ticket in (self.ticket, middle, newest):
+            self.action(self.owner, "set-ticket-feedback", {"id": ticket, "enabled": True})
+        self.action(self.owner, "set-ticket-feedback", {"id": middle, "enabled": False})
+        self.configure(self.owner, enabled=False)
+        self.configure(self.owner)
+
+        # Prompt edits must neither reorder tickets nor leave an older enabled prompt on page two.
+        path = "/api/v1/tasks?project=T&open_for_feedback=true&limit=1"
+        first = self.board.call(self.reader, path).json
+        second = self.board.call(self.reader, f"{path}&before={first['next_cursor']}").json
+        self.assertEqual([row["key"] for row in first["items"] + second["items"]], [newest, self.ticket])
+        self.assertIsNone(second["next_cursor"])
+
+        if not self.postgres_dsn:
+            # Isolate the prompt predicate from unrelated current-state lookups in the queue.
+            with closing(self.board.connect()) as db:
+                plan = db.execute(f"EXPLAIN QUERY PLAN SELECT tasks.id FROM tasks WHERE {OPEN_FOR_FEEDBACK}")
+                self.assertNotIn("CORRELATED", "\n".join(row[3] for row in plan))
+
+    def test_feedback_queue_scopes_private_projects_and_hides_reply_handoffs(self):
+        from tasks_projects import register
+        from tasks_ring1 import mark_private
+        from tasks_storage import write
+
+        with closing(self.board.connect()) as db, write(db):
+            register(db, "LAB", "Lab", self.owner_id)
+            mark_private(db, "LAB", [self.owner_id])
+        private = self.action(self.owner, "create-task", {
+            "project": "LAB", "title": "Private sample", "step": "Review.",
+        })["receipt"].split()[0]
+        self.action(self.owner, "set-ticket-feedback", {"id": private, "enabled": True})
+        self.action(self.owner, "set-ticket-feedback", {
+            "id": self.ticket, "enabled": True, "options": '["Private choice"]',
+        })
+        self.advance("start")
+        self.advance("done")
+        self.action(self.reader, "submit-ticket-feedback", {
+            "id": self.ticket, "request_key": "again", "choice": "Private choice", "answer": "Private answer",
+        })
+        path = "/api/v1/tasks?scope=all&open_for_feedback=true"
+        for client in (self.reader, self.portal, self.owner):
+            page = self.board.call(client, path).json
+            self.assertEqual({item["key"] for item in page["items"]},
+                             {self.ticket, private} if client is self.owner else {self.ticket})
+            ready = self.board.call(client, path + "&state=ready&dri=" + self.owner_id).json
+            self.assertIn(self.ticket, [item["key"] for item in ready["items"]])
+            for result in (page, ready):
+                for text in ("ticket_feedback", "Private answer", "Private choice", "request_digest"):
+                    self.assertNotIn(text, json.dumps(result))
 
     def test_choices_and_other_keep_history_and_retry_identity_on_tickets_and_goals(self):
         self.action(self.owner, "save-goal", {"kind": "standing", "summary": "Follow up on feedback."})

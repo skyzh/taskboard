@@ -205,7 +205,7 @@ test('Reports lead with progress and link to goals, outcomes and exact activity 
   assert.ok(!primary.includes(multiline))
   assert.ok(!primary.includes(longer))
   assert.match(primary, /4 in progress · 1 waiting/)
-  assert.match(primary, /href="#project=COURSE&amp;section=queue-heading&amp;owner=Avery&amp;current_work=all"[^>]+>\+2 more tasks<\/a>/)
+  assert.match(primary, /href="#dri=Avery&amp;project=COURSE"[^>]+>\+2 more tasks<\/a>/)
   const exact = zone.formatTimestamp(activityAt)
   assert.ok(primary.includes(`href="#event-35-log" aria-label="Last activity, ${exact}"><time dateTime="${activityAt}" title="${exact}">1m ago<span class="relative-time-accessible"> (${exact})</span></time>`))
   assert.ok(!primary.includes(stepAt))
@@ -232,23 +232,29 @@ test('Reports lead with progress and link to goals, outcomes and exact activity 
   assert.match(html, /href="#reports\?view=goals&amp;project=COURSE&amp;agent=Avery&amp;goal=1"[^>]*>Make reports clear\./)
 })
 
-test('All projects links to scoped unfinished queues and one cross-project current-work list', () => {
-  const entry = {
-    owner: 'Avery', tasks: [], task_count: 5, projects: ['T', 'COURSE'],
-    project_unfinished_counts: { T: 3, COURSE: 4 },
+test('All projects uses combined status counts and opens owner detail in the same scope', () => {
+  const render = (overrides = {}, options = {}) => renderToStaticMarkup(React.createElement(AssigneeReport, {
+    entry: {
+      owner: 'Avery', profile: { kind: 'agent' }, tasks: [], task_count: 5, projects: ['T', 'COURSE'],
+      project_unfinished_counts: { T: 3, COURSE: 4 },
+      task_counts: { ready: 4, human_review: 2, in_progress: 1, waiting: 0 },
+      ...overrides,
+    },
+    projectNames: new Map([['T', 'Taskboard'], ['COURSE', 'Course']]),
+    ...options,
+  }))
+  for (const html of [render(), render({ projects: ['T'] }), render({ watching_person: true }, {
+    reportFilters: { view: 'watching', hide_requests: true },
+  })]) {
+    assert.match(html, /href="#dri=Avery&amp;scope=all"[^>]+>\+5 more tasks<\/a>/)
+    assert.match(html, /href="#dri=Avery&amp;section=ready-title&amp;scope=all">Ready <strong>4<\/strong>/)
+    assert.match(html, /href="#dri=Avery&amp;section=human_review-title&amp;scope=all">Needs a decision <strong>2<\/strong>/)
+    assert.match(html, /href="#scope=all&amp;section=queue-heading&amp;owner=Avery">All tasks<\/a>/)
+    assert.doesNotMatch(html, /unfinished=true|current_work=all|Taskboard \(3\)|Course \(4\)/)
+    assert.equal(html.match(/section=ready-title/g).length, 1)
   }
-  const html = renderToStaticMarkup(React.createElement(AssigneeReport, {
-    entry, projectNames: new Map([['T', 'Taskboard'], ['COURSE', 'Course']]),
-    reportFilters: { hide_requests: true },
-  }))
-  assert.match(html, /class="owner-links"><a href="#scope=all&amp;section=queue-heading&amp;owner=Avery&amp;current_work=all&amp;hide_requests=true"[^>]+>\+5 more tasks<\/a><a href="#project=T&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true&amp;hide_requests=true">Taskboard \(3\)<\/a>/)
-  assert.match(html, /#project=COURSE&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true&amp;hide_requests=true">Course \(4\)<\/a>/)
-  const watched = renderToStaticMarkup(React.createElement(AssigneeReport, {
-    entry, projectNames: new Map([['T', 'Taskboard'], ['COURSE', 'Course']]),
-    reportFilters: { view: 'watching' },
-  }))
-  assert.match(watched, /current_work=all&amp;watching=true/)
-  assert.match(watched, /unfinished=true&amp;watching=true/)
+  assert.doesNotMatch(render({ watching_person: false }), /class="owner-links"/)
+  assert.doesNotMatch(render({}, { publicPreview: true }), /href="#dri=|queue-heading|more tasks/)
 })
 
 test('Summary ranks three goals and places both overflow links after Goals and Recent outcomes', () => {
@@ -263,7 +269,7 @@ test('Summary ranks three goals and places both overflow links after Goals and R
     projectNames: new Map([['T', 'Taskboard']]), ...options,
   }))
   const html = render({ goals }, { reportFilters: { view: 'watching' } })
-  assert.match(html, /report-goals-panel.*?class="owner-links">.*?\+4 more tasks<\/a>.*?scope=all&amp;agent=Avery&amp;from=watching"[^>]*>\+2 more goals<\/a>.*?Taskboard<\/a>/s)
+  assert.match(html, /report-goals-panel.*?class="owner-links">.*?\+4 more tasks<\/a>.*?scope=all&amp;agent=Avery&amp;from=watching"[^>]*>\+2 more goals<\/a>.*?All tasks<\/a>/s)
   assert.match(html, /Standing goal example.*First deadline tie.*Second deadline tie/s)
   assert.match(html, /Standing goal example<\/a>.*?<div class="goal-list-meta goal-row-meta"><span>Standing goal<\/span>/)
   assert.doesNotMatch(html, /Later goal|Farthest goal/)

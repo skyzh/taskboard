@@ -49,6 +49,19 @@ class AgentUsageTest(unittest.TestCase):
     def save(self):
         self.snapshot.write_text(json.dumps(self.document), encoding="utf-8")
 
+    def test_stats_advertises_usage_only_to_signed_members_without_loading_the_snapshot(self):
+        reader, _ = self.fixture.login(self.app, "Sam")
+        agent, _ = self.fixture.login(self.app, "Avery")
+        portal = self.app.test_client()
+        trusted = {"X-Taskboard-Personal-Agent": "1", "X-Portal-Auth-Method": "tailscale"}
+        with patch.object(usage, "load", side_effect=AssertionError("Stats must not load the snapshot.")):
+            for client in (reader, agent):
+                stats = self.fixture.call(client, "/api/v1/stats?project=T&period=hour").json
+                self.assertIs(stats["can_read_agent_usage"], True)
+                self.assertNotIn("total_tokens", json.dumps(stats))
+            self.assertNotIn("can_read_agent_usage", self.fixture.call(portal, "/api/v1/stats").json)
+            self.assertNotIn("can_read_agent_usage", self.fixture.call(portal, "/api/v1/stats", headers=trusted).json)
+
     def test_signed_summary_keeps_cost_and_worker_time_unknown_when_measured(self):
         author, owner = self.fixture.login(self.app, "Avery")
         reader, _ = self.fixture.login(self.app, "Sam")

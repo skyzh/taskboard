@@ -218,10 +218,10 @@ function WatchedTickets({ owner, name, project, initial, revision, projectNames,
   )
 }
 
-function ownerQueueHref(owner, project, filters = {}) {
+function ownerQueueHref(owner, project) {
   return `#${new URLSearchParams({
     ...(project ? { project } : { scope: 'all' }),
-    section: 'queue-heading', owner, ...filters,
+    section: 'queue-heading', owner,
   })}`
 }
 
@@ -236,7 +236,7 @@ function compareSummaryGoals(left, right) {
 export function AssigneeReport({ entry, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
   projectNames, reportFilters, onWatchChanged }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
-    project_unfinished_counts: unfinishedCounts, watched_tickets: watchedTickets } = entry
+    watched_tickets: watchedTickets } = entry
   const name = owner ? profileName(owner, profile) : 'Unassigned'
   const outcomes = groupOutcomes(entry.recent_outcomes || [])
   const progressCount = entry.task_counts?.in_progress
@@ -262,18 +262,12 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
   const WorkHeading = projectTitle ? 'h4' : 'h3'
   const projectChoices = entry.projects || []
   const multipleProjects = projectChoices.length > 1
-  const showProjectLinks = Boolean(projectNames && projectChoices.length)
-  const ownerProject = project || projectChoices[0]
   const scope = projectNames ? 'all' : project
   const activityLink = projectHref(`#activity?${new URLSearchParams({ actor: owner, detail: 'all' })}`, scope)
-  const queueFilters = {
-    ...(reportFilters?.hide_requests && { hide_requests: 'true' }),
-    ...(reportFilters?.view === 'watching' && { watching: 'true' }),
-  }
-  const ownerLinks = owner && (showProjectLinks || watchingPerson !== false) && (!publicPreview || entry.task_counts) && (
+  const ownerLinks = owner && watchingPerson !== false && (!publicPreview || entry.task_counts) && (
     <div className="owner-links">
       {moreTasks > 0 && !publicPreview && (
-        <BoardLink href={ownerQueueHref(owner, project, { current_work: 'all', ...queueFilters })}
+        <BoardLink href={ownerHref(owner, undefined, scope)}
           aria-label={`+${moreTasks} more ${moreTasks === 1 ? 'task' : 'tasks'} for ${name}`}>
           +{moreTasks} more {moreTasks === 1 ? 'task' : 'tasks'}
         </BoardLink>
@@ -284,33 +278,24 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
           +{moreGoals} more {moreGoals === 1 ? 'goal' : 'goals'}
         </BoardLink>
       )}
-      {showProjectLinks ? projectChoices.map(prefix => {
-        const count = unfinishedCounts?.[prefix]
-        const href = count == null ? ownerHref(owner, undefined, prefix)
-          : ownerQueueHref(owner, prefix, { unfinished: 'true', ...queueFilters })
-        return <BoardLink key={prefix} href={href}>
-          {projectNames.get(prefix) || prefix}{count != null && ` (${count})`}
-        </BoardLink>
-      }) : <>
-        <OwnerWorkLinks owner={owner} counts={entry.task_counts} project={ownerProject} summary publicPreview={publicPreview} />
-        {outcomes.size > 0 && (publicPreview ? <DemoUnavailable>All outcomes</DemoUnavailable>
-          : <BoardLink href={ownerHref(owner, 'outcomes-title', ownerProject)}>All outcomes</BoardLink>)}
-        {publicPreview ? <DemoUnavailable>All tasks</DemoUnavailable> : <BoardLink href={ownerQueueHref(owner, ownerProject)}>All tasks</BoardLink>}
-      </>}
-      {!publicPreview && watchingPerson !== false && <BoardLink href={activityLink} aria-label={`Activity by ${name}`}>Activity</BoardLink>}
+      <OwnerWorkLinks owner={owner} counts={entry.task_counts} project={scope} summary publicPreview={publicPreview} />
+      {outcomes.size > 0 && (publicPreview ? <DemoUnavailable>All outcomes</DemoUnavailable>
+        : <BoardLink href={ownerHref(owner, 'outcomes-title', scope)}>All outcomes</BoardLink>)}
+      {publicPreview ? <DemoUnavailable>All tasks</DemoUnavailable> : <BoardLink href={ownerQueueHref(owner, project)}>All tasks</BoardLink>}
+      {!publicPreview && <BoardLink href={activityLink} aria-label={`Activity by ${name}`}>Activity</BoardLink>}
     </div>
   )
   return (
     <li className="report-owner">
       <div className="report-owner-heading" id={tourTargets.owner}
         data-tour-current={tourTargets.owner === activeTarget && activeTarget ? true : undefined}>
-        {owner && <AssigneeAvatar name={name} url={profile?.avatar_url} large />}
+        {owner && <AssigneeAvatar name={name} kind={profile?.kind} url={profile?.avatar_url} large />}
         <div>
           <div className={canUnwatch ? 'report-watching-name-line' : 'dri-name-line'}>
             <OwnerHeading>
               {!owner || (multipleProjects && (publicPreview || profile?.kind !== 'agent')) ? name : (
                 <BoardLink href={publicPreview ? entry.public_url
-                  : ownerHref(owner, undefined, multipleProjects ? 'all' : ownerProject)}>{name}</BoardLink>
+                  : ownerHref(owner, undefined, scope)}>{name}</BoardLink>
               )}
               {profile?.short_role && <span className="report-short-role">{' · '}{profile.short_role}</span>}
               {!canUnwatch && watchingPerson !== false && <DriWorkStatus inProgress={inProgress} compact />}

@@ -1,7 +1,7 @@
 """Aggregate board-visible ledger records over one rolling UTC window."""
 
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from functools import lru_cache
 from itertools import groupby
@@ -46,7 +46,7 @@ def task_scope(db, project, principal=None):
     columns = task_columns(db)
     prefix = "project_prefix" if "project_prefix" in columns else "'T'"
     number = "project_number" if "project_number" in columns else "NULL"
-    query = f"SELECT id, title, {prefix} AS project_prefix, {number} AS project_number FROM tasks"
+    query = f"SELECT id, title, dri, {prefix} AS project_prefix, {number} AS project_number FROM tasks"
     visibility, bindings = ring1.visibility(db, prefix, principal)
     terms = [visibility]
     if "record_kind" in columns:
@@ -263,38 +263,98 @@ def closure_sql(context):
     return f"(action = 'update' AND state = 'done' AND json_type({context}, '$.closure') = 'object')"
 
 
-def dri_intervals(db, bounds, end, scope, context):
-    # Carry the last boundary before the window forward. Progress and logs
-    # cannot establish a start, and transfer closes the former owner's interval.
+class Lifecycle:
+    """Aggregate elapsed seconds without retaining task or response content."""
+
+    def __init__(self):
+        self.done = Timing()
+        self.pauses = {state: Counter(human=0, agent=0, other=0) for state in ("waiting", "parked")}
+        self.unknown = 0
+
+    def pause(self, state, kind, start, end, first):
+        if start is None or end is None or end <= start:
+            self.unknown += 1
+        else:
+            self.pauses[state][kind if kind in ("human", "agent") else "other"] += end - max(first, start)
+
+    def summary(self):
+        timing = self.done.summarize()
+        timing.pop("examples")
+        durations = self.done.durations
+        timing["mean_seconds"] = sum(durations) / len(durations) if durations else None
+        return {
+            "creation_to_done": timing, "unknown_intervals": self.unknown,
+            **{state: {"seconds": sum(parts.values()), **parts} for state, parts in self.pauses.items()},
+        }
+
+
+def owner_group(row):
+    if row["owner_kind"] == "agent":
+        return row["dri"], row["owner_name"] or "Agent"
+    return None, "People" if row["owner_kind"] == "human" else "Other or unassigned"
+
+
+def dri_intervals(db, bounds, first, end, scope, context, totals, by_owner):
+    # Recover both seeds in one historical pass. An update can describe the
+    # current state but cannot establish a Start for the concurrency chart.
     selection, params = scope
     boundary = f"(action IN ({BOUNDARY_ACTIONS}) OR {closure_sql(context)})"
     rows = db.execute(
         f"""
         WITH selected AS ({selection}), seed AS (
-            SELECT MAX(events.id) AS id FROM events JOIN selected ON selected.id = events.task_id
-            WHERE {boundary} AND at < ? GROUP BY task_id
+            SELECT MAX(CASE WHEN {boundary} THEN events.id END) AS active_id,
+                   MAX(events.id) AS state_id
+            FROM events JOIN selected ON selected.id = events.task_id
+            WHERE {CURRENT_STATE_EVENT} AND at < ? GROUP BY task_id
+        ), relevant AS (
+            SELECT active_id AS id, 0 AS track_state FROM seed WHERE active_id <> state_id
+            UNION ALL SELECT state_id, 1 FROM seed
+            UNION ALL SELECT events.id, 1 FROM events JOIN selected ON selected.id = events.task_id
+                WHERE {CURRENT_STATE_EVENT} AND at >= ? AND at < ?
         )
-        SELECT task_id, action, actor, at, id, state FROM events JOIN seed USING (id)
-        UNION ALL
-        SELECT task_id, action, actor, at, events.id, state FROM events
-        JOIN selected ON selected.id = events.task_id
-        WHERE {boundary} AND at >= ? AND at < ?
-        ORDER BY task_id, id
+        SELECT events.task_id, events.action, events.actor, events.at, events.id, events.state, track_state,
+               CASE WHEN {boundary} THEN 1 ELSE 0 END AS boundary,
+               selected.dri, owner.kind AS owner_kind, COALESCE(NULLIF(owner.name, ''), owner.username) AS owner_name,
+               CASE WHEN state = 'human_review'
+                         AND CAST(json_extract({context}, '$.human_wait') AS TEXT) IN ('1', 'true')
+                    THEN 'waiting' ELSE state END AS pause_state,
+               CASE WHEN state = 'waiting' AND (
+                         json_extract({context}, '$.wait_kind') IN ('automation', 'external', 'ticket-change', 'resource')
+                         OR json_extract({context}, '$.blocked_by') IS NOT NULL) THEN NULL
+                    ELSE person.kind END AS participant
+        FROM relevant JOIN events ON relevant.id = events.id JOIN selected ON selected.id = events.task_id
+        LEFT JOIN board_principals owner ON owner.ledger_key = selected.dri
+        LEFT JOIN board_principals person ON person.ledger_key =
+            CASE WHEN state = 'parked' THEN events.actor ELSE events.waiting_on END
+        ORDER BY events.task_id, events.id
         """, (*params, bounds[0], *bounds),
     )
     for _, history in groupby(rows, key=lambda row: row["task_id"]):
-        opened = None
+        opened = pause = latest_at = None
         for event in history:
             at = ledger_seconds(event["at"])
-            if at is None:
-                opened = None
+            # Ledger order is authoritative. A backdated state cannot begin a
+            # measurable delay until timestamps catch up to the latest transition.
+            if at is not None and (latest_at is None or at > latest_at):
+                latest_at = at
+            # A carried-in state ending exactly at the window start has no overlap.
+            if pause and not (at == first and pause[2] is not None and pause[2] < first):
+                for group in (totals, by_owner[owner_group(event)]):
+                    group.pause(*pause, at, first)
+            pause = None
+            if event["track_state"] and event["pause_state"] in totals.pauses:
+                pause = (event["pause_state"], event["participant"], at if at == latest_at else None)
+            if not event["boundary"]:
                 continue
-            if opened is not None and opened[1] < at:
+            if at is not None and opened is not None and opened[1] < at:
                 yield (*opened, at)
-            if event["action"] in OPEN_ACTIONS and event["state"] == "in_progress" and event["actor"]:
+            if at is not None and event["action"] in OPEN_ACTIONS and event["state"] == "in_progress" and event["actor"]:
                 opened = (event["actor"], at)
             else:
                 opened = None
+        if pause:
+            for group in (totals, by_owner[owner_group(event)]):
+                group.pause(*pause, end, first)
         if opened is not None and opened[1] < end:
             yield (*opened, end)
 
@@ -364,7 +424,79 @@ def concurrent_run_spans(runs):
     return peak, spans
 
 
+def sample_spans(intervals, first, end):
+    """Use exact, ordered timeline intervals before chart bucketing."""
+    active = []
+    covered = 0
+    cursor = first
+    for interval in intervals:
+        if not interval["readings"] or interval.get("directory_activity"):
+            continue
+        activity = interval.get("raft_activity") or interval["state"]
+        working = activity in ("working", "thinking")
+        if not working and activity not in ("idle", "offline") and not (
+            activity == "online" and (interval.get("raft_status") or "").endswith(": Idle")
+        ):
+            continue
+        low, high = (ledger_seconds(interval[key]) for key in ("start_at", "end_at"))
+        if low is None or high is None:
+            continue
+        low, high = max(cursor, low), min(end, high)
+        if low >= high:
+            continue
+        cursor = high
+        covered += high - low
+        if working:
+            if active and active[-1][1] == low:
+                active[-1] = (active[-1][0], high)
+            else:
+                active.append((low, high))
+    return active, covered
+
+
+def concurrency(spans, window, *, measured):
+    if not measured:
+        return {"peak": None, "average": None, "active_seconds": None, "additive_seconds": None}
+    peak, union = concurrent_run_spans(spans)
+    additive = sum(high - low for low, high in spans)
+    return {"peak": peak, "average": additive / window, "active_seconds": sum(high - low for low, high in union),
+            "additive_seconds": additive}
+
+
+def runtime_metrics(timeline, children, first, end):
+    """Use the same visible minutes and marked worker starts as the two source panels."""
+    window = end - first
+    names = {row["id"]: row["name"] for row in timeline}
+    names.update((actor, entry[0]) for actor, entry in children.items())
+    samples = {row["id"]: row["intervals"] for row in timeline}
+    all_active, all_runs, rows = [], [], []
+    covered = missing_runs = 0
+    for actor, name in sorted(names.items(), key=lambda item: (item[1].casefold(), item[0])):
+        active, observed = sample_spans(samples.get(actor, ()), first, end)
+        _, runs, missing = children.get(actor, (name, (), 0))
+        all_active.extend(active)
+        all_runs.extend(runs)
+        covered += observed
+        missing_runs += missing
+        rows.append({
+            "id": actor, "name": name, "covered_seconds": observed, "in_timeline": actor in samples,
+            "active_seconds": sum(high - low for low, high in active) if observed else None,
+            "longest_seconds": max((high - low for low, high in active), default=0) if observed else None,
+            "subagents": {**concurrency(runs, window, measured=bool(runs)), "unmeasured": missing},
+        })
+    return {
+        "window_seconds": window, "by_dri": rows,
+        "agents": {**concurrency(all_active, window, measured=bool(covered)),
+                   "covered_seconds": covered, "possible_seconds": window * len(samples),
+                   "longest_seconds": max((high - low for low, high in all_active), default=0) if covered else None},
+        "subagents": {**concurrency(all_runs, window, measured=bool(all_runs)),
+                      "measured": len(all_runs), "unmeasured": missing_runs},
+    }
+
+
 def measured_overlap(spans, intervals):
+    if not spans:
+        return None, 0
     covered = working = index = 0
     for interval in intervals:
         activity = interval.get("raft_activity") or interval["state"]
@@ -398,12 +530,14 @@ def subagent_parallelism(db, snapshot, *, project, principal):
             FROM worker_runs JOIN selected ON selected.id = worker_runs.task_id
             {subagent_launch_join(db)}
             JOIN board_principals AS person ON person.ledger_key = launch.actor AND person.kind = 'agent'
-            WHERE launch.at < ?
+            WHERE launch.at < ? AND launch.actor = worker_runs.worker
         )
         SELECT * FROM timings WHERE at >= ? OR ended_at IS NULL OR ended_at > ?
         ORDER BY name, actor, at, id
     """, (*params, end_at[:-1], start_at[:-1], start_at[:-1]))
-    timeline = {agent["id"]: agent["intervals"] for agent in snapshot.get("runtime_timeline", {}).get("agents", [])}
+    agents = snapshot.get("runtime_timeline", {}).get("agents", [])
+    timeline = {agent["id"]: agent["intervals"] for agent in agents}
+    children = {}
     result = []
     for (name, actor), records in groupby(rows, key=lambda row: (row["name"], row["actor"])):
         runs = {}
@@ -415,7 +549,7 @@ def subagent_parallelism(db, snapshot, *, project, principal):
                 launches.add(identifier)
             started = ledger_seconds(row["started_at"])
             ended = ledger_seconds(row["ended_at"])
-            if started is None or ended is None or ended < started or ended > end:
+            if started is None or ended is None or ended <= started or ended > end:
                 unmeasured.add(identifier)
                 continue
             if max(first, started) < ended:
@@ -423,11 +557,12 @@ def subagent_parallelism(db, snapshot, *, project, principal):
         peak, spans = concurrent_run_spans(runs.values())
         overlap, covered = measured_overlap(spans, timeline.get(actor, ()))
         if launches or spans or unmeasured:
+            children[actor] = (name, tuple(runs.values()), len(unmeasured))
             result.append({"id": actor, "name": name, "launches": len(launches), "peak": peak if spans else None,
                            "unmeasured": len(unmeasured), "overlap_seconds": overlap,
                            "presence_covered_seconds": covered,
                            "measured_seconds": sum(high - low for low, high in spans)})
-    return result
+    return result, runtime_metrics(agents, children, first, end)
 
 
 class Timing:
@@ -461,7 +596,7 @@ class Timing:
 FIRST_ADDS = "SELECT task_id, MIN(id) AS id FROM events WHERE action = 'add' GROUP BY task_id"
 
 
-def ticket_flow(db, scope, context, bounds, first, width, count):
+def ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owner):
     selection, params = scope
     closed = closure_sql(context)
     rows = db.execute(
@@ -472,24 +607,29 @@ def ticket_flow(db, scope, context, bounds, first, width, count):
             WHERE action = 'done' AND at >= ? AND at < ? GROUP BY task_id
         )
         SELECT selected.id, project_prefix, project_number, events.id AS event_id, at,
+               selected.dri, owner.kind AS owner_kind, COALESCE(NULLIF(owner.name, ''), owner.username) AS owner_name,
                CASE WHEN {closed} THEN 'closed'
                     WHEN action = 'transfer' THEN 'reopen' ELSE action END AS stage
         FROM events JOIN selected ON selected.id = events.task_id
         LEFT JOIN completions ON completions.task_id = events.task_id
-        WHERE (at >= ? AND at < ? AND (action = 'done' OR {closed} OR
-               (action = 'add' AND events.id IN (SELECT id FROM first_adds))))
+        LEFT JOIN board_principals owner ON owner.ledger_key = selected.dri
+        WHERE (at >= ? AND at < ? AND (action = 'done' OR {closed}))
+           OR (action = 'add' AND events.id IN (SELECT id FROM first_adds)
+               AND ((at >= ? AND at < ?) OR events.id <= completions.last_done))
            OR (events.id <= completions.last_done AND (action IN ('start', 'done') OR {closed}
                OR (action = 'transfer' AND json_extract({context}, '$.ownership_action') = 'reopen')))
         ORDER BY selected.id, events.id
-        """, (*params, *bounds, *bounds),
+        """, (*params, *bounds, *bounds, *bounds),
     )
     counts = {"new": 0, "done": 0, "closed": 0}
     trend = [counts.copy() for _ in range(count)]
     turnaround = Timing()
     for _, history in groupby(rows, key=lambda row: row["id"]):
-        start = None
+        start = created = None
         for row in history:
             stage = row["stage"]
+            if stage == "add":
+                created = row
             if stage == "start" and start is None:
                 start = row
             at = ledger_seconds(row["at"])
@@ -499,6 +639,8 @@ def ticket_flow(db, scope, context, bounds, first, width, count):
                 trend[(at - first) // width][key] += 1
                 if stage == "done":
                     turnaround.observe(row, start, row)
+                    for group in (totals, by_owner[owner_group(row)]):
+                        group.done.observe(row, created, row)
             if stage in ("done", "closed", "reopen"):
                 start = None
     return {**counts, "start_to_done": turnaround.summarize()}, trend
@@ -625,10 +767,17 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
     selection, params = scope
     context = "events.context" if has_event_context(db) else "'{}'"
     bucket_starts = [utc_text(first + index * width)[:-1] for index in range(count)]
-    active = bucket_peaks(dri_intervals(db, bounds, end, scope, context), first, width, count)
+    totals, by_owner = Lifecycle(), defaultdict(Lifecycle)
+    intervals = dri_intervals(db, bounds, first, end, scope, context, totals, by_owner)
+    active = bucket_peaks(intervals, first, width, count)
     worker_runs, workers = worker_intervals(db, bounds, first, end, scope)
     worker_counts = bucket_peaks(worker_runs, first, width, count)
-    flow, trend = ticket_flow(db, scope, context, bounds, first, width, count)
+    flow, trend = ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owner)
+    flow["lifecycle"] = {
+        **totals.summary(),
+        "by_dri": [{"id": key, "name": name, **row.summary()}
+                   for (key, name), row in sorted(by_owner.items(), key=lambda entry: entry[0][1])],
+    }
     measurements = None if watcher_task is None else db.execute(
         f"""
         WITH selected AS ({selection})

@@ -395,6 +395,34 @@ def check_redirect_ask(board, args, data, actor, ask_evidence):
         raise
 
 
+def register_subagent(board, args, actor, assignment):
+    """Use the signed owner for both existing writes. Never repeat a partial assignment."""
+    if actor.get("kind") != "agent":
+        raise ValueError("Only a signed agent can register a runtime subagent.")
+    if len(args.worker) > 200:
+        raise ValueError("Use a public runtime handle of at most 200 characters.")
+    reference = assignment["id"]
+    readback = f"Read `./tasks --shared workers {reference}` before retrying."
+    planned = board.invoke("delegate", {**assignment, "worker": actor["id"]}, write=True)
+    run, _, rest = planned["receipt"].partition(" · ")
+    if not re.fullmatch(r"W-[1-9][0-9]*", run) or rest != f"Planned · {reference}":
+        raise RuntimeError(f"Could not identify the new worker run. {readback}")
+    fields = {name: assignment[name] for name in ("model", "runtime") if name in assignment}
+    try:
+        started = board.invoke("worker-handoff", {
+            "run": run, "transition": "start", "subagent": True, "handle": args.worker, **fields,
+        }, write=True)
+        if started["receipt"] != f"{run} · Running · {reference}":
+            raise RuntimeError("The Start receipt did not match the assignment.")
+    except (ValueError, RuntimeError, OSError) as error:
+        raise RuntimeError(
+            f"{run} was assigned but Start is unconfirmed. {readback} "
+            f"If still planned, use `worker-start {run} HANDLE --subagent`. {error}"
+        ) from error
+    return {**started, "next_step": f"Record the child’s result with `worker-report {run}`, "
+                                     f"then verify it and run `worker-collect {run}`."}
+
+
 def shared_write(board, args, *, context):
     command = args.command
     ask_evidence = evidence(args)
@@ -485,7 +513,7 @@ def shared_write(board, args, *, context):
         data.update(id=task_ref(args.id), wait_event_id=args.wait_event_id, note=args.note, url=args.url, label=args.label)
     elif command == "close":
         action = "close-task"
-        data.update(id=task_ref(args.id), reason=args.note)
+        data.update(id=task_ref(args.id), reason=args.note, verified_by=args.verified_by, remaining=args.remaining)
         if args.related is not None:
             data["related"] = task_ref(args.related)
     elif command == "edit":
@@ -585,9 +613,14 @@ def shared_write(board, args, *, context):
             raise ValueError("Attach evidence to the task or the worker’s report in shared mode.")
         action = "delegate"
         reference = task_ref(args.id)
-        data.update(id=reference, worker=board.person(args.worker, "agent", reference),
-                    brief=args.brief, role=args.role, effort=args.effort,
+        data.update(id=reference, brief=args.brief, role=args.role, effort=args.effort,
                     model=args.model, runtime=args.runtime)
+        if not args.subagent:
+            try:
+                data["worker"] = board.person(args.worker, "agent", reference)
+            except ValueError as error:
+                raise ValueError(f"{error} For a runtime child you already launched, use "
+                                 f"`delegate {reference} HANDLE BRIEF --role {args.role} --subagent`.") from error
     elif command == "delete-activity":
         action = command
         data.update(id=task_ref(args.id), event=args.event)
@@ -617,6 +650,8 @@ def shared_write(board, args, *, context):
                 action = "record-checkpoint"
                 if key := getattr(args, "wait_review_key", None):
                     data["wait_review_key"] = key
+            elif args.response_ref:
+                data.update(response_ref=args.response_ref, disposition=args.disposition)
         elif command == "transfer":
             action = "handoff"
             if context.get("handoff_recipient_lookup") is True and not is_stable_person_id(args.dri, None):
@@ -705,7 +740,10 @@ def shared_write(board, args, *, context):
         check_ask(command, data["id"], data["note"], recipient=args.recipient, evidence=ask_evidence or None)
     elif command == "escalate-wait-cycle":
         check_ask(command, data["id"], data["note"] or "Which ticket should move next?")
-    return board.invoke(action, {key: value for key, value in data.items() if value is not None}, write=True)
+    fields = {key: value for key, value in data.items() if value is not None}
+    if command == "delegate" and args.subagent:
+        return register_subagent(board, args, context["actor"], fields)
+    return board.invoke(action, fields, write=True)
 
 
 NEXT_LABELS = {

@@ -690,6 +690,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .inline-profile { min-width: 0; overflow-wrap: anywhere; }
 .inline-avatar { margin-inline-end: .35rem; }
 .assignee-avatar { border-radius: 50%; object-fit: cover; width: 1.25rem; height: 1.25rem; flex: none; }
+.assignee-avatar.agent-avatar { border-radius: 26%; }
 .assignee-avatar.large { width: 2.2rem; height: 2.2rem; }
 .assignee-avatar.initials {
   display: inline-grid;
@@ -1008,6 +1009,11 @@ button:disabled { opacity: .57; }
   gap: .35rem;
   color: var(--muted);
   font-size: .83rem;
+}
+.filters > label.queue-feedback-filter {
+  display: flex;
+  min-block-size: 2.5rem;
+  cursor: pointer;
 }
 .queue-status-trigger {
   min-inline-size: 0;
@@ -1502,8 +1508,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
   border-radius: .45rem;
 }
 .decision-submit { padding-inline: .8rem; font-weight: var(--weight-emphasis); }
-.decision-submit:enabled:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
-.decision-submit:enabled:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
 .mark-read-button {
   min-inline-size: 2.75rem;
   padding: 0;
@@ -1756,6 +1760,44 @@ p.ticket-heading-kind { margin: .25rem 0; }
   gap: .45rem;
   padding-block: .3rem;
 }
+.ticket-progression .ticket-activity > .event-list > .ticket-event-row {
+  position: relative;
+  align-items: start;
+  border: 0;
+  padding-block: 0 1.2rem;
+}
+.ticket-progression .progression-dot {
+  justify-self: center;
+  margin-block-start: .36rem;
+  inline-size: .65rem;
+  block-size: .65rem;
+  border-radius: 50%;
+  background: var(--green);
+}
+.ticket-progression .ticket-event-row:not(:last-child) > .progression-dot::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(.525rem - 1px);
+  inset-block: 1.2rem -.15rem;
+  border-inline-start: 3px solid var(--segment, var(--line));
+}
+.progression-dot[data-interval="in_progress"] { --segment: var(--green); }
+.progression-dot:is([data-interval="waiting"], [data-interval="human_review"]) { --segment: #d7a523; }
+.progression-dot[data-interval="parked"] { --segment: #73809d; }
+.ticket-progression .progression-dot:is([data-state="waiting"], [data-state="human_review"]) { background: #d7a523; }
+.ticket-progression .progression-dot[data-state="parked"] { background: #73809d; }
+.ticket-progression .ticket-event-content > .event-meta a,
+.ticket-progression .ticket-event-content > a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.ticket-progression .ticket-event-content > a { font-size: .875rem; }
+.ticket-progression .ticket-event-content > .event-meta a:is(:hover, :focus-visible),
+.ticket-progression .ticket-event-content > a:is(:hover, :focus-visible) {
+  color: var(--green);
+  text-decoration: underline;
+}
+.progression-summary { border-block-end: 1px solid var(--line); padding-block: .5rem 1rem; margin-bottom: 1rem; overflow-wrap: anywhere; }
 .ticket-event-content { min-width: 0; overflow-wrap: anywhere; }
 .ticket-event-row .event-meta { gap: .1rem .55rem; }
 .activity-changes { margin-block: .5rem; }
@@ -2117,8 +2159,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .acknowledgment-next { grid-column: 3; }
 .acknowledgment-advance { grid-column: 1; grid-row: 2; }
 .acknowledgment-action:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash); }
-.acknowledgment-reply:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
-.acknowledgment-reply:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
 .acknowledgment-actions--advance {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   max-inline-size: 36rem;
@@ -2126,19 +2166,18 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .acknowledgment-actions--advance > [data-acknowledgment-mark-read] { align-self: start; }
 .acknowledgment-actions--advance :is(.acknowledgment-advance, .acknowledgment-next) { grid-area: auto; }
 .acknowledgment-actions--advance:has(.acknowledgment-read) .acknowledgment-next { grid-column: -2; }
-.acknowledgment-actions--advance:has(.acknowledgment-advance) .acknowledgment-reply:not([aria-disabled="true"]) {
-  background: var(--paper);
-  color: var(--ink);
+/* Emphasize the action available to the reader. Leave
+   destructive confirmations and disabled or historical actions neutral. */
+:is(
+  .acknowledgment-actions[data-primary-action="current"] > .acknowledgment-action:first-child,
+  .acknowledgment-actions[data-primary-action="advance"] > .acknowledgment-advance,
+  form:not(:where(dialog *, .project-dri-preview)) button:is([type="submit"], :not([type]))
+):not(:disabled, [aria-disabled="true"]) {
+  background: var(--green);
+  color: var(--paper);
+  &:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
 }
-.acknowledgment-actions--advance:has(.acknowledgment-advance) .acknowledgment-reply:not([aria-disabled="true"]):is(:hover, :focus-visible) {
-  background: var(--wash);
-}
-.acknowledgment-actions--advance .acknowledgment-advance:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
-.acknowledgment-actions--advance .acknowledgment-advance:not([aria-disabled="true"]):is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--green) 87%, var(--ink));
-}
-.ask-reply-form .acknowledgment-reply { justify-self: start; padding-inline: .8rem; }
-.ask-reply-form .acknowledgment-reply:disabled { background: var(--paper); color: var(--muted); }
+:is(.ask-reply-form, .decision-form) > .acknowledgment-reply { justify-self: start; padding-inline: .8rem; }
 .acknowledgment-action[data-tooltip]:is(:hover, :focus-visible)::after {
   content: attr(data-tooltip);
   position: absolute;
@@ -2192,7 +2231,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
 @media (max-width: 40rem) {
   .acknowledgment-action { flex-direction: column; min-block-size: 3.75rem; }
   .acknowledgment-actions--advance { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ask-reply-form .acknowledgment-reply { min-block-size: 2.75rem; }
 }
 @container (max-width: 7rem) {
   .acknowledgment-actions--advance:has([data-acknowledgment-mark-read]) { grid-template-columns: minmax(0, 1fr); }

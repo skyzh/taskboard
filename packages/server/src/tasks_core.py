@@ -189,7 +189,6 @@ SCHEMA = (
         PRIMARY KEY (task_id, tag)
     )
     """,
-    "CREATE INDEX IF NOT EXISTS task_tags_by_tag ON task_tags (tag, task_id)",
     TASKNOTE_SCHEMA,
 ) + watches.SCHEMA + workers.SCHEMA + tasks_recurring.SCHEMA + peer_asks.SCHEMA
 CURRENT_TASKS = """
@@ -817,6 +816,8 @@ def close_task(db, args, links):
             raise ValueError("Choose a different ticket to link.")
         closure["related"] = projects.row_reference(get_task(db, number))
     override = {} if authorized or not task["dri"] else transition_override(task, "close", args.force_reason)
+    if confirm := getattr(args, "confirm_done", None):
+        override.update(confirm(db, task, args))
     peer_asks.withdraw_named_wait(db, task, args.by, "The source ticket was closed.")
     # Legacy readers recognize a terminal Done row. The closure metadata
     # distinguishes it from a completion in newer readers and statistics.
@@ -2135,6 +2136,8 @@ def current_summary(task):
 
 
 def event_label(action, context=None):
+    if ack := (context or {}).get("response_acknowledgment"):
+        return f"Owner acknowledged {ack['response_ref']} · {ack['disposition']}"
     if "ticket_feedback" in (context or {}):
         return "Feedback received"
     if "feedback_prompt" in (context or {}):
@@ -3311,6 +3314,11 @@ def save_task(db, path, args, links, *, committed_events=None):
                     result["project"] = project
                 elif released := release_due_deferrals(db, as_of):
                     result["released_deferrals"] = released
+            if project is None and not args.deferrals_only and tasks_storage.has_table(db, "board_settings"):
+                from taskboard_server import self_diagnostics
+
+                if investigations := self_diagnostics.tick(db, as_of, touched_projects):
+                    result["diagnostics"] = investigations
             for reference in result.get("released_deferrals", ()):
                 touched_projects.add(projects.identifier(reference)[0])
             import tasks_resources
@@ -3369,6 +3377,8 @@ def save_task(db, path, args, links, *, committed_events=None):
                 if args.by != task["dri"]:
                     raise PermissionError("Only the task owner can record watcher measurements.")
                 context["watcher_measurements"] = measurements
+            if acknowledge := getattr(args, "acknowledge_response", None):
+                context["response_acknowledgment"] = acknowledge(db, task, args)
             merge_activity = not (checkpoint or decision or is_knowledge(task))
             if confirm := getattr(args, "confirm_peer_content", None):
                 if not (merge_activity and merges.merge_details(details) is not None):

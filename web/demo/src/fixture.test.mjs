@@ -11,6 +11,7 @@ test('the historical walkthrough and the development workflow use separate proje
   assert.equal(projects[1].title, 'FLOW · Development workflow fixture')
   assert.deepEqual(get('/tasks?project=T').items.map(task => task.key), ['T-1406'])
   assert.ok(get('/tasks?project=FLOW').items.every(task => task.key.startsWith('FLOW-')))
+  assert.deepEqual(get('/tasks?scope=all&open_for_feedback=true').items, [])
   assert.equal(get('/activity/2').event.task_key, 'T-1406')
 })
 

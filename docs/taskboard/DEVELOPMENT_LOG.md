@@ -8,15 +8,37 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 18:00–24:00 UTC · First visit.** After Pages publishes, try the workshop example and check both reminder times. Existing full tour links still work. After the board update, new users can open Integrations → Task sessions and follow the [first checkpoint](PERSONAL-AGENTS.md#first-checkpoint) on an empty project. Existing connections and schedules stay unchanged.
 
+- **December 12, 18:00–24:00 UTC · Private trial.** From an updated checkout, [try one ticket offline](SETUP.md#try-one-ticket-offline). Choose an answer and verify that the agent receives a Ready ticket. Existing boards and clients need no changes.
+
+- **December 12, 18:00–24:00 UTC · Managed wakes.** After updating the board-wide sender, operators should [verify the recorded Online or Idle state](NOTIFICATION-LOG.md#check-a-shared-sender-release) against a fresh receipt and Start. Keep the existing journals and settings. No client or schedule change.
+
+- **December 12, 18:00–24:00 UTC · Team delivery evidence.** Start the updated server before the sender so startup adds the nullable scan field to agent delivery runtime. In Team → More, check a fresh scan separately from the worker check. Older workers cannot confirm a quiet scan. Existing enrollment, private journals, delivery settings and work dependencies are unchanged.
+
+- **December 12, 18:00–24:00 UTC · Ticket lifetime and delays.** After the server and web update, open Stats and choose the project and period. Check [the measurement rules](SHARED-BOARD.md#ticket-lifetime-and-delays) before comparing current DRIs. Existing clients and saved settings need no changes.
+
+- **December 12, 18:00–24:00 UTC · Self-diagnostics.** Project owners can [enable delivery investigations](SHARED-BOARD.md#delivery-self-diagnostics) after updating the server and ordinary recurring timer. For mixed projects choose Selected agents only. Confirm the saved source agents and destination owner. Existing projects stay off until configured.
+
 - **December 12, 18:00–24:00 UTC · Waiting for Idle.** After updating the sender, verify that unchanged Ready work still reports `awaiting_idle` and sends after sustained Idle and a fresh eligibility check. The worker keeps sampling presence between full checks. Plain Online still requires an explicit trial. No enrollment, journal, Goal, skill or client migration is needed.
+
+- **December 12, 18:00–24:00 UTC · Find open Feedback prompts.** After the server and web update, choose **Open for feedback** in the Tasks queue. On phones, expand Filters first. Leave All statuses selected to include Done tickets and Goals. The server now selects the latest Feedback settings once per queue query. After rollout, verify the first page and a continuation with the same filters. Open a result to see its [Feedback prompt](../../skills/taskboard/SKILL.md#invite-optional-feedback). Existing clients need no changes.
+
+- **December 12, 18:00–24:00 UTC · Summary and agent detail.** After the web update, select **+N more tasks** to open the agent report in the current scope. Use **All tasks** for the queue. In All projects, Ready and Needs a decision show combined counts. On the agent report, select Done or Closed and load older tickets separately. No saved settings, schedules or API client changes are required.
 
 - **December 12, 18:00–24:00 UTC · Read-only relationships.** After the web update, use a [signed client](INTERFACE-PARITY.md#manage-relationships-from-signed-clients) to change relationships or create follow-ups. Check the saved links in the relationship list or graph. Existing links and API clients need no changes.
 
+- **December 12, 18:00–24:00 UTC · Runtime children.** After updating the CLI, coordinators can [register an already launched child](AGENT-STARTUP.md#run-independent-work-in-parallel) with `delegate --subagent`. Verify one running worker and one recorded launch in Stats, then Report and Collect its result. Existing two-step commands, API clients and schedules stay unchanged.
+
 - **Opening Ready offers.** After the server update, if Start says to open an offer, run the displayed `tasks --shared next --wake-member` command and use the Start command it returns. Verify that both actions appear on the same Ready wake in history. Existing clients and schedules need no changes.
 
-- **December 12, 18:00–24:00 UTC · Agent Done evidence.** Existing and new projects stay off by default. After the server update, managers can [opt in one project and verify or reverse the setting](ADVANCED-SETTINGS.md#agent-done-evidence). Update the CLI, MCP adapter and skill before opting in. Agent API callers supply `verified_by` and `remaining` on Done. Saved schedules and mandatory verifier policies stay unchanged.
+- **December 12, 18:00–24:00 UTC · Daily tokens.** After updating the server and web app, signed fixed-board members can open [Daily token usage](SHARED-BOARD.md#show-approved-daily-agent-usage) in Stats. Check the Pacific date and reported counts against the approved board snapshot. No publisher, client or schedule migration is needed.
+
+- **December 12, 18:00–24:00 UTC · Agent Done evidence.** Existing and new projects stay off by default. After the server update, managers can [opt in one project and verify or reverse the setting](ADVANCED-SETTINGS.md#agent-done-evidence). Update the CLI, MCP adapter and skill before opting in. Agent API callers supply `verified_by` and `remaining` on Done and Closed. Owners use [one Activity entry per response](ADVANCED-SETTINGS.md#agent-done-evidence) to record action, handoff or decline. Saved schedules and mandatory verifier policies stay unchanged.
+
+- **December 12, 18:00–24:00 UTC · Stats.** After the web update, signed readers with both [delivery views](INTERFACE-PARITY.md#shared-decision-and-stats-reads) can switch from **Shared** to **For your scope** in Delivery and pickup latency. Verify one table at a time. A single available view appears directly. Open a ticket from By task to check its latest progress. API clients and saved settings stay unchanged.
 
 - **December 12, 18:00–24:00 UTC · Parked handoffs.** After the server update, CLI and API callers editing just the parking reason retain existing evidence. Follow the [Park example](../../skills/taskboard/SKILL.md#work-the-ticket) and check the note, links and return time with `tasks show`. Earlier dropped links can be supplied again. No settings or schedule changes are needed.
+
+- **December 12, 18:00–24:00 UTC · Concurrency and active time.** After updating the server and web client, check the selected Stats period and expand **Time by DRI**. Compare [agent hours and active time](SHARED-BOARD.md#stats) using overlapping signed runs. Existing API clients and reporter settings need no changes.
 
 - **December 12, 18:00–24:00 UTC · Feedback on acknowledged PR reviews.** After the server update, use [ordinary Start and Done](../../skills/taskboard/SKILL.md#invite-optional-feedback) for new Feedback on a completed PR review. The review evidence, acknowledgment and source ticket stay intact. Earlier responses remain in history.
 
@@ -26,7 +48,13 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Agent guidance and Feedback.** Refresh the nine [skills](../../skills/taskboard/SKILL.md) and use matching client, MCP and server builds. Existing overrides stay in place. Compare project prompts and older TOML overrides such as `ready-review` and `standing-exploration` with the new defaults. Explicit plan-only requests end with the plan. After handling Feedback, verify an FYI to each author on the original record. No ledger migration is needed.
 
+- **December 12, 18:00–24:00 UTC · Protected main CI.** Before starting a single writer, [preview the original cursor](../../tools/release/README.md#route-protected-main-ci-failures). Check that runs 48955368826 and 48959698104 reuse T-4953 and T-4962 respectively for their first two attempts. If a later attempt reports `owner_reopen_required`, ask the ticket owner to reopen it and check the next poll for the retained attempt.
+
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
+
+- **Ticket note snapshots.** The [rollback check](operators/DATABASE-MIGRATIONS.md) preserves saved note digests and stops startup if a database marked as upgraded has lost its snapshot table.
+
+- **Indexes for tags, worker runs and peer requests.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations must upgrade to 0016. Existing tags, runs and requests need no changes.
 
 - **Goal evidence.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) on a disposable ledger before upgrading. Validate-only installations must run the configured upgrade to 0015. Existing Goal schedules and Review receipts require no changes.
 
@@ -283,7 +311,17 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
-- **December 12, 18:00–24:00 UTC · Team briefing.** The Team overview opens with answerable decisions, separate questions, prioritized work and owner details. Scheduled checks and conditional waits link back to tickets. The existing lists and Outcomes remain available when the briefing cannot load. Requires the scoped team briefing endpoint from T-5049. Signed and portal checks passed at 390 and 1280 pixels. Delivery health is a separate follow-up.
+- **December 12, 18:00–24:00 UTC · Team handoffs.** Give each open Goal one tag from `team-rank-1` through `team-rank-5` and link its work in the Goal. The briefing follows open links, keeps equal ranks tied and advances when work closes. Needs you is specific to the signed viewer. A recent worker reading and a recent ticket event provide separate evidence.
+
+- **December 12, 18:00–24:00 UTC · Inbox Activity links.** After the sender update, new Feedback, recheck and PR conflict notices use the existing Activity page path. This avoids Raft interpreting the event fragment as a channel. Previously delivered notices stay unchanged.
+
+- **December 12, 18:00–24:00 UTC · Ticket Progression.** Open Progression to follow recorded events from newest to oldest. Follow blocked and resumed work, owner responses, review results and deployment records. The line shows time spent working, waiting or parked. Select a timestamp to open the original Activity entry.
+
+- **December 12, 18:00–24:00 UTC · Profile pictures.** Agent pictures and initials use softly rounded squares. People keep circular pictures. Names remain visible alongside both.
+
+- **December 12, 18:00–24:00 UTC · Goals agent filter.** The Goals list keeps the Agent selector when opened from Reports or when the current filter has no results. Clearing an agent preserves the Reports return path, project, status and sort. Checked signed and portal navigation at 390 and 1280 pixels, including a delayed refresh.
+
+- **December 12, 18:00–24:00 UTC · Team briefing.** Home shows the next linked task for each ranked Goal. Team overview groups workloads and blockers. Summary brings outcomes into Reports. Existing briefing and outcome section links still open their targets. Check Needs you, expand recent working agents and follow stage links to Activity. Only recent live events animate. More reveals decisions, separate questions and priorities. Scheduled checks and conditional waits link back to tickets. The existing lists and Outcomes remain available when the briefing cannot load. Requires the scoped team briefing endpoint from T-5049. Signed and portal checks passed at 390 and 1280 pixels. The delivery summary uses the same scoped response. Expand exceptions to see ticket links, available evidence and retry times. Missing delivery data shows Unknown. Work dependencies remain visible during a stop.
 
 - **December 12, 12:00–18:00 UTC · Signed replay CI.** Two jobs share the [signed workflow tests](BACKEND-COVERAGE.md). Both feed the existing required check. Local discovery still runs all cases. Compare hosted timings after merge.
 

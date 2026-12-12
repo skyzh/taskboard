@@ -89,7 +89,7 @@ const workMarks = {
   'release-rejected': ['Deployment rejected', Ban],
 }
 
-function pullActivityKind(event) {
+export function pullActivityKind(event) {
   const { context } = event
   const githubLog = event.action === 'log' && context?.extension === 'github-events'
   if (githubLog && context.github_event === 'pull-merged') return 'pull-merged'
@@ -439,10 +439,10 @@ export function ClosureReference({ context }) {
   return <p>Related task <TaskLink id={related} /></p>
 }
 
-export function AssigneeAvatar({ name, url, large = false, inline = !large }) {
+export function AssigneeAvatar({ name, kind, url, large = false, inline = !large }) {
   const [failed, setFailed] = useState(null)
   const size = large ? 36 : 20
-  const className = `assignee-avatar${large ? ' large' : ''}`
+  const className = `assignee-avatar${kind === 'agent' ? ' agent-avatar' : ''}${large ? ' large' : ''}`
   const photo = url && url !== failed
   const initials = photo ? null : name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase()
   const avatar = photo
@@ -457,10 +457,10 @@ export function profileName(key, profile) {
   return name || (kind ? `Raft ${kind.toLowerCase()}` : key)
 }
 
-export function InlineProfile({ name, avatarUrl, href, showAvatar = true, className, nameClassName }) {
+export function InlineProfile({ name, kind, avatarUrl, href, showAvatar = true, className, nameClassName }) {
   const label = nameClassName ? <span className={nameClassName} title={name}>{name}</span> : name
   return <span className={className ? `inline-profile ${className}` : 'inline-profile'}>
-    {showAvatar && <AssigneeAvatar name={name} url={avatarUrl} />}
+    {showAvatar && <AssigneeAvatar name={name} kind={kind} url={avatarUrl} />}
     {href ? <BoardLink href={href}>{label}</BoardLink> : label}
   </span>
 }
@@ -474,7 +474,7 @@ export function Assignee({ task, compact = false }) {
     <span className="assignee">
       <span className="assignee-label">
         {!compact && 'Owner '}
-        <InlineProfile name={name} avatarUrl={profile?.avatar_url} href={ownerHref(task.dri, undefined, project)} />
+        <InlineProfile name={name} kind={profile?.kind} avatarUrl={profile?.avatar_url} href={ownerHref(task.dri, undefined, project)} />
         {!compact && profile?.role && <span className="assignee-full-role"> · {profile.role}</span>}
         {!compact && profile?.short_role && <span className="assignee-short-role"> · {profile.short_role}</span>}
       </span>

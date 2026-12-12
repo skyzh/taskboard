@@ -63,6 +63,17 @@
 .stats-chart span { flex: 1; background: var(--green); }
 .stats-chart span + span { background: #96602b; }
 .stats-flow-legend span:last-child::before, .stats-flow-chart span:last-child { background: var(--muted); }
+.stats-lifecycle {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .5rem;
+  margin: .75rem 0 .25rem;
+}
+.stats-lifecycle dt { color: var(--muted); font-size: .85rem; }
+.stats-lifecycle dd { margin: .1rem 0; font-weight: var(--weight-emphasis); font-size: 1.15rem; }
+.stats-pauses tbody tr:first-child > * { font-weight: var(--weight-emphasis); }
+.stats-pauses { font-variant-numeric: tabular-nums; }
+.stats-dri-times { margin: .45rem 0 .45rem .75rem; overflow-wrap: anywhere; }
 .stats-flow-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .15rem .8rem; }
 .stats-flow-heading .stats-note { margin: 0; }
 .stats-flow-primary {
@@ -173,7 +184,7 @@
 }
 .stats-table th:first-child { text-align: left; }
 .stats-table tbody th { font-weight: 500; overflow-wrap: anywhere; }
-.stats-delivery-latency :is(th[scope="col"], td) { white-space: nowrap; }
+.stats-delivery-latency :is(th[scope="col"], td:not([colspan])) { white-space: nowrap; }
 .stats-delivery-latency-group th { padding-block-start: .65rem; }
 .stats-delivery-latency-group .stats-note { margin: .1rem 0 0; }
 .stats-task-breakdown { container-type: inline-size; }

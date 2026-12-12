@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, CircleDot, Compass, FileCheck } from 'lucide-react'
+import AgentFilter from './AgentFilter.jsx'
 import { BackLink, BoardLink, useBoardLocation, useBoardNavigation, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import DateCountStrip from './DateCountStrip.jsx'
 import GoalActivityEvidence from './GoalActivity.jsx'
 import GoalRow, { GoalEvidenceDate } from './GoalRow.jsx'
-import { decisionsHref } from './InboxReceiptActions.jsx'
+import { decisionsHref, InboxReply } from './InboxReceiptActions.jsx'
 import TicketDetailNavigation, { TicketDetailHeading, showPendingTicketNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
 import { WatchDeliveryButtons, ticketWatchMode } from './TicketWatchControl.jsx'
 import InlineMedia from './InlineMedia.jsx'
@@ -87,7 +88,7 @@ function ownerName(owner, profile) {
 }
 
 function GoalPerson({ person, profile }) {
-  return <InlineProfile name={ownerName(person, profile)} avatarUrl={profile?.avatar_url ?? person?.avatar_url}
+  return <InlineProfile name={ownerName(person, profile)} kind={profile?.kind ?? person?.kind} avatarUrl={profile?.avatar_url ?? person?.avatar_url}
     showAvatar={Boolean(person)} />
 }
 
@@ -196,7 +197,7 @@ function GoalDecisionForm({ decision, path, runKey, onChanged }) {
       </label>)}
     </fieldset>
     {error && <p role="alert">{error}</p>}
-    <button type="submit" disabled={pending || !choice}>{pending ? 'Recording…' : 'Record decision'}</button>
+    <InboxReply disabled={!choice} busy={pending}>{pending ? 'Recording…' : 'Record decision'}</InboxReply>
   </form>
 }
 
@@ -502,7 +503,7 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
             <p className="event-meta">
               <span>{item.kind === 'state' ? goalStates[item.state] || label : label}</span>
               {item.actor && <InlineProfile className="goal-activity-actor" nameClassName="goal-activity-actor-name"
-                name={profileName(item.actor, item.actor_profile)} avatarUrl={item.actor_profile?.avatar_url} />}
+                name={profileName(item.actor, item.actor_profile)} kind={item.actor_profile?.kind} avatarUrl={item.actor_profile?.avatar_url} />}
               {item.at && <ReportTime at={item.at} />}
             </p>
             {item.note && <p className="goal-review-note"><MarkdownInline text={item.note} links={false} /></p>}
@@ -513,21 +514,21 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
   </section>
 }
 
-export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, status, sort, signedIn, revision, onFilter, detailContext }) {
+export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, watchingOnly = true, status, sort, signedIn, revision, onFilter, detailContext }) {
   const board = useBoardLocation()
   const activityEvent = /^#goal-event-([1-9][0-9]{0,18})$/.exec(board?.location.hash || '')?.[1]
   const navigate = useBoardNavigation()
   const requestedStatus = goalFilters.some(option => option.value === status) ? status : undefined
   const filter = requestedStatus || 'open'
   const order = goalSortOptions.some(([value]) => value === sort) ? sort : ''
-  const route = { agent, from, status: requestedStatus, sort: order }
+  const route = { agent, from, watchingOnly, status: requestedStatus, sort: order }
   const selected = ticket || goalId || legacy
   const listHref = goalsHref(project, null, route)
   const listElement = useRef(null)
   const listHeading = useRef(null)
   const returnFocus = useRef(null)
   const summaryScope = projectFilters(project)
-  const watching = from === 'watching' && Boolean(agent)
+  const watching = from === 'watching' && watchingOnly && Boolean(agent)
   const list = useResource(!selected ? queryPath('/goals', { project }) : null, revision)
   const goals = list.data?.items || []
   const sourceTicket = ticket || (!goalId && /^[A-Z][A-Z0-9]{0,7}-[1-9]\d{0,18}$/.test(legacy || '') ? legacy : null)
@@ -544,10 +545,10 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const readRecent = !selected && (!watching || signedIn)
   // Keep the unfiltered original goals for the owner picker while asking the
   // server for the latest activity within a manually selected owner's scope.
-  const separateRecent = readRecent && agent && !from
+  const separateRecent = readRecent && agent && !watching
   const recentFilters = readRecent && !separateRecent ? { include_recent: true, limit: 20 } : undefined
   const activity = useResource(readScopedActivity || detail?.legacy_ticket ? queryPath('/reports/goal-activity',
-    readScopedActivity ? { ...summaryScope, owner: from ? agent : undefined, watching: watching || undefined, ...recentFilters }
+    readScopedActivity ? { ...summaryScope, owner: watching || selected ? agent : undefined, watching: watching || undefined, ...recentFilters }
       : { project: detail.project },
   ) : null, revision)
   const ownerRecent = useResource(separateRecent ? queryPath('/reports/goal-activity', {
@@ -562,8 +563,9 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const originals = activityItems.filter(goal => !mappedKeys.has(goal.key))
   const owners = [...new Map(goals.filter(goal => goal.owner)
     .map(goal => [goal.owner, ownerName(goal.owner, goal.owner_profile)])
-    .concat(originals.map(goal => [goal.owner, ownerName(goal.owner, goal.profile)])))]
+    .concat(originals.filter(goal => goal.owner).map(goal => [goal.owner, ownerName(goal.owner, goal.profile)])))]
     .sort((left, right) => left[1].localeCompare(right[1]))
+    .map(([id, name]) => ({ id, name }))
   const items = [...goals.filter(goal => !watchedKeys || watchedKeys.has(goal.legacy_ticket)), ...originals]
     .filter(goal => (!agent || goal.owner === agent) && (filter === 'all' || goal.state === filter))
     .sort((left, right) => compareGoalValues(sortValue(left, order), sortValue(right, order))
@@ -577,7 +579,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   useEffect(() => {
     if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: Boolean(activityEvent), preserveHash: true })
   }, [activityEvent, canonicalHref, navigate])
-  const showsList = !selected && list.data && (!watching || activity.data)
+  const showsList = !selected && list.data
   useLayoutEffect(() => {
     const previous = returnFocus.current
     if (!previous) return
@@ -673,14 +675,11 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
         <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters}
           onChange={value => onFilter(goalsHref(project, null, { ...route, status: value }))} />
         <div className="goal-activity-filters">
-          {!from && owners.length > 0 && <label>Owner<span className="embedded-picker">
-            <select aria-label="Owner" value={agent || ''}
-              onChange={event => onFilter(goalsHref(project, null, { ...route, agent: event.target.value }))}>
-              <option value="">All owners</option>
-              {owners.map(([owner, name]) => <option key={owner} value={owner}>{name}</option>)}
-            </select>
+          <label>Agent<span className="embedded-picker">
+            <AgentFilter agent={agent} options={owners}
+              onChange={value => onFilter(goalsHref(project, null, { ...route, agent: value, watchingOnly: false }))} />
             <ChevronDown size={14} aria-hidden="true" focusable="false" />
-          </span></label>}
+          </span></label>
           <label>Sort by<span className="embedded-picker">
             <select aria-label="Sort Goals" value={order}
               onChange={event => onFilter(goalsHref(project, null, { ...route, sort: event.target.value }))}>

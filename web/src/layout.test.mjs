@@ -54,8 +54,8 @@ before(async () => {
 })
 after(() => vite?.close())
 
-const teamSections = ['briefing-title', 'in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
-  'recent-done-title', 'closed-title', 'outcomes-title']
+const teamSections = ['in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
+  'recent-done-title', 'closed-title']
 
 function render(fragment, { welcomeHidden, readResource, ...props } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document }
@@ -106,9 +106,19 @@ test('a board outage reserves space for missing reads and keeps specific errors 
 })
 
 test('Reports links to Team overview without embedding the board-wide feed', () => {
-  const reports = render('#reports')
+  const home = render('#reports?view=home')
+  assert.match(home, /id="briefing-title"/)
+  assert.doesNotMatch(home, /id="waiting-title"|id="outcomes-title"/)
+  assert.match(render('#briefing-title'), /id="briefing-title"/)
+  assert.match(render('#outcomes-title'), /id="outcomes-title"/)
+  const reports = render('#reports', { readResource(path) {
+    if (path === '/session') return { data: { actor: { kind: 'human', name: 'Sam', id: 'sam' } } }
+    if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+    return {}
+  } })
+  assert.match(reports, /id="outcomes-title"/)
   assert.match(reports, /id="reports"[^>]*>Reports/)
-  assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview"[^>]*>.*?<span>Team overview<\/span>/)
+  assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview\?project=T"[^>]*>.*?<span>Team overview<\/span>/)
   assert.doesNotMatch(reports, /id="queue-heading"|class="section-index"/)
 
   for (const fragment of ['team-overview', ...teamSections, 'now-title', 'map', 'workstreams-title']) {
@@ -164,10 +174,11 @@ test('the signed board keeps its existing onboarding actions', () => {
 test('the home URL and combined Reports link wait for the project list', () => {
   for (const fragment of ['', '#reports-all']) {
     const reports = render(fragment)
-    assert.match(reports, /href="#reports-all" aria-current="page"[^>]*>.*?<span>Reports<\/span>/)
+    if (!fragment) assert.match(reports, /aria-current="page"[^>]*>.*?<span>Home<\/span>/)
+    else assert.match(reports, /href="#reports-all" aria-current="page"[^>]*>.*?<span>Reports<\/span>/)
     assert.match(reports, /<h1 id="reports">Reports/)
     assert.match(reports, /role="status">.*Loading Reports…/)
-    assert.doesNotMatch(reports, /id="queue-heading"|href="#team-overview"/)
+    assert.doesNotMatch(reports, /id="queue-heading"/)
   }
 })
 

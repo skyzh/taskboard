@@ -60,6 +60,9 @@ class ProjectAdminTest(service.BackendTestCase):
                          {"LAB", "HIDE"})
         self.assertEqual({row["prefix"] for row in call(portal, PROJECTS).json["items"]}, {"T"})
         self.assertEqual(call(portal, "/api/v1/tasks", query_string={"scope": "all"}).json["items"], [])
+        for scope, expected in (({"scope": "all"}, 0), ({"project": "LAB"}, 1)):
+            profile = call(portal, "/api/v1/assignee", query_string={"owner": writer_id, **scope}).json
+            self.assertEqual(profile["task_counts"]["done"], expected)
         call(portal, "/api/v1/activity", query_string={"project": "LAB"})
         call(portal, "/api/v1/tasks/LAB-1")
         call(portal, "/api/v1/tasks/HIDE-1", status=404)

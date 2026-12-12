@@ -10,12 +10,20 @@ import tasks_profiles as profiles
 import tasks_projects as projects
 
 
+# Match the latest configuration, independent of later replies and state changes.
+PROMPT_CONDITION = "action = 'log' AND json_type(context, '$.feedback_prompt') = 'object'"
+# Build the candidate set once. A correlated lookup can scan the log index
+# backwards for every ticket without a prompt. Apply enabled only after MAX.
+OPEN_FOR_FEEDBACK = f"""tasks.dri <> '' AND tasks.id IN (
+    SELECT task_id FROM events
+    WHERE id IN (SELECT MAX(id) FROM events WHERE {PROMPT_CONDITION} GROUP BY task_id)
+      AND CAST(json_extract(context, '$.feedback_prompt.enabled') AS TEXT) IN ('1', 'true')
+)"""
+
+
 def prompt(db, number):
     row = db.execute(
-        """SELECT context FROM events
-           WHERE task_id = ? AND action = 'log'
-             AND json_type(context, '$.feedback_prompt') = 'object'
-           ORDER BY id DESC LIMIT 1""",
+        f"SELECT context FROM events WHERE task_id = ? AND {PROMPT_CONDITION} ORDER BY id DESC LIMIT 1",
         (number,),
     ).fetchone()
     return ledger.event_context(row)["feedback_prompt"] if row else {"enabled": False, "question": None}
