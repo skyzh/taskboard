@@ -220,7 +220,8 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
 
   return <>
     <UnifiedInbox key={project || 'all'} params={params} legacyQuestions={route === 'notifications-needs-me'}
-      revision={revision} project={project} onChanged={onChanged} allowQuestionReply={actor?.kind === 'human'} />
+      revision={revision} project={project} onChanged={onChanged} allowQuestionReply={actor?.kind === 'human'}
+      teamAsks={session.data?.capabilities?.team_asks === true} />
     {actor?.kind === 'agent' && <AgentInboxWork key={`${actor.id}:${project || 'all'}`}
       revision={revision} owner={actor.id} project={project} onChanged={onChanged} />}
     <TaskReminders revision={revision} project={project} />
@@ -231,18 +232,23 @@ export default function Notifications({ session, verified, revision, onChanged, 
   const [route, query] = fragment.split('?', 2)
   const params = new URLSearchParams(query)
   const shared = params.get('view') === sharedAsksView
-  const viewLink = projectHref(shared ? '#inbox?type=question' : `#inbox?view=${sharedAsksView}`, project || 'all')
+  const teamAsks = session.data?.capabilities?.team_asks === true
+  const yourQuestions = teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'
+  const viewLink = projectHref(shared ? yourQuestions : `#inbox?view=${sharedAsksView}`, project || 'all')
   const actor = session.data?.actor
   const deliveryRead = !shared && (isDeliveryHistory(route, params) || Boolean(notificationLogFilters(fragment)))
   const portalDelivery = actor?.kind === 'portal' && deliveryRead
+  const portalTeam = !shared && !deliveryRead && actor?.kind === 'portal' && teamAsks
+    && params.get('type') === 'question' && params.get('audience') === 'team'
+  const heading = shared ? 'All asks' : deliveryRead ? 'Delivery history' : portalTeam ? 'Team asks' : 'Inbox'
   const identity = actor?.id ?? actor?.name
-  useContentTitle(shared ? 'All asks' : deliveryRead ? 'Delivery history' : null)
+  useContentTitle(heading === 'Inbox' ? null : heading)
   const login = useSignInHref(`#${fragment}`)
   const sessionFailed = session.error && session.error.status !== 401
   return (
     <>
       <div className="page-heading">
-        <h1 id="notifications">{shared ? 'All asks' : deliveryRead ? 'Delivery history' : 'Inbox'}</h1>
+        <h1 id="notifications">{heading}</h1>
         {verified && <BoardLink href={viewLink}>{shared ? 'Your questions' : 'All asks'}</BoardLink>}
       </div>
       {(session.pending || (!verified && sessionFailed)) && <ResourceStatus resource={session} label="your session" />}
@@ -250,7 +256,9 @@ export default function Notifications({ session, verified, revision, onChanged, 
         ? <SharedAsks key={JSON.stringify([identity, project])} project={project} revision={revision} />
         : <PersonalNotifications key={identity} revision={revision} session={session} onChanged={onChanged}
           fragment={fragment} project={project} projects={projects} />)}
-      {!verified && !portalDelivery && !session.pending && !sessionFailed && (
+      {portalTeam && !verified && <UnifiedInbox key={`portal:${project || 'all'}`} params={params} portalTeam
+        teamAsks revision={revision} project={project} onChanged={onChanged} />}
+      {!verified && !portalDelivery && !portalTeam && !session.pending && !sessionFailed && (
         <p className="section-message">
           {session.data?.sign_in_available || session.error?.status === 401
             ? <a href={login}>{shared ? 'Sign in with Raft to view all asks' : 'Sign in with Raft to view your inbox'}</a>

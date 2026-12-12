@@ -23,7 +23,6 @@ import SentAttentionRequests from './SentAttentionRequests.jsx'
 import { NotificationLogEntry } from './NotificationLog.jsx'
 import { agentDeliveryHref, deliveryHistoryHref } from './deliveryRoutes.js'
 import { searchHref, ticketSearchParams } from './searchRoutes.js'
-import PeerAskSend from './PeerAskSend.jsx'
 import TicketFields from './TicketFields.jsx'
 import { WatchDeliveryButtons, ticketWatchMode } from './TicketWatchControl.jsx'
 import RolloutStatus from './RolloutStatus.jsx'
@@ -873,14 +872,13 @@ export function TaskDetail({ id, revision, session, onChanged,
               ticket={task.key || id} revision={revision} readOnly={doneLocked} onChanged={onChanged} />}
             {canEditTicket && <NeedsYouSend key={`${id}:${session.data.actor.id}`} ticket={task.key || id}
               actions={record.needs_you_actions} project={taskProject} revision={revision} onChanged={onChanged}
+              canAskAgent={record.can_ask_agent === true} actor={session.data.actor.id}
+              teamAskCompose={record.team_ask_compose === true}
               agentAuthor={session.data.actor.kind === 'agent'} oidcAuthor={session.data.sign_in_provider === 'oidc'} />}
             {canEditTicket && record.attention_replacement && <NeedsYouSend
               key={`replacement:${id}:${session.data.actor.id}:${record.attention_replacement.request_id}:${record.attention_replacement.wait_event}`}
               ticket={task.key || id} replacement={record.attention_replacement}
               project={taskProject} revision={revision} onChanged={onChanged} agentAuthor={session.data.actor.kind === 'agent'} />}
-            {canEditTicket && <PeerAskSend key={`peer:${id}:${session.data.actor.id}`} ticket={task.key || id}
-              allowed={record.can_ask_agent === true} actor={session.data.actor.id}
-              project={taskProject} revision={revision} onChanged={onChanged} />}
             {record.goal?.tickets.length > 0 && (
               <section className="ticket-goal-work" aria-labelledby={`goal-work-${id}`}>
                 <h2 id={`goal-work-${id}`}>Linked work for this goal</h2>

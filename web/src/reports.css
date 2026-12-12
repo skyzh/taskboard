@@ -42,6 +42,11 @@
   font-size: .8rem;
   white-space: nowrap;
 }
+.report-request-panels { display: flex; align-items: flex-start; gap: .85rem; }
+.report-request-panels > .reports-needs-you { flex: 1; min-inline-size: 0; }
+@media (max-width: 54rem) {
+  .report-request-panels { display: block; }
+}
 .reports-needs-you {
   margin-bottom: .85rem;
   padding: .55rem .85rem;
@@ -97,6 +102,8 @@
   font-weight: var(--weight-emphasis);
 }
 .reports-needs-you li > a:is(:hover, :focus-visible) .needs-you-task { color: var(--green); }
+.team-ask-preview { display: grid; min-inline-size: 0; }
+.team-ask-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .needs-you-action {
   display: flex;
   justify-content: flex-end;

@@ -227,11 +227,21 @@ Decision, which moves the ticket to Human review. The selected human receives
 the item in their personal Inbox. Eligible ticket readers can resolve a
 Question from the ticket under their own signed identity.
 
+Use **Send…** on the ticket and choose the request type. A **Person** Ask opens linked
+work for the selected agent. For a **Team** Ask or Question, eligible people with access
+to the ticket’s project can answer from the ticket. The first answer is saved and appears
+to later readers. Team requests leave ticket status unchanged.
+
+In **Inbox → Questions**, **All** includes your own and the shared Team requests, while
+**Own** shows your assigned items and **Team** shows the project queue. Follow
+**Reports → Team asks** to the same queue. On a private-network board, signed-out readers
+can read Team requests in shared projects and sign in to respond.
+
 Choose single selection when the answer gives one next action, such as one
 rollout plan or one export format. Choose multiple selection when the answers
 can be acted on together, such as independent checks. Use single selection
 when two answers would conflict or leave the next action unclear. Specify
-the mode for both Decisions and Questions in **Send Needs You ask** or in
+the mode for both Decisions and Questions in the ticket’s **Send…** form or in
 the shared CLI.
 
 ```sh
