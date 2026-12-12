@@ -2483,12 +2483,12 @@ p.ticket-heading-kind { margin: .25rem 0; }
 
 .ticket-attachments { margin-block: 1rem; min-width: 0; }
 .ticket-attachments-heading {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   column-gap: .75rem;
 }
-.ticket-attachments-heading > .retained-read-status { justify-self: start; }
+.ticket-attachments-heading > .retained-read-status { column-gap: .2rem; }
 .attachment-list { display: grid; gap: .65rem; padding: 0; list-style: none; }
 .attachment-list li { display: grid; justify-items: start; gap: .25rem; overflow-wrap: anywhere; }
 .attachment-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; }
