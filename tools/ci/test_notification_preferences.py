@@ -77,7 +77,7 @@ import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
 from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, EVENTS_ACTION, migrate, postgres_engine
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, REVIEW_RECIPIENT, migrate, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -1321,8 +1321,8 @@ class StorageReplayTest(unittest.TestCase):
         self.assertNotIn(SCHEMA_REVISION_TABLE, imported)
         target_engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
         self.addCleanup(target_engine.dispose)
-        self.assertEqual(migrate(target_engine)["recorded_revision"], EVENTS_ACTION)
-        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], EVENTS_ACTION)
+        self.assertEqual(migrate(target_engine)["recorded_revision"], REVIEW_RECIPIENT)
+        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], REVIEW_RECIPIENT)
 
         owner, signed_id = self.board.login(self.postgres_app(dsn), "Avery")
         task = self.board.action(owner, "task", query_string={"id": "T-1"})["task"]
