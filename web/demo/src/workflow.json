@@ -1637,6 +1637,12 @@
     "deadline": null,
     "deadline_missed": false,
     "description": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+    "feedback": {
+      "can_submit": false,
+      "enabled": false,
+      "question": null,
+      "responses": []
+    },
     "goal_id": "G-21",
     "health_status": "on_track",
     "idle_advance": {
@@ -2265,6 +2271,12 @@
             "task_id": 6
           }
         ],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "knowledge_stages": [
           {
@@ -2569,6 +2581,12 @@
         "can_tag_decision_record": false,
         "checklist": [],
         "done_locked": true,
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:52:40+00:00",
@@ -2744,6 +2762,12 @@
         "can_tag_decision_record": false,
         "checklist": [],
         "done_locked": true,
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:59:00+00:00",
@@ -3050,6 +3074,12 @@
         "can_tag_decision_record": false,
         "checklist": [],
         "done_locked": true,
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:57:40+00:00",
@@ -3395,6 +3425,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T06:03:00+00:00",
@@ -3595,6 +3631,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T06:03:40+00:00",
@@ -3733,6 +3775,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": {
           "deadline": null,
           "keep_exploring": true,
@@ -3988,6 +4036,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:45:40+00:00",
@@ -4188,6 +4242,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:45:20+00:00",
@@ -4293,6 +4353,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:47:00+00:00",
@@ -4485,6 +4551,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:48:20+00:00",
@@ -4664,6 +4736,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:49:40+00:00",
@@ -4867,6 +4945,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:50:00+00:00",
@@ -4975,6 +5059,12 @@
         "can_stage_knowledge": false,
         "can_tag_decision_record": false,
         "checklist": [],
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:50:40+00:00",
@@ -5122,6 +5212,12 @@
         "can_tag_decision_record": false,
         "checklist": [],
         "done_locked": true,
+        "feedback": {
+          "can_submit": false,
+          "enabled": false,
+          "question": null,
+          "responses": []
+        },
         "goal": null,
         "last_activity": {
           "at": "2026-11-24T05:51:20+00:00",
