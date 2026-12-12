@@ -200,6 +200,11 @@ class SenderScope:
         return (*self.binding(db, owner=owner), revision)
 
 
+def saved_binding(saved):
+    """Return the journal fields in SenderScope.binding order."""
+    return tuple(saved[key] for key in ("ledger", "board", "server", "recipient", "owner", "app"))
+
+
 def _latest(db):
     return db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
 
@@ -336,7 +341,7 @@ class ManagedReadySender:
             raise _QuietInboxDeferred
 
     def _check_binding(self, saved, current):
-        if current != tuple(saved[key] for key in ("ledger", "board", "server", "recipient", "owner", "app")):
+        if current != saved_binding(saved):
             raise ValueError("Managed Ready sender scope changed.")
 
     def _check_history(self, saved, ledger_tip=0):
@@ -387,10 +392,13 @@ class ManagedReadySender:
                 return ready if self._receipt_allows_attempt(event, owner) else None
         return None
 
-    def _receipt_allows_attempt(self, event, owner):
-        receipt = self.db.execute(
+    def _ready_receipt(self, event):
+        return self.db.execute(
             "SELECT recipient, acceptance FROM wake_log WHERE source_event_id = ?", (event,),
         ).fetchone()
+
+    def _receipt_allows_attempt(self, event, owner):
+        receipt = self._ready_receipt(event)
         return receipt is None or (receipt["recipient"] == owner and receipt["acceptance"] == "pending")
 
     def _expire_sampled_attempt(self, saved, now):
@@ -623,9 +631,7 @@ class ManagedReadySender:
             return "waiting", None
         event = row["event_id"]
         with tasks_storage.read(self.db):
-            receipt = self.db.execute(
-                "SELECT recipient, acceptance FROM wake_log WHERE source_event_id = ?", (event,),
-            ).fetchone()
+            receipt = self._ready_receipt(event)
         if self.event_id is not None and receipt is None:
             return "pilot_event_unavailable", event
         if receipt is not None:
