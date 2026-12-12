@@ -394,10 +394,10 @@ class InboxWakeTest(service.BackendTestCase):
             items = self.snapshot()
         self.assertEqual([(item.key, item.source_event) for item in items], [("ready:18", 18), ("ready:19", 19)])
         summary = inbox_event_summary(items, project="T", board_url=BOARD + "/")
-        link = f"[Feedback received]({BOARD}/#event-17-log)"
+        link = f"[Feedback received]({BOARD}/activity/events/17)"
         bounded_reason = f"{reason} " + "x" * (118 - len(reason)) + "…"
         self.assertIn(f"T-1 ({link}) (Previously Parked: {bounded_reason}), T-2.", summary)
-        self.assertNotIn("#event-18-log", summary)
+        self.assertNotIn("/activity/events/18", summary)
         self.assertNotIn("Private feedback text", summary)
         self.assertNotIn("sample.test", summary)
         self.assertNotIn("Feedback received", inbox_event_summary(items, project="T"))
@@ -416,7 +416,7 @@ class InboxWakeTest(service.BackendTestCase):
         self.assertEqual([(item.key, item.source_event, item.due_at) for item in items],
                          [("feedback:21", None, NOW), ("ask:22", None, None)])
         summary = inbox_event_summary(items, project="T", board_url=BOARD)
-        self.assertIn(f"T-1 ([Feedback recheck due]({BOARD}/#event-21-log)), T-2.", summary)
+        self.assertIn(f"T-1 ([Feedback recheck due]({BOARD}/activity/events/21)), T-2.", summary)
         self.assertNotIn("Private response", summary)
         self.assertNotIn("Feedback received", summary)
         self.assertNotIn("Feedback recheck due", inbox_event_summary(items, project="T"))
