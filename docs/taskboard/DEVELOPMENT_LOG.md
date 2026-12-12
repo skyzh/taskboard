@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 06:00–12:00 UTC · Signed relationship commands.** Update the service before using the new CLI and MCP tools. On a disposable ticket, [create a follow-up](INTERFACE-PARITY.md#manage-relationships-from-signed-clients) and check both directions. Removing the link should leave both tickets and their workflow states intact.
 
+- **December 12 · Event action index rollback.** The compatibility build still targets 0008. SQLite preserved the proposed 0009 receipt and a signed ticket in both startup modes. Verify the PostgreSQL replay and deploy this rollback build before moving index creation into a numbered migration.
+
 - **December 12, 06:00–12:00 UTC · Directional relationships.** Verify a compatible rollback build before installing 0008. Update clients to distinguish peer requests, manual links and actual waits. The signed creation and removal paths and both Knowledge graph views passed 21 cases on each database. Browser and CLI integration remain separate.
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
