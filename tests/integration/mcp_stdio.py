@@ -1197,11 +1197,12 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_done_evidence_is_project_scoped(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        dsn = os.environ.get("TASKBOARD_MCP_TEST_POSTGRES_DSN")
         with TemporaryDirectory(prefix="taskboard-mcp-done-") as temporary:
             folder = Path(temporary)
-            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), postgres_dsn=dsn) as mounted:
                 origin, cookie, database, environment = mounted
-                seed(python, ROOT, origin, cookie, database)
+                seed(python, ROOT, origin, cookie, database, postgres_dsn=dsn)
                 document = io_action(origin, "project-advanced-settings", cookie=cookie, query={"project": "COURSE"})
                 io_action(origin, "set-project-advanced-settings", cookie=cookie, data={
                     "project": "COURSE", "revision": str(document["revision"]),
@@ -1223,6 +1224,43 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                         saved = io_action(origin, "task", cookie=cookie, query={"id": ticket})["task"]
                         self.assertEqual(saved["state"], "done")
                         self.assertEqual("done_evidence" in saved["context"], ticket == "COURSE-1")
+
+                    sam = human_session(origin, "Sam")
+                    for via_mcp in (True, False):
+                        created = io_action(origin, "create-task", cookie=cookie, data={
+                            "project": "COURSE", "title": "Check for a duplicate", "step": "Compare both reports.",
+                        })
+                        ticket = created["key"]
+                        ask = io_action(origin, "raise-attention", cookie=cookie, data={
+                            "id": ticket, "reason": "Which report should we retain?", "recipient_name": "Sam",
+                            "options": '["Original"]', "request_key": f"retain-{ticket}",
+                        })
+                        read_json(origin, MOUNT + f"/api/v1/notifications/requests/{ask['id']}/answer",
+                                  cookie=sam, headers={"Origin": origin}, data={"selected_choices": ["Original"]})
+                        ref = f"ask:{ask['id']}"
+                        evidence = {"verified_by": "Compared both reports.", "remaining": "None"}
+                        reason = "Duplicate of the original."
+                        draft = {"ticket": ticket, "reason": reason, **evidence}
+                        denied = await owner.call_tool("taskboard_close", draft)
+                        self.assertTrue(denied.is_error)
+                        self.assertIn(ref, denied.content[0].text)
+                        note = "Retained the original report."
+                        if via_mcp:
+                            logged = await owner.call_tool("taskboard_log", {
+                                "ticket": ticket, "note": note, "response_ref": ref, "disposition": "action",
+                            })
+                            self.assertFalse(logged.is_error, logged.content)
+                            closed = await owner.call_tool("taskboard_close", draft)
+                            self.assertFalse(closed.is_error, closed.content)
+                        else:
+                            cli_success(python, ROOT, environment, "log", ticket, note,
+                                        "--response-ref", ref, "--disposition", "action")
+                            cli_success(python, ROOT, environment, "close", ticket, reason,
+                                        "--verified-by", evidence["verified_by"], "--remaining", evidence["remaining"])
+                        history = io_action(origin, "task-activity", cookie=cookie, query={"id": ticket})["items"]
+                        self.assertEqual(history[0]["context"]["done_evidence"], evidence)
+                        self.assertEqual(history[1]["context"]["response_acknowledgment"],
+                                         {"response_ref": ref, "disposition": "action"})
 
     async def test_checklist_round_trip_uses_signed_permissions_and_stable_positions(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()

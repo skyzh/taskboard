@@ -147,6 +147,34 @@ class TasksTest(unittest.TestCase):
         ])
         self.assertTrue(all(not item.kwargs for item in invoke.call_args_list[1::2]))
 
+    def test_signed_response_and_close_forward_evidence(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        for command, action, fields in (
+            (["log", "T-8", "Updated the report.", "--response-ref", "feedback:42", "--disposition", "action"],
+             "record-activity", {"id": "T-8", "note": "Updated the report.", "response_ref": "feedback:42",
+                                 "disposition": "action", "details": ""}),
+            (["close", "T-8", "Duplicate.", "--related", "T-7", "--verified-by", "Compared both reports.",
+              "--remaining", "Sam owns T-7.", "--force", "--force-reason", "Confirmed with Sam."],
+             "close-task", {"id": "T-8", "reason": "Duplicate.", "related": "T-7", "verified_by": "Compared both reports.",
+                            "remaining": "Sam owns T-7.", "force": True, "force_reason": "Confirmed with Sam."}),
+        ):
+            with self.subTest(command=command), patch.dict("os.environ", {}, clear=True), patch(
+                "taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {"receipt": "Saved."}],
+            ) as invoke, redirect_stdout(StringIO()):
+                self.assertEqual(main(["--shared", *command]), 0)
+                invoke.assert_called_with(action, fields, write=True)
+
+    def test_response_requires_a_pair_on_shared_activity(self):
+        pair = ("--response-ref", "ask:4", "--disposition", "handoff")
+        for flags in (pair[:2], pair[2:], (*pair, "--decision"), (*pair, "--checkpoint"),
+                      ("--response-ref", "decision:0", "--disposition", "decline"), (*pair[:3], "other")):
+            with self.subTest(flags=flags), redirect_stderr(StringIO()), patch(
+                "taskboard_cli.shared.SharedBoard.invoke",
+            ) as invoke, self.assertRaises(SystemExit) as stopped:
+                main(["--shared", "log", "T-8", "Sam owns the follow-up.", *flags])
+            self.assertEqual(stopped.exception.code, 2)
+            invoke.assert_not_called()
+
     def test_signed_relationships_use_explicit_origins_and_outgoing_ids(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         for command, action, fields in (

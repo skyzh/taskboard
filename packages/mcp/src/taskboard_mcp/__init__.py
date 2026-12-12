@@ -1117,10 +1117,17 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket, note: Note, details: Details | None = None,
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: ForcePeerWrite = False, force_reason: PeerWriteReason | None = None,
+        response_ref: Annotated[str, Field(
+            pattern=r"^(ask|decision|feedback):[1-9][0-9]*$",
+            description="Cite ask:ID (attention request), decision:EVENT (answer) or feedback:EVENT.",
+        )] | None = None,
+        disposition: Literal["action", "handoff", "decline"] | None = None,
     ) -> dict[str, Any]:
-        """Record Activity on a ticket or an active Knowledge entry without advancing work."""
+        """Log ticket or Knowledge Activity. For a response, supply both fields and explain the outcome in note."""
+        if (response_ref is None) != (disposition is None):
+            raise ValueError("Use response_ref and disposition together.")
         return ticket_write("record-activity", id=ticket, note=note, details=details, url=url, label=label,
-                            force=force or None, force_reason=force_reason)
+                            response_ref=response_ref, disposition=disposition, force=force or None, force_reason=force_reason)
 
     @server.tool(annotations=write)
     def taskboard_checkpoint(
@@ -1555,9 +1562,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         url: EvidenceUrl | None = None, label: EvidenceLabel | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
         force_text_reason: ForceTextReason | None = None,
+        verified_by: str | None = None, remaining: str | None = None,
     ) -> dict[str, Any]:
-        """Close unfinished work with a reason and optional related ticket."""
+        """Close unfinished work with a reason, optional related ticket and any required verification and follow-up."""
         return ticket_write("close-task", id=ticket, reason=reason, related=related, url=url, label=label,
+                            verified_by=verified_by, remaining=remaining,
                             force=force or None, force_reason=force_reason, force_text=force_text or None,
                             force_text_reason=force_text_reason)
 

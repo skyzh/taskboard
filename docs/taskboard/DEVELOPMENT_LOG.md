@@ -12,7 +12,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Opening Ready offers.** After the server update, if Start says to open an offer, run the displayed `tasks --shared next --wake-member` command and use the Start command it returns. Verify that both actions appear on the same Ready wake in history. Existing clients and schedules need no changes.
 
-- **December 12, 18:00–24:00 UTC · Agent Done evidence.** Existing and new projects stay off by default. After the server update, managers can [opt in one project and verify or reverse the setting](ADVANCED-SETTINGS.md#agent-done-evidence). Update the CLI, MCP adapter and skill before opting in. Agent API callers supply `verified_by` and `remaining` on Done. Saved schedules and mandatory verifier policies stay unchanged.
+- **December 12, 18:00–24:00 UTC · Agent Done evidence.** Existing and new projects stay off by default. After the server update, managers can [opt in one project and verify or reverse the setting](ADVANCED-SETTINGS.md#agent-done-evidence). Update the CLI, MCP adapter and skill before opting in. Agent API callers supply `verified_by` and `remaining` on Done and Closed. Owners use [one Activity entry per response](ADVANCED-SETTINGS.md#agent-done-evidence) to record action, handoff or decline. Saved schedules and mandatory verifier policies stay unchanged.
 
 - **December 12, 18:00–24:00 UTC · Parked handoffs.** After the server update, CLI and API callers editing just the parking reason retain existing evidence. Follow the [Park example](../../skills/taskboard/SKILL.md#work-the-ticket) and check the note, links and return time with `tasks show`. Earlier dropped links can be supplied again. No settings or schedule changes are needed.
 

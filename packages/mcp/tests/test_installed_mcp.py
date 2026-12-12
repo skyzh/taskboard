@@ -309,6 +309,29 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
                 await server.call_tool("taskboard_set_raft_channel", {"project": "COURSE", **options})
                 invoke.assert_called_once_with("raft-channel-set", {"project": "COURSE", "channel_id": expected}, write=True)
 
+    async def test_response_and_close_evidence(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        with patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
+            for ref, disposition, note in (
+                ("ask:4", "handoff", "Sam owns the report."),
+                ("decision:32", "decline", "The requested format is unavailable."),
+                ("feedback:42", "action", "Updated the report."),
+            ):
+                fields = {"note": note, "response_ref": ref, "disposition": disposition}
+                await server.call_tool("taskboard_log", {"ticket": "T-8", **fields})
+                invoke.assert_called_with("record-activity", {"id": "T-8", **fields}, write=True)
+            close = {"reason": "Duplicate.", "related": "T-7", "verified_by": "Compared both reports.",
+                     "remaining": "Sam owns T-7.", "force": True, "force_reason": "Confirmed with Sam."}
+            await server.call_tool("taskboard_close", {"ticket": "T-8", **close})
+            invoke.assert_called_with("close-task", {"id": "T-8", **close}, write=True)
+
+        with patch.object(board, "invoke") as invoke:
+            for partial in ({"response_ref": "ask:4"}, {"disposition": "handoff"}):
+                with self.subTest(partial=partial), self.assertRaisesRegex(ToolError, "together"):
+                    await server.call_tool("taskboard_log", {"ticket": "T-8", "note": "Sam owns it.", **partial})
+            invoke.assert_not_called()
+
     async def test_set_raft_channel_rejects_ambiguous_changes_before_invoking(self):
         board = SharedBoard("tasks-board")
         server = build_server(board)

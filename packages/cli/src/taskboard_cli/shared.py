@@ -485,7 +485,7 @@ def shared_write(board, args, *, context):
         data.update(id=task_ref(args.id), wait_event_id=args.wait_event_id, note=args.note, url=args.url, label=args.label)
     elif command == "close":
         action = "close-task"
-        data.update(id=task_ref(args.id), reason=args.note)
+        data.update(id=task_ref(args.id), reason=args.note, verified_by=args.verified_by, remaining=args.remaining)
         if args.related is not None:
             data["related"] = task_ref(args.related)
     elif command == "edit":
@@ -617,6 +617,8 @@ def shared_write(board, args, *, context):
                 action = "record-checkpoint"
                 if key := getattr(args, "wait_review_key", None):
                     data["wait_review_key"] = key
+            elif args.response_ref:
+                data.update(response_ref=args.response_ref, disposition=args.disposition)
         elif command == "transfer":
             action = "handoff"
             if context.get("handoff_recipient_lookup") is True and not is_stable_person_id(args.dri, None):
