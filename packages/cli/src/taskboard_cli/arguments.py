@@ -192,7 +192,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     ask_scope = requested_asks.add_mutually_exclusive_group()
     ask_scope.add_argument("--project", type=nonblank, help="Limit results to one project.")
     ask_scope.add_argument("--scope", choices=("all",), help="Read across visible projects.")
-    requested_asks.add_argument("--cue-key", type=nonblank, help="Exact ask recheck key from signed Inbox.")
+    requested_asks.add_argument("--cue-key", type=nonblank, help="Exact Ask or Feedback recheck key from signed Inbox.")
     shared_asks = commands.add_parser("shared-asks", help="Read Questions and Decisions on visible tickets as JSON.")
     shared_ask_scope = shared_asks.add_mutually_exclusive_group()
     shared_ask_scope.add_argument("--project", type=nonblank, help="Limit results to one project.")
@@ -210,9 +210,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     team_asks.add_argument("--limit", type=int, help="Results per page (1–100).")
     team_asks.add_argument("--before", type=nonblank, help="next_cursor from the previous page.")
     team_asks.add_argument("--count", action="store_true", help="Include a count of remaining visible rows.")
-    ask_ack = commands.add_parser("ask-recheck-ack", help="Acknowledge one due sender-side ask recheck.")
+    ask_ack = commands.add_parser("ask-recheck-ack", help="Acknowledge one due Ask or Feedback recheck.")
     ask_ack.add_argument("cue_key", type=nonblank)
-    ask_defer = commands.add_parser("ask-recheck-defer", help="Defer one due sender-side ask recheck.")
+    ask_defer = commands.add_parser("ask-recheck-defer", help="Defer one due Ask or Feedback recheck.")
     ask_defer.add_argument("cue_key", type=nonblank)
     ask_expiry = ask_defer.add_mutually_exclusive_group(required=True)
     ask_expiry.add_argument("--minutes", type=nonblank, help="Positive duration in minutes.")
@@ -228,6 +228,27 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     cancel_attention = commands.add_parser("cancel-attention", help="Cancel a Question or FYI you sent.")
     cancel_attention.add_argument("id", type=task_id, metavar="TICKET")
     cancel_attention.add_argument("request_id", type=int, help="Exact request ID from sent-requests.")
+
+    set_feedback = commands.add_parser(
+        "set-feedback", help="Open or close optional feedback on a ticket or Goal you own.",
+        epilog="Example: ./tasks --shared set-feedback T-123 --enable --question 'What should we improve?'",
+    )
+    set_feedback.add_argument("id", type=task_id, metavar="TICKET")
+    feedback_state = set_feedback.add_mutually_exclusive_group(required=True)
+    feedback_state.add_argument("--enable", dest="enabled", action="store_true", help="Invite optional feedback.")
+    feedback_state.add_argument("--disable", dest="enabled", action="store_false", help="Close the feedback prompt.")
+    set_feedback.add_argument("--question", type=nonblank, help="Optional question for an enabled prompt.")
+
+    submit_feedback = commands.add_parser(
+        "submit-feedback", help="Leave optional feedback on a ticket or Goal with an open prompt.",
+        description=("Feedback saves immediately. A blocking Decision or required wait stays in place until resolved. "
+                     "A ticket dependency clears when its prerequisite completes."),
+        epilog="Use resolve-ask or resolve-question for a reply to a directed request.",
+    )
+    submit_feedback.add_argument("id", type=task_id, metavar="TICKET")
+    submit_feedback.add_argument("answer", type=nonblank, help="Feedback to save on the ticket.")
+    submit_feedback.add_argument("--request-key", type=nonblank, required=True,
+                                 help="Unique key for this submission. Reuse it with the same answer on retry.")
 
     decision_delivery = commands.add_parser("decision-delivery", help="Read the current delivery route for a decision you requested as JSON.")
     decision_delivery.add_argument("id", type=task_id, metavar="TICKET")
@@ -1168,6 +1189,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             args.mode = "offline" if operator else "shared"
     if args.command == "wait" and args.mode == "shared" and (args.prerequisite_ticket is not None or args.force_delivery):
         parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
+    if args.command == "set-feedback" and not args.enabled and args.question is not None:
+        parser.error("Use --question with --enable.")
     if args.command == "wait" and args.wait_attempt is not None:
         if args.mode != "shared" or args.wait_attempt < 1:
             parser.error("Use --wait-attempt with --shared and a positive event ID.")
@@ -1263,7 +1286,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal", "transfer-goal-owner",
         "ready-wake-history", "recurring-list", "reminder-list",
         "resolve-ask", "resolve-question", "requested-asks", "shared-asks", "team-asks", "ask-recheck-ack", "ask-recheck-defer",
-        "sent-requests", "cancel-attention", "edit-fyi",
+        "sent-requests", "cancel-attention", "edit-fyi", "set-feedback", "submit-feedback",
         "decision-delivery", "fyi-revisions",
         "my-activity",
     } and args.mode != "shared":

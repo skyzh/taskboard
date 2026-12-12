@@ -380,6 +380,44 @@ class InboxWakeTest(service.BackendTestCase):
         with self.assertRaises(ValueError):
             inbox_event_summary(())
 
+    def test_ready_feedback_preview_links_only_the_feedback_event(self):
+        reason = "Wait for the export."
+        works = [
+            {"kind": "ready", "key": "T-1", "source_event": 18, "feedback_event": 17, "note": "Private feedback text",
+             "feedback_previous_park_reason": f"{reason}\nhttps://sample.test/park " + "x" * 140},
+            {"kind": "ready", "key": "T-2", "source_event": 19},
+        ]
+        with patch.object(BoardQueries, "mixed_inbox_work", return_value=(works, [])):
+            items = self.snapshot()
+        self.assertEqual([(item.key, item.source_event) for item in items], [("ready:18", 18), ("ready:19", 19)])
+        summary = inbox_event_summary(items, project="T", board_url=BOARD + "/")
+        link = f"[Feedback received]({BOARD}/#event-17-log)"
+        bounded_reason = f"{reason} " + "x" * (118 - len(reason)) + "…"
+        self.assertIn(f"T-1 ({link}) (Previously Parked: {bounded_reason}), T-2.", summary)
+        self.assertNotIn("#event-18-log", summary)
+        self.assertNotIn("Private feedback text", summary)
+        self.assertNotIn("sample.test", summary)
+        self.assertNotIn("Feedback received", inbox_event_summary(items, project="T"))
+        compact = summary.replace(f" (Previously Parked: {bounded_reason})", "")
+        with patch("taskboard_server.inbox_wake._MAX_SUMMARY", len(compact.encode("utf-16-le")) // 2):
+            self.assertEqual(inbox_event_summary(items, project="T", board_url=BOARD), compact)
+
+    def test_feedback_recheck_preview_links_without_exposing_the_response(self):
+        works = [
+            {"kind": "ask_recheck", "key": "T-1", "wake_key": "feedback:21", "source_event": None,
+             "feedback_recheck_event": 21, "due_at": NOW, "note": "Private response"},
+            {"kind": "ask_recheck", "key": "T-2", "wake_key": "ask:22", "source_event": None},
+        ]
+        with patch.object(BoardQueries, "mixed_inbox_work", return_value=(works, [])):
+            items = self.snapshot()
+        self.assertEqual([(item.key, item.source_event, item.due_at) for item in items],
+                         [("feedback:21", None, NOW), ("ask:22", None, None)])
+        summary = inbox_event_summary(items, project="T", board_url=BOARD)
+        self.assertIn(f"T-1 ([Feedback recheck due]({BOARD}/#event-21-log)), T-2.", summary)
+        self.assertNotIn("Private response", summary)
+        self.assertNotIn("Feedback received", summary)
+        self.assertNotIn("Feedback recheck due", inbox_event_summary(items, project="T"))
+
     def test_summary_budget_counts_utf16_units_at_transport_boundary(self):
         items = tuple(InboxWakeItem("ready", f"T-{index}", f"ready:{index}",
                                     title="🚀" * 72, blocker_ticket=f"T-{index + 3}", checklist_blocker=True)

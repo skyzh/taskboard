@@ -58,7 +58,8 @@ def read_plan(db, board, recipient, project, *, at, guidance, cue_key=None, bloc
         if source is None:
             continue
         prompt = guidance.project_prompt(db, project, tasks_guidance.APP_DELIVERY)["prompt"]
-        text = inbox_event_summary((replace(item, title=source["title"]),), project=project, guidance=prompt)
+        text = inbox_event_summary((replace(item, title=source["title"]),), project=project, guidance=prompt,
+                                   board_url=board if item.kind == "ready" and item.feedback_event is not None else None)
         return {
             "board": board,
             "project": project,

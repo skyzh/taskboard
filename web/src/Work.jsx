@@ -15,6 +15,7 @@ import { MergeQueue } from './MergeQueue.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { RecordGraph, RecordRelationships, recordGraphHref, useTicketRelationships } from './RecordGraph.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
+import RecordFeedback from './RecordFeedback.jsx'
 import { GoalReviewCadence } from './Schedules.jsx'
 import RecurringRuns, { RecurringRunList } from './RecurringRuns.jsx'
 import Kanban from './Kanban.jsx'
@@ -871,6 +872,8 @@ export function TaskDetail({ id, revision, session, onChanged,
           {task && <>
             {signedIn && <SentAttentionRequests key={`sent:${id}:${session.data.actor.id}`}
               ticket={task.key || id} revision={revision} />}
+            {!preview && <RecordFeedback key={`feedback:${id}:${viewerId || ''}`} recordKey={task.key || id}
+              feedback={record.feedback} signedIn={signedIn} onChanged={onChanged} />}
             {record.goal?.tickets.length > 0 && (
               <section className="ticket-goal-work" aria-labelledby={`goal-work-${id}`}>
                 <h2 id={`goal-work-${id}`}>Linked work for this goal</h2>

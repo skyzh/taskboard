@@ -2091,6 +2091,10 @@ def current_summary(task):
 
 
 def event_label(action, context=None):
+    if "ticket_feedback" in (context or {}):
+        return "Feedback received"
+    if "feedback_prompt" in (context or {}):
+        return "Feedback settings updated"
     if action == "update" and "closure" in (context or {}):
         return "Closed"
     if (context or {}).get("recurrence_disabled"):

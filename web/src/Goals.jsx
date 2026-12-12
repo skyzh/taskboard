@@ -15,6 +15,7 @@ import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { manualRelationshipRows, RecordGraph, RecordRelationships, recordGraphHref } from './RecordGraph.jsx'
+import RecordFeedback from './RecordFeedback.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
@@ -427,6 +428,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
             <GoalEvidenceDate evidence={goal.assessment} label="Assessed" detail />}
         </ReportGoalHealth>
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
+        <RecordFeedback recordKey={goal.ticket} feedback={goal.feedback} signedIn={signedIn} onChanged={onChanged} />
         {(graphHref || relationships.length > 0) && <RecordRelationships relationships={relationships}
           graphHref={graphHref}>
           {workDependencies}

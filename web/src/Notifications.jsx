@@ -47,7 +47,7 @@ const workLabels = {
   shared_ready: 'Unassigned Ready work',
 }
 
-function InboxWork({ items }) {
+function InboxWork({ items, project }) {
   if (items.length === 0) return null
   return (
     <ul className="event-list" aria-label="Next actionable work" role="list">
@@ -55,7 +55,9 @@ function InboxWork({ items }) {
         <li className="event-row" key={item.kind}>
           <p className="event-ticket"><TaskLink id={item.id} reference={item.key} title={item.title} /></p>
           <p className="event-meta">
-            <span>{workLabels[item.kind]}</span>
+            {item.kind === 'ready' && item.feedback_event
+              ? <BoardLink href={projectHref(eventHref(item.feedback_event), project)}>Feedback received</BoardLink>
+              : <span>{workLabels[item.kind]}</span>}
             {item.priority && <TaskPriority priority={item.priority} short />}
           </p>
           {item.kind === 'goal_timed' && <p>After checking the reminder, open the goal, select Edit ticket, and choose Clear reminder.</p>}
@@ -123,7 +125,7 @@ function AgentInboxWork({ revision, owner, project, onChanged }) {
 
   return <>
     {work.error?.status !== 404 && <ResourceStatus resource={work} label="next actionable work" />}
-    <InboxWork items={actionable} />
+    <InboxWork items={actionable} project={project} />
     {work.data?.goal_review_prompt && !reviewTickets.size && <>
       <h3>Goal review</h3>
       <Markdown text={work.data.goal_review_prompt.prompt} />

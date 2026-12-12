@@ -529,6 +529,52 @@ test('Goal detail retains both Goal Watch controls during refresh', () => {
   }
 })
 
+test('Ticket and Goal details show opted-in feedback with scoped replies and saved receipts', () => {
+  const taskPath = '/tasks/T-7'
+  const goalPath = '/tasks/T-7/goal'
+  const task = { id: 7, key: 'T-7', title: 'Review the result', state: 'done' }
+  const goal = { goal_id: 'G-1', ticket: task.key, project: 'T', title: task.title, state: 'open' }
+  const feedback = {
+    enabled: true, question: 'What should change?', can_submit: true,
+    responses: [{
+      id: 41, author: 'Avery', at: '2026-12-12T02:00:00Z',
+      question: 'What was missing?', answer: 'Another example would help.',
+    }],
+  }
+  function ticketDetail(data, signedIn) {
+    fixture.resources[taskPath] = { data: { task, sources: [], workers: [], checklist: [], feedback: data } }
+    return React.createElement(TaskDetail, { id: task.key, session: {
+      data: { actor: { id: 'Sam', kind: signedIn ? 'human' : 'portal' } },
+    } })
+  }
+  function goalDetail(data, signedIn) {
+    fixture.resources[goalPath] = { data: { goal: { ...goal, feedback: data } } }
+    return React.createElement(Goals, { ticket: task.key, project: 'T', signedIn })
+  }
+  try {
+    for (const detail of [ticketDetail, goalDetail]) {
+      const signed = renderToStaticMarkup(detail(feedback, true))
+      assert.match(signed, /What should change\?/)
+      assert.match(signed, /Feedback is saved on this record for its owner/)
+      assert.match(signed, /class="ownership-form ask-reply-form"/)
+      assert.match(signed, />Send feedback<\/button>/)
+      assert.match(signed, /Recorded feedback.*Avery.*What was missing\?.*Another example would help\./)
+      const portal = renderToStaticMarkup(detail(feedback, false))
+      assert.match(portal, /Another example would help\./)
+      assert.doesNotMatch(portal, /Send feedback/)
+      const disabled = renderToStaticMarkup(detail({ ...feedback, enabled: false }, true))
+      assert.match(disabled, /Another example would help\./)
+      assert.doesNotMatch(disabled, /Send feedback|What should change\?/)
+      const ineligible = renderToStaticMarkup(detail({ ...feedback, can_submit: false }, true))
+      assert.doesNotMatch(ineligible, /Send feedback/)
+      assert.doesNotMatch(renderToStaticMarkup(detail(null, true)), /<h2[^>]*>Feedback<\/h2>/)
+    }
+  } finally {
+    delete fixture.resources[taskPath]
+    delete fixture.resources[goalPath]
+  }
+})
+
 test('Reports Watching distinguishes Ticket and Goal delivery in the same watched work list', () => {
   const tasks = [
     { id: 7, key: 'T-7', title: 'Quiet watch', state: 'ready', watch_mode: 'summary_only' },
@@ -1732,6 +1778,21 @@ test('Inbox keeps dated and standing goals after actionable work and every loade
     assert.match(standing, /aria-label="Standing goals".*href="#task-COURSE-7">Standing goal<\/a>/)
     assert.doesNotMatch(standing, /<time/)
   }
+})
+
+test('Agent Inbox links feedback-caused Ready work to the saved response', () => {
+  fixture.state = []
+  fixture.pages = { '/notifications/inbox': { data: { items: [] } } }
+  const path = '/notifications/work?project=T&refresh_guidance=true'
+  const session = { data: { actor: { id: 'Avery', kind: 'agent' } } }
+  const render = item => {
+    fixture.resources = { [path]: { data: { items: [item] } } }
+    return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
+  }
+  const work = { kind: 'ready', id: 1, key: 'T-1', title: 'Review the sample' }
+  assert.match(render({ ...work, feedback_event: 27 }), /href="#event-27-log\?project=T"[^>]*>Feedback received<\/a>/)
+  assert.match(render(work), /Ready to start/)
+  assert.doesNotMatch(render({ ...work, kind: 'in_progress', feedback_event: 27 }), /Feedback received/)
 })
 
 test('Inbox handles dated goals as its only content and accepts older work responses', () => {

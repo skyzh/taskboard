@@ -333,8 +333,10 @@ def build_server(board: SharedBoard) -> MCPServer:
         params = {"project": project, "scope": scope,
                   "for_wake": str(for_wake).lower() if for_wake is not None else None,
                   "refresh_guidance": str(refresh_guidance).lower() if refresh_guidance is not None else None}
-        if board.invoke("context").get("timed_ask_rechecks") is True:
-            params["timed_ask_rechecks"] = "true"
+        context = board.invoke("context")
+        for flag in ("timed_ask_rechecks", "feedback_rechecks"):
+            if context.get(flag) is True:
+                params[flag] = "true"
         return board.invoke("my-next", {key: value for key, value in params.items() if value is not None})
 
     @server.tool(annotations=read_only)
@@ -1225,7 +1227,7 @@ def build_server(board: SharedBoard) -> MCPServer:
     def taskboard_requested_asks(
         project: Project | None = None,
         scope: ProjectScope | None = None,
-        cue_key: Annotated[str, Field(min_length=1, max_length=64, description="Exact ask recheck key from signed Inbox.")] | None = None,
+        cue_key: Annotated[str, Field(min_length=1, max_length=64, description="Exact Ask or Feedback recheck key from signed Inbox.")] | None = None,
     ) -> dict[str, Any]:
         """Read your pending attention and decision requests, or one exact recheck."""
         if project is not None and (scope is not None or not project.strip()):
