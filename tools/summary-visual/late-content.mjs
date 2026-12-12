@@ -135,7 +135,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     assert.equal(await personalRow.count(), 0)
     await checkFocusAndOverflow(reportFilter)
     allSummary.release()
-    await page.getByRole('button', { name: 'Retry', exact: true }).waitFor()
+    await page.locator('.reports-summary').getByRole('button', { name: 'Retry', exact: true }).waitFor()
     assert.equal(await personalRow.count(), 0)
   } finally {
     await activeSummary.clear()
