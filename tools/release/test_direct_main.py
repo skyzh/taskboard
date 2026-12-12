@@ -819,6 +819,11 @@ def page(field, *items):
 
 
 class MainCIWatcherTest(unittest.TestCase):
+    recovered = (
+        (48955368826, "T-4953", "2941564de0a8cbdf9a223dff5f23e8a1f5a731af", 77546),
+        (48959698104, "T-4962", "bd5038cab0fb91e7b2f349755eb3c8154b39c50c", 77671),
+    )
+
     def setUp(self):
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -848,7 +853,7 @@ class MainCIWatcherTest(unittest.TestCase):
             if key in self.jobs_missing:
                 return page("jobs")
             return page("jobs", {
-                "id": 60 + attempt, "name": "Portable checks", "head_sha": COMMIT,
+                "id": 60 + attempt, "name": "Portable checks", "head_sha": self.history[1]["head_sha"],
                 "status": "completed", "conclusion": "failure",
             })
         return self.history[attempt]
@@ -856,6 +861,9 @@ class MainCIWatcherTest(unittest.TestCase):
     def invoke(self, action, payload, *, write=False):
         if action == "context":
             return {"actor": {"id": "Beacon"}, "board": BOARD}
+        if action == "task":
+            self.assertEqual(payload["id"], self.activities[0][0])
+            return {"task": {"state": self.target_state}}
         if action == "search-activity":
             return {"items": [{"task_key": key, "id": row["id"]} for key, row in self.activities
                               if payload["q"] in row["note"]], "next_cursor": None}
@@ -873,12 +881,105 @@ class MainCIWatcherTest(unittest.TestCase):
 
     def add_activity(self, key, action, note, url, actor="Beacon"):
         self.activities.append((key, {
-            "id": len(self.activities) + 1, "actor": actor, "action": action, "note": note,
+            "id": (self.activities[-1][1]["id"] if self.activities else 0) + 1,
+            "actor": actor, "action": action, "note": note,
             "links": [{"label": "GitHub Actions attempt", "url": url}],
         }))
 
     def poll(self, *, dry_run=False, owner="Beacon", since=SINCE):
         return poll(self.read, self.invoke, self.state, since=since, board=BOARD, owner=owner, dry_run=dry_run)
+
+    def recovered_attempts(self, number, ticket, commit, receipt):
+        self.history = {
+            attempt: run(attempt, outcome, id=number, head_sha=commit,
+                         head_commit={"id": commit, "message": f"[{ticket}] Reviewed change"})
+            for attempt, outcome in ((1, "failure"), (2, "success"))
+        }
+        self.latest = [self.history[2]]
+        self.activities = [(ticket, {
+            "id": receipt, "task_key": ticket, "action": "done", "actor": "Prism",
+            "note": "Verified the release.", "details": f"Protected main {number} attempt 2 passed. Deployment verified.",
+        })]
+
+    def test_recovered_attempts_adopt_exact_receipts_and_append_only_later_failures(self):
+        for number, ticket, commit, receipt in self.recovered:
+            with self.subTest(run=number):
+                self.state = self.state.with_name(f"{number}.json")
+                self.writes.clear()
+                self.recovered_attempts(number, ticket, commit, receipt)
+                for preview in (True, False):
+                    results = self.poll(dry_run=preview)
+                    self.assertEqual([(r["run"], r["attempt"], r["action"], r["ticket"]) for r in results],
+                                     [(number, attempt, "adopt-existing", ticket) for attempt in (1, 2)])
+                    self.assertEqual(self.state.exists(), not preview)
+                saved = json.loads(self.state.read_text())
+                self.assertEqual(saved["attempts"], {str(number): 2})
+                self.assertEqual(saved["pending"], [])
+                self.assertEqual(self.poll(), [])
+                self.assertEqual(self.writes, [])
+                self.latest = [{**self.history[1], "run_attempt": 3}]
+                self.target_state = "done"
+                deferred, = self.poll()
+                self.assertEqual((deferred["ticket"], deferred["reason"]), (ticket, "owner_reopen_required"))
+                saved = json.loads(self.state.read_text())
+                self.assertEqual(saved["attempts"][str(number)], 2)
+                self.assertEqual(saved["incomplete"], [number])
+                self.assertEqual(self.writes, [])
+                self.target_state = "ready"
+                result, = self.poll()
+                self.assertEqual((result["attempt"], result["action"], result["ticket"]),
+                                 (3, "record-activity", ticket))
+                (action, payload), = self.writes
+                self.assertIs(payload["force"], True)
+                self.assertIn(f"run {number} attempt 3", payload["force_reason"])
+                self.assertIn(ticket, payload["force_reason"])
+                self.assertEqual((action, payload["id"], payload["url"]),
+                                 ("record-activity", ticket, f"{ACTIONS}/{number}/attempts/3"))
+                self.assertEqual(self.poll(), [])
+                self.assertEqual(len(self.writes), 1)
+
+    def test_recovered_attempts_reject_mismatched_commit_outcome_or_receipt_before_writing(self):
+        number, ticket, commit, receipt = self.recovered[0]
+        for field, wrong in (
+            ("head_sha", COMMIT), ("id", COMMIT), ("message", f"Mentions [{ticket}] late"),
+            ("details", f"1{number} attempt 2 passed."),
+            ("first", "success"), ("second", "failure"), ("receipt", receipt - 1),
+            ("task_key", "T-4962"), ("action", "log"), ("details", f"{number} attempt 1 passed."),
+        ):
+            with self.subTest(field=field):
+                self.recovered_attempts(number, ticket, commit, receipt)
+                if field == "head_sha":
+                    for attempt in self.history.values():
+                        attempt["head_sha"] = wrong
+                elif field in ("id", "message"):
+                    self.latest[0]["head_commit"][field] = wrong
+                elif field in ("first", "second"):
+                    self.history[1 if field == "first" else 2]["conclusion"] = wrong
+                else:
+                    self.activities[0][1]["id" if field == "receipt" else field] = wrong
+                for preview in (True, False):
+                    with self.assertRaises(ValueError):
+                        self.poll(dry_run=preview)
+                self.assertFalse(self.state.exists())
+                self.assertEqual(self.writes, [])
+
+    def test_closed_target_preserves_failure_before_recovery_without_blocking_other_runs(self):
+        number, ticket, _, _ = self.recovered[0]
+        self.recovered_attempts(*self.recovered[0])
+        self.poll()
+        self.history[3] = {**self.history[1], "run_attempt": 3}
+        self.latest = [{**self.history[1], "id": 42}, {**self.history[2], "run_attempt": 4}]
+        self.target_state = "done"
+        self.assertEqual([item["action"] for item in self.poll()], ["deferred", "create-task"])
+        self.assertEqual(json.loads(self.state.read_text())["attempts"], {str(number): 2, "42": 1})
+        self.target_state = "ready"
+        self.assertEqual([(item["ticket"], item["attempt"]) for item in self.poll()], [(ticket, 3), (ticket, 4)])
+        self.assertEqual(self.poll(), [])
+
+    def test_unrelated_run_on_same_commit_still_creates_ticket(self):
+        self.recovered_attempts(*self.recovered[0])
+        self.latest = [{**self.history[1], "id": 42}]
+        self.assertEqual(self.poll()[0]["action"], "create-task")
 
     def test_first_failure_then_retries_and_recovery_use_same_ticket(self):
         self.assertEqual(self.poll()[0]["action"], "create-task")
@@ -892,6 +993,7 @@ class MainCIWatcherTest(unittest.TestCase):
         self.latest = [run(3, "success")]
         self.assertEqual(self.poll()[0]["ticket"], "T-9")
         self.assertIn("Passed", self.writes[-1][1]["note"])
+        self.assertNotIn("force", self.writes[-1][1])
         self.assertEqual(self.poll(), [])
         self.assertEqual([action for action, _ in self.writes], ["create-task", "record-activity", "record-activity"])
 
