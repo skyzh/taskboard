@@ -4,11 +4,11 @@ Hints only suppress a repeat of an empty poll. They never select a recipient,
 authorize a send or advance a journal. A full poll remains the source of truth.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 import sqlite3
 from threading import Lock
-from time import monotonic, time
+from time import monotonic, monotonic_ns, process_time_ns, time
 
 from taskboard_server.managed_ready import IDLE_RECOVERY_PROFILES
 from tasks_app_wake_activity import IDLE_RECOVERY_INTERVAL
@@ -113,10 +113,28 @@ def _signals(db, now):
     return (tuple(common), int(now // 60)), owners, deadlines
 
 
+class SchedulerCounts:
+    """Process-wide totals for the normal shared path, with no scope labels."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.events = Counter()
+
+    def add(self, event, amount=1):
+        with self.lock:
+            self.events[event] += amount
+
+    def snapshot(self):
+        with self.lock:
+            return {"monotonic_ns": monotonic_ns(), "parent_cpu_ns": process_time_ns(),
+                    "events": dict(self.events)}
+
+
 class SenderSchedule:
     """Coalesce concurrent reads without sharing connections or delivery state."""
 
-    def __init__(self, interval, *, clock=monotonic, wall=time):
+    def __init__(self, interval, *, clock=monotonic, wall=time, counts=None):
+        self.counts = counts
         self.interval = interval
         self.clock = clock
         self.wall = wall
@@ -146,6 +164,7 @@ class ScopeSchedule:
     def __init__(self, shared, owner):
         self.shared = shared
         self.owner = owner
+        self.counts = shared.counts
         self.previous = None
         self.due = 0
 
@@ -153,7 +172,20 @@ class ScopeSchedule:
         current = self.shared.plan(db, self.owner)
         now = self.shared.clock()
         if current is not None and current == self.previous and now < self.due:
+            if self.counts:
+                self.counts.add("skips")
             return False
+        if self.counts:
+            if current is None:
+                self.counts.add("missing_snapshot")
+            elif self.previous is None:
+                self.counts.add("initial_or_reset")
+            elif current[0] != self.previous[0]:
+                self.counts.add("shared_change")
+            elif current != self.previous:
+                self.counts.add("owner_change")
+            else:
+                self.counts.add("deadline")
         self.previous = current
         self.due = now + RECONCILE_SECONDS
         if current is not None and current[2] is not None:
@@ -161,14 +193,16 @@ class ScopeSchedule:
         return True
 
     def observe(self, sender, outcome, progress):
-        if outcome != "idle" or progress["pending"] or progress["retry_at"] > sender.clock():
-            self.reset()
-            return
+        if outcome != "idle":
+            return self.reset("reset_retry" if outcome == "retry" else "reset_non_idle")
+        if progress["pending"]:
+            return self.reset("reset_pending")
+        if progress["retry_at"] > sender.clock():
+            return self.reset("reset_retry")
         if sender.state.execute(
             "SELECT 1 FROM ready_backlog_episodes WHERE active = 1 AND accepted = 0 LIMIT 1"
         ).fetchone():
-            self.reset()
-            return
+            return self.reset("reset_backlog")
         if sender.recovery_profile:
             submitted, = sender.state.execute(
                 "SELECT MAX(submitted_at) FROM inbox_batch_lanes WHERE lane = 'recovery'"
@@ -178,5 +212,7 @@ class ScopeSchedule:
                 if delay > 0:
                     self.due = min(self.due, self.shared.clock() + delay)
 
-    def reset(self):
+    def reset(self, reason):
+        if self.counts:
+            self.counts.add(reason)
         self.previous = None

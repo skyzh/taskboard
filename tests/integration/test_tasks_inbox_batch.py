@@ -18,7 +18,7 @@ from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
 from taskboard_server.managed_ready_service import Enrollment, _join_board_wide, _progress, _run_scope
-from taskboard_server.sender_schedule import SenderSchedule
+from taskboard_server.sender_schedule import SchedulerCounts, SenderSchedule
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
@@ -382,7 +382,8 @@ class InboxBatchTest(service.BackendTestCase):
             return sender
 
         stop.wait.side_effect = advance
-        schedule = SenderSchedule(10, clock=lambda: fixture.now, wall=lambda: fixture.now)
+        counts = SchedulerCounts()
+        schedule = SenderSchedule(10, clock=lambda: fixture.now, wall=lambda: fixture.now, counts=counts)
         with (
             patch("taskboard_server.managed_ready_service.ManagedReadySender", side_effect=sender_for_scope),
             patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
@@ -394,6 +395,12 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual([call.args[0] for call in report.call_args_list],
                          ["starting", "idle", "idle", "accepted", "idle"])
         self.assertEqual(polls, [0, 20, 30])
+        events = counts.snapshot()["events"]
+        self.assertEqual((events["iterations"], events["ticks"], events["skips"]), (4, 3, 1))
+        self.assertEqual((events["owner_change"], events["reset_non_idle"]), (1, 1))
+        self.assertEqual(events["selector_calls"], events["selector_returns"])
+        self.assertGreater(events["selector_calls"], events["ticks"])
+        self.assertGreater(events["members"], 0)
         document, = map(json.loads, self.wire)
         self.assertEqual(document["delivery"], "inbox")
         reference = f"{document['externalEventId']}:000000"
