@@ -1809,6 +1809,10 @@ test('Agent Inbox links feedback-caused Ready work to the saved response', () =>
   }
   const work = { kind: 'ready', id: 1, key: 'T-1', title: 'Review the sample' }
   assert.match(render({ ...work, feedback_event: 27 }), /href="#event-27-log\?project=T"[^>]*>Feedback received<\/a>/)
+  const parked = { ...work, feedback_event: 27, feedback_previous_park_reason: 'Waiting for design verification.' }
+  assert.match(render(parked), /Previously Parked · Waiting for design verification\./)
+  assert.doesNotMatch(render({ ...work, feedback_event: 27 }), /Previously Parked/)
+  assert.doesNotMatch(render({ ...parked, kind: 'in_progress' }), /Previously Parked/)
   assert.match(render(work), /Ready to start/)
   assert.doesNotMatch(render({ ...work, kind: 'in_progress', feedback_event: 27 }), /Feedback received/)
 })
