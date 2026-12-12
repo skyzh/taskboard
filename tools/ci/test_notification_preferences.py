@@ -46,7 +46,7 @@ from test_tasks_knowledge_sweeps import (
 from test_tasks_migrations import (
     reject_incompatible_profile_definition, replay_additive_rollback, replay_events_action_migration,
     replay_events_index_migration, replay_events_task_migration, replay_extension_migration, replay_review_recipient_migration,
-    replay_core_index_migration, replay_goal_evidence_migration, replay_worker_start_migration, replay_backfill_migration, replay_report_index_migration, replay_relationship_successor, replay_tasks_dri_migration,
+    replay_snapshot_rollback, replay_core_index_migration, replay_goal_evidence_migration, replay_worker_start_migration, replay_backfill_migration, replay_report_index_migration, replay_relationship_successor, replay_tasks_dri_migration,
     replay_validate_only_startup, replay_versioned_profiles,
 )
 from test_tasks_project_move import replay_move
@@ -78,7 +78,7 @@ import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
 from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, CORE_INDEXES, migrate, postgres_engine
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, CORE_INDEXES, migrate, migration, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -887,6 +887,34 @@ class StorageReplayTest(unittest.TestCase):
             return self.postgres_app(dsn, **options)
 
         replay_report_index_migration(self, self.board, restart, engine)
+
+    def test_postgres_preserves_snapshot_revision(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+
+        def restart(**options):
+            return self.postgres_app(dsn, **options)
+
+        replay_snapshot_rollback(self, self.board, restart, engine)
+
+        unrelated = postgres_engine(self.postgres_fixture())
+        self.addCleanup(unrelated.dispose)
+        with unrelated.connect() as connection:
+            other = connection.exec_driver_sql("SELECT current_schema()").scalar_one()
+        with engine.begin() as connection:
+            connection.exec_driver_sql(f"CREATE TABLE {other}.tasks (id BIGINT PRIMARY KEY)")
+            connection.exec_driver_sql("DROP TABLE tasknote_snapshots")
+            connection.exec_driver_sql(
+                f"CREATE TABLE tasknote_snapshots (task_id BIGINT PRIMARY KEY REFERENCES {other}.tasks(id), "
+                "digest TEXT NOT NULL)"
+            )
+        with self.assertRaisesRegex(ValueError, "0017 requires"):
+            with migration(engine, apply=True, prepare=lambda _: self.fail("prepared a foreign ledger")):
+                self.fail("accepted a foreign task reference")
+        for policy in ("auto", "validate-only"):
+            with self.assertRaisesRegex(ValueError, "0017 requires"):
+                restart(schema_startup=policy)
 
     def test_postgres_installs_or_adopts_core_indexes(self):
         dsn = self.postgres_fixture()
