@@ -1,6 +1,7 @@
 """Drive the project owner API and independent scheduler with no carrier."""
 
 from contextlib import closing
+from datetime import datetime
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,6 +20,7 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         self.addCleanup(f.doCleanups)
         app = f.app(portal_reader=True, project_admin_subject=f.provider.people["Sam"]["sub"])
         self.owner, self.key = f.login(app, "Sam")
+        _, self.replacement = f.login(app, "Quinn")
         self.writer, self.agent = f.login(app, "Avery")
         self.reader, self.other = f.login(app, "Blake")
         with closing(f.connect()) as db, write(db):
@@ -58,6 +60,7 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         with closing(self.f.connect()) as db:
             case = ledger.get_task(db, projects.resolve(db, "DEV-1"))
             self.assertEqual((case["state"], case["waiting_on"], case["dri"]), ("human_review", self.key, self.other))
+            self.assertIn("No recent scan confirmed", case["title"])
             self.assertIn("T-1", case["brief"])
             self.assertIn("T-2", case["brief"])
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE task_id = ?", (case["id"],)).fetchone()[0], 2)
@@ -140,7 +143,7 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         self.save()
         self.create()
         with closing(self.f.connect()) as db, write(db):
-            db.execute("UPDATE projects SET dri = ? WHERE prefix = 'DEV'", (self.agent,))
+            db.execute("UPDATE projects SET dri = ? WHERE prefix = 'DEV'", (self.replacement,))
         self.assertEqual(self.scan(20), [])
         self.f.call(self.owner, self.path, method="PUT", json=self.options, status=403)
 
@@ -172,3 +175,52 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         self.save(open_limit=2)
         self.assertEqual(self.scan(21), ["DEV-2"])
         self.assertEqual(self.scan(22), [])
+
+    def test_worker_heartbeat_alone_does_not_prove_a_scan(self):
+        import tasks_agent_delivery as delivery
+        from tasks_storage import table_columns
+
+        self.save()
+        self.create()
+        with closing(self.f.connect()) as db, write(db):
+            if "scan" not in table_columns(db, "agent_delivery_runtime"):
+                db.execute("ALTER TABLE agent_delivery_runtime ADD COLUMN scan TEXT")
+            delivery.report(db, self.agent, 0, revision="fixture", state="running", observed_at=self.time(9))
+            status = delivery.status(db, {"agent_id": self.agent}, can_edit=False, now=datetime.fromisoformat(self.time(9)))
+            self.assertIsNone(diagnostics.scan_time(db, self.agent, status))
+            db.execute("UPDATE agent_delivery_runtime SET scan = ? WHERE owner = ?",
+                       (json.dumps({"at": self.time(9)}), self.agent))
+        self.assertEqual(self.scan(10), ["DEV-1"])
+        with closing(self.f.connect()) as db:
+            self.assertIn("Scanned without confirmed delivery", ledger.get_task(db, projects.resolve(db, "DEV-1"))["title"])
+
+    def test_previous_destination_loses_authority_before_escalation(self):
+        self.save()
+        self.create()
+        self.assertEqual(self.scan(10), ["DEV-1"])
+        with closing(self.f.connect()) as db, write(db):
+            db.execute("UPDATE projects SET dri = ? WHERE prefix = 'DEV'", (self.replacement,))
+        self.save(destination_project="T")
+        self.scan(20)
+        with closing(self.f.connect()) as db:
+            self.assertEqual(ledger.get_task(db, projects.resolve(db, "DEV-1"))["state"], "ready")
+
+    def test_each_start_updates_the_original_case_once(self):
+        self.save()
+        first, second = self.create(), self.create()
+        self.assertEqual(self.scan(10), ["DEV-1"])
+        for minute, key in ((11, first), (22, second)):
+            with patch("tasks_core.timestamp", return_value=self.time(minute)):
+                self.f.action(self.writer, "advance-task", {"id": key, "transition": "start", "note": "Work"})
+            self.assertEqual(self.scan(minute), [])
+            self.assertEqual(self.scan(minute + 1), [])
+            if key == first:
+                self.assertEqual(self.scan(20), [])
+        with closing(self.f.connect()) as db:
+            number = projects.resolve(db, "DEV-1")
+            self.assertEqual(ledger.get_task(db, number)["state"], "human_review")
+            notes = [r[0] for r in db.execute(
+                "SELECT note FROM events WHERE task_id = ? AND action = 'log' ORDER BY id", (number,))]
+            self.assertEqual(len(notes), 2)
+            self.assertIn(first, notes[0])
+            self.assertIn(second, notes[1])

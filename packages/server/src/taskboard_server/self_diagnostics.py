@@ -42,6 +42,17 @@ def validate(data):
             raise ValueError("Choose an investigator.")
 
 
+def scan_time(db, owner, status):
+    # A worker heartbeat can be fresh while selection was skipped.
+    if status["runtime"]["state"] != "running":
+        return None
+    row = db.execute("""SELECT * FROM agent_delivery_runtime
+                        WHERE owner = ? AND enrollment_revision = ?""", (owner, status["revision"])).fetchone()
+    if row and "scan" in row.keys() and row["scan"]:
+        return datetime.fromisoformat(json.loads(row["scan"])["at"])
+    return None
+
+
 def candidates(db, project, settings, now, at):
     from tasks_queries import INBOX_READY_CLAIM_FILTER, RUNNING
 
@@ -58,7 +69,7 @@ def candidates(db, project, settings, now, at):
                           AND json_extract(e.context, '$.diagnostic_project') IS NOT NULL)
           AND {INBOX_READY_CLAIM_FILTER}
         ORDER BY events.id"""
-    statuses = {}
+    statuses, scans = {}, {}
     restored_after = (projects.lifecycle(db, project) or {}).get("restored_after_event") or 0
     for row in db.execute(sql, (project, at, at)):
         state, owner = row["state"], row["dri"]
@@ -85,7 +96,11 @@ def candidates(db, project, settings, now, at):
                            AND cue_kind = 'ready' AND acceptance = 'accepted'""", (owner, row["event_id"])).fetchone():
             reason = "Accepted without pickup"
         else:
-            reason = "No confirmed delivery"
+            if owner not in scans:
+                scans[owner] = scan_time(db, owner, status)
+            checked = scans[owner]
+            fresh = checked and max(now - delivery.RUNTIME_FRESHNESS, datetime.fromisoformat(since)) <= checked <= now
+            reason = "Scanned without confirmed delivery" if fresh else "No recent scan confirmed"
         yield row["event_id"], owner, reason, f"{projects.row_reference(row)} since {since}"
 
 
@@ -103,6 +118,31 @@ def escalate(db, number, project, at):
     ledger.record(db, number, "assign-human", "Taskboard", "human_review",
                   "The delivery investigation has not started. Can you check the sender or reassign this ticket?",
                   owner, [], {"human_wait": True, "choices": []}, at=at)
+    return True
+
+
+def record_pickups(db, source, task, case, at):
+    """Match each Ready episode to its next state change, even between timer runs."""
+    started = {}
+    for event in case["events"]:
+        row = db.execute(f"""
+            SELECT t.project_prefix, t.project_number, t.id FROM events original
+            JOIN tasks t ON t.id = original.task_id
+            JOIN events pickup ON pickup.id = (
+                SELECT MIN(id) FROM events WHERE task_id = original.task_id
+                  AND id > original.id AND {ledger.CURRENT_STATE_EVENT})
+            WHERE original.id = ? AND original.state = 'ready'
+              AND t.project_prefix = ? AND pickup.action = 'start'
+        """, (event, source)).fetchone()
+        if row:
+            started[event] = projects.row_reference(row)
+    if not started:
+        return False
+    case["events"] = [event for event in case["events"] if event not in started]
+    examples = ", ".join(list(started.values())[:8])
+    ledger.record(db, task["id"], "log", "Taskboard", task["state"],
+                  f"Pickup confirmed for {examples}.",
+                  None, [], at=at)
     return True
 
 
@@ -131,12 +171,18 @@ def scan(db, source, saved, at, touched):
         if not task or task["state"] in ("done", "closed"):
             continue
         active.append(case)
+        actual = task["project_prefix"]
+        if (actual != case["project"] or projects.archived_at(db, actual)
+                or not projects.manages(db, actual, saved["by"])
+                or not ring1.visible(db, actual, saved["by"])
+                or ring1.crosses_private_boundary(db, source, actual)):
+            continue
+        if record_pickups(db, source, task, case, at):
+            touched.add(actual)
         if (task["state"] == "ready" and task["event_id"] == case["event"]
                 and now - datetime.fromisoformat(task["at"]) >= timedelta(minutes=cfg["ready_minutes"])
-                and current.intersection(case["events"]) and task["project_prefix"] == case["project"]
-                and not projects.archived_at(db, case["project"])
-                and escalate(db, task["id"], case["project"], at)):
-            touched.add(case["project"])
+                and current.intersection(case["events"]) and escalate(db, task["id"], actual, at)):
+            touched.add(actual)
     saved["cases"] = active
     if not ring1.visible(db, dest, agent) or not profiles.get(db, agent):
         return []
