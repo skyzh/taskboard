@@ -3848,7 +3848,8 @@ test('legacy Knowledge detail retains shared content and history without authori
   const task = { id: 7, key: 'T-7', title: 'Sample Knowledge', dri: 'Avery', record_kind: 'knowledge', links: [] }
   fixture.pages = { '/tasks/T-7/activity': { data: { items: [] } } }
   fixture.resources = { '/tasks/T-7': { data: {
-    task, can_edit_details: true, can_log_activity: true, checklist: [], sources: [], brief: 'Visible procedure.',
+    task, can_edit_details: true, can_log_activity: true, can_add_relationships: true, can_create_follow_up: true,
+    checklist: [], sources: [], brief: 'Visible procedure.',
     knowledge_stages: [{ entry: task.key, source: 'T-8', staged_event_id: 31 }],
   } } }
   for (const kind of ['agent', 'human', 'portal']) {
@@ -3857,6 +3858,7 @@ test('legacy Knowledge detail retains shared content and history without authori
     const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session }))
     assert.match(markup, /Visible procedure\./)
     assert.match(markup, /History/)
+    assert.doesNotMatch(markup, relationshipActions)
     assert.match(markup, /Review proposal from T-8/)
     assert.match(markup, /Activity/)
     assert.doesNotMatch(markup, /Edit knowledge entry|Record Checkpoint|>Watch<\/button>/)
@@ -5035,6 +5037,27 @@ test('loading and failed reminder requests remain visible while an empty first p
   assert.doesNotMatch(renderReminders({ data: { items: [] } }), /id="reminders-title"/)
 })
 
+const relationshipActions = /Add relationship|Edit relationship|Remove relationship|Create follow-up|Remove link|Save relationship/
+
+test('open Goal relationships stay read-only even when the API allows changes', () => {
+  const goal = {
+    goal_id: 'G-1', ticket: 'T-7', project: 'T', title: 'Read a Goal', state: 'open', can_add_relationships: true,
+    relationships: [{ id: 5, direction: 'outgoing', kind: 'related_to', can_edit: true,
+      target: { key: 'T-6', title: 'Published sample', record_kind: 'ticket', url: '#task-T-6' } }],
+  }
+  fixture.resources = { '/tasks/T-7/goal': { data: { goal } } }
+  try {
+    for (const signedIn of [true, false]) {
+      fixture.state = []
+      const detail = renderToStaticMarkup(React.createElement(Goals, { ticket: goal.ticket, project: 'T', signedIn }))
+      assert.match(detail, /Open graph.*Related to.*href="#task-T-6".*Published sample/)
+      assert.doesNotMatch(detail, relationshipActions)
+    }
+  } finally {
+    fixture.resources = {}
+  }
+})
+
 test('ticket relationships keep origin, hierarchy, dependency, waits and peer requests distinct', () => {
   const task = { id: 7, key: 'T-7', title: 'Current ticket', state: 'waiting' }
   const target = { id: 8, key: 'T-8', title: 'Source', record_kind: 'ticket', url: '#task-T-8' }
@@ -5062,16 +5085,17 @@ test('ticket relationships keep origin, hierarchy, dependency, waits and peer re
       assert.match(detail, /Blocked by.*Source/)
       assert.match(detail, /Peer request for.*Source/)
       assert.ok(detail.includes('>' + forward + '<'))
-      assert.match(detail, /Add relationship.*Create follow-up/)
-      assert.equal(detail.match(/Edit relationship with T-8/g)?.length, 1)
-      assert.doesNotMatch(render('portal'), /Add relationship|Create follow-up|Edit relationship/)
+      for (const viewer of ['human', 'agent', 'portal']) {
+        const markup = render(viewer)
+        assert.match(markup, /Open graph.*href="#task-T-8"/)
+        assert.doesNotMatch(markup, relationshipActions)
+      }
       record.relationships[0].direction = 'incoming'
       assert.ok(render('agent', 'graph=true').includes('>' + inverse + '<'))
       assert.doesNotMatch(render(), /Edit relationship with/)
     }
     record.can_add_relationships = false
-    assert.match(render(), /Create follow-up/)
-    assert.doesNotMatch(render(), /Add relationship/)
+    assert.doesNotMatch(render(), relationshipActions)
   } finally {
     fixture.resources = {}
     fixture.pages = {}

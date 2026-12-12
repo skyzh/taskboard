@@ -431,9 +431,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
         <RecordFeedback recordKey={goal.ticket} feedback={goal.feedback} signedIn={signedIn} onChanged={onChanged} />
         <DetailRelationships relationships={relationships}
-          graphHref={graphHref} editor={signedIn && goal.state === 'open' && {
-            path: mutationPath + '/relationships', canAdd: goal.can_add_relationships, onChanged,
-          }}>
+          graphHref={graphHref}>
           {workDependencies}
         </DetailRelationships>
         {goal.state === 'open' && goal.routine_explore_paused && <p className="schedule-muted">

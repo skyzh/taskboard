@@ -358,6 +358,12 @@ tickets within your own capacity.
 
 ## Review an exact revision
 
+Keep relationship changes and follow-up creation in [signed clients](INTERFACE-PARITY.md#manage-relationships-from-signed-clients).
+Check ticket, Goal and Knowledge detail as a signed-in user with write permissions
+and as a portal reader. Both should show read-only links and graphs. API write
+permissions must never expose relationship controls in the browser. Check Ask and
+Feedback response forms separately.
+
 When you open a pull request, attach its canonical GitHub URL to the original
 ticket. This registers the PR for scheduled CI updates when the project has
 enabled them. Use activity links to record individual runs and review evidence.
