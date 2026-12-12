@@ -147,6 +147,28 @@ class TasksTest(unittest.TestCase):
         ])
         self.assertTrue(all(not item.kwargs for item in invoke.call_args_list[1::2]))
 
+    def test_signed_relationships_use_explicit_origins_and_outgoing_ids(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        for command, action, fields in (
+            (["add", "Check", "--step", "Read"], "create-task", {"title": "Check", "step": "Read"}),
+            (["add", "Check", "--step", "Read", "--origin-ticket", "T-9"], "create-task",
+             {"title": "Check", "step": "Read", "origin_ticket": "T-9"}),
+            (["save-relationship", "--ticket", "T-8", "--kind", "part_of", "--target-id", "LAB-5"],
+             "save-relationship", {"id": "T-8", "kind": "part_of", "target_id": "LAB-5"}),
+            (["save-relationship", "--goal-id", "G-2", "--kind", "depends_on", "--relationship-id", "7"],
+             "save-relationship", {"goal_id": "G-2", "kind": "depends_on", "relationship_id": 7}),
+            (["remove-relationship", "--ticket", "LAB-4", "--relationship-id", "3"],
+             "remove-relationship", {"id": "LAB-4", "relationship_id": 3}),
+        ):
+            result = {"receipt": "T-8 created"} if action == "create-task" else {"changed": True}
+            with self.subTest(command=command), patch.dict("os.environ", {}, clear=True), patch(
+                "taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, result],
+            ) as invoke, redirect_stdout(StringIO()) as output:
+                self.assertEqual(main(["--shared", *command]), 0)
+                invoke.assert_called_with(action, fields, write=True)
+                if action != "create-task":
+                    self.assertEqual(json.loads(output.getvalue()), result)
+
     def test_remove_ticket_link_uses_the_exact_key_from_signed_detail(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         key = "a" * 64

@@ -98,6 +98,86 @@ def local_reader(origin, environment, folder, public_cert, sam):
 
 
 class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_follow_up_and_manual_relationships_across_signed_clients(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        dsn = os.environ.get("TASKBOARD_MCP_TEST_POSTGRES_DSN")
+        with TemporaryDirectory(prefix="taskboard-origin-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), postgres_dsn=dsn) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database, postgres_dsn=dsn)
+
+                def run(*args):
+                    return cli_success(python, ROOT, environment, *args)
+
+                def detail(ticket):
+                    return json.loads(run("show", ticket, "--json"))
+
+                async with connect(environment) as client:
+                    async def call(name, *, fail=False, **fields):
+                        result = await client.call_tool("taskboard_" + name, fields)
+                        self.assertEqual(result.is_error, fail, result.content)
+                        return result.structured_content
+
+                    direct = await call("create_ticket", title="Direct", step="Read", project="T")
+                    direct_id = direct["key"]
+                    self.assertFalse(detail(direct_id)["relationships"])
+                    child = await call("create_ticket", title="Follow up", step="Read", project="T", origin_ticket="T-1")
+                    key = child["key"]
+                    record = detail(key)
+                    self.assertEqual(record["task"]["state"], "ready")
+                    row, = record["relationships"]
+                    self.assertEqual((row["target"]["key"], row["kind"]), ("T-1", "originated_from"))
+                    self.assertIn("Originated from · T-1", run("show", key))
+                    self.assertIn("Follow-ups · " + key, run("show", "T-1"))
+                    await call("save_relationship", fail=True, ticket="T-1", target_id=key, kind="related_to")
+                    await call("save_relationship", fail=True, ticket=key, target_id=key, kind="part_of")
+                    await call("remove_relationship", fail=True, ticket="T-1", relationship_id=row["id"])
+                    for kind, inverse in (("depends_on", "Required by"), ("part_of", "Contains")):
+                        run("save-relationship", "--ticket", key, "--kind", kind, "--relationship-id", str(row["id"]))
+                        self.assertIn(inverse + " · " + key, run("show", "T-1"))
+                        self.assertEqual(detail(key)["task"]["state"], "ready")
+                    await call("save_relationship", ticket="T-1", target_id=direct_id, kind="part_of")
+                    await call("save_relationship", fail=True, ticket=direct_id, target_id=key, kind="part_of")
+                    await call("remove_relationship", ticket=key, relationship_id=row["id"])
+                    self.assertFalse(detail(key)["relationships"])
+                    self.assertNotIn("Contains · " + key, run("show", "T-1"))
+                    run("add", "From CLI", "--step", "Read", "--project", "T", "--origin-ticket", key)
+                    incoming, = detail(key)["relationships"]
+                    self.assertEqual(incoming["direction"], "incoming")
+                    run("remove-relationship", "--ticket", incoming["target"]["key"],
+                        "--relationship-id", str(incoming["id"]))
+                    self.assertFalse(detail(key)["relationships"])
+
+    async def test_signed_relationship_edits_keep_the_same_row_across_clients(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        dsn = os.environ.get("TASKBOARD_MCP_TEST_POSTGRES_DSN")
+        with TemporaryDirectory(prefix="taskboard-relationship-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), postgres_dsn=dsn) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database, postgres_dsn=dsn)
+                goal = io_action(origin, "change-ticket-goal", cookie=cookie, data={"ticket": "T-2", "change": "enable"})
+                result = cli_success(python, ROOT, environment, "save-relationship", "--ticket", "T-1",
+                                     "--kind", "related_to", "--target-id", goal["goal_id"])
+                row = json.loads(result)["relationship"]
+                async with connect(environment) as client:
+                    edited = await client.call_tool("taskboard_save_relationship", {
+                        "ticket": "T-1", "kind": "supported_by", "relationship_id": row["id"],
+                    })
+                    self.assertFalse(edited.is_error, edited.content)
+                    self.assertEqual(edited.structured_content["relationship"]["id"], row["id"])
+                    inverse = await client.call_tool("taskboard_ticket", {"ticket": "T-2"})
+                    incoming, = inverse.structured_content["relationships"]
+                    self.assertEqual(incoming["direction"], "incoming")
+                    self.assertFalse(incoming["can_edit"])
+                author = cli_success(python, ROOT, environment, "show", "T-1")
+                self.assertIn("Supported by · T-2", author)
+                self.assertIn(f"relationship ID {row['id']}", author)
+                target = cli_success(python, ROOT, environment, "show", "T-2")
+                self.assertIn("Supports · T-1", target)
+                self.assertNotIn("relationship ID", target)
+
     async def test_goal_conversion_matches_signed_http_cli_and_mcp(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-goal-conversion-") as temporary:
@@ -3931,6 +4011,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_reviews", "taskboard_ticket", "taskboard_search_tickets",
             "taskboard_search_results", "taskboard_search_result", "taskboard_tagged_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
+            "taskboard_save_relationship", "taskboard_remove_relationship",
             "taskboard_link_reference", "taskboard_remove_ticket_link", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders", "taskboard_readiness",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",

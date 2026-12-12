@@ -7,10 +7,10 @@ from typing import Annotated, Any, Literal
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from taskboard_client import SharedBoard, SharedFeedbackError, SharedReadError
-from taskboard_client import project_access
+from taskboard_client import project_access, relationships
 from taskboard_client.connection import is_stable_person_id
 from taskboard_client.direct import DirectBoard
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
@@ -20,6 +20,7 @@ Project = Annotated[str, Field(description="Taskboard project prefix, such as T 
 ProjectScope = Annotated[Literal["all"], Field(description="Read across accessible projects. Use without project.")]
 Ticket = Annotated[str, Field(description="Taskboard ticket ID, such as T-1 or COURSE-1.")]
 Goal = Annotated[str, Field(description="Stable Goal outcome ID, such as G-1.")]
+RelationshipId = Annotated[int, Field(strict=True, ge=1, description="Outgoing manual relationship ID from the signed record.")]
 GoalRun = Annotated[str, Field(description="Exact run key returned by taskboard_goal_outcome.")]
 RecurringSchedule = Annotated[str, Field(description="Owned schedule ID, such as R-1.")]
 WorkerRun = Annotated[str, Field(description="Worker run ID, such as W-1.")]
@@ -438,6 +439,23 @@ def build_server(board: SharedBoard) -> MCPServer:
         """Attach or update a web reference in Sources with signed ticket permissions."""
         return ticket_write("link-reference", id=ticket, label=label, url=url, icon=icon,
                             duplicate_reason=duplicate_reason)
+
+    @server.tool(annotations=write)
+    def taskboard_save_relationship(
+        kind: Literal["related_to", "supported_by", "originated_from", "part_of", "depends_on"],
+        ticket: Ticket | None = None, goal_id: Goal | None = None,
+        target_id: str | StrictInt | None = None, relationship_id: RelationshipId | None = None,
+    ) -> dict[str, Any]:
+        """Choose ticket or goal_id. Add with target_id or edit by relationship_id. No wait is created."""
+        return relationships.save(board, ticket=ticket, goal_id=goal_id, kind=kind,
+                                  target_id=target_id, relationship_id=relationship_id)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
+    def taskboard_remove_relationship(
+        relationship_id: RelationshipId, ticket: Ticket | None = None, goal_id: Goal | None = None,
+    ) -> dict[str, Any]:
+        """Remove an outgoing manual relationship from its authoring ticket or Goal."""
+        return relationships.remove(board, ticket=ticket, goal_id=goal_id, relationship_id=relationship_id)
 
     @server.tool(annotations=write)
     def taskboard_remove_ticket_link(
@@ -955,14 +973,15 @@ def build_server(board: SharedBoard) -> MCPServer:
         title: Annotated[str, Field(description="Actionable ticket title.")],
         step: Annotated[str, Field(description="First step for the ticket owner.")],
         project: Project | None = None,
+        origin_ticket: Ticket | None = None,
         brief: Annotated[str, Field(description="Scope and expected result.")] | None = None,
         url: EvidenceUrl | None = None,
         label: EvidenceLabel | None = None,
         force_text: ForceText = False,
         force_text_reason: ForceTextReason | None = None,
     ) -> dict[str, Any]:
-        """Create a Ready ticket owned by your signed identity."""
-        return ticket_write("create-task", title=title, step=step, project=project, brief=brief, url=url, label=label,
+        """Create a Ready ticket. Supply origin_ticket only for an explicit follow-up, without a wait."""
+        return ticket_write("create-task", origin_ticket=origin_ticket, title=title, step=step, project=project, brief=brief, url=url, label=label,
                             force_text=force_text or None,
                             force_text_reason=force_text_reason)
 

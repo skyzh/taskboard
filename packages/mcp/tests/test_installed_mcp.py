@@ -18,6 +18,7 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",
             "taskboard_search_results", "taskboard_search_result", "taskboard_tagged_tickets",
             "taskboard_next", "taskboard_goal_occurrences", "taskboard_set_ticket_watch", "taskboard_watched_activity",
+            "taskboard_save_relationship", "taskboard_remove_relationship",
             "taskboard_link_reference", "taskboard_remove_ticket_link", "taskboard_my_activity",
             "taskboard_ready_wake_history", "taskboard_due_ticket_reminders", "taskboard_readiness",
             "taskboard_start", "taskboard_update", "taskboard_wait", "taskboard_resume", "taskboard_done",
@@ -422,6 +423,34 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(board, "invoke", return_value={"receipt": "Saved."}) as invoke:
                 await server.call_tool("taskboard_link_reference", {"ticket": "T-1", **fields, **options})
                 invoke.assert_called_once_with("link-reference", {"id": "T-1", **fields, **options}, write=True)
+
+    async def test_relationship_tools_keep_author_and_target_separate(self):
+        board = SharedBoard("tasks-board")
+        server = build_server(board)
+        tool = "taskboard_save_relationship"
+        with patch.object(board, "invoke", return_value={"changed": True}) as invoke:
+            await server.call_tool("taskboard_create_ticket", {
+                "title": "Replay", "step": "Check", "origin_ticket": "LAB-3",
+            })
+            invoke.assert_called_once_with("create-task", {
+                "title": "Replay", "step": "Check", "origin_ticket": "LAB-3",
+            }, write=True)
+            await server.call_tool(tool, {"ticket": "T-2", "target_id": "LAB-3", "kind": "originated_from"})
+            invoke.assert_called_with("save-relationship", {
+                "id": "T-2", "target_id": "LAB-3", "kind": "originated_from",
+            }, write=True)
+            await server.call_tool(tool, {"goal_id": "G-3", "relationship_id": 4, "kind": "part_of"})
+            invoke.assert_called_with("save-relationship", {
+                "goal_id": "G-3", "relationship_id": 4, "kind": "part_of",
+            }, write=True)
+            await server.call_tool("taskboard_remove_relationship", {"ticket": "T-2", "relationship_id": 4})
+            invoke.assert_called_with("remove-relationship", {"id": "T-2", "relationship_id": 4}, write=True)
+        with patch.object(board, "invoke") as invoke:
+            for fields in ({}, {"ticket": "T-2", "goal_id": "G-3"}, {"ticket": "T-2", "target_id": None},
+                           {"ticket": "T-2", "target_id": True}):
+                with self.assertRaises(ToolError):
+                    await server.call_tool(tool, {"kind": "depends_on", "target_id": "T-1", **fields})
+            invoke.assert_not_called()
 
     async def test_remove_ticket_link_forwards_exact_key_and_signed_result(self):
         board = SharedBoard("tasks-board")

@@ -589,3 +589,24 @@ Existing `related_tasks`, workflow waits, and Goal contributions keep their curr
 Use the same URLs with `/remove` appended and send `relationship_id` to remove an outgoing row. The signed `remove-relationship` action also needs the authoring `id` or `goal_id`. Both return the removed ID and a receipt. Peer requests appear separately in `peer_relationships`, directed from child to parent and read-only. Both Knowledge graph views use the stored manual kinds and `peer_request` for edges between visible nodes.
 
 Post `project`, `title`, `step`, optional `brief` and optional `origin_ticket` to `/api/v1/tasks` or use the signed `create-task` action. The result includes `key` and `receipt`. An explicit origin ticket key saves an Originated from row in the creation transaction. Omission creates an independent ticket. Use `can_create_follow_up` to offer creation even when the originating ticket is already Done.
+
+### Manage relationships from signed clients
+
+To create a follow-up, identify the ticket that prompted it. Omit `--origin-ticket` for a direct request. The new ticket stays Ready.
+
+```sh
+tasks --shared add 'Verify the report' --step 'Compare the totals' --origin-ticket T-12
+tasks --shared show T-12
+```
+
+The new ticket shows **Originated from** and T-12 shows **Follow-ups**. To link existing records, choose the authoring ticket or Goal and the target. Use the outgoing relationship ID from the signed detail to edit or remove that row. For example, if the first command returns ID 7, the next two commands change the relationship and then remove it.
+
+```sh
+tasks --shared save-relationship --ticket T-20 --kind part_of --target-id T-12
+tasks --shared save-relationship --ticket T-20 --kind depends_on --relationship-id 7
+tasks --shared remove-relationship --ticket T-20 --relationship-id 7
+```
+
+**Part of** appears as **Contains** on the parent. **Depends on** appears as **Required by** on the other record. Use a workflow wait separately when work must stop. A pair has one manual link across both directions. Edit or remove it from the authoring record before adding a different link.
+
+For MCP, use `taskboard_create_ticket` with optional `origin_ticket`. Use `taskboard_save_relationship` with either `ticket` or `goal_id`, a `kind` and a `target_id` for a new link. For an edit, provide `relationship_id` and omit `target_id` to keep the same target. Use `taskboard_remove_relationship` with the author and `relationship_id` to remove the link.
