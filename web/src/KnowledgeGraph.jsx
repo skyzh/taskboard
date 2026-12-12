@@ -5,9 +5,11 @@ import { queryPath, useResource } from './data.js'
 import { MarkdownInline } from './Markdown.jsx'
 import { mountKnowledgeGraph } from './knowledgeGraphRenderer.js'
 import { ResourceStatus } from './shared.jsx'
+import { relationshipLabels } from './relationshipKinds.js'
 import './knowledgeRelationships.css'
 
 const edgeLabels = {
+  ...relationshipLabels,
   stage: ['Staged work for', 'Staged from'],
   content: ['References', 'Referenced in the text of'],
   related: ['Related to', 'Listed as related by'],

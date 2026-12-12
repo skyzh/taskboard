@@ -14,7 +14,7 @@ import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './proje
 import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
-import { manualRelationshipRows, RecordGraph, DetailRelationships, recordGraphHref } from './RecordGraph.jsx'
+import { recordRelationshipRows, RecordGraph, DetailRelationships, recordGraphHref } from './RecordGraph.jsx'
 import RecordFeedback from './RecordFeedback.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
@@ -403,7 +403,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
     label: 'Linked work', reverseLabel: 'Contributes to', node: work[index],
     details: <LinkedWorkDetails work={item} dependency={dependencies.get(item.ticket)} />,
   }))
-  const relationships = [...manualRelationshipRows(goal), ...linkedWork]
+  const relationships = [...recordRelationshipRows(goal), ...linkedWork]
   const workDependencies = linkedWork.length > 0 && <details>
     <summary>Linked work dependencies</summary>
     <DependencyGraph items={goal.linked_work_dependencies || []} contributors={work} />
@@ -431,7 +431,9 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
         <RecordFeedback recordKey={goal.ticket} feedback={goal.feedback} signedIn={signedIn} onChanged={onChanged} />
         <DetailRelationships relationships={relationships}
-          graphHref={graphHref}>
+          graphHref={graphHref} editor={signedIn && goal.state === 'open' && {
+            path: mutationPath + '/relationships', canAdd: goal.can_add_relationships, onChanged,
+          }}>
           {workDependencies}
         </DetailRelationships>
         {goal.state === 'open' && goal.routine_explore_paused && <p className="schedule-muted">
