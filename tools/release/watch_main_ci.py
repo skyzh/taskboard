@@ -19,6 +19,13 @@ ACTIONS = f"https://github.com/{REPO}/actions/runs"
 WORKFLOW = 426408905
 PROJECT = "T"
 
+# These failures were resolved while intake was stopped. Only their first two
+# attempts are covered by the linked signed completion receipts.
+RECOVERED = {
+    48955368826: ("T-4953", "2941564de0a8cbdf9a223dff5f23e8a1f5a731af", 77546),
+    48959698104: ("T-4962", "bd5038cab0fb91e7b2f349755eb3c8154b39c50c", 77671),
+}
+
 
 def github_read(path, *, paginate=False):
     command = ["gh", "api", path]
@@ -77,11 +84,21 @@ def observations(read, since, seen, pending):
         if not isinstance(commit, str) or not GIT_COMMIT.fullmatch(commit):
             raise ValueError("GitHub did not return a full main commit.")
         last_attempt = number(latest["run_attempt"])
+        if run_id in RECOVERED:
+            ticket, expected, _ = RECOVERED[run_id]
+            head = latest.get("head_commit") or {}
+            if (commit != expected or head.get("id") != expected or last_attempt < 2
+                    or not head.get("message", "").startswith(f"[{ticket}] ")):
+                raise ValueError(f"Unexpected protected-main evidence for run {run_id}.")
         for attempt in range(seen.get(str(run_id), 0) + 1, last_attempt + 1):
             endpoint = f"{API}/actions/runs/{run_id}/attempts/{attempt}"
             run = latest if attempt == last_attempt else read(endpoint)
             if not main_run(run) or (run["id"], run["run_attempt"], run["head_sha"]) != (run_id, attempt, commit):
                 raise ValueError("GitHub did not confirm the exact main run attempt.")
+            if run_id in RECOVERED and attempt <= 2:
+                expected_outcome = "failure" if attempt == 1 else "success"
+                if run["status"] != "completed" or run["conclusion"] != expected_outcome:
+                    raise ValueError(f"Unexpected outcome for recovered run {run_id} attempt {attempt}.")
             if run["status"] != "completed":
                 yield run_id, attempt, commit, "incomplete", []
                 break
@@ -94,6 +111,8 @@ def observations(read, since, seen, pending):
                                         and job["conclusion"] in ("failure", "timed_out"))
                 ]
                 if not failed:
+                    if run_id in RECOVERED and attempt == 1:
+                        raise ValueError(f"Missing failure evidence for recovered run {run_id}.")
                     yield run_id, attempt, commit, "missing_failed_jobs", []
                     break
             yield run_id, attempt, commit, run["conclusion"], failed
@@ -120,6 +139,15 @@ def activity_matches(invoke, marker, owner, run, *, attempt=None):
     return matches
 
 
+def recovered_ticket(invoke, run):
+    ticket, _, receipt = RECOVERED[run]
+    rows = invoke("task-activity", {"id": ticket, "before": receipt + 1, "limit": 1})["items"]
+    if (not rows or rows[0]["id"] != receipt or rows[0]["task_key"] != ticket or rows[0]["action"] != "done"
+            or not re.search(rf"\b{run} attempt 2 passed\.", rows[0].get("details") or "")):
+        raise ValueError(f"Missing or mismatched recovery receipt for {ticket}.")
+    return ticket
+
+
 def reconcile(invoke, event, *, owner, dry_run, planned):
     run, attempt, commit, outcome, failed = event
     if outcome == "missing_failed_jobs":
@@ -129,13 +157,21 @@ def reconcile(invoke, event, *, owner, dry_run, planned):
     source = f"Taskboard CI run {run}."
     marker = f"{source} Attempt {attempt}."
     targets = activity_matches(invoke, source, owner, run)
+    if run in RECOVERED:
+        targets.add(recovered_ticket(invoke, run))
     if len(targets) > 1:
         raise ValueError(f"Multiple tickets match Taskboard CI run {run}.")
     target = next(iter(targets), None)
+    if run in RECOVERED and attempt <= 2:
+        return {"run": run, "attempt": attempt, "action": "adopt-existing", "ticket": target}
     if not target and run not in planned and outcome == "success":
         return None
     if target and target in activity_matches(invoke, marker, owner, run, attempt=attempt):
         return {"run": run, "attempt": attempt, "action": "already-recorded", "ticket": target}
+
+    if run in RECOVERED and invoke("task", {"id": target})["task"]["state"] == "done":
+        return {"run": run, "attempt": attempt, "action": "deferred", "ticket": target,
+                "reason": "owner_reopen_required", "outcome": outcome}
 
     run_url = f"{ACTIONS}/{run}/attempts/{attempt}"
     job_links = "\n".join(f"- {name}: {url}" for name, url in failed)
@@ -146,6 +182,11 @@ def reconcile(invoke, event, *, owner, dry_run, planned):
             "details": f"Commit `{commit}`." + (f"\n\n{job_links}" if job_links else ""),
             **evidence,
         }
+        if run in RECOVERED:
+            payload.update(force=True, force_reason=(
+                f"Append CI run {run} attempt {attempt} to its verified release ticket {target} "
+                "under the T-1877 mapping to avoid duplicate intake."
+            ))
     else:
         action, payload = "create-task", {
             "project": PROJECT, "title": f"Investigate failed Taskboard main CI run {run}",
@@ -186,9 +227,16 @@ def poll(read, invoke, state, *, since, board, owner, dry_run):
     if since > saved["since"]:
         # The new window is a subset. A failed old run remains in pending until it passes.
         saved["since"] = since
+    awaiting_reopen = set()
     for event in events:
+        if event[0] in awaiting_reopen:
+            continue
         if result := reconcile(invoke, event, owner=owner, dry_run=dry_run, planned=planned):
             results.append(result)
+            if result.get("reason") == "owner_reopen_required":
+                awaiting_reopen.add(event[0])
+                incomplete.add(event[0])
+                continue
         if not dry_run:
             run, attempt, _, outcome, _ = event
             if outcome == "incomplete":
