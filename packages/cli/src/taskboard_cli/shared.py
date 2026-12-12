@@ -223,6 +223,12 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
             text.append(f"Keep exploring · Stop when {criterion}" if criterion else "Keep exploring")
     if detail["brief"]:
         text.append(detail["brief"])
+    feedback = detail.get("feedback") or {}
+    if not workers_only and feedback.get("enabled"):
+        text.append("Feedback · " + (feedback.get("question") or "Open for feedback"))
+        if feedback.get("options"):
+            text.extend(f"  --choice {json.dumps(label, ensure_ascii=False)}" for label in feedback["options"])
+            text.append("  --other for a written answer")
     if not workers_only:
         for item in detail.get("ticket_asks", ()):
             if item["can_resolve"]:
@@ -1229,9 +1235,17 @@ def shared_command(args):
         data = {"id": task_ref(args.id), "enabled": args.enabled}
         if args.question is not None:
             data["question"] = args.question
+        if args.option:
+            data["options"] = json.dumps(args.option)
         return json.dumps(board.invoke("set-ticket-feedback", data, write=True), ensure_ascii=False)
     if command == "submit-feedback":
-        data = {"id": task_ref(args.id), "answer": args.answer, "request_key": args.request_key}
+        data = {"id": task_ref(args.id), "request_key": args.request_key}
+        if args.answer:
+            data["answer"] = args.answer
+        if args.choice:
+            data["choice"] = args.choice
+        if args.other:
+            data["other"] = True
         return json.dumps(board.invoke("submit-ticket-feedback", data, write=True), ensure_ascii=False)
     if command in ("decision-delivery", "fyi-revisions"):
         params = {"id": task_ref(args.id), "request_id": args.request_id}

@@ -195,6 +195,24 @@ class TasksTest(unittest.TestCase):
         self.assertIn("use the exact removal_key from signed ticket details", error.getvalue())
         invoke.assert_not_called()
 
+    def test_feedback_modes_use_the_signed_action(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        for command, flags, action, fields in (
+            ("set-feedback", ["--enable", "--option", "A", "--option", "B"], "set-ticket-feedback",
+             {"enabled": True, "options": '["A", "B"]'}),
+            ("submit-feedback", ["--choice", "A"], "submit-ticket-feedback", {"choice": "A"}),
+            ("submit-feedback", ["Alternative", "--other"], "submit-ticket-feedback",
+             {"answer": "Alternative", "other": True}),
+            ("submit-feedback", ["Text"], "submit-ticket-feedback", {"answer": "Text"}),
+        ):
+            if command == "submit-feedback":
+                flags.extend(["--request-key", "attempt"])
+                fields["request_key"] = "attempt"
+            with (self.subTest(flags=flags), redirect_stdout(StringIO()), patch.dict("os.environ", {}, clear=True),
+                  patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {"receipt": "OK"}]) as invoke):
+                self.assertEqual(main(["--shared", command, "T-7", *flags]), 0)
+                self.assertEqual(invoke.call_args.args, (action, {"id": "T-7", **fields}))
+
     def test_ask_commands_forward_a_confirmed_retry_and_its_original_key(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/", "decision_recipient_lookup": True}
         receipt = {"id": 2, "receipt": "Ask sent"}

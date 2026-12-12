@@ -2209,14 +2209,23 @@ def create_app(
                 question = text(data, "question", optional=True, maximum=500)
                 if question is not None and not enabled:
                     raise RequestError("Enable feedback to set a question.")
-                return tasks_feedback.configure(connection, task, key, enabled, question)
-            answer = text(data, "answer", maximum=4000)
+                options = question_options(data)
+                if options:
+                    if not enabled:
+                        raise RequestError("Enable feedback to set options.")
+                    require_question_choices(options)
+                return tasks_feedback.configure(connection, task, key, enabled, question, options)
+            choice = text(data, "choice", maximum=120, optional=True)
+            other = data.get("other", False)
+            if type(other) is not bool or (other and choice):
+                raise RequestError("Choose one listed option or Other.")
+            answer = text(data, "answer", maximum=4000, optional=bool(choice)) or choice
             request_key = ask_request_key(data)
             if request_key is None:
                 raise RequestError("Provide a stable request key for feedback.")
             try:
                 return tasks_feedback.submit(connection, task, key, answer, request_key, base,
-                                             human=actor["kind"] == "human")
+                                             human=actor["kind"] == "human", choice=choice, other=other)
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
 
@@ -7980,7 +7989,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/feedback")
     def submit_ticket_feedback(number):
         actor = current_actor(write=True, required=True)
-        return feedback_action(actor, task_number(number), json_body({"answer", "request_key"}, writing=True))
+        return feedback_action(actor, task_number(number), json_body({"answer", "choice", "other", "request_key"}, writing=True))
 
     @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/resolve")
     def answer_ticket_ask(number, request_id):

@@ -26,7 +26,9 @@ def response(row):
     return {
         "id": row["id"], "author": row["actor"], "at": row["at"],
         "question": context["ticket_feedback"]["question"],
-        "answer": context.get("activity_details", row["note"]),
+        **{key: context["ticket_feedback"][key] for key in ("options", "selected_choices", "other")
+           if key in context["ticket_feedback"]},
+        "answer": context["ticket_feedback"].get("answer", context.get("activity_details", row["note"])),
     }
 
 
@@ -47,8 +49,10 @@ def detail(db, task, base, *, can_submit):
     return {**settings, "can_submit": can_submit and settings["enabled"], "responses": responses}
 
 
-def configure(db, task, actor, enabled, question):
+def configure(db, task, actor, enabled, question, options=()):
     settings = {"enabled": enabled, "question": question}
+    if options:
+        settings["options"] = options
     if settings != prompt(db, task["id"]):
         ledger.record(
             db, task["id"], "log", actor, task["state"],
@@ -83,7 +87,7 @@ def can_return_ready(db, task):
     ).fetchone() is None
 
 
-def submit(db, task, actor, answer, request_key, base, *, human=False):
+def submit(db, task, actor, answer, request_key, base, *, human=False, choice=None, other=False):
     number = task["id"]
     digest = sha256(request_key.encode()).hexdigest()
     prior = db.execute(
@@ -93,27 +97,40 @@ def submit(db, task, actor, answer, request_key, base, *, human=False):
            ORDER BY id DESC LIMIT 1""",
         (number, actor, digest),
     ).fetchone()
+    selection = [choice] if choice else []
     if prior is not None:
-        if response(prior)["answer"] != answer:
+        saved = response(prior)
+        if (saved["answer"] != answer or saved.get("selected_choices", []) != selection
+                or saved.get("other", False) != other):
             raise ValueError("This feedback key was used for a different response.")
         return receipt(db, task, prior, base)
 
     settings = prompt(db, number)
     if not settings["enabled"]:
         raise ValueError("Feedback is disabled for this record.")
+    options = settings.get("options", [])
+    if options and not other and choice not in options:
+        raise ValueError("Choose a listed Feedback option or write an Other answer.")
+    if not options and (choice or other):
+        raise ValueError("This Feedback prompt accepts a written answer only.")
     # Feedback is a record, not evidence that a saved prerequisite was met.
     becomes_ready = can_return_ready(db, task)
     context = {"ticket_feedback": {"question": settings["question"], "request_digest": digest}}
+    if options:
+        context["ticket_feedback"].update(options=options, selected_choices=selection, other=other)
     if human:
         context["ticket_feedback"]["owner_recheck"] = True
     note = answer
+    if choice and choice != answer:
+        context["ticket_feedback"]["answer"] = answer
+        note = f"{choice}\n\n{answer}"
     links = []
     if becomes_ready:
+        context["activity_details"] = note
         prior = activity_deletions.redact_handoff(db, task)
         note = f"Review the new feedback. The previous status was {ledger.STATES[task['state']]}."
         if task["state"] == "parked" and prior["note"]:
             note += f"\n\nPrevious Park reason\n\n{prior['note']}"
-        context["activity_details"] = answer
         context["ticket_feedback"]["previous_state"] = task["state"]
         context["ticket_feedback"]["previous_event_id"] = task["event_id"]
         links.append(("Previous handoff", f"{base.rstrip('/')}/#event-{task['event_id']}-log"))
