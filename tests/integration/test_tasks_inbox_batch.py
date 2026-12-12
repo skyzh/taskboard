@@ -2823,7 +2823,7 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertIn(f"#event-{first['request_id']}-log", first["source_url"])
         self.established_idle()
         self.assertEqual(self.poll(30)[0], "accepted")
-        self.assertIn(f"#event-{first['request_id']}-log", json.loads(self.wire[0])["summary"])
+        self.assertIn(f"/activity/events/{first['request_id']}", json.loads(self.wire[0])["summary"])
         for state in (None, False):
             self.assertEqual(self.observe_pull(state), 0)
         self.assertEqual(self.poll(40)[0], "idle")
@@ -2950,7 +2950,7 @@ class InboxBatchTest(service.BackendTestCase):
         document, = map(json.loads, self.wire)
         self.assertEqual(document["delivery"], "inbox")
         self.assertIn(ticket, document["summary"])
-        self.assertIn(f"#event-{event}-log", document["summary"])
+        self.assertIn(f"/activity/events/{event}", document["summary"])
         self.observe_pull(True)
         self.observe_pull(False)
         f.provider.on_event = Mock(side_effect=TimeoutError("Lost reply"))
