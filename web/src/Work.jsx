@@ -898,7 +898,7 @@ export function TaskDetail({ id, revision, session, onChanged,
                 <ChecklistSteps steps={record.checklist} relatedTasks={inlineRelatedTasks} showMissingTimes />
               </details>
             )}
-            <DetailRelationships relationships={relationships}
+            <DetailRelationships key={id} initialLimit={30} relationships={relationships}
               graphHref={graphHref} ready={relationshipsReady}>
               {relationshipStatus}
             </DetailRelationships>
