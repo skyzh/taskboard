@@ -77,7 +77,7 @@ def _app(db, base, entry, principal, project, wake_at):
             return _lane("held", "Idle recovery paused after three unanswered wakes.", members)
         return _lane("pending", "This recovery wake depends on verified Idle and the remaining response window.", members)
     if recovery is not None:
-        return _lane("selected", "This signed item is eligible for quiet Inbox delivery.", members)
+        return _lane("selected", "Eligible for quiet Inbox delivery.", members)
     return _lane("selected", "These are the signed App candidates. The worker’s delivery settings determine whether"
                  " it sends one cue or a batch.", members)
 
