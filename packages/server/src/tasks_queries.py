@@ -738,7 +738,7 @@ class BoardQueries:
         if blocker is None:
             return None
         blocker_project = projects.row_project(blocker)
-        if blocker_project != project and (ring1.private(self.db, project) or ring1.private(self.db, blocker_project)):
+        if ring1.crosses_private_boundary(self.db, project, blocker_project):
             return None
         step = context.get("blocked_by_step")
         if step:
