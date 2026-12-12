@@ -184,6 +184,7 @@ ATTENTION_SELECT = f"""
     {ATTENTION_FROM}
 """
 TEAM_ASK_PROJECT = "team_project"
+TEAM_ASK_RECHECK_ON = "sender_recheck_on"
 
 
 def team_ask_scope(alias, project):
@@ -4519,10 +4520,14 @@ class BoardQueries:
                 WHERE original.actor = ? AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
                 SELECT 'attention', original.id, task.id, task.project_prefix, task.project_number, original.reason,
-                       original.remind_on, original.handled_at IS NULL AND original.canceled_at IS NULL,
+                       CASE WHEN original.recipient = ''
+                            THEN json_extract(original.question, '$.{TEAM_ASK_RECHECK_ON}')
+                            ELSE original.remind_on END,
+                       original.handled_at IS NULL AND original.canceled_at IS NULL,
                        CASE WHEN original.handled_at IS NULL THEN NULL ELSE 'Handled' END, NULL
                 FROM visible_tasks AS task JOIN attention_requests AS original ON original.task_id = task.id
-                WHERE original.sender = ? AND original.recipient <> ''
+                WHERE original.sender = ?
+                  AND (original.recipient <> '' OR ({team_ask_scope("original", "task.project_prefix")}))
             )
             SELECT asks.* FROM asks WHERE {predicate}
             ORDER BY CASE WHEN remind_on IS NULL THEN 1 ELSE 0 END, remind_on, kind, request_id

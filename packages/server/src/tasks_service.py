@@ -98,7 +98,10 @@ from raft_auth import RaftAuth
 from tasks_evidence_preview import read_image
 from tasks_github import linked_source
 import tasks_github_webhooks as github_webhooks
-from tasks_queries import BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, TEAM_ASK_PROJECT, pacific_day, task_creation
+from tasks_queries import (
+    BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, TEAM_ASK_PROJECT, TEAM_ASK_RECHECK_ON,
+    pacific_day, task_creation,
+)
 from tasks_raft import signed_write_feedback
 from tasks_ui_routes import BoardPage, board_return_allowed
 
@@ -8460,6 +8463,10 @@ def create_app(
                 require_ticket_editable(task)
                 confirm_ask_text(connection, project, data, "reason")
                 raised_at = ledger.timestamp()
+                if actor["kind"] == "agent":
+                    question[TEAM_ASK_RECHECK_ON] = tasks_recurring.utc_text(
+                        datetime.fromisoformat(raised_at) + timedelta(hours=1),
+                    )
                 # Recipient-less rows use the existing receipt storage and remain invisible to personal routing.
                 identifier = tasks_storage.insert_id(connection, """
                     INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, request_key, question)
