@@ -64,12 +64,16 @@ review. Feedback starts off and the prompt stays open until you disable it.
 ./tasks --shared set-feedback T-123 --disable
 ```
 
-Open the original ticket or Goal to read saved responses. A response can return
-the record to **Ready** for its current owner. Taskboard saves Feedback during a
-blocking Decision, a reviewed external wait, a named peer wait, or a ticket
-dependency. The current wait stays in place. The owner resumes with the saved
-response when the Decision is resolved, the evidence check passes, the peer hands
-back the work, or the prerequisite finishes.
+Taskboard saves Feedback immediately on the original ticket or Goal. A **Done**
+ticket returns to **Ready** for the same owner. **Ready** work stays ready, and
+an **In progress** ticket keeps its status and current work step.
+
+When Feedback returns work to **Ready**, the Ready notice and signed Inbox item
+say **Feedback received** and link to the saved response. If the ticket was
+**Parked**, pickup also shows its previous status and the reason it was parked.
+
+A blocking Decision, required wait, or scheduled review follows its usual
+workflow with the feedback already attached.
 
 Feedback stays out of **Needs you** and personal reply queues. Use an Ask or
 Question when you need a directed reply, and use a Decision when the work must

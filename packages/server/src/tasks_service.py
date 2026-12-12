@@ -98,7 +98,10 @@ from raft_auth import RaftAuth
 from tasks_evidence_preview import read_image
 from tasks_github import linked_source
 import tasks_github_webhooks as github_webhooks
-from tasks_queries import BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, TEAM_ASK_PROJECT, pacific_day, task_creation
+from tasks_queries import (
+    BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, TEAM_ASK_PROJECT, TEAM_ASK_RECHECK_ON,
+    pacific_day, task_creation,
+)
 from tasks_raft import signed_write_feedback
 from tasks_ui_routes import BoardPage, board_return_allowed
 
@@ -2207,7 +2210,8 @@ def create_app(
             if request_key is None:
                 raise RequestError("Provide a stable request key for feedback.")
             try:
-                return tasks_feedback.submit(connection, task, key, answer, request_key, base)
+                return tasks_feedback.submit(connection, task, key, answer, request_key, base,
+                                             human=actor["kind"] == "human")
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
 
@@ -8513,6 +8517,9 @@ def create_app(
                 require_ticket_editable(task)
                 confirm_ask_text(connection, project, data, "reason")
                 raised_at = ledger.timestamp()
+                question[TEAM_ASK_RECHECK_ON] = tasks_recurring.utc_text(
+                    datetime.fromisoformat(raised_at) + timedelta(hours=1),
+                )
                 # Recipient-less rows use the existing receipt storage and remain invisible to personal routing.
                 identifier = tasks_storage.insert_id(connection, """
                     INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, request_key, question)
@@ -10033,6 +10040,8 @@ def create_app(
         return reference
 
     def open_ready_wake(actor, data):
+        import tasks_feedback
+
         if not native_signed_work("open-ready-wake", actor):
             raise RequestError("Use the recipient’s signed Raft Inbox to open a Ready wake.", 403)
         owner = actor["ledger_key"]
@@ -10058,6 +10067,7 @@ def create_app(
             if wake_members.open_ready_offer(connection, member, at):
                 ledger.bump_revision(connection, member["project"])
             work = {"kind": "ready", "id": task["id"], "key": member["ticket"], "title": task["title"]}
+            work.update(tasks_feedback.ready_cue(connection, task, ledger.event_context(task).get("ticket_feedback")))
             return {
                 "receipt": f"{member['ticket']} · Exact Ready offer opened",
                 "work": work, "source_event_id": member["source_event_id"], "wake_member": reference, "offered_at": at,
@@ -10093,6 +10103,9 @@ def create_app(
         if "goal_run" in work:
             fields += ("goal_run", "occurrence_key")
         result = {key: work[key] for key in fields}
+        for field in ("feedback_event", "feedback_previous_park_reason"):
+            if field in work:
+                result[field] = work[field]
         if work["kind"] == "wait-review" and "due_at" in work:
             result["due_at"] = work["due_at"]
         if work["kind"] == "goal_timed":
@@ -10129,7 +10142,10 @@ def create_app(
         return "\n\n".join(instructions)
 
     def ranked_inbox_items(works, asks, goal_runs):
-        items = [{"kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck"} for ask in asks]
+        items = [{
+            "kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck",
+            **({"title": "Feedback recheck due", "recheck": ask} if ask["kind"] == "feedback" else {}),
+        } for ask in asks]
         for work in works:
             item = inbox_work_result(work)
             if run := item.get("goal_run"):
@@ -10140,11 +10156,12 @@ def create_app(
         return items
 
     def inbox_selection(connection, owner, project, *, wake_at=None, delivery=False, ordinary_only=False,
-                        pickup_at=None, timed_asks=True):
+                        pickup_at=None, timed_asks=True, feedback_rechecks=True):
         pickup_at = pickup_at or wake_at or ledger.timestamp()
         return query(connection).inbox_selection(
             owner, project=project, today=pacific_day(pickup_at),
             wake_at=wake_at, delivery=delivery, ordinary_only=ordinary_only, pickup_at=pickup_at, timed_asks=timed_asks,
+            feedback_rechecks=feedback_rechecks,
         )
 
     def next_action_after_write(owner, project):
@@ -10337,6 +10354,7 @@ def create_app(
                 "goal_occurrence_cues": True,
                 "ask_recheck_cues": True,
                 "timed_ask_rechecks": True,
+                "feedback_rechecks": True,
                 "inbox_wake_cues": profile is None and actor["kind"] == "agent" and not g.get("personal_agent_api"),
                 "watcher_health_reports": True,
                 "watcher_cue_pauses": True,
@@ -10492,7 +10510,7 @@ def create_app(
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(rf"(decision|attention):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
+                cue = re.fullmatch(rf"(decision|attention|feedback):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
                 kind, identifier, reminder = cue.groups()
@@ -10553,6 +10571,7 @@ def create_app(
             return {"version": 1, "plan": plan}
         if name == "my-inbox-wake":
             timed_asks = data.get("timed_ask_rechecks") == "true"
+            feedback_rechecks = data.get("feedback_rechecks") == "true"
             project = project_scope(data)
             wake_at = ledger.timestamp()
             include_occurrences = data.get("include_occurrences") == "true"
@@ -10562,9 +10581,11 @@ def create_app(
                 if include_occurrences:
                     occurrences = query(connection).inbox_wake_occurrences(
                         key, project=project, wake_at=wake_at, timed_asks=timed_asks,
+                        feedback_rechecks=feedback_rechecks,
                     )
                     return {**occurrences, **context}
-                work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=True, timed_asks=timed_asks)
+                work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=True, timed_asks=timed_asks,
+                                            feedback_rechecks=feedback_rechecks)
                 if ask:
                     return {**context, "ask_recheck": ask}
                 if work:
@@ -10585,18 +10606,21 @@ def create_app(
                 return {**context, "goal_project": project or projects.default_project(connection)}
         if name == "my-next":
             timed_asks = data.get("timed_ask_rechecks") == "true"
+            feedback_rechecks = data.get("feedback_rechecks") == "true"
             project = project_scope(data)
             with tasks_storage.read(db()) as connection:
                 wake_at = inbox_wake_instant()
                 pickup_at = wake_at or ledger.timestamp()
                 delivery = wake_at is not None and data.get("for_wake") == "true"
                 work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=delivery,
-                                            pickup_at=pickup_at, timed_asks=timed_asks)
+                                            pickup_at=pickup_at, timed_asks=timed_asks,
+                                            feedback_rechecks=feedback_rechecks)
                 result = {"work": inbox_work_result(work), **goals.queue_context(connection, key, project, principal=actor_key())}
                 goal_runs = {}
                 if not delivery:
                     works, asks = query(connection).mixed_inbox_work(
                         key, project=project, wake_at=wake_at, pickup_at=pickup_at, timed_asks=timed_asks,
+                        feedback_rechecks=feedback_rechecks,
                     )
                     goal_runs = {
                         run["key"]: present_typed_goal_run(connection, key, run)
@@ -10606,11 +10630,14 @@ def create_app(
                     if goal_runs:
                         result["goal_runs"] = list(goal_runs.values())
                 if ask:
+                    instruction = "Open the due ask and check its current outcome."
+                    if ask["kind"] == "feedback":
+                        instruction = "Open the exact feedback and decide what needs follow-up."
                     return {
                         **result,
                         "ask_recheck": ask,
                         "next_step": (
-                            "Open the due ask and check its current outcome. "
+                            f"{instruction} "
                             "Record the outcome or blocker, acknowledge the recheck with its cue key, and recheck Inbox."
                         ),
                     }

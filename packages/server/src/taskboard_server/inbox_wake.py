@@ -10,6 +10,7 @@ from tasks_queries import BoardQueries
 
 _MAX_SUMMARY = 2000
 _MAX_TITLE = 72
+_MAX_PARK_REASON = 120
 PREVIEW_LIMIT = 3
 _CUE_KEY = re.compile(r"[a-z][a-z0-9_-]*:[A-Za-z0-9:._+-]+")
 _GOAL_LABELS = {
@@ -32,6 +33,9 @@ class InboxWakeItem:
     blocker_ticket: str | None = None
     checklist_blocker: bool = False
     due_at: str | None = None
+    feedback_event: int | None = None
+    feedback_previous_park_reason: str = ""
+    feedback_recheck_event: int | None = None
 
 
 def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wake_at: str,
@@ -59,22 +63,34 @@ def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wa
             resolution = {}
         title = work["title"] if "goal_run" in work else ""
         items.append(InboxWakeItem(kind, work["key"], key or f"{kind}:{source_event}", source_event, title,
-                                   due_at=work.get("due_at"), **resolution))
+                                   due_at=work.get("due_at"), feedback_event=work.get("feedback_event"),
+                                   feedback_previous_park_reason=work.get("feedback_previous_park_reason") or "",
+                                   feedback_recheck_event=work.get("feedback_recheck_event"),
+                                   **resolution))
     return tuple(items)
 
 
-def _reference(item, project):
+def _preview_text(value, limit):
+    value = " ".join(word for word in value.split() if word.isprintable() and not URL_TOKEN.search(word))
+    return value[:limit - 1].rstrip() + "…" if len(value) > limit else value
+
+
+def _reference(item, project, board_url):
     project, number = identifier(item.ticket)
     if item.ticket != f"{project}-{number}" or not _CUE_KEY.fullmatch(item.key):
         raise ValueError("Use exact signed Inbox ticket and cue references.")
-    title = " ".join(word for word in item.title.split() if word.isprintable() and not URL_TOKEN.search(word))
-    if len(title) > _MAX_TITLE:
-        title = title[:_MAX_TITLE - 1].rstrip() + "…"
+    title = _preview_text(item.title, _MAX_TITLE)
     label = f"{item.ticket} — {title}" if title else item.ticket
     if goal_label := _GOAL_LABELS.get(item.kind):
         label += f" ({goal_label})"
     if item.kind == "wait-review" and item.due_at:
         label += " (Waiting review due)"
+    if item.kind == "ask_recheck" and item.feedback_recheck_event is not None and board_url:
+        label += f" ([Feedback recheck due]({board_url.rstrip('/')}/#event-{item.feedback_recheck_event}-log))"
+    if item.kind == "ready" and item.feedback_event is not None and board_url:
+        label += f" ([Feedback received]({board_url.rstrip('/')}/#event-{item.feedback_event}-log))"
+        if reason := _preview_text(item.feedback_previous_park_reason, _MAX_PARK_REASON):
+            label += f" (Previously Parked: {reason})"
     if item.blocker_ticket is not None:
         blocker_project, blocker_number = identifier(item.blocker_ticket)
         if item.blocker_ticket != f"{blocker_project}-{blocker_number}":
@@ -104,7 +120,6 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
     scope = f" · {project}" if project is not None else ""
     header = f"Taskboard notification{scope} · {count} {noun}."
     preview_items = items[:PREVIEW_LIMIT]
-    listing = ", ".join(_reference(item, project) for item in preview_items)
     remainder = ", and more" if count > PREVIEW_LIMIT else ""
     tail = "Full queue in signed Inbox. "
     if any(item.kind == "wait-review" and item.due_at for item in items):
@@ -121,9 +136,14 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
         effective = app_delivery_text(guidance)
     except ValueError:
         effective = GUIDANCE
-    listings = [listing]
+    previews = [preview_items]
     if any(item.title for item in preview_items):
-        listings.append(", ".join(_reference(replace(item, title=""), project) for item in preview_items))
+        previews.append(tuple(replace(item, title="") for item in preview_items))
+    if board_url and any(item.feedback_previous_park_reason for item in preview_items):
+        previews.extend([
+            tuple(replace(item, feedback_previous_park_reason="") for item in preview) for preview in previews
+        ])
+    listings = [", ".join(_reference(item, project, board_url) for item in preview) for preview in previews]
     contexts = (stalled_wake_text(stalled_context), stalled_wake_text(stalled_context, compact=True))
     for prompt in (effective, GUIDANCE):
         for preview in listings:

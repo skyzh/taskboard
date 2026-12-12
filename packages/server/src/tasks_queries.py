@@ -15,6 +15,7 @@ import tasks_activity_deletions as activity_deletions
 import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
+import tasks_feedback
 import tasks_fyi
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_list_evidence as goal_list_evidence
@@ -184,6 +185,7 @@ ATTENTION_SELECT = f"""
     {ATTENTION_FROM}
 """
 TEAM_ASK_PROJECT = "team_project"
+TEAM_ASK_RECHECK_ON = "sender_recheck_on"
 
 
 def team_ask_scope(alias, project):
@@ -4480,7 +4482,7 @@ class BoardQueries:
         }}
 
     def requested_asks(self, requester, *, project, today, exact=None, due_only=False, all_due=False,
-                       answer_projection=None, now=None, timed=True):
+                       answer_projection=None, now=None, timed=True, feedback_rechecks=True, feedback_only=False):
         current, current_bindings = self.current_visible_tasks(active_only=due_only)
         visible, visible_bindings = self.project_visibility(active_only=due_only)
         clock = reminder_clock(today, now)
@@ -4500,6 +4502,23 @@ class BoardQueries:
             parameters = (*clock, requester, requester, clock[1])
         else:
             predicate, parameters = "asks.pending", ()
+        feedback_source = ""
+        feedback_args = ()
+        if (due_only and timed and feedback_rechecks) or (exact and exact[0] == "feedback"):
+            feedback_source = f"""
+                UNION ALL
+                SELECT 'feedback', original.id, task.id, task.project_prefix, task.project_number,
+                       COALESCE(json_extract(original.context, '$.activity_details'), original.note),
+                       original.at, TRUE, NULL, NULL
+                FROM visible_tasks AS task CROSS JOIN events AS original
+                WHERE task.dri = ? AND original.task_id = task.id AND original.action IN ('log', 'resume')
+                  AND json_type(original.context, '$.ticket_feedback.owner_recheck') IS NOT NULL
+                  AND {activity_deletions.visible_sql(self.db, 'original.id')}
+                  AND {projects.cue_event_sql('task.project_prefix', 'original.id')}
+                """
+            feedback_args = (requester,)
+        if feedback_only:
+            predicate += " AND asks.kind = 'feedback'"
         limit = 1 if exact or due_only else 100
         if due_only and all_due and not exact:
             limit = projects.MAX_ID
@@ -4507,7 +4526,7 @@ class BoardQueries:
             f"""
             WITH current_tasks AS ({current}),
             visible_tasks AS (
-                SELECT id, project_prefix, project_number FROM tasks
+                SELECT id, project_prefix, project_number, dri FROM tasks
                 WHERE (? IS NULL OR project_prefix = ?) AND {visible}
             ), asks AS (
                 SELECT 'decision' AS kind, original.id AS request_id, task.id, task.project_prefix, task.project_number,
@@ -4525,16 +4544,21 @@ class BoardQueries:
                 WHERE original.actor = ? AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
                 SELECT 'attention', original.id, task.id, task.project_prefix, task.project_number, original.reason,
-                       original.remind_on, original.handled_at IS NULL AND original.canceled_at IS NULL,
+                       CASE WHEN original.recipient = ''
+                            THEN json_extract(original.question, '$.{TEAM_ASK_RECHECK_ON}')
+                            ELSE original.remind_on END,
+                       original.handled_at IS NULL AND original.canceled_at IS NULL,
                        CASE WHEN original.handled_at IS NULL THEN NULL ELSE 'Handled' END, NULL
                 FROM visible_tasks AS task JOIN attention_requests AS original ON original.task_id = task.id
-                WHERE original.sender = ? AND original.recipient <> ''
+                WHERE original.sender = ?
+                  AND (original.recipient <> '' OR ({team_ask_scope("original", "task.project_prefix")}))
+                {feedback_source}
             )
             SELECT asks.* FROM asks WHERE {predicate}
             ORDER BY CASE WHEN remind_on IS NULL THEN 1 ELSE 0 END, remind_on, kind, request_id
             LIMIT ?
-            """, (*current_bindings, project, project, *visible_bindings, requester, requester, *parameters,
-                  limit),
+            """, (*current_bindings, project, project, *visible_bindings, requester, requester, *feedback_args,
+                  *parameters, limit),
         ).fetchall()
         deleted = self.deleted_decision_activity(rows)
         answers = {} if answer_projection is None else answer_projection.answers({
@@ -4550,7 +4574,7 @@ class BoardQueries:
                 state = "handled" if row["kind"] == "attention" else "answered" if row["answer_id"] else "closed"
             else:
                 state = "deferred" if remind_on and not reminder_due(remind_on, clock) else "open"
-            source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] == "decision"
+            source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] in ("decision", "feedback")
                           else f"{self.base}/tickets/{ticket}")
             cue_key = f"{row['kind']}:{row['request_id']}:{remind_on}" if pending and reminder_due(remind_on, clock) else None
             item = {"kind": row["kind"], "request_id": row["request_id"], "ticket": ticket,
@@ -4977,7 +5001,7 @@ class BoardQueries:
         return items
 
     def inbox_selection(self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False,
-                        pickup_at=None, ready_order_at=None, timed_asks=True):
+                        pickup_at=None, ready_order_at=None, timed_asks=True, feedback_rechecks=True):
         pickup_at = pickup_at or wake_at or ledger.timestamp()
         work = next(self.actionable_work(owner, today=today, project=project, wake_at=wake_at, delivery=delivery,
                                          ordinary_only=ordinary_only, pickup_at=pickup_at, ready_order_at=ready_order_at), None)
@@ -4985,14 +5009,16 @@ class BoardQueries:
         if reviewing_wait or (work is None and self.actionable_goal_runs(
                 owner, project=project, at=wake_at or ledger.timestamp(), delivery=delivery)):
             ranked, asks = self.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=delivery,
-                                               pickup_at=pickup_at, ready_order_at=ready_order_at, timed_asks=timed_asks)
+                                               pickup_at=pickup_at, ready_order_at=ready_order_at, timed_asks=timed_asks,
+                                               feedback_rechecks=feedback_rechecks)
             if asks:
                 return None, asks[0]
             if ranked and "goal_run" in ranked[0]:
                 return ranked[0], None
         exploration = work is not None and self.is_exploration_work(work)
         if work is None or exploration:
-            asks = self.requested_asks(owner, project=project, today=today, due_only=True, now=pickup_at, timed=timed_asks)
+            asks = self.requested_asks(owner, project=project, today=today, due_only=True, now=pickup_at,
+                                       timed=timed_asks, feedback_rechecks=feedback_rechecks)
             if asks:
                 return None, asks[0]
         return work, None
@@ -5026,12 +5052,12 @@ class BoardQueries:
                    if not ring1.private(self.db, projects.identifier(row["key"])[0])]
         return {"tickets": tickets, "more": len(tickets) < len(preview["items"]) or preview["next_cursor"] is not None}
 
-    def inbox_wake_occurrences(self, owner, *, project, wake_at, timed_asks=True):
+    def inbox_wake_occurrences(self, owner, *, project, wake_at, timed_asks=True, feedback_rechecks=True):
         """Return the signed delivery choice or the ordered exact goal cues."""
         now = datetime.fromisoformat(wake_at).astimezone(PACIFIC)
         work, ask = self.inbox_selection(
             owner, project=project, today=now.date().isoformat(), wake_at=wake_at,
-            delivery=True, ordinary_only=True, timed_asks=timed_asks,
+            delivery=True, ordinary_only=True, timed_asks=timed_asks, feedback_rechecks=feedback_rechecks,
         )
         if ask:
             return {"ask_recheck": ask}
@@ -5070,7 +5096,7 @@ class BoardQueries:
         ]
 
     def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None, ready_order_at=None,
-                         timed_asks=True, sender_order=False, legacy_ready_order=False):
+                         timed_asks=True, sender_order=False, legacy_ready_order=False, feedback_rechecks=True):
         instant = pickup_at or wake_at or ledger.timestamp()
         today = pacific_day(instant)
         ordinary, continuations, wait_reviews = [], [], []
@@ -5083,8 +5109,10 @@ class BoardQueries:
                 continuations.append(work)
             else:
                 ordinary.append(work)
-        asks = [] if ordinary and not sender_order else self.requested_asks(
+        feedback_only = bool(ordinary and not sender_order)
+        asks = [] if feedback_only and not feedback_rechecks else self.requested_asks(
             owner, project=project, today=today, due_only=True, all_due=True, now=instant, timed=timed_asks,
+            feedback_rechecks=feedback_rechecks, feedback_only=feedback_only,
         )
         reviews, explores = [], []
         excluded = self.goal_delivery_exclusions(owner, instant) if delivery else set()
@@ -5113,6 +5141,8 @@ class BoardQueries:
             ordinary.extend({
                 "kind": "ask_recheck", "key": ask["ticket"], "wake_key": ask["cue_key"],
                 "title": "", "source_event": None,
+                **({"feedback_recheck_event": ask["request_id"], "due_at": ask["remind_on"]}
+                   if ask["kind"] == "feedback" else {}),
             } for ask in asks)
             asks = []
             if ordinary or reviews or continuations or explores:
@@ -5199,6 +5229,8 @@ class BoardQueries:
                 }
                 if wake_at is not None:
                     work["source_event"] = item.get("event_id") or item.get("id")
+                if kind == "ready" and (feedback := item.get("context", {}).get("ticket_feedback")):
+                    work.update(tasks_feedback.ready_cue(self.db, item, feedback))
                 if all_ordinary:
                     if kind in ("review", "request"):
                         work.update(wake_key=f"{kind}:{item['id']}", source_event=None)

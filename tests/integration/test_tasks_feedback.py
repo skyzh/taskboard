@@ -1,5 +1,7 @@
 """Optional feedback uses the signed workflow and the existing ledger."""
 
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from uuid import UUID
 
 import test_tasks_service as service
@@ -147,3 +149,76 @@ class FeedbackTest(service.BackendTestCase):
         after = self.detail(self.owner)
         self.assertEqual(after["task"]["state"], "ready")
         self.assertEqual(len(after["feedback"]["responses"]), 1)
+
+
+    def test_feedback_keeps_active_state_and_start_event(self):
+        self.configure(self.owner)
+        self.advance("start")
+        before = self.detail(self.owner)["task"]
+        saved = self.feedback(self.reader)
+        self.assertIsNone(saved["ready_event_id"])
+        after = self.detail(self.owner)["task"]
+        self.assertEqual(after["state"], "in_progress")
+        self.assertEqual(after["event_id"], before["event_id"])
+        self.assertEqual(after["note"], before["note"])
+        self.assertEqual(self.detail(self.owner)["feedback"]["responses"], [saved["feedback"]])
+        inbox = self.action(self.owner, "my-next", query_string={"project": "T"})
+        self.assertNotIn("feedback_event", inbox["work"])
+
+    def test_feedback_ready_inbox_points_to_receipt_and_prior_park(self):
+        self.configure(self.owner)
+        until = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(timespec="seconds")
+        self.advance("park", defer_until=until)
+        before = self.detail(self.owner)["task"]
+        saved = self.feedback(self.reader)
+        after = self.detail(self.owner)["task"]
+        self.assertEqual(after["state"], "ready")
+        self.assertIn(before["note"], after["note"])
+        self.assertEqual(after["context"]["ticket_feedback"]["previous_event_id"], before["event_id"])
+        self.assertEqual(saved["feedback"]["answer"], "Use the simpler sample.")
+        self.assertEqual(self.feedback(self.reader), saved)
+        inbox = self.action(self.owner, "my-next", query_string={"project": "T"})
+        self.assertEqual(inbox["work"]["feedback_event"], saved["ready_event_id"])
+        self.assertEqual(inbox["work"]["key"], self.ticket)
+        self.assertEqual(inbox["work"]["feedback_previous_park_reason"], before["note"])
+
+    def test_human_feedback_rechecks_each_receipt_without_changing_active_work(self):
+        options = {"project": "T", "timed_ask_rechecks": "true", "feedback_rechecks": "true"}
+        now = "2030-04-01T18:00:00Z"
+
+        def due():
+            inbox = self.action(self.owner, "my-next", query_string=options)
+            self.assertEqual(inbox["work"]["kind"], "in_progress")
+            return [item["recheck"] for item in inbox["ranked_items"] if "recheck" in item]
+
+        with patch("tasks_core.timestamp", side_effect=lambda: now):
+            self.configure(self.owner)
+            self.advance("start")
+            first = self.feedback(self.reader)
+            second = self.feedback(self.reader, key="another", answer="Keep the source link.")
+            reviewer, _ = self.board.login(self.app, "Blake")
+            self.feedback(reviewer, key="agent")
+            self.assertEqual(self.feedback(self.reader), first)
+            self.assertNotIn("recheck", str(self.action(self.owner, "my-next", query_string={
+                "project": "T", "timed_ask_rechecks": "true",
+            })["ranked_items"]))
+            items = due()
+            ids = [first["feedback"]["id"], second["feedback"]["id"]]
+            self.assertEqual([item["request_id"] for item in items], ids)
+            self.assertEqual([item["remind_on"] for item in items], [now, now])
+            for item, identifier in zip(items, ids, strict=True):
+                self.assertEqual(item["kind"], "feedback")
+                self.assertTrue(item["source_url"].endswith(f"/#event-{identifier}-log"))
+            self.assertEqual(items[0]["question"], first["feedback"]["answer"])
+            first_key, second_key = [item["cue_key"] for item in items]
+            self.action(reviewer, "acknowledge-ask-recheck", {"cue_key": first_key}, status=404)
+            postponed = self.action(self.owner, "defer-ask-recheck", {"cue_key": first_key, "minutes": 5})
+            self.assertEqual([item["cue_key"] for item in due()], [second_key])
+            for _ in range(2):
+                self.action(self.owner, "acknowledge-ask-recheck", {"cue_key": second_key})
+            self.assertEqual(due(), [])
+            now = postponed["deferred_until"]
+            self.assertEqual([item["cue_key"] for item in due()], [first_key])
+            self.action(self.owner, "acknowledge-ask-recheck", {"cue_key": first_key})
+            self.assertEqual(self.feedback(self.reader), first)
+            self.assertEqual(due(), [])
