@@ -182,10 +182,14 @@ def ready_member(db, reference, owner):
     ) else None
 
 
+def matches_ready_ticket(member, task, owner):
+    return (task is not None and task["id"] == member["task_id"] and task["dri"] == owner
+            and projects.row_project(task) == member["project"] and projects.row_reference(task) == member["ticket"])
+
+
 def require_current_ready(member, task, owner):
-    if (task is None or task["id"] != member["task_id"] or task["dri"] != owner or task["state"] != "ready"
-            or task["event_id"] != member["source_event_id"] or projects.row_project(task) != member["project"]
-            or projects.row_reference(task) != member["ticket"]):
+    if (not matches_ready_ticket(member, task, owner) or task["state"] != "ready"
+            or task["event_id"] != member["source_event_id"]):
         raise ValueError("This Ready offer has changed. Check your signed Inbox for current work.")
 
 
@@ -198,12 +202,12 @@ def open_ready_offer(db, member, at):
 
 def start_offer(db, reference, task, owner):
     member = ready_member(db, reference, owner)
-    if (member is None or member["offered_at"] is None or member["task_id"] != task["id"]
-            or task["dri"] != owner or projects.row_project(task) != member["project"]
-            or projects.row_reference(task) != member["ticket"]):
+    if member is None or not matches_ready_ticket(member, task, owner):
         raise ValueError(UNAVAILABLE_READY)
     if member["start_event_id"] is None:
         require_current_ready(member, task, owner)
+        if member["offered_at"] is None:
+            raise ValueError(f"Open this Ready offer before starting work. Run tasks --shared next --wake-member {reference}")
     return member
 
 
