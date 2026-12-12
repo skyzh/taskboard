@@ -7590,6 +7590,8 @@ def create_app(
         kind = work["kind"]
         if kind in ("ready", "shared_ready"):
             ask = peer_asks.find(connection, work["id"])
+            if ask and ask["review_ack"]:
+                ask = None
             if ask and ask["result_event_id"] is not None:
                 return {}
             name = (tasks_guidance.REVIEW_HANDOFF if ask and pending_peer_review(connection, work["id"], ask)

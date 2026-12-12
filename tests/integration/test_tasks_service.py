@@ -21449,6 +21449,15 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([event["context"]["stamp_verdict"]["verdict"] for event in report],
                          ["changes_requested", "approved"])
 
+        self.action(prism, "set-ticket-feedback", {"id": "T-2", "enabled": True})
+        reply = self.action(gauge, "submit-ticket-feedback", {
+            "id": "T-2", "answer": "Clarify the review.", "request_key": "stamp-followup",
+        })
+        self.assertEqual(reply["ready_event_id"], reply["feedback"]["id"])
+        self.assertEqual(self.call(prism, "/api/v1/tasks/T-2").json["task"]["peer_request"]["phase"], "done")
+        for transition in ("start", "done"):
+            self.action(prism, "advance-task", {"id": "T-2", "transition": transition, "note": "Clarified."})
+
         followup = self.action(prism, "create-task", {
             "title": "Check the export", "step": "Record the review.",
         })["receipt"].split()[0]

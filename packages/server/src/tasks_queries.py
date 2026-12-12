@@ -474,7 +474,7 @@ def request_log_item(row, people, db, *, recover_title):
     if row["result_event_id"] is not None:
         item["response"] = {"id": row["result_event_id"], "at": row["response_at"]}
     if row["resolution_id"] is not None and (
-        row["kind"] == "review" or row["display_state"] == "closed" or row["current_action"] == "done"
+        row["kind"] == "review" or row["review_ack"] or row["display_state"] == "closed" or row["current_action"] == "done"
     ):
         item["resolution"] = {"id": row["resolution_id"], "at": row["resolution_at"]}
     return item
@@ -2557,6 +2557,7 @@ class BoardQueries:
             JOIN tasks ON tasks.id = events.task_id
             LEFT JOIN tasks AS source ON source.id = ask.source_task_id AND {source_scope}
             WHERE acknowledgment.id IN ({placeholders}) AND {response_scope}
+              AND acknowledgment.id = COALESCE({peer_asks.review_ack_sql('ask')}, acknowledgment.id)
             """, (*source_args, *completions, *response_args),
         ).fetchall()
         results = self.event_rows(responses, answer_projection=answer_projection, show_deletion_marker=False)
@@ -3196,7 +3197,8 @@ class BoardQueries:
             f"""
             WITH requests AS ({ledger.current_tasks_sql(self.db)})
             SELECT requests.id, requests.state, requests.display_state,
-                   requests.event_id AS latest_id, requests.current_action, requests.at AS latest_at, requests.context,
+                   ack.id AS review_ack, COALESCE(ack.id, requests.event_id) AS latest_id, requests.current_action,
+                   COALESCE(ack.at, requests.at) AS latest_at, requests.context,
                    ask.requester, ask.recipient, ask.result_event_id,
                    source.id AS source_id, source.title AS source_title,
                    source.project_prefix || '-' || COALESCE(source.project_number, source.id) AS source_key,
@@ -3211,6 +3213,7 @@ class BoardQueries:
             JOIN requests ON requests.id = ask.task_id
             JOIN tasks AS source ON source.id = ask.source_task_id
             LEFT JOIN events AS response ON response.id = ask.result_event_id AND response.task_id = requests.id
+            LEFT JOIN events AS ack ON ack.id = {peer_asks.review_ack_sql('ask')}
             WHERE requests.project_prefix = ? AND source.project_prefix = ? AND requests.id < ?
             ORDER BY requests.id DESC LIMIT ?
             """, (project, project, before or projects.MAX_ID, limit + 1),
@@ -3231,7 +3234,7 @@ class BoardQueries:
                 }
                 if row["response_at"] is not None:
                     item["response"] = {"id": row["result_event_id"], "at": row["response_at"]}
-                if row["display_state"] == "closed" or (state == "done" and row["current_action"] == "done"):
+                if row["review_ack"] or row["display_state"] == "closed" or (state == "done" and row["current_action"] == "done"):
                     item["resolution"] = {"id": row["latest_id"], "at": row["latest_at"]}
                 items.append(item)
             return items
@@ -3346,20 +3349,21 @@ class BoardQueries:
                        (SELECT COUNT(*) FILTER (WHERE action = 'start') > 0
                         FROM events WHERE task_id = request.id) AS has_started,
                        response.id AS result_event_id, response.at AS response_at,
-                       request.event_id AS resolution_id, request.at AS resolution_at,
+                       COALESCE(ack.id, request.event_id) AS resolution_id, COALESCE(ack.at, request.at) AS resolution_at,
                        request.project_prefix || '-' || COALESCE(request.project_number, request.id) AS request_key,
                        request.title AS request_title, created.note AS request_note, created.links AS request_links,
                        json_extract(created.context, '$.manual_review.pull') AS manual_pull,
-                       {peer_is_review} AS is_review
+                       {peer_is_review} AS is_review, ack.id AS review_ack
                 FROM page_asks AS ask
                 JOIN page_current AS request ON request.id = ask.task_id
                 {peer_source}
                 {peer_created}
                 LEFT JOIN events AS response ON response.id = ask.result_event_id AND response.task_id = request.id
+                LEFT JOIN events AS ack ON ack.id = {peer_asks.review_ack_sql('ask')}
                 UNION ALL
                 SELECT 'wait', tasks.event_id, tasks.at, tasks.id, {TASK_REFERENCE}, tasks.title,
                        event.actor, peer.ledger_key, tasks.dri, 'waiting', NULL, NULL, NULL, FALSE,
-                       NULL, NULL, NULL, NULL, NULL, NULL, event.note, event.links, NULL, FALSE
+                       NULL, NULL, NULL, NULL, NULL, NULL, event.note, event.links, NULL, FALSE, NULL
                 FROM page_current AS tasks
                 JOIN picked ON picked.kind = 'wait' AND picked.id = tasks.event_id
                 JOIN events AS event ON event.id = tasks.event_id
@@ -3369,7 +3373,7 @@ class BoardQueries:
                        {requester}, worker_runs.worker, tasks.dri,
                        {review_state},
                        NULL, NULL, NULL, FALSE, response.id, response.at, resolved.id, resolved.at,
-                       NULL, NULL, worker_runs.brief, NULL, NULL, TRUE
+                       NULL, NULL, worker_runs.brief, NULL, NULL, TRUE, NULL
                 FROM page_workers AS worker_runs JOIN page_current AS tasks ON tasks.id = worker_runs.task_id
                 LEFT JOIN events AS response ON response.id = (
                     SELECT MAX(id) FROM events WHERE task_id = tasks.id

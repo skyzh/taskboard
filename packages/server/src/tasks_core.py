@@ -1384,7 +1384,8 @@ def change_task(db, args, links, *, automation=None):
         return f"{projects.row_reference(task)} · Parked handoff updated"
     if args.command == "done" and has_live_ticket_recurrence(db, args.id):
         raise ValueError("Use Complete review to finish this recurring run, or cancel recurrence to finish the ticket.")
-    if args.command in ("done", "transfer") and peer_asks.find(db, task["id"]):
+    if (args.command in ("done", "transfer") and (ask := peer_asks.find(db, task["id"]))
+            and not (args.command == "done" and ask["review_ack"])):
         raise ValueError("Use peer-ask result or peer-ask acknowledge to hand off or finish a linked request.")
     previous, state, label = TRANSITIONS[args.command]
     ticket_question = args.command == "decide" and getattr(args, "ticket_question", False)

@@ -77,6 +77,10 @@ Taskboard saves Feedback immediately on the original ticket or Goal. A **Done**
 ticket returns to **Ready** for the same owner. **Ready** work stays ready, and
 an **In progress** ticket keeps its status and current work step.
 
+On an acknowledged PR review, handle Feedback with ordinary Start and Done.
+The original review stays acknowledged and its source ticket stays unchanged.
+Other peer requests keep their existing handoff.
+
 When Feedback returns work to **Ready**, the Ready notice and signed Inbox item
 say **Feedback received** and link to the saved response. If the ticket was
 **Parked**, pickup also shows its previous status and the reason it was parked.
