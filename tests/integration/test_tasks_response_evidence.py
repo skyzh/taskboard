@@ -1,0 +1,183 @@
+"""Signed owner follow-through before an agent marks a ticket Done or Closed."""
+
+from contextlib import closing
+import re
+
+import tasks_projects as projects
+from tasks_storage import write
+from tasks_workflow_settings import DEFAULTS
+import test_tasks_service as fixtures
+
+
+EVIDENCE = {"verified_by": "Compared the sample with the export.", "remaining": "None"}
+
+
+class ResponseEvidenceTest(fixtures.BackendTestCase):
+    def setUp(self):
+        self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        app = self.board.app(portal_reader=True)
+        self.owner, self.owner_id = self.board.login(app, "Avery")
+        self.other, _ = self.board.login(app, "Blake")
+        self.human, self.human_id = self.board.login(app, "Sam")
+        self.action = self.board.action
+        with closing(self.board.connect()) as db, write(db):
+            projects.set_owner(db, "T", self.owner_id, True)
+
+    def enable(self):
+        self.action(self.owner, "set-project-advanced-settings", {
+            "project": "T", "revision": "0", "settings": {**DEFAULTS, "done_evidence_advisory": True},
+        })
+
+    def start(self, ticket):
+        self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check CSV."})
+
+    def create(self, title, *, previous_owner=False):
+        ticket = self.action(self.other if previous_owner else self.owner, "create-task", {
+            "title": title, "step": "Review the export.",
+        })["key"]
+        if not previous_owner:
+            self.start(ticket)
+        return ticket
+
+    def finish(self, ticket, transition, *, status=200, **fields):
+        if transition == "done":
+            return self.action(self.owner, "advance-task", {
+                "id": ticket, "transition": "done", "note": "Verified the export.", **fields,
+            }, status=status)
+        return self.action(self.owner, "close-task", {
+            "id": ticket, "reason": "The sample was superseded.", **fields,
+        }, status=status)
+
+    def question(self, ticket, sender):
+        return self.action(sender, "raise-attention", {
+            "id": ticket, "intent": "ask", "recipient": self.human_id,
+            "reason": "Which export?", "selection_mode": "single", "options": '["CSV","JSON"]',
+        })["id"]
+
+    def responses(self, ticket):
+        ask = self.question(ticket, self.owner)
+        self.board.call(self.human, f"/api/v1/notifications/requests/{ask}/answer",
+                        method="POST", json={"choice": "CSV"})
+        self.action(self.owner, "advance-task", {
+            "id": ticket, "transition": "assign-human", "on": self.human_id,
+            "note": "Include headers?", "selection_mode": "single", "options": '["Include","Omit"]',
+        })
+        path = f"/api/v1/tasks/{ticket}"
+        request = self.board.call(self.human, path).json["ticket_question"]["request_id"]
+        self.board.call(self.human, path + "/decision", method="POST", json={"request_id": request, "choice": "Include"})
+        decision = self.board.call(self.human, f"{path}/decision/{request}").json["answer"]["event_id"]
+        self.start(ticket)
+        self.action(self.owner, "set-ticket-feedback", {"id": ticket, "enabled": True})
+        feedback = [self.action(self.human, "submit-ticket-feedback", {
+            "id": ticket, "answer": text, "request_key": key,
+        })["feedback"]["id"] for key, text in (("labels", "Use labels."), ("dates", "Include dates."))]
+        return [f"ask:{ask}", f"decision:{decision}", *(f"feedback:{event}" for event in feedback)]
+
+    def test_each_response_needs_its_own_recorded_outcome(self):
+        self.enable()
+        for transition in ("done", "close"):
+            with self.subTest(transition=transition):
+                ticket = self.create(f"Review responses before {transition}")
+                references = self.responses(ticket)
+                path = f"/api/v1/tasks/{ticket}"
+                self.assertEqual(self.board.call(self.owner, path).json["task"]["state"], "in_progress")
+                self.action(self.owner, "record-activity", {"id": ticket, "note": "Read all responses."})
+                outcomes = [("action", "Exported CSV."), ("handoff", "Blake will add headers."),
+                            ("decline", "Labels are already included."), ("action", "Added dates.")]
+                for index, (disposition, note) in enumerate(outcomes):
+                    rejection = self.finish(ticket, transition, status=409, **EVIDENCE)
+                    self.assertEqual(rejection["code"], "DONE_EVIDENCE_REQUIRED")
+                    self.assertCountEqual(re.findall(r"(?:ask|decision|feedback):\d+", rejection["error"]),
+                                          references[index:])
+                    self.assertEqual(self.board.call(self.owner, path).json["task"]["state"], "in_progress")
+                    outcome = {"response_ref": references[index], "disposition": disposition}
+                    self.action(self.owner, "record-activity", {"id": ticket, "note": note, **outcome})
+                    events = self.board.call(self.owner, path + "/activity").json["items"]
+                    saved, = [event for event in events if event["note"] == note]
+                    self.assertIn(references[index], saved["label"])
+                    self.assertIn(disposition, saved["label"])
+                    self.assertEqual(saved["actor"], self.owner_id)
+                    self.assertEqual(saved["context"]["response_acknowledgment"], outcome)
+                self.finish(ticket, transition, **EVIDENCE)
+                result = self.board.call(self.owner, path).json["task"]
+                self.assertEqual(result["context"]["done_evidence"], EVIDENCE)
+                self.assertEqual("closure" in result["context"], transition == "close")
+
+    def test_pending_ask_survives_handoff_and_exception_records_reason(self):
+        self.enable()
+        for transition in ("done", "close"):
+            with self.subTest(transition=transition):
+                ticket = self.create(f"Inherited work for {transition}", previous_owner=True)
+                ask = self.question(ticket, self.other)
+                self.action(self.other, "handoff", {"id": ticket, "owner": self.owner_id, "note": "Check CSV."})
+                self.start(ticket)
+                rejected = self.finish(ticket, transition, status=409, **EVIDENCE)
+                self.assertEqual(rejected["code"], "DONE_EVIDENCE_REQUIRED")
+                self.assertIn(f"ask:{ask}", rejected["error"])
+                self.action(self.owner, "record-activity", {
+                    "id": ticket, "note": "Waiting on an answer.", "response_ref": f"ask:{ask}", "disposition": "action",
+                }, status=409)
+                self.finish(ticket, transition, status=400, force=True, **EVIDENCE)
+                reason = "Only sample verification is in scope. Blake owns the format choice."
+                self.finish(ticket, transition, force=True, force_reason=reason, **EVIDENCE)
+                event = self.board.call(self.owner, f"/api/v1/tasks/{ticket}").json["task"]
+                self.assertEqual(event["context"]["done_evidence"], {**EVIDENCE, "override_reason": reason})
+
+    def test_cli_acknowledges_an_answer_before_closing(self):
+        self.enable()
+        ticket = self.create("Export superseded")
+        ask = self.question(ticket, self.owner)
+        self.board.call(self.human, f"/api/v1/notifications/requests/{ask}/answer",
+                        method="POST", json={"choice": "CSV"})
+        close = ("close", ticket, "Replaced by the CSV job.", "--verified-by", "Checked the job.", "--remaining", "None")
+        code, _, error = self.board.shared_cli(self.owner, *close)
+        self.assertNotEqual(code, 0)
+        self.assertIn(f"ask:{ask}", error)
+        code, _, error = self.board.shared_cli(self.owner, "log", ticket, "Avery owns CSV.",
+                                               "--response-ref", f"ask:{ask}", "--disposition", "handoff")
+        self.assertEqual((code, error), (0, ""))
+        code, _, error = self.board.shared_cli(self.owner, *close)
+        self.assertEqual((code, error), (0, ""))
+
+    def test_acknowledgment_requires_owner_and_matching_ticket(self):
+        self.enable()
+        ticket = self.create("Collect answers")
+        other = self.create("Independent export")
+        reference = self.responses(ticket)[0]
+        data = {"response_ref": reference, "disposition": "action", "note": "Exported CSV."}
+        self.action(self.other, "record-activity", {"id": ticket, **data}, status=403)
+        self.action(self.owner, "record-activity", {"id": other, **data}, status=409)
+        self.assertIn(reference, self.finish(ticket, "done", status=409, **EVIDENCE)["error"])
+
+    def test_reopening_feedback_requires_its_own_outcome_and_close_evidence(self):
+        self.enable()
+        ticket = self.create("Verify the original CSV")
+        self.action(self.owner, "set-ticket-feedback", {"id": ticket, "enabled": True})
+        self.finish(ticket, "done", **EVIDENCE)
+        saved = self.action(self.human, "submit-ticket-feedback", {
+            "id": ticket, "answer": "Check another sample.", "request_key": "another",
+        })
+        self.assertEqual(saved["ready_event_id"], saved["feedback"]["id"])
+        ref = f"feedback:{saved['ready_event_id']}"
+        self.start(ticket)
+        self.assertIn(ref, self.finish(ticket, "close", status=409, **EVIDENCE)["error"])
+        self.action(self.owner, "record-activity", {
+            "id": ticket, "note": "Compared the second sample.", "response_ref": ref, "disposition": "action",
+        })
+        for missing in EVIDENCE:
+            supplied = {key: value for key, value in EVIDENCE.items() if key != missing}
+            error = self.finish(ticket, "close", status=409, **supplied)
+            self.assertEqual(error["code"], "DONE_EVIDENCE_REQUIRED")
+            self.assertIn(missing, error["error"])
+        self.finish(ticket, "close", **EVIDENCE)
+
+    def test_default_allows_unacknowledged_responses_without_evidence(self):
+        for transition in ("done", "close"):
+            with self.subTest(transition=transition):
+                ticket = self.create(f"Default settings for {transition}")
+                self.responses(ticket)
+                self.finish(ticket, transition)
+                result = self.board.call(self.owner, f"/api/v1/tasks/{ticket}").json["task"]
+                self.assertNotIn("done_evidence", result["context"])
