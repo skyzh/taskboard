@@ -158,7 +158,6 @@ SCHEMA = (
     )
     """,
     activity_deletions.SCHEMA,
-    "CREATE INDEX IF NOT EXISTS events_task ON events (task_id, id)",
     f"""
     CREATE TABLE IF NOT EXISTS task_steps (
         task_id INTEGER NOT NULL REFERENCES tasks (id),

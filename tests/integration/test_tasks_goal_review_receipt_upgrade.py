@@ -151,6 +151,9 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
 
     def test_interrupted_configured_upgrade_retries_cleanly(self):
         _, _, _, _, expected = self.old_ledger()
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            db.execute("DROP INDEX events_task")
+            db.execute("UPDATE taskboard_schema_revision SET version_num = '0010_review_recipient'")
         before = self.snapshot("events", "id")
         settings = self.snapshot("board_settings", "key")
         insert = receipts.record
@@ -163,6 +166,9 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
             with self.assertRaisesRegex(RuntimeError, "interrupt after the first link"):
                 self.start(schema_startup="validate-only", schema_operation="upgrade")
         self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), [])
+        with closing(self.board.connect()) as db:
+            self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
+                             "0010_review_recipient")
         self.assertEqual(self.snapshot("board_settings", "key"), settings)
         self.assertEqual(self.snapshot("events", "id"), before)
 

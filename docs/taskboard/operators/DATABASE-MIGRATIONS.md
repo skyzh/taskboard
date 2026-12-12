@@ -155,6 +155,13 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Revision `0011_events_task` installs the ticket history index on
+`events (task_id, id)` or adopts its exact existing definition. A conflicting
+definition stops the upgrade. SQLite links legacy Goal review receipts after
+the index is available, in the same transaction. An interruption rolls back
+both the migration and the new links. For validate-only startup, run the
+configured upgrade first.
+
 Before deploying `0011_events_task`, use a disposable upgraded ledger
 to check the rollback build. It still targets `0010_review_recipient`.
 Verify that both automatic and validate-only startup preserve the 0011
