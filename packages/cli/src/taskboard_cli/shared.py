@@ -11,6 +11,7 @@ from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadErr
 from taskboard_client.connection import SharedServiceUnavailable, is_stable_person_id, response_feedback
 from taskboard_client.direct import DirectBoard, TeamBoard, board_url
 
+from taskboard_client import project_access
 from taskboard_client import references as projects
 from taskboard_client import work as ledger
 from taskboard_client.merge_details import merge_details
@@ -1241,14 +1242,11 @@ def shared_command(args):
         edit = args.change != "show"
         if edit != (args.principal is not None):
             raise ValueError("Supply --principal for a grant or revocation only.")
-        data = {"project": args.project}
         if edit:
-            data.update(principal=args.principal, allowed=args.change == "grant")
-        if args.role == "owner":
-            action = "set-project-owner" if edit else "project-owners"
+            result = project_access.change(board, args.project, args.role, args.principal, args.change == "grant")
         else:
-            action = "set-ring1-member" if edit else "ring1-members"
-        return json.dumps(board.invoke(action, data, write=edit), ensure_ascii=False)
+            result = project_access.read(board, args.project, args.role)
+        return json.dumps(result, ensure_ascii=False)
     if command == "projects":
         directory = board.invoke("list-projects")
         if args.json:

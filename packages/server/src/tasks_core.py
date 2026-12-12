@@ -575,7 +575,7 @@ def release_linked_waits(db, blocker_id, completion_event, board_url, *, step=No
         if type(context.get("blocked_by")) is not int or context.get("blocked_by_step") != step:
             continue
         target_project = projects.row_project(task)
-        if source_project != target_project and (ring1.private(db, source_project) or ring1.private(db, target_project)):
+        if ring1.crosses_private_boundary(db, source_project, target_project):
             continue
         release_wait(db, task, blocker, completion_event, board_url, step=step)
         if target_project != source_project:

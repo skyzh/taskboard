@@ -223,6 +223,72 @@ class ProjectAdminTest(service.BackendTestCase):
             ).fetchall()
             self.assertEqual([tuple(row) for row in changes], [("archive-project", sam_id), ("restore-project", sam_id)])
 
+    def test_project_manager_cannot_move_tickets_across_private_project_boundaries(self):
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        app = fixture.app(portal_reader=True, project_admin_subject=fixture.provider.people["Sam"]["sub"])
+        sam, _ = fixture.login(app, "Sam")
+        manager, key = fixture.login(app, "Avery")
+        fixture.call(sam, SETTINGS, method="PUT", headers=ORIGIN, json={"principal": key, "allowed": True})
+        for project, visibility in (("LAB", "ring1"), ("HIDE", "ring1"), ("OPEN", "shared")):
+            fixture.action(manager, "create-project", {
+                "prefix": project, "title": project, "visibility": visibility,
+            })
+            fixture.action(manager, "create-task", {"title": project, "step": "Check scope.", "project": project})
+        for source, destination in (("LAB", "OPEN"), ("OPEN", "LAB"), ("LAB", "HIDE")):
+            result = fixture.action(manager, "move-task", {"id": source + "-1", "project": destination}, status=409)
+            self.assertEqual(result["error"], "Keep links between Ring 1 records within their project.")
+        same = fixture.action(manager, "move-task", {"id": "LAB-1", "project": "LAB"})
+        self.assertEqual(same["key"], "LAB-1")
+
+    def test_project_access_http_actions_and_cli_agree_on_grants_and_failures(self):
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        app = fixture.app(portal_reader=True, project_admin_subject=fixture.provider.people["Sam"]["sub"])
+        sam, _ = fixture.login(app, "Sam")
+        owner, owner_id = fixture.login(app, "Avery")
+        member, principal = fixture.login(app, "Blake")
+        fixture.call(sam, PROJECTS, method="POST",
+                     json={"prefix": "LAB", "title": "Private lab", "visibility": "ring1"})
+        for endpoint in ("ring1", "owners"):
+            fixture.call(sam, f"{PROJECTS}/LAB/{endpoint}", method="PUT", headers=ORIGIN,
+                         json={"principal": owner_id, "allowed": True})
+        for role, endpoint, read, change in (
+            ("ring1", "ring1", "ring1-members", "set-ring1-member"),
+            ("owner", "owners", "project-owners", "set-project-owner"),
+        ):
+            path = f"{PROJECTS}/LAB/{endpoint}"
+            malformed = {"principal": principal, "allowed": 1}
+            for result in (
+                fixture.call(owner, path, method="PUT", headers=ORIGIN, json=malformed, status=400).json,
+                fixture.action(owner, change, {"project": "LAB", **malformed}, status=400),
+            ):
+                self.assertEqual(result["error"], "Send allowed as true or false.")
+            actions = []
+            command = ("project-access", "LAB", role)
+            status, _, errors = fixture.shared_cli(owner, *command, "grant", "--principal", principal, actions=actions)
+            self.assertEqual((status, errors, actions[-1]), (0, "", change))
+            status, output, errors = fixture.shared_cli(owner, *command, "show", actions=actions)
+            self.assertEqual((status, errors, actions[-1]), (0, "", read))
+            state = fixture.call(owner, path).json
+            response = json.loads(output)
+            self.assertEqual({key: response[key] for key in state}, state)
+            if role == "ring1":
+                for result in (
+                    fixture.call(member, path, status=403).json,
+                    fixture.action(member, read, query_string={"project": "LAB"}, status=403),
+                ):
+                    self.assertEqual(result["error"], "Use a signed-in project manager.")
+        for role in ("owner", "ring1"):
+            status, _, errors = fixture.shared_cli(owner, "project-access", "LAB", role, "revoke",
+                                                   "--principal", principal)
+            self.assertEqual((status, errors), (0, ""))
+        fixture.action(member, "ring1-members", query_string={"project": "LAB"}, status=404)
+        history = fixture.call(owner, PROJECTS + "/LAB/ring1").json["history"]
+        self.assertEqual([row["operation"] for row in history if row["principal"] == principal], ["revoke", "grant"])
+
     def test_signed_local_and_team_project_access_uses_the_same_grants(self):
         fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()

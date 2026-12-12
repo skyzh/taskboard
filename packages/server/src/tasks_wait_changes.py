@@ -57,7 +57,7 @@ def release(db, source_id, event_id, at, action, actor, context, board_url):
         project = projects.row_project(task)
         if (not task["dri"] or task["dri"] == actor or source_project != wait["project"]
                 or event_id <= wait["after_event"] or not ring1.visible(db, source_project, task["dri"])
-                or (project != source_project and (ring1.private(db, project) or ring1.private(db, source_project)))):
+                or ring1.crosses_private_boundary(db, project, source_project)):
             continue
         key = projects.row_reference(source)
         ready = ledger.record_confirmed_blocker(

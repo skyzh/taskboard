@@ -1366,9 +1366,7 @@ def create_app(
             raise RequestError("Restore this project before changing its work.", 409)
 
     def require_same_ring(connection, project, related):
-        if project is not None and related is not None and project != related and (
-            ring1.private(connection, project) or ring1.private(connection, related)
-        ):
+        if project is not None and related is not None and ring1.crosses_private_boundary(connection, project, related):
             raise RequestError("Keep links between Ring 1 records within their project.", 409)
 
     def require_ring_member(connection, project, principal):
@@ -3558,6 +3556,12 @@ def create_app(
             "principals": project_admin.directory(connection, actor["server_id"], project_admin_subject) if manage else [],
         }
 
+    def grant_allowed(data):
+        allowed = data.get("allowed")
+        if type(allowed) is not bool:
+            raise RequestError("Send allowed as true or false.")
+        return allowed
+
     @app.route("/api/v1/admin/project-creation", methods=("GET", "PUT"))
     def project_creation_settings():
         write = request.method == "PUT"
@@ -3568,9 +3572,7 @@ def create_app(
         if request.headers.get("Origin") != origin or not manages_project_admin_permissions(actor):
             raise RequestError("Use the signed-in permission manager in Taskboard Settings.", 403)
         data = json_body({"principal", "allowed"})
-        allowed = data.get("allowed")
-        if type(allowed) is not bool:
-            raise RequestError("Send allowed as true or false.")
+        allowed = grant_allowed(data)
         key = text(data, "principal", maximum=160)
         with tasks_storage.write(db()) as connection:
             target = profiles.get(connection, key)
@@ -3804,22 +3806,21 @@ def create_app(
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
 
-    def ring1_state(connection, project, actor):
+    def require_ring1_manager(connection, project, actor):
         require_visible_project(connection, project)
         if not ring1.private(connection, project):
             raise NotFound()
         if not can_manage_project_owners(connection, actor, project):
             raise RequestError("Use a signed-in project manager.", 403)
+
+    def ring1_state(connection, project, actor):
+        require_ring1_manager(connection, project, actor)
         members = ring1.members(connection, project)
         owners = set(projects.owner_keys(connection, project))
         people = [project_admin.registration(row)
                   for row in project_admin.registered_principals(connection, actor["server_id"])
                   if project_admin.eligible(row) and not ring1.dri_removed(connection, project, row["ledger_key"])]
-        history = [dict(row) for row in connection.execute(
-            """SELECT actor, operation, substr(record_id, ?) AS principal, at
-               FROM audit_events WHERE record_type = 'ring1-member' AND record_id LIKE ?
-               ORDER BY id DESC LIMIT 100""", (len(project) + 2, project + ":%"),
-        )]
+        history = ring1.membership_history(connection, project)
         return {"project": project,
                 "members": [{**person, "removable": person["id"] not in owners}
                             for person in people if person["id"] in members],
@@ -3832,15 +3833,9 @@ def create_app(
             with tasks_storage.read(db()) as connection:
                 return ring1_state(connection, project, actor)
         principal = text(data, "principal", maximum=160)
-        allowed = data.get("allowed")
-        if type(allowed) is not bool:
-            raise RequestError("Send allowed as true or false.")
+        allowed = grant_allowed(data)
         with tasks_storage.write(db()) as connection:
-            require_visible_project(connection, project)
-            if not ring1.private(connection, project):
-                raise NotFound()
-            if not can_manage_project_owners(connection, actor, project):
-                raise RequestError("Use a signed-in project manager.", 403)
+            require_ring1_manager(connection, project, actor)
             if allowed:
                 require_active_project(connection, project)
             person = profiles.get(connection, principal)
@@ -3920,9 +3915,7 @@ def create_app(
                 return project_owner_state(connection, actor, project)
         key = actor["ledger_key"]
         principal = text(data, "principal", maximum=160)
-        allowed = data.get("allowed")
-        if type(allowed) is not bool:
-            raise RequestError("Send allowed as true or false.")
+        allowed = grant_allowed(data)
         with tasks_storage.write(db()) as connection:
             require_visible_project(connection, project)
             if not can_manage_project_owners(connection, actor, project):
@@ -3968,7 +3961,7 @@ def create_app(
                 if ticket:
                     related = project_for_task(connection, claim["ticket_id"])
                     if (related is None or not ring1.visible(connection, related, principal)
-                            or (related != project and (ring1.private(connection, related) or ring1.private(connection, project)))):
+                            or ring1.crosses_private_boundary(connection, related, project)):
                         ticket = None
                     else:
                         url = f"{base}/tickets/{ticket}"
@@ -8174,8 +8167,7 @@ def create_app(
                         "UPDATE attention_wait_links SET ready_event_id = ? WHERE request_id = ?",
                         (ready_event, number),
                     )
-                    if (cancel and related_project != project
-                            and (ring1.private(connection, related_project) or ring1.private(connection, project))):
+                    if cancel and ring1.crosses_private_boundary(connection, related_project, project):
                         ledger.bump_revision(connection, related_project)
                 ledger.bump_revision(connection, project)
             receipt = {"id": number}

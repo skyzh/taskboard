@@ -10,6 +10,7 @@ from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from taskboard_client import SharedBoard, SharedFeedbackError, SharedReadError
+from taskboard_client import project_access
 from taskboard_client.connection import is_stable_person_id
 from taskboard_client.direct import DirectBoard
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
@@ -142,8 +143,7 @@ def build_server(board: SharedBoard) -> MCPServer:
     @server.tool(annotations=read_only)
     def taskboard_project_access(project: Project, role: Literal["owner", "ring1"]) -> dict[str, Any]:
         """Read owners or Ring 1 membership using the signed project access rules."""
-        action = "project-owners" if role == "owner" else "ring1-members"
-        return board.invoke(action, {"project": project})
+        return project_access.read(board, project, role)
 
     @server.tool(annotations=ToolAnnotations(idempotent_hint=True))
     def taskboard_set_project_access(
@@ -151,8 +151,7 @@ def build_server(board: SharedBoard) -> MCPServer:
         allowed: Annotated[bool, Field(strict=True)],
     ) -> dict[str, Any]:
         """Grant or revoke an exact principal's project owner role or Ring 1 membership."""
-        action = "set-project-owner" if role == "owner" else "set-ring1-member"
-        return board.invoke(action, {"project": project, "principal": principal, "allowed": allowed}, write=True)
+        return project_access.change(board, project, role, principal, allowed)
 
     @server.tool(annotations=read_only)
     def taskboard_api_usage(day: str | None = None, project: str | None = None) -> dict[str, Any]:

@@ -39,6 +39,11 @@ def private(db, project):
     ).fetchone() is not None
 
 
+def crosses_private_boundary(db, project, related):
+    """Two distinct projects cannot share records if either is private."""
+    return project != related and (private(db, project) or private(db, related))
+
+
 def visibility(db, column, principal):
     """Filter a qualified, caller-supplied project column before counting or paging."""
     if not tasks_storage.has_table(db, "project_ring1"):
@@ -79,6 +84,14 @@ def members(db, project):
     return {row["principal"] for row in db.execute(
         "SELECT principal FROM project_ring1_members WHERE project = ?", (project,),
     )}
+
+
+def membership_history(db, project):
+    return [dict(row) for row in db.execute(
+        """SELECT actor, operation, substr(record_id, ?) AS principal, at
+           FROM audit_events WHERE record_type = 'ring1-member' AND record_id LIKE ?
+           ORDER BY id DESC LIMIT 100""", (len(project) + 2, project + ":%"),
+    )]
 
 
 def set_member(db, project, principal, allowed):
