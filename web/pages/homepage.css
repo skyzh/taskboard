@@ -23,7 +23,7 @@ a { color: inherit; text-underline-offset: 0.24em; }
   display: grid;
   place-items: center;
   min-height: min(760px, 100svh);
-  padding: clamp(4rem, 9vw, 8rem) clamp(1.25rem, 5vw, 4rem);
+  padding: clamp(2.25rem, 6vw, 6rem) clamp(1.25rem, 5vw, 4rem);
   background:
     radial-gradient(ellipse at 50% 24%, var(--accent-tint) 0%, transparent 63%),
     linear-gradient(var(--light-surface), #fcfcff);
@@ -65,14 +65,15 @@ a { color: inherit; text-underline-offset: 0.24em; }
   content: "";
 }
 
-.task-card-left { top: 17%; left: max(1.75rem, calc(50% - 37rem)); --tilt: -13deg; }
-.task-card-right { top: 27%; right: max(1.5rem, calc(50% - 37rem)); --tilt: 12deg; }
-.task-card-low-left { bottom: 12%; left: 9%; --tilt: 9deg; --width: 8rem; opacity: 0.7; }
-.task-card-low-right { bottom: 9%; right: 11%; --tilt: -10deg; --width: 7.5rem; opacity: 0.65; }
+.task-card-left { top: 12%; left: 3%; --tilt: -13deg; }
+.task-card-right { top: 17%; right: 3%; --tilt: 12deg; }
+@media (max-width: 84rem) {
+  .task-background { display: none; }
+}
 
 @media (width > 42rem) and (prefers-reduced-motion: no-preference) {
   .task-card { animation: drift-task 4.8s ease-in-out; }
-  .task-card-right, .task-card-low-left { --drift-x: -.75rem; --drift-y: .65rem; }
+  .task-card-right { --drift-x: -.75rem; --drift-y: .65rem; }
 }
 
 @keyframes drift-task {
@@ -80,7 +81,7 @@ a { color: inherit; text-underline-offset: 0.24em; }
 }
 
 h1 {
-  font-size: clamp(3.55rem, 13vw, 10rem);
+  font-size: clamp(2.75rem, 13vw, 9rem);
   line-height: 0.95;
   letter-spacing: -0.055em;
   font-weight: 780;
@@ -88,6 +89,7 @@ h1 {
 
 .subtitle {
   margin-top: 1.5rem;
+  text-wrap: balance;
   color: var(--light-muted);
   font-size: clamp(1.05rem, 3.8vw, 1.75rem);
   line-height: 1.35;
@@ -412,10 +414,6 @@ h2 { font-size: clamp(2.1rem, 5vw, 3.75rem); line-height: 1.05; letter-spacing: 
 
 @media (max-width: 42rem) {
   .hero { min-height: auto; }
-  .task-card { opacity: 0.55; --width: 6rem; }
-  .task-card-left { top: 1rem; left: -2rem; }
-  .task-card-right { top: 1.9rem; right: -2rem; }
-  .task-card-low-left, .task-card-low-right { display: none; }
   .setup, .feature { grid-template-columns: 1fr; }
   .setup li { flex-direction: row; align-items: center; padding-inline: 0.65rem; }
   .setup li + li { border-inline-start: 0; border-top: 1px solid #dfddf0; }

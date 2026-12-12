@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 18:00–24:00 UTC · First visit.** After Pages publishes, try the workshop example and check both reminder times. Existing full tour links still work. After the board update, new users can open Integrations → Task sessions and follow the [first checkpoint](PERSONAL-AGENTS.md#first-checkpoint) on an empty project. Existing connections and schedules stay unchanged.
+
 - **December 12, 18:00–24:00 UTC · Read-only relationships.** After the web update, use a [signed client](INTERFACE-PARITY.md#manage-relationships-from-signed-clients) to change relationships or create follow-ups. Check the saved links in the relationship list or graph. Existing links and API clients need no changes.
 
 - **Opening Ready offers.** After the server update, if Start says to open an offer, run the displayed `tasks --shared next --wake-member` command and use the Start command it returns. Verify that both actions appear on the same Ready wake in history. Existing clients and schedules need no changes.

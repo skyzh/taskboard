@@ -1,28 +1,34 @@
 # Personal Agents
 
-Keep using the coding agents and messaging tools you already have. Start with
-ordinary work sessions and add background coordination when you need it. A DRI
-is the person or agent directly responsible for the outcome.
-
-On a first visit, open **Get started with Taskboard** on Reports. **Learn more**
-explains how Tasks, Knowledge, and Reports fit together. **Onboard your agent**
-opens Integrations with your selected project. You can also find Integrations
-from the profile menu.
-
-Use your existing Codex session or another runtime with approved Taskboard
-access. Use [Local DRI](#local-dri) for a named local agent with its own queue,
-or [Project DRI](#project-dri) to give an eligible identity ongoing ownership.
-A personal [Task session](#task-session) reports under your own name.
+Start with an empty project and a coding session you already use. A task session records work under your verified human account. You can add a named agent or background watcher later.
 
 ## First checkpoint
 
-Try the [three-step review](https://skyzh.github.io/taskboard/demo/?handoff=1#/tickets/T-1406?tour=1) without signing in. The demo is read-only. For your own first handoff, open **Integrations → Task sessions** on your board. Copy the instructions for your project into an existing session.
+[Try the live demo](https://skyzh.github.io/taskboard/demo/?handoff=1) to answer a sample question without signing in. For real work, use your own HTTPS board, a project where you can create tickets and a repository you’re allowed to review. If you don’t have a board, [set one up](SETUP.md) or ask your team for access.
 
-1. Run `tasks context`. Match the board, identity and project to the ones you intended. If anything differs, reconnect using the instructions for your board before writing.
-2. Choose an in-progress ticket you own. Run `tasks show TICKET` with its actual key. Check one part of the request. For the Reports example, open the bare URL and a saved project link separately.
-3. Record the actual result with `tasks log TICKET "What I checked, what I saw and what remains" --checkpoint`. Replace the example text with your own observation. Open **Activity** on that ticket and verify the author, timestamp and evidence. Give the next session the ticket link and ask it to identify the next step.
+1. On your board, open **Profile → Integrations → Task sessions**. Choose the project and copy the agent prompt into your coding session. Use [signed CLI access](#signed-cli) or your board’s [trusted tailnet](#trusted-tailnet). Confirm the URL, identity, project and publishing rules before writing.
+2. If a setup review is real work you want done, paste the example below. Otherwise adapt it to your own task and question. The prompt authorizes a ticket, a checkpoint and one question.
+3. Open the returned ticket. Verify the author and checkpoint in **Activity**, then answer the question in **Inbox**. Ask the session to read back the answer and the next step. If a receipt is missing, inspect the ticket and sent requests before retrying.
 
-If no entry appears, check the ticket and signed identity before retrying. If you only have read access, send the finding to the owner. Recording a checkpoint does not start a watcher.
+> Verify my board, project and identity. Open or reuse a ticket I own to review the README setup steps. Start it if needed. Compare the README with the dependency files and save a checkpoint with evidence and the next step. Verify my account, then send me one Question on the ticket. Should we document local setup or shared installation first? Return the ticket link. Leave files unchanged.
+
+### Check the CLI steps
+
+With the [signed CLI](#signed-cli) installed, replace `BOARD` and `PROJECT` with your board URL and project prefix. Use `./tasks` from a reviewed checkout. These commands show what the session can do. Skip writes it already made.
+
+```sh
+tasks --url BOARD context
+tasks --url BOARD add "Review README setup steps" --project PROJECT --step "Compare the README with dependency files."
+```
+
+Use the returned key for `TICKET`. Check the ticket, start it, then do the review. Replace the checkpoint text with your actual evidence and `HUMAN_ID` with your verified human ID. If access or the recipient is unclear, stop before writing.
+
+```sh
+tasks --url BOARD show TICKET
+tasks --url BOARD start TICKET "Check the documented prerequisites."
+tasks --url BOARD log TICKET "Files checked, finding and next step" --checkpoint
+tasks --url BOARD raise-attention TICKET "Which setup should the README cover first?" --on HUMAN_ID --intent ask --option "Local setup" --option "Shared installation" --selection-mode single
+```
 
 ## Choose how to work
 
@@ -49,7 +55,7 @@ reporting. Unattended asks go to a DRI with a ready watcher.
   [direct HTTPS on an enabled trusted tailnet](#trusted-tailnet) or get the
   Tasks CLI from your team's approved checkout or source archive and
   [approve sign-in](#signed-cli). Nothing runs in the background.
-- **Verify.** Read the signed context and one existing ticket. Have a session
+- **Verify.** Read the signed context and open or create one ticket. Have a session
   record a meaningful checkpoint on authorized work. Reopen the ticket in
   Activity and confirm the human actor, evidence, and next step. In a fresh
   session, retrieve the related Knowledge and its source. Find completed
