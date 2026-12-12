@@ -1727,6 +1727,15 @@ when the matching web update is installed. Choose an agent and a destination
 project you manage. The destination needs a human project owner. Private
 projects keep investigations inside the same project.
 
+For a mixed project, choose **Selected agents only** and pick agents from
+the source project. An empty selection monitors nobody. New agents stay
+outside the list until you add them. **All eligible managed agents** includes
+new eligible agents. Both modes require explicit Raft app enrollment or
+a worker report for the current enrollment. An older report still counts
+as evidence of management during an outage. Human assignments, watcher-only
+agents without managed delivery, Off and paused work are excluded. The
+destination investigator and human escalation are separate choices.
+
 The ordinary board-wide recurring tick checks for Ready work without pickup
 after 10 minutes and In progress work without a recent update after 30 minutes.
 It runs independently of the notification sender. A deferral-only timer does
@@ -1744,5 +1753,8 @@ The signed owner action `project-self-diagnostics` accepts the source
 `project`. For `set-project-self-diagnostics`, supply the project and a
 `settings` object with `enabled`, `destination_project`, `investigator`
 (the agent's ledger key), `daily_limit`, `open_limit`, `ready_minutes` and
-`in_progress_minutes`. Check the signed read after saving. To stop new
+`in_progress_minutes`. Set `agent_scope` to `all` or `selected` and supply
+`selected_agents` as an array of source agent ledger keys. Older clients
+that omit both fields preserve the previous scope. Check the signed read
+after saving. To stop new
 investigations, turn the feature off. Existing tickets keep their history.

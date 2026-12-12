@@ -4291,12 +4291,20 @@ def create_app(
                 if data["enabled"] and not diagnostics.human_owner(connection, dest):
                     raise RequestError("Choose a destination with a human project owner.")
                 saved = diagnostics.load(connection, source)
+                # An older Settings form must not broaden an existing selection.
+                if "agent_scope" not in data:
+                    prior = saved["settings"]
+                    data.update(agent_scope=prior.get("agent_scope", "all"),
+                                selected_agents=prior.get("selected_agents", []))
+                data["selected_agents"] = list(dict.fromkeys(
+                    require_person(key, "agent", project=source) for key in data["selected_agents"]
+                ))
                 saved.update(settings=data, by=principal)
                 diagnostics.store(connection, source, saved)
                 audit.record(connection, scope="private", actor=principal, operation="set-self-diagnostics",
                              record_type="project", record_id=source, at=ledger.timestamp())
                 ledger.bump_revision(connection, source)
-        settings = diagnostics.load(db(), source)["settings"]
+        settings = {**diagnostics.defaults(source), **diagnostics.load(db(), source)["settings"]}
         if not ring1.visible(db(), settings["destination_project"], principal):
             settings = {**settings, "destination_project": source, "investigator": None}
         return {**settings, "can_edit": True}

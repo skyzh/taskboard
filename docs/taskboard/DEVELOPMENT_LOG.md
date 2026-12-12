@@ -10,7 +10,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 18:00–24:00 UTC · Ticket lifetime and delays.** After the server and web update, open Stats and choose the project and period. Check [the measurement rules](SHARED-BOARD.md#ticket-lifetime-and-delays) before comparing current DRIs. Existing clients and saved settings need no changes.
 
-- **December 12, 18:00–24:00 UTC · Self-diagnostics.** Project owners can [enable delivery investigations](SHARED-BOARD.md#delivery-self-diagnostics) after updating the server and ordinary recurring timer. Confirm the destination owner and read back the saved settings. Existing projects stay off until configured.
+- **December 12, 18:00–24:00 UTC · Self-diagnostics.** Project owners can [enable delivery investigations](SHARED-BOARD.md#delivery-self-diagnostics) after updating the server and ordinary recurring timer. For mixed projects choose Selected agents only. Confirm the saved source agents and destination owner. Existing projects stay off until configured.
 
 - **December 12, 18:00–24:00 UTC · Waiting for Idle.** After updating the sender, verify that unchanged Ready work still reports `awaiting_idle` and sends after sustained Idle and a fresh eligibility check. The worker keeps sampling presence between full checks. Plain Online still requires an explicit trial. No enrollment, journal, Goal, skill or client migration is needed.
 
