@@ -2258,6 +2258,9 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     goal_id: 'G-1', title: 'Document the outcome', state: 'stopped', owner: 'Avery', project: 'T',
     owner_profile: { name: 'Avery', avatar_url: '/sample-avery.png' },
     description: 'Keep the **weekly exports** accurate.', completion_check: 'All exports reconcile.',
+    can_edit: true, can_transfer_owner: true, can_add_relationships: true,
+    relationships: [{ id: 5, direction: 'outgoing', kind: 'related_to', can_edit: true,
+      target: { key: 'T-6', title: 'Published sample', record_kind: 'ticket', url: '#task-T-6' } }],
     outcome: { event_id: 82, at, actor: 'raft:human:00000000-0000-0000-0000-00000000002a',
       actor_profile: { name: 'Sam' }, note: 'Final goal decision: Stop.', report },
     reviews,
@@ -2275,7 +2278,7 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     } }],
   }
   const render = () => renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: timezone },
-    React.createElement(Goals, { project: 'T', goalId: 'G-1', revision: 4 })))
+    React.createElement(Goals, { project: 'T', goalId: 'G-1', revision: 4, signedIn: true })))
   fixture.state = []
   fixture.resourceReads = []
   fixture.resources = { [path]: { data: goal } }
@@ -2298,6 +2301,8 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /aria-label="Load more reviews"/)
     assert.match(markup, /href="#task-T-7".*Details for T-7.*Run the <strong>signed<\/strong> test\..*Tests passed\./)
     assert.match(markup, /Details for T-8.*No description is available.*No signed outcome is available/)
+    assert.match(markup, /href="#task-T-6"[^>]*>.*Published sample/)
+    assert.doesNotMatch(markup, /Edit Goal|Add relationship|Transfer Goal ownership|Edit schedule/)
     assert.match(markup, /<h2[^>]*>Relationships.*>Linked work<.*Final outcome.*<h2>Reviews.*<h2>Schedules.*<h2>Run history<\/h2>/)
     assert.match(markup, /aria-label="Nov 20, 2026, 0 goal runs"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-20">11\/20<\/time><strong>–<\/strong>/)
     assert.match(markup, /aria-label="Nov 21, 2026, 2 goal runs"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-21">11\/21<\/time><strong>2<\/strong>/)
@@ -2813,7 +2818,7 @@ test('editing a configured Goal keeps the saved schedule outside the profile for
   const props = { goal, project: 'T', mode: 'goal', onSaved() {} }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(GoalForm, props))
-  assert.match(markup, /href="#task-T-9\?view=goal[^"]*">Edit schedule on the Goal<\/a>/)
+  assert.match(markup, /href="#task-T-9\?view=goal[^"]*">View schedule on the Goal<\/a>/)
   assert.doesNotMatch(markup, /keep exploring|Stop when|Goal schedule<select/)
   const sent = []
   fixture.request = async (path, options) => sent.push({ path, ...options })
