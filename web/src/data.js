@@ -53,6 +53,9 @@ export async function request(path, { signal, cache, body, method = body ? 'POST
         item?.level === 'advisory' && advisoryReasonFields.has(item.override)
         && advisoryReasonFields.get(item.override) === item.reason_field)
       if (feedback) error.reasonedOverride = { flag: feedback.override, reason: feedback.reason_field }
+      if (response.status === 409 && error.code === 'DUPLICATE_SOURCE') {
+        error.matchingKeys = Array.isArray(data.matching_keys) ? data.matching_keys.filter(key => typeof key === 'string') : []
+      }
       if (error.code === 'ask_recipient_limit') error.askPolicy = data.ask_policy
       if (error.code === 'PARK_ADVISORY_CONFIRMATION_REQUIRED' && Number.isFinite(Date.parse(data.suggested_latest_at))) {
         error.suggestedLatestAt = data.suggested_latest_at

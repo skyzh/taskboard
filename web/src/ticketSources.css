@@ -1,0 +1,8 @@
+.ticket-source-form, .ticket-source-form label {
+  display: grid;
+  gap: .45rem;
+  min-width: 0;
+}
+.ticket-source-form { margin-block: .5rem; grid-template-columns: minmax(0, 1fr); }
+.ticket-source-form :is(input, textarea) { min-width: 0; width: 100%; }
+.ticket-source-form > div { display: flex; gap: .5rem; flex-wrap: wrap; }
