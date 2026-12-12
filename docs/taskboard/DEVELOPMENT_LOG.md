@@ -26,6 +26,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 18:00–24:00 UTC · Parked handoffs.** After the server update, CLI and API callers editing just the parking reason retain existing evidence. Follow the [Park example](../../skills/taskboard/SKILL.md#work-the-ticket) and check the note, links and return time with `tasks show`. Earlier dropped links can be supplied again. No settings or schedule changes are needed.
 
+- **December 12, 18:00–24:00 UTC · Concurrency and active time.** After updating the server and web client, check the selected Stats period and expand **Time by DRI**. Compare [agent hours and active time](SHARED-BOARD.md#stats) using overlapping signed runs. Existing API clients and reporter settings need no changes.
+
 - **December 12, 18:00–24:00 UTC · Feedback on acknowledged PR reviews.** After the server update, use [ordinary Start and Done](../../skills/taskboard/SKILL.md#invite-optional-feedback) for new Feedback on a completed PR review. The review evidence, acknowledgment and source ticket stay intact. Earlier responses remain in history.
 
 - **December 12, 18:00–24:00 UTC · Idle sender checks.** After a checked sender update, operators can verify that settled scopes still report fresh status every ten seconds and pending retries keep their deadlines. Skipped polls reuse each locked journal’s last settled progress. No settings, journal, Goal schedule, skill or API migration is needed.

@@ -424,7 +424,79 @@ def concurrent_run_spans(runs):
     return peak, spans
 
 
+def sample_spans(intervals, first, end):
+    """Use exact, ordered timeline intervals before chart bucketing."""
+    active = []
+    covered = 0
+    cursor = first
+    for interval in intervals:
+        if not interval["readings"] or interval.get("directory_activity"):
+            continue
+        activity = interval.get("raft_activity") or interval["state"]
+        working = activity in ("working", "thinking")
+        if not working and activity not in ("idle", "offline") and not (
+            activity == "online" and (interval.get("raft_status") or "").endswith(": Idle")
+        ):
+            continue
+        low, high = (ledger_seconds(interval[key]) for key in ("start_at", "end_at"))
+        if low is None or high is None:
+            continue
+        low, high = max(cursor, low), min(end, high)
+        if low >= high:
+            continue
+        cursor = high
+        covered += high - low
+        if working:
+            if active and active[-1][1] == low:
+                active[-1] = (active[-1][0], high)
+            else:
+                active.append((low, high))
+    return active, covered
+
+
+def concurrency(spans, window, *, measured):
+    if not measured:
+        return {"peak": None, "average": None, "active_seconds": None, "additive_seconds": None}
+    peak, union = concurrent_run_spans(spans)
+    additive = sum(high - low for low, high in spans)
+    return {"peak": peak, "average": additive / window, "active_seconds": sum(high - low for low, high in union),
+            "additive_seconds": additive}
+
+
+def runtime_metrics(timeline, children, first, end):
+    """Use the same visible minutes and marked worker starts as the two source panels."""
+    window = end - first
+    names = {row["id"]: row["name"] for row in timeline}
+    names.update((actor, entry[0]) for actor, entry in children.items())
+    samples = {row["id"]: row["intervals"] for row in timeline}
+    all_active, all_runs, rows = [], [], []
+    covered = missing_runs = 0
+    for actor, name in sorted(names.items(), key=lambda item: (item[1].casefold(), item[0])):
+        active, observed = sample_spans(samples.get(actor, ()), first, end)
+        _, runs, missing = children.get(actor, (name, (), 0))
+        all_active.extend(active)
+        all_runs.extend(runs)
+        covered += observed
+        missing_runs += missing
+        rows.append({
+            "id": actor, "name": name, "covered_seconds": observed, "in_timeline": actor in samples,
+            "active_seconds": sum(high - low for low, high in active) if observed else None,
+            "longest_seconds": max((high - low for low, high in active), default=0) if observed else None,
+            "subagents": {**concurrency(runs, window, measured=bool(runs)), "unmeasured": missing},
+        })
+    return {
+        "window_seconds": window, "by_dri": rows,
+        "agents": {**concurrency(all_active, window, measured=bool(covered)),
+                   "covered_seconds": covered, "possible_seconds": window * len(samples),
+                   "longest_seconds": max((high - low for low, high in all_active), default=0) if covered else None},
+        "subagents": {**concurrency(all_runs, window, measured=bool(all_runs)),
+                      "measured": len(all_runs), "unmeasured": missing_runs},
+    }
+
+
 def measured_overlap(spans, intervals):
+    if not spans:
+        return None, 0
     covered = working = index = 0
     for interval in intervals:
         activity = interval.get("raft_activity") or interval["state"]
@@ -458,12 +530,14 @@ def subagent_parallelism(db, snapshot, *, project, principal):
             FROM worker_runs JOIN selected ON selected.id = worker_runs.task_id
             {subagent_launch_join(db)}
             JOIN board_principals AS person ON person.ledger_key = launch.actor AND person.kind = 'agent'
-            WHERE launch.at < ?
+            WHERE launch.at < ? AND launch.actor = worker_runs.worker
         )
         SELECT * FROM timings WHERE at >= ? OR ended_at IS NULL OR ended_at > ?
         ORDER BY name, actor, at, id
     """, (*params, end_at[:-1], start_at[:-1], start_at[:-1]))
-    timeline = {agent["id"]: agent["intervals"] for agent in snapshot.get("runtime_timeline", {}).get("agents", [])}
+    agents = snapshot.get("runtime_timeline", {}).get("agents", [])
+    timeline = {agent["id"]: agent["intervals"] for agent in agents}
+    children = {}
     result = []
     for (name, actor), records in groupby(rows, key=lambda row: (row["name"], row["actor"])):
         runs = {}
@@ -475,7 +549,7 @@ def subagent_parallelism(db, snapshot, *, project, principal):
                 launches.add(identifier)
             started = ledger_seconds(row["started_at"])
             ended = ledger_seconds(row["ended_at"])
-            if started is None or ended is None or ended < started or ended > end:
+            if started is None or ended is None or ended <= started or ended > end:
                 unmeasured.add(identifier)
                 continue
             if max(first, started) < ended:
@@ -483,11 +557,12 @@ def subagent_parallelism(db, snapshot, *, project, principal):
         peak, spans = concurrent_run_spans(runs.values())
         overlap, covered = measured_overlap(spans, timeline.get(actor, ()))
         if launches or spans or unmeasured:
+            children[actor] = (name, tuple(runs.values()), len(unmeasured))
             result.append({"id": actor, "name": name, "launches": len(launches), "peak": peak if spans else None,
                            "unmeasured": len(unmeasured), "overlap_seconds": overlap,
                            "presence_covered_seconds": covered,
                            "measured_seconds": sum(high - low for low, high in spans)})
-    return result
+    return result, runtime_metrics(agents, children, first, end)
 
 
 class Timing:

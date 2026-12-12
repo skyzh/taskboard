@@ -8,6 +8,7 @@ import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, 
 import { useTimeZone } from './timeZone.js'
 import RuntimeTimeline from './RuntimeTimeline.jsx'
 import ReporterHealth from './ReporterHealth.jsx'
+import RuntimeMetrics from './RuntimeMetrics.jsx'
 import './stats.css'
 
 const number = new Intl.NumberFormat('en-US')
@@ -657,6 +658,8 @@ export default function Stats({ revision, period = 'day', project, statsResource
               Subagent counts cover launches registered with Taskboard.
             </p>}
           </section>
+          {data.runtime_metrics && (data.project ?? null) === (project ?? null) && data.period === period &&
+            <RuntimeMetrics metrics={data.runtime_metrics} project={project} elapsed={elapsed} />}
           {data.subagent_parallelism?.length > 0 && <SubagentParallelism rows={data.subagent_parallelism} />}
           {data.watcher_measurements?.cohorts.length > 0 && (
             <WatcherStats cohorts={data.watcher_measurements.cohorts} />
