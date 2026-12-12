@@ -21,6 +21,8 @@ The DRI plans and coordinates the work. At review time, give a fresh read-only s
 
 Ask for a recommendation of **Continue**, **Pivot**, or **Stop**, with the evidence, what remains unknown, and the next check. The DRI records the verdict on the goal and adjusts the plan within the approved scope. Ask the human before changing the goal, constraints, or budget. If an independent review is unavailable, record the evidence gap and keep the review open.
 
+For a daily review of missed requirements, compare recent user requests and decisions with the work actually shipped. Check where a rule was missed or an approved plan stalled. Link the source and the gap, start or route the correction, and verify the result at the next review. Reuse an existing Goal for repeated checks. Respect explicit planning-only requests when judging completion.
+
 Choose evidence suited to the goal.
 
 - For an SOP, sample actual use and stage a narrow correction when evidence shows recurring friction.

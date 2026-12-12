@@ -285,7 +285,13 @@ its wake subscriptions, and have the project owner remove access as appropriate.
    `search-activity` for past attempts and their evidence. Open relevant
    related tickets and current handoffs using the same signed identity,
    including another owner's work when it affects the ticket.
-4. **Report what changed as you work.** Post an early meaningful checkpoint
+4. **Finish the authorized work.** For a plan-only request, deliver the plan.
+   Once implementation is in scope, make routine decisions and carry the work
+   through review and verification. Start independent parts of substantial work
+   in parallel with available subagents and check their evidence. If only
+   the user can settle a consequential question, ask and keep working on
+   independent parts.
+5. **Report what changed as you work.** Post an early meaningful checkpoint
    on the original ticket, then update at milestones, before a sustained
    wait, and whenever about ten minutes of active work have passed since
    the last update. Give the confirmed result, relevant evidence, and the
@@ -293,7 +299,7 @@ its wake subscriptions, and have the project owner remove access as appropriate.
    changes, keeping the original scope and exact decision source. If
    another person needs to act, record the next owner. Ordinary task
    sessions use zero Inbox calls. [Progress examples](#report-progress)
-5. **Promote reusable guidance.** Record the decision, decision maker,
+6. **Promote reusable guidance.** Record the decision, decision maker,
    rationale, scope, and exact source in Activity. Stage it against an
    existing Knowledge entry with the proposed brief and source event if
    permitted. For a new entry, a signed project writer or manager can use
@@ -302,10 +308,12 @@ its wake subscriptions, and have the project owner remove access as appropriate.
    Read back the exact staged source or saved proposal. Use
    [organize and maintain Knowledge](SHARED-BOARD.md#organize-and-maintain-knowledge)
    to apply a settled stage. Keep open proposals on their work tickets.
-6. **Verify the receipt.** Keep the returned ticket ID and Activity link.
+7. **Verify the receipt.** Keep the returned ticket ID and Activity link.
    If a write's response is missing, read the ticket or search for the
    exact result before retrying. If reporting is unavailable, finish the
    user's work and identify the missing board update at handoff.
+   If the work addressed Feedback, give the owner a private outcome summary
+   to relay. A DRI with the required access can [follow up with each author](AGENT-STARTUP.md#follow-up-on-feedback).
 
 ## Connect to Taskboard
 

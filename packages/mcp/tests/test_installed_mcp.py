@@ -13,6 +13,9 @@ from taskboard_mcp import build_server
 class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
     async def test_tool_contract(self):
         server = build_server(SharedBoard("tasks-board"))
+        self.assertIn("explicit plan-only request", server.instructions)
+        self.assertIn("approved plan through implementation and verification", server.instructions)
+        self.assertIn("launch independent parts in parallel", server.instructions)
         tools = {tool.name: tool for tool in await server.list_tools()}
         self.assertEqual(set(tools), {
             "taskboard_context", "taskboard_queue", "taskboard_ticket", "taskboard_reviews", "taskboard_search_tickets",

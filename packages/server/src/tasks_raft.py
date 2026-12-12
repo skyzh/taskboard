@@ -598,6 +598,8 @@ _ACTIONS = {
         "reason": "Reason for the transition when it requires one.",
         "details": "Handoff details for wait or done. With this field, note is a one-line headline.",
         "force_delivery": "Legacy named-wait field. Confirm peer delivery through the peer-ask action.",
+        "verified_by": "Done evidence showing how you checked the requested outcome.",
+        "remaining": "Unfinished work with its next owner, or None if complete.",
         "verification_attempt": "Exact passing completion verification attempt for enrolled Done.",
         "verification_revision": "Full reviewed artifact revision for enrolled Done.",
         "wait_attempt_id": "Exact independently passed wait attempt. Use its original note and no wait overrides.",

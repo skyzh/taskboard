@@ -24,6 +24,8 @@ import PageRefreshAnnouncement, { PageRefreshProvider } from './PageRefresh.jsx'
 import MyActivity from './MyActivity.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { Outcomes } from './Overview.jsx'
+import TeamBriefing from './TeamBriefing.jsx'
+import './team-briefing.css'
 import { TeamTicketSections, teamTicketSections } from './TicketStateSection.jsx'
 import PersonalCodex from './PersonalCodex.jsx'
 import Profile from './Profile.jsx'
@@ -189,9 +191,11 @@ function useFragment(preview) {
 
 const teamSections = [...teamTicketSections, { id: 'outcomes-title', title: 'Outcomes' }]
 
-function TeamSectionIndex({ scope, headingsReady }) {
+const briefingSections = [{ id: 'briefing-title', title: 'Briefing' }, ...teamSections]
+
+function TeamSectionIndex({ scope, headingsReady, preview }) {
   return (
-    <SectionIndex sections={teamSections} hrefFor={id => projectHref(`#${id}`, scope)}
+    <SectionIndex sections={preview ? teamSections : briefingSections} hrefFor={id => projectHref(`#${id}`, scope)}
       label="Board sections" headingsReady={headingsReady} revealActive />
   )
 }
@@ -779,7 +783,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {connectionStatus(connection)}
         </div>}
         {demoTour.panel}
-        {showTeamSections && <TeamSectionIndex key={teamOverviewScope}
+        {showTeamSections && <TeamSectionIndex key={teamOverviewScope} preview={preview}
           scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
         {showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
           label={`${profileName(owner, assignee.profile)}’s work sections`}
@@ -993,6 +997,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             <>
               <div className="page-heading"><h1 id="team-overview">Team overview</h1></div>
               <React.Fragment key={teamOverviewScope}>
+                {!preview && <TeamBriefing enabled={!projectsPending} revision={revision} project={projectRead} projects={visibleProjects} />}
                 <TeamTicketSections revision={revision} project={project}
                   allProjects={allProjectRead} projects={visibleProjects} enabled={!projectsPending} />
                 <Outcomes revision={revision} project={project} allProjects={allProjectRead} enabled={!projectsPending} />

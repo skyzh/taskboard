@@ -1195,6 +1195,35 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(inaccessible.is_error, inaccessible.content)
                     self.assertIn("Not found", inaccessible.content[0].text)
 
+    async def test_done_evidence_is_project_scoped(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        with TemporaryDirectory(prefix="taskboard-mcp-done-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database)
+                document = io_action(origin, "project-advanced-settings", cookie=cookie, query={"project": "COURSE"})
+                io_action(origin, "set-project-advanced-settings", cookie=cookie, data={
+                    "project": "COURSE", "revision": str(document["revision"]),
+                    "settings": {**document["settings"], "done_evidence_advisory": True},
+                })
+                async with connect(environment) as owner:
+                    for ticket in ("T-1", "COURSE-1"):
+                        draft = {"ticket": ticket, "note": "Checked the sample."}
+                        start = await owner.call_tool("taskboard_start", draft)
+                        self.assertFalse(start.is_error, start.content)
+                        result = await owner.call_tool("taskboard_done", draft)
+                        if ticket == "COURSE-1":
+                            self.assertTrue(result.is_error)
+                            self.assertIn("verified_by", result.content[0].text)
+                            result = await owner.call_tool("taskboard_done", {
+                                **draft, "verified_by": "Compared both rows.", "remaining": "None",
+                            })
+                        self.assertFalse(result.is_error, result.content)
+                        saved = io_action(origin, "task", cookie=cookie, query={"id": ticket})["task"]
+                        self.assertEqual(saved["state"], "done")
+                        self.assertEqual("done_evidence" in saved["context"], ticket == "COURSE-1")
+
     async def test_checklist_round_trip_uses_signed_permissions_and_stable_positions(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-checklist-") as temporary:

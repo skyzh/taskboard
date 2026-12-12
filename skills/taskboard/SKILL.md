@@ -23,6 +23,8 @@ Run `./tasks context` from the reviewed source root or `tasks context` with the 
 
 For an actionable request, use the designated tracker, search for an existing ticket, and reply in the source conversation with the verified ticket link. Keep the ticket’s owner, state, next action, and return trigger current as the work proceeds. Use the [ticket workflow](references/ticket-workflow.md) to choose states and handle work that needs a human answer or takes more than one turn.
 
+Choose routine steps within scope and carry the request through verification. Ask when a consequential choice is unresolved or someone else must authorize the next action. If the requester explicitly wants a plan only, deliver the plan and stop there. When implementation is authorized, start it or confirm the receiving owner has picked it up. Track the result through review and any requested rollout.
+
 Use [Taskboard Deep Work](../taskboard-deep-work/SKILL.md) for substantial work, parallel delegation, verification, and handoffs.
 
 Use [Taskboard Setup](../taskboard-setup/SKILL.md) to establish Team practices, shared SOPs, and recurring knowledge maintenance for a shared project.
@@ -33,7 +35,7 @@ Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence 
 - After checking your own actionable work and assigned reviews, consider eligible work from the shared Ready queue. Give each ticket one accountable owner.
 - Start a new ticket's Brief with why the ticket exists. Then explain the scope and how to tell when the work is done. Put an accessible source link in **Sources** when available.
 - Choose ticket and pull request boundaries independently. A request thread can lead to several tickets. Split work when the outcomes can be owned, verified, or shipped separately. Group related follow-ups when one owner can verify them together. A reviewed pull request can cover several related tickets. Link it from each ticket and record the acceptance evidence for each outcome.
-- Start the ticket before doing the work. Use a short checklist for multi-step work, and check each item after verifying it. Run independent parts in parallel when useful. Record real worker assignments and run handles, and collect their evidence on the parent ticket. The owner remains accountable for the result.
+- Start the ticket before doing the work. Use a short checklist for multi-step work, and check each item after verifying it. Launch independent parts of substantial work in parallel with subagents when available and permitted. Keep tightly coupled steps together. Record real worker assignments and run handles, and collect their evidence on the parent ticket. The owner remains accountable for the result.
 - Keep the current facts and next step on the ticket. Lead with the outcome, next action, or unblock condition. Attach labeled evidence to the ticket. Where the command supports `--details`, use it for supporting context. Keep the headline readable in compact Activity and Reports. Use sentence case in prose. Capitalize proper names and quote interface labels as displayed.
 - Check Activity before adding a requirement. If someone else has already picked up the ticket, put additional work on a linked follow-up. If the requirement changes their current work and your runtime supports messaging, record the change and its source on the ticket, notify the current owner with the ticket link and exact action, and verify their acknowledgment. Use a linked follow-up if you cannot reach the owner. Follow the channel's routing rule for coordination.
 - Record findings with `./tasks log T-123 'Retry dropped an export' --checkpoint --details 'Two exports had the same filename. Interruption recovery still needs a check.'` Record an explicit choice with `./tasks log T-123 'Use stable export IDs' --decision --details 'Filenames can repeat. Change the retry key to the export ID.'` Link the evidence. An Inbox answer already records a decision, so cite that answer. These entries preserve the current step. Update the handoff separately when changed work pauses or changes owners. For an ordinary contribution, use `log` or **Activity → Add update**.
@@ -41,7 +43,7 @@ Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence 
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting for a concrete dependency, **Assigned to human** for a blocking human action, and Parked for a meaningful scheduled revisit. Verify the saved trigger and continue eligible independent work.
 - When a standing Goal or ongoing support ticket can stay open, use a [reviewed ticket activity trigger](references/ticket-workflow.md#choose-the-event-that-clears-a-wait) if a specific Review, Decision, or checkpoint can unblock your work. Read the linked Activity and verify the saved condition when the ticket returns to Ready.
-- Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
+- Record the solution or decision and how you verified it before closing. For [agent Done evidence](../../docs/taskboard/ADVANCED-SETTINGS.md#agent-done-evidence), state the requested outcome, give `--verified-by` with the check and result, and name unfinished work and its owner in `--remaining` or write “None”. Keep the ticket open if the requested delivery is pending. If the shared response is uncertain, read back the task and activity before retrying a write.
 
 ### Choose a request
 
@@ -93,6 +95,23 @@ Feedback stays out of **Needs you** and personal reply queues. Use an Ask or
 Question when you need a directed reply, and use a Decision when the work must
 wait for a person’s answer.
 
+### Report the Feedback outcome
+
+After handling Feedback, send its author an FYI on the original ticket or Goal.
+Check the saved response for the author and verify their access. Tell them
+what changed, what you verified, and what remains open. Distinguish merge
+from verified deployment. Link the result or follow-up. Explain a decline
+or deferral and give the next check when one applies.
+
+Handle each author separately and keep other responses private. Check
+`sent-requests` first. Taskboard allows one pending FYI per ticket. Update
+your own pending FYI to the same author with `edit-fyi` and
+`--expected-revision`, preserving earlier updates. If a different FYI is
+pending or you cannot edit yours, track the outstanding reply and recheck
+after acknowledgment. For a new FYI use `raise-attention` with `--intent fyi`
+and `--on` for the verified author. Read back the recipient, saved message
+and link. Recheck an uncertain send before retrying.
+
 ### Choose single or multiple selection
 
 For a Question or Decision, choose two settings independently. The source ticket's ability to proceed determines the request type. Whether one or several choices can apply determines the answer mode.
@@ -112,7 +131,7 @@ If Taskboard returns `ASK_ALREADY_PENDING`, the same person already has an unans
 
 For any agent advisory, inspect the exact [override and reason fields](../../docs/taskboard/INTERFACE-PARITY.md#action-feedback) in the signed response. Add the named flag and a specific nonblank reason only when you intend to proceed. Preserve the original request and identifiers, and give each simultaneous advisory its own reason. For example, retry a long ticket brief with `force_text` and `force_text_reason`. Use `force` with `force_reason` for direct edits or Activity on a peer-owned record after considering a handoff. Knowledge staging continues through its existing proposal path.
 
-When the same action will recur, ask whether the approver wants to give one explicit standing approval. Name the action and its limits, who can act, when it expires or how to revoke it, and exceptions that still require a fresh decision. Save the affirmative answer and its link. Check those terms before relying on the approval, and ask again for an action outside them. Send an urgent or materially different Ask when it is needed.
+For recurring actions that need approval, check existing authority first. If repeated requests are still necessary, offer one explicit standing approval. Name the action and its limits, who can act, when it expires or how to revoke it, and exceptions that still require a fresh decision. Save the affirmative answer and its link. Check those terms before relying on the approval, and ask again for an action outside them. Send an urgent or materially different Ask when it is needed.
 
 Start the ticket you own so it is **In progress** before sending a blocking Decision. This example uses `alex` as the verified human's handle.
 
