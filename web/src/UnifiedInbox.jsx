@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleX, MailCheck, Reply } from 'lucide-react'
 import { BackLink, BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
@@ -41,6 +41,24 @@ const receiptDisplay = new Map([
   ['resolved', [Check, 'Resolved']],
 ])
 const emptyItems = { open: 'No open Inbox items.', deferred: 'No deferred Inbox items.', history: 'No Inbox history yet.' }
+
+function InboxPageStatus({ page, label, heading }) {
+  const retryButton = useRef(null)
+  useLayoutEffect(() => {
+    if (page.pending || !retryButton.current) return
+    if (!retryButton.current.isConnected && document.activeElement === document.body) {
+      heading.current?.focus({ preventScroll: true })
+    }
+    retryButton.current = null
+  }, [heading, page.pending])
+
+  function retry(event) {
+    if (document.activeElement === event.currentTarget) retryButton.current = event.currentTarget
+    page.retry()
+  }
+
+  return <ResourceStatus resource={{ ...page, retry }} label={label} />
+}
 
 function readActivePage(page) {
   if (page.deferral_refresh_ms == null) return page
@@ -307,6 +325,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const [readKeys, setReadKeys] = useState([])
   const openHeading = useRef(null)
   const deferredHeading = useRef(null)
+  const historyHeading = useRef(null)
   const activeItems = (active.data?.items || []).filter(row => (active.pending && !active.error) || !readKeys.includes(row.key))
   const visibleNotice = notice && !notice.awaitingRefresh ? notice : null
   useEffect(() => {
@@ -363,17 +382,20 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
         <SegmentedControl label="Inbox presentation" value={mode} options={modes} onChange={setMode} />
       </div>
       <StableActionStatus message={visibleNotice?.message} receiptKey={visibleNotice} />
-      <ResourceStatus resource={active} label={teamOnly ? 'team asks' : 'your inbox'} />
       {Object.entries(states).filter(([state]) => !teamOnly || state !== 'deferred').map(([state, label]) => {
         const historical = state === 'history'
         const page = historical ? history : active
         const rows = historical ? history.data?.items || [] : activeItems.filter(row => row.state === state)
+        const heading = historical ? historyHeading : state === 'open' ? openHeading : deferredHeading
+        const showActiveStatus = state === (teamOnly ? 'open' : 'deferred')
+        const pageStatus = historical || showActiveStatus
+          ? <InboxPageStatus page={page} heading={historical ? historyHeading : openHeading}
+              label={historical ? 'inbox history' : teamOnly ? 'team asks' : 'your inbox'} />
+          : null
         return (
           <section className="unified-inbox-section" data-state={state} aria-label={label} key={state}>
-            <h2 ref={state === 'open' ? openHeading : state === 'deferred' ? deferredHeading : undefined}
-              tabIndex={historical ? undefined : -1}>{label}</h2>
-            {historical && <ResourceStatus resource={history} label="inbox history" />}
-            {page.data && !page.error && rows.length === 0 && <p className="section-message">{teamOnly
+            <h2 ref={heading} tabIndex={-1}>{label}</h2>
+            {page.data && rows.length === 0 && <p className="section-message">{teamOnly
               ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
               {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type}
@@ -381,6 +403,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
                 allowQuestionReply={allowQuestionReply} />)}
             </ol>}
             {historical && <LoadMore page={history} label="history items" />}
+            {pageStatus}
           </section>
         )
       })}
