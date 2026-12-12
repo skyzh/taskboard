@@ -346,13 +346,6 @@ def revision_report(connection):
     return config, schema_report(connection, config, recorded)
 
 
-def compatible_tasks_dri_revision(report):
-    return (
-        report["target_revision"] == EVENTS_TASK_CURRENT
-        and report["recorded_revision"] == report["recognized_revision"] == TASKS_DRI
-    )
-
-
 @contextmanager
 def migration(engine, *, apply=False, prepare=None, timing=None):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
@@ -362,10 +355,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
-            # Legacy preparation can create tasks_dri. Do not let it repair an
-            # inconsistent successor receipt before validating the index.
-            if current == TASKS_DRI:
-                require_tasks_dri_index(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -380,13 +369,12 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             return
 
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
-        applied = current if compatible_tasks_dri_revision(report) else target
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:
