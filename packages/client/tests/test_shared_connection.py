@@ -132,6 +132,25 @@ class SharedConnectionTest(unittest.TestCase):
                             with self.assertRaisesRegex(RuntimeError, "Shared write outcome unknown"):
                                 board.invoke(action, params, write=True)
 
+    def test_manual_relationship_confirmation_checks_the_outgoing_row(self):
+        board = SharedBoard("fixture-board")
+        fields = {"id": "T-1", "target_id": "T-2", "kind": "originated_from"}
+        row = {"id": 8, "target": {"id": 42, "key": "T-2"}, "direction": "outgoing", "kind": "originated_from"}
+        result = {"relationship": row, "changed": True}
+        for target in ("T-2", 42, "42"):
+            self.assertTrue(confirms_write(board, "save-relationship", {**fields, "target_id": target}, result))
+        edit = {"id": "T-1", "kind": "originated_from", "relationship_id": 8}
+        self.assertTrue(confirms_write(board, "save-relationship", edit, {**result, "changed": False}))
+        for change in ({"id": 9}, {"kind": "part_of"}, {"direction": "incoming"}):
+            self.assertFalse(confirms_write(board, "save-relationship", edit, {
+                **result, "relationship": {**row, **change},
+            }))
+        self.assertFalse(confirms_write(board, "save-relationship", fields, {"receipt": "Done"}))
+        for removed in (8, 9, None):
+            self.assertEqual(confirms_write(board, "remove-relationship", {"relationship_id": 8}, {
+                "receipt": "Removed", "relationship_id": removed,
+            }), removed == 8)
+
     def test_goal_schedule_writes_confirm_the_saved_identity(self):
         shared = SharedBoard("fixture")
         direct = DirectBoard("https://board.example/tasks")

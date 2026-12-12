@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from taskboard_client import references as projects
+from taskboard_client.relationships import LABELS as RELATIONSHIP_LABELS
 from taskboard_client.work import (
     CHECKLIST_EDITS, PEER_ASK, PEER_ASK_TRANSITIONS, PRIORITIES, PROJECT_WRITER_TRANSITIONS, PROVIDERS, READ, STATES, STRUCTURED_ACTIVITY,
     QUESTION_SELECTION_MODE_HELP, WORKER_WRITES, WRITE, nonblank, recurrence_id,
@@ -134,6 +135,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     add.add_argument("--by", type=nonblank, help="Creator. Defaults to the owner.")
     add.add_argument("--brief", type=nonblank)
     add.add_argument("--step", required=True, type=nonblank, help="First step for the owner.")
+    add.add_argument("--origin-ticket", type=task_id, help="Explicit source ticket for a follow-up. Creates no wait.")
     add_link_flag(add)
 
     reminder = commands.add_parser("remind", help="Set or clear an exact-time or date-only task reminder.")
@@ -1108,6 +1110,17 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                            help="Set the source icon. Use auto to clear. Omit to keep the saved icon.")
     reference.add_argument("--duplicate-reason", type=nonblank, help="Explain why both matching URLs are needed.")
     reference.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
+    save_relation = commands.add_parser("save-relationship", help="Add or edit an outgoing manual relationship.")
+    remove_relation = commands.add_parser("remove-relationship", help="Remove an outgoing manual relationship.")
+    for command in (save_relation, remove_relation):
+        author = command.add_mutually_exclusive_group(required=True)
+        author.add_argument("--ticket", type=task_id, help="Authoring ticket. Knowledge entries can be targets.")
+        author.add_argument("--goal-id", type=nonblank, help="Authoring Goal ID.")
+        command.add_argument("--relationship-id", type=int, required=command is remove_relation,
+                             help="Outgoing row ID from the signed record. Omit when adding.")
+    save_relation.add_argument("--kind", required=True, choices=RELATIONSHIP_LABELS)
+    save_relation.add_argument("--target-id", type=nonblank,
+                               help="Target ticket key, Goal ID, or numeric record ID. Omit to edit just the kind.")
     remove_link = commands.add_parser("remove-ticket-link", help="Remove one source or related-ticket link.")
     remove_link.add_argument("id", type=task_id)
     remove_link.add_argument("removal_key", type=removal_key,
@@ -1279,7 +1292,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
         "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
         "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
-        "remove-ticket-link", "delete-activity", "knowledge-archive",
+        "save-relationship", "remove-relationship", "remove-ticket-link", "delete-activity", "knowledge-archive",
         "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
         "knowledge-stage", "knowledge-stage-review", "knowledge-stage-withdraw", "knowledge-reconcile",
         "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
@@ -1292,6 +1305,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "my-activity",
     } and args.mode != "shared":
         parser.error(f"{args.command} requires --shared.")
+
+    if args.command == "add" and args.origin_ticket is not None and args.mode != "shared":
+        parser.error("--origin-ticket requires --shared.")
 
     if args.command == "oidc-member":
         if args.mode != "offline" or args.db is None:
