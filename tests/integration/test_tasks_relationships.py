@@ -31,6 +31,78 @@ class RelationshipTest(fixtures.BackendTestCase):
     def save(self, key="T-1", client=None, status=200, **fields):
         return self.board.action(client or self.owner, "save-relationship", {"id": key, **fields}, status=status)
 
+    def test_removed_identity_cannot_edit_or_remove_a_replacement_after_restart(self):
+        old = self.save(target_id="T-2", kind="part_of")["relationship"]["id"]
+        removal = {"id": "T-1", "relationship_id": old}
+        self.board.action(self.owner, "remove-relationship", removal)
+        self.board.provider = fixtures.FixtureRaft()
+        reopened = self.board.app(
+            portal_reader=True, project_roster={self.board.provider.people["Avery"]["sub"]: "Avery"},
+        )
+        owner, _ = self.board.login(reopened, "Avery")
+        replacement = self.save(client=owner, target_id="T-3", kind="depends_on")["relationship"]
+        self.save(client=owner, relationship_id=old, kind="supported_by", status=404)
+        self.board.action(owner, "remove-relationship", removal, status=404)
+        self.assertNotEqual(replacement["id"], old)
+        self.assertEqual(self.detail("T-1", owner)["relationships"], [replacement])
+
+    def test_hierarchy_removal_and_peer_links_are_independent_of_waits(self):
+        first = self.save(target_id="T-2", kind="part_of")["relationship"]
+        self.save(key="T-2", target_id="T-3", kind="part_of")
+        self.save(key="T-3", target_id="T-1", kind="part_of", status=409)
+        other = self.save(key="T-3", target_id="T-1", kind="depends_on")["relationship"]
+        self.save(key="T-3", kind="part_of", relationship_id=other["id"], status=409)
+        self.assertEqual(self.detail("T-3")["task"]["state"], "ready")
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO peer_asks (task_id, source_task_id, requester, recipient) VALUES (1, 2, ?, ?)",
+                       (self.owner_key, self.owner_key))
+        self.assertEqual(self.detail("T-2")["peer_relationships"][0]["direction"], "incoming")
+        self.assertFalse(self.detail("T-1")["peer_relationships"][0]["can_edit"])
+        data = {"relationship_id": first["id"]}
+        self.board.action(self.reader, "remove-relationship", {"id": "T-1", **data}, status=403)
+        self.board.action(self.owner, "remove-relationship", {"id": "T-2", **data}, status=404)
+        removed = self.board.call(self.owner, "/api/v1/tasks/T-1/relationships/remove", method="POST", json=data).json
+        self.assertEqual(removed["relationship_id"], first["id"])
+        self.assertTrue(removed["receipt"])
+        self.assertEqual(self.detail("T-1")["peer_relationships"][0]["target"]["key"], "T-2")
+        self.assertEqual(len(self.detail("T-1")["relationships"]), 1)
+
+    def test_create_follow_up_is_atomic_and_explicit(self):
+        from unittest.mock import patch
+        data = {"title": "Follow up", "step": "Verify the origin.", "project": "T", "origin_ticket": "T-1"}
+        self.assertTrue(self.detail("T-1")["can_create_follow_up"])
+        self.board.action(self.owner, "create-task", {**data, "origin_ticket": "T-999"}, status=404)
+        with patch("tasks_relationships.add", return_value=None):
+            self.board.action(self.owner, "create-task", data, status=409)
+        with closing(self.board.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 3)
+        for saved in (self.board.action(self.owner, "create-task", data),
+                      self.board.call(self.owner, "/api/v1/tasks", method="POST", json=data).json):
+            row = self.detail(saved["key"])["relationships"][0]
+            self.assertEqual((row["kind"], row["direction"], row["target"]["key"]),
+                             ("originated_from", "outgoing", "T-1"))
+        self.assertEqual([r["direction"] for r in self.detail("T-1")["relationships"]], ["incoming", "incoming"])
+        self.assertEqual(self.detail("T-3")["relationships"], [])
+
+    def test_done_origin_stays_locked_and_a_hidden_origin_cannot_be_used(self):
+        with closing(self.board.connect()) as db, write(db):
+            record(db, 1, "done", self.owner_key, "done", "Complete.", None, [])
+        detail = self.detail("T-1")
+        self.assertTrue(detail["can_create_follow_up"])
+        self.assertFalse(detail["can_add_relationships"])
+        data = {"title": "Another ticket", "step": "Check source.", "origin_ticket": "T-1"}
+        self.board.call(self.reader, "/api/v1/tasks", method="POST", json=data, status=403)
+        self.board.call(self.owner, "/api/v1/tasks", method="POST", json=data)
+        self.assertEqual(self.detail("T-1")["task"]["state"], "done")
+        with closing(self.board.connect()) as db, write(db):
+            register(db, "OPS", "Open", self.owner_key)
+            register(db, "LAB", "Restricted", self.owner_key)
+            mark_private(db, "LAB", [self.owner_key])
+        origin = self.board.action(self.owner, "create-task", {
+            "project": "LAB", "title": "Restricted origin", "step": "Check visibility.",
+        })["key"]
+        self.board.action(self.reader, "create-task", {**data, "project": "OPS", "origin_ticket": origin}, status=404)
+
     def test_source_matching_is_ticket_scoped_and_preserves_exact_retries(self):
         def save(url, status=200, **fields):
             return self.board.action(self.owner, "link-reference", {
@@ -201,3 +273,8 @@ class RelationshipTest(fixtures.BackendTestCase):
         inbound = self.save(target_id=goal_id, kind="supported_by")["relationship"]
         self.assertEqual(inbound["target"]["record_kind"], "goal")
         self.assertEqual(len(self.board.call(self.owner, native_path).json["relationships"]), 2)
+        removed = self.board.action(self.owner, "remove-relationship", {
+            "goal_id": goal_id, "relationship_id": saved["id"],
+        })
+        self.assertEqual(removed["relationship_id"], saved["id"])
+        self.assertEqual(self.detail("T-2")["relationships"], [])

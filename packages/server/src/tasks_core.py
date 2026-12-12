@@ -29,6 +29,7 @@ from taskboard_client.work import (
 
 import tasks_app_wake_activity as app_wake_activity
 import tasks_audit as audit
+import tasks_relationships as relationships
 import tasks_activity_deletions as activity_deletions
 import tasks_historical_activity as historical_activity
 from tasks_decision_edits import effective_handoff
@@ -626,7 +627,16 @@ def create_task_record(db, args, links, *, context=None, at=None, state="ready")
 def add_task(db, args, links):
     args.title = task_title(args.title)
     number = create_task_record(db, args, links)
-    return f"{projects.for_task(db, number)} created · {args.dri} · {args.title}"
+    args.created_key = projects.for_task(db, number)
+    if origin := getattr(args, "origin", None):
+        row = relationships.add(db, f"task:{number}", origin.identity, "originated_from")
+        if row is None:
+            raise ValueError("The origin link could not be saved.")
+        audit.record(db, scope="private", actor=args.by, operation="add", record_type="relationship",
+                     record_id=str(row["id"]), at=timestamp())
+        if origin.project != args.project:
+            bump_revision(db, origin.project)
+    return f"{args.created_key} created · {args.dri} · {args.title}"
 
 
 def find_task(db, number):
