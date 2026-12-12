@@ -324,10 +324,17 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
             if marketplace_marker(existing) != server_id:
                 raise ValueError("The selected ledger is not a Marketplace ledger for this Server.")
     database.parent.mkdir(parents=True, exist_ok=True)
+
+    def finish_sqlite(db):
+        # SQLite receipt inventory explicitly uses the index installed by revision 0011.
+        goal_review_receipts.upgrade(db)
+        if finish is not None:
+            return finish(db)
+
     return prepare_and_upgrade(sqlite_engine(database, initialize=True), partial(
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
-    ), timing=timing, finish=finish, verify=verify)
+    ), timing=timing, finish=finish_sqlite, verify=verify)
 
 
 def ensure_attention_requests(db):
@@ -382,7 +389,8 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     db.execute(review_clock_handoff.SCHEMA)
     goal_list_evidence.ensure_indexes(db)
     db.execute(goal_review_receipts.SCHEMA)
-    goal_review_receipts.upgrade(db)
+    if isinstance(db, tasks_storage.Postgres):
+        goal_review_receipts.upgrade(db)
     db.execute(watcher_health.SCHEMA)
     runtime_observations.ensure_schema(db)
     db.execute(cue_pauses.SCHEMA)
