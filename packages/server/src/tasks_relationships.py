@@ -66,13 +66,6 @@ def by_id(db, relationship_id, source):
     ).fetchone()
 
 
-def between(db, source, target):
-    return db.execute(
-        """SELECT * FROM task_relationships WHERE (source = ? AND target = ?) OR (source = ? AND target = ?)""",
-        (source, target, target, source),
-    ).fetchone()
-
-
 def add(db, source, target, kind):
     return db.execute(
         """INSERT INTO task_relationships (source, target, kind) VALUES (?, ?, ?)

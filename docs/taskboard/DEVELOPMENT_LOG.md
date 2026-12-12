@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 12, 06:00–12:00 UTC · Matching ticket links.** Update the server, CLI and MCP adapter together. Check the [matching source warning](INTERFACE-PARITY.md#matching-ticket-sources) on a disposable ticket with two different fragments. Edit the existing source or give a reason to keep both. A duplicate task relationship now returns HTTP 409. Read the existing row and edit or remove it before changing the relationship.
+
 - **December 12, 06:00–12:00 UTC · Shared sender scheduling.** Operators should [check the sender version and rollback journals](NOTIFICATION-LOG.md#check-a-shared-sender-release) when updating the separately installed sender. Verify the original recipients, runtime reports and a natural receipt. Existing enrollments and delivery settings carry over.
 
 - **December 12, 00:00–06:00 UTC · Goals in Reports Summary.** Open **Reports → Summary** for the same shared project in a signed-in and signed-out session. Compare a standing Goal and a dated Goal. Confirm their titles, status, dates and visible Review links match. Open each title with the keyboard and check that it leads to the same Goal in both sessions.
