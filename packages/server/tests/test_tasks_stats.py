@@ -13,6 +13,7 @@ import tasks_core
 import tasks_peer_asks
 import tasks_profiles
 import tasks_projects
+import tasks_ring1
 import tasks_stats
 from tasks_service import ATTENTION_WAIT_SCHEMA, create_app, ensure_attention_requests
 
@@ -144,6 +145,76 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(types, {"Started": [1, 0], "Checkpoint": [0, 1], "Completed": [0, 1], "Source update": [0, 1]})
         for groups in activity["series"].values():
             self.assertEqual(sum(sum(row["counts"]) for row in groups), activity["events"])
+
+    def test_lifetime_uses_original_creation_for_every_done_and_current_visible_owner(self):
+        tasks_projects.ensure_schema(self.db)
+        tasks_ring1.ensure_schema(self.db)
+        tasks_ring1.mark_private(self.db, "LAB", ["Blake"])
+        self.db.execute("UPDATE tasks SET project_prefix = 'LAB', project_number = 1 WHERE id = 4")
+        self.db.execute("UPDATE tasks SET record_kind = 'knowledge' WHERE id = 5")
+        self.event(1, "add", "Avery", "10:00", "ready")
+        self.event(1, "add", "Avery", "11:00", "ready")
+        self.event(1, "done", "Avery", "11:05", "done")
+        self.event(1, "transfer", "Blake", "11:06", "ready", {"ownership_action": "reopen"})
+        self.event(1, "done", "Blake", "11:15", "done")
+        self.event(2, "add", "Blake", "11:19", "ready")
+        self.event(2, "done", "Avery", "11:20", "done")
+        self.event(3, "done", "Quinn", "11:30", "done")
+        self.event(3, "update", "Quinn", "11:35", "done", {"closure": {}})
+        for task in (4, 5):
+            self.event(task, "add", "Quinn", "11:00", "ready")
+            self.event(task, "park", "Quinn", "11:10", "parked")
+            self.event(task, "done", "Quinn", "11:20", "done")
+
+        def read(**kwargs):
+            return tasks_stats.snapshot(self.db, "hour", NOW, **kwargs)["ticket_flow"]["lifecycle"]
+
+        public = read()
+        self.assertEqual(public, read(project="T"))
+        self.assertEqual(public["creation_to_done"], {
+            "eligible": 4, "measured": 3, "unknown": 1, "mean_seconds": 2820, "median_seconds": 3900,
+        })
+        groups = {row["name"]: row for row in public["by_dri"]}
+        self.assertEqual(groups["People"]["creation_to_done"]["mean_seconds"], 4200)
+        self.assertEqual(groups["Avery Agent"]["creation_to_done"]["mean_seconds"], 60)
+        self.assertIsNone(groups["Other or unassigned"]["creation_to_done"]["mean_seconds"])
+        self.assertNotIn("Blake", str(public))
+        self.assertEqual(public["parked"]["seconds"], 0)
+        self.assertEqual(read(principal="Blake")["parked"]["seconds"], 600)
+        self.assertEqual(read(project="LAB")["by_dri"], [])
+
+    def test_lifecycle_clips_carryover_and_ongoing_delay_without_double_counting_updates(self):
+        def wait(task, clock, who, context=None):
+            event = self.event(task, "wait", "Avery", clock, "waiting", context)
+            self.db.execute("UPDATE events SET waiting_on = ? WHERE id = ?", (who, event))
+
+        wait(1, "10:20", "Blake")
+        self.event(1, "log", "Avery", "10:40", "waiting")
+        wait(1, "11:10", "Avery")
+        self.event(1, "log", "Blake", "11:15", "waiting")
+        wait(1, "11:20", "Avery", {"wait_kind": "automation"})
+        self.event(1, "resume", "Avery", "11:25", "in_progress")
+        self.event(1, "park", "Avery", "11:30", "parked")
+        self.event(1, "unpark", "Avery", "12:00", "ready")
+        self.event(2, "park", "Blake", "10:00", "parked")
+        self.event(2, "update", "Blake", "10:50", "parked")
+        self.event(2, "unpark", "Avery", "11:05", "ready")
+        self.event(2, "park", "System", "11:58", "parked")
+        wait(3, "10:55", "Blake")
+        self.event(3, "resume", "Avery", "11:00", "ready")
+        self.event(3, "assign-human", "Avery", "11:10", "human_review")
+        event = self.event(4, "assign-human", "Avery", "11:59", "human_review", {"human_wait": True})
+        self.db.execute("UPDATE events SET waiting_on = 'Blake' WHERE id = ?", (event,))
+        self.event(5, "park", "Blake", "11:40", "parked")
+        self.event(5, "unpark", "Blake", "11:40", "ready")
+
+        metrics = tasks_stats.snapshot(self.db, "hour", NOW)["ticket_flow"]["lifecycle"]
+        self.assertEqual(metrics["waiting"], {"seconds": 1560, "human": 660, "agent": 600, "other": 300})
+        self.assertEqual(metrics["parked"], {"seconds": 2220, "human": 300, "agent": 1800, "other": 120})
+        self.assertEqual(metrics["unknown_intervals"], 1)
+        for state in ("waiting", "parked"):
+            self.assertEqual(sum(row[state]["seconds"] for row in metrics["by_dri"]), metrics[state]["seconds"])
+        self.assertNotIn("Private body", str(metrics))
 
     def test_ticket_turnaround_pairs_episodes_and_reports_unknowns(self):
         start = self.event(1, "start", "Avery", "10:40", "in_progress")

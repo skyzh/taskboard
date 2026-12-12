@@ -284,6 +284,45 @@ function ActivityTrend({ data, group, onGroupChange }) {
   )
 }
 
+function LifecycleTimes({ metrics }) {
+  const timing = metrics.creation_to_done
+  return <>
+    <dl className="stats-lifecycle">
+      <div><dt>Mean creation to Done</dt><dd>{elapsed(timing.mean_seconds)}</dd></div>
+      <div><dt>Median creation to Done</dt><dd>{elapsed(timing.median_seconds)}</dd></div>
+    </dl>
+    <TimingCoverage timing={timing} population="Done records" />
+    <table className="stats-table stats-pauses">
+      <caption className="visually-hidden">Ticket time in the selected period</caption>
+      <thead><tr><th scope="col">Time</th><th scope="col">Waiting</th><th scope="col">Parked</th></tr></thead>
+      <tbody>{[['seconds', 'Total'], ['human', 'Human'], ['agent', 'Agent'], ['other', 'Other or unknown']].map(([key, label]) =>
+        <tr key={key}><th scope="row">{label}</th>
+          <td>{elapsed(metrics.waiting[key])}</td><td>{elapsed(metrics.parked[key])}</td>
+        </tr>)}</tbody>
+    </table>
+    {metrics.unknown_intervals > 0 && <p className="stats-note">
+      Incomplete totals · {number.format(metrics.unknown_intervals)} missing or invalid {metrics.unknown_intervals === 1 ? 'interval' : 'intervals'}
+    </p>}
+  </>
+}
+
+function TicketLifecycle({ metrics }) {
+  return <section className="panel" aria-labelledby="stats-lifecycle-title">
+    <h2 id="stats-lifecycle-title">Ticket lifetime and delays</h2>
+    <p className="stats-note">Each Done in this period uses the original creation time, even after reopening. Closed tickets without a Done are excluded.</p>
+    <LifecycleTimes metrics={metrics} />
+    <p className="stats-note">Totals count time inside this period, including ongoing delays. Waiting groups by who was asked, including explicit human waits. Parked groups by who recorded the state. Other includes automation and unidentified participants.</p>
+    {metrics.by_dri.length > 0 && <details className="stats-bucket-list">
+      <summary>Break down by current DRI</summary>
+      <p className="stats-note">A transfer moves the whole ticket history to the current DRI. Human owners are grouped together.</p>
+      {metrics.by_dri.map(row => <details key={row.id ? `agent-${row.id}` : row.name} className="stats-dri-times">
+        <summary>{row.name}</summary>
+        <LifecycleTimes metrics={row} />
+      </details>)}
+    </details>}
+  </section>
+}
+
 function TicketFlow({ data }) {
   const flow = data.ticket_flow
   const timing = flow.start_to_done
@@ -586,6 +625,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
       {data && (
         <>
           {data.ticket_flow && <TicketFlow data={data} />}
+          {data.ticket_flow?.lifecycle && <TicketLifecycle metrics={data.ticket_flow.lifecycle} />}
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}

@@ -1058,6 +1058,40 @@ const selected = {
   links: [],
 }
 
+test('Stats separates creation timing from in-window delay totals and covers missing history', () => {
+  const from = '2026-11-20T05:00:00Z'
+  const to = '2026-11-20T06:00:00Z'
+  fixture.state = []
+  const timing = { measured: 1, eligible: 2, unknown: 1, median_seconds: 900, examples: [] }
+  const metrics = {
+    creation_to_done: { ...timing, mean_seconds: 900 },
+    waiting: { seconds: 180, agent: 120, human: 60, other: 0 },
+    parked: { seconds: 300, human: 0, agent: 120, other: 180 }, unknown_intervals: 1,
+  }
+  const data = {
+    from, to, period: 'hour', bucket_seconds: 300,
+    buckets: [{ from, to, dris: 1, workers: 0, new: 1, done: 2, closed: 0 }],
+    worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
+    activity: { events: 1, completions: 2, tasks: [], task_count: 0, agents: [], agent_count: 0, other_events: 1 },
+    ticket_flow: { new: 1, done: 2, closed: 0, start_to_done: timing, lifecycle: {
+      ...metrics, by_dri: [{ id: 'agent-1', name: 'Avery', ...metrics }],
+    } },
+  }
+  const zone = createTimeZoneFormatters('America/Los_Angeles')
+  const render = () => renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, { value: zone },
+    React.createElement(Stats, { period: 'hour', statsResource: { data } })))
+  const markup = render()
+  assert.match(markup, /Mean creation to Done<\/dt><dd>15 min/)
+  assert.match(markup, /Median creation to Done<\/dt><dd>15 min/)
+  assert.match(markup, /Total<\/th><td>3 min<\/td><td>5 min/)
+  assert.match(markup, /Human<\/th><td>1 min<\/td><td>0 s/)
+  assert.match(markup, /Incomplete totals/)
+  assert.match(markup, /Break down by current DRI.*<summary>Avery<\/summary>/)
+  delete data.ticket_flow.lifecycle
+  fixture.state = []
+  assert.doesNotMatch(render(), /Ticket lifetime and delays/)
+})
+
 test('Stats uses current states and keeps window and agent completion totals', () => {
   const from = '2026-11-20T05:00:00Z'
   const to = '2026-11-21T05:00:00Z'
