@@ -6,7 +6,7 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
-- **December 12 · Reports rollback.** This build still targets 0011. Verify that the [rollback build](operators/DATABASE-MIGRATIONS.md) preserves the 0012 receipt and validates the Reports indexes before installing the next migration.
+- **December 12 · Reports indexes.** Revision 0012 installs or adopts the presence index on both databases and the outcome index on SQLite. The 0011 rollback build retained both signed tickets and the upgraded receipt in rehearsal. Verify the [rollback target](operators/DATABASE-MIGRATIONS.md) and backup before rollout.
 
 - **December 12 · Ticket event history.** Revision 0011 installs or adopts the ticket history index before SQLite links legacy Goal reviews. The 0010 rollback build preserved both signed tickets and the 0011 receipt in rehearsal. Verify the [rollback target](operators/DATABASE-MIGRATIONS.md) and backup before rollout.
 
