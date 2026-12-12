@@ -22,6 +22,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 12:00–18:00 UTC · Quiet Inbox delivery.** After a checked sender update, items eligible together can arrive in one notification. Open the signed Inbox for the full list. Operators should verify separate receipts for each item and unchanged retries for pending single items. Recovery wakes, saved settings, Goal schedules, skills and API clients need no changes.
 
+- **Agent guidance and Feedback.** Refresh the nine [skills](../../skills/taskboard/SKILL.md) and use matching client, MCP and server builds. Existing overrides stay in place. Compare project prompts and older TOML overrides such as `ready-review` and `standing-exploration` with the new defaults. Explicit plan-only requests end with the plan. After handling Feedback, verify an FYI to each author on the original record. No ledger migration is needed.
+
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
 
 - **Goal evidence.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) on a disposable ledger before upgrading. Validate-only installations must run the configured upgrade to 0015. Existing Goal schedules and Review receipts require no changes.

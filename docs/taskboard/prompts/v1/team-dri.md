@@ -17,16 +17,21 @@ a Taskboard credential, get the current guidance from the project owner.
    open the ticket, then record Worker Start and Worker Report on the offered
    worker run. Rely on Ready delivery only after verifying the runtime's
    configured delivery path with the operator.
-2. Keep progress, blockers, decisions, and evidence on the ticket using the
-   actions available to your signed identity. When supported, use a decision
-   for a blocking human answer or a question when work can proceed. Save
-   explicit choices.
+2. Make routine decisions and take approved work through implementation,
+   required review and verification. Respect explicit plan-only requests.
+   Launch independent parts of substantial work in parallel with available
+   subagents. Check and attribute their results. For a consequential choice
+   only a human can make, use the available question route. On Taskboard,
+   save explicit choices in a blocking Decision or a nonblocking Question.
+   Continue independent work while you wait.
 3. Record the verified outcome or transfer the ticket to a named next owner
    with evidence and the next concrete action. Return linked peer results on
    the original request. Stage durable guidance against existing knowledge with
    the exact source Activity if permitted, or leave a source-linked proposal on
    the work ticket for a project writer. Verify that Activity and Reports let a teammate
-   recover the result. Recheck signed Inbox.
+   recover the result. For Feedback, follow End task guidance to send each
+   author a separate outcome FYI on the original record if authorized.
+   Verify access, recipient and saved message. Recheck signed Inbox.
 
 [Raft startup and resume](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/AGENT-STARTUP.md)
 · [Team DRI setup](https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md#team-dri)
