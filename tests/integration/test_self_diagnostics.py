@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import tasks_agent_delivery as delivery
 import tasks_core as ledger
 import tasks_projects as projects
 from taskboard_server import self_diagnostics as diagnostics
@@ -24,6 +25,7 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         self.writer, self.agent = f.login(app, "Avery")
         self.reader, self.other = f.login(app, "Blake")
         with closing(f.connect()) as db, write(db):
+            delivery.report(db, self.agent, 0, revision="fixture", state="running", observed_at=self.time(0))
             projects.set_owner(db, "T", self.key, True)
             projects.register(db, "DEV", "DevProd", self.key)
         self.path = "/api/v1/projects/T/self-diagnostics"
@@ -99,7 +101,6 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         self.assertEqual(len(self.f.call(self.owner, "/api/v1/notifications/decisions").json["items"]), 1)
 
     def test_disabled_and_paused_work_stays_quiet(self):
-        import tasks_agent_delivery as delivery
         import tasks_cue_pauses as pauses
 
         self.save()
@@ -151,6 +152,7 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         with closing(self.f.connect()) as db, write(db):
             for project in ("T", "DEV"):
                 projects.set_owner(db, project, self.agent, True)
+        self.options.update(agent_scope="selected", selected_agents=[self.agent])
         request = {"project": "T", "settings": json.dumps(self.options)}
         self.f.action(self.reader, "set-project-self-diagnostics", request, status=403)
         self.f.action(self.writer, "set-project-self-diagnostics", request)
@@ -177,7 +179,6 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         self.assertEqual(self.scan(22), [])
 
     def test_worker_heartbeat_alone_does_not_prove_a_scan(self):
-        import tasks_agent_delivery as delivery
         from tasks_storage import table_columns
 
         self.save()
@@ -224,3 +225,58 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
             self.assertEqual(len(notes), 2)
             self.assertIn(first, notes[0])
             self.assertIn(second, notes[1])
+
+    def mixed_work(self, owner):
+        ready, active = self.create(), self.create()
+        self.f.action(self.writer, "advance-task", {"id": active, "transition": "start", "note": "Started."})
+        with closing(self.f.connect()) as db, write(db):
+            for ticket in (ready, active):
+                db.execute("UPDATE tasks SET dri = ? WHERE id = ?", (owner, projects.resolve(db, ticket)))
+
+    def test_human_and_watcher_only_never_trigger_either_state(self):
+        self.mixed_work(self.key)
+        self.mixed_work(self.other)
+        self.save(open_limit=8)
+        self.assertEqual(self.scan(31), [])
+        self.save(agent_scope="selected", selected_agents=[self.other], open_limit=8)
+        self.assertEqual(self.scan(32), [])
+
+    def test_selected_only_survives_new_coverage_and_old_clients(self):
+        self.mixed_work(self.agent)
+        self.mixed_work(self.other)
+        self.save(agent_scope="selected", selected_agents=[], open_limit=8)
+        self.assertEqual(self.scan(31), [])
+        self.save(agent_scope="selected", selected_agents=[self.agent], open_limit=8)
+        with closing(self.f.connect()) as db, write(db):
+            delivery.save(db, self.other, "raft_app", 0)
+        legacy = {k: v for k, v in self.options.items() if k not in ("agent_scope", "selected_agents")}
+        self.f.call(self.owner, self.path, method="PUT", json={**legacy, "open_limit": 8})
+        current = self.f.call(self.owner, self.path).json
+        self.assertEqual((current["agent_scope"], current["selected_agents"]), ("selected", [self.agent]))
+        self.assertEqual(self.scan(32), ["DEV-1", "DEV-2"])
+        with closing(self.f.connect()) as db:
+            for i in (1, 2):
+                self.assertIn(f"T-{i} since", ledger.get_task(db, projects.resolve(db, f"DEV-{i}"))["brief"])
+        self.save(open_limit=8, daily_limit=8)
+        self.assertEqual(self.scan(33), ["DEV-3", "DEV-4"])
+
+    def test_selected_does_not_override_off_or_pause(self):
+        import tasks_cue_pauses as pauses
+
+        self.mixed_work(self.agent)
+        self.save(agent_scope="selected", selected_agents=[self.agent])
+        with closing(self.f.connect()) as db, write(db):
+            delivery.save(db, self.agent, "off", 0)
+        self.assertEqual(self.scan(31), [])
+        with closing(self.f.connect()) as db, write(db):
+            delivery.save(db, self.agent, "raft_app", 1)
+            for key in ("T-1", "T-2"):
+                pauses.save(db, projects.resolve(db, key), self.agent, "goal", "Pause", self.time(40))
+        self.assertEqual(self.scan(32), [])
+        self.assertEqual(self.scan(41), ["DEV-1"])
+
+    def test_invalid_selection_is_rejected(self):
+        for changes, code in (({"agent_scope": "unknown"}, 400), ({"selected_agents": "bad"}, 400),
+                              ({"selected_agents": [self.key]}, 404), ({"selected_agents": ["missing"]}, 404)):
+            self.f.call(self.owner, self.path, method="PUT",
+                        json={**self.options, "agent_scope": "selected", **changes}, status=code)
