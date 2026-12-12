@@ -8517,9 +8517,10 @@ def create_app(
                 require_ticket_editable(task)
                 confirm_ask_text(connection, project, data, "reason")
                 raised_at = ledger.timestamp()
-                question[TEAM_ASK_RECHECK_ON] = tasks_recurring.utc_text(
-                    datetime.fromisoformat(raised_at) + timedelta(hours=1),
-                )
+                if actor["kind"] == "agent":
+                    question[TEAM_ASK_RECHECK_ON] = tasks_recurring.utc_text(
+                        datetime.fromisoformat(raised_at) + timedelta(hours=1),
+                    )
                 # Recipient-less rows use the existing receipt storage and remain invisible to personal routing.
                 identifier = tasks_storage.insert_id(connection, """
                     INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, request_key, question)

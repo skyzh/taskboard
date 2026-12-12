@@ -190,6 +190,12 @@ class TeamAsksTest(service.BackendTestCase):
         draft = {"id": ticket, "audience": "team", "reason": "What did you check?", "request_key": "human-cli-ask"}
         receipt = self.action(self.portal, "raise-attention", draft, headers=headers)
         self.assertEqual(self.action(self.portal, "raise-attention", draft, headers=headers), receipt)
+        with closing(self.board.connect()) as db:
+            recheck_on = db.execute(
+                "SELECT json_extract(question, '$.sender_recheck_on') FROM attention_requests WHERE id = ?",
+                (receipt["id"],),
+            ).fetchone()[0]
+        self.assertIsNone(recheck_on)
         self.action(self.portal, "raise-attention", {**draft, "id": self.ticket("Agent-owned sample")},
                     status=403, headers=headers)
         item, = self.queue(self.agent, project="T", state="open")["items"]
