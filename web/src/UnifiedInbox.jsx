@@ -395,7 +395,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
         return (
           <section className="unified-inbox-section" data-state={state} aria-label={label} key={state}>
             <h2 ref={heading} tabIndex={-1}>{label}</h2>
-            {page.data && rows.length === 0 && <p className="section-message">{teamOnly
+            {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{teamOnly
               ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
               {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type}
