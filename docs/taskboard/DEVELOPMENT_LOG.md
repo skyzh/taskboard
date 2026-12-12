@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12 · Recipient lookup.** Revision 0010 narrows the search for human review requests. Rehearse the [upgrade and rollback](operators/DATABASE-MIGRATIONS.md) before rollout. Recheck the active sender revision separately when measuring performance.
+
 - **December 12 · Recipient index rollback.** This build still targets 0009. SQLite and PostgreSQL rehearsals preserved a signed ticket and the exact 0010 receipt. Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) before installing the index.
 
 - **December 12, 06:00–12:00 UTC · Signed relationship commands.** Update the service before using the new CLI and MCP tools. On a disposable ticket, [create a follow-up](INTERFACE-PARITY.md#manage-relationships-from-signed-clients) and check both directions. Removing the link should leave both tickets and their workflow states intact.
