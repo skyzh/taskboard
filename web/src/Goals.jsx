@@ -417,7 +417,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
         id={missingActivity ? activityAnchor : undefined} tabIndex={missingActivity ? -1 : undefined}>
         {!goal.ticket && <>
           {actions && <div className="ticket-heading-meta"><div className="ticket-heading-controls">{actions}</div></div>}
-          <h1 id="reports">{title}</h1>
+          <h1 id="reports" className="record-ticket-title">{title}</h1>
         </>}
         <GoalState goal={goal} projectName={projectName} showMissedStatus={!goal.health_status} />
         {missingActivity && <p className="schedule-muted" role="status">This Goal activity is unavailable.</p>}
@@ -632,7 +632,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
   const loadingTicket = ticket && !unavailable && !showsDetail && !fallbackTicket && showPendingTicketNavigation(detailRead)
   const navigationTicket = (showsDetail && detail.ticket)
     || ((loadingTicket || (fallbackTicket && fallbackTicket.record_kind !== 'knowledge')) && ticket)
-  return <section className={`reports goal-activity${selected ? ' record-detail-frame' : ''}`} aria-label="Goals">
+  const detailClasses = selected ? ` record-detail-frame${graph ? '' : ' record-detail-typography'}` : ''
+  return <section className={`reports goal-activity${detailClasses}`} aria-label="Goals">
     {navigationTicket && <TicketDetailNavigation ticket={navigationTicket}
       currentHref={ticketDetailHref(navigationTicket, detailContext, project)}
       hasGoal={!fallbackTicket || Boolean(ticketPage.data.goal_ticket)} current="goal" />}
