@@ -395,6 +395,9 @@ def replay_ticket_recurrence_reversal(test, fixture, app, open_board):
             if case in ("started", "reviewed"):
                 advance(ticket, "start", "Read the first scheduled sample.")
                 recurrence(ticket, "complete", note="The checked sample passed.", details="Two independent results.")
+            if case == "reviewed":
+                advance(ticket, "update", "Waiting for the next scheduled sample.")
+                fixture.action(owner, "record-checkpoint", {"id": ticket, "note": "Report delivered."})
             if case == "started":
                 clock.return_value = EIGHT
                 tick()
