@@ -225,7 +225,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "edit-fyi": ("POST", "id request_id expected_revision reason", "url label force_text"),
             "fyi-revisions": ("GET", "id request_id", "before limit"),
             "link-github": ("POST", "id github_url", ""),
-            "link-reference": ("POST", "id label url", "icon"),
+            "link-reference": ("POST", "id label url", "icon duplicate_reason"),
             "save-relationship": ("POST", "kind", "id goal_id target_id relationship_id"),
             "remove-ticket-link": ("POST", "id removal_key", ""),
             "fetch-github": ("POST", "id", "merge_url merge_commit"),
