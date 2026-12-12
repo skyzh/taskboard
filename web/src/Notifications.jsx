@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import InboxWorkDetails from './InboxWorkDetails.jsx'
 import { BoardLink, useContentTitle } from './BoardNavigation.jsx'
 import { sharedAsksView } from './boardRoutes.js'
 import { queryPath, useLoadedPages, useResource } from './data.js'
@@ -54,14 +55,9 @@ function InboxWork({ items, project }) {
       {items.map(item => (
         <li className="event-row" key={item.kind}>
           <p className="event-ticket"><TaskLink id={item.id} reference={item.key} title={item.title} /></p>
-          <p className="event-meta">
-            {item.kind === 'ready' && item.feedback_event
-              ? <BoardLink href={projectHref(eventHref(item.feedback_event), project)}>Feedback received</BoardLink>
-              : <span>{workLabels[item.kind]}</span>}
+          <InboxWorkDetails item={item} project={project} fallback={<span>{workLabels[item.kind]}</span>}>
             {item.priority && <TaskPriority priority={item.priority} short />}
-          </p>
-          {item.kind === 'ready' && item.feedback_event && item.feedback_previous_park_reason &&
-            <p className="feedback-park-reason">Previously Parked · {item.feedback_previous_park_reason}</p>}
+          </InboxWorkDetails>
           {item.kind === 'goal_timed' && <p>After checking the reminder, open the goal, select Edit ticket, and choose Clear reminder.</p>}
         </li>
       ))}
