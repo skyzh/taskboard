@@ -1129,6 +1129,29 @@ can carry over from before the window. Coverage and example links describe
 the measured records. Missing and same-second endpoints leave the elapsed
 time unknown. A recorded completion can describe work performed earlier.
 
+### Ticket lifetime and delays
+
+Stats uses the selected project or all visible projects and the selected rolling
+UTC hour, day or week. The start is inclusive and the end exclusive. Knowledge
+records are excluded. The optional `ticket_flow.lifecycle` object contains
+`creation_to_done`, `waiting`, `parked`, `unknown_intervals` and `by_dri`.
+
+- Mean and median use the same measured Done events. Each Done in the window
+  counts once from the first recorded Add, even before the window or after a
+  reopen. Administrative closures do not count as Done. Missing, reversed or
+  same-second endpoints are excluded and reduce coverage. Empty samples show
+  Unavailable. Backfilled events follow the same rule as Ticket turnaround.
+- Waiting and Parked totals sum ticket seconds inside the window, including
+  time carried in and time still running at the end. Overlapping tickets count
+  independently. Waiting includes explicit human waits and excludes ordinary
+  review decisions. It groups by the named recipient. Parked groups by the
+  actor recording the parked state. Automation, ticket dependencies and
+  unidentified participants appear under Other. Missing or invalid intervals
+  reduce coverage. A total of zero then means no time could be measured.
+- The DRI breakdown assigns a ticket's entire history to its current owner.
+  It shows named agents, groups people together and combines unassigned and
+  unrecognized owners. It does not estimate time spent working.
+
 Ticket owners can send a linked ask to an eligible agent through the signed
 `peer-ask` action, `tasks peer-ask create`,
 or MCP's `taskboard_ask_agent`. Eligible agents can send an ordinary ask to
