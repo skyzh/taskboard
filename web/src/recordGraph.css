@@ -19,14 +19,6 @@
   margin: 0;
 }
 
-.record-relationship-heading-actions,
-.record-relationship-editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .35rem .75rem;
-}
-
 .record-relationship-list {
   margin: 0;
   padding-inline-start: 1.25rem;
@@ -52,13 +44,8 @@
   white-space: nowrap;
 }
 
-.record-relationship-details,
-.record-relationship-actions {
+.record-relationship-details {
   margin-block-start: .25rem;
-}
-
-.record-relationship-actions:empty {
-  display: none;
 }
 
 .record-graph {
@@ -69,6 +56,8 @@
 }
 
 .record-graph-open {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   justify-self: start;
   font-size: .9rem;
 }
@@ -80,30 +69,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: .25rem;
-}
-
-.record-relationship-editor {
-  max-inline-size: min(30rem, calc(100% - 2rem));
-  border: 1px solid var(--line);
-  border-radius: .65rem;
-  background: var(--paper);
-  color: var(--ink);
-}
-
-.record-relationship-editor::backdrop {
-  background: rgb(0 0 0 / .25);
-}
-
-.record-relationship-editor form,
-.record-relationship-editor label {
-  display: grid;
-  gap: .55rem;
-}
-
-.record-relationship-editor input,
-.record-relationship-editor select {
-  max-inline-size: 100%;
-  min-inline-size: 0;
 }
 
 @media (max-width: 42rem) {
@@ -122,17 +87,7 @@
   }
 
   .record-relationship-status,
-  .record-relationship-details,
-  .record-relationship-actions {
+  .record-relationship-details {
     grid-column: 1;
   }
 }
-
-.record-relationship-editor :is(form, label, textarea),
-.record-relationship-heading-actions {
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-.record-relationship-editor :is(input, select, textarea) { inline-size: 100%; }
-.record-relationship-heading-actions button,
-.record-relationship-editor-actions button { white-space: normal; }
