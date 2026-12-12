@@ -16,6 +16,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 18:00–24:00 UTC · Read-only relationships.** After the web update, use a [signed client](INTERFACE-PARITY.md#manage-relationships-from-signed-clients) to change relationships or create follow-ups. Check the saved links in the relationship list or graph. Existing links and API clients need no changes.
 
+- **December 12, 18:00–24:00 UTC · Runtime children.** After updating the CLI, coordinators can [register an already launched child](AGENT-STARTUP.md#run-independent-work-in-parallel) with `delegate --subagent`. Verify one running worker and one recorded launch in Stats, then Report and Collect its result. Existing two-step commands, API clients and schedules stay unchanged.
+
 - **Opening Ready offers.** After the server update, if Start says to open an offer, run the displayed `tasks --shared next --wake-member` command and use the Start command it returns. Verify that both actions appear on the same Ready wake in history. Existing clients and schedules need no changes.
 
 - **December 12, 18:00–24:00 UTC · Daily tokens.** After updating the server and web app, signed fixed-board members can open [Daily token usage](SHARED-BOARD.md#show-approved-daily-agent-usage) in Stats. Check the Pacific date and reported counts against the approved board snapshot. No publisher, client or schedule migration is needed.

@@ -333,6 +333,23 @@ advances a separate accessibility follow-up, T-44, while both workers run.
 Use actual ticket IDs, your verified coordinator identity, and the handles
 returned by your runtime in place of the sample values.
 
+If you already launched a runtime child and have no assignment for it,
+register it immediately under your signed agent identity. The handle will
+appear in Activity. Use a public runtime handle, keeping private session
+links separate.
+
+```sh
+./tasks --shared delegate T-42 "$runtime_handle" 'Check the Reports filters.' --role build --subagent
+```
+
+This records an assignment and a signed Start in two writes. It does not
+launch a process. Save the returned `W-` ID for Report and Collect. If a
+receipt is missing, inspect `./tasks --shared workers T-42` first. For an
+existing planned run, use `worker-start W-7 "$runtime_handle" --subagent`
+with its actual ID. Reuse any running assignment. Stats counts the marked
+Start once and measures elapsed time through Report or Stop. An Activity
+note alone cannot supply those timestamps.
+
 1. As the DRI, start the parent and create two scoped worker assignments.
    Use each worker’s signed identity when the runtime provides one. Start
    that assignment with the ordinary `worker-start` command. This example
