@@ -40,6 +40,7 @@ import tasks_storage
 import tasks_workflow_settings as workflow_settings
 import tasks_watch_delivery as watch_delivery
 from tasks_wait_verifier import attempt as wait_attempt, external_wait_proof
+import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
 from taskboard_server import local_dri, source_icons
@@ -4490,10 +4491,10 @@ class BoardQueries:
             parameters = (*clock, requester, requester, clock[1])
         else:
             predicate, parameters = "asks.pending", ()
-        feedback_source = ""
-        feedback_args = ()
+        recheck_source = ""
+        recheck_args = ()
         if (due_only and timed and feedback_rechecks) or (exact and exact[0] == "feedback"):
-            feedback_source = f"""
+            recheck_source = f"""
                 UNION ALL
                 SELECT 'feedback', original.id, task.id, task.project_prefix, task.project_number,
                        COALESCE(json_extract(original.context, '$.activity_details'), original.note),
@@ -4504,7 +4505,31 @@ class BoardQueries:
                   AND {activity_deletions.visible_sql(self.db, 'original.id')}
                   AND {projects.cue_event_sql('task.project_prefix', 'original.id')}
                 """
-            feedback_args = (requester,)
+            recheck_args = (requester,)
+        if ((due_only and timed and not feedback_only)
+                or (exact and exact[0] == "conflict")):
+            watched = [(task_id, int(event.rsplit(":", 1)[1]))
+                       for _, task_id, event in wake_subscriptions.conflict_watches(self.db, requester)]
+            if watched:
+                # The episode join drops resolved or superseded events before
+                # each send, including a retry of an unconfirmed envelope.
+                values = ", ".join("(?, ?)" for _ in watched)
+                recheck_source += f"""
+                    UNION ALL
+                    SELECT 'conflict', original.id, task.id, task.project_prefix, task.project_number,
+                           original.note, original.at, TRUE, NULL, NULL
+                    FROM visible_tasks task
+                    JOIN (VALUES {values}) AS subscribed ON subscribed.column1 = task.id
+                    JOIN task_sources link ON link.task_id = task.id
+                    JOIN github_pull_conflicts pr ON pr.source_id = link.source_id
+                        AND pr.project = task.project_prefix AND pr.state = 'conflict'
+                    JOIN events original ON original.task_id = task.id AND original.id > subscribed.column2
+                    WHERE json_extract(original.context, '$.conflict_episode') =
+                          CAST(pr.source_id AS TEXT) || ':' || CAST(pr.episode AS TEXT)
+                      AND {activity_deletions.visible_sql(self.db, 'original.id')}
+                      AND {projects.cue_event_sql('task.project_prefix', 'original.id')}
+                """
+                recheck_args += tuple(value for pair in watched for value in pair)
         if feedback_only:
             predicate += " AND asks.kind = 'feedback'"
         limit = 1 if exact or due_only else 100
@@ -4540,12 +4565,12 @@ class BoardQueries:
                 FROM visible_tasks AS task JOIN attention_requests AS original ON original.task_id = task.id
                 WHERE original.sender = ?
                   AND (original.recipient <> '' OR ({team_ask_scope("original", "task.project_prefix")}))
-                {feedback_source}
+                {recheck_source}
             )
             SELECT asks.* FROM asks WHERE {predicate}
             ORDER BY CASE WHEN remind_on IS NULL THEN 1 ELSE 0 END, remind_on, kind, request_id
             LIMIT ?
-            """, (*current_bindings, project, project, *visible_bindings, requester, requester, *feedback_args,
+            """, (*current_bindings, project, project, *visible_bindings, requester, requester, *recheck_args,
                   *parameters, limit),
         ).fetchall()
         deleted = self.deleted_decision_activity(rows)
@@ -4562,7 +4587,7 @@ class BoardQueries:
                 state = "handled" if row["kind"] == "attention" else "answered" if row["answer_id"] else "closed"
             else:
                 state = "deferred" if remind_on and not reminder_due(remind_on, clock) else "open"
-            source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] in ("decision", "feedback")
+            source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] in ("decision", "feedback", "conflict")
                           else f"{self.base}/tickets/{ticket}")
             cue_key = f"{row['kind']}:{row['request_id']}:{remind_on}" if pending and reminder_due(remind_on, clock) else None
             item = {"kind": row["kind"], "request_id": row["request_id"], "ticket": ticket,
@@ -5131,6 +5156,8 @@ class BoardQueries:
                 "title": "", "source_event": None,
                 **({"feedback_recheck_event": ask["request_id"], "due_at": ask["remind_on"]}
                    if ask["kind"] == "feedback" else {}),
+                **({"source_event": ask["request_id"], "due_at": ask["remind_on"]}
+                   if ask["kind"] == "conflict" else {}),
             } for ask in asks)
             asks = []
             if ordinary or reviews or continuations or explores:

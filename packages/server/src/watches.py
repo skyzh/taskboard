@@ -335,6 +335,11 @@ def unwatch(db, task_id, watcher, *, scope="ticket"):
     result = db.execute(
         f"DELETE FROM {table} WHERE task_id = ? AND watcher = ?", (task_id, watcher)
     )
+    if scope == "ticket" and result.rowcount and tasks_storage.has_table(db, "wake_subscriptions"):
+        from tasks_wake_subscriptions import set_conflict
+        from tasks_projects import row_reference
+        task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        set_conflict(db, task["project_prefix"], watcher, row_reference(task), False)
     return bool(result.rowcount)
 
 

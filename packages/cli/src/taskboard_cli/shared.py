@@ -764,6 +764,8 @@ def completion_guidance(board, reference, fallback=None, *, cue=None, timed_ask_
                 return f"{label} on {work['key']} · {work['title']}. {work['instruction']}"
             return f"{label} on {work['key']} · {work['title']}. Read it with {inbox}.{goal_guidance}"
         if ask := result.get("ask_recheck"):
+            if ask.get("kind") == "conflict":
+                return f"Watched PR conflict on {ask['ticket']}. Read it with {inbox}."
             if ask.get("kind") == "feedback":
                 return f"Feedback recheck due for {ask['ticket']}. Read it with {inbox}."
             return f"Finish the due ask recheck for {ask['ticket']}. Read it with {inbox}."
@@ -850,7 +852,9 @@ def occurrence_instruction(result):
 def recheck_lines(recheck):
     reminder = recheck["remind_on"]
     when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
-    label = "Feedback recheck due" if recheck.get("kind") == "feedback" else "Ask recheck due"
+    label = {"feedback": "Feedback recheck due", "conflict": "Watched PR conflict"}.get(
+        recheck.get("kind"), "Ask recheck due",
+    )
     return (
         f"{recheck['ticket']} · {label} · {when}",
         recheck["question"], recheck["source_url"],
@@ -879,7 +883,7 @@ def other_inbox_lines(result, url):
             continue
         if kind == "ask_recheck":
             recheck = item.get("recheck") or {}
-            if recheck.get("kind") == "feedback":
+            if recheck.get("kind") in ("feedback", "conflict"):
                 if recheck["cue_key"] != ask.get("cue_key"):
                     lines.extend(f"  {line}" for line in recheck_lines(recheck))
                 continue
