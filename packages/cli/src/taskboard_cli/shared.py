@@ -11,7 +11,7 @@ from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadErr
 from taskboard_client.connection import SharedServiceUnavailable, is_stable_person_id, response_feedback
 from taskboard_client.direct import DirectBoard, TeamBoard, board_url
 
-from taskboard_client import project_access
+from taskboard_client import project_access, relationships
 from taskboard_client import references as projects
 from taskboard_client import work as ledger
 from taskboard_client.merge_details import merge_details
@@ -60,7 +60,7 @@ WRITES = ADVANCES | {
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
     "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
     "add", "transfer", "log", "delete-activity", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
-    "remove-ticket-link",
+    "save-relationship", "remove-relationship", "remove-ticket-link",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
     "wake-subscribe", "wake-unsubscribe", "cue-pause", "cue-ack", "knowledge-add", "knowledge-assign", "knowledge-place", "knowledge-stage", "knowledge-archive",
     "knowledge-stage-withdraw", "knowledge-reconcile", "change-goal-work", "save-goal-assessment", "start-goal-run", "complete-goal-run", "save-goal-schedule",
@@ -281,8 +281,20 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
             f"  {step['position']}. {ledger.checklist_mark(step)} {step['label']}"
             for step in detail["checklist"]
         )
+    if not workers_only and detail.get("relationships"):
+        text.extend(("", "Relationships"))
+        for row in detail["relationships"]:
+            kind = row["kind"]
+            labels = relationships.LABELS.get(kind, (kind, kind))
+            label = labels[1] if row["direction"] == "incoming" else labels[0]
+            target = row["target"]
+            edit = f" · relationship ID {row['id']}" if row.get("can_edit") else ""
+            text.append(f"  {label} · {target['key']} · {target['title']} · {target['url']}{edit}")
     if not workers_only and detail.get("related_tasks"):
-        text.extend(("", "Related tasks", *ledger.related_task_lines(detail["related_tasks"])))
+        typed = {row["target"]["id"] for row in detail.get("relationships", ())}
+        related = [item for item in detail["related_tasks"] if item["id"] not in typed]
+        if related:
+            text.extend(("", "Related tasks", *ledger.related_task_lines(related)))
     if not workers_only and detail.get("sources"):
         text.extend(("", "Sources"))
         text.extend(
@@ -433,6 +445,13 @@ def shared_write(board, args, *, context):
     elif command == "add":
         action = "create-task"
         data.update(title=ledger.task_title(args.title), step=args.step, brief=args.brief, project=args.project)
+        if args.origin_ticket is not None:
+            data["origin_ticket"] = task_ref(args.origin_ticket)
+    elif command in ("save-relationship", "remove-relationship"):
+        author = {"ticket": task_ref(args.ticket), "goal_id": args.goal_id, "relationship_id": args.relationship_id}
+        if command == "remove-relationship":
+            return relationships.remove(board, **author)
+        return relationships.save(board, **author, kind=args.kind, target_id=args.target_id)
     elif command == "escalate-wait-cycle":
         action = command
         data.update(id=task_ref(args.id), prerequisite_ticket=task_ref(args.prerequisite_ticket),
@@ -1599,6 +1618,7 @@ def shared_command(args):
     if command in WRITES:
         result = shared_write(board, args, context=context)
         if command in WAIT_VERIFICATION_WRITES or command in (
+            "save-relationship", "remove-relationship",
             "backfill-activity", "delete-activity", "remove-ticket-link", "knowledge-archive",
         ):
             return json.dumps(result, ensure_ascii=False)

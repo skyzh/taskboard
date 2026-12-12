@@ -162,6 +162,39 @@ def _confirms_goal_work_setup(board, params, response):
 
 
 def confirms_write(board, action, params, response):
+    if action == "save-relationship":
+        params = params or {}
+        row = response.get("relationship")
+        if not (isinstance(row, dict) and row.get("direction") == "outgoing"
+                and type(row.get("id")) is int and row["id"] > 0
+                and row.get("kind") == params.get("kind") and type(response.get("changed")) is bool
+                and isinstance(row.get("target"), dict)):
+            return False
+        if "relationship_id" in params and str(row["id"]) != str(params["relationship_id"]):
+            return False
+        target = params.get("target_id")
+        if target is None:
+            return "relationship_id" in params
+        endpoint = row["target"]
+        if str(target).isdecimal():
+            return int(target) == endpoint.get("id")
+        if str(target).startswith("G-"):
+            if endpoint.get("record_kind") != "goal":
+                return False
+            if target == endpoint.get("id"):
+                return True
+            # A ticket-backed Goal is presented with its ticket key and numeric ID.
+            try:
+                goal = board.invoke("goal-outcome", {"goal_id": target})
+            except (OSError, RuntimeError, ValueError):
+                return False
+            return (goal.get("goal_id") == target and bool(goal.get("legacy_ticket"))
+                    and goal["legacy_ticket"] == endpoint.get("key"))
+        return _confirms_goal_work_ticket(board, target, row["target"].get("key"))
+    if action == "remove-relationship":
+        removed = response.get("relationship_id")
+        return (type(removed) is int and removed > 0 and str(removed) == str((params or {}).get("relationship_id"))
+                and isinstance(response.get("receipt"), str) and bool(response["receipt"].strip()))
     if action in ("start-goal-run", "complete-goal-run"):
         params = params or {}
         key = params.get("key")
