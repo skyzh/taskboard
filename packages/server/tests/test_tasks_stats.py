@@ -460,12 +460,13 @@ class StatsTest(unittest.TestCase):
                 connection.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Ready to review', 'Avery', '')")
                 now = int(datetime.now(timezone.utc).timestamp())
                 tasks_core.record(connection, 1, "add", "Avery", "ready", "Fixture", None, [], at=tasks_stats.utc_text(now - 60))
-                tasks_core.record(connection, 1, "start", "Avery", "in_progress", "Fixture", None, [], at=tasks_stats.utc_text(now - 30))
+                started = tasks_core.record(connection, 1, "start", "Avery", "in_progress", "Fixture", None, [], at=tasks_stats.utc_text(now - 30))
             saved = portal.get(path + "?period=hour", base_url=origin, headers=headers)
             self.assertEqual(saved.status_code, 200)
             self.assertEqual(saved.get_json()["activity"]["tasks"], [{
                 "id": 1, "key": "T-1", "title": "Ready to review", "state": "in_progress", "events": 2, "completions": 0,
                 "tasknote_events": 0, "has_tasknote": 0,
+                "reported_progress": {"id": started, "at": tasks_stats.utc_text(now - 30)},
             }])
             invalid = portal.get(path + "?period=quarter", base_url=origin, headers=headers)
             self.assertEqual(invalid.status_code, 400)

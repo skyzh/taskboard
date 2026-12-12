@@ -1,20 +1,21 @@
 """Select the current owner's last progress on already scoped tickets."""
 
 import tasks_activity_deletions as deletions
-import tasks_core as ledger
+import tasks_storage
 import tasks_knowledge as knowledge
 
 
 def event_sql(db, task):
-    return _latest(task, ledger.has_event_context(db), "TRUE")
+    return _latest(task, tasks_storage.table_columns(db, "events"), "TRUE")
 
 
-def _latest(task, has_context, visibility):
-    context = "events.context" if has_context else "'{}'"
+def _latest(task, columns, visibility):
+    context = "events.context" if "context" in columns else "'{}'"
+    live = "NOT events.backfill" if "backfill" in columns else "TRUE"
     return f"""
         SELECT MAX(events.id) FROM events
         WHERE events.task_id = {task}.id AND events.actor = {task}.dri
-          AND NOT events.backfill AND ({visibility})
+          AND {live} AND ({visibility})
           AND ((events.state = 'in_progress' AND events.action IN ('start', 'update', 'resume'))
                OR (events.state IN ('in_progress', 'waiting') AND events.action = 'log'
                    AND json_extract({context}, '$.watcher_measurements') IS NULL
@@ -27,15 +28,15 @@ def reports(db, task_ids, principal):
     if not task_ids:
         return {}
     visible = deletions.visible_sql(db)
-    has_context = ledger.has_event_context(db)
+    columns = tasks_storage.table_columns(db, "events")
 
     def select(ids, condition, args=()):
         marks = ", ".join("?" for _ in ids)
-        ordinary = knowledge.NON_STAGE_ACTIVITY_SQL if has_context else "TRUE"
+        ordinary = knowledge.NON_STAGE_ACTIVITY_SQL if "context" in columns else "TRUE"
         return db.execute(
             f"""
             SELECT tasks.id AS task_id, events.id, events.at, ({ordinary}) AS ordinary FROM tasks
-            JOIN events ON events.id = ({_latest('tasks', has_context, condition)})
+            JOIN events ON events.id = ({_latest('tasks', columns, condition)})
             WHERE tasks.id IN ({marks})
             """, (*args, *sorted(ids)),
         )
