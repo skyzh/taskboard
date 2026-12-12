@@ -553,8 +553,12 @@ routes.
 and subagent data. `GET /api/v1/stats/runtime` reads the timeline for one
 visible enrolled project and its requested UTC range. Portal readers receive
 public project data. Signed readers can also see projects they are authorized
-to access. Delivery latency retains its signed recipient and project-manager
-scope.
+to access. `shared_delivery_latency` gives both sessions the same cue counts
+and timing distributions for public source and current projects they can
+read. External reports count each carrier's cue under one shared label. A
+period with no recorded cues has an empty `groups` array. `delivery_latency` and the signed
+`stats-delivery-latency` action continue to use the recipient and
+project-manager scope, including restricted projects when authorized.
 
 ## Manual ticket and Goal relationships
 
