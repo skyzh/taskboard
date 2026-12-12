@@ -39,7 +39,7 @@ export default function RecordFeedback({ recordKey, feedback, signedIn, onChange
       <h2 id={id}>Feedback</h2>
       {feedback?.enabled && feedback.question && <Markdown text={feedback.question} />}
       {canSubmit && <>
-        <p>Sending feedback returns this record to Ready for its owner.</p>
+        <p>Feedback is saved on this record for its owner.</p>
         <AskReplyForm id={id} resetKey={resetKey} pending={mutation.saving} disabled={mutation.blocked}
           onEdit={mutation.clear} onAnswer={submit} submitLabel="Send feedback" />
         <TransitionFeedback mutation={mutation} stableSuccess />
