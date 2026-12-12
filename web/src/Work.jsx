@@ -898,7 +898,10 @@ export function TaskDetail({ id, revision, session, onChanged,
               </details>
             )}
             <DetailRelationships key={id} initialLimit={30} relationships={relationships}
-              graphHref={graphHref} ready={relationshipsReady}>
+              graphHref={graphHref} ready={relationshipsReady} editor={signedIn && !preview && {
+                path: `/tasks/${task.key}/relationships`, canAdd: record.can_add_relationships,
+                origin: record.can_create_follow_up && task.key, onChanged,
+              }}>
               {relationshipStatus}
             </DetailRelationships>
             {signedIn && !preview && session.data.attachments_enabled !== false && (

@@ -127,3 +127,12 @@
     grid-column: 1;
   }
 }
+
+.record-relationship-editor :is(form, label, textarea),
+.record-relationship-heading-actions {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.record-relationship-editor :is(input, select, textarea) { inline-size: 100%; }
+.record-relationship-heading-actions button,
+.record-relationship-editor-actions button { white-space: normal; }

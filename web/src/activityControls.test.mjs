@@ -3404,13 +3404,13 @@ test('the portal can open a public ticket graph without relationship edits', () 
   try {
     const detail = render('')
     assert.match(detail, /graph=true[^>]*>.*Open graph/)
-    assert.match(detail, /Depends on.*Network setup/)
+    assert.match(detail, /Blocked by.*Network setup/)
     assert.match(detail, /Supported by.*Published guidance/)
     assert.doesNotMatch(detail, /Edit ticket|Add relationship/)
 
     const graph = render('graph=true')
     assert.match(graph, /Back to detail/)
-    assert.match(graph, /Depends on.*Network setup/)
+    assert.match(graph, /Blocked by.*Network setup/)
     assert.match(graph, /Supported by.*Published guidance/)
     assert.doesNotMatch(graph, /Add relationship/)
   } finally {
@@ -5004,4 +5004,48 @@ test('loading and failed reminder requests remain visible while an empty first p
   assert.match(failed, /Unable to load task reminders\. Fixture request failed\./)
   assert.match(failed, /<button type="button">Retry<\/button>/)
   assert.doesNotMatch(renderReminders({ data: { items: [] } }), /id="reminders-title"/)
+})
+
+test('ticket relationships keep origin, hierarchy, dependency, waits and peer requests distinct', () => {
+  const task = { id: 7, key: 'T-7', title: 'Current ticket', state: 'waiting' }
+  const target = { id: 8, key: 'T-8', title: 'Source', record_kind: 'ticket', url: '#task-T-8' }
+  const record = { task, checklist: [], sources: [], workers: [], can_add_relationships: true,
+    can_create_follow_up: true, peer_relationships: [{ kind: 'peer_request', direction: 'outgoing', target }] }
+  fixture.resources = {
+    '/tasks/T-7': { data: record },
+    '/tasks/T-7/dependency-edges': { data: { items: [{ source: task, target }] } },
+  }
+  fixture.pages = {}
+  const render = (kind = 'agent', detailContext = '') => {
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(TaskDetail, {
+      id: task.key, session: { data: { actor: { kind } } }, detailContext,
+    }))
+  }
+  try {
+    for (const [kind, forward, inverse] of [
+      ['originated_from', 'Originated from', 'Follow-ups'], ['part_of', 'Part of', 'Contains'],
+      ['depends_on', 'Depends on', 'Required by'], ['supported_by', 'Supported by', 'Supports'],
+      ['related_to', 'Related to', 'Related to'],
+    ]) {
+      record.relationships = [{ id: 1, kind, direction: 'outgoing', target, can_edit: true }]
+      const detail = render()
+      assert.match(detail, /Blocked by.*Source/)
+      assert.match(detail, /Peer request for.*Source/)
+      assert.ok(detail.includes('>' + forward + '<'))
+      assert.match(detail, /Add relationship.*Create follow-up/)
+      assert.equal(detail.match(/Edit relationship with T-8/g)?.length, 1)
+      assert.doesNotMatch(render('portal'), /Add relationship|Create follow-up|Edit relationship/)
+      record.relationships[0].direction = 'incoming'
+      assert.ok(render('agent', 'graph=true').includes('>' + inverse + '<'))
+      assert.doesNotMatch(render(), /Edit relationship with/)
+    }
+    record.can_add_relationships = false
+    assert.match(render(), /Create follow-up/)
+    assert.doesNotMatch(render(), /Add relationship/)
+  } finally {
+    fixture.resources = {}
+    fixture.pages = {}
+    fixture.state = []
+  }
 })

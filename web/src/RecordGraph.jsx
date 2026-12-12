@@ -4,8 +4,9 @@ import { useLoadedPages, useResource } from './data.js'
 import { entryHref } from './Knowledge.jsx'
 import { MarkdownInline } from './Markdown.jsx'
 import { goalsHref, goalTicketHref } from './projectScope.js'
-import { LoadMore, ResourceStatus } from './shared.jsx'
+import { LoadMore, ResourceStatus, taskHref } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
+import { manualKinds, relationshipLabels } from './relationshipKinds.js'
 import './recordGraph.css'
 
 const GraphStage = lazy(() => import('./KnowledgeGraph.jsx').then(module => ({ default: module.GraphStage })))
@@ -30,6 +31,9 @@ function RelationshipEditor({ path, draft, onClose, onChanged }) {
   const dialog = useRef(null)
   const [kind, setKind] = useState(draft.relationship?.kind || 'related_to')
   const [target, setTarget] = useState(draft.relationship?.target.key || '')
+  const [removing, setRemoving] = useState(false)
+  const { relationship, origin } = draft
+  const title = origin ? 'Create follow-up' : removing ? 'Remove relationship' : relationship ? 'Edit relationship' : 'Add relationship'
   const mutation = useTransitionRequest(result => {
     onChanged(result)
     dialog.current?.close()
@@ -37,9 +41,21 @@ function RelationshipEditor({ path, draft, onClose, onChanged }) {
   useEffect(() => { dialog.current?.showModal() }, [])
   function save(event) {
     event.preventDefault()
+    if (origin) {
+      const fields = new FormData(event.currentTarget)
+      mutation.submit('/tasks', {
+        project: origin.split('-')[0], origin_ticket: origin,
+        title: fields.get('title').trim(), step: fields.get('step').trim(),
+        ...(fields.get('brief').trim() && { brief: fields.get('brief').trim() }),
+      })
+      return
+    }
+    if (removing) {
+      mutation.submit(path + '/remove', { relationship_id: relationship.id })
+      return
+    }
     const targetId = target.trim().toUpperCase()
     if (!targetId) return
-    const relationship = draft.relationship
     mutation.submit(path, {
       kind,
       ...(relationship && { relationship_id: relationship.id }),
@@ -48,22 +64,32 @@ function RelationshipEditor({ path, draft, onClose, onChanged }) {
   }
   return <dialog ref={dialog} className="record-relationship-editor" aria-labelledby={heading} onClose={onClose}
     onCancel={event => { if (mutation.saving) event.preventDefault() }}>
-    <form onSubmit={save}>
-      <h2 id={heading}>{draft.relationship ? 'Edit relationship' : 'Add relationship'}</h2>
-      <label>Relationship
-        <select value={kind} onChange={event => setKind(event.target.value)} disabled={mutation.blocked}>
-          <option value="related_to">Related to</option>
-          <option value="supported_by">Supported by</option>
-        </select>
-      </label>
-      <label>Target record key
-        <input value={target} onChange={event => setTarget(event.target.value)} spellCheck={false}
-          autoCapitalize="characters" placeholder="T-123 or G-456" required disabled={mutation.blocked} />
-      </label>
+    <form onSubmit={save} data-reload-blocked="true">
+      <h2 id={heading}>{title}</h2>
+      {origin ? <>
+        <p>The new ticket will link back to {origin} as its origin.</p>
+        <label>Title<input name="title" required disabled={mutation.blocked} /></label>
+        <label>Next step<input name="step" required disabled={mutation.blocked} /></label>
+        <label>Description (optional)<textarea name="brief" rows={3} disabled={mutation.blocked} /></label>
+      </> : removing ? <p>Remove the link to {relationship.target.key}? Both records will stay in place.</p> : <>
+        <label>Relationship
+          <select value={kind} onChange={event => setKind(event.target.value)} disabled={mutation.blocked}>
+            {Object.entries(manualKinds).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        {kind === 'depends_on' && <p>This link does not put the ticket into Waiting.</p>}
+        <label>{kind === 'originated_from' ? 'Origin ticket key' : 'Target record key'}
+          <input value={target} onChange={event => setTarget(event.target.value)} spellCheck={false}
+            autoCapitalize="characters" placeholder={kind === 'originated_from' ? 'T-123' : 'T-123 or G-456'}
+            required disabled={mutation.blocked} />
+        </label>
+      </>}
       <div className="record-relationship-editor-actions">
-        <button type="submit" disabled={mutation.blocked || !target.trim()}>
-          {mutation.saving ? 'Saving…' : 'Save relationship'}
+        <button type="submit" disabled={mutation.blocked || (!origin && !removing && !target.trim())}>
+          {mutation.saving ? 'Saving…' : origin || removing ? title : 'Save relationship'}
         </button>
+        {relationship && !removing && <button type="button" disabled={mutation.blocked}
+          onClick={() => setRemoving(true)}>Remove link</button>}
         <button type="button" disabled={mutation.saving} onClick={() => dialog.current?.close()}>Cancel</button>
       </div>
       <TransitionFeedback mutation={mutation} />
@@ -71,14 +97,16 @@ function RelationshipEditor({ path, draft, onClose, onChanged }) {
   </dialog>
 }
 
-export function manualRelationshipRows(record) {
-  return (record?.relationships || []).map(relationship => {
+export function recordRelationshipRows(record) {
+  return [...(record?.relationships || []), ...(record?.peer_relationships || [])].map(relationship => {
     const { direction, kind, target } = relationship
     const incoming = direction === 'incoming'
-    const [label, reverseLabel] = kind === 'supported_by'
-      ? (incoming ? ['Supports', 'Supported by'] : ['Supported by', 'Supports'])
-      : ['Related to', 'Related to']
-    return { label, reverseLabel, node: { ...target, type: target.record_kind }, relationship }
+    const [forward, reverse] = relationshipLabels[kind] || manualKinds.related_to
+    return {
+      label: incoming ? reverse : forward, reverseLabel: incoming ? forward : reverse,
+      incoming, directed: forward !== reverse, node: { ...target, type: target.record_kind },
+      relationship: kind === 'peer_request' ? undefined : relationship,
+    }
   })
 }
 
@@ -90,6 +118,7 @@ export function DetailRelationships(props) {
 function RecordRelationships({ relationships, initialLimit = Infinity, ready = true, graphHref, editor, renderActions, children }) {
   const heading = useId()
   const [draft, setDraft] = useState(null)
+  const [created, setCreated] = useState(null)
   const add = useRef(null)
   const firstExtra = useRef(null)
   const [expanded, setExpanded] = useState(false)
@@ -104,7 +133,7 @@ function RecordRelationships({ relationships, initialLimit = Infinity, ready = t
     if (opener?.isConnected) opener.focus()
     else add.current?.focus()
   }
-  const actionsVisible = editor?.editing
+  const actionsVisible = Boolean(editor)
   return <section className="record-relationships" aria-labelledby={heading}>
     <header>
       <h2 id={heading}>Relationships</h2>
@@ -113,8 +142,11 @@ function RecordRelationships({ relationships, initialLimit = Infinity, ready = t
           href={graphHref}><NavigationLabel>Open graph</NavigationLabel></NavigationLink>}
         {actionsVisible && editor.canAdd && <button ref={add} type="button"
           onClick={event => setDraft({ opener: event.currentTarget })}>Add relationship</button>}
+        {editor?.origin && <button type="button"
+          onClick={event => setDraft({ opener: event.currentTarget, origin: editor.origin })}>Create follow-up</button>}
       </div>
     </header>
+    {created && <p role="status">Created follow-up <BoardLink href={taskHref(created)}>{created}</BoardLink></p>}
     {relationships.length > 0 ? <ul className="record-relationship-list" aria-label="Relationship list" role="list">
       {rows.map((relation, index) => {
         const { label, node, step, status, details, relationship } = relation
@@ -125,7 +157,7 @@ function RecordRelationships({ relationships, initialLimit = Infinity, ready = t
           {status && <span className="record-relationship-status">{' · '}{status}</span>}
           {details && <div className="record-relationship-details">{details}</div>}
           {(actionsVisible || renderActions) && <div className="record-relationship-actions">
-            {actionsVisible && relationship?.can_edit && <button type="button"
+            {actionsVisible && relationship?.direction === 'outgoing' && relationship.can_edit && <button type="button"
               aria-label={`Edit relationship with ${node.key}`}
               onClick={event => setDraft({ opener: event.currentTarget, relationship })}>Edit</button>}
             {renderActions?.(relation)}
@@ -136,7 +168,10 @@ function RecordRelationships({ relationships, initialLimit = Infinity, ready = t
     {limited && <button type="button" onClick={() => setExpanded(true)}>Show more</button>}
     {children}
     {actionsVisible && draft && <RelationshipEditor path={editor.path} draft={draft}
-      onChanged={editor.onChanged} onClose={closeEditor} />}
+      onChanged={result => {
+        if (draft.origin) setCreated(result.key)
+        editor.onChanged()
+      }} onClose={closeEditor} />}
   </section>
 }
 
@@ -168,8 +203,8 @@ export function useTicketRelationships(record, enabled, revision) {
   const dependencies = useResource(path, revision)
   const knowledge = useLoadedPages(enabled ? '/knowledge' : null, { source: ticket }, revision)
   const waits = (dependencies.data?.items || []).map(({ source, target }) => source.key === ticket
-    ? { label: 'Depends on', reverseLabel: 'Required by', directed: true, node: target, step: target.step }
-    : { label: 'Required by', reverseLabel: 'Depends on', directed: true, incoming: true, node: source, step: target.step })
+    ? { label: 'Blocked by', reverseLabel: 'Blocks', directed: true, node: target, step: target.step }
+    : { label: 'Blocks', reverseLabel: 'Blocked by', directed: true, incoming: true, node: source, step: target.step })
   const entries = (knowledge.data?.items || []).map(item => {
     const stage = item.staged_work?.find(change => change.source === ticket)
     return {
@@ -181,7 +216,7 @@ export function useTicketRelationships(record, enabled, revision) {
     }
   })
   const knowledgeKeys = new Set(entries.map(({ node }) => node.key))
-  const manual = manualRelationshipRows(record)
+  const manual = recordRelationshipRows(record)
   const manualIds = new Set(manual.map(({ node }) => String(node.id)))
   const related = (record?.related_tasks || []).filter(node => !knowledgeKeys.has(node.key) && !manualIds.has(String(node.id)))
     .map(node => ({ label: 'Related to', reverseLabel: 'Related to', node, legacy: true }))

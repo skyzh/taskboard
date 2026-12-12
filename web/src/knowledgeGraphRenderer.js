@@ -1,3 +1,4 @@
+import { relationshipLabels } from './relationshipKinds.js'
 // Force layout and Pixi drawing adapted from Quartz Graph View, MIT licensed.
 // https://github.com/quartz-community/graph/blob/340e689ee9dec817103a0571330a264c9088eeaa/src/components/scripts/graph.inline.ts
 // Copyright (c) 2026 Quartz Community. See ../public/assets/licenses/quartz-graph.LICENSE.
@@ -18,7 +19,11 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   }))
   const byId = new Map(nodes.map(node => [node.id, node]))
   const labelRows = new Map()
-  const edges = data.edges.map(({ from, to, label, incoming, directed }) => {
+  const edges = data.edges.map(({ from, to, type, label, incoming, directed }) => {
+    if (relationshipLabels[type]) {
+      label = relationshipLabels[type][0]
+      directed = type !== 'related_to'
+    }
     const source = byId.get(from)
     const target = byId.get(to)
     source.degree += 1
