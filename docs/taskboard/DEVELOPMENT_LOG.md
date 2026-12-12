@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 12:00–18:00 UTC · Sender diagnostics.** Operators can [measure normal shared scheduling](../../tools/release/README.md#measure-normal-shared-scheduling) after updating the separate sender. Counters default to off. For an approved run, verify the private status totals and PID. Existing delivery settings and journals carry over.
+
 - **December 12 · Reports indexes.** Revision 0012 installs or adopts the presence index on both databases and the outcome index on SQLite. The 0011 rollback build retained both signed tickets and the upgraded receipt in rehearsal. Verify the [rollback target](operators/DATABASE-MIGRATIONS.md) and backup before rollout.
 
 - **December 12, 12:00–18:00 UTC · Question and FYI denials.** After updating the signed CLI, agents who see an owner-only rejection should ask the ticket owner to send the request. If the outcome is unknown, retry the original request with the same key.

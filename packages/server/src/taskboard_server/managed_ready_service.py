@@ -30,7 +30,7 @@ from taskboard_server.managed_ready_operator import (
 from taskboard_server.ready_backlog_delivery import ReadyBacklogDelivery
 from taskboard_server.ready_wake_operator import _Parser, _read_token, _token_fd, _uuid
 from taskboard_server.sender_poll_timing import PollTiming
-from taskboard_server.sender_schedule import ScopeSchedule, SenderSchedule
+from taskboard_server.sender_schedule import SchedulerCounts, ScopeSchedule, SenderSchedule
 import tasks_agent_delivery as agent_delivery
 from tasks_release_info import release_info
 from tasks_storage import has_table, open_sqlite, read, write
@@ -274,11 +274,12 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             grant = ManagedReadyGrant(enrolled.client, secret, server_slug=slug, identity=identity, transport=transport)
             del secret
             try:
+                counts = schedule.counts if schedule else None
                 sender = ManagedReadySender(db, state, scope, grant, idle_gate=gate, sampled=True,
                                             stop_requested=stop.is_set, goal_occurrences=True,
                                             inbox_batches=True, online_ready=enrolled.online_ready,
                                             app_delivery=enrolled.app_delivery, recovery_profile=enrolled.recovery_profile,
-                                            legacy_private_stalled=legacy_private_stalled)
+                                            legacy_private_stalled=legacy_private_stalled, scheduler_counts=counts)
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 backlog = ReadyBacklogDelivery(sender, _backlog_settings)
@@ -290,6 +291,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 while not stop.is_set():
                     with timing.poll() if timing is not None else nullcontext():
                         try:
+                            if counts:
+                                counts.add("iterations")
                             poll_step = "enrollment"
                             enrollment = None
                             if enrolled.board_wide:
@@ -297,13 +300,15 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                     enrollment = agent_delivery.get(db, saved["owner"])
                                 if enrollment != last_enrollment:
                                     if plan:
-                                        plan.reset()
+                                        plan.reset("reset_enrollment")
                                     gate.reset()
                                     grant.invalidate()
                                     next_readback = 0
                                     sender.enrollment_revision = enrollment["revision"]
                                     last_enrollment = enrollment
                             if enrollment is not None and enrollment["mechanism"] == "off":
+                                if counts:
+                                    counts.add("disabled")
                                 outcome = "enrollment_off"
                             elif plan and not plan.poll(db):
                                 # Preserve continuous presence sampling even between empty scans.
@@ -312,6 +317,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 outcome = "idle"
                             else:
                                 poll_step = "delivery"
+                                if counts:
+                                    counts.add("ticks")
                                 outcome, _ = sender.tick()
                                 if outcome not in _NON_RUNNING:
                                     poll_step = "ready_backlog"
@@ -333,7 +340,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                             report(outcome, **progress)
                         except _TRANSIENT:
                             if plan:
-                                plan.reset()
+                                plan.reset("reset_transient")
                             gate.reset()
                             report("retrying")
                         else:
@@ -403,6 +410,10 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             build = release_info(release)["commit"]
         return build
 
+    shared = len(scopes) > 1 and not timed_scope
+    counts = None
+    if shared and scopes[0].board_wide and os.environ.get("TASKBOARD_SENDER_COUNTS") == "1":
+        counts = SchedulerCounts()
     progress = {scope.key: {"status": "starting"} for scope in scopes}
     lock = Lock()
 
@@ -421,6 +432,7 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             "pid": os.getpid(), "manifest": manifest, "commit": read_build(),
             "enrolled": len(rows), "active": sum(row["status"] not in _NON_RUNNING for row in rows),
             "scopes": rows,
+            **({"scheduler_counts": counts.snapshot()} if counts else {}),
         })
 
     snapshot()
@@ -437,7 +449,7 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
         else:
             # A lone scope costs less to poll directly. Keep diagnostic timing
             # comparable with the full legacy poll.
-            schedule = SenderSchedule(_POLL_SECONDS) if len(scopes) > 1 and not timed_scope else None
+            schedule = SenderSchedule(_POLL_SECONDS, counts=counts) if shared else None
             for scope in scopes:
                 pool.submit(_run_scope, ledger, server, slug, scope, stop,
                             lambda status, scope=scope, **details: report(scope, status, **details),

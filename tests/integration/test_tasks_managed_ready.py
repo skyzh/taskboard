@@ -467,7 +467,7 @@ class ManagedSenderTest(unittest.TestCase):
         status = root / "status.json"
         denied_detail = "fixture upstream detail"
 
-        def run_service(build, *, identity_timeout=False):
+        def run_service(build, *, identity_timeout=False, counters=False):
             release = root / build / "release"
             release.mkdir(parents=True, exist_ok=True)
             manifest = b"fixture artifact"
@@ -503,6 +503,7 @@ class ManagedSenderTest(unittest.TestCase):
             timer = Timer(6, stop.set)
             with (
                 patch("taskboard_server.managed_ready_operator._raft", side_effect=raft) as raft_call,
+                patch.dict(os.environ, {"TASKBOARD_SENDER_COUNTS": "1" if counters else "0"}),
                 patch("taskboard_server.managed_ready_service._write_status", side_effect=write_status),
                 patch("taskboard_server.managed_ready_service.locked_state", wraps=locked_state) as lock_journal,
             ):
@@ -516,6 +517,15 @@ class ManagedSenderTest(unittest.TestCase):
             transport.assert_not_called()
             snapshot = snapshots[-1]
             self.assertEqual((snapshot["commit"], snapshot["enrolled"]), (build, 16))
+            if counters:
+                values = snapshot["scheduler_counts"]
+                self.assertEqual(set(values), {"monotonic_ns", "parent_cpu_ns", "events"})
+                self.assertEqual(values["events"]["iterations"], 16)
+                self.assertEqual(values["events"]["ticks"], 16)
+                self.assertTrue(all(type(value) is int for value in values["events"].values()))
+                self.assertNotIn(handles[0], json.dumps(values))
+            else:
+                self.assertNotIn("scheduler_counts", snapshot)
             calls = [call.args for call in raft_call.call_args_list]
             self.assertEqual(calls[0], ("auth", "whoami"))
             if identity_timeout:
@@ -550,7 +560,7 @@ class ManagedSenderTest(unittest.TestCase):
         run_service("b" * 40, identity_timeout=True)
         self.assertEqual(runtime_rows(), running)
         self.assertEqual({path: path.read_bytes() for path in inodes}, originals)
-        run_service(original_build)
+        run_service(original_build, counters=True)
         self.assertEqual(runtime_rows(), running)
 
     def test_fresh_server_enrollment_requires_restoring_an_existing_legacy_journal(self):
