@@ -140,7 +140,9 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
     include_last_activity: true,
   }
   const listScope = queryPath('/tasks', listFilters)
-  const page = useLoadedPages(kanban ? null : '/tasks', listFilters, revision, { rememberedNavigation: listNavigation })
+  const page = useLoadedPages(kanban ? null : '/tasks', listFilters, revision, {
+    limit: 100, moreLimit: 20, rememberedNavigation: listNavigation,
+  })
   const list = useRef(null)
   function rememberTicket(event, column) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
