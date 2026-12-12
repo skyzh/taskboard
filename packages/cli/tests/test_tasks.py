@@ -15,10 +15,11 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from legacy_tasks import LEGACY_TASKS, legacy_main, operator_command
 from taskboard_cli import main
+from taskboard_cli.shared import shared_next
 from taskboard_client import SharedReadError
 
 
@@ -41,6 +42,31 @@ class TasksTest(unittest.TestCase):
         self.folder = Path(scratch.name).resolve()
         self.db = self.folder / "test #1.sqlite3"
         self.board_file = self.folder / "test #1.sqlite3.tasks.board.html"
+
+    def test_signed_inbox_renders_leading_and_secondary_feedback_rechecks(self):
+        url = "https://tasks.example.test/tasks/"
+        due = "2026-12-12T04:30:00Z"
+        first = {"kind": "feedback", "request_id": 44, "ticket": "T-12", "remind_on": due,
+                 "cue_key": f"feedback:44:{due}", "question": "Try another example.", "source_url": f"{url}#event-44-log"}
+        second = {**first, "request_id": 45, "cue_key": f"feedback:45:{due}",
+                  "question": "Check the explanation.", "source_url": f"{url}#event-45-log"}
+        ranked = [{"kind": "ask_recheck", "key": "T-12", "title": "Due feedback recheck", "recheck": item}
+                  for item in (first, second)]
+        queue = {"work": None, "standing_goals": [], "dated_goals": [], "ranked_items": ranked}
+        board = Mock()
+        board.invoke.return_value = {**queue, "ask_recheck": first}
+        output = shared_next(board, url, {"scope": "all"}, {"name": "Avery"},
+                             timed_ask_rechecks=True, feedback_rechecks=True)
+        board.invoke.assert_called_once_with("my-next", {
+            "scope": "all", "timed_ask_rechecks": "true", "feedback_rechecks": "true",
+        })
+        self.assertEqual(output.count("Feedback recheck due"), 2)
+        self.assertIn("Also actionable", output)
+        for item in (first, second):
+            self.assertIn(item["question"], output)
+            self.assertIn(item["source_url"], output)
+            self.assertIn(f"ask-recheck-ack {item['cue_key']}", output)
+            self.assertIn(f"ask-recheck-defer {item['cue_key']} --minutes N", output)
 
     def run_tasks(self, *args, code=0, stderr=False, public=False):
         entrypoint = TASKS if public or operator_command(args) else LEGACY_TASKS

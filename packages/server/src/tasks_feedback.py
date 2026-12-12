@@ -22,10 +22,11 @@ def prompt(db, number):
 
 
 def response(row):
-    data = ledger.event_context(row)["ticket_feedback"]
+    context = ledger.event_context(row)
     return {
         "id": row["id"], "author": row["actor"], "at": row["at"],
-        "question": data["question"], "answer": row["note"],
+        "question": context["ticket_feedback"]["question"],
+        "answer": context.get("activity_details", row["note"]),
     }
 
 
@@ -59,7 +60,7 @@ def configure(db, task, actor, enabled, question):
 
 def can_return_ready(db, task):
     state = task["state"]
-    if state in ("ready", "human_review") or task["display_state"] == "closed":
+    if state in ("ready", "in_progress", "human_review") or task["display_state"] == "closed":
         return False
     context = ledger.event_context(task)
     if state == "parked" and (context.get("readiness") or context.get("goal_criterion_met")
@@ -82,7 +83,7 @@ def can_return_ready(db, task):
     ).fetchone() is None
 
 
-def submit(db, task, actor, answer, request_key, base):
+def submit(db, task, actor, answer, request_key, base, *, human=False):
     number = task["id"]
     digest = sha256(request_key.encode()).hexdigest()
     prior = db.execute(
@@ -93,7 +94,7 @@ def submit(db, task, actor, answer, request_key, base):
         (number, actor, digest),
     ).fetchone()
     if prior is not None:
-        if prior["note"] != answer:
+        if response(prior)["answer"] != answer:
             raise ValueError("This feedback key was used for a different response.")
         return receipt(db, task, prior, base)
 
@@ -102,10 +103,23 @@ def submit(db, task, actor, answer, request_key, base):
         raise ValueError("Feedback is disabled for this record.")
     # Feedback is a record, not evidence that a saved prerequisite was met.
     becomes_ready = can_return_ready(db, task)
+    context = {"ticket_feedback": {"question": settings["question"], "request_digest": digest}}
+    if human:
+        context["ticket_feedback"]["owner_recheck"] = True
+    note = answer
+    links = []
+    if becomes_ready:
+        prior = activity_deletions.redact_handoff(db, task)
+        note = f"Review the new feedback. The previous status was {ledger.STATES[task['state']]}."
+        if task["state"] == "parked" and prior["note"]:
+            note += f"\n\nPrevious Park reason\n\n{prior['note']}"
+        context["activity_details"] = answer
+        context["ticket_feedback"]["previous_state"] = task["state"]
+        context["ticket_feedback"]["previous_event_id"] = task["event_id"]
+        links.append(("Previous handoff", f"{base.rstrip('/')}/#event-{task['event_id']}-log"))
     event = ledger.record(
         db, number, "resume" if becomes_ready else "log", actor,
-        "ready" if becomes_ready else task["state"], answer, None, [],
-        {"ticket_feedback": {"question": settings["question"], "request_digest": digest}},
+        "ready" if becomes_ready else task["state"], note, None, links, context,
     )
     saved = db.execute(
         "SELECT id, actor, at, note, action, context FROM events WHERE id = ?", (event,),
@@ -114,6 +128,21 @@ def submit(db, task, actor, answer, request_key, base):
         notification_log.queue_owned_ready(db, number, event, saved["at"])
     ledger.bump_revision(db, projects.row_project(task))
     return receipt(db, task, saved, base)
+
+
+def ready_cue(db, task, feedback):
+    if not feedback or activity_deletions.contains(db, task["event_id"]):
+        return {}
+    result = {"feedback_event": task["event_id"]}
+    if feedback.get("previous_state") == "parked":
+        prior = db.execute(
+            f"""SELECT note FROM events WHERE id = ? AND task_id = ?
+                AND {activity_deletions.visible_sql(db)}""",
+            (feedback.get("previous_event_id"), task["id"]),
+        ).fetchone()
+        if prior and prior["note"]:
+            result["feedback_previous_park_reason"] = prior["note"]
+    return result
 
 
 def receipt(db, task, row, base):

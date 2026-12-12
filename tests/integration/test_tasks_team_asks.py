@@ -54,6 +54,51 @@ class TeamAsksTest(service.BackendTestCase):
         self.call(self.human, "/api/v1/projects/LAB/ring1", method="PUT",
                   json={"principal": principal, "allowed": allowed})
 
+    def test_team_ask_sender_recheck_reuses_signed_inbox_and_preserves_team_pickup(self):
+        now = "2030-04-01T18:00:00Z"
+
+        def cue(client, action="my-next"):
+            offer = self.action(client, action, query_string={"timed_ask_rechecks": "true"})
+            return offer.get("ask_recheck", {}).get("cue_key")
+
+        def send_request(ticket, key):
+            draft = {"kind": "ask", "audience": "team", "reason": "What did triage find?", "request_key": key}
+            receipt = self.send(ticket, draft)
+            self.assertEqual(self.send(ticket, draft), receipt)
+            return receipt["id"]
+
+        with patch("tasks_core.timestamp", side_effect=lambda: now):
+            ticket = self.ticket("Check the Team Ask follow-up")
+            self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the sample."})
+            first = send_request(ticket, "first")
+            answered = send_request(ticket, "answered")
+            withdrawn = send_request(ticket, "withdrawn")
+            self.action(self.owner, "advance-task", {"id": ticket, "transition": "done", "note": "Sample checked."})
+            self.assertCountEqual([row["id"] for row in self.queue(self.human, project="T", state="open")["items"]],
+                                  [first, answered, withdrawn])
+            now = "2030-04-01T18:59:59Z"
+            self.assertIsNone(cue(self.owner))
+            self.action(self.agent, "resolve-ticket-ask", {"id": ticket, "request_id": answered, "answer": "Checked."})
+            self.action(self.owner, "cancel-attention", {"id": ticket, "request_id": withdrawn})
+
+            now = "2030-04-01T19:00:00Z"
+            expected = f"attention:{first}:{now}"
+            self.assertEqual(cue(self.owner), expected)
+            self.assertEqual(cue(self.owner, "my-inbox-wake"), expected)
+            self.assertIsNone(cue(self.agent))
+            self.action(self.agent, "acknowledge-ask-recheck", {"cue_key": expected}, status=404)
+            result = self.action(self.owner, "defer-ask-recheck", {"cue_key": expected, "minutes": 5})
+            self.assertIsNone(cue(self.owner))
+            self.assertEqual([row["id"] for row in self.queue(self.human, project="T", state="open")["items"]], [first])
+
+            now = result["deferred_until"]
+            self.assertEqual(now, "2030-04-01T19:05:00Z")
+            self.assertEqual(cue(self.owner), expected)
+            for _ in range(2):
+                self.assertTrue(self.action(self.owner, "acknowledge-ask-recheck", {"cue_key": expected})["acknowledged"])
+            self.assertIsNone(cue(self.owner))
+            self.assertEqual([row["id"] for row in self.queue(self.human, project="T", state="open")["items"]], [first])
+
     def test_compose_retry_queue_and_personal_inbox_stay_distinct(self):
         ticket = self.ticket("Choose the sample format")
         draft = {"kind": "attention", "audience": "team", "reason": "Which sample format?",

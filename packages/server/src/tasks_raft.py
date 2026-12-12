@@ -156,6 +156,7 @@ _ACTIONS = {
                              optional=_PROJECT | _SCOPE | {
                                  "include_occurrences": "Use exact Explore and Review wakes.",
                                  "timed_ask_rechecks": "Use true if the client understands exact UTC ask recheck keys.",
+                                 "feedback_rechecks": "Use true if the client understands Feedback rechecks.",
                              }),
     "my-notification-plan": _Action("GET", "Read a versioned plan for your current signed notification cue.",
                                     {"project": "Exact shared project prefix."}, {
@@ -165,6 +166,7 @@ _ACTIONS = {
         "for_wake": "Show the same signed selection as a wake, with delivery eligibility applied.",
         "refresh_guidance": "Use true when the client displays the daily Inbox guidance cue.",
         "timed_ask_rechecks": "Use true if the client understands exact UTC ask recheck keys.",
+        "feedback_rechecks": "Use true if the client understands Feedback rechecks.",
     }),
     "open-ready-wake": _Action("POST", "Reopen an accepted Ready member in your signed Inbox.", {
         "wake_member": "Opaque member reference from the app wake.",
