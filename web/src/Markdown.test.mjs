@@ -274,7 +274,7 @@ test('links known ticket text without altering existing links or code', () => {
     '~~~\nCOURSE-19\n~~~',
   ].join('\n\n') })
   assert.match(result, /href="https:\/\/board\.example\/tasks\/#task-2">t-002<\/a>/)
-  assert.match(result, /<strong><a href="https:\/\/board\.example\/tasks\/#task-COURSE-19">COURSE-19<\/a><\/strong>/)
+  assert.match(result, /<strong><a class="ticket-reference" href="https:\/\/board\.example\/tasks\/#task-COURSE-19">COURSE-19<\/a><\/strong>/)
   assert.match(result, /<a href="https:\/\/example\.test\/existing">T-2<\/a> and <code>T-2<\/code>/)
   assert.match(result, /<pre><code>COURSE-19\n<\/code><\/pre>/)
   assert.match(result, /unknown T-90/)
@@ -285,11 +285,11 @@ test('links known ticket text without altering existing links or code', () => {
   const checklist = render(shared.ChecklistSteps, {
     relatedTasks, steps: [{ position: 1, label: 'Review T-2', checked: false }],
   })
-  assert.match(checklist, /Review <a href="https:\/\/board\.example\/tasks\/#task-2">T-2<\/a>/)
+  assert.match(checklist, /Review <a class="ticket-reference" href="https:\/\/board\.example\/tasks\/#task-2">T-2<\/a>/)
   const details = render(shared.OutcomeNote, {
     headline: 'Completed', event: { note: 'Completed', details: 'See T-2', related_tasks: relatedTasks },
   })
-  assert.match(details, /See <a href="https:\/\/board\.example\/tasks\/#task-2">T-2<\/a>/)
+  assert.match(details, /See <a class="ticket-reference" href="https:\/\/board\.example\/tasks\/#task-2">T-2<\/a>/)
 })
 
 

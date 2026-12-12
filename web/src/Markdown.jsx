@@ -28,7 +28,7 @@ function linkedTickets(text, related, tokenIndex) {
     const key = match[1].toUpperCase() + '-' + match[2].replace(/^0+/, '')
     const href = markdownHref(related.get(key)?.url)
     if (!href) continue
-    parts.push(text.slice(end, match.index), <BoardLink key={`${tokenIndex}-${match.index}`} href={href}>{match[0]}</BoardLink>)
+    parts.push(text.slice(end, match.index), <BoardLink key={`${tokenIndex}-${match.index}`} className="ticket-reference" href={href}>{match[0]}</BoardLink>)
     end = match.index + match[0].length
   }
   parts.push(text.slice(end))
@@ -52,7 +52,7 @@ function tokensToElements(tokens, links, related) {
         if (href) {
           const task = automatic && [...related.values()].find(item => item.url === href)
           const label = automatic ? task?.key || sourceLinkLabel(href) : opened.children
-          parent.push(<BoardLink key={opened.index} href={href} title={opened.token.attrGet('title') || undefined}>{label}</BoardLink>)
+          parent.push(<BoardLink key={opened.index} className={task ? 'ticket-reference' : undefined} href={href} title={opened.token.attrGet('title') || undefined}>{label}</BoardLink>)
         } else {
           parent.push(...opened.children)
         }
