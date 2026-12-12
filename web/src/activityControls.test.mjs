@@ -5320,14 +5320,20 @@ test('Team briefing preserves scoped ordering, answer links, ties and separate w
     decisions: [], questions: [], actions: [], owners: [], timed: [], conditional: [] } }
   try {
     const html = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(html, /Partial coverage.*Needs you.*Ship now.*Nonblocking questions.*Any suggestions/)
+    const [preview, more] = html.split('<details class="briefing-more"><summary>More</summary>')
+    assert.match(preview, /task-row-heading.*#task-T-90\?project=T.*Review change.*Avery.*Tied/)
+    assert.doesNotMatch(preview, /T-2|Ship now|Check the diff|Urgent|Delivery|Observed/)
+    assert.match(more, /Partial coverage.*Needs you.*Ship now.*Nonblocking questions.*Any suggestions/)
     assert.match(html, /#task-T-90\?decision-scope=T&amp;decision-request=3/)
     assert.match(html, /#task-T-2\?attention-request=4&amp;decision-scope=T/)
     assert.match(html, /Next across the team.*Order unset.*T-90.*Check the diff.*Urgent.*T-43.*1 more.*T-2/)
     assert.match(html, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
     assert.match(html, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
-    assert.match(empty, /All projects.*No actions or waits/)
+    assert.match(empty, /No next task.*<summary>More<.*All projects.*No actions or waits/)
+    data.actions = []
+    assert.match(renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })),
+      /No next task in the available records.*<summary>More.*Needs you/)
     assert.doesNotMatch(empty, /Needs you|Avery|Coming up/)
   } finally {
     delete fixture.resources[path]
@@ -5382,7 +5388,7 @@ test('Team briefing separates delivery evidence from work dependencies', () => {
     for (const [status, label] of [['unknown', 'Unknown'], ['current', 'Current'], ['no_delivery_due', 'No delivery due']]) {
       const html = render({ status, observed_at, exceptions: [] })
       assert.ok(html.includes('Delivery · ' + label))
-      assert.doesNotMatch(html, /<details/)
+      assert.doesNotMatch(html, /<summary>Delivery/)
       assert.match(html, /Waiting for.*#task-T-1\?project=T/)
     }
     assert.match(render({ status: 'stopped' }), /Delivery stopped for affected recipients.*Lens.*Waiting for/)

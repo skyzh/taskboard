@@ -1,4 +1,11 @@
 .team-briefing { overflow-wrap: anywhere; }
+.team-briefing > .task-row-heading > a {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.briefing-more { margin-block-start: .65rem; }
 .team-briefing h3 { margin: 1.25rem 0 .35rem; font-size: 1rem; }
 .team-briefing summary { padding-block: .65rem; cursor: pointer; }
 .team-briefing details, .briefing-row { border-block-start: 1px solid var(--line); }

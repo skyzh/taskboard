@@ -26,7 +26,7 @@ function BriefingRow({ item, project, decision, label }) {
         ? 'On or after ' + item.return_at : formatTimestamp(item.return_at)}</time>}
     </div>
     <div>
-      <TaskLink reference={item.ticket} title={item.question || item.title} detailHref={href} />
+      <div className="task-row-heading"><TaskLink reference={item.ticket} title={item.question || item.title} detailHref={href} /></div>
       {item.step && item.step !== item.title && item.step !== item.reason && <div>{item.step}</div>}
       {item.reason && !item.waiting_for?.length && (!item.ask_id || decision) && <div className="briefing-note">
         {item.reason}{item.ready_since && <> since <time dateTime={item.ready_since}>{formatTimestamp(item.ready_since)}</time></>}
@@ -86,32 +86,44 @@ function Delivery({ delivery, project }) {
 export default function TeamBriefing({ revision, project, projects, enabled = true }) {
   const resource = useResource(enabled ? queryPath('/team-briefing', projectFilters(project)) : null, revision)
   const { data } = resource
+  const next = data?.actions[0]
   const { formatTimestamp } = useTimeZone()
   return <section className="feed-section team-briefing" aria-labelledby="briefing-title">
     <h2 id="briefing-title" tabIndex={-1}>Team briefing</h2>
     <ResourceStatus resource={resource} label="team briefing" />
     {data && <>
-      <div className="briefing-note">
-        {project ? projectTitle(projects, project) : 'All projects'} · Observed{' '}
-        <time dateTime={data.observed_at}>{formatTimestamp(data.observed_at)}</time>
-        {' · '}{data.partial ? 'Partial coverage' : 'Complete coverage'}
-      </div>
-      <Delivery delivery={data.delivery} project={project} />
-      <Rows title="Needs you" items={data.decisions} project={project} decision />
-      <Rows title="Nonblocking questions" items={data.questions} project={project} />
-      <Rows title="Next across the team" items={data.actions} project={project} />
-      {data.owners.length > 0 && <h3>Now and next by owner</h3>}
-      {data.owners.map(row => <details key={row.owner}>
-        <summary>{profileName(row.owner, row.owner_profile) || 'Unassigned'}</summary>
-        {row.now && <BriefingRow label="Now" item={row.now} project={project} />}
-        {row.next && <BriefingRow label="Next" item={row.next} project={project} />}
-      </details>)}
-      {(data.timed.length > 0 || data.conditional.length > 0) && <h3>Coming up</h3>}
-      {data.timed.length > 0 && <p className="briefing-note">Times show when work will be checked again. Completion may come later.</p>}
-      <Rows title="Scheduled returns" items={data.timed} project={project} />
-      <Rows title="Conditional waits" items={data.conditional} project={project} />
-      {![data.decisions, data.questions, data.actions, data.owners, data.timed, data.conditional].some(rows => rows.length) &&
-        <p>{data.partial ? 'No entries in the available records.' : 'No actions or waits in this view.'}</p>}
+      {next ? <div className="task-row-heading">
+        <TaskLink reference={next.ticket} title={next.title}
+          detailHref={projectHref(taskHref(undefined, next.ticket), project || 'all')} />
+        <div className="task-row-meta">
+          <span>{profileName(next.owner, next.owner_profile) || 'Unassigned'}</span>
+          {next.order_unset && <span>Tied for next</span>}
+        </div>
+      </div> : <p>{data.partial ? 'No next task in the available records.' : 'No next task.'}</p>}
+      <details className="briefing-more">
+        <summary>More</summary>
+        <div className="briefing-note">
+          {project ? projectTitle(projects, project) : 'All projects'} · Observed{' '}
+          <time dateTime={data.observed_at}>{formatTimestamp(data.observed_at)}</time>
+          {' · '}{data.partial ? 'Partial coverage' : 'Complete coverage'}
+        </div>
+        <Delivery delivery={data.delivery} project={project} />
+        <Rows title="Needs you" items={data.decisions} project={project} decision />
+        <Rows title="Nonblocking questions" items={data.questions} project={project} />
+        <Rows title="Next across the team" items={data.actions} project={project} />
+        {data.owners.length > 0 && <h3>Now and next by owner</h3>}
+        {data.owners.map(row => <details key={row.owner}>
+          <summary>{profileName(row.owner, row.owner_profile) || 'Unassigned'}</summary>
+          {row.now && <BriefingRow label="Now" item={row.now} project={project} />}
+          {row.next && <BriefingRow label="Next" item={row.next} project={project} />}
+        </details>)}
+        {(data.timed.length > 0 || data.conditional.length > 0) && <h3>Coming up</h3>}
+        {data.timed.length > 0 && <p className="briefing-note">Times show when work will be checked again. Completion may come later.</p>}
+        <Rows title="Scheduled returns" items={data.timed} project={project} />
+        <Rows title="Conditional waits" items={data.conditional} project={project} />
+        {![data.decisions, data.questions, data.actions, data.owners, data.timed, data.conditional].some(rows => rows.length) &&
+          <p>{data.partial ? 'No entries in the available records.' : 'No actions or waits in this view.'}</p>}
+      </details>
     </>}
   </section>
 }
