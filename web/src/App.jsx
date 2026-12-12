@@ -753,7 +753,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
             showNotifications={verified || session.data?.sign_in_available} />
           <TaskSearch query={search} fragment={fragment} typed={!preview}
-            type={resultType} project={globalSearch ? scope : undefined} {...activitySearch} />
+            type={resultType} project={globalSearch || view === 'knowledge' ? scope : undefined} {...activitySearch} />
           <div className={preview ? 'account account-with-tour' : 'account'}>
             {preview && <>
               {demoTour.toggle}
@@ -926,8 +926,6 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               else filters.delete('view')
               writeFilterFragment(`knowledge?${filters}`, replace)
             }}
-            onSearch={value => writeFilterFragment(knowledgeListHref(value,
-              { order: knowledgeOrder, project: knowledgeProject }).slice(1), false)}
             onOrder={value => writeFilterFragment(knowledgeListHref(knowledgeFilters.get('q'),
               { order: value, project: knowledgeProject }).slice(1), false)}
             onAreaOrder={value => {

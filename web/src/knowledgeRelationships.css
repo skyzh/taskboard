@@ -49,7 +49,7 @@
   padding: .75rem;
 }
 .knowledge-graph-stage[data-failed="true"] .knowledge-graph-surface { display: none; }
-.knowledge-relationship-graph[data-full-view] { max-inline-size: none; }
+.record-graph > .knowledge-graph-stage[data-failed="false"] { block-size: clamp(16rem, 65dvh, 50rem); }
 .knowledge-graph-stage[data-show-list] {
   block-size: auto;
   background: transparent;
