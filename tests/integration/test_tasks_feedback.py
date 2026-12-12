@@ -1,5 +1,7 @@
 """Optional feedback uses the signed workflow and the existing ledger."""
 
+from uuid import UUID
+
 import test_tasks_service as service
 
 
@@ -46,6 +48,7 @@ class FeedbackTest(service.BackendTestCase):
         self.advance("done")
         first = self.feedback(self.reader)
         self.assertEqual(first["feedback"]["author"], self.reader_id)
+        self.assertEqual(first["feedback"]["author_profile"]["name"], "Sam")
         self.assertEqual(first["feedback"]["question"], "Was this review helpful?")
         self.assertEqual(first["ready_event_id"], first["feedback"]["id"])
         self.assertEqual(self.feedback(self.reader), first)
@@ -76,3 +79,52 @@ class FeedbackTest(service.BackendTestCase):
             json={"request_id": before["ticket_question"]["request_id"], "choice": "Continue"},
         )
         self.assertEqual(self.detail(self.reader)["task"]["state"], "ready")
+
+
+    def test_reviewed_external_wait_keeps_its_confirmation(self):
+        reviewer, reviewer_id = self.board.login(self.app, "Blake")
+        self.configure(self.owner)
+        self.advance("start")
+        note = "Await the signed recovery evidence."
+        proposal = self.action(self.owner, "propose-wait", {
+            "id": self.ticket, "attempt_key": str(UUID(int=1)), "reviewer": reviewer_id,
+            "wait": {"external_actor": "Operator", "note": note, "trigger": {
+                "event": "Read the restored ticket", "actor": "Operator",
+                "evidence": "Signed access receipt", "work_now": "Check the other case.",
+            }}, "url": "https://example.test/proposal",
+        })
+        self.action(reviewer, "record-wait-verdict", {
+            "id": self.ticket, "attempt_id": proposal["attempt_id"], "verdict": "pass",
+            "note": "Verified the exact evidence requirement.", "url": "https://example.test/review",
+        })
+        wait = self.action(self.owner, "advance-task", {
+            "id": self.ticket, "transition": "wait", "note": note, "wait_attempt_id": proposal["attempt_id"],
+        })
+        self.assertIsNone(self.feedback(self.reader)["ready_event_id"])
+        self.assertEqual(self.detail(self.owner)["task"]["event_id"], wait["wait_event_id"])
+        self.action(self.owner, "confirm-external-wait", {
+            "id": self.ticket, "wait_event_id": wait["wait_event_id"], "note": "Verified signed access.",
+            "url": "https://example.test/confirmed",
+        })
+        after = self.detail(self.owner)
+        self.assertEqual(after["task"]["state"], "in_progress")
+        self.assertEqual(len(after["feedback"]["responses"]), 1)
+
+    def test_linked_peer_wait_keeps_its_handback(self):
+        reviewer, reviewer_id = self.board.login(self.app, "Blake")
+        self.configure(self.owner)
+        self.advance("start")
+        peer = self.action(self.owner, "peer-ask", {
+            "id": self.ticket, "transition": "create", "recipient": reviewer_id,
+            "note": "Verify the fixture.", "force_delivery": True,
+            "force_delivery_reason": "Deliver the fixture request.",
+        })["receipt"].split()[0]
+        before = self.detail(self.owner)["task"]["event_id"]
+        self.assertIsNone(self.feedback(self.reader)["ready_event_id"])
+        self.assertEqual(self.detail(self.owner)["task"]["event_id"], before)
+        self.action(reviewer, "advance-task", {"id": peer, "transition": "start", "note": "Check the sample."})
+        self.action(reviewer, "peer-ask", {"id": peer, "transition": "result", "note": "The fixture passed."})
+        self.action(self.owner, "peer-ask", {"id": peer, "transition": "acknowledge", "note": "Accepted."})
+        after = self.detail(self.owner)
+        self.assertEqual(after["task"]["state"], "ready")
+        self.assertEqual(len(after["feedback"]["responses"]), 1)
