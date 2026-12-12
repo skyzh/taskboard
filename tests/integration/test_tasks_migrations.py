@@ -516,6 +516,75 @@ def replay_review_recipient_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_events_task_rollback(test, board, restart, engine):
+    owner, owner_id = board.login(restart(), "Avery")
+    title = "Read the same ticket after a schema rollback"
+    board.action(owner, "create-task", {"title": title, "step": "Check the saved ticket."})
+    without_successor = migrate(engine)
+    test.assertEqual(without_successor["target_revision"], REVIEW_RECIPIENT)
+    test.assertEqual(without_successor["recorded_revision"], REVIEW_RECIPIENT)
+
+    successor_revision = "0011_events_task"
+
+    def stamp(connection, revision):
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
+
+    expected = "CREATE INDEX events_task ON events (task_id, id)"
+    with engine.begin() as connection:
+        stamp(connection, successor_revision)
+
+    for policy in ("auto", "validate-only"):
+        reader, signed_id = board.login(restart(schema_startup=policy), "Avery")
+        ticket = board.action(reader, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual((ticket["title"], ticket["dri"], signed_id), (title, owner_id, owner_id))
+
+    successor = {"target_revision": REVIEW_RECIPIENT, "recorded_revision": successor_revision,
+                 "recognized_revision": successor_revision}
+    test.assertEqual(migrate(engine), successor)
+    test.assertEqual(migrate(engine, apply=True), {**successor, "applied_revision": successor_revision})
+    test.assertEqual(restart(schema_operation="check"), successor)
+    test.assertEqual(restart(schema_operation="upgrade"), {**successor, "applied_revision": successor_revision})
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_task")
+    with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
+        migrate(engine)
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
+            restart(schema_startup=policy)
+        test.assertNotIn("events_task", {index["name"] for index in inspect(engine).get_indexes("events")})
+
+    for definition in (
+        "CREATE INDEX events_task ON events (id, task_id)",
+        "CREATE INDEX events_task ON events (task_id, id) WHERE task_id IS NOT NULL",
+        "CREATE UNIQUE INDEX events_task ON events (task_id, id)",
+    ):
+        with engine.begin() as connection:
+            connection.exec_driver_sql(definition)
+        for policy in ("auto", "validate-only"):
+            with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
+                restart(schema_startup=policy)
+        with engine.begin() as connection:
+            test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
+                             successor_revision)
+            connection.exec_driver_sql("DROP INDEX events_task")
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql(expected)
+        connection.exec_driver_sql("DROP INDEX events_review_recipient")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_review_recipient index"):
+            restart(schema_startup=policy)
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE INDEX events_review_recipient ON events (waiting_on, task_id) "
+                                   "WHERE state = 'human_review'")
+        stamp(connection, "0012_unknown")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "does not match the recognized schema"):
+            restart(schema_startup=policy)
+
+
 def replay_relationship_successor(test, restart, engine):
     import tasks_relationships
     from tasks_storage import postgres_ddl
@@ -877,6 +946,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True, **options)
 
         replay_events_action_migration(self, self.board, restart, self.engine)
+
+    def test_sqlite_preserves_the_events_task_successor(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_events_task_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_installs_the_review_recipient_index(self):
         def restart(**options):
