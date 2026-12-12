@@ -17,7 +17,7 @@ import tasks_storage
 from tasks_core import (
     CURRENT_STATE_EVENT, display_state_sql, event_label, has_event_context, task_columns,
 )
-from tasks_queries import subagent_launch_join
+from tasks_queries import TEAM_ASK_PROJECT, subagent_launch_join
 
 
 PERIODS = {"hour": (12, 300), "day": (24, 3600), "week": (28, 21600)}
@@ -95,6 +95,7 @@ def posted_attention(db, scope, bounds):
             FROM attention_requests AS request JOIN selected ON selected.id = request.task_id
             LEFT JOIN board_principals AS person ON person.ledger_key = request.recipient
             WHERE request.raised_at >= ? AND request.raised_at < ?
+              AND (request.recipient <> '' OR json_extract(request.question, '$.{TEAM_ASK_PROJECT}') IS NULL)
               AND NOT (request.sender = 'Taskboard' AND COALESCE(request.request_key, '') LIKE 'rollout-%')
         )
         SELECT COUNT(CASE WHEN kind = 'human' AND intent = 'ask' THEN 1 END) AS questions,

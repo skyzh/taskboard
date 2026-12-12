@@ -5,6 +5,7 @@ import json
 import tasks_audit as audit
 import tasks_core as ledger
 import tasks_projects as projects
+from tasks_queries import TEAM_ASK_PROJECT
 
 
 def archive_blockers(db, project):
@@ -50,8 +51,10 @@ def archive_blockers(db, project):
         f"/tasks?project={project}&unfinished=true#queue-heading")
 
     asks = db.execute(
-        """SELECT COUNT(*) FROM attention_requests AS ask JOIN tasks ON tasks.id = ask.task_id
+        f"""SELECT COUNT(*) FROM attention_requests AS ask JOIN tasks ON tasks.id = ask.task_id
         WHERE tasks.project_prefix = ? AND ask.handled_at IS NULL AND ask.canceled_at IS NULL
+          AND (ask.recipient <> '' OR COALESCE(json_extract(ask.question, '$.{TEAM_ASK_PROJECT}'), tasks.project_prefix)
+               = tasks.project_prefix)
           AND COALESCE(ask.intent, 'ask') <> 'fyi'""", (project,),
     ).fetchone()[0]
     workers = db.execute(

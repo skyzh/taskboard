@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleX, MailCheck, Reply } from 'lucide-react'
 import { BackLink, BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
@@ -28,9 +28,11 @@ import { activityExtraText, activityHeadline } from './workCopy.js'
 import './inbox.css'
 
 const inboxPath = '/notifications/inbox'
+const teamAsksPath = '/notifications/team-asks'
 const types = { '': 'All types', question: 'Questions', fyi: 'FYI', watched: 'Watched work' }
 const states = { open: 'Open', deferred: 'Deferred', history: 'History' }
 const modes = [{ value: 'compact', label: 'Compact' }, { value: 'verbose', label: 'Verbose' }]
+const audiences = [{ value: 'all', label: 'All' }, { value: 'own', label: 'Own' }, { value: 'team', label: 'Team' }]
 const receiptDisplay = new Map([
   ['answered', [Reply, 'Answered']],
   ['canceled', [CircleX, 'Canceled']],
@@ -39,6 +41,24 @@ const receiptDisplay = new Map([
   ['resolved', [Check, 'Resolved']],
 ])
 const emptyItems = { open: 'No open Inbox items.', deferred: 'No deferred Inbox items.', history: 'No Inbox history yet.' }
+
+function InboxPageStatus({ page, label, heading }) {
+  const retryButton = useRef(null)
+  useLayoutEffect(() => {
+    if (page.pending || !retryButton.current) return
+    if (!retryButton.current.isConnected && document.activeElement === document.body) {
+      heading.current?.focus({ preventScroll: true })
+    }
+    retryButton.current = null
+  }, [heading, page.pending])
+
+  function retry(event) {
+    if (document.activeElement === event.currentTarget) retryButton.current = event.currentTarget
+    page.retry()
+  }
+
+  return (page.error || page.retryError) && <ResourceStatus resource={{ ...page, retry }} label={label} />
+}
 
 function readActivePage(page) {
   if (page.deferral_refresh_ms == null) return page
@@ -115,7 +135,8 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const { formatTimestamp } = useTimeZone()
   const { celebrate } = useAnswerCelebrations()
   const { item, kind, id, type, state } = row
-  const href = inboxItemHref(row, project, !focused && state !== 'history' && { questions: inboxType === 'question' })
+  const team = row.audience === 'team'
+  const href = inboxItemHref(row, project, !team && !focused && state !== 'history' && { questions: inboxType === 'question' })
   const [savingDate, setSavingDate] = useState(false)
   const [readReceipt, setReadReceipt] = useState(null)
   const [retryFeedback, setRetryFeedback] = useState(null)
@@ -168,7 +189,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     },
   }
   const activeActions = showActions && !history
-  const inlineReply = activeActions && allowQuestionReply && verboseQuestion && state === 'open'
+  const inlineReply = !team && activeActions && allowQuestionReply && verboseQuestion && state === 'open'
   const replyRegion = `inbox-question-reply-${id}`
   const actions = activeActions && <>
     {inlineReply && <button className="acknowledgment-action unified-inbox-reply-toggle" type="button"
@@ -178,7 +199,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       <span>{replyOpen ? 'Close' : 'Answer'}</span>
     </button>}
     {primary(false)}
-    <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />
+    {!team && <ReminderDate key={row.remind_on || ''} {...defer} deferAsk acknowledgment />}
   </>
   const requestKind = kind === 'request' ? (type === 'fyi' ? 'fyi' : 'ask') : kind
   const focusedWatched = focused && kind === 'watched'
@@ -201,6 +222,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   </span>
   const metadata = <div className="unified-inbox-meta">
     <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />
+    {team && <span className="unified-inbox-status">Team</span>}
     <PriorityCue priority={row.effective_priority} />
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
     {!focusedWatched && <>{deferred}{receipt}</>}
@@ -268,15 +290,25 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
   )
 }
 
-export default function UnifiedInbox({ params, legacyQuestions, revision, project, onChanged, allowQuestionReply }) {
+export default function UnifiedInbox({ params, legacyQuestions, revision, project, onChanged, allowQuestionReply,
+  teamAsks, portalTeam = false }) {
   const { formatTimestamp } = useTimeZone()
   const defaultType = legacyQuestions ? 'question' : ''
   const selectedType = params.get('type')
-  const type = Object.hasOwn(types, selectedType) ? selectedType : defaultType
-  const filters = { ...projectFilters(project), view: 'unified', type: type || undefined }
-  const active = useLoadedPages(inboxPath, { ...filters, state: 'active', track_deadline: 'true' }, revision,
+  const type = portalTeam ? 'question' : Object.hasOwn(types, selectedType) ? selectedType : defaultType
+  const requestedAudience = params.get('audience')
+  const hasAudience = teamAsks && type === 'question'
+  const audience = portalTeam ? 'team' : hasAudience && (audiences.some(option => option.value === requestedAudience)
+    ? requestedAudience : 'all')
+  const teamOnly = audience === 'team'
+  const path = teamOnly ? teamAsksPath : inboxPath
+  const filters = { ...projectFilters(project), ...(!teamOnly && {
+    view: 'unified', type: type || undefined, ...(audience === 'all' && { audience }),
+  }) }
+  const active = useLoadedPages(path, { ...filters, ...(teamOnly ? { state: 'open' }
+    : { state: 'active', track_deadline: 'true' }) }, revision,
     { limit: 100, loadAll: true, keepErrorWhilePending: true, readPage: readActivePage })
-  const history = useLoadedPages(inboxPath, { ...filters, state: 'history' }, revision,
+  const history = useLoadedPages(path, { ...filters, state: 'history' }, revision,
     { keepErrorWhilePending: true })
   const { data, pending, error, retry } = active
   const retryActive = useRef(retry)
@@ -293,6 +325,8 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const [readKeys, setReadKeys] = useState([])
   const openHeading = useRef(null)
   const deferredHeading = useRef(null)
+  const historyHeading = useRef(null)
+  const activeLabel = teamOnly ? 'team asks' : 'your inbox'
   const activeItems = (active.data?.items || []).filter(row => (active.pending && !active.error) || !readKeys.includes(row.key))
   const visibleNotice = notice && !notice.awaitingRefresh ? notice : null
   useEffect(() => {
@@ -307,16 +341,28 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
     }
   }, [visibleNotice])
 
-  function changeType(value) {
-    const next = new URLSearchParams(params)
-    next.delete('view')
-    next.delete('state')
-    if (value) next.set('type', value)
-    else next.delete('type')
+  function openFilter(next) {
     const href = projectHref(`#inbox?${next}`, project || 'all')
     setNotice(null)
     if (navigate) navigate(href, { reveal: false })
     else window.location.hash = href
+  }
+
+  function changeType(value) {
+    const next = new URLSearchParams(params)
+    next.delete('view')
+    next.delete('state')
+    next.delete('audience')
+    if (value) next.set('type', value)
+    else next.delete('type')
+    openFilter(next)
+  }
+
+  function changeAudience(value) {
+    const next = new URLSearchParams(params)
+    next.set('type', 'question')
+    next.set('audience', value)
+    openFilter(next)
   }
 
   function recordDisposition(row, receipt, { defer, restoreFocus } = {}) {
@@ -327,34 +373,39 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   return (
     <section className="unified-inbox" aria-label="Inbox items">
       <div className="unified-inbox-controls">
-        <div className="unified-inbox-filters">
+        {!portalTeam && <div className="unified-inbox-filters">
           <label>Inbox type <select value={type} onChange={event => changeType(event.target.value)}>
             {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select></label>
-        </div>
+        </div>}
+        {hasAudience && !portalTeam && <SegmentedControl label="Question audience" value={audience}
+          options={audiences} onChange={changeAudience} />}
         <SegmentedControl label="Inbox presentation" value={mode} options={modes} onChange={setMode} />
       </div>
       <StableActionStatus message={visibleNotice?.message} receiptKey={visibleNotice} />
-      <ResourceStatus resource={active} label="your inbox" />
-      {Object.entries(states).map(([state, label]) => {
+      {Object.entries(states).filter(([state]) => !teamOnly || state !== 'deferred').map(([state, label]) => {
         const historical = state === 'history'
         const page = historical ? history : active
         const rows = historical ? history.data?.items || [] : activeItems.filter(row => row.state === state)
+        const heading = historical ? historyHeading : state === 'open' ? openHeading : deferredHeading
+        const initialRead = (historical || state === 'open') && !page.data && !page.error && !page.retryError
         return (
           <section className="unified-inbox-section" data-state={state} aria-label={label} key={state}>
-            <h2 ref={state === 'open' ? openHeading : state === 'deferred' ? deferredHeading : undefined}
-              tabIndex={historical ? undefined : -1}>{label}</h2>
-            {historical && <ResourceStatus resource={history} label="inbox history" />}
-            {page.data && !page.error && rows.length === 0 && <p className="section-message">{emptyItems[state]}</p>}
+            <h2 ref={heading} tabIndex={-1}>{label}</h2>
+            {initialRead && <ResourceStatus resource={page} label={historical ? 'inbox history' : activeLabel} />}
+            {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{teamOnly
+              ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
               {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type}
-                showActions={!historical} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending}
+                showActions={!historical && !portalTeam} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending}
                 allowQuestionReply={allowQuestionReply} />)}
             </ol>}
             {historical && <LoadMore page={history} label="history items" />}
           </section>
         )
       })}
+      <InboxPageStatus page={active} heading={openHeading} label={activeLabel} />
+      <InboxPageStatus page={history} heading={historyHeading} label="inbox history" />
     </section>
   )
 }

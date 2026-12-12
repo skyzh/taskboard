@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 12, 00:00–06:00 UTC · Ticket and Team requests.** Update the board and CLI together. Create and edit requests through signed clients. On a disposable ticket, send a Team Ask with `raise-attention --audience team --request-key KEY`. Open it from **Reports → Team asks** and **Inbox → Questions → Team**, then answer in another eligible browser session and check the saved responder. Read the same queue with `tasks --shared team-asks --project PROJECT`. Existing delivery preferences need no migration. [Ticket requests](INTERFACE-PARITY.md#send-a-needs-you-ask) · [Team browser, CLI and HTTP fields](INTERFACE-PARITY.md#read-and-answer-team-asks)
+
 - **December 12, 00:00–06:00 UTC · Shared project archive.** Open **Settings → Projects → Archived** while signed out on a private-network board with portal reads enabled. Verify that a shared archived project opens its Activity history and stays out of the active picker. The authorized manager can still restore it from the same directory. [Archive a finished project](SHARED-BOARD.md#archive-a-finished-project)
 
 - **December 12, 00:00–06:00 UTC · Queue first page.** After updating, open **Queue** in list view. The first page shows up to 100 tasks matching the selected project and filters. **Load more** continues in batches of 20.

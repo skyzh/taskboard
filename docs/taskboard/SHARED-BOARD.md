@@ -534,7 +534,7 @@ A shared board can instead require human sign-in from one OpenID Connect issuer.
 
 Install with `uv sync --frozen --extra oidc`. Start the existing service command without `--portal-reader` or Raft settings. The gateway admits visitors to Taskboard and the provider verifies their accounts. Taskboard requires a matching membership for all ledger access. The existing shared CLI uses the Raft adapter.
 
-From a ticket you own, you can send a nonblocking **Question** or **FYI** to another admitted member of the same board who can see that ticket. Select the recipient in **Send Needs You ask**. The picker shows an account reference beside each name so you can distinguish people who share a name. Questions, FYIs, and browser notifications follow the recipient’s saved delivery preferences.
+Use a signed client to send a **Question** or **FYI** from a ticket you own to another admitted member who can see that ticket. Questions, FYIs, and browser notifications follow the recipient’s saved delivery preferences. Signed-in recipients can answer Questions in the browser.
 
 An operator with access to the ledger can grant or revoke access using the exact subject from the issuer. New subjects receive a stable account key. To retain existing ownership and history, verify the operator's association with a human and add `--ledger-key "<existing key>"` when admitting that subject.
 
@@ -1129,8 +1129,8 @@ can carry over from before the window. Coverage and example links describe
 the measured records. Missing and same-second endpoints leave the elapsed
 time unknown. A recorded completion can describe work performed earlier.
 
-Ticket owners can send a linked ask to an eligible agent through **Ask an agent**
-on the ticket, the signed `peer-ask` action, `tasks peer-ask create`,
+Ticket owners can send a linked ask to an eligible agent through the signed
+`peer-ask` action, `tasks peer-ask create`,
 or MCP's `taskboard_ask_agent`. Eligible agents can send an ordinary ask to
 themselves. In **Reports → Peer Asks**, these requests show one participant. A linked
 independent review still requires another agent. Supply an optional `title` (`--title` in
