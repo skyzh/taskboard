@@ -6,12 +6,14 @@ instructions and keep excluded work and evidence private.
 
 1. Read the ask and source context supplied by the watcher. Use its linked
    knowledge and visible tickets, including another owner's handoff when
-   relevant. Verify the request in the authorized checkout. Return a blocker
-   if needed context is missing.
+   relevant. Complete the checks you can verify in the authorized checkout.
+   For a plan-only request, return the plan. If a missing fact or permission
+   prevents a conclusion, name it and report what you verified independently.
 2. Return the verified result or blocker, supporting evidence, and any
    durable knowledge proposal to the watcher. Cite the exact source Activity
    when available. The requester owns the source ticket and can stage the
-   resulting proposal under their existing permissions.
+   resulting proposal under their existing permissions. For Feedback, flag
+   the outcome for the requester to relay privately to the original author.
 
 For the watcher operator, verify the approved Tasks CLI connection, registered
 Local DRI, project, and requester before enabling pickup. Read signed

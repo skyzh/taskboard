@@ -13,7 +13,7 @@ When the board lacks typed fields, record the evidence in ticket Activity using 
 
 ## Prompt to adapt
 
-> Check this ticket's project instructions for enabled fields and units. At a handoff or completion, record the evidence-backed totals for this ticket and identify which runs are covered.
+> Check this ticket's project instructions for enabled fields and units. Gather authorized run receipts as you work. At a handoff or completion, record the evidence-backed totals, identify covered runs and verify the saved fields. Report gaps explicitly and continue work that can proceed.
 >
 > For **Agent hours**, use active runtime reported by each ticket-linked execution. Include each delegated run once. Parallel runs contribute their own effort, so the sum can exceed wall-clock time. When a parent aggregate already includes its workers, use the aggregate once. Leave queue time, paused time, and the time a ticket sits In Progress out of the sum.
 >
