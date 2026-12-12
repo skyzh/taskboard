@@ -1548,8 +1548,11 @@ def change_task(db, args, links, *, automation=None):
                 raise ValueError("This goal is parked until its next configured Review.")
     if args.command in ("start", "update"):
         change_checklist(db, args.id, args.checklist_step, args.start_check, args.check, actor=args.by, state=state)
-    elif args.command == "done" and args.check:
-        change_checklist(db, args.id, (), (), args.check, actor=args.by, state=state)
+    elif args.command == "done":
+        if confirm := getattr(args, "confirm_done", None):
+            verification_context.update(confirm(db, task, args))
+        if args.check:
+            change_checklist(db, args.id, (), (), args.check, actor=args.by, state=state)
     if args.command == "decide":
         requested = args.request_id
         if requested is not None and requested != task["event_id"]:

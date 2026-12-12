@@ -13,6 +13,7 @@ from taskboard_client import SharedBoard, SharedFeedbackError, SharedReadError
 from taskboard_client import project_access, relationships
 from taskboard_client.connection import is_stable_person_id
 from taskboard_client.direct import DirectBoard
+from taskboard_client.wake_text import EXECUTION_DELEGATION, FOLLOW_THROUGH
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
 
 
@@ -123,6 +124,7 @@ def build_server(board: SharedBoard) -> MCPServer:
             "Check taskboard_context for your signed identity, then choose work with "
             "taskboard_next, taskboard_queue, or taskboard_reviews. "
             "Read taskboard_field_guidance for the project's Checkpoint, End task and Knowledge prompts. "
+            f"{FOLLOW_THROUGH} {EXECUTION_DELEGATION} "
             "A Local DRI defaults to its registered project. Use taskboard_projects to find accessible projects. "
             "Run ./tasks --shared capabilities for additional shared CLI actions."
         ),
@@ -912,8 +914,9 @@ def build_server(board: SharedBoard) -> MCPServer:
         steps: list[str] | None = None, started: list[int] | None = None, checked: list[int] | None = None,
         url: str | None = None, label: str | None = None,
         eta: str | None = None, clear_eta: bool = False,
+        verified_by: str | None = None, remaining: str | None = None,
     ) -> dict[str, Any]:
-        return ticket_write("advance-task", id=ticket, transition=transition, note=note, details=details,
+        return ticket_write("advance-task", verified_by=verified_by, remaining=remaining, id=ticket, transition=transition, note=note, details=details,
                             force=force or None, force_reason=force_reason, force_text=force_text or None,
                             force_text_reason=force_text_reason, url=url, label=label,
                             steps=json.dumps(steps) if steps else None, started=json.dumps(started) if started else None,
@@ -1542,12 +1545,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket, note: Note, details: Details | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
         force_text_reason: ForceTextReason | None = None,
-        checked: ChecklistChecked | None = None,
+        checked: ChecklistChecked | None = None, verified_by: str | None = None, remaining: str | None = None,
     ) -> dict[str, Any]:
-        """Complete an in-progress ticket and record the outcome, optionally marking checklist steps complete."""
+        """Complete the requested outcome. Give verification and remaining work when the project asks for evidence."""
         return advance(ticket, "done", note, details, force=force, force_reason=force_reason, force_text=force_text,
-        force_text_reason=force_text_reason,
-                       checked=checked)
+                       force_text_reason=force_text_reason, checked=checked, verified_by=verified_by, remaining=remaining)
 
     @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False))
     def taskboard_close(

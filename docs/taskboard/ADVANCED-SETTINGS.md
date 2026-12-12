@@ -21,6 +21,24 @@ Signed clients can read `/api/v1/raft/project-advanced-settings?project=T`. A ma
 
 On upgrade, the original `writing_recommendation` remains the ticket setting. The separate Knowledge setting is `knowledge_writing_recommendation`. Saved Ask lookbacks, including Lifetime, keep their values. The board converts saved `max_park_days` to hours at 24 hours per day. Clients should read and send `max_park_hours` for exact values. If an older day limit converts to more hours than a JSON number can represent safely across clients, the API uses an exact decimal string. A client can echo the string unchanged or replace it with a supported numeric limit. Legacy settings reads include the previous day field rounded up to the next whole day. Echoing the rounded value leaves the exact hourly cap in place.
 
+## Agent Done evidence
+
+The API setting `done_evidence_advisory` defaults to false in existing and new projects. It applies to agent Done submissions through the signed service. Human completion, offline commands and closing unfinished work are unchanged.
+
+After deploying the server, update agent clients. To opt in only Project T, a project manager reads `project-advanced-settings` with `project=T`, copies the returned settings and changes only `done_evidence_advisory` to true. Send the complete settings with the same project and revision to `set-project-advanced-settings`. Read the project again and verify the flag and revision. Check a second project's unchanged value. Roll back by repeating this procedure with false at the latest revision. If the revision changed, reload before editing. No schedule or database migration is needed.
+
+Use the Done note to say which requested outcome is complete. Give the check and result in `verified_by` and list unfinished work and its next owner in `remaining`, or write “None”. For example:
+
+```sh
+./tasks --shared done T-123 "Delivered the requested proposal." \
+  --verified-by "Compared both options with the signed requirements." \
+  --remaining "Implementation is assigned to Avery on T-124."
+```
+
+Missing fields, unanswered Asks sent by the agent on this ticket, outstanding worker handoffs or checklist steps left open after this submission trigger `DONE_EVIDENCE_REQUIRED`. The rejected attempt saves nothing. If delivery is still in scope, keep the ticket open. For a completed narrower scope, record why with `--force --force-reason "Only the proposal was requested. Avery owns T-124."` or `force=true` with `force_reason`. The reason does not grant access or bypass mandatory completion verification. The advisory checks supplied fields and known open work. Agents must still judge whether the evidence proves the outcome.
+
+Verify the saved Done event in Activity or read `task.context.done_evidence` with `./tasks --shared show T-123 --json`. After a lost reply, inspect the saved event before retrying.
+
 ## Configure Park and Waiting reviews
 
 In Advanced Settings, set the Park advisory and fallback Waiting review to the number of hours your project uses. Leave either field blank to disable that setting. Save and reopen the panel to verify the effective values. Managers can also read back the saved revision and settings with the signed project settings action.

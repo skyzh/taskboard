@@ -35,6 +35,8 @@ import test_tasks_service as service
 
 class InboxBatchTest(service.BackendTestCase):
     sqlite_only = {
+        "test_unchanged_ready_samples_presence_until_eligible_then_reselects":
+            "Uses the managed worker with its locked SQLite journal and board file.",
         "test_scheduled_scope_delivers_new_quiet_work_after_skipping_unchanged_poll":
             "Exercises the native worker with a locked SQLite sender journal and board file.",
         "test_scope_sends_ready_backlog_cue_while_recipient_is_working":
@@ -438,6 +440,47 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertIn(next_ready["task"], json.loads(self.wire[-1])["summary"])
         self.assertEqual(fixture.board.invoke("open-ready-wake", {"wake_member": f"{third}:000000"}, write=True)
                          ["work"]["key"], ready["task"])
+
+    def test_unchanged_ready_samples_presence_until_eligible_then_reselects(self):
+        fixture = self.fixture
+        self.origin = fixture.now = int(self.origin // 60) * 60
+        ready = fixture.create()
+        enrollment = Enrollment(fixture.identity.subject, fixture.scope.project, fixture.state,
+                                "fixture-client", None, True, True, board_wide=True)
+        samples = []
+        counts = SchedulerCounts()
+        clock = lambda: fixture.now
+        schedule = SenderSchedule(10, clock=clock, wall=clock, counts=counts)
+        stop, report = Mock(), Mock()
+        stop.is_set.side_effect = lambda: fixture.now >= self.origin + 100
+
+        def advance(seconds):
+            fixture.now += seconds
+
+        def presence():
+            offset = fixture.now - self.origin
+            samples.append(offset)
+            return "unknown" if offset < 60 else "idle"
+
+        stop.wait.side_effect = advance
+        with (
+            patch("taskboard_server.managed_ready_service._recipient_status", return_value=presence),
+            patch("taskboard_server.managed_ready_service.monotonic", clock),
+            patch("taskboard_server.managed_ready_service.ManagedReadySender",
+                  side_effect=lambda *args, **kw: ManagedReadySender(*args, **kw, clock=clock)),
+        ):
+            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+                       report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule)
+
+        self.assertEqual([call.args[0] for call in report.call_args_list],
+                         ["starting"] + ["awaiting_idle"] * 9 + ["accepted"])
+        self.assertEqual(samples, [*range(0, 100, 10), 90])
+        self.assertEqual(len(self.wire), 1)
+        receipt, = fixture.board.invoke("my-ready-wake-history", {"project": "T", "id": ready["task"]})["items"]
+        self.assertEqual(receipt["source_event_id"], ready["event"])
+        # Initial selection, minute reconciliation, then immediate eligibility.
+        events = counts.snapshot()["events"]
+        self.assertEqual((events["ticks"], events.get("skips", 0)), (3, 7))
 
     def test_scheduled_scope_delivers_new_quiet_work_after_skipping_unchanged_poll(self):
         fixture = self.fixture

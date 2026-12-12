@@ -7,6 +7,8 @@ description: Implement, test, or review changes to the Taskboard source reposito
 
 Work in the Taskboard checkout. Start with the ticket's expected behavior and the current implementation. Read [Contributing](../../CONTRIBUTING.md) for setup, the required checks, and the pull request checklist. Use [Building Taskboard](../../docs/taskboard/BUILDING.md) for shared service changes and release verification.
 
+For an explicit plan-only request, deliver the design and verification plan without changing code. For an implementation request, reproduce the issue, fix it, and verify the result. Delegate independent fixture or compatibility work in parallel when available. Follow CI and review through the authorized merge, then verify any requested release with its operator.
+
 ## Reuse the existing workflow
 
 Trace the closest existing action from its source record through the service and each affected client. Reuse or extend the existing path when it meets the ticket's requirements. If a separate path is needed, record the concrete requirement the existing path cannot meet.
