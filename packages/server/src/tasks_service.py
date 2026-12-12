@@ -415,7 +415,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     if "started_event_id" not in wait_columns:
         db.execute("ALTER TABLE attention_wait_links ADD COLUMN started_event_id INTEGER REFERENCES events (id)")
     db.execute("CREATE INDEX IF NOT EXISTS attention_wait_event ON attention_wait_links (event_id)")
-    db.execute("CREATE INDEX IF NOT EXISTS events_action ON events (action, id)")
     if not isinstance(db, tasks_storage.Postgres):
         # The combined active report visits each owner's tasks before reading their outcomes.
         db.execute(
