@@ -3,8 +3,8 @@ import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.js
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
-  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus, TaskLink, WorkerResult,
-  eventHref, ownerHref, profileName, taskHref, taskLabel,
+  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
+  RetainedReadStatus, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
 import { goalsHref, goalTicketHref, projectHref } from './projectScope.js'
@@ -528,7 +528,28 @@ function OtherProjectRequests({ count }) {
   )
 }
 
-function TeamAsksSection({ project, revision }) {
+class TeamAsksPanel extends React.Component {
+  section = React.createRef()
+
+  getSnapshotBeforeUpdate(previousProps) {
+    return !previousProps.hidden && this.props.hidden && this.section.current?.contains(document.activeElement)
+  }
+
+  componentDidUpdate(_previousProps, _previousState, hadFocus) {
+    if (hadFocus && document.activeElement === document.body) {
+      this.props.returnFocus.current?.focus({ preventScroll: true })
+    }
+  }
+
+  render() {
+    if (this.props.hidden) return null
+    return <section ref={this.section} className="reports-needs-you" aria-labelledby="reports-team-asks-title">
+      {this.props.children}
+    </section>
+  }
+}
+
+function TeamAsksSection({ project, revision, returnFocus }) {
   const page = useLoadedPages('/notifications/team-asks', { ...(project ? { project } : { scope: 'all' }),
     state: 'open', count: 'true' }, revision, { limit: 3, keepErrorWhilePending: true })
   const items = page.data?.items
@@ -545,14 +566,20 @@ function TeamAsksSection({ project, revision }) {
     retryFocus.current = document.activeElement
     page.retry()
   }
-  return <section className="reports-needs-you" aria-labelledby="reports-team-asks-title">
+  const failure = page.error ?? page.retryError
+  const empty = items?.length === 0 && !failure
+  const populated = items?.length > 0
+
+  return <TeamAsksPanel hidden={empty} returnFocus={returnFocus}>
     <div className="needs-you-heading">
       <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
-      {Number.isInteger(page.data?.actionable_count) && <span>{page.data.actionable_count} open</span>}
       <BoardLink href={projectHref('#inbox?type=question&audience=team', project || 'all')}>View team asks</BoardLink>
+      {populated && <RetainedReadStatus message="Couldn’t refresh Team asks." failed={Boolean(failure)}
+        pending={page.pending} retry={retry}>
+        {Number.isInteger(page.data?.actionable_count) && `${page.data.actionable_count} open`}
+      </RetainedReadStatus>}
     </div>
-    {items?.length === 0 && <p className="section-message">No open Team requests.</p>}
-    {items?.length > 0 && <ul role="list">
+    {populated && <ul role="list">
       {items.map(({ item, effective_priority: priority }) => <li key={item.id}>
         <BoardLink href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}>
           <span className="team-ask-preview">
@@ -570,11 +597,11 @@ function TeamAsksSection({ project, revision }) {
         </BoardLink>
       </li>)}
     </ul>}
-    <ResourceStatus resource={{ ...page, retry }} label="team asks" />
-  </section>
+    {!populated && <ResourceStatus resource={{ ...page, retry }} label="team asks" />}
+  </TeamAsksPanel>
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, teamAsks }) {
+function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
@@ -667,7 +694,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
         {(showNeedsYou || otherProjectRequestCount > 0) &&
           <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
             otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} teamAsks={teamAsks} />}
-        {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} />}
+        {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl} />}
       </div>
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
@@ -697,6 +724,7 @@ export default function Reports({
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const reportProps = { revision, viewer, view, hideRequests, teamAsks }
   const heading = useRef(null)
+  const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports reports-summary" aria-labelledby="reports">
@@ -704,11 +732,11 @@ export default function Reports({
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
-          options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} />
+          options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} selectedRef={assigneeControl} />
         {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
       </ReportsHeading>
       <ProjectReports key={`${viewer?.id ?? ''}:${projects ? 'all' : project}`} {...reportProps}
-        project={projects ? undefined : project} projectNames={projectNames} heading={heading} />
+        project={projects ? undefined : project} projectNames={projectNames} heading={heading} assigneeControl={assigneeControl} />
     </section>
   )
 }
