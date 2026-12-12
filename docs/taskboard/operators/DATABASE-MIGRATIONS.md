@@ -155,6 +155,14 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Before deploying `0009_events_action`, rehearse rollback on a disposable
+copy with the compatible build targeting `0008_relationship_kinds`. Check
+that both automatic and validate-only startup preserve the recorded
+`0009_events_action` revision and can read the same signed ticket. The
+rollback build requires the existing nonunique `events_action` index on
+`events (action, id)` and the preceding schema. If either is missing or
+incompatible, restore the pre-upgrade backup before using an older build.
+
 Project postboards add their own tables in the existing startup transaction.
 The tables preserve the project opt-in and revision history during database
 backup and SQLite-to-PostgreSQL snapshot import. The postboard tables do not
