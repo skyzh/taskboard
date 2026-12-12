@@ -528,6 +528,27 @@ function OtherProjectRequests({ count }) {
   )
 }
 
+class TeamAsksPanel extends React.Component {
+  section = React.createRef()
+
+  getSnapshotBeforeUpdate(previousProps) {
+    return !previousProps.hidden && this.props.hidden && this.section.current?.contains(document.activeElement)
+  }
+
+  componentDidUpdate(_previousProps, _previousState, hadFocus) {
+    if (hadFocus && document.activeElement === document.body) {
+      this.props.returnFocus.current?.focus({ preventScroll: true })
+    }
+  }
+
+  render() {
+    if (this.props.hidden) return null
+    return <section ref={this.section} className="reports-needs-you" aria-labelledby="reports-team-asks-title">
+      {this.props.children}
+    </section>
+  }
+}
+
 function TeamAsksSection({ project, revision, returnFocus }) {
   const page = useLoadedPages('/notifications/team-asks', { ...(project ? { project } : { scope: 'all' }),
     state: 'open', count: 'true' }, revision, { limit: 3, keepErrorWhilePending: true })
@@ -537,17 +558,17 @@ function TeamAsksSection({ project, revision, returnFocus }) {
   useLayoutEffect(() => {
     if (page.pending || !retryFocus.current) return
     if (!retryFocus.current.isConnected && document.activeElement === document.body) {
-      (heading.current || returnFocus?.current)?.focus({ preventScroll: true })
+      heading.current?.focus({ preventScroll: true })
     }
     retryFocus.current = null
-  }, [page.pending, returnFocus])
+  }, [page.pending])
   function retry() {
     retryFocus.current = document.activeElement
     page.retry()
   }
-  if (items?.length === 0 && !page.error && !page.retryError) return null
+  const empty = items?.length === 0 && !page.error && !page.retryError
 
-  return <section className="reports-needs-you" aria-labelledby="reports-team-asks-title">
+  return <TeamAsksPanel hidden={empty} returnFocus={returnFocus}>
     <div className="needs-you-heading">
       <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
       {Number.isInteger(page.data?.actionable_count) && <span>{page.data.actionable_count} open</span>}
@@ -572,10 +593,10 @@ function TeamAsksSection({ project, revision, returnFocus }) {
       </li>)}
     </ul>}
     <ResourceStatus resource={{ ...page, retry }} label="team asks" />
-  </section>
+  </TeamAsksPanel>
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, teamAsks }) {
+function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
@@ -668,7 +689,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
         {(showNeedsYou || otherProjectRequestCount > 0) &&
           <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
             otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} teamAsks={teamAsks} />}
-        {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} returnFocus={heading} />}
+        {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl} />}
       </div>
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
@@ -698,6 +719,7 @@ export default function Reports({
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const reportProps = { revision, viewer, view, hideRequests, teamAsks }
   const heading = useRef(null)
+  const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports reports-summary" aria-labelledby="reports">
@@ -705,11 +727,11 @@ export default function Reports({
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
-          options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} />
+          options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} selectedRef={assigneeControl} />
         {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
       </ReportsHeading>
       <ProjectReports key={`${viewer?.id ?? ''}:${projects ? 'all' : project}`} {...reportProps}
-        project={projects ? undefined : project} projectNames={projectNames} heading={heading} />
+        project={projects ? undefined : project} projectNames={projectNames} heading={heading} assigneeControl={assigneeControl} />
     </section>
   )
 }
