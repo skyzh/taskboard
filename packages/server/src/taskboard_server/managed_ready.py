@@ -72,10 +72,11 @@ IDLE_RECOVERY_PROFILES = {"balanced": 300, "early": 180, "patient": 600}
 class SampledIdleGate:
     """Process-local eligibility from observed recipient activity."""
 
-    def __init__(self, read_status, *, clock=monotonic, include_boundary=False):
+    def __init__(self, read_status, *, clock=monotonic, include_boundary=False, allow_online=False):
         self.read_status = read_status
         self.clock = clock
         self.include_boundary = include_boundary
+        self.allow_online = allow_online
         self.reset()
 
     def reset(self):
@@ -98,7 +99,9 @@ class SampledIdleGate:
             elif current != self.status or missed_poll:
                 self.first_observed = sampled_at
             self.status = current
-        if self.first_observed is None or self.status != status:
+        if self.first_observed is None:
+            return False
+        if self.status != status and not (self.allow_online and status == "idle" and self.status == "online"):
             return False
         if first_sample:
             return True

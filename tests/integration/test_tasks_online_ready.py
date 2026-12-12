@@ -5,12 +5,13 @@ from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import subprocess
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from taskboard_server.managed_ready import OnlineReadyTrial, SampledIdleGate
 from taskboard_server import managed_ready_operator as operator
-from taskboard_server.managed_ready_service import _config, _worker_observation
+from taskboard_server.managed_ready_service import _config, _delivery_gate, _worker_observation
 import tasks_app_wake_activity as activity
 from tasks_storage import open_sqlite, table_columns, write
 from tasks_wake_members import member_id
@@ -135,6 +136,49 @@ class BareOnlineReplay(service.BackendTestCase):
         by_event = {row["source_event"]: row for row in self.members(key) if row["kind"] == "ready"}
         for expected in (ready, returned):
             self.assertEqual(by_event[expected["event"]]["ticket"], expected["task"])
+
+    def service_gate(self):
+        db = self.enterContext(closing(self.fixture.service.connect()))
+        self.harness.gate = _delivery_gate(db, self.fixture.identity,
+                                           SimpleNamespace(board_wide=True, online_ready=None))
+        self.harness.gate.clock = lambda: self.fixture.now - self.harness.origin
+
+    def test_managed_online_wake_records_real_presence_and_start(self):
+        self.service_gate()
+        ready = self.fixture.create()
+        self.waiting(0, 10, 20)
+        status, key = self.poll(30)
+        self.assertEqual(status, "accepted")
+        reference = member_id(key, 0)
+        self.signed("open-ready-wake", {"wake_member": reference}, write=True)
+        started = self.start(ready["task"], wake_member=reference)
+        history, = self.signed("my-ready-wake-history", {"id": ready["task"], "project": "T"})["items"]
+        self.assertEqual((history["presence_gate"], history["source_event_id"], history["start_event_id"]),
+                         ("online", ready["event"], started["start_event_id"]))
+        for offset in (40, 50, 60, 70):
+            self.poll(offset)
+        self.assertEqual(len(self.harness.wire), 1)
+
+    def test_managed_online_rechecks_before_dispatch_and_recovers_on_idle(self):
+        self.service_gate()
+        self.fixture.create()
+        self.waiting(0, 10, 20)
+        self.fixture.provider.on_exchange = lambda: setattr(self, "status", WORKING)
+        self.assertEqual(self.poll(30)[0], "awaiting_idle")
+        self.fixture.provider.on_exchange = lambda: None
+        for offset, state in enumerate((WORKING, BARE + ": Thinking", BARE + ": Error", OFFLINE,
+                                        BARE + ": Unknown", "Status: inactive; online"), 4):
+            self.status = state
+            self.waiting(offset * 10)
+        self.status = BARE
+        self.fail_read = True
+        self.waiting(100)
+        self.fail_read = False
+        self.status = IDLE
+        self.waiting(110, 120, 130)
+        self.assertEqual(self.harness.wire, [])
+        self.assertEqual(self.poll(140)[0], "accepted")
+        self.assertEqual(len(self.harness.wire), 1)
 
     def test_current_sender_waits_under_sustained_bare_online(self):
         ready = self.fixture.create()

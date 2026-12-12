@@ -150,6 +150,15 @@ def _config(path):
     return ledger, _uuid(data["server"]), slug, scopes
 
 
+def _delivery_gate(db, identity, enrolled):
+    # Explicit trials retain their signed revision, expiry and ticket-only path.
+    return SampledIdleGate(
+        _recipient_status(db, identity, allow_online=enrolled.board_wide),
+        clock=monotonic, include_boundary=True,
+        allow_online=enrolled.board_wide and enrolled.online_ready is None,
+    )
+
+
 def _observed_at():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -257,10 +266,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             failure_reason = "sender_setup_failed"
             if not enrolled.board_wide:
                 _operator_delivery_status(db, state, scope, resume=False)
-            gate = SampledIdleGate(
-                _recipient_status(db, identity, allow_online=enrolled.online_ready is not None),
-                clock=monotonic, include_boundary=True,
-            )
+            gate = _delivery_gate(db, identity, enrolled)
             secret = slot_secret if enrolled.secret is None else _read_token(_private_file(enrolled.secret))
             grant = ManagedReadyGrant(enrolled.client, secret, server_slug=slug, identity=identity, transport=transport)
             del secret
