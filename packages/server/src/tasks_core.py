@@ -3314,6 +3314,11 @@ def save_task(db, path, args, links, *, committed_events=None):
                     result["project"] = project
                 elif released := release_due_deferrals(db, as_of):
                     result["released_deferrals"] = released
+            if project is None and not args.deferrals_only and tasks_storage.has_table(db, "board_settings"):
+                from taskboard_server import self_diagnostics
+
+                if investigations := self_diagnostics.tick(db, as_of, touched_projects):
+                    result["diagnostics"] = investigations
             for reference in result.get("released_deferrals", ()):
                 touched_projects.add(projects.identifier(reference)[0])
             import tasks_resources
