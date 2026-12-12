@@ -1,6 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { request, useResource } from './data.js'
-import { RetainedReadStatus, Timestamp, profileName } from './shared.jsx'
+import { RetainedReadStatus, useSectionRetry, Timestamp, profileName } from './shared.jsx'
 
 const storageUnavailable = 'attachment_storage_unavailable'
 const attachmentsDisabled = 'attachments_disabled'
@@ -16,8 +16,7 @@ export default function TicketAttachments({ ticket, revision, readOnly, onChange
   const path = `/tasks/${encodeURIComponent(ticket)}/attachments`
   const list = useResource(path, revision, { localErrorCode: storageUnavailable })
   const input = useRef(null)
-  const heading = useRef(null)
-  const retryFocus = useRef(null)
+  const { heading, retry } = useSectionRetry(list)
   const [selection, setSelection] = useState(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -33,19 +32,6 @@ export default function TicketAttachments({ ticket, revision, readOnly, onChange
       setConfirming(null)
     }
   }, [readOnly])
-
-  useLayoutEffect(() => {
-    if (list.pending || !retryFocus.current) return
-    if (!retryFocus.current.isConnected && document.activeElement === document.body) {
-      heading.current?.focus({ preventScroll: true })
-    }
-    retryFocus.current = null
-  }, [list.pending])
-
-  function retry() {
-    retryFocus.current = document.activeElement
-    list.retry()
-  }
 
   function select(file) {
     setSelection(file ? { file, id: crypto.randomUUID() } : null)
