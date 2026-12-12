@@ -2176,7 +2176,7 @@ def create_app(
                    and not local_readonly and not marketplace
                    and projects.archived_at(connection, projects.row_project(task)) is None
                    and not knowledge_records.is_archived(connection, task["id"]))
-        return tasks_feedback.detail(connection, task, can_submit=allowed)
+        return tasks_feedback.detail(connection, task, base, can_submit=allowed)
 
     def feedback_action(actor, number, data, *, configure=False):
         import tasks_feedback
@@ -2207,7 +2207,7 @@ def create_app(
             if request_key is None:
                 raise RequestError("Provide a stable request key for feedback.")
             try:
-                return tasks_feedback.submit(connection, task, key, answer, request_key)
+                return tasks_feedback.submit(connection, task, key, answer, request_key, base)
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
 
