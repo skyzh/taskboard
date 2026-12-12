@@ -1,10 +1,4 @@
 .team-briefing { overflow-wrap: anywhere; }
-.team-briefing > .task-row-heading > a {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
 .briefing-more { margin-block-start: .65rem; }
 .team-briefing h3 { margin: 1.25rem 0 .35rem; font-size: 1rem; }
 .team-briefing summary { padding-block: .65rem; cursor: pointer; }
@@ -25,3 +19,21 @@
 @media (max-width: 40rem) {
   .briefing-row { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
 }
+.team-briefing .working-now { border: 0; }
+.working-now summary { width: fit-content; background: #14816316; color: var(--text); padding: .4rem .8rem; border-radius: 2rem; }
+.handoff { padding: 1rem; margin-block: .75rem; border: 1px solid var(--line); border-radius: 1rem; }
+.handoff h3 { margin-block: .35rem; font-size: 1.15rem; }
+.handoff p { margin: .4rem 0 0; }
+.handoff .handoff-track { margin-block: 1rem; display: flex; flex-wrap: wrap; gap: .75rem; list-style: none; padding: 0; }
+.handoff-track li { flex: 1 1 6rem; min-width: 0; border-top: 2px solid var(--line); }
+.handoff-track li > * { display: grid; justify-items: center; gap: .25rem; padding-block: .65rem; text-align: center; font-size: .85rem; }
+.handoff-track li > a { text-decoration: none; }
+.handoff-track li > a:hover strong { text-decoration: underline; }
+.handoff-track time { color: var(--muted); font-size: .75rem; }
+.handoff-track [aria-current] { border-color: #3777d6; background: #3777d60d; }
+.handoff-nav { display: flex; align-items: center; justify-content: center; gap: 1rem; margin-bottom: .75rem; }
+.handoff-nav button { min-width: 44px; min-height: 44px; font-size: 1.35rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .handoff-track .live .assignee-avatar { animation: handoff-pulse 2s ease-out infinite; }
+}
+@keyframes handoff-pulse { from { box-shadow: 0 0 0 0 #3777d666; } to { box-shadow: 0 0 0 8px transparent; } }

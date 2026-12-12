@@ -5321,20 +5321,28 @@ test('Team briefing preserves scoped ordering, answer links, ties and separate w
   try {
     const html = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
     const [preview, more] = html.split('<details class="briefing-more"><summary>More</summary>')
-    assert.match(preview, /task-row-heading.*#task-T-90\?project=T.*Review change.*Avery.*Tied/)
-    assert.doesNotMatch(preview, /T-2|Ship now|Check the diff|Urgent|Delivery|Observed/)
-    assert.match(more, /Partial coverage.*Needs you.*Ship now.*Nonblocking questions.*Any suggestions/)
+    assert.match(preview, /Needs you · Unknown.*Next ranked Goal · Unknown/)
+    assert.doesNotMatch(preview, /T-90|T-2|Ship now|Check the diff|Urgent/)
+    assert.match(more, /Partial coverage.*Decisions.*Ship now.*Nonblocking questions.*Any suggestions/)
+    data.handoffs = [{ ...next, rank: 1, goal_ticket: 'T-10', goal_title: 'Release', tied: true,
+      stage: 'review', next_step: 'Verify the build', stages: [{ stage: 'review', owner: 'Avery', event_id: 42 }] }]
+    data.needs_you = { status: 'available', items: [{ ...data.decisions[0], kind: 'decision' }] }
+    data.working = { status: 'available', items: [{ owner: 'Avery', observed_at: data.observed_at }] }
+    const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })).split('briefing-more')[0]
+    assert.match(card, /1 working.*Needs you · 1.*decision-request=3.*Ship now.*Rank 1 · Tied.*T-10.*T-2.*#event-42-log.*Verify the build/)
+    assert.doesNotMatch(card, /Replay|Check the diff/)
+    data.handoffs = []
     assert.match(html, /#task-T-90\?decision-scope=T&amp;decision-request=3/)
     assert.match(html, /#task-T-2\?attention-request=4&amp;decision-scope=T/)
     assert.match(html, /Next across the team.*Order unset.*T-90.*Check the diff.*Urgent.*T-43.*1 more.*T-2/)
     assert.match(html, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
     assert.match(html, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
-    assert.match(empty, /No next task.*<summary>More<.*All projects.*No actions or waits/)
+    assert.match(empty, /Next ranked Goal · Unknown.*<summary>More<.*All projects.*No actions or waits/)
     data.actions = []
     assert.match(renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })),
-      /No next task in the available records.*<summary>More.*Needs you/)
-    assert.doesNotMatch(empty, /Needs you|Avery|Coming up/)
+      /Next ranked Goal · Unknown.*<summary>More.*Decisions/)
+    assert.doesNotMatch(empty, /Ship now|Avery|Coming up/)
   } finally {
     delete fixture.resources[path]
     delete fixture.resources[all]

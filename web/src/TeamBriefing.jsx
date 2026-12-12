@@ -1,4 +1,5 @@
 import React from 'react'
+import Handoffs from './Handoffs.jsx'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
@@ -86,20 +87,13 @@ function Delivery({ delivery, project }) {
 export default function TeamBriefing({ revision, project, projects, enabled = true }) {
   const resource = useResource(enabled ? queryPath('/team-briefing', projectFilters(project)) : null, revision)
   const { data } = resource
-  const next = data?.actions[0]
   const { formatTimestamp } = useTimeZone()
   return <section className="feed-section team-briefing" aria-labelledby="briefing-title">
     <h2 id="briefing-title" tabIndex={-1}>Team briefing</h2>
     <ResourceStatus resource={resource} label="team briefing" />
     {data && <>
-      {next ? <div className="task-row-heading">
-        <TaskLink reference={next.ticket} title={next.title}
-          detailHref={projectHref(taskHref(undefined, next.ticket), project || 'all')} />
-        <div className="task-row-meta">
-          <span>{profileName(next.owner, next.owner_profile) || 'Unassigned'}</span>
-          {next.order_unset && <span>Tied for next</span>}
-        </div>
-      </div> : <p>{data.partial ? 'No next task in the available records.' : 'No next task.'}</p>}
+      <Handoffs key={project} data={data} project={project} />
+      <Delivery delivery={data.delivery} project={project} />
       <details className="briefing-more">
         <summary>More</summary>
         <div className="briefing-note">
@@ -107,8 +101,7 @@ export default function TeamBriefing({ revision, project, projects, enabled = tr
           <time dateTime={data.observed_at}>{formatTimestamp(data.observed_at)}</time>
           {' · '}{data.partial ? 'Partial coverage' : 'Complete coverage'}
         </div>
-        <Delivery delivery={data.delivery} project={project} />
-        <Rows title="Needs you" items={data.decisions} project={project} decision />
+        <Rows title="Decisions" items={data.decisions} project={project} decision />
         <Rows title="Nonblocking questions" items={data.questions} project={project} />
         <Rows title="Next across the team" items={data.actions} project={project} />
         {data.owners.length > 0 && <h3>Now and next by owner</h3>}
