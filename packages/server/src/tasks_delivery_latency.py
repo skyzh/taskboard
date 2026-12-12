@@ -134,13 +134,12 @@ def _external_ready(db, bounds, project, principal, shared):
     if not has_table(db, "external_wake_reports"):
         return ()
     scope, args = _scope(db, "report.project", "report.recipient", project, principal, shared)
-    carrier = "'external'" if shared else "report.carrier"
     at = "COALESCE(report.acceptance_at, report.delivery_at)"
     observed = event_time_sql(at)
     return db.execute(
         f"""
         SELECT report.project, report.recipient, 'ready' AS kind,
-               'ready:' || CAST(source.id AS TEXT) AS cue, {carrier} AS carrier,
+               'ready:' || CAST(source.id AS TEXT) AS cue, report.carrier,
                COALESCE(report.acceptance, 'unknown') AS acceptance,
                {at} AS observed_at, source.at AS eligible_at,
                NULL AS pickup_at, report.delivery_at AS delivered_at, 0 AS suppressed, 0 AS fallback
@@ -219,12 +218,15 @@ def snapshot(db, start, end, *, project, principal, shared=False):
     cutoff = _time(end)
     cues = {}
     for source in (_app_members, _legacy_ready, _external_ready, _legacy_goals):
+        shared_external = shared and source is _external_ready
         for row in source(db, bounds, project, principal, shared):
-            key = tuple(row[field] for field in ("project", "recipient", "kind", "cue", "carrier"))
+            # Keep the source carrier through retry deduplication before grouping the response.
+            group_carrier = "external" if shared_external else row["carrier"]
+            key = (row["project"], row["recipient"], row["kind"], row["cue"], row["carrier"], group_carrier)
             cues.setdefault(key, []).append(row)
 
     groups = {}
-    for (_, _, kind, _, carrier), observations in cues.items():
+    for (_, _, kind, _, _, carrier), observations in cues.items():
         group = groups.setdefault((carrier, kind), {
             "carrier": carrier, "kind": kind, "cues": 0, "suppressed": 0, "delivery_observed": 0,
             "acceptance": dict.fromkeys(_ACCEPTANCE, 0),
