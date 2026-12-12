@@ -463,7 +463,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         watches.ensure_reference_schema(db)
         watches.ensure_watch_schema(db)
         workers.ensure_runtime_schema(db)
-        historical_activity.ensure_schema(db)
+        historical_activity.ensure_schema(db, versioned=True)
         db.execute(activity_deletions.SCHEMA)
         db.execute(ledger.WORKER_START_RECEIPT_INDEX)
         profiles.ensure_principals(db, versioned=True)
