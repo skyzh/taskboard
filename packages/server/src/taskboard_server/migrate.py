@@ -15,7 +15,7 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util import CommandError
-from sqlalchemy import BigInteger, Integer, LargeBinary, Text, create_engine, inspect
+from sqlalchemy import BigInteger, Integer, LargeBinary, Text, create_engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
@@ -29,6 +29,7 @@ RECURRING_REVIEW_TICKETS = "0003_recurring_review_tickets"
 AGENT_API_USAGE = "0004_agent_api_usage"
 WATCHED_FYI = "0005_watched_fyi"
 EVENTS_TASK_CURRENT = "0006_events_task_current"
+TASKS_DRI = "0007_tasks_dri"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -287,34 +288,52 @@ def migration_receipt(connection):
     return config, recorded
 
 
+def index_definition(connection, table, name):
+    parameters = {"table": table, "name": name}
+    if connection.dialect.name == "sqlite":
+        return connection.execute(text("""
+            SELECT sql FROM sqlite_schema
+            WHERE type = 'index' AND name = :name AND tbl_name = :table
+        """), parameters).scalar()
+    definition = connection.execute(text("""
+        SELECT pg_get_indexdef(indexes.indexrelid)
+        FROM pg_index AS indexes
+        JOIN pg_class AS index_class ON index_class.oid = indexes.indexrelid
+        WHERE indexes.indrelid = to_regclass(:table) AND index_class.relname = :name
+          AND indexes.indisvalid AND indexes.indisready AND NOT indexes.indisunique
+    """), parameters).scalar()
+    return definition.partition(" USING ")[2] if definition else None
+
+
 def require_current_events_index(connection):
     """Validate the exact index installed by revision 0006."""
-    if connection.dialect.name == "sqlite":
-        definition = connection.exec_driver_sql("""
-            SELECT sql FROM sqlite_schema
-            WHERE type = 'index' AND name = 'events_task_current' AND tbl_name = 'events'
-        """).scalar()
-        expected = "CREATE INDEX events_task_current ON events (task_id, id) WHERE action NOT IN ('source-event', 'log')"
-    else:
-        definition = connection.exec_driver_sql("""
-            SELECT pg_get_indexdef(indexes.indexrelid)
-            FROM pg_index AS indexes
-            JOIN pg_class AS index_class ON index_class.oid = indexes.indexrelid
-            WHERE indexes.indrelid = to_regclass('events') AND index_class.relname = 'events_task_current'
-              AND indexes.indisvalid AND indexes.indisready AND NOT indexes.indisunique
-        """).scalar()
-        if definition is not None:
-            _, _, definition = definition.partition(" USING ")
-        expected = "btree (task_id, id) WHERE (action <> ALL (ARRAY['source-event'::text, 'log'::text]))"
-    if definition != expected:
+    expected = (
+        "CREATE INDEX events_task_current ON events (task_id, id) WHERE action NOT IN ('source-event', 'log')"
+        if connection.dialect.name == "sqlite"
+        else "btree (task_id, id) WHERE (action <> ALL (ARRAY['source-event'::text, 'log'::text]))"
+    )
+    if index_definition(connection, "events", "events_task_current") != expected:
         raise ValueError("Taskboard revision 0006 requires the exact events_task_current index.")
+
+
+def require_tasks_dri_index(connection):
+    """Validate the exact index recorded by the successor revision."""
+    expected = (
+        "CREATE INDEX tasks_dri ON tasks (dri, id)"
+        if connection.dialect.name == "sqlite" else "btree (dri, id)"
+    )
+    if index_definition(connection, "tasks", "tasks_dri") != expected:
+        raise ValueError("Taskboard revision 0007 requires the exact tasks_dri index.")
 
 
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
-    if recorded == EVENTS_TASK_CURRENT and recognized == WATCHED_FYI:
+    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI) and recognized == WATCHED_FYI:
         require_current_events_index(connection)
         recognized = EVENTS_TASK_CURRENT
+    if recorded == TASKS_DRI and recognized == EVENTS_TASK_CURRENT:
+        require_tasks_dri_index(connection)
+        recognized = TASKS_DRI
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -327,6 +346,13 @@ def revision_report(connection):
     return config, schema_report(connection, config, recorded)
 
 
+def compatible_tasks_dri_revision(report):
+    return (
+        report["target_revision"] == EVENTS_TASK_CURRENT
+        and report["recorded_revision"] == report["recognized_revision"] == TASKS_DRI
+    )
+
+
 @contextmanager
 def migration(engine, *, apply=False, prepare=None, timing=None):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
@@ -336,6 +362,10 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
+            # Legacy preparation can create tasks_dri. Do not let it repair an
+            # inconsistent successor receipt before validating the index.
+            if current == TASKS_DRI:
+                require_tasks_dri_index(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -350,12 +380,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             return
 
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
+        applied = current if compatible_tasks_dri_revision(report) else target
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

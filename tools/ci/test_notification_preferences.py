@@ -45,7 +45,7 @@ from test_tasks_knowledge_sweeps import (
 )
 from test_tasks_migrations import (
     reject_incompatible_profile_definition, replay_additive_rollback, replay_events_index_migration, replay_extension_migration,
-    replay_validate_only_startup, replay_versioned_profiles,
+    replay_tasks_dri_rollback, replay_validate_only_startup, replay_versioned_profiles,
 )
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
@@ -842,6 +842,16 @@ class StorageReplayTest(unittest.TestCase):
             return self.postgres_app(dsn, **options)
 
         replay_events_index_migration(self, self.board, restart, engine)
+
+    def test_postgres_rollback_preserves_the_exact_tasks_dri_successor(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+
+        def restart(**options):
+            return self.postgres_app(dsn, **options)
+
+        replay_tasks_dri_rollback(self, self.board, restart, engine)
 
     def test_postgres_extension_revision_chain_preserves_core_and_rolls_back_failure(self):
         dsn = self.postgres_fixture()
