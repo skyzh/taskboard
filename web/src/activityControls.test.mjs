@@ -35,6 +35,7 @@ let AssigneePage
 let assigneeReportSections
 let EventRow
 let progressionRows
+let AssigneeAvatar
 let OutcomeRow
 let Outcomes
 let TeamBriefing
@@ -98,7 +99,7 @@ before(async () => {
         export { default as MyActivity } from './MyActivity.jsx'
         export { default as Knowledge, knowledgeListHref, StageKnowledgeForm, StagedWork } from './Knowledge.jsx'
         export { KnowledgeStageReview } from './KnowledgeMaintenance.jsx'
-        export { signInHref } from './shared.jsx'
+        export { signInHref, AssigneeAvatar } from './shared.jsx'
         export { default as RecordHistory } from './RecordHistory.jsx'
         export { default as TicketDetailNavigation, ticketDetailHref } from './TicketDetailNavigation.jsx'
         export { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
@@ -173,7 +174,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
+    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
     TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageReview,
   } = module.exports)
 })
@@ -1070,13 +1071,13 @@ test('Stats keeps the agent name in the row header beside a photo or initials', 
   }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(markup, /<th scope="row"><span class="inline-profile stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar" src="[^"]+" width="20" height="20" alt=""\/><\/span>Portrait Agent<\/span><\/th><td>4<\/td><td>2<\/td>/)
+  assert.match(markup, /<th scope="row"><span class="inline-profile stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar agent-avatar" src="[^"]+" width="20" height="20" alt=""\/><\/span>Portrait Agent<\/span><\/th><td>4<\/td><td>2<\/td>/)
   assert.ok(markup.includes(photo))
-  assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo<\/span>/)
+  assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar agent-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo<\/span>/)
 
   fixture.state = ['agent', null, { path: '/stats?period=day', revision: 0 }, photo]
   const failed = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar initials" aria-hidden="true">PA<\/span><\/span>Portrait Agent<\/span>/)
+  assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar agent-avatar initials" aria-hidden="true">PA<\/span><\/span>Portrait Agent<\/span>/)
   assert.ok(!failed.includes(photo))
 })
 
@@ -5326,6 +5327,16 @@ test('ticket relationships keep origin, hierarchy, dependency, waits and peer re
     fixture.resources = {}
     fixture.pages = {}
     fixture.state = []
+  }
+})
+
+test('agent avatars keep a rounded square for pictures and initials, leaving other identities round', () => {
+  for (const kind of ['agent', 'human', undefined]) {
+    for (const url of ['https://example.test/photo.png', null]) {
+      const html = renderToStaticMarkup(React.createElement(AssigneeAvatar, { name: 'Avery Hill', kind, url }))
+      assert.equal(html.includes('agent-avatar'), kind === 'agent')
+      assert.match(html, url ? /<img .*alt=""/ : /aria-hidden="true">AH/)
+    }
   }
 })
 

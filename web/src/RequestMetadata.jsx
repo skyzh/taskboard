@@ -14,7 +14,7 @@ export function RequestMetadata({ kind, hasChoices, receipt, time, children }) {
 export function RequestParticipant({ identity, profile, fallback, className, nameClassName, showAvatar = true, standalone }) {
   const name = profileName(identity, profile) || fallback
   if (!name) return null
-  const participant = <InlineProfile name={name} avatarUrl={profile?.avatar_url}
+  const participant = <InlineProfile name={name} kind={profile?.kind} avatarUrl={profile?.avatar_url}
     className={className} nameClassName={nameClassName} showAvatar={showAvatar} />
   return standalone ? <p className="event-meta">{participant}</p> : participant
 }
