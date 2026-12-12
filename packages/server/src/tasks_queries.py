@@ -1171,9 +1171,15 @@ class BoardQueries:
                    if row["state"] == "open" and row["legacy_task_id"] is not None]
         _, completions, _ = goal_cadence.review_history(self.db, anchors)
         evidence = partial(self.goal_event_evidence, answer_projection=answer_projection)
+        originals = {row["legacy_task_id"]: row["goal_id"] for row in records if "legacy_work_ids" in row.keys()}
+        saved_ids = [row["goal_id"] for row in records if "legacy_work_ids" not in row.keys()]
         latest = goal_list_evidence.latest_reviews(
-            self.db, project, self.principal, goal_ids=[row["goal_id"] for row in records], event_evidence=evidence,
-        )
+            self.db, project, self.principal, goal_ids=saved_ids, event_evidence=evidence,
+        ) if saved_ids else {}
+        if originals:
+            receipts = goal_cadence.completed_schedule_reviews(self.db, tuple(originals), limit=1, visible_only=True)
+            originals_evidence = evidence(receipts)
+            latest.update({originals[receipt["task_id"]]: originals_evidence[receipt["id"]] for receipt in receipts})
         native_ids = [row["goal_id"] for row in records if row["legacy_task_id"] is None]
         assessments = goal_list_evidence.native_assessments(
             self.db, project, self.principal, goal_ids=native_ids,
@@ -1183,9 +1189,10 @@ class BoardQueries:
         )
         pending = set()
         if any(row["state"] == "open" and row["deadline"] and row["deadline"] < today for row in records):
-            pending, _ = goal_list_evidence.pending_first_review_ids(
-                self.db, project, self.principal, today, owner=owner,
+            pending, pending_originals = goal_list_evidence.pending_first_review_ids(
+                self.db, project, self.principal, today, owner=owner, originals=bool(originals),
             )
+            pending.update(originals[number] for number in pending_originals if number in originals)
         summaries = goal_outcomes.summary_inputs(self.db, records, self.principal) if not include_work else {}
         items = []
         for row in records:

@@ -4467,6 +4467,7 @@ def create_app(
         def render(projection):
             with tasks_storage.read(db()) as connection:
                 records = goal_outcomes.listing(connection, project, principal)
+                records.extend(goal_outcomes.ticket_only_listing(connection, project, principal))
                 return {"project": project, "items": present_goal_list(
                     connection, records, project, principal, projection,
                 )}

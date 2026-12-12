@@ -12,6 +12,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 12, 00:00–06:00 UTC · Queue first page.** After updating, open **Queue** in list view. The first page shows up to 100 tasks matching the selected project and filters. **Load more** continues in batches of 20.
 
+- **December 12, 00:00–06:00 UTC · Goals index.** On the updated board, open Goals in a project with a ticket-backed milestone that has no saved outcome row. Verify the title and deadline in the list and detail while signed in and signed out. Existing Goal schedules and links require no changes.
+
 - **December 11, 18:00–24:00 UTC · Goal controls.** After updating the board, compare a public Goal signed out and signed in. Confirm both views show its saved schedules, Relationships and Reviews. Use signed clients to change Goal schedules, ownership or relationships. Verify an assigned human can still answer a Goal decision in the browser. [Goal reads and writes](INTERFACE-PARITY.md#public-goal-reads)
 
 - **December 11, 18:00–24:00 UTC · Shared decision and Stats reads.** On the private-network Taskboard, compare the same public ticket decision link and Stats project and period in both session states. Human Attention, Runtime, and subagent measurements use the same project scope. Verify that the assigned human can still answer and that an anonymous reader cannot open a restricted project or submit a reply. [Shared decision and Stats reads](INTERFACE-PARITY.md#shared-decision-and-stats-reads)
