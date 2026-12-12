@@ -25,7 +25,7 @@ function connectionsByNode(nodes, edges) {
   return connections
 }
 
-export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, showList, restoreLink }) {
+export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, showList, restoreLink, fit }) {
   const descriptionPrefix = useId()
   const records = data.center ? [data.center, ...data.nodes] : data.nodes
   const connections = connectionsByNode(records, data.edges)
@@ -51,6 +51,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
       signal: controller.signal,
       links: links.current,
       reduceMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      fit,
     }).then(graph => {
       if (!controller.signal.aborted) {
         renderer.current = graph
@@ -64,7 +65,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
       renderer.current?.destroy()
       renderer.current = null
     }
-  }, [data])
+  }, [data, fit])
 
   function keyDown(event) {
     if (event.key !== '+' && event.key !== '=' && event.key !== '-') return
@@ -110,6 +111,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
   </div>
 }, (previous, next) => previous.expanded === next.expanded
   && previous.controls === next.controls
+  && previous.fit === next.fit
   && previous.showList === next.showList
   && previous.restoreLink === next.restoreLink
   && previous.onNavigate === next.onNavigate

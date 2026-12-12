@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { BackLink, BoardLink, NavigationLabel, NavigationLink, useContentTitle } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { Maximize2 } from 'lucide-react'
@@ -515,7 +515,7 @@ function KnowledgeFullView({ item, project, projects, revision, onClose, childre
     dialog.current.scrollTop = 0
   }
 
-  function rememberGraphLink(event, cursors, selection) {
+  const rememberGraphLink = useCallback((event, cursors, selection) => {
     if (event.defaultPrevented || event.button !== 0
       || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const link = event.currentTarget
@@ -526,7 +526,7 @@ function KnowledgeFullView({ item, project, projects, revision, onClose, childre
       dialogScroll: dialog.current.scrollTop,
       listScroll: link.closest('ul').scrollTop,
     } })
-  }
+  }, [])
 
   return <dialog className="knowledge-full-view" ref={dialog} aria-label={item.title}
     onCancel={event => { event.preventDefault(); onClose() }}>

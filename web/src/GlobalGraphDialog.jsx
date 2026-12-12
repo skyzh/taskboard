@@ -1,18 +1,20 @@
-import React, { useState } from 'react'
+import React, { useCallback, useState } from 'react'
 import { GraphPageButtons, GraphStage, KnowledgeGraphDialog, useGraphPage } from './KnowledgeGraph.jsx'
 import { ResourceStatus } from './shared.jsx'
 
 function GlobalGraphContent({ scope, entry, revision, onNavigate, fullView, restoreLink }) {
   const page = useGraphPage('/knowledge/graph', { project: scope, entry }, entry ? 'after' : 'before',
     revision, restoreLink?.cursors)
-  const { resource } = page
+  const { resource, cursors } = page
   const data = resource.data
+  const followNode = useCallback(event => {
+    onNavigate?.(event, cursors, { scope, entry })
+  }, [onNavigate, cursors, scope, entry])
   return <>
-    <ResourceStatus resource={resource} label="the global graph" />
+    {!data && <ResourceStatus resource={resource} label="the global graph" />}
     {data && (data.nodes.length > 0 || (fullView && data.center)) &&
-      <GraphStage data={fullView && data.center ? { ...data, fit: true } : data}
-        expanded={!fullView} showList={fullView} restoreLink={restoreLink}
-        onNavigate={onNavigate && (event => onNavigate(event, page.cursors, { scope, entry }))} />}
+      <GraphStage data={data} fit={Boolean(fullView && data.center)}
+        expanded={!fullView} showList={fullView} restoreLink={restoreLink} onNavigate={followNode} />}
     {data?.nodes.length === 0 && <p className="section-message">
       {entry ? 'No visible relationships.' : 'No visible Knowledge entries in this scope.'}
     </p>}
@@ -20,6 +22,7 @@ function GlobalGraphContent({ scope, entry, revision, onNavigate, fullView, rest
     {!entry && data?.truncated && <p className="section-message">
       Focus a Knowledge entry to browse all of its relationships.
     </p>}
+    {data && <ResourceStatus resource={resource} label="the global graph" />}
   </>
 }
 

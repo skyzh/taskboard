@@ -10,7 +10,7 @@ function numberColor(style, name) {
   return Number.parseInt(style.getPropertyValue(`--graph-${name}`).trim().slice(1), 16)
 }
 
-export async function mountKnowledgeGraph(host, data, { signal, links, reduceMotion }) {
+export async function mountKnowledgeGraph(host, data, { signal, links, reduceMotion, fit }) {
   const records = data.center ? [data.center, ...data.nodes] : data.nodes
   const nodes = records.map(record => ({
     ...record, degree: 0, element: links.get(record.id),
@@ -64,7 +64,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
 
   const simulation = forceSimulation(nodes)
     .force('charge', forceManyBody().strength(-50))
-    .force('link', forceLink(edges).distance(data.fit ? Math.min(width * 0.27, 105) : 38))
+    .force('link', forceLink(edges).distance(fit ? Math.min(width * 0.27, 105) : 38))
     .force('collide', forceCollide().radius(node => Math.max(radius(node), 16)).iterations(3))
   if (!data.center) simulation.force('center', forceCenter().strength(0.3))
     .force('radial', forceRadial(Math.min(width, height) * 0.4).strength(0.2))
@@ -78,7 +78,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   function makeLabel(text) {
     const label = new Text({
       text,
-      style: { fontSize: data.fit ? 12 : 10, fill: color('text'), fontFamily: 'system-ui' },
+      style: { fontSize: fit ? 12 : 10, fill: color('text'), fontFamily: 'system-ui' },
       resolution: Math.min(4, (window.devicePixelRatio || 1) * 2),
     })
     label.anchor.set(0.5, 1.2)
@@ -165,7 +165,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
 
   function resetZoom() {
     let next = zoomIdentity
-    if (data.fit) {
+    if (fit) {
       const horizontal = Math.max(1, ...nodes.map(node => Math.abs(node.x)))
       const vertical = Math.max(1, ...nodes.map(node => Math.abs(node.y)))
       const scale = Math.max(0.25, Math.min(2.5, (width / 2 - 36) / horizontal, (height / 2 - 42) / vertical))
@@ -217,7 +217,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     redraw()
   })
   resize.observe(host)
-  if (reduceMotion || data.fit) simulation.stop().tick(300)
+  if (reduceMotion || fit) simulation.stop().tick(300)
   else simulation.on('tick', redraw)
   resetZoom()
   redraw()

@@ -143,7 +143,7 @@ export function RecordGraph({ focal, relationships, ready, children }) {
       <NavigationLabel>Back to detail</NavigationLabel>
     </NavigationLink>
     {nodes.size > 0 && <Suspense fallback={<ResourceStatus resource={{ pending: true }} label="relationship graph" />}>
-      <GraphStage controls data={{ center: graphNode(focal), nodes: [...nodes.values()], edges, fit: true }} />
+      <GraphStage controls fit data={{ center: graphNode(focal), nodes: [...nodes.values()], edges }} />
     </Suspense>}
     <RecordRelationships relationships={relationships} ready={ready}>{children}</RecordRelationships>
   </div>
