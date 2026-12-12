@@ -1719,3 +1719,30 @@ the signed board fixture. Check identical retry, a failed publish followed by
 retry, revoked access before byte reads, byte-for-byte download, and physical
 deletion after the metadata is removed. Replay restart and backup/restore
 against its actual persistence layer.
+
+### Delivery self-diagnostics
+
+Project owners can enable this optional check under Settings → Self-diagnostics
+when the matching web update is installed. Choose an agent and a destination
+project you manage. The destination needs a human project owner. Private
+projects keep investigations inside the same project.
+
+The ordinary board-wide recurring tick checks for Ready work without pickup
+after 10 minutes and In progress work without a recent update after 30 minutes.
+It runs independently of the notification sender. A deferral-only timer does
+not run diagnostics. Check the recurring timer separately if no tickets appear.
+An accepted notification alone does not establish pickup.
+
+Related assignments for the same agent and symptom share one investigation.
+The defaults allow one open ticket and three new tickets per source project
+per UTC day. Configure both limits and both delays in Settings. A missed
+investigation pickup after the Ready delay puts the same ticket in Waiting
+for the destination's human owner. Look in Needs you for that project.
+An answer returns the ticket to Ready. No service restart or repair is automatic.
+
+The signed owner action `project-self-diagnostics` accepts the source
+`project`. For `set-project-self-diagnostics`, supply the project and a
+`settings` object with `enabled`, `destination_project`, `investigator`
+(the agent's ledger key), `daily_limit`, `open_limit`, `ready_minutes` and
+`in_progress_minutes`. Check the signed read after saving. To stop new
+investigations, turn the feature off. Existing tickets keep their history.
