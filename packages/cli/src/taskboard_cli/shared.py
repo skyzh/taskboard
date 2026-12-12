@@ -57,7 +57,7 @@ WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-exte
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
-    "set-ticket-field", "save-dri-postboard",
+    "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
     "add", "transfer", "log", "delete-activity", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "remove-ticket-link",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
@@ -1096,6 +1096,8 @@ def shared_command(args):
                 "create-project": "create-project",
                 "raise-attention": "raise-attention",
                 "cancel-attention": "cancel-attention",
+                "set-feedback": "set-ticket-feedback",
+                "submit-feedback": "submit-ticket-feedback",
             }
             excluded = {command for command, action in action_names.items() if action in limits}
             if context.get("human_questions") != "taskboard" and context.get("explicit_question_recipients") is not True:
@@ -1169,6 +1171,14 @@ def shared_command(args):
         return json.dumps(board.invoke(
             command, {"id": task_ref(args.id), "request_id": args.request_id}, write=True,
         ), ensure_ascii=False)
+    if command == "set-feedback":
+        data = {"id": task_ref(args.id), "enabled": args.enabled}
+        if args.question is not None:
+            data["question"] = args.question
+        return json.dumps(board.invoke("set-ticket-feedback", data, write=True), ensure_ascii=False)
+    if command == "submit-feedback":
+        data = {"id": task_ref(args.id), "answer": args.answer, "request_key": args.request_key}
+        return json.dumps(board.invoke("submit-ticket-feedback", data, write=True), ensure_ascii=False)
     if command in ("decision-delivery", "fyi-revisions"):
         params = {"id": task_ref(args.id), "request_id": args.request_id}
         if command == "fyi-revisions":
