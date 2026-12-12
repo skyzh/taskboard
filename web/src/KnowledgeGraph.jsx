@@ -38,7 +38,9 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
     const link = restoreLink && links.current.get(restoreLink.node)
     if (!link) return
     const frame = window.requestAnimationFrame(() => {
-      link.closest('dialog').scrollTop = restoreLink.dialogScroll
+      const dialog = link.closest('dialog')
+      if (dialog) dialog.scrollTop = restoreLink.dialogScroll
+      else window.scrollTo(0, restoreLink.pageScroll)
       link.closest('ul').scrollTop = restoreLink.listScroll
       link.focus({ preventScroll: true })
     })
@@ -117,10 +119,10 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
   && previous.onNavigate === next.onNavigate
   && JSON.stringify(previous.data) === JSON.stringify(next.data))
 
-export function KnowledgeGraphDialog({ label, closeLabel, onClose, children, global }) {
+export function KnowledgeGraphDialog({ label, closeLabel, onClose, children }) {
   const dialog = useRef(null)
   useEffect(() => { dialog.current?.showModal() }, [])
-  return <dialog className="knowledge-graph-dialog" data-global={global || undefined} ref={dialog}
+  return <dialog className="knowledge-graph-dialog" ref={dialog}
     onClose={onClose} aria-label={label}>
     {children}
     <button type="button" className="knowledge-graph-expand" aria-label={closeLabel}

@@ -11,7 +11,7 @@ RECORD = rf"(?:[A-Z][A-Z0-9]{{0,7}}-)?{NUMBER}"
 OWNER = r"(?!\.{1,2}$)[^/\\\x00-\x1f\x7f]{1,160}"
 PAGE = (
     rf"(?:reports(?:/agents/{OWNER})?|tasks|tickets/{RECORD}|"
-    rf"activity(?:/events/{NUMBER})?|my-activity|knowledge(?:/{RECORD})?|"
+    rf"activity(?:/events/{NUMBER})?|my-activity|knowledge(?:/(?:graph|{RECORD}))?|"
     r"public/knowledge(?:/[0-9a-f]{32})?|"
     rf"schedules(?:/R-{NUMBER})?|resources|team-overview|stats|inbox|notifications|settings|"
     r"integrations|personal-codex|search|about)"
