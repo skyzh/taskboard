@@ -155,6 +155,12 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Revision `0013_backfill_key` installs the historical Activity index on
+shared ledgers or adopts its existing exact definition. Conflicting indexes
+or duplicate historical keys stop the upgrade. Check the existing records
+before retrying. Validate-only installations must run the configured upgrade
+first. Unversioned local ledgers continue to install the index at bootstrap.
+
 Before deploying `0013_backfill_key`, verify the rollback build on a
 disposable upgraded ledger. It targets `0012_report_indexes` and must retain
 the 0013 receipt during automatic startup, validate-only startup and explicit
