@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 06:00–12:00 UTC · Directional relationships.** Verify a compatible rollback build before installing 0008. Update clients to distinguish peer requests, manual links and actual waits. The signed creation and removal paths and both Knowledge graph views passed 21 cases on each database. Browser and CLI integration remain separate.
+
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
 - **December 12, 06:00–12:00 UTC · Matching ticket links.** Update the server, CLI and MCP adapter together. Check the [matching source warning](INTERFACE-PARITY.md#matching-ticket-sources) on a disposable ticket with two different fragments. Edit the existing source or give a reason to keep both. A duplicate task relationship now returns HTTP 409. Read the existing row and edit or remove it before changing the relationship.

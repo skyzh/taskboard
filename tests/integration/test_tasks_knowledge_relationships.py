@@ -35,6 +35,38 @@ class KnowledgeRelationshipsTest(BackendTestCase):
     def graph(self, viewer, entry, status=200):
         return self.board.call(viewer, f"/api/v1/knowledge/{entry}/relationships", status=status)
 
+    def test_manual_only_edge_discovers_ticket_in_both_graphs(self):
+        entry = self.entry("Manual target")
+        ticket = self.ticket("Independent ticket")
+        saved = self.board.action(self.owner, "save-relationship", {
+            "id": ticket, "target_id": entry, "kind": "supported_by",
+        })
+        for viewer in (self.viewer, self.app.test_client()):
+            for graph in (self.graph(viewer, entry), self.global_graph(viewer)):
+                self.assertEqual(graph.json["edges"], [{"from": ticket, "to": entry, "type": "supported_by"}])
+        self.board.action(self.owner, "remove-relationship", {
+            "id": ticket, "relationship_id": saved["relationship"]["id"],
+        })
+        self.assertEqual(self.global_graph(self.viewer).json["edges"], [])
+        self.assertEqual(self.graph(self.viewer, entry).json["nodes"], [])
+
+    def test_peer_and_manual_edges_between_visible_neighbors_are_distinct(self):
+        entry = self.entry("Evidence")
+        child, parent = self.ticket("Review"), self.ticket("Parent")
+        for key in (child, parent):
+            self.board.action(self.owner, "save-relationship", {
+                "id": key, "target_id": entry, "kind": "supported_by",
+            })
+        self.board.action(self.owner, "save-relationship", {
+            "id": child, "target_id": parent, "kind": "originated_from",
+        })
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            db.execute("INSERT INTO peer_asks (task_id, source_task_id, requester, recipient) VALUES (?, ?, ?, ?)",
+                       (projects.resolve(db, child), projects.resolve(db, parent), self.owner_id, self.owner_id))
+        for graph in (self.graph(self.viewer, entry), self.global_graph(self.viewer)):
+            links = [edge["type"] for edge in graph.json["edges"] if edge["from"] == child and edge["to"] == parent]
+            self.assertCountEqual(links, ["originated_from", "peer_request"])
+
     def test_authored_links_and_saved_edits_match_in_both_graphs(self):
         with closing(self.board.connect()) as db, tasks_storage.write(db):
             projects.register(db, "T", "Taskboard", self.owner_id)

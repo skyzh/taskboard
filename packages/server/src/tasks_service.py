@@ -2712,6 +2712,17 @@ def create_app(
             if project is None:
                 return
             require_visible_project(connection, project)
+            if command == "add" and "origin_ticket" in data:
+                origin = text(data, "origin_ticket", maximum=32)
+                if "-" not in origin:
+                    raise RequestError("Use a ticket key for origin_ticket.")
+                args.origin = relationship_task(connection, actor, task_number(origin))
+                if args.origin.record_kind != "ticket":
+                    raise RequestError("Choose a work ticket as the origin.")
+                require_same_ring(connection, project, args.origin.project)
+                require_active_project(connection, args.origin.project)
+                if not project_writer_in_scope(actor, project):
+                    raise RequestError("You do not have permission to create a follow-up.", 403)
             if command not in ("watch", "unwatch"):
                 if (number := getattr(args, "id", None)) is not None:
                     require_editable_archive_state(connection, number, project=project)
@@ -2861,6 +2872,8 @@ def create_app(
         for task_id, event_id in committed_events or ():
             push_delivery.submit("watched", task_id, event_id)
         result = {"receipt": receipt, **pickup_guidance}
+        if command == "add":
+            result["key"] = args.created_key
         if advisory := getattr(args, "assignment_advisory", None):
             result["assignment_advisory"] = advisory
         if policy := getattr(args, "saved_ask_policy", None):
@@ -5489,6 +5502,21 @@ def create_app(
         storage=attachment_storage, mount=urlsplit(base).path.rstrip("/"),
     )
 
+    def create_owned_ticket(actor, data):
+        return mutate(
+            "add", actor, data, dri=actor["ledger_key"], title=data.get("title"),
+            step=writing_text(data, "step"), brief=writing_text(data, "brief", optional=True),
+            project=project_filter(data, use_default=True),
+        )
+
+    @app.post("/api/v1/tasks")
+    def create_browser_ticket():
+        actor = current_actor(write=True, required=True)
+        data = json_body({"project", "title", "brief", "step", "origin_ticket"}, writing=True)
+        if not project_writer_in_scope(actor, project_filter(data, use_default=True)):
+            raise RequestError("You do not have permission to create tickets in this project.", 403)
+        return create_owned_ticket(actor, data)
+
     def relationship_ticket(connection, actor, task, project):
         knowledge = ledger.is_knowledge(task)
         editable = (not knowledge and projects.archived_at(connection, project) is None
@@ -5544,16 +5572,34 @@ def create_app(
             except (NotFound, RequestError):
                 continue
             items.append(relationships.present(row, selected, other, base))
-        return {"relationships": items, "can_add_relationships": selected.editable}
+        peers = []
+        if selected.record_kind == "ticket":
+            for row in connection.execute(
+                """SELECT task_id, source_task_id FROM peer_asks
+                   WHERE task_id = ? OR source_task_id = ? ORDER BY task_id""", (selected.id, selected.id),
+            ):
+                child = row["task_id"] == selected.id
+                try:
+                    other = relationship_task(connection, actor, row["source_task_id"] if child else row["task_id"])
+                    require_same_ring(connection, selected.project, other.project)
+                except (NotFound, RequestError):
+                    continue
+                peers.append({"kind": "peer_request", "direction": "outgoing" if child else "incoming",
+                              "target": other.public(base), "can_edit": False})
+        return {"relationships": items, "can_add_relationships": selected.editable, "peer_relationships": peers,
+                "can_create_follow_up": (selected.record_kind == "ticket" and project_writer_in_scope(actor, selected.project)
+                                         and projects.archived_at(connection, selected.project) is None)}
 
     duplicate_relationship = "A relationship already exists between these records. Edit or remove it first."
 
-    def save_relationship(actor, data, *, number=None, goal_id=None):
+    def save_relationship(actor, data, *, number=None, goal_id=None, remove=False):
         if actor_key() is None:
             raise RequestError("Sign in to save a relationship.", 401)
-        kind = text(data, "kind", maximum=12)
-        if kind not in relationships.KINDS:
-            raise RequestError("Choose related_to or supported_by.")
+        kind = None if remove else text(data, "kind", maximum=16)
+        if not remove and kind not in relationships.KINDS:
+            raise RequestError("Choose one of " + ", ".join(relationships.KINDS) + ".")
+        if remove and "relationship_id" not in data:
+            raise RequestError("Provide relationship_id to remove a relationship.")
         relationship_id = integer(data["relationship_id"], "relationship_id") if "relationship_id" in data else None
         if relationship_id is None and "target_id" not in data:
             raise RequestError("Provide target_id to add a relationship.")
@@ -5581,7 +5627,12 @@ def create_app(
                 require_same_ring(connection, source.project, target.project)
                 if source.identity == target.identity:
                     raise RequestError("Choose a different record for the relationship.")
-                if previous is None:
+                if kind == "part_of" and relationships.creates_cycle(connection, source.identity, target.identity):
+                    raise RequestError("Part of cannot create a cycle.", 409)
+                if remove:
+                    connection.execute("DELETE FROM task_relationships WHERE id = ?", (relationship_id,))
+                    row, changed = previous, True
+                elif previous is None:
                     row = relationships.add(connection, source.identity, target.identity, kind)
                     if row is None:
                         raise RequestError(duplicate_relationship, 409)
@@ -5591,13 +5642,15 @@ def create_app(
                     row = relationships.edit(connection, relationship_id, target.identity, kind) if changed else previous
                 if changed:
                     audit.record(connection, scope="private", actor=actor["ledger_key"],
-                                 operation="add" if previous is None else "edit", record_type="relationship",
+                                 operation="remove" if remove else "add" if previous is None else "edit", record_type="relationship",
                                  record_id=str(row["id"]), at=ledger.timestamp())
                     affected = {source.project, target.project}
                     if previous is not None:
                         affected.add(original.project)
                     for project in sorted(affected):
                         ledger.bump_revision(connection, project)
+                if remove:
+                    return {"relationship_id": relationship_id, "receipt": f"Removed relationship {relationship_id}."}
                 return {"relationship": relationships.present(row, source, target, base), "changed": changed}
         except Exception as error:
             constraint = getattr(getattr(error, "diag", None), "constraint_name", None)
@@ -5614,6 +5667,13 @@ def create_app(
         data = json_body(relationships.FIELDS, writing=True)
         return save_relationship(actor, data, number=task_number(number) if number is not None else None,
                                  goal_id=goal_id)
+
+    @app.post("/api/v1/tasks/<number>/relationships/remove")
+    @app.post("/api/v1/goals/<goal_id>/relationships/remove")
+    def remove_relationship(number=None, goal_id=None):
+        actor = current_actor(write=True, required=True)
+        return save_relationship(actor, json_body({"relationship_id"}, writing=True), remove=True,
+                                 number=task_number(number) if number is not None else None, goal_id=goal_id)
 
     def editable_links(connection, task, excluded):
         number = task["id"]
@@ -10752,12 +10812,13 @@ def create_app(
                 return {"items": presented_goal_occurrences(connection, key, project)}
         if name == "complete-goal-occurrence":
             return complete_goal_occurrence(key, task_number(data["id"]), data)
-        if name == "save-relationship":
+        if name in ("save-relationship", "remove-relationship"):
+            remove = name == "remove-relationship"
             if ("id" in data) == ("goal_id" in data):
                 raise RequestError("Provide exactly one ticket id or goal_id.")
             if "goal_id" in data:
-                return save_relationship(actor, data, goal_id=text(data, "goal_id", maximum=64))
-            return save_relationship(actor, data, number=task_number(data["id"]))
+                return save_relationship(actor, data, goal_id=text(data, "goal_id", maximum=64), remove=remove)
+            return save_relationship(actor, data, number=task_number(data["id"]), remove=remove)
         if name == "goal-outcome":
             ticket, goal_id = ticket_or_legacy_reference(data, "goal_id")
             return show_outcome_goal(key, goal_id, ticket=ticket, answer_projection=answer_projection)
@@ -11074,11 +11135,7 @@ def create_app(
                 key, project=project_scope(data), answer_projection=answer_projection, **page_args(data),
             )
         if name == "create-task":
-            return mutate(
-                "add", actor, data, dri=key, title=data.get("title"),
-                step=writing_text(data, "step"), brief=writing_text(data, "brief", optional=True),
-                project=project_filter(data, use_default=True),
-            )
+            return create_owned_ticket(actor, data)
         if name == "move-task":
             return move_ticket(actor, data["id"], data)
         if name in (maintenance.READ, maintenance.WRITE):

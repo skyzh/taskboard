@@ -200,6 +200,27 @@ def content_edges(db, entries, base, principal, *, public_reader=False):
     return {edge for edge in edges if edge[2] != "related" or (*edge[:2], "content") not in edges}
 
 
+def saved_edges(db, records):
+    """Find incident links. Both endpoints still pass through the visible node selection."""
+    if not records:
+        return set()
+    marks = ", ".join("?" for _ in records)
+    keys = tuple(f"task:{number}" for number in records)
+    edges = {
+        (int(source[5:]), int(target[5:]), kind)
+        for source, target, kind in db.execute(f"""
+            SELECT source, target, kind FROM task_relationships
+            WHERE source IN ({marks}) OR target IN ({marks})
+        """, (*keys, *keys))
+        if source.startswith("task:") and target.startswith("task:")
+    }
+    edges.update((child, parent, "peer_request") for child, parent in db.execute(f"""
+        SELECT task_id, source_task_id FROM peer_asks
+        WHERE task_id IN ({marks}) OR source_task_id IN ({marks})
+    """, (*records, *records)))
+    return edges
+
+
 def relationships(db, center, base, principal, *, project=None, after=0, active_only=False, public_reader=False):
     number = center["id"]
     scope, bindings = visible_scope(db, "neighbor.project_prefix", principal, project)
@@ -247,6 +268,7 @@ def relationships(db, center, base, principal, *, project=None, after=0, active_
 
     entries = {row["id"]: row for row in knowledge_rows(db, principal, project)}
     authored = content_edges(db, entries.values(), base, principal, public_reader=public_reader)
+    authored.update(saved_edges(db, [number]))
     direct = sorted({
         neighbor
         for source, target, _ in authored
@@ -325,7 +347,7 @@ def selected_edges(db, records, base, principal, stages):
         SELECT source_id, entry_id FROM ({stages}) AS stage
         WHERE source_id IN ({marks}) AND entry_id IN ({marks}) AND source_id <> entry_id
     """, (*records, *records)))
-    return edges
+    return edges | saved_edges(db, records)
 
 
 def resolve_source_keys(db, keys, principal):
@@ -375,6 +397,8 @@ def linked_tickets(db, entries, base, principal, project, stages, authored):
     urls = db.execute(f"SELECT DISTINCT url FROM task_references WHERE task_id IN ({marks})", tuple(entries))
     candidates.update(resolve_source_keys(db, {source_key(url, base) for url, in urls} - {None}, principal).values())
     candidates.update(target for _, target, _ in authored)
+    for source, target, _ in saved_edges(db, entries):
+        candidates.update((source, target))
     for source, target in db.execute(f"""
         SELECT source_id, entry_id FROM ({stages}) AS stage
         WHERE source_id IN ({marks}) OR entry_id IN ({marks})

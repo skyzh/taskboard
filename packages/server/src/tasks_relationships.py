@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from urllib.parse import urlencode
 
 
-KINDS = ("related_to", "supported_by")
+KINDS = ("related_to", "supported_by", "originated_from", "part_of", "depends_on")
 FIELDS = {"target_id", "relationship_id", "kind"}
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS task_relationships (
@@ -84,3 +84,14 @@ def present(row, selected, other, base):
     outgoing = row["source"] == selected.identity
     return {"id": row["id"], "kind": row["kind"], "direction": "outgoing" if outgoing else "incoming",
             "target": other.public(base), "can_edit": outgoing and selected.editable}
+
+
+def creates_cycle(db, source, target):
+    return db.execute(
+        """WITH RECURSIVE parents(identity) AS (
+            SELECT CAST(? AS TEXT)
+            UNION
+            SELECT links.target FROM task_relationships AS links
+            JOIN parents ON parents.identity = links.source WHERE links.kind = 'part_of'
+        ) SELECT 1 FROM parents WHERE identity = ?""", (target, source),
+    ).fetchone() is not None
