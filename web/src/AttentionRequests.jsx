@@ -29,9 +29,11 @@ function recipientAsk(item) {
     && !item.handled_at && !item.canceled_at
 }
 
-export function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions, submitClassName }) {
+export function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions,
+  submitClassName, submitLabel = 'Send reply', resetKey }) {
   const [answer, setAnswer] = useState(emptyAnswer)
   const [savingDefer, setSavingDefer] = useState(false)
+  useEffect(() => setAnswer(emptyAnswer), [resetKey])
   const incomplete = answerIsIncomplete(choices, answer, multiple)
   const edit = changes => {
     onEdit()
@@ -57,7 +59,7 @@ export function AskReplyForm({ id, choices = [], multiple, pending, disabled, on
         </label>}
         {!actions && <button className={submitClassName} type="submit"
           disabled={incomplete || (disabled && !pending)}
-          aria-disabled={pending || undefined} aria-busy={pending || undefined}>Send reply</button>}
+          aria-disabled={pending || undefined} aria-busy={pending || undefined}>{submitLabel}</button>}
       </form>
       {actions && <InboxReceiptActions project={actions.project} revision={actions.revision}
         after={{ kind: 'request', id }} pass={actions.inboxPass} showNext={actions.showNext} disabled={disabled || savingDefer}
