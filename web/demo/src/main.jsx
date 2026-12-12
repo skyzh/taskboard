@@ -4,7 +4,7 @@ import BoardRouter, { migrateDemoLink } from '../../src/BoardRouter.jsx'
 import { BoardLink } from '../../src/BoardNavigation.jsx'
 import { configurePreviewData } from '../../src/data.js'
 import { ReportTimeProvider } from '../../src/ReportTime.jsx'
-import { AssigneeAvatar, eventHref } from '../../src/shared.jsx'
+import { AssigneeAvatar, eventHref, taskHref } from '../../src/shared.jsx'
 import { capturedAt, demoGoal, previewRequest, profiles } from './fixture.js'
 import '../../src/styles.css'
 import '../../src/night.css'
@@ -17,6 +17,7 @@ function Agent({ id }) {
 const activityRoute = 'activity?detail=all'
 const goalListRoute = 'reports?view=goals&project=FLOW'
 const goalRoute = `task-${demoGoal.ticket}?view=goal&project=FLOW`
+const linkedWorkHref = taskHref(demoGoal.linked_work[0].ticket)
 const exploreReceipt = demoGoal.runs.find(run => run.action === 'advance').completed_event_id
 const goalsTour = [
   { route: goalListRoute, target: '[aria-label="Goal outcomes"]', title: 'Open a Goal',
@@ -24,7 +25,7 @@ const goalsTour = [
   { route: goalRoute, target: '[aria-label="Goal outcome"]', title: 'See what Explore found',
     text: <>Avery reproduced a saved link that lost its project on Back, then verified the fix on the same route.{' '}
       <BoardLink href={eventHref(exploreReceipt)}>Read the Explore result</BoardLink>.</> },
-  { route: goalRoute, target: '[aria-label="Linked work"]', title: 'Follow linked work',
+  { route: goalRoute, target: `.record-relationship-list > li:has(> a[data-ticket-fragment="${linkedWorkHref}"])`, title: 'Follow linked work',
     text: 'The linked ticket keeps the fix and its outcome with the goal. Open the ticket to see what changed.' },
   { route: goalRoute, target: '[aria-label="Goal review history"]', title: 'Read the scheduled Review',
     text: 'Avery replayed ten saved links on desktop and phone. All ten preserved their project. This read-only demo lets you inspect the result and the next check.' },
