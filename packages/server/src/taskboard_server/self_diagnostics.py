@@ -16,7 +16,7 @@ LIMITS = {"daily_limit": 100, "open_limit": 100, "ready_minutes": 1440, "in_prog
 
 
 def defaults(project):
-    return dict(enabled=False, destination_project=project, investigator=None,
+    return dict(enabled=False, agent_scope="all", selected_agents=[], destination_project=project, investigator=None,
                 daily_limit=3, open_limit=1, ready_minutes=10, in_progress_minutes=30)
 
 
@@ -32,6 +32,13 @@ def store(db, project, saved):
 
 
 def validate(data):
+    if ("agent_scope" in data) != ("selected_agents" in data):
+        raise ValueError("Supply both scope and selected agents.")
+    if data.get("agent_scope", "all") not in ("all", "selected"):
+        raise ValueError("Choose all or selected agents.")
+    agents = data.get("selected_agents", [])
+    if not isinstance(agents, list) or any(not isinstance(a, str) or not a.strip() for a in agents):
+        raise ValueError("Supply a list of agent keys.")
     if type(data.get("enabled")) is not bool:
         raise ValueError("Choose whether to enable self-diagnostics.")
     for key, maximum in LIMITS.items():
@@ -69,10 +76,13 @@ def candidates(db, project, settings, now, at):
                           AND json_extract(e.context, '$.diagnostic_project') IS NOT NULL)
           AND {INBOX_READY_CLAIM_FILTER}
         ORDER BY events.id"""
+    selected = None if settings.get("agent_scope", "all") == "all" else set(settings.get("selected_agents", []))
     statuses, scans = {}, {}
     restored_after = (projects.lifecycle(db, project) or {}).get("restored_after_event") or 0
     for row in db.execute(sql, (project, at, at)):
         state, owner = row["state"], row["dri"]
+        if selected is not None and owner not in selected:
+            continue
         if row["display_state"] != state or row["event_id"] <= restored_after:
             continue
         since = row["at"]
@@ -88,6 +98,10 @@ def candidates(db, project, settings, now, at):
         if owner not in statuses:
             statuses[owner] = delivery.status(db, {"agent_id": owner}, can_edit=False, now=now)
         status = statuses[owner]
+        # The default mechanism alone also covers watcher-only accounts.
+        # Keep evidence of a prior worker check when the sender goes down.
+        if status["mechanism"] != "raft_app" or not (status["revision"] or status["runtime"]["observed_at"]):
+            continue
         if status["delivery"]["state"] in ("off", "paused") or (status.get("recovery") or {}).get("paused"):
             continue
         if state == "in_progress":
