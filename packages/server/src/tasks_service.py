@@ -418,7 +418,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
             "CREATE INDEX IF NOT EXISTS events_task_report_outcome ON events (task_id, id) "
             "WHERE action IN ('done', 'decide')"
         )
-    db.execute("CREATE INDEX IF NOT EXISTS tasks_dri ON tasks (dri, id)")
     db.execute("CREATE INDEX IF NOT EXISTS task_watches_watcher ON task_watches (watcher, task_id)")
     pinned = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
     if pinned and server_id and pinned["value"] != server_id:
