@@ -118,8 +118,9 @@ function SettingsContent({
           <ProfileSignIn session={session} fragment={fragment} />
         </>}
       </section>],
-    canEdit && ['projects', 'Projects', <ProjectSettings active={requested === 'projects'} activeProjects={projectDirectory}
-      revision={revision} onProjectCreated={onProjectCreated} />],
+    (canEdit || actor?.kind === 'portal') && ['projects', 'Projects',
+      <ProjectSettings active={requested === 'projects'} activeProjects={projectDirectory}
+        canEdit={canEdit} revision={revision} onProjectCreated={onProjectCreated} />],
     canEdit && ['permissions', 'Permissions',
       <PermissionSettings actor={actor} project={project}
         projects={historicalPermissions ? [...projects, historicalPermissions] : projects} revision={revision}

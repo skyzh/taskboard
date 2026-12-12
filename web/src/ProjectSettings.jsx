@@ -150,7 +150,7 @@ function ProjectLifecycleDialog({ project, onClose, onChanged }) {
   )
 }
 
-export default function ProjectSettings({ active, activeProjects = {}, revision, onProjectCreated }) {
+export default function ProjectSettings({ active, activeProjects = {}, canEdit, revision, onProjectCreated }) {
   const [view, setView] = useState('active')
   const [selected, setSelected] = useState(null)
   const [result, setResult] = useState(null)
@@ -190,13 +190,13 @@ export default function ProjectSettings({ active, activeProjects = {}, revision,
               <div>
                 <BoardLink href={archived ? `#activity?project=${prefix}` : `#project=${prefix}`}>{project.title}</BoardLink>
                 {' '}<span className="report-note">{project.prefix}</span>
-                {archived && project.can_manage_ring1 && (
+                {canEdit && archived && project.can_manage_ring1 && (
                   <BoardLink className="project-settings-access" href={`#settings?section=permissions&project=${prefix}`}>
                     Manage Ring 1 access
                   </BoardLink>
                 )}
               </div>
-              {project.can_manage_lifecycle && <button type="button" aria-disabled={directory.pending || undefined}
+              {canEdit && project.can_manage_lifecycle && <button type="button" aria-disabled={directory.pending || undefined}
                 aria-label={`${action} ${project.title}`} onClick={event => {
                   if (directory.pending) return
                   opener.current = event.currentTarget
@@ -209,8 +209,8 @@ export default function ProjectSettings({ active, activeProjects = {}, revision,
       )}
       {projects?.length === 0 && <p className="section-message">{archived ? 'No archived projects.' : 'No active projects.'}</p>}
       {result && <p role="status">{result}</p>}
-      {!archived && <ProjectCreation revision={revision} onProjectCreated={onProjectCreated} />}
-      {active && selected && <ProjectLifecycleDialog project={selected} onClose={() => {
+      {canEdit && !archived && <ProjectCreation revision={revision} onProjectCreated={onProjectCreated} />}
+      {canEdit && active && selected && <ProjectLifecycleDialog project={selected} onClose={() => {
         setSelected(null)
         opener.current?.focus()
       }} onChanged={changed} />}

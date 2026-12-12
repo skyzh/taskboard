@@ -693,9 +693,11 @@ schedules before confirming. The board's default project stays active.
 
 Archived projects leave the active picker and work lists. Existing ticket and
 Knowledge links remain readable by people with access, and project managers can
-still revoke access. In **Settings → Projects → Archived**, a project manager
-can restore the project. Resume any paused schedule explicitly when it should
-run again.
+still revoke access. On a private-network board with portal reads enabled,
+signed-out readers can open **Settings → Projects → Archived** and follow the
+Activity links for shared projects. A signed-in project manager can restore a
+project from the same directory. Resume any paused schedule explicitly when it
+should run again.
 
 ### Create a private Ring 1 project
 

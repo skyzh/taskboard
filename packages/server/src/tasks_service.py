@@ -3617,7 +3617,8 @@ def create_app(
         lifecycle = request.args.get("lifecycle", "active")
         if lifecycle not in ("active", "archived"):
             raise RequestError("Choose active or archived projects.")
-        return project_directory(current_actor(required=lifecycle == "archived"), archived=lifecycle == "archived")
+        archived = lifecycle == "archived"
+        return project_directory(current_actor(required=archived and not portal_reader), archived=archived)
 
     def exact_project_summary(connection, actor, prefix):
         require_visible_project(connection, prefix)
@@ -3629,12 +3630,12 @@ def create_app(
         ).fetchone()
         if row is None:
             raise NotFound()
-        is_owner = projects.manages(connection, prefix, actor["ledger_key"])
+        is_owner = actor is not None and projects.manages(connection, prefix, actor["ledger_key"])
         return project_summary(connection, actor, row, is_owner=is_owner)
 
     @app.get("/api/v1/projects/<project>")
     def project_detail(project):
-        actor = current_actor(required=True)
+        actor = current_actor(required=not portal_reader)
         project = project_filter({"project": project})
         with tasks_storage.read(db()) as connection:
             return {"project": exact_project_summary(connection, actor, project)}
