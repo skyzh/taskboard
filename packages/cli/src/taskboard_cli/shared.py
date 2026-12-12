@@ -663,6 +663,8 @@ def shared_write(board, args, *, context):
                 data["wake_member"] = args.wake_member
             if command == "resume" and args.review_wait is not None:
                 data["review_wait"] = args.review_wait
+            if command == "done":
+                data.update(verified_by=args.verified_by, remaining=args.remaining)
             if command == "done" and args.verification_attempt is not None:
                 data.update(verification_attempt=args.verification_attempt,
                             verification_revision=args.verification_revision)

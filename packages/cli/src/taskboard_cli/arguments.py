@@ -325,6 +325,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         if action == "start":
             command.add_argument("--wake-member", type=nonblank, help="Exact member opened in your signed Inbox.")
         if action == "done":
+            command.add_argument("--verified-by", type=nonblank, help="Shared Done evidence for the requested outcome.")
+            command.add_argument("--remaining", type=nonblank, help="Shared Done follow-up and owner, or None.")
             command.add_argument("--verification-attempt", type=int, metavar="ID",
                                  help="Shared: exact passing completion verification attempt.")
             command.add_argument("--verification-revision", type=nonblank, metavar="DIGEST",
@@ -1233,6 +1235,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     if args.command == "wait" and args.wait_attempt is not None:
         if args.mode != "shared" or args.wait_attempt < 1:
             parser.error("Use --wait-attempt with --shared and a positive event ID.")
+    if args.command == "done" and (args.verified_by or args.remaining) and args.mode != "shared":
+        parser.error("Use shared Done for --verified-by and --remaining.")
     if args.command == "done" and (args.verification_attempt is not None or args.verification_revision is not None):
         if args.mode != "shared":
             parser.error("Completion verification requires --shared.")

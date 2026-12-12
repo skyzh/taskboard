@@ -10733,7 +10733,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(ready["work"]["key"], "T-1")
         self.assertIn(cue, ready["next_step"])
         self.assertIn("You can review ordinary work yourself.", ready["next_step"])
-        self.assertIn("Delegate independent execution by default where subagents are supported.", ready["next_step"])
+        self.assertIn("launch independent parts in parallel with subagents where supported.", ready["next_step"])
         self.assertIn("The lead decides, coordinates, and verifies.", ready["next_step"])
         self.assertIn("Use signed worker Start and Report for registered runs.", ready["next_step"])
         self.assertIn("Workers record their own progress and evidence as they work and transition tickets they own.", ready["next_step"])
@@ -10744,7 +10744,8 @@ class TasksServiceTest(BackendTestCase):
                       ready["next_step"])
         self.assertIn("The lead verifies the report, records Collect, links any actual dependency, and checks the "
                       "parent's acceptance before marking it Done.", ready["next_step"])
-        self.assertIn("If you work without a subagent, record one concrete reason", ready["next_step"])
+        self.assertIn("Handle small tasks directly. If substantial work stays with one agent, record why.",
+                      ready["next_step"])
         self.assertIn("when the user asks for it or your project requires it", ready["next_step"])
         code, output, errors = self.shared_cli(owner, "next", "--project", "T")
         self.assertEqual((code, errors), (0, ""))
@@ -10758,6 +10759,25 @@ class TasksServiceTest(BackendTestCase):
         peer_pickup = self.action(reviewer, "my-next")
         self.assertEqual(peer_pickup["work"]["key"], "T-2")
         self.assertIn(cue, peer_pickup["next_step"])
+
+    def test_pickup_and_resume_keep_approval_and_plan_only_boundaries(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        prompts = self.action(owner, "field-guidance")["prompts"]
+        self.assertIn("Trace missed requirements", prompts["goal-review"]["prompt"])
+        for step in ("Implement the approved briefing.", "Plan only. Leave the home page unchanged."):
+            created = self.action(owner, "create-task", {"title": "Improve navigation", "step": step})
+            ticket = created["receipt"].split()[0]
+            for state, prompt in (("ready", "ready-pickup"), ("in_progress", "next-action")):
+                item = self.action(owner, "my-next")
+                self.assertEqual((item["work"]["key"], item["work"]["kind"]), (ticket, state))
+                self.assertEqual(item["workflow_prompt"]["prompt"], prompts[prompt]["prompt"])
+                self.assertIn("explicit plan-only request, deliver the plan and stop there", item["next_step"])
+                self.assertIn("approved plan through implementation and verification", item["next_step"])
+                self.assertIn("required review and release gates", item["next_step"])
+                self.action(owner, "advance-task", {
+                    "id": ticket, "transition": "start" if state == "ready" else "done", "note": step,
+                })
 
     def test_agent_guidance_overrides_normal_signed_workflow(self):
         from tasks_goals import STANDING_EXPLORATION
@@ -20493,7 +20513,8 @@ class TasksServiceTest(BackendTestCase):
         code, output, error = self.shared_cli(blake, "peer-ask", "result", "T-2", result["note"], actions=actions)
         self.assertEqual((code, error), (0, ""))
         self.assertTrue(output.startswith("Committed · T-2"))
-        self.assertIn("Next: The original requester can acknowledge the result after handling it.", output)
+        self.assertIn("Next: The requester verifies and acknowledges the result, then resumes eligible work "
+                      "on the source ticket.", output)
         self.assertEqual(actions, ["context", "peer-ask"])
         self.assertIn("Peer result already recorded", self.action(blake, "peer-ask", result)["receipt"])
         self.assertEqual((read(2)["state"], read(2)["dri"]), ("ready", avery_id))

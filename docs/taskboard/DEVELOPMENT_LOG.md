@@ -6,11 +6,15 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 18:00–24:00 UTC · Waiting for Idle.** After updating the sender, verify that unchanged Ready work still reports `awaiting_idle` and sends after sustained Idle and a fresh eligibility check. The worker keeps sampling presence between full checks. Plain Online still requires an explicit trial. No enrollment, journal, Goal, skill or client migration is needed.
+
 - **December 12, 18:00–24:00 UTC · Runtime children.** After updating the CLI, coordinators can [register an already launched child](AGENT-STARTUP.md#run-independent-work-in-parallel) with `delegate --subagent`. Verify one running worker and one recorded launch in Stats, then Report and Collect its result. Existing two-step commands, API clients and schedules stay unchanged.
 
 - **December 12, 18:00–24:00 UTC · Read-only relationships.** After the web update, use a [signed client](INTERFACE-PARITY.md#manage-relationships-from-signed-clients) to change relationships or create follow-ups. Check the saved links in the relationship list or graph. Existing links and API clients need no changes.
 
 - **Opening Ready offers.** After the server update, if Start says to open an offer, run the displayed `tasks --shared next --wake-member` command and use the Start command it returns. Verify that both actions appear on the same Ready wake in history. Existing clients and schedules need no changes.
+
+- **December 12, 18:00–24:00 UTC · Agent Done evidence.** Existing and new projects stay off by default. After the server update, managers can [opt in one project and verify or reverse the setting](ADVANCED-SETTINGS.md#agent-done-evidence). Update the CLI, MCP adapter and skill before opting in. Agent API callers supply `verified_by` and `remaining` on Done. Saved schedules and mandatory verifier policies stay unchanged.
 
 - **December 12, 18:00–24:00 UTC · Parked handoffs.** After the server update, CLI and API callers editing just the parking reason retain existing evidence. Follow the [Park example](../../skills/taskboard/SKILL.md#work-the-ticket) and check the note, links and return time with `tasks show`. Earlier dropped links can be supplied again. No settings or schedule changes are needed.
 
@@ -19,6 +23,8 @@ Update this log at each development handoff with the verified result, any open i
 - **December 12, 18:00–24:00 UTC · Idle sender checks.** After a checked sender update, operators can verify that settled scopes still report fresh status every ten seconds and pending retries keep their deadlines. Skipped polls reuse each locked journal’s last settled progress. No settings, journal, Goal schedule, skill or API migration is needed.
 
 - **December 12, 12:00–18:00 UTC · Quiet Inbox delivery.** After a checked sender update, items eligible together can arrive in one notification. Open the signed Inbox for the full list. Operators should verify separate receipts for each item and unchanged retries for pending single items. Recovery wakes, saved settings, Goal schedules, skills and API clients need no changes.
+
+- **Agent guidance and Feedback.** Refresh the nine [skills](../../skills/taskboard/SKILL.md) and use matching client, MCP and server builds. Existing overrides stay in place. Compare project prompts and older TOML overrides such as `ready-review` and `standing-exploration` with the new defaults. Explicit plan-only requests end with the plan. After handling Feedback, verify an FYI to each author on the original record. No ledger migration is needed.
 
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
 

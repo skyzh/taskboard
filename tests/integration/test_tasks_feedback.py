@@ -315,6 +315,13 @@ class FeedbackTest(service.BackendTestCase):
         self.assertEqual(inbox["work"]["feedback_event"], saved["ready_event_id"])
         self.assertEqual(inbox["work"]["key"], self.ticket)
         self.assertEqual(inbox["work"]["feedback_previous_park_reason"], before["note"])
+        prompt = self.action(self.owner, "field-guidance")["prompts"]["end-task"]["prompt"]
+        closeout = " ".join(prompt.split())
+        self.assertIn("Send the author an FYI on the original record", closeout)
+        self.assertIn("Edit only your own pending FYI to the same author", closeout)
+        self.assertIn("recheck after acknowledgment", closeout)
+        self.assertIn("Verify the saved recipient, message and link", closeout)
+        self.assertEqual(self.action(self.owner, "my-sent-requests", query_string={"id": self.ticket})["items"], [])
 
     def test_human_feedback_rechecks_each_receipt_without_changing_active_work(self):
         options = {"project": "T", "timed_ask_rechecks": "true", "feedback_rechecks": "true"}
