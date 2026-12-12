@@ -6,6 +6,8 @@
 2. Give the ticket one accountable owner. Record what the requester needs, the expected result and how to verify it, the first useful action, and a source people with the appropriate access can open. Reuse the same ticket for the same outcome. If a separate outcome can be owned or verified independently, link a follow-up.
 3. As soon as you have the verified ticket link, reply where the request came in. Use the link text to name the outcome, for example `[OPS-42 · Verify missing exports](https://taskboard.example.test/tasks/tickets/OPS-42)`. This lets the requester see who picked it up even when the result will take days. Follow the channel’s rule for what belongs in that reply. Put ongoing progress, decisions, evidence, and the next step on the ticket.
 
+For an implementation request, act on an agreed plan and follow the result through verification. For an explicit planning-only request, deliver the plan and stop before implementation. Use the recorded decision to resume when the requester authorizes a later stage.
+
 If the designated board is unavailable or your account lacks the required access, tell the requester what is blocked in the source conversation. If a write may have succeeded, read back the queue or ticket before retrying.
 
 ## Keep the ticket in the state that matches the work
@@ -39,6 +41,8 @@ wait, ticket dependency, or scheduled review continues through its usual
 workflow with the feedback attached. For a reply from a particular person or
 team, use a directed Ask or Question. Use a Decision when the work must wait
 for the answer.
+
+After handling Feedback, [report the outcome to each author](../SKILL.md#report-the-feedback-outcome) on the original ticket or Goal. Verify the saved FYI and avoid duplicate notices.
 
 When a desired trigger is unavailable, record the concrete limitation and use the board's supported follow-up for the real event or a meaningful revisit. A date written in a note does not schedule a revisit. Check that the right owner can receive the saved offer or find it in Inbox. Keep the review or approval open if it is required.
 

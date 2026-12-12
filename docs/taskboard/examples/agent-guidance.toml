@@ -1,8 +1,9 @@
 [agent_guidance]
-ready-review = "Verify the result and record the checked revision and evidence. You can review ordinary work yourself. Arrange independent review when the user asks for it or your project requires it."
+# Omit ready-review and standing-exploration to inherit current pickup and Goal guidance.
+# Example override for a project with independent subagent review
+# ready-review = "Carry approved work through implementation and verification. Honor plan-only requests. Start independent parts of substantial work in parallel. Give review to an uninvolved subagent and verify its evidence on the exact revision."
 peer-create = "If the recipient still needs a notice, mention them once in your project's Raft channel. Include the ticket link and the specific action. Keep the request and its outcome on Taskboard."
-standing-exploration = "Finish actionable work and reviews first. If Inbox is clear and you have not explored this turn, start the goal ticket for one focused pass. Search for an existing ticket before opening a finding and tag any new finding spontaneous. Record the result on the goal ticket and park it. This counts as that Pacific day’s review. Recheck Inbox for actionable work and end exploration for the turn."
-lesson-capture = "Use tasks --shared log with --checkpoint and --details for findings, evidence, and open questions. Use log --decision with --details for a choice, its rationale, and the next change. Cite an existing Inbox answer when it already records the choice."
+lesson-capture = "During daily review, compare a result with its original request. Search Activity for missed requirements and link each gap to an owned fix and verification step. Use log --checkpoint for evidence and log --decision for choices, citing existing answers."
 
 [agent_guidance.cli]
 context = "Open your Inbox with ./tasks --shared next. Keep routine progress in Taskboard and use the project Raft channel for coordination with other people."

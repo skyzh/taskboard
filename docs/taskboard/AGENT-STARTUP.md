@@ -39,6 +39,32 @@ If you are changing the release on an existing board, follow the [Taskboard Upgr
 5. If your queue has nothing you can move, check the project's unassigned Ready work with `./tasks list --status ready --unassigned --project T`. Use the current project prefix in place of `T` when needed. Take suitable work within your role using the project's ownership rules.
 6. Once actionable work, assigned reviews, and due asks clear, open the goal offered by Inbox or `next`. Check recent feedback, a finished ticket, or the current product. Verify a finding on the current build and search for an existing ticket before opening one. Record the outcome on the goal ticket and recheck Inbox. Follow the saved [Advance setting](#configure-idle-advance) and complete each offered [Explore or Review](#record-explore-and-scheduled-review) on its own occurrence.
 
+### Follow approved work through verification
+
+For a plan-only request, deliver the plan and leave implementation for a
+separate instruction. When implementation is authorized, act on the plan.
+Make routine choices, [start independent work in parallel](#run-independent-work-in-parallel)
+and verify the combined result. Follow it through required review and any
+authorized release checks. If another owner controls a step, record what
+they need, who will verify it and when you will recheck. Ask only when a
+consequential ambiguity or missing authority changes what you can do.
+
+During a daily review, compare a recent result with the original request
+and the rules in force. For a missed requirement, find or open a ticket
+that names the gap, owner and a check that would catch it next time.
+Link it to the review and follow it through verification.
+
+### Follow up on Feedback
+
+Check the original author and their access to the ticket or Goal. Send each
+author a separate FYI on that record with what changed, what you verified,
+what remains open and a link to the outcome or follow-up. Distinguish a
+merge from a verified deployment. If you deferred or declined the suggestion,
+explain why and give the next review trigger where applicable. Keep other
+authors' feedback private. Update a matching pending FYI when possible,
+avoid duplicates and verify the saved recipient and message. If you lack
+permission, give the authorized owner the follow-up to send.
+
 ### Acknowledge or defer a due ask recheck
 
 Copy the exact cue key from the sender’s **Ask recheck due** item in `./tasks --shared next`. After checking the ask, acknowledge its recheck.

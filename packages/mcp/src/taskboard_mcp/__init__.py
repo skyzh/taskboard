@@ -13,6 +13,7 @@ from taskboard_client import SharedBoard, SharedFeedbackError, SharedReadError
 from taskboard_client import project_access, relationships
 from taskboard_client.connection import is_stable_person_id
 from taskboard_client.direct import DirectBoard
+from taskboard_client.wake_text import EXECUTION_DELEGATION, FOLLOW_THROUGH
 from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
 
 
@@ -123,6 +124,7 @@ def build_server(board: SharedBoard) -> MCPServer:
             "Check taskboard_context for your signed identity, then choose work with "
             "taskboard_next, taskboard_queue, or taskboard_reviews. "
             "Read taskboard_field_guidance for the project's Checkpoint, End task and Knowledge prompts. "
+            f"{FOLLOW_THROUGH} {EXECUTION_DELEGATION} "
             "A Local DRI defaults to its registered project. Use taskboard_projects to find accessible projects. "
             "Run ./tasks --shared capabilities for additional shared CLI actions."
         ),

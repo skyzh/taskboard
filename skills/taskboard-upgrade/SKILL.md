@@ -10,6 +10,12 @@ recovery steps if an attempted upgrade has already failed. For a first
 installation, follow the [installation guide](../../docs/taskboard/SETUP.md).
 Use the [ticket workflow](../taskboard/references/ticket-workflow.md) to link the request, record an operator or human dependency, and close the upgrade after verified readback.
 
+Match the work to the requested stage. For planning only, return the release
+pair, checks, cutover and recovery plan. For a rehearsal, verify on a restored
+copy. For an authorized upgrade, follow the operator handoff through live
+readback and record the result. Keep independent compatibility checks on
+separate disposable copies.
+
 ## Identify the release pair and installation
 
 - Record the running source build and approved target as full commits or
