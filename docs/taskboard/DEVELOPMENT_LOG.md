@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 18:00–24:00 UTC · Waiting for Idle.** After updating the sender, verify that unchanged Ready work still reports `awaiting_idle` and sends after sustained Idle and a fresh eligibility check. The worker keeps sampling presence between full checks. Plain Online still requires an explicit trial. No enrollment, journal, Goal, skill or client migration is needed.
+
 - **Opening Ready offers.** After the server update, if Start says to open an offer, run the displayed `tasks --shared next --wake-member` command and use the Start command it returns. Verify that both actions appear on the same Ready wake in history. Existing clients and schedules need no changes.
 
 - **December 12, 18:00–24:00 UTC · Parked handoffs.** After the server update, CLI and API callers editing just the parking reason retain existing evidence. Follow the [Park example](../../skills/taskboard/SKILL.md#work-the-ticket) and check the note, links and return time with `tasks show`. Earlier dropped links can be supplied again. No settings or schedule changes are needed.
