@@ -833,7 +833,10 @@ def correct_result(db, args, ask, task):
 def sync_worker(db, run, operation, actor, links, related=None, *, peer_outcome="canceled"):
     import tasks_core as ledger
 
-    ask = db.execute("SELECT * FROM peer_asks WHERE review_run_id = ?", (run["id"],)).fetchone()
+    # Worker reviews are collected through their run, never a pinned PR acknowledgment.
+    ask = db.execute(
+        "SELECT peer_asks.*, NULL AS review_ack FROM peer_asks WHERE review_run_id = ?", (run["id"],),
+    ).fetchone()
     if ask is None:
         return
     task = ledger.get_task(db, ask["task_id"])
