@@ -691,6 +691,39 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_worker_start_rollback(test, board, restart, engine):
+    owner, _ = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Keep this ticket", "step": "Read the worker receipt."})
+    revision = "0014_worker_start"
+    report = {"target_revision": BACKFILL_KEY, "recorded_revision": revision, "recognized_revision": revision}
+    with engine.begin() as connection:
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :rev"), {"rev": revision})
+        original = migrations.index_definition(connection, "events", "events_task_worker_start")
+    for policy in ("auto", "validate-only"):
+        reader, _ = board.login(restart(schema_startup=policy), "Avery")
+        detail = board.call(reader, "/api/v1/tasks/T-1").json
+        test.assertEqual(detail["task"]["title"], "Keep this ticket")
+        test.assertEqual(migrate(engine), report)
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
+
+    for invalid in (None, "(id, task_id)", "(task_id, id)", "(task_id, id) WHERE action = 'log'"):
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP INDEX IF EXISTS events_task_worker_start")
+            if invalid:
+                connection.exec_driver_sql(f"CREATE INDEX events_task_worker_start ON events {invalid}")
+        for policy in ("auto", "validate-only"):
+            with test.assertRaisesRegex(ValueError, "requires the exact events_task_worker_start index"):
+                restart(schema_startup=policy)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_task_worker_start")
+        prefix = "" if engine.dialect.name == "sqlite" else "CREATE INDEX events_task_worker_start ON events USING "
+        connection.exec_driver_sql(prefix + original)
+        connection.exec_driver_sql("DROP INDEX events_backfill_key")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_backfill_key index"):
+            restart(schema_startup=policy)
+
+
 def replay_backfill_migration(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Preserve historical Activity", "step": "Check the receipt."})
@@ -1158,6 +1191,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 tasks_core.ensure_schema(db, versioned=versioned)
                 names = {row["name"] for row in db.execute("PRAGMA index_list(events)") if row["unique"]}
                 self.assertEqual("events_backfill_key" in names, not versioned)
+
+    def test_sqlite_preserves_worker_start_successor(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_worker_start_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_installs_or_adopts_the_backfill_index(self):
         def restart(**options):
