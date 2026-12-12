@@ -412,7 +412,7 @@ function KnowledgeEntry({ item, currentHref, listHref, entryLink, ticketLink, ca
     {item.area && <p className="knowledge-area-label">{areaIndex ? 'Area index · ' : ''}{item.area}</p>}
     {maintainer !== undefined && <p className="knowledge-area-label">
       Maintenance DRI <strong>
-        {maintainer?.name && <AssigneeAvatar name={maintainer.name} url={maintainer.avatar_url} />}
+        {maintainer?.name && <AssigneeAvatar name={maintainer.name} kind={maintainer.kind} url={maintainer.avatar_url} />}
         {maintainer?.name || 'Unassigned'}
       </strong>
     </p>}

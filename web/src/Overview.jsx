@@ -60,7 +60,7 @@ export function OutcomeSummary({ events }) {
 
 function OutcomeActor({ event }) {
   const name = profileName(event.actor, event.actor_profile)
-  return name ? <InlineProfile className="outcome-actor" name={name} avatarUrl={event.actor_profile?.avatar_url} /> : null
+  return name ? <InlineProfile className="outcome-actor" name={name} kind={event.actor_profile?.kind} avatarUrl={event.actor_profile?.avatar_url} /> : null
 }
 
 export function OutcomeRow({ events }) {

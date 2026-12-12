@@ -27,7 +27,7 @@ function Stage({ item, current, project }) {
   }, [current, item.live, item.at, item.event_id])
   const name = profileName(item.owner, item.owner_profile) || 'Unknown'
   const content = <>
-    <AssigneeAvatar name={name} url={item.owner_profile?.avatar_url} large />
+    <AssigneeAvatar name={name} kind={item.owner_profile?.kind} url={item.owner_profile?.avatar_url} large />
     <strong>{name}</strong>
     <span>{stages[item.stage] || 'Unknown'}</span>
     {item.at && <time dateTime={item.at}>{formatTimestamp(item.at)}</time>}

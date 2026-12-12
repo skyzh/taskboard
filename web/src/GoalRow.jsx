@@ -173,7 +173,7 @@ export default function GoalRow({ goal, href, projectName, showCreated, showStat
     <div className="goal-list-meta goal-row-meta">
       {statusLabel && <strong data-status={state}>{statusLabel}</strong>}
       {showState && goal.state === 'open' && <strong>Open</strong>}
-      {!summary && goal.owner && <InlineProfile name={profileName(goal.owner, profile)} avatarUrl={profile?.avatar_url} />}
+      {!summary && goal.owner && <InlineProfile name={profileName(goal.owner, profile)} kind={profile?.kind} avatarUrl={profile?.avatar_url} />}
       {goal.deadline ? <span>{summary ? <GoalDueDate deadline={goal.deadline} />
         : <>Deadline <time dateTime={goal.deadline}>{goal.deadline}</time> Pacific</>}</span>
         : <span>Standing goal</span>}

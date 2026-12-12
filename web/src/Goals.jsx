@@ -88,7 +88,7 @@ function ownerName(owner, profile) {
 }
 
 function GoalPerson({ person, profile }) {
-  return <InlineProfile name={ownerName(person, profile)} avatarUrl={profile?.avatar_url ?? person?.avatar_url}
+  return <InlineProfile name={ownerName(person, profile)} kind={profile?.kind ?? person?.kind} avatarUrl={profile?.avatar_url ?? person?.avatar_url}
     showAvatar={Boolean(person)} />
 }
 
@@ -503,7 +503,7 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
             <p className="event-meta">
               <span>{item.kind === 'state' ? goalStates[item.state] || label : label}</span>
               {item.actor && <InlineProfile className="goal-activity-actor" nameClassName="goal-activity-actor-name"
-                name={profileName(item.actor, item.actor_profile)} avatarUrl={item.actor_profile?.avatar_url} />}
+                name={profileName(item.actor, item.actor_profile)} kind={item.actor_profile?.kind} avatarUrl={item.actor_profile?.avatar_url} />}
               {item.at && <ReportTime at={item.at} />}
             </p>
             {item.note && <p className="goal-review-note"><MarkdownInline text={item.note} links={false} /></p>}
