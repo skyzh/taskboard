@@ -396,7 +396,10 @@ For example, save the following as `ask.json` for a Team Question.
 Omit `options` and `selection_mode` for a written Team Ask. Both kinds accept
 optional `priority`. The ticket determines the project. Reuse the same key
 and fields to recover the original receipt. Use a new key when the draft,
-audience, or project changes.
+audience, or project changes. To withdraw an open Team request you sent, run
+`tasks --shared cancel-attention LAB-42 REQUEST_ID` with the ID from the send
+receipt, or call the signed `cancel-attention` action with `id` and
+`request_id`. Human authors can use their approved CLI connection here too.
 
 The ticket's `ticket_asks` entries
 carry `audience=team` and the saved response. Reply using
