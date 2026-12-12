@@ -4,6 +4,8 @@
   border-block-start: 1px solid var(--line);
 }
 
+.ticket-detail-work > .record-relationships { border-block-start: 0; }
+
 .record-relationships > header {
   display: flex;
   flex-wrap: wrap;

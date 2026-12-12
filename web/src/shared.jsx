@@ -771,6 +771,18 @@ export function ResourceStatus({ resource, label }) {
   )
 }
 
+export function RetainedReadStatus({ message, failed, pending, retry, retryLabel, children }) {
+  return (
+    <div className="retained-read-status">
+      <span aria-hidden="true">{message}</span>
+      <span role="status">{failed ? message : children}</span>
+      <button type="button" aria-hidden="true" disabled>Retry</button>
+      {failed && <button type="button" aria-label={retryLabel} aria-disabled={pending || undefined}
+        onClick={pending ? undefined : retry}>Retry</button>}
+    </div>
+  )
+}
+
 export function olderVersionCount(cursor) {
   // Version histories using this helper are immutable, consecutive, and start at 1.
   return Number.isSafeInteger(cursor) ? cursor - 1 : null

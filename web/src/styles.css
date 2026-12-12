@@ -507,6 +507,22 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .feed-section > h2 { padding: .65rem 0; }
 .section-message { margin: .6rem 0; color: var(--muted); font-size: .875rem; }
 .section-message button { margin-top: .4rem; }
+.retained-read-status {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: .4rem;
+  max-inline-size: 100%;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.retained-read-status > span { grid-area: 1 / 1; }
+.retained-read-status > button { grid-area: 1 / 2; }
+.retained-read-status > [aria-hidden="true"] { visibility: hidden; }
+@media (pointer: coarse), (max-width: 44rem) {
+  .retained-read-status > button { min-block-size: 2.75rem; }
+}
+
 
 .task-rows, .outcome-list, .expanded-outcomes, .event-list, .evidence-links {
   padding: 0;
@@ -2412,6 +2428,13 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .ticket-knowledge { margin-block: .75rem; }
 
 .ticket-attachments { margin-block: 1rem; min-width: 0; }
+.ticket-attachments-heading {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  column-gap: .75rem;
+}
+.ticket-attachments-heading > .retained-read-status { justify-self: start; }
 .attachment-list { display: grid; gap: .65rem; padding: 0; list-style: none; }
 .attachment-list li { display: grid; justify-items: start; gap: .25rem; overflow-wrap: anywhere; }
 .attachment-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; }
