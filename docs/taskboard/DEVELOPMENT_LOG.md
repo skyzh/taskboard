@@ -26,6 +26,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Agent guidance and Feedback.** Refresh the nine [skills](../../skills/taskboard/SKILL.md) and use matching client, MCP and server builds. Existing overrides stay in place. Compare project prompts and older TOML overrides such as `ready-review` and `standing-exploration` with the new defaults. Explicit plan-only requests end with the plan. After handling Feedback, verify an FYI to each author on the original record. No ledger migration is needed.
 
+- **December 12, 18:00–24:00 UTC · Protected main CI.** Before starting a single writer, [preview the original cursor](../../tools/release/README.md#route-protected-main-ci-failures). Check that runs 48955368826 and 48959698104 reuse T-4953 and T-4962 respectively for their first two attempts. If a later attempt reports `owner_reopen_required`, ask the ticket owner to reopen it and check the next poll for the retained attempt.
+
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
 
 - **Goal evidence.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) on a disposable ledger before upgrading. Validate-only installations must run the configured upgrade to 0015. Existing Goal schedules and Review receipts require no changes.
