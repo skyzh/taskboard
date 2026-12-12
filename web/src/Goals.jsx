@@ -14,7 +14,7 @@ import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './proje
 import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
-import { manualRelationshipRows, RecordGraph, RecordRelationships, recordGraphHref } from './RecordGraph.jsx'
+import { manualRelationshipRows, RecordGraph, DetailRelationships, recordGraphHref } from './RecordGraph.jsx'
 import RecordFeedback from './RecordFeedback.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
@@ -429,10 +429,10 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
         </ReportGoalHealth>
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
         <RecordFeedback recordKey={goal.ticket} feedback={goal.feedback} signedIn={signedIn} onChanged={onChanged} />
-        {(graphHref || relationships.length > 0) && <RecordRelationships relationships={relationships}
+        <DetailRelationships relationships={relationships}
           graphHref={graphHref}>
           {workDependencies}
-        </RecordRelationships>}
+        </DetailRelationships>
         {goal.state === 'open' && goal.routine_explore_paused && <p className="schedule-muted">
           Routine Explore is paused for {projectName || goal.project}. Scheduled Reviews and Advances follow their saved schedules.
         </p>}
@@ -466,7 +466,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   return goal.ticket ? <>
     <TicketDetailHeading ticket={goal.ticket} backLink={backLink} actions={graph ? undefined : actions || undefined}
       titleId={path.startsWith('/tasks/') ? `task-${goal.ticket}` : 'reports'}
-      longTitle={goal.title.length >= 70}>{title}</TicketDetailHeading>
+      title={goal.title}>{title}</TicketDetailHeading>
     {body}
   </> : body
 }
@@ -654,7 +654,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       graph={graph} graphHref={graphHref} detailHref={detailHref} />}
     {fallbackTicket && <>
       <TicketDetailHeading ticket={ticket} backLink={backLink} titleId={`task-${ticket}`}
-        longTitle={fallbackTicket.title.length >= 70}>
+        title={fallbackTicket.title}>
         <MarkdownInline text={fallbackTicket.title} links={false} />
       </TicketDetailHeading>
       <p className="section-message" role="status">This ticket has no saved goal.</p>

@@ -82,7 +82,12 @@ export function manualRelationshipRows(record) {
   })
 }
 
-export function RecordRelationships({ relationships, ready = true, graphHref, editor, renderActions, children }) {
+export function DetailRelationships(props) {
+  if (!props.graphHref && !props.relationships.length) return null
+  return <RecordRelationships {...props} />
+}
+
+function RecordRelationships({ relationships, ready = true, graphHref, editor, renderActions, children }) {
   const heading = useId()
   const [draft, setDraft] = useState(null)
   const add = useRef(null)

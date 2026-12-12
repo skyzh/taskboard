@@ -436,3 +436,44 @@ test('the Work queue shows the Merge queue with or without legacy deployment dat
   }))
   assert.doesNotMatch(course, /<summary>(Merge|Deploy) queue<\/summary>/)
 })
+
+test('ticket navigation keeps the origin on retries and hides denied records', () => {
+  for (const [resource, visible] of [
+    [{ pending: true }, true],
+    [{ pending: true, retryError: { status: 503 } }, true],
+    [{ error: { status: 401 } }, false],
+    [{ pending: true, retryError: { status: 403 } }, false],
+    [{ error: { status: 404 } }, false],
+  ]) {
+    const markup = render('#task-T-7?project=T&from-search=two+words&search-type=ticket&decision-request=19', {
+      readResource(path) {
+        if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+        if (path === '/projects') return { data: { items: [{ prefix: 'T' }], default_project: 'T' } }
+        return path === '/tasks/T-7' ? resource : {}
+      },
+    })
+    assert.equal(markup.includes('aria-label="Ticket views"'), visible)
+    if (visible) assert.match(markup, /from-search=two\+words&amp;search-type=ticket&amp;decision-request=19&amp;view=progression/)
+  }
+})
+
+test('record detail keeps empty graph access for readers and long titles start at 70 characters', () => {
+  for (const [kind, previewNotice, graph] of [['portal', undefined, true], ['agent', undefined, true], ['portal', 'Demo', false]]) {
+    for (const length of [69, 70]) {
+      const markup = render('#task-T-7?project=T', {
+        previewNotice,
+        readResource(path) {
+          if (path === '/session') return { data: { actor: { kind, id: kind, name: kind } } }
+          if (path === '/projects') return { data: { items: [{ prefix: 'T' }], default_project: 'T' } }
+          if (path === '/tasks/T-7') return { data: {
+            task: { id: 7, key: 'T-7', title: 'A'.repeat(length), state: 'ready' }, checklist: [], sources: [], workers: [],
+          } }
+          return {}
+        },
+      })
+      assert.equal(markup.includes('long-ticket-title'), length === 70)
+      assert.equal(markup.includes('class="record-relationships"'), graph)
+      assert.equal(markup.includes('graph=true&amp;section=record-graph'), graph)
+    }
+  }
+})

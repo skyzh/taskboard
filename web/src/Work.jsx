@@ -13,7 +13,7 @@ import InboxReceiptActions, { askInboxReturnHref, decisionsHref, readAskInboxPas
 import { WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
-import { RecordGraph, RecordRelationships, recordGraphHref, useTicketRelationships } from './RecordGraph.jsx'
+import { RecordGraph, DetailRelationships, recordGraphHref, useTicketRelationships } from './RecordGraph.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import RecordFeedback from './RecordFeedback.jsx'
 import { GoalReviewCadence } from './Schedules.jsx'
@@ -744,7 +744,6 @@ export function TaskDetail({ id, revision, session, onChanged,
           ticket={id} requestId={decisionRequest} task={task} session={session} project={decisionProject} revision={revision}
           onChanged={onChanged} receiptAction={decisionReceipt} ticketQuestion={linkedQuestion} inboxPass={decisionPass} />
   const showQuestionReturn = directQuestion ? !sharedLink : (showTicketQuestion && canAnswer) || startedHere
-  const longTicketTitle = !knowledge && task?.title.length >= 70
   const scopeProject = detailProject || taskProject
   const queueHref = returnHref || (allProjects ? '#scope=all'
     : scopeProject === 'T' && preferredProject === 'T' ? '#board' : `#project=${scopeProject}`)
@@ -774,7 +773,7 @@ export function TaskDetail({ id, revision, session, onChanged,
         <TicketDetailNavigation ticket={task?.key || id} currentHref={currentHref} hasGoal={task ? Boolean(record.goal_ticket) : undefined}
           current={history ? 'history' : progression ? 'progression' : 'ticket'} />
       )}
-      <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} longTitle={longTicketTitle}
+      <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} title={knowledge ? undefined : task?.title}
         goalLabel={!knowledge && record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
         kind={knowledge ? 'Knowledge' : undefined}
         backLink={knowledge && !fromSearch && !fromDecision
@@ -899,10 +898,10 @@ export function TaskDetail({ id, revision, session, onChanged,
                 <ChecklistSteps steps={record.checklist} relatedTasks={inlineRelatedTasks} showMissingTimes />
               </details>
             )}
-            {(graphHref || relationships.length > 0) && <RecordRelationships relationships={relationships}
+            <DetailRelationships relationships={relationships}
               graphHref={graphHref} ready={relationshipsReady}>
               {relationshipStatus}
-            </RecordRelationships>}
+            </DetailRelationships>
             {signedIn && !preview && session.data.attachments_enabled !== false && (
               <TicketAttachments key={`${session.data.actor.id}:${task.key || id}`}
                 ticket={task.key || id} revision={revision} readOnly onChanged={onChanged} />
