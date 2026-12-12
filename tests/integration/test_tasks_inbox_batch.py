@@ -448,7 +448,7 @@ class InboxBatchTest(service.BackendTestCase):
         fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
         stop, report = Mock(), Mock()
         stop.is_set.side_effect = lambda: fixture.now >= self.origin + 40
-        polls, tickets, history_reads = [], [], []
+        polls, tickets, history_reads, skipped_reads = [], [], [], []
 
         def advance(seconds):
             if fixture.now == self.origin + 10:
@@ -460,6 +460,8 @@ class InboxBatchTest(service.BackendTestCase):
             tick = sender.tick
 
             def record(statement):
+                if fixture.now == self.origin + 10:
+                    skipped_reads.append(statement)
                 if "json_each(inbox_batch_history.members)" in statement:
                     history_reads.append(fixture.now - self.origin)
 
@@ -486,6 +488,8 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual([call.args[0] for call in report.call_args_list],
                          ["starting", "idle", "idle", "accepted", "idle"])
         self.assertEqual(polls, [0, 20, 30])
+        self.assertEqual(skipped_reads, [])
+        self.assertEqual(report.call_args_list[2].kwargs, report.call_args_list[1].kwargs)
         # No history scan when empty, one across preflights, then a fresh
         # lookup after acceptance even though the ticket is still Ready.
         self.assertEqual(history_reads, [20, 30])

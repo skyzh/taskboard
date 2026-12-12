@@ -274,7 +274,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 backlog = ReadyBacklogDelivery(sender, _backlog_settings)
-                report("starting" if enrolled.board_wide else "running", **_progress(state))
+                progress = _progress(state)
+                report("starting" if enrolled.board_wide else "running", **progress)
                 failure_reason = "sender_poll_failed"
                 plan = ScopeSchedule(schedule, saved["owner"]) if schedule else None
                 last_enrollment = None
@@ -285,6 +286,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                             if counts:
                                 counts.add("iterations")
                             poll_step = "enrollment"
+                            skipped = False
                             enrollment = None
                             if enrolled.board_wide:
                                 with read(db):
@@ -302,6 +304,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                     counts.add("disabled")
                                 outcome = "enrollment_off"
                             elif plan and not plan.poll(db):
+                                skipped = True
                                 # Preserve continuous presence sampling even between empty scans.
                                 if enrolled.app_delivery != "inbox":
                                     gate.eligible()
@@ -324,10 +327,13 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                     recovery_profile=enrolled.recovery_profile,
                                 )
                                 next_readback = monotonic() + 30
-                            poll_step = "journal_progress"
-                            progress = _progress(state)
-                            if plan:
-                                plan.observe(sender, outcome, progress)
+                            # A skip follows a settled poll. This scope holds the
+                            # journal lock and neither delivery nor backlog ran.
+                            if not skipped:
+                                poll_step = "journal_progress"
+                                progress = _progress(state)
+                                if plan:
+                                    plan.observe(sender, outcome, progress)
                             report(outcome, **progress)
                         except _TRANSIENT:
                             if plan:
