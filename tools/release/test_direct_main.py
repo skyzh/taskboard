@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
+import operator_deploy
 import test_ci_watch
 from deploy_hosted import deploy_once, git_main_tip, main as deploy_hosted_main, matching_public_runtime
 from deploy_main import run_main
@@ -31,6 +32,22 @@ from watch_main_ci import ACTIONS, API, REPO, WORKFLOW, main as main_ci, poll, p
 
 
 class MainReleaseTest(unittest.TestCase):
+    def test_wrong_operator_is_rejected_before_release_or_worker_setup(self):
+        with patch("os.getuid", return_value=1), patch("operator_deploy.deployment_layout") as layout:
+            for uid in (None, True, "1", 2):
+                config = {"operator_uid": uid}
+                with self.subTest(uid=uid):
+                    for action in (deploy_once, lambda data: operator_deploy.run_config(data, None)):
+                        with self.assertRaisesRegex(ValueError, "authorized Taskboard service account"):
+                            action(config)
+                    args = ["operator", "--config", "fixture", "--run-notification-worker", "scope", "status"]
+                    with patch.object(sys, "argv", args), patch("operator_deploy.read_operator_config", return_value=config), \
+                            patch("sys.stderr", new_callable=StringIO) as errors, self.assertRaises(SystemExit) as exit_code:
+                        operator_deploy.main()
+                    self.assertEqual(exit_code.exception.code, 1)
+                    self.assertIn("authorized Taskboard service account", errors.getvalue())
+            layout.assert_not_called()
+
     def test_shared_budget_accounts_for_authenticated_and_anonymous_deploy_requests(self):
         limiter = Mock()
         with patch("github_main.shared_github_rest_budget", return_value=limiter), patch("github_main.build_opener") as opener:
