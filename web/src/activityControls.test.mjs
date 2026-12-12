@@ -736,7 +736,7 @@ test('agent report headings follow its section links and retain a directly linke
   const data = {
     profile: { kind: 'agent', name: 'Avery' },
     pending_reports: [],
-    task_counts: { ready: 3, in_progress: 1, waiting: 0, human_review: 0 },
+    task_counts: { ready: 3, in_progress: 1, waiting: 0, human_review: 0, done: 0, closed: 0 },
   }
   const options = { allProjects: false, canEditGoal: true }
   const section = 'waiting-title'
@@ -751,6 +751,38 @@ test('agent report headings follow its section links and retain a directly linke
     ...options, section, owner: 'Avery', project: 'T', profileResource: { data },
   }))
   assert.deepEqual(Array.from(markup.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), links)
+})
+
+test('agent detail pages Done and Closed independently for the same assignee and project scope', () => {
+  const owner = 'Avery'
+  const data = {
+    profile: { kind: 'agent', name: owner }, pending_reports: [],
+    task_counts: { ready: 0, in_progress: 0, waiting: 0, human_review: 0, done: 23, closed: 21 },
+  }
+  const reads = []
+  fixture.pages['/tasks'] = filters => {
+    reads.push(filters)
+    return { data: { items: [], next_cursor: 'next' }, loadMore() {} }
+  }
+  try {
+    for (const allProjects of [false, true]) {
+      const scope = allProjects ? { scope: 'all' } : { project: 'LAB' }
+      const sections = assigneeReportSections(data, { allProjects })
+      assert.deepEqual(sections.filter(section => section.state).map(({ id, count }) => [id, count]),
+        [['done-title', 23], ['closed-title', 21]])
+      const markup = renderToStaticMarkup(React.createElement(AssigneePage, {
+        owner, project: 'LAB', allProjects, profileResource: { data },
+      }))
+      assert.deepEqual(reads.splice(0), [
+        { dri: owner, state: 'done', ...scope, order: 'completed' },
+        { dri: owner, state: 'closed', ...scope, order: undefined },
+      ])
+      assert.match(markup, /id="done-title" tabindex="-1">Done<\/h2>.*aria-label="Load more completed tasks"/)
+      assert.match(markup, /id="closed-title" tabindex="-1">Closed<\/h2>.*aria-label="Load more closed tasks"/)
+    }
+  } finally {
+    delete fixture.pages['/tasks']
+  }
 })
 
 test('signed agent detail labels the compact Watch and Unwatch buttons', () => {
@@ -3283,7 +3315,7 @@ test('Summary uses the route’s assignee filter, including when the project has
   }
 })
 
-test('All projects shows one assignee and one request log with project-specific links', () => {
+test('All projects shows combined owner status links and retains project labels on task rows', () => {
   const projects = [
     { prefix: 'T', title: 'Taskboard' },
     { prefix: 'DEMO', title: 'Demo project' },
@@ -3304,7 +3336,7 @@ test('All projects shows one assignee and one request log with project-specific 
     '/reports': filters => {
       assert.deepEqual(filters, { view: 'active', scope: 'all', summary: true })
       return { data: { items: [{ ...primary, projects: ['T', 'DEMO'],
-        tasks: [...primary.tasks, ...secondary.tasks], task_count: 2,
+        tasks: [...primary.tasks, ...secondary.tasks], task_count: 2, task_counts: { ready: 2, human_review: 0 },
         project_unfinished_counts: { T: 3, DEMO: 4 },
         pending_reports: [...secondary.pending_reports, ...primary.pending_reports], report_count: 3,
       }] } }
@@ -3328,8 +3360,8 @@ test('All projects shows one assignee and one request log with project-specific 
   assert.equal((markup.match(/<h1 id="reports">Reports<\/h1>/g) || []).length, 1)
   assert.match(markup, /class="report-project-label">Taskboard<\/span>/)
   assert.match(markup, /class="report-project-label">Demo project<\/span>/)
-  assert.match(markup, /href="#project=T&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Taskboard \(3\)/)
-  assert.match(markup, /href="#project=DEMO&amp;section=queue-heading&amp;owner=Avery&amp;unfinished=true">Demo project \(4\)/)
+  assert.match(markup, /href="#dri=Avery&amp;section=ready-title&amp;scope=all">Ready <strong>2<\/strong>/)
+  assert.doesNotMatch(markup, /unfinished=true|human_review-title/)
   assert.match(markup, /href="#task-DEMO-1"/)
   assert.match(markup, /href="#task-DEMO-2"[^>]*>Review the sample/)
   assert.doesNotMatch(markup, /Empty project|Worker reports to review|Load more reports for Avery/)

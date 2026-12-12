@@ -18438,7 +18438,7 @@ class TasksServiceTest(BackendTestCase):
             "human_review": 0, "waiting": 0, "in_progress": 1, "ready": 0,
         })
         profile = self.call(avery, "/api/v1/assignee", query_string={"owner": avery_id}).get_json()
-        self.assertEqual(profile["task_counts"], owners[avery_id]["task_counts"])
+        self.assertEqual(profile["task_counts"], {**owners[avery_id]["task_counts"], "done": 0, "closed": 0})
         self.assertFalse(profile["has_outcomes"])
         pending = owners[avery_id]["pending_reports"][0]
         self.assertEqual(pending["links"][0]["url"], "https://example.test/review/11")
@@ -18460,6 +18460,38 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn("activity_details", wait["context"])
         idle = self.call(avery, "/api/v1/reports?view=idle").get_json()["items"]
         self.assertEqual([person["owner"] for person in idle], ["Idle"])
+
+    def test_assignee_history_counts_match_visible_done_and_closed_pages(self):
+        app = self.app(portal_reader=True)
+        agent, owner = self.login(app, "Avery")
+        _, other = self.login(app, "Blake")
+        self.cli("register-project", "LAB", "Limited lab", "--dri", owner)
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "LAB", [owner])
+        for project, dri in (("T", owner), ("LAB", owner), ("T", other)):
+            for context in ({}, {"closure": {}}):
+                key = self.seed_ticket("Example report", project=project, dri=dri, step="Check the sample.")
+                with closing(self.connect()) as db, write(db):
+                    record(db, resolve(db, key), "done", dri, "done", "Finished.", None, [], context)
+        for reader, scope, expected in (
+            (agent, {"scope": "all"}, 2), (agent, {"project": "T"}, 1), (app.test_client(), {"scope": "all"}, 1),
+        ):
+            counts = self.call(reader, "/api/v1/assignee", query_string={"owner": owner, **scope}).json["task_counts"]
+            for state in ("done", "closed"):
+                self.assertEqual(counts[state], expected)
+                filters = {"dri": owner, "state": state, "limit": 1, **scope}
+                if state == "done":
+                    filters["order"] = "completed"
+                rows = []
+                for _ in range(expected):
+                    page = self.call(reader, "/api/v1/tasks", query_string=filters).json
+                    row, = page["items"]
+                    self.assertEqual((row["dri"], row.get("display_state", row["state"])), (owner, state))
+                    rows.append(row["key"])
+                    filters["before"] = page["next_cursor"]
+                self.assertIsNone(filters["before"])
+                self.assertEqual(len(set(rows)), expected)
+                self.assertEqual({key.split("-")[0] for key in rows}, {"T", "LAB"} if expected == 2 else {"T"})
 
     def test_all_project_reports_merge_visible_owners_and_page_requests_globally(self):
         roster = {self.provider.people[name]["sub"]: name for name in ("Avery", "Blake")}
