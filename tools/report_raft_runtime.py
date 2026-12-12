@@ -12,9 +12,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.checkout import add_packages
 
 add_packages("client", "cli")
-from taskboard_cli.ready_checkpoint import raft_runtime_status, runtime_observer
+from taskboard_cli.ready_checkpoint import RaftCommandError, raft_runtime_status, runtime_observer
 from taskboard_cli.shared import managed_context
 from taskboard_client import SharedBoard
+
+
+FAILURE_REASONS = ("carrier-not-started", "carrier-timeout", "carrier-rejected", "carrier-no-reply")
 
 
 def main():
@@ -39,11 +42,15 @@ def main():
     sample = runtime_observer(board, args.project, raft_runtime_status,
                               lambda event: print(f"{event['kind']} at {event['at']}", flush=True), raft_source=True)
     while True:
+        started = datetime.now(timezone.utc)
         try:
             if sample(actor["username"]) is None:
                 print("Raft did not report a presence state for this minute.", flush=True)
-        except RuntimeError:
-            print("Raft presence read failed for this minute.", flush=True)
+        except RuntimeError as error:
+            reason = error.reason if isinstance(error, RaftCommandError) else None
+            if reason not in FAILURE_REASONS:
+                reason = "unknown"
+            print(f"Raft presence read failed at {started:%Y-%m-%dT%H:%MZ} ({reason}).", flush=True)
         sleep(61 - datetime.now(timezone.utc).timestamp() % 60)
 
 
