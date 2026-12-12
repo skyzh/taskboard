@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 18:00–24:00 UTC · Idle sender checks.** After a checked sender update, operators can verify that settled scopes still report fresh status every ten seconds and pending retries keep their deadlines. Skipped polls reuse each locked journal’s last settled progress. No settings, journal, Goal schedule, skill or API migration is needed.
+
 - **December 12, 18:00–24:00 UTC · Feedback on acknowledged PR reviews.** After the server update, use [ordinary Start and Done](../../skills/taskboard/SKILL.md#invite-optional-feedback) for new Feedback on a completed PR review. The review evidence, acknowledgment and source ticket stay intact. Earlier responses remain in history.
 
 - **December 12, 12:00–18:00 UTC · Quiet Inbox delivery.** After a checked sender update, items eligible together can arrive in one notification. Open the signed Inbox for the full list. Operators should verify separate receipts for each item and unchanged retries for pending single items. Recovery wakes, saved settings, Goal schedules, skills and API clients need no changes.
