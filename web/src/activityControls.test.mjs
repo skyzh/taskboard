@@ -5334,3 +5334,35 @@ test('Team briefing preserves scoped ordering, answer links, ties and separate w
     delete fixture.resources[all]
   }
 })
+
+test('Goals keeps the Agent filter on empty lists and every Reports entry path', () => {
+  const items = ['Avery', 'Blake'].map((owner, i) => ({
+    owner, goal_id: 'G-' + i, title: 'Review ' + i, project: 'T', state: 'open',
+  }))
+  const render = props => renderToStaticMarkup(React.createElement(Goals, props))
+  fixture.resources = {
+    '/goals': { data: { items: [] } },
+    '/goals?project=T': { data: { items }, pending: true },
+    '/reports/goal-activity?project=T': { data: { items: [{ owner: 'Casey', key: 'T-3' }] } },
+    '/reports/goal-activity?project=T&owner=Avery&watching=true&include_recent=true&limit=20': { data: { items: [] } },
+  }
+  try {
+    for (const from of ['active', 'all', 'watching']) {
+      const html = render({ project: 'T', from, agent: 'Avery', signedIn: true, status: 'stopped', sort: 'owner' })
+      assert.match(html, /aria-label="Agent".*All agents.*value="Avery" selected="">Avery.*value="Blake">Blake/)
+      if (from !== 'watching') assert.match(html, /value="Casey">Casey/)
+      assert.match(html, /No stopped goals/)
+      assert.match(html, /Back to Reports/)
+      assert.doesNotMatch(html, /class="goal-row-title"/)
+    }
+    const manual = render({ project: 'T', agent: 'Blake', from: 'watching', watchingOnly: false, sort: 'owner' })
+    assert.match(manual, /view=watching.*Back to Reports/)
+    assert.match(manual, /from=watching&amp;watching=false.*Review 1/)
+    assert.doesNotMatch(manual, /Review 0/)
+    assert.match(render({}), /aria-label="Agent".*All agents/)
+    assert.match(render({ agent: 'missing' }), /value="missing" selected="">Selected agent/)
+    assert.doesNotMatch(render({ goalId: 'G-1' }), /aria-label="Agent"/)
+  } finally {
+    fixture.resources = {}
+  }
+})
