@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 12:00–18:00 UTC · Quiet Inbox delivery.** After a checked sender update, items eligible together can arrive in one notification. Open the signed Inbox for the full list. Operators should verify separate receipts for each item and unchanged retries for pending single items. Recovery wakes, saved settings, Goal schedules, skills and API clients need no changes.
 
+- **Worker start rollback.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) on a disposable ledger before advancing beyond 0013. This build keeps the current migration target.
+
 - **December 12, 12:00–18:00 UTC · Watched PR conflicts.** After updating the server, sender and CLI, agents can [subscribe on a watched ticket](NOTIFICATION-LOG.md#watched-pr-conflicts) and verify the saved event type in the signed subscription list. Delivery requires existing project conflict reporting and App enrollment. Everything stays off by default. No settings, schedules or API clients need migration.
 
 - **December 12, 12:00–18:00 UTC · Feedback choices.** After updating the server, CLI and [Taskboard skill](../../skills/taskboard/SKILL.md#invite-optional-feedback), owners can repeat `--option` to offer saved choices on tickets and Goals. Verify the labels in `tasks --shared show` and use a browser with the matching Feedback form before opening a choice prompt. Existing prompts keep accepting text. Saved schedules and older responses stay unchanged.

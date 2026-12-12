@@ -155,6 +155,13 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Before deploying `0014_worker_start`, test the rollback build against a
+disposable upgraded ledger. It targets `0013_backfill_key` and must preserve
+the 0014 receipt during automatic startup, validate-only startup and explicit
+upgrade. Both databases require the existing partial worker-start index on
+`events (task_id, id)` with the exact log and audit-action filter. A missing
+or incompatible index must stop startup before bootstrap can recreate it.
+
 Revision `0013_backfill_key` installs the historical Activity index on
 shared ledgers or adopts its existing exact definition. Conflicting indexes
 or duplicate historical keys stop the upgrade. Check the existing records
