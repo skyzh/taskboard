@@ -8,6 +8,7 @@ export const boardRoutes = [
   { id: 'event', path: '/activity/events/:id', title: 'Activity' },
   { id: 'my-activity', path: '/my-activity', title: 'My activity' },
   { id: 'knowledge', path: '/knowledge', title: 'Brain' },
+  { id: 'knowledge-graph', path: '/knowledge/graph', title: 'Global graph' },
   { id: 'entry', path: '/knowledge/:id', title: 'Knowledge' },
   { id: 'schedules', path: '/schedules', title: 'Schedules' },
   { id: 'schedule', path: '/schedules/:id', title: 'Schedule' },
@@ -24,6 +25,12 @@ export const boardRoutes = [
 ]
 
 export const sharedAsksView = 'all-asks'
+
+export function knowledgeGraphHref(project, entry) {
+  const params = new URLSearchParams(project ? { project } : { scope: 'all' })
+  if (entry) params.set('entry', entry)
+  return '#knowledge-graph?' + params
+}
 
 const number = '[1-9][0-9]{0,18}'
 const ticketKey = '[A-Z][A-Z0-9]{0,7}-' + number

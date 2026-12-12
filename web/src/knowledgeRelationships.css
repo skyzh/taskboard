@@ -111,27 +111,18 @@
 @media (max-width: 48rem) {
   .knowledge-graph-dialog { inline-size: 90vw; }
 }
-.knowledge-graph-dialog[data-global] {
-  padding: .65rem;
-  background: var(--paper);
-  border: 1px solid var(--graph-line);
-  border-radius: .65rem;
-}
 .knowledge-global-graph-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: .5rem 1rem;
   margin-block-end: .55rem;
-  padding-inline-end: 2.5rem;
 }
 .knowledge-global-graph-heading label { display: inline-flex; align-items: center; gap: .4rem; }
 .knowledge-graph-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block: .4rem; }
 .knowledge-graph-pages input { inline-size: 7rem; max-inline-size: 100%; }
 
 @media (max-width: 48rem) {
-  .knowledge-global-graph-heading { padding-inline-end: 0; }
-  .knowledge-global-graph-heading h2 { padding-inline-end: 2.5rem; }
   .knowledge-global-graph-heading label {
     flex-wrap: wrap;
     min-inline-size: 0;

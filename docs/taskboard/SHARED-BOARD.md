@@ -1428,6 +1428,11 @@ Use the event ID from the signed ticket Activity. Retrying removal of that same 
 
 Knowledge entries are project records with a ticket ID, brief, links, and Activity. Record routine Review findings, evidence, and the next action in the source ticket's Activity or Report. When a durable conclusion changes future work, search for a maintained entry and stage the proposed correction for review with the exact source Activity. Create a source-linked entry only when no suitable entry exists.
 
+Open **Global graph** in **Brain** to browse relationships on a dedicated page.
+The link includes the selected project and any focused entry. After opening a
+graph node, browser Back returns to the graph. From the graph, browser Back
+returns to the Brain view you opened it from.
+
 Project writers can create an entry, edit its title or brief, file it in an
 area, and set its index. The brief holds the current guidance. Use linked work
 tickets for proposed changes, assignments, and reviews.
