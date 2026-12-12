@@ -36,6 +36,7 @@ REVIEW_RECIPIENT = "0010_review_recipient"
 EVENTS_TASK = "0011_events_task"
 REPORT_INDEXES = "0012_report_indexes"
 BACKFILL_KEY = "0013_backfill_key"
+WORKER_START = "0014_worker_start"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -403,32 +404,56 @@ def require_backfill_index(connection):
         raise ValueError("Taskboard revision 0013 requires the exact events_backfill_key index.")
 
 
+def require_worker_start_index(connection):
+    definition = index_definition(connection, "events", "events_task_worker_start")
+    if connection.dialect.name == "sqlite":
+        expected = (
+            "CREATE INDEX events_task_worker_start ON events (task_id, id) WHERE "
+            "CASE WHEN action = 'log' THEN json_extract(context, '$.audit.action') = 'worker-start' ELSE FALSE END"
+        )
+    else:
+        expected = (
+            "btree (task_id, id) WHERE CASE WHEN (action = 'log'::text) THEN "
+            "(((context)::jsonb #>> '{audit,action}'::text[]) = 'worker-start'::text) ELSE false END"
+        )
+    if " ".join((definition or "").split()) != expected:
+        raise ValueError("Taskboard revision 0014 requires the exact events_task_worker_start index.")
+
+
+def compatible_worker_revision(report):
+    return (report["target_revision"] == BACKFILL_KEY
+            and report["recorded_revision"] == report["recognized_revision"] == WORKER_START)
+
+
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
-    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == WATCHED_FYI:
+    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == WATCHED_FYI:
         require_current_events_index(connection)
         recognized = EVENTS_TASK_CURRENT
-    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == EVENTS_TASK_CURRENT:
+    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == EVENTS_TASK_CURRENT:
         require_tasks_dri_index(connection)
         recognized = TASKS_DRI
-    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == TASKS_DRI:
+    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == TASKS_DRI:
         require_relationship_kinds(connection)
         recognized = RELATIONSHIP_KINDS
-    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == RELATIONSHIP_KINDS:
+    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == RELATIONSHIP_KINDS:
         require_events_action_index(connection)
         recognized = EVENTS_ACTION
-    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == EVENTS_ACTION:
+    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == EVENTS_ACTION:
         require_review_recipient_index(connection)
         recognized = REVIEW_RECIPIENT
-    if recorded in (EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == REVIEW_RECIPIENT:
+    if recorded in (EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == REVIEW_RECIPIENT:
         require_events_task_index(connection)
         recognized = EVENTS_TASK
-    if recorded in (REPORT_INDEXES, BACKFILL_KEY) and recognized == EVENTS_TASK:
+    if recorded in (REPORT_INDEXES, BACKFILL_KEY, WORKER_START) and recognized == EVENTS_TASK:
         require_report_indexes(connection)
         recognized = REPORT_INDEXES
-    if recorded == BACKFILL_KEY and recognized == REPORT_INDEXES:
+    if recorded in (BACKFILL_KEY, WORKER_START) and recognized == REPORT_INDEXES:
         require_backfill_index(connection)
         recognized = BACKFILL_KEY
+    if recorded == WORKER_START and recognized == BACKFILL_KEY:
+        require_worker_start_index(connection)
+        recognized = WORKER_START
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -450,6 +475,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
+            # Check before legacy startup can recreate a missing worker index.
+            if current == WORKER_START:
+                require_worker_start_index(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -463,13 +491,14 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
+        applied = current if compatible_worker_revision(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:
