@@ -303,12 +303,12 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 if counts:
                                     counts.add("disabled")
                                 outcome = "enrollment_off"
-                            elif plan and not plan.poll(db):
+                            elif plan and not plan.poll(db, gate):
                                 skipped = True
                                 # Preserve continuous presence sampling even between empty scans.
-                                if enrolled.app_delivery != "inbox":
+                                if not plan.waiting_for_idle and enrolled.app_delivery != "inbox":
                                     gate.eligible()
-                                outcome = "idle"
+                                outcome = "awaiting_idle" if plan.waiting_for_idle else "idle"
                             else:
                                 poll_step = "delivery"
                                 if counts:
