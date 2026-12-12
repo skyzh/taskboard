@@ -10,6 +10,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import tasks_activity_deletions as activity_deletions
+from taskboard_server import owner_progress
 import tasks_core as ledger
 import tasks_goal_cadence as cadence
 import tasks_goal_intervals as intervals
@@ -500,7 +501,7 @@ def transfer_owner(db, goal, actor, recipient, *, expected_owner, note, at):
     return {**transfer, "event_id": event_id, "advisory": advisory, "changed": True}
 
 
-def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=None):
+def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=None, progress_targets=None):
     if legacy_work_ids is None:
         selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal_id,)
     elif legacy_work_ids:
@@ -528,11 +529,17 @@ def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=
         """, (*parameters, *bindings)).fetchall()
         evidence = event_evidence(events)
         outcomes = {event["task_id"]: evidence[event["id"]] for event in events}
-    return [{
+    items = [{
         "ticket": projects.row_reference(row), "title": row["title"], "owner": row["dri"],
         "state": row["display_state"],
         **({"brief": row["brief"], "outcome": outcomes.get(row["id"])} if event_evidence is not None else {}),
     } for row in rows]
+    targets = [(row["id"], item) for row, item in zip(rows, items, strict=True) if item["state"] == "in_progress"]
+    if progress_targets is None:
+        owner_progress.attach(db, targets, principal)
+    else:
+        progress_targets.extend(targets)
+    return items
 
 
 def linked_goals(db, task_id, principal):
@@ -1526,7 +1533,7 @@ def work_setup_review_summary(db, task_id, schedule_id, *, now=None):
 
 
 def presented(db, goal, principal, now, *, detail=False, event_evidence=None, legacy_completions=None,
-              include_work=True, deleted_assessments=(), summary=None):
+              include_work=True, deleted_assessments=(), summary=None, progress_targets=None):
     legacy = summary.legacy if summary is not None else _legacy_record(db, goal, principal)
     legacy_ticket = projects.row_reference(legacy) if legacy is not None else None
     archived = summary.archived if summary is not None else returned_to_work(db, goal)
@@ -1561,7 +1568,7 @@ def presented(db, goal, principal, now, *, detail=False, event_evidence=None, le
     }
     if include_work:
         result["linked_work"] = linked_work(db, goal["goal_id"], principal, event_evidence=event_evidence,
-                                           legacy_work_ids=legacy_work_ids)
+                                           legacy_work_ids=legacy_work_ids, progress_targets=progress_targets)
     if ticket is not None and principal is not None:
         result["priority"] = legacy["priority"]
     if detail:

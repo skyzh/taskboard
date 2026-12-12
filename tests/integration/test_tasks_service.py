@@ -2039,6 +2039,7 @@ class TasksServiceTest(BackendTestCase):
             "kind": "ticket",
             "wait_trigger": {"kind": "done"},
             "target": {"key": blocker, "title": "Check design", "state": "in_progress",
+                       "reported_progress": self.call(sam, f"/api/v1/tasks/{blocker}").json["task"]["reported_progress"],
                        "owner": {"id": owner_id, "name": "Avery"}, "url": f"{board}/tickets/{blocker}"},
         })
         self.action(owner, "record-activity", {"id": direct, "note": "Still waiting on the exporter."})
@@ -2739,7 +2740,9 @@ class TasksServiceTest(BackendTestCase):
         waiting = self.action(owner, "propose-wait", watched)["attempt_id"]
         self.action(reviewer, "record-wait-verdict", review("T-1", waiting))
         saved_watch = self.action(owner, advance, commit_input(watched, waiting))
-        self.assertEqual(read_task("T-1")["blockers"]["tickets"], [{"id": 3, "state": "in_progress"}])
+        self.assertEqual(read_task("T-1")["blockers"]["tickets"], [{
+            "id": 3, "state": "in_progress", "reported_progress": read_task("T-3")["reported_progress"],
+        }])
         trigger = {"kind": "ticket_activity", "condition": "The exact cutoff was recorded."}
         self.assertEqual(read_task("T-1")["wait_trigger"], trigger)
         edges = self.action(owner, "dependency-edges", query_string={"project": "T"})["items"]
@@ -6802,7 +6805,10 @@ class TasksServiceTest(BackendTestCase):
         }, status=400)
         self.assertIn("Committed", command(avery, "wait", "T-1", "Finish the course fixture.", "--blocked-by", "COURSE-1"))
         blocked = self.call(viewer, "/api/v1/tasks/1").json["task"]
-        self.assertEqual(blocked["blockers"]["tickets"], [{"id": 2, "key": "COURSE-1", "state": "in_progress"}])
+        self.assertEqual(blocked["blockers"]["tickets"], [{
+            "id": 2, "key": "COURSE-1", "state": "in_progress",
+            "reported_progress": self.call(viewer, "/api/v1/tasks/COURSE-1").json["task"]["reported_progress"],
+        }])
         self.assertIn("#task-COURSE-1", command(avery, "show", "T-1"))
 
     def test_public_task_references_share_the_existing_detail_audience(self):
@@ -9782,7 +9788,9 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(rejected[0], 1)
         self.assertIn("T-3 → T-1 → T-2 → T-3", rejected[2])
 
-        chain = {"tickets": [{"id": 2, "state": "waiting"}, {"id": 3, "state": "in_progress"}], "cycle": None}
+        progress = self.call(viewer, "/api/v1/tasks/3").json["task"]["reported_progress"]
+        chain = {"tickets": [{"id": 2, "state": "waiting"},
+                             {"id": 3, "state": "in_progress", "reported_progress": progress}], "cycle": None}
         detail = self.call(viewer, "/api/v1/tasks/1").json["task"]
         self.assertEqual((detail["dri"], detail["state"], detail["blockers"], detail["priority"]),
                          (avery_id, "waiting", chain, "high"))
@@ -18097,7 +18105,8 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(rows[human]["reported_progress"], dict(zip(("id", "at"), recorded)))
         self.assertEqual(rows[human]["last_activity_at"], later[1])
         self.assertEqual(rows[human]["state"], "in_progress")
-        self.assertNotIn("reported_progress", rows[agent])
+        self.assertEqual(rows[agent]["reported_progress"], {"id": rows[agent]["event_id"], "at": rows[agent]["at"]})
+        self.assertNotIn("local_watcher", rows[agent])
 
         with closing(self.connect()) as db, transaction(db):
             db.execute(
@@ -18105,6 +18114,51 @@ class TasksServiceTest(BackendTestCase):
                 (agent, human),
             )
         self.assertIsNone(tasks_by_owner()[human]["reported_progress"])
+
+    def test_visible_owner_progress_across_task_controls(self):
+        app = self.app(portal_reader=True)
+        owner, key = self.login(app, "Avery")
+        reader, other = self.login(app, "Blake")
+        self.action(owner, "create-task", {"title": "Progress sample", "step": "Check evidence."})
+        self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Inspect evidence."})
+
+        def detail():
+            return self.call(reader, "/api/v1/tasks/T-1").json["task"]
+
+        started = detail()
+        original = {"id": started["event_id"], "at": started["at"]}
+        self.action(owner, "record-activity", {"id": "T-1", "note": "Verified the sample."})
+        latest = detail()["reported_progress"]
+        self.assertGreater(latest["id"], original["id"])
+        self.assertEqual(self.call(reader, f"/api/v1/activity/{latest['id']}").json["at"], latest["at"])
+        for scope in ("project=T", "scope=all"):
+            for client in (reader, app.test_client()):
+                queue = self.call(client, f"/api/v1/tasks?{scope}").json["items"]
+                self.assertEqual(queue[0]["reported_progress"], latest)
+                reports = self.call(client, f"/api/v1/reports?{scope}&summary=true&view=active").json["items"]
+                self.assertEqual(next(row for row in reports if row["owner"] == key)["tasks"][0]["reported_progress"], latest)
+                stats = self.call(client, f"/api/v1/stats?{scope}").json["activity"]["tasks"]
+                self.assertEqual(stats[0]["reported_progress"], latest)
+        self.action(owner, "delete-activity", {"id": "T-1", "event": latest["id"]})
+        self.assertEqual(detail()["reported_progress"], original)
+        with closing(self.connect()) as db, transaction(db):
+            register(db, "LAB", "Private evidence", key)
+            mark_private(db, "LAB", [key])
+        self.action(owner, "create-task", {"project": "LAB", "title": "Private target", "step": "Review."})
+        with closing(self.connect()) as db, transaction(db):
+            stage = record(db, 1, "log", key, "in_progress", "Staged evidence.", None, [], {
+                "knowledge_stage": True, "knowledge_stage_entry_id": 2, "activity_details": "Review evidence.",
+            })
+            record(db, 1, "log", key, "in_progress", "Watcher.", None, [], {"watcher_measurements": {}})
+            imported = record(db, 1, "log", key, "in_progress", "Historical.", None, [])
+            db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (imported,))
+        self.call(reader, f"/api/v1/activity/{stage}", status=404)
+        self.assertEqual(detail()["reported_progress"], original)
+        allowed = self.call(owner, "/api/v1/tasks/T-1").json["task"]
+        self.assertEqual(allowed["reported_progress"]["id"], stage)
+        with closing(self.connect()) as db, transaction(db):
+            db.execute("UPDATE tasks SET dri = ? WHERE id = 1", (other,))
+        self.assertIsNone(detail()["reported_progress"])
 
     def test_reports_recent_filters_owners_before_paging_and_reuses_owner_report_time(self):
         roster = {self.provider.people["Avery"]["sub"]: "Avery"}

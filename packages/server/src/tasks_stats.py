@@ -14,6 +14,7 @@ import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
+from taskboard_server import owner_progress
 from tasks_core import (
     CURRENT_STATE_EVENT, display_state_sql, event_label, has_event_context, task_columns,
 )
@@ -189,7 +190,7 @@ def activity_series(db, scope, bounds, context, bucket_starts, live):
     return totals, {"agent": ranked(actors), "type": ranked(types)}
 
 
-def activity_counts(db, bounds, base, scope, context, bucket_starts):
+def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
     selection, params = scope
     live = _live_event_window(tasks_storage.table_columns(db, "events"))
     totals, series = activity_series(db, scope, bounds, context, bucket_starts, live)
@@ -234,6 +235,7 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts):
         LIMIT ?
         """, (*params, *bounds, ROW_LIMIT),
     ).fetchall()
+    progress = owner_progress.reports(db, {row["id"] for row in tasks if row["state"] == "in_progress"}, principal)
     agent_profiles = profiles.visible_by_keys(db, (row["actor"] for row in agents), base)
     return {
         **totals,
@@ -243,6 +245,7 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts):
                 **{key: row[key] for key in ("id", "title", "state", "events", "completions", "tasknote_events", "has_tasknote")},
                 **({"display_state": "closed"} if row["display_state"] == "closed" else {}),
                 "key": projects.row_reference(row),
+                **({"reported_progress": progress.get(row["id"])} if row["state"] == "in_progress" else {}),
             }
             for row in tasks
         ],
@@ -638,7 +641,7 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
     return {
         "period": period, "project": project, "from": start_at, "to": end_at, "bucket_seconds": width,
         "ticket_flow": flow, "peer_requests": peer_timings(db, scope, context, bounds, first, end),
-        "activity": activity_counts(db, bounds, base, scope, context, bucket_starts), "worker_hours": workers,
+        "activity": activity_counts(db, bounds, base, scope, context, bucket_starts, principal), "worker_hours": workers,
         "recorded_subagent_launches": recorded_subagent_launches(db, bounds, scope),
         **({"human_attention": human_attention(db, scope, bounds)} if include_human_attention else {}),
         **({"watcher_measurements": json.loads(measurements[0])} if measurements else {}),

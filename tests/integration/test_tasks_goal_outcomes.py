@@ -2736,11 +2736,17 @@ class GoalOutcomeTest(TestCase):
         with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.set_owner(db, "T", self.peer_id, True)
         self.assertTrue(change(self.peer, own)["changed"])
+        self.fixture.action(self.peer, "advance-task", {
+            "id": peer, "transition": "start", "note": "Verify linked progress.",
+        })
         goal = self.fixture.action(self.owner, "goal-outcome", query_string={"goal_id": "G-1"})
         self.assertEqual({link["ticket"]: link["owner"] for link in goal["linked_work"]},
                          {own: self.owner_id, peer: self.peer_id})
         self.assertEqual({link["ticket"]: link["owner_profile"]["name"] for link in goal["linked_work"]},
                          {own: "Avery", peer: "Blake"})
+        linked = next(link for link in goal["linked_work"] if link["ticket"] == peer)
+        task = self.fixture.call(self.owner, f"/api/v1/tasks/{peer}").json["task"]
+        self.assertEqual(linked["reported_progress"], {"id": task["event_id"], "at": task["at"]})
         path = "/api/v1/goals/G-1/work"
         unlinked = self.fixture.call(self.owner, path, method="POST", json={"ticket": peer, "change": "unlink"}).json
         self.assertTrue(unlinked["changed"])
