@@ -1780,6 +1780,21 @@ test('Inbox keeps dated and standing goals after actionable work and every loade
   }
 })
 
+test('Agent Inbox links feedback-caused Ready work to the saved response', () => {
+  fixture.state = []
+  fixture.pages = { '/notifications/inbox': { data: { items: [] } } }
+  const path = '/notifications/work?project=T&refresh_guidance=true'
+  const session = { data: { actor: { id: 'Avery', kind: 'agent' } } }
+  const render = item => {
+    fixture.resources = { [path]: { data: { items: [item] } } }
+    return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
+  }
+  const work = { kind: 'ready', id: 1, key: 'T-1', title: 'Review the sample' }
+  assert.match(render({ ...work, feedback_event: 27 }), /href="#event-27-log\?project=T"[^>]*>Feedback received<\/a>/)
+  assert.match(render(work), /Ready to start/)
+  assert.doesNotMatch(render({ ...work, kind: 'in_progress', feedback_event: 27 }), /Feedback received/)
+})
+
 test('Inbox handles dated goals as its only content and accepts older work responses', () => {
   fixture.state = []
   fixture.pages = { '/notifications/inbox': { data: { items: [] } } }
