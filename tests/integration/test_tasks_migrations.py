@@ -20,7 +20,7 @@ from sqlalchemy.pool import NullPool
 
 import test_tasks_service as fixture
 import tasks_service
-from migration_compatibility import check_event_index, stamp
+from migration_compatibility import check_index, stamp
 from taskboard_server import external_agents, migrate as migrations, startup_schema
 from taskboard_server.migrate import (
     AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, PROFILE_BASELINE, RELATIONSHIP_KINDS,
@@ -474,7 +474,7 @@ def replay_review_recipient_migration(test, board, restart, engine):
     test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": GOAL_EVIDENCE})
     test.assertEqual(migrate(engine), current)
 
-    check_event_index(test, restart, engine, "events_review_recipient", (
+    check_index(test, restart, engine, "events_review_recipient", (
         expected.replace("waiting_on, task_id", "task_id, waiting_on"),
         expected.partition(" WHERE")[0],
         expected.replace("human_review", "ready"),
@@ -528,7 +528,7 @@ def replay_events_task_migration(test, board, restart, engine):
     test.assertEqual(restart(schema_operation="check"), current)
     test.assertEqual(migrate(engine, apply=True), {**current, "applied_revision": GOAL_EVIDENCE})
 
-    check_event_index(test, restart, engine, "events_task", (
+    check_index(test, restart, engine, "events_task", (
         "CREATE INDEX events_task ON events (id, task_id)",
         "CREATE INDEX events_task ON events (task_id, id) WHERE task_id IS NOT NULL",
         "CREATE UNIQUE INDEX events_task ON events (task_id, id)",
@@ -599,12 +599,44 @@ def replay_report_index_migration(test, board, restart, engine):
     test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
 
     for name, wrong in indexes:
-        check_event_index(test, restart, engine, name, (f"CREATE INDEX {name} ON events {wrong}",), previous=previous)
+        check_index(test, restart, engine, name, (f"CREATE INDEX {name} ON events {wrong}",), previous=previous)
         test.assertEqual(migrate(engine), report)
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP INDEX events_task")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
+            restart(schema_startup=policy)
+
+
+def replay_core_index_rollback(test, board, restart, engine):
+    owner, _ = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Check tags", "step": "Read the tagged ticket."})
+    path = "/api/v1/tasks/T-1"
+    original = board.call(owner, path).json["task"]["title"]
+    revision = "0016_core_indexes"
+    with engine.begin() as connection:
+        stamp(connection, revision)
+    report = {"target_revision": GOAL_EVIDENCE, "recorded_revision": revision, "recognized_revision": revision}
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
+    for policy in ("auto", "validate-only"):
+        reader, _ = board.login(restart(schema_startup=policy), "Avery")
+        test.assertEqual(board.call(reader, path).json["task"]["title"], original)
+        test.assertEqual(migrate(engine), report)
+    for table, name, columns in (
+        ("task_tags", "task_tags_by_tag", "tag, task_id"),
+        ("worker_runs", "worker_runs_task", "task_id, id"),
+        ("peer_asks", "peer_asks_source", "source_task_id, task_id"),
+    ):
+        reversed_columns = ", ".join(reversed(columns.split(", ")))
+        check_index(test, restart, engine, name, (
+            f"CREATE INDEX {name} ON {table} ({reversed_columns})",
+            f"CREATE UNIQUE INDEX {name} ON {table} ({columns})",
+            f"CREATE INDEX {name} ON {table} ({columns}) WHERE task_id > 0",
+        ), table=table, before_prepare=True)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_goal_occurrence")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_goal_occurrence index"):
             restart(schema_startup=policy)
 
 
@@ -661,7 +693,7 @@ def replay_goal_evidence_migration(test, board, restart, engine):
         with engine.connect() as connection:
             definition = migrations.index_definition(connection, "events", name)
         prefix = "" if engine.dialect.name == "sqlite" else f"CREATE INDEX {name} ON events USING "
-        check_event_index(test, restart, engine, name, (
+        check_index(test, restart, engine, name, (
             f"CREATE INDEX {name} ON events (task_id, actor, id) WHERE action = 'log'",
             prefix + definition.replace("'log'", "'done'"),
         ), previous=previous)
@@ -715,7 +747,7 @@ def replay_worker_start_migration(test, board, restart, engine):
         test.assertEqual(migrate(engine), report)
     test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": GOAL_EVIDENCE})
 
-    check_event_index(test, restart, engine, "events_task_worker_start", (
+    check_index(test, restart, engine, "events_task_worker_start", (
         "CREATE INDEX events_task_worker_start ON events (id, task_id)",
         "CREATE INDEX events_task_worker_start ON events (task_id, id)",
         "CREATE INDEX events_task_worker_start ON events (task_id, id) WHERE action = 'log'",
@@ -774,7 +806,7 @@ def replay_backfill_migration(test, board, restart, engine):
         test.assertEqual(count, 1)
 
     expected = "CREATE UNIQUE INDEX events_backfill_key ON events (task_id, actor, backfill_key) WHERE backfill"
-    check_event_index(test, restart, engine, "events_backfill_key", (
+    check_index(test, restart, engine, "events_backfill_key", (
         expected.replace("UNIQUE ", ""), expected.replace("task_id, actor", "actor, task_id"),
         expected.replace("WHERE backfill", "WHERE NOT backfill"), expected.partition(" WHERE")[0],
     ), previous=previous)
@@ -1169,6 +1201,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 names = {row["name"] for row in db.execute("PRAGMA index_list(events)")}
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
+
+    def test_sqlite_preserves_core_indexes_on_rollback(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_core_index_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_installs_or_adopts_goal_evidence_indexes(self):
         def restart(**options):
