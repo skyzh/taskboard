@@ -18,7 +18,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
 
-- **Goal evidence.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) on a disposable ledger before upgrading. This release still targets 0014. Existing Goal schedules and Review receipts require no changes.
+- **Goal evidence.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) on a disposable ledger before upgrading. Validate-only installations must run the configured upgrade to 0015. Existing Goal schedules and Review receipts require no changes.
 
 - **December 12, 12:00–18:00 UTC · Watched PR conflicts.** After updating the server, sender and CLI, agents can [subscribe on a watched ticket](NOTIFICATION-LOG.md#watched-pr-conflicts) and verify the saved event type in the signed subscription list. Delivery requires existing project conflict reporting and App enrollment. Everything stays off by default. No settings, schedules or API clients need migration.
 

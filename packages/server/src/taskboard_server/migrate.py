@@ -450,11 +450,6 @@ def require_goal_evidence_indexes(connection):
             raise ValueError(f"Taskboard revision 0015 requires the exact {name} index.")
 
 
-def compatible_goal_evidence_revision(report):
-    return (report["target_revision"] == WORKER_START
-            and report["recorded_revision"] == report["recognized_revision"] == GOAL_EVIDENCE)
-
-
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE) and recognized == WATCHED_FYI:
@@ -508,9 +503,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
-            # Check before legacy startup can recreate a missing Goal index.
-            if current == GOAL_EVIDENCE:
-                require_goal_evidence_indexes(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -524,14 +516,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
-        applied = current if compatible_goal_evidence_revision(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:
