@@ -48,6 +48,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
 
+- **Ticket note snapshots.** The [rollback check](operators/DATABASE-MIGRATIONS.md) preserves saved note digests and stops startup if a database marked as upgraded has lost its snapshot table.
+
 - **Indexes for tags, worker runs and peer requests.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations must upgrade to 0016. Existing tags, runs and requests need no changes.
 
 - **Goal evidence.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) on a disposable ledger before upgrading. Validate-only installations must run the configured upgrade to 0015. Existing Goal schedules and Review receipts require no changes.
