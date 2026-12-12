@@ -4,7 +4,7 @@ import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
-  RetainedReadStatus, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
+  RetainedReadStatus, useSectionRetry, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
 import { goalsHref, goalTicketHref, projectHref } from './projectScope.js'
@@ -443,16 +443,8 @@ function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjec
   const visible = Boolean(items?.length || error || otherProjectRequestCount > 0)
   const loading = page.pending && !page.data
   const list = useRef(null)
-  const heading = useRef(null)
-  const retryFocus = useRef(null)
+  const { heading, retry } = useSectionRetry(page, returnFocus)
   const keyboardContinuation = useRef(null)
-  useLayoutEffect(() => {
-    if (page.pending || !retryFocus.current) return
-    if (!retryFocus.current.isConnected && document.activeElement === document.body) {
-      (heading.current || returnFocus?.current)?.focus({ preventScroll: true })
-    }
-    retryFocus.current = null
-  }, [page.pending, returnFocus])
   useLayoutEffect(() => {
     const continuation = keyboardContinuation.current
     if (!continuation) return
@@ -470,10 +462,6 @@ function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjec
   }, [items, project])
   if (!visible && !(showQuestionsLink && loading)) {
     return loading ? <span hidden data-section-loading="" /> : null
-  }
-  function retry() {
-    retryFocus.current = document.activeElement
-    page.retry()
   }
 
   return (
@@ -553,19 +541,7 @@ function TeamAsksSection({ project, revision, returnFocus }) {
   const page = useLoadedPages('/notifications/team-asks', { ...(project ? { project } : { scope: 'all' }),
     state: 'open', count: 'true' }, revision, { limit: 3, keepErrorWhilePending: true })
   const items = page.data?.items
-  const heading = useRef(null)
-  const retryFocus = useRef(null)
-  useLayoutEffect(() => {
-    if (page.pending || !retryFocus.current) return
-    if (!retryFocus.current.isConnected && document.activeElement === document.body) {
-      heading.current?.focus({ preventScroll: true })
-    }
-    retryFocus.current = null
-  }, [page.pending])
-  function retry() {
-    retryFocus.current = document.activeElement
-    page.retry()
-  }
+  const { heading, retry } = useSectionRetry(page)
   const failure = page.error ?? page.retryError
   const empty = items?.length === 0 && !failure
   const populated = items?.length > 0

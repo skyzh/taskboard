@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useId, useRef, useState } from 'react'
+import React, { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { BoardLink, NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress } from './boardRoutes.js'
 import {
@@ -748,6 +748,25 @@ export function OutcomeNote({ event, headline, withEvidence = true, choiceShown 
     </div>
   )
   return disclosure ? <details className={disclosure} open={disclosureOpen}><summary>{disclosureLabel}</summary>{body}</details> : body
+}
+
+// A successful retry can remove its button. Restore focus only if the user
+// hasn't moved it elsewhere while the section was loading.
+export function useSectionRetry(resource, returnFocus) {
+  const heading = useRef(null)
+  const opener = useRef(null)
+  useLayoutEffect(() => {
+    if (resource.pending || !opener.current) return
+    if (!opener.current.isConnected && document.activeElement === document.body) {
+      (heading.current || returnFocus?.current)?.focus({ preventScroll: true })
+    }
+    opener.current = null
+  }, [resource.pending, returnFocus])
+  function retry() {
+    opener.current = document.activeElement
+    resource.retry()
+  }
+  return { heading, retry }
 }
 
 export function ResourceStatus({ resource, label }) {

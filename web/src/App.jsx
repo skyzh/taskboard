@@ -328,24 +328,25 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const timeZoneFormatters = useMemo(() => createTimeZoneFormatters(timeZone), [timeZone])
   const [taskAnchor, taskContext] = fragment.split('?', 2)
   const scheduleId = taskAnchor.match(scheduleAnchor)?.[1]
-  const recordHistory = new URLSearchParams(taskContext).get('history')
-  const recordView = new URLSearchParams(taskContext).get('view')
+  const taskParams = new URLSearchParams(taskContext)
+  const recordHistory = taskParams.get('history')
+  const recordView = taskParams.get('view')
   const progression = recordView === 'progression'
   const namedTask = taskAnchor.match(/^task-([A-Z][A-Z0-9]{0,7}-[1-9]\d{0,18})$/)?.[1]
   const goalTicket = recordView === 'goal' ? namedTask : undefined
   const scheduleTicket = recordView === 'schedule' ? namedTask : undefined
-  const scheduleProject = scheduleId || scheduleTicket ? new URLSearchParams(taskContext).get('project') : null
+  const scheduleProject = scheduleId || scheduleTicket ? taskParams.get('project') : null
   const selected = namedTask || fragmentId(taskAnchor, /^task-([1-9]\d*)$/)
-  const decisionScope = selected && new URLSearchParams(taskContext).get('decision-scope')
+  const decisionScope = selected && taskParams.get('decision-scope')
   const decisionProject = validProject(decisionScope) ? decisionScope : undefined
-  const decisionParams = selected ? new URLSearchParams(taskContext).getAll('decision-request') : []
+  const decisionParams = selected ? taskParams.getAll('decision-request') : []
   const decisionRequest = decisionParams.length === 0 ? undefined
     : decisionParams.length === 1 && /^[1-9]\d{0,18}$/.test(decisionParams[0]) ? decisionParams[0] : null
-  const requestParam = selected && new URLSearchParams(taskContext).get('attention-request')
+  const requestParam = selected && taskParams.get('attention-request')
   const attentionRequest = /^[1-9]\d{0,18}$/.test(requestParam || '') ? requestParam : undefined
-  const fromSearch = selected ? ticketSearchOrigin(new URLSearchParams(taskContext)) : null
+  const fromSearch = selected ? ticketSearchOrigin(taskParams) : null
   const [lastScope, rememberScope] = useState(null)
-  const reportsParams = goalTicket || ['reports', 'reports-all'].includes(taskAnchor) ? new URLSearchParams(taskContext) : null
+  const reportsParams = goalTicket || ['reports', 'reports-all'].includes(taskAnchor) ? taskParams : null
   const requestedReportsProject = reportsParams?.get('project')
   const requestedAssigneeView = reportsParams?.get('view')
   const hideReportRequests = reportsParams?.get('hide_requests') === 'true'

@@ -14,7 +14,8 @@ export function ticketDetailHref(ticket, context, project) {
   return `${taskHref(ticket)}?${params}`
 }
 
-export function TicketDetailHeading({ ticket, backLink, goalLabel, kind, actions, titleId, longTitle, children }) {
+export function TicketDetailHeading({ ticket, backLink, goalLabel, kind, actions, titleId, title, children }) {
+  const longTitle = title?.length >= 70
   return <>
     <div className="ticket-heading-meta">
       <p className="detail-meta">
