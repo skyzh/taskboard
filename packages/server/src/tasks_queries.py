@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_activity_deletions as activity_deletions
+from taskboard_server import owner_progress
 import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -664,6 +665,7 @@ class BoardQueries:
             return "legacy", None, None
 
         items, details = [], []
+        progress_targets = []
         deleted = activity_deletions.deleted_ids(self.db, (row["event_id"] for row in rows)) if include_details else ()
         wait_starts = self.wait_starts(rows) if include_details else {}
         for row in rows:
@@ -672,6 +674,8 @@ class BoardQueries:
             if focal is not None and (target_id is None or focal_id not in (row["id"], target_id)):
                 continue
             context = ledger.event_context(row)
+            if target_id is not None and target["state"] == "in_progress":
+                progress_targets.append((target_id, target))
             trigger = ticket_wait_trigger(context) if target and kind in ("ticket", "checklist") else None
             show_external = include_details and self.principal is not None and context.get("wait_kind") == "external"
             proof = external_wait_proof(self.db, row, context) if kind == "external" or show_external else None
@@ -701,6 +705,7 @@ class BoardQueries:
                     "external_event": external.get("event") if external else None,
                     "external_criterion": external.get("evidence") if external else None,
                 }))
+        owner_progress.attach(self.db, progress_targets, self.principal)
         if include_details:
             activity = self.dependency_activity({number for source, target, _ in details
                                                 for number in (source, target) if number is not None})
@@ -1206,13 +1211,14 @@ class BoardQueries:
             )
             pending.update(originals[number] for number in pending_originals if number in originals)
         summaries = goal_outcomes.summary_inputs(self.db, records, self.principal) if not include_work else {}
+        progress_targets = []
         items = []
         for row in records:
             goal_id = row["goal_id"]
             summary = summaries.get(goal_id)
             item = goal_outcomes.presented(
                 self.db, row, self.principal, now, legacy_completions=completions, include_work=include_work,
-                deleted_assessments=deleted_assessments, summary=summary,
+                deleted_assessments=deleted_assessments, summary=summary, progress_targets=progress_targets,
             )
             if row["legacy_task_id"] is None:
                 assessment = assessments.get(goal_id)
@@ -1238,6 +1244,7 @@ class BoardQueries:
                 if outcome and not activity_deletions.contains(self.db, outcome["event_id"]):
                     item["lifecycle_evidence"] = {key: outcome[key] for key in ("event_id", "at")}
             items.append(item)
+        owner_progress.attach(self.db, progress_targets, self.principal)
         return items
 
     def summary_goal_rows(self, project, people, legacy, *, answer_projection=None):
@@ -1288,34 +1295,6 @@ class BoardQueries:
     def wait_starts(self, rows):
         return ledger.wait_starts(self.db, rows)
 
-    def owner_progress_event(self, task):
-        event_context = "activity.context" if ledger.has_event_context(self.db) else "'{}'"
-        return f"""
-            SELECT MAX(activity.id) FROM events AS activity
-            WHERE activity.task_id = {task}.id AND activity.actor = {task}.dri
-              AND NOT activity.backfill
-              AND ((activity.state = 'in_progress' AND activity.action IN ('start', 'update', 'resume'))
-                   OR (activity.state IN ('in_progress', 'waiting') AND activity.action = 'log'
-                       AND json_extract({event_context}, '$.watcher_measurements') IS NULL
-                       AND ({event_context} = '{{}}'
-                            OR json_extract({event_context}, '$.activity_details') IS NOT NULL)))
-        """
-
-    def owner_progress(self, task_ids):
-        if not task_ids:
-            return {}
-        marks = ", ".join("?" for _ in task_ids)
-        return {
-            report["task_id"]: {"id": report["id"], "at": report["at"]}
-            for report in self.db.execute(
-                f"""
-                SELECT tasks.id AS task_id, events.id, events.at FROM tasks
-                JOIN events ON events.id = ({self.owner_progress_event('tasks')})
-                WHERE tasks.id IN ({marks})
-                """, tuple(sorted(task_ids)),
-            )
-        }
-
     def task_rows(self, rows, *, include_report_fields=False, include_release_results=False, include_last_activity=False,
                   answer_projection=None, disclose_answers=True, local_watchers=None):
         if not rows:
@@ -1358,13 +1337,7 @@ class BoardQueries:
         if include_report_fields:
             owner_keys.extend(ask["requester"] for ask in requests.values())
         owners = profiles.visible_by_keys(self.db, owner_keys, self.base)
-        reporting_tasks = {
-            row["id"] for row in rows
-            if include_report_fields and row["state"] in ("in_progress", "waiting")
-            and (owners.get(row["dri"], {}).get("kind") == "human"
-                 or owners.get(row["dri"], {}).get("dri_kind") == "local")
-        }
-        work_reports = self.owner_progress(reporting_tasks)
+        progress_targets = []
         recipients = profiles.visible_by_keys(self.db, [row["waiting_on"] for row in rows if row["waiting_on"]], self.base)
         tasks_by_id = {row["id"]: row for row in rows}
         wait_starts = self.wait_starts(rows)
@@ -1398,7 +1371,7 @@ class BoardQueries:
         if local_watchers is None:
             local_watchers = local_dri.ready_pairs(self.db, {
                 (row["dri"], projects.row_project(row))
-                for row in rows if row["id"] in reporting_tasks and row["state"] == "in_progress"
+                for row in rows if include_report_fields and row["state"] == "in_progress"
                 and owners.get(row["dri"], {}).get("dri_kind") == "local"
             })
         results = []
@@ -1494,18 +1467,25 @@ class BoardQueries:
                     item["peer_request"]["requester_name"] = requester.get("name") or requester.get("username")
             if with_activity_time:
                 item["last_activity_at"] = activity_times.get(row["id"], row["at"])
+            owner = owners.get(row["dri"], {})
+            local = owner.get("dri_kind") == "local"
+            if row["state"] == "in_progress" or (
+                include_report_fields and row["state"] == "waiting" and (local or owner.get("kind") == "human")
+            ):
+                progress_targets.append((row["id"], item))
+            if blockers:
+                progress_targets.extend((task["id"], task) for task in blockers["tickets"] if task["state"] == "in_progress")
             if include_report_fields:
-                if row["id"] in reporting_tasks:
-                    item["reported_progress"] = work_reports.get(row["id"])
-                    if row["state"] == "in_progress" and owners.get(row["dri"], {}).get("dri_kind") == "local":
-                        watcher = row["dri"], projects.row_project(row)
-                        item["local_watcher"] = "ready_only" if watcher in local_watchers else "off"
+                if row["state"] == "in_progress" and local:
+                    watcher = row["dri"], projects.row_project(row)
+                    item["local_watcher"] = "ready_only" if watcher in local_watchers else "off"
                 if isinstance(details, str):
                     item["details"] = details
             if receipt := release_results.get(row["id"]):
                 item["release_result"] = receipt
                 item["release_after_step"] = datetime.fromisoformat(receipt["at"]) > datetime.fromisoformat(row["at"])
             results.append(item)
+        owner_progress.attach(self.db, progress_targets, self.principal)
         return results
 
     def hide_peer_requests(self, hide_requests):
@@ -3623,7 +3603,7 @@ class BoardQueries:
                                {priority} AS priority_rank,
                                {tasks_storage.greatest(self.db)}({timestamp('current.at')}, COALESCE((
                                    SELECT {timestamp('progress.at')} FROM events AS progress
-                                   WHERE progress.id = ({self.owner_progress_event('current')})
+                                   WHERE progress.id = ({owner_progress.event_sql(self.db, 'current')})
                                ), '')) AS meaningful_at
                         FROM current WHERE dri IN ({marks}) AND ({current_work})
                     ), ranked AS (
@@ -3923,7 +3903,7 @@ class BoardQueries:
             recent_cte = f"""recent_signals AS (
                 SELECT current.dri
                 FROM current JOIN board_principals AS person ON person.ledger_key = current.dri
-                JOIN events AS progress ON progress.id = ({self.owner_progress_event('current')})
+                JOIN events AS progress ON progress.id = ({owner_progress.event_sql(self.db, 'current')})
                 WHERE current.state IN ('waiting', 'in_progress') AND progress.at >= ?
                   AND (person.kind = 'human' OR (person.kind = 'agent' AND current.dri LIKE 'local-dri:%'))
                 UNION SELECT dri FROM current WHERE state = 'human_review'
@@ -4095,7 +4075,7 @@ class BoardQueries:
                         work_order = f"""CASE WHEN state = 'human_review' THEN 0
                             WHEN state IN ('waiting', 'in_progress') AND (
                                 SELECT at FROM events AS progress
-                                WHERE progress.id = ({self.owner_progress_event('current')})
+                                WHERE progress.id = ({owner_progress.event_sql(self.db, 'current')})
                             ) >= ? THEN 1
                             WHEN state IN ('waiting', 'parked') THEN 2 ELSE 3 END"""
                         work_args = (recent_cutoff,)

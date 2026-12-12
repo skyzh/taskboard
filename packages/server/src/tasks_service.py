@@ -91,6 +91,7 @@ import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
 import tasks_activity_deletions as activity_deletions
+from taskboard_server import owner_progress
 import tasks_historical_activity as historical_activity
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
@@ -4512,10 +4513,13 @@ def create_app(
             if goal["state"] == "open" and goal["legacy_task_id"] is not None
         ]
         _, legacy_completions, _ = goal_cadence.review_history(connection, legacy_anchors)
+        progress_targets = []
         items = [
-            goal_outcomes.presented(connection, goal, principal, now, legacy_completions=legacy_completions)
+            goal_outcomes.presented(connection, goal, principal, now, legacy_completions=legacy_completions,
+                                    progress_targets=progress_targets)
             for goal in records
         ]
+        owner_progress.attach(connection, progress_targets, principal)
         public_goal_list_health(connection, items, native_goal_ids)
         for item in items:
             item["latest_review"] = None
@@ -10947,7 +10951,7 @@ def create_app(
                     g.usage_lookup = "knowledge-open"
                 if (prompt_enabled and task["dri"] == key and task["state"] == "in_progress"
                         and not (task["waiting_on"] or task.get("blockers"))
-                        and (activity := query().owner_progress((number,)).get(number))):
+                        and (activity := task["reported_progress"])):
                     elapsed = tasks_recurring.utc(ledger.timestamp()) - tasks_recurring.utc(activity["at"])
                     intervals = elapsed // progress_prompt_interval
                     if intervals >= 1:
