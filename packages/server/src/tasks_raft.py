@@ -36,6 +36,10 @@ _ASK_OVERRIDE = {
     "force": "Use true to confirm another Ask after ASK_ALREADY_PENDING.",
     "force_reason": "Reason to save for sending another Ask. Supply with force=true.",
 }
+_OUTCOME_EVIDENCE = {
+    "verified_by": "How you checked the outcome and what you found.",
+    "remaining": "Unfinished work with its next owner, or None if complete.",
+}
 _NOTE = "Activity or decision to record."
 _DETAILS = "Optional handoff details. Send an empty string for a headline alone. With this field, note is a one-line headline."
 _GOAL_REVIEW_ASSESSMENT = {
@@ -598,8 +602,7 @@ _ACTIONS = {
         "reason": "Reason for the transition when it requires one.",
         "details": "Handoff details for wait or done. With this field, note is a one-line headline.",
         "force_delivery": "Legacy named-wait field. Confirm peer delivery through the peer-ask action.",
-        "verified_by": "Done evidence showing how you checked the requested outcome.",
-        "remaining": "Unfinished work with its next owner, or None if complete.",
+        **_OUTCOME_EVIDENCE,
         "verification_attempt": "Exact passing completion verification attempt for enrolled Done.",
         "verification_revision": "Full reviewed artifact revision for enrolled Done.",
         "wait_attempt_id": "Exact independently passed wait attempt. Use its original note and no wait overrides.",
@@ -672,7 +675,10 @@ _ACTIONS = {
         **_EVIDENCE, **_TRANSITION_OVERRIDE}),
     "close-task": _Action("POST", "Close unfinished work in a project where you can write.", {
         **_TASK, "reason": "Short reason for closing the task.",
-    }, {"related": "Optional related ticket, such as the duplicate or successor.", **_EVIDENCE, **_TRANSITION_OVERRIDE}),
+    }, {
+        "related": "Optional related ticket, such as the duplicate or successor.",
+        **_OUTCOME_EVIDENCE, **_EVIDENCE, **_TRANSITION_OVERRIDE,
+    }),
     "set-ticket-field": _Action("POST", "Record a configured ticket field with ticket-linked evidence.", {
         **_TASK, "field": "A configured field key from field-guidance.",
         "method": "measured, estimated, or unknown.", "basis": "Source or estimation basis.",
@@ -709,8 +715,14 @@ _ACTIONS = {
         **_TASK, "event": "The exact Activity event ID on the ticket.",
     }),
     "record-activity": _Action("POST", "Record your contribution to a ticket or to Knowledge where you have write access.", {
-        **_TASK, "note": _NOTE,
-    }, {"details": _DETAILS, **_EVIDENCE, **_FORCE_OVERRIDE}),
+        **_TASK, "note": "Describe the contribution or explain the response outcome.",
+    }, {
+        "details": _DETAILS,
+        "response_ref": ("With disposition, use ask:ID for the attention request, decision:EVENT for the "
+                         "answer event, or feedback:EVENT for the Feedback event."),
+        "disposition": "With response_ref, choose action, handoff, or decline. Explain the outcome in note.",
+        **_EVIDENCE, **_FORCE_OVERRIDE,
+    }),
     "backfill-activity": _Action("POST", "Append signed historical narrative to a ticket or writable Knowledge without advancing work.", {
         **_TASK, "kind": "Choose activity or checkpoint.", "note": _NOTE,
         "occurred_at": "Original occurrence time with seconds and a UTC offset.",

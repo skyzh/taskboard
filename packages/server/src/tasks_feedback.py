@@ -10,12 +10,18 @@ import tasks_profiles as profiles
 import tasks_projects as projects
 
 
+# Match the latest configuration, independent of later replies and state changes.
+PROMPT_CONDITION = "action = 'log' AND json_type(context, '$.feedback_prompt') = 'object'"
+OPEN_FOR_FEEDBACK = f"""tasks.dri <> '' AND (
+    SELECT CAST(json_extract(context, '$.feedback_prompt.enabled') AS TEXT)
+    FROM events WHERE task_id = tasks.id AND {PROMPT_CONDITION}
+    ORDER BY id DESC LIMIT 1
+) IN ('1', 'true')"""
+
+
 def prompt(db, number):
     row = db.execute(
-        """SELECT context FROM events
-           WHERE task_id = ? AND action = 'log'
-             AND json_type(context, '$.feedback_prompt') = 'object'
-           ORDER BY id DESC LIMIT 1""",
+        f"SELECT context FROM events WHERE task_id = ? AND {PROMPT_CONDITION} ORDER BY id DESC LIMIT 1",
         (number,),
     ).fetchone()
     return ledger.event_context(row)["feedback_prompt"] if row else {"enabled": False, "question": None}

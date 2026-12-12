@@ -1559,14 +1559,16 @@ class BoardQueries:
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
               inbox_ready_at=None, stalled_before=None, ready_order_at=None, legacy_ready_order=False,
               exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
-              states=(), completion_order=False):
+              states=(), completion_order=False, open_for_feedback=False):
         if ready_order_at is not None:
             at = datetime.fromisoformat(ready_order_at)
             if at.tzinfo is None:
                 raise ValueError("Ready ordering needs an instant with a UTC offset.")
             ready_order_at = at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        scope, bindings = self.project_visibility(active_only=project is None)
+        scope, bindings = self.project_visibility(active_only=project is None or open_for_feedback)
         terms, args = [scope], list(bindings)
+        if open_for_feedback:
+            terms.append(tasks_feedback.OPEN_FOR_FEEDBACK if ledger.has_event_context(self.db) else "1 = 0")
         if inbox_ready_at is not None or wake_at is not None:
             terms.append(projects.cue_event_sql("tasks.project_prefix", "events.id"))
         if tag == DECISION_RECORD_TAG:
@@ -1744,6 +1746,11 @@ class BoardQueries:
                 visible, include_report_fields=include_report_fields, include_last_activity=include_last_activity,
                 answer_projection=answer_projection, disclose_answers=disclose_answers,
             ))
+        if open_for_feedback:
+            # A reply can also be the current Ready handoff. Keep its contents on detail only.
+            for item in result["items"]:
+                if item["context"].pop("ticket_feedback", None) is not None:
+                    item.pop("details", None)
         if priority_order and result["next_cursor"] is not None:
             last = rows[limit - 1]
             if ready_order_at is None:
