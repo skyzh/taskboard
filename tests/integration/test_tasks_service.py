@@ -7751,6 +7751,8 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(entry, {
             **browse[1],
             "relationships": [],
+            "peer_relationships": [],
+            "can_create_follow_up": True,
             "can_add_relationships": False,
             "placement_advisory": "Someone else owns this entry. Saving changes its Knowledge area.",
         })
