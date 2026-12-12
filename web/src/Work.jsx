@@ -18,7 +18,6 @@ import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import { GoalReviewCadence } from './Schedules.jsx'
 import RecurringRuns, { RecurringRunList } from './RecurringRuns.jsx'
 import Kanban from './Kanban.jsx'
-import NeedsYouSend from './NeedsYouSend.jsx'
 import SentAttentionRequests from './SentAttentionRequests.jsx'
 import { NotificationLogEntry } from './NotificationLog.jsx'
 import { agentDeliveryHref, deliveryHistoryHref } from './deliveryRoutes.js'
@@ -666,7 +665,6 @@ export function TaskDetail({ id, revision, session, onChanged,
   const inlineRelatedTasks = record?.inline_related_tasks ?? record?.related_tasks
   useContentTitle(task?.title ? `${taskLabel(id, task.key)} · ${task.title}` : null)
   const knowledge = task?.record_kind === 'knowledge'
-  const doneLocked = !knowledge && record?.done_locked === true
   const showProgression = progression && task && !knowledge
   const state = task && !knowledge && taskState(task)
   const summary = state === 'closed' ? 'Closure reason' : task?.summary_label
@@ -685,10 +683,10 @@ export function TaskDetail({ id, revision, session, onChanged,
   const activity = useLoadedPages(history || showGraph ? null : `/tasks/${id}/activity`,
     progression ? { view: 'progression' } : {}, revision, activityPageOptions)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
-  const canEditTicket = signedIn && !doneLocked
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
-  const requestId = signedIn && decisionRequest === undefined ? attentionRequest : undefined
+  const portalTeam = actorKind === 'portal' && session.data?.capabilities?.team_asks === true
+  const requestId = (signedIn || portalTeam) && decisionRequest === undefined ? attentionRequest : undefined
   const inboxPass = useMemo(() => readAskInboxPass(new URLSearchParams(detailContext)), [detailContext])
   const decisionPass = decisionRequest ? inboxPass : undefined
   const attention = useAttentionRequestsPage({
@@ -862,23 +860,15 @@ export function TaskDetail({ id, revision, session, onChanged,
             <div className="ticket-focus-heading"><h2>Question</h2>{signedIn && showQuestionReturn && returnToDecisions}</div>
             {questionBody}
           </section>}
-          {task && (human || record.ticket_asks?.length) && <AttentionRequestRows
+          {task && (human || record.ticket_asks?.length || (portalTeam && requestId)) && <AttentionRequestRows
             key={`attention:${session.data?.actor?.id || ''}:${id}:${requestId || 'all'}`}
-            taskId={id} requestId={requestId} project={decisionProject} revision={revision} inboxPass={requestId ? inboxPass : undefined}
+            taskId={id} requestId={requestId} project={decisionProject} revision={revision}
+            inboxPass={signedIn && requestId ? inboxPass : undefined}
             onChanged={onChanged} page={attention}
             ticketAsks={record?.ticket_asks} viewer={session.data?.actor} />}
           {task && <>
             {signedIn && <SentAttentionRequests key={`sent:${id}:${session.data.actor.id}`}
-              ticket={task.key || id} revision={revision} readOnly={doneLocked} onChanged={onChanged} />}
-            {canEditTicket && <NeedsYouSend key={`${id}:${session.data.actor.id}`} ticket={task.key || id}
-              actions={record.needs_you_actions} project={taskProject} revision={revision} onChanged={onChanged}
-              canAskAgent={record.can_ask_agent === true} actor={session.data.actor.id}
-              teamAskCompose={record.team_ask_compose === true}
-              agentAuthor={session.data.actor.kind === 'agent'} oidcAuthor={session.data.sign_in_provider === 'oidc'} />}
-            {canEditTicket && record.attention_replacement && <NeedsYouSend
-              key={`replacement:${id}:${session.data.actor.id}:${record.attention_replacement.request_id}:${record.attention_replacement.wait_event}`}
-              ticket={task.key || id} replacement={record.attention_replacement}
-              project={taskProject} revision={revision} onChanged={onChanged} agentAuthor={session.data.actor.kind === 'agent'} />}
+              ticket={task.key || id} revision={revision} />}
             {record.goal?.tickets.length > 0 && (
               <section className="ticket-goal-work" aria-labelledby={`goal-work-${id}`}>
                 <h2 id={`goal-work-${id}`}>Linked work for this goal</h2>

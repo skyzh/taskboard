@@ -551,13 +551,25 @@ function TeamAsksSection({ project, revision }) {
   const page = useLoadedPages('/notifications/team-asks', { ...(project ? { project } : { scope: 'all' }),
     state: 'open', count: 'true' }, revision, { limit: 3, keepErrorWhilePending: true })
   const items = page.data?.items
+  const heading = useRef(null)
+  const retryFocus = useRef(null)
+  useLayoutEffect(() => {
+    if (page.pending || !retryFocus.current) return
+    if (!retryFocus.current.isConnected && document.activeElement === document.body) {
+      heading.current?.focus({ preventScroll: true })
+    }
+    retryFocus.current = null
+  }, [page.pending])
+  function retry() {
+    retryFocus.current = document.activeElement
+    page.retry()
+  }
   return <section className="reports-needs-you" aria-labelledby="reports-team-asks-title">
     <div className="needs-you-heading">
-      <h2 id="reports-team-asks-title">Team asks</h2>
+      <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
       {Number.isInteger(page.data?.actionable_count) && <span>{page.data.actionable_count} open</span>}
       <BoardLink href={projectHref('#inbox?type=question&audience=team', project || 'all')}>View team asks</BoardLink>
     </div>
-    <ResourceStatus resource={page} label="team asks" />
     {items?.length === 0 && <p className="section-message">No open Team requests.</p>}
     {items?.length > 0 && <ul role="list">
       {items.map(({ item, effective_priority: priority }) => <li key={item.id}>
@@ -577,6 +589,7 @@ function TeamAsksSection({ project, revision }) {
         </BoardLink>
       </li>)}
     </ul>}
+    <ResourceStatus resource={{ ...page, retry }} label="team asks" />
   </section>
 }
 

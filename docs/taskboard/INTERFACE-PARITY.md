@@ -227,10 +227,10 @@ Decision, which moves the ticket to Human review. The selected human receives
 the item in their personal Inbox. Eligible ticket readers can resolve a
 Question from the ticket under their own signed identity.
 
-Use **Send…** on the ticket and choose the request type. A **Person** Ask opens linked
-work for the selected agent. For a **Team** Ask or Question, eligible people with access
-to the ticket’s project can answer from the ticket. The first answer is saved and appears
-to later readers. Team requests leave ticket status unchanged.
+Use a signed client to create, edit, or cancel requests. A Person Ask opens linked work
+for the selected agent. For a Team Ask or Question, eligible people with access to the
+ticket’s project can answer in the browser. The first answer is saved and appears to
+later readers. Team requests leave ticket status unchanged.
 
 In **Inbox → Questions**, **All** includes your own and the shared Team requests, while
 **Own** shows your assigned items and **Team** shows the project queue. Follow
@@ -241,8 +241,7 @@ Choose single selection when the answer gives one next action, such as one
 rollout plan or one export format. Choose multiple selection when the answers
 can be acted on together, such as independent checks. Use single selection
 when two answers would conflict or leave the next action unclear. Specify
-the mode for both Decisions and Questions in the ticket’s **Send…** form or in
-the shared CLI.
+the mode for both Decisions and Questions in the signed client.
 
 ```sh
 tasks assign-human T-42 "Which format should we use?" --on @sam --option CSV --option JSON --selection-mode single
@@ -353,9 +352,9 @@ reminders and replies stay in the existing Inbox and ticket workflows.
 ### Read and answer Team asks
 
 Team Ask accepts a written reply. Team Question offers saved choices with the
-usual selection mode. From an owned ticket, use **Send…**, choose **Ask** or
-**Question**, and select **Team**. The request uses the source ticket's project
-and appears in its shared queue. It leaves the ticket's state in place.
+usual selection mode. Send from a ticket you own using a signed client. The
+request uses the source ticket's project and appears in its shared queue. It
+leaves the ticket's state in place.
 
 Use **Inbox → Questions → Team**, the **Team asks** section in Reports, or the
 signed CLI to find the same requests. Portal readers can see Team asks in their
@@ -374,7 +373,7 @@ Signed readers can combine personal and Team Questions with `view=unified`,
 `type=question` and `audience=all` on `/api/v1/notifications/inbox`. The
 default on that route remains the personal view.
 
-For browser compose, `POST /api/v1/tasks/{ticket}/needs-you` takes
+For session-authenticated HTTP clients, `POST /api/v1/tasks/{ticket}/needs-you` takes
 `audience=team`, `kind=ask|attention`, `reason` and `request_key`. Use `attention`
 with `options` and optional `selection_mode` for a Team Question. Both kinds
 accept optional `priority`. Reuse the same key and payload on retry. Use a new
@@ -392,8 +391,8 @@ or `assign-human`. The signed HTTP actions and MCP tools take the optional
 saved override stays in effect if the ticket priority changes. Reuse the same
 priority when retrying with the original request key.
 
-When replacing a linked Request with a Question, the browser action and
-`escalate-request-to-question` accept the same optional priority. Retry
+When replacing a linked Request with a Question, `escalate-request-to-question`
+accepts the same optional priority. Retry
 with the same priority and the original linked Request and wait identifiers.
 
 Open Questions and Decisions in the recipient’s Inbox are ordered High,

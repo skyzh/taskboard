@@ -1647,60 +1647,34 @@ test('an Ask receipt retains its filtered return and full count at the end of a 
   }
 })
 
-test('a completed ticket keeps the FYI visible during a refresh without exposing a stale editor', () => {
+test('sent FYIs remain visible during a refresh without authoring controls', () => {
   const item = { id: 8, intent: 'fyi', recipient: 'Sam', reason: 'The old sample was checked.',
     raised_at: '2026-11-26T16:00:00Z', can_edit: true, revision: 0 }
   fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [item] }, pending: true } }
   try {
-    fixture.state = [null, [], null, '', 8]
     const result = renderToStaticMarkup(React.createElement(SentAttentionRequests, {
-      ticket: 'LAB-1', readOnly: true, onChanged: () => {},
+      ticket: 'LAB-1',
     }))
     assert.match(result, /The old sample was checked/)
-    assert.doesNotMatch(result, /Save FYI|Edit FYI/)
+    assert.doesNotMatch(result, /Save FYI|Edit FYI|Cancel request/)
   } finally {
-    fixture.state = []
     fixture.pages = {}
   }
 })
 
-test('the sent request button cancels the exact request and displays a confirmed linked release', async () => {
-  const item = { id: 8, intent: 'ask', recipient: 'Sam', reason: 'Check the old sample.',
+test('sent requests keep open requests and saved answers readable', () => {
+  const open = { id: 8, intent: 'ask', recipient: 'Sam', reason: 'Check the old sample.',
     raised_at: '2026-11-26T16:00:00Z' }
-  const receipt = { id: 8, canceled_at: '2026-11-26T17:00:00Z', unblocked_task_id: 3,
-    unblocked_task_key: 'LAB-2', unblocked_task_title: 'Verify the sample', ready_event_id: 24 }
-  const props = { ticket: 'LAB-1', onChanged: () => { refreshed += 1 } }
-  const requests = []
-  let refreshed = 0
-  fixture.state = []
-  fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [item] } } }
-  fixture.request = async (...args) => {
-    requests.push(args)
-    return receipt
-  }
+  const answered = { ...open, id: 9, reason: 'Review the new sample.', answer: 'The sample passed.',
+    handled_at: '2026-11-26T17:00:00Z' }
+  fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [open, answered] } } }
   try {
-    fixture.directIds = ['sent-requests']
-    fixture.captureEffect = () => {}
-    const section = SentAttentionRequests(props)
-    delete fixture.captureEffect
-    delete fixture.directIds
-    const rows = React.Children.toArray(section.props.children).find(child => child.type === 'ol')
-    const action = React.Children.toArray(rows.props.children[0].props.children).find(child => child.type === 'button')
-    assert.equal(action.props['aria-label'], 'Cancel request 8')
-    await action.props.onClick()
-    assert.deepEqual(requests, [['/tasks/LAB-1/requests/8/cancel', { method: 'POST' }]])
-    assert.equal(refreshed, 1)
-
-    fixture.state = [null, [8], receipt, '']
-    const result = renderToStaticMarkup(React.createElement(SentAttentionRequests, props))
-    assert.match(result, /Request 8 canceled/)
-    assert.match(result, /Moved .*Verify the sample.* to Ready/)
-    assert.match(result, /href="#event-24-log">View Ready event/)
-    assert.doesNotMatch(result, /Cancel request/)
+    const result = renderToStaticMarkup(React.createElement(SentAttentionRequests, { ticket: 'LAB-1' }))
+    assert.match(result, /Check the old sample/)
+    assert.match(result, /Review the new sample/)
+    assert.match(result, /The sample passed/)
+    assert.doesNotMatch(result, /Edit FYI|Cancel request/)
   } finally {
-    delete fixture.request
-    delete fixture.directIds
-    fixture.state = []
     fixture.pages = {}
   }
 })
