@@ -130,6 +130,19 @@ class DecisionPickupTest(fixtures.BackendTestCase):
             original = db.execute("SELECT note, action FROM events WHERE id = ?", (answer[3],)).fetchone()
             self.assertEqual(tuple(original), ("Original HTTP answer.", "decide"))
 
+    def test_unopened_offer_only_guides_the_current_recipient_for_the_exact_ticket(self):
+        ticket = self.new_ticket()
+        other_ticket = self.new_ticket()
+        wake = self.accept(ticket, "1")
+        command = f"tasks --shared next --wake-member {wake}"
+        self.assertIn(command, self.start(ticket, wake_member=wake, status=409)["error"])
+        for target, actor in ((other_ticket, self.owner), (ticket, self.other)):
+            denied = self.start(target, actor=actor, wake_member=wake, status=409)
+            self.assertNotIn(wake, str(denied))
+        self.start(ticket)
+        stale = self.start(ticket, wake_member=wake, status=409)
+        self.assertNotIn(wake, str(stale))
+
     def test_denied_stale_and_unrelated_start_leave_current_answers_unlocked(self):
         self.fixture.enable()
         ticket = self.new_ticket()

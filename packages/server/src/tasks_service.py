@@ -10164,8 +10164,7 @@ def create_app(
             if member is None or (project is not None and member["project"] != project):
                 raise RequestError(wake_members.UNAVAILABLE_READY, 404)
             task = ledger.find_task(connection, member["task_id"])
-            if (member["start_event_id"] is not None and task is not None and task["dri"] == owner
-                    and projects.row_reference(task) == member["ticket"]):
+            if member["start_event_id"] is not None and wake_members.matches_ready_ticket(member, task, owner):
                 return {"receipt": f"{member['ticket']} · Started", "wake_member": reference,
                         "start_event_id": member["start_event_id"]}
             now = ledger.timestamp()

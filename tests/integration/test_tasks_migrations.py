@@ -20,6 +20,7 @@ from sqlalchemy.pool import NullPool
 
 import test_tasks_service as fixture
 import tasks_service
+from migration_compatibility import check_event_index, stamp
 from taskboard_server import external_agents, migrate as migrations, startup_schema
 from taskboard_server.migrate import (
     AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, PROFILE_BASELINE, RELATIONSHIP_KINDS,
@@ -275,9 +276,6 @@ def replay_events_index_migration(test, board, restart, engine):
     title = "Preserve the existing ticket across the index migration"
     board.action(owner, "create-task", {"title": title, "step": "Check the migration receipt."})
 
-    def stamp(connection, revision):
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
-
     def index_exists():
         return "events_task_current" in {index["name"] for index in inspect(engine).get_indexes("events")}
 
@@ -349,9 +347,6 @@ def replay_events_action_migration(test, board, restart, engine):
                "recognized_revision": WORKER_START}
     predecessor = {**current, "recorded_revision": RELATIONSHIP_KINDS, "recognized_revision": RELATIONSHIP_KINDS}
     test.assertEqual(migrate(engine), current)
-
-    def stamp(connection, revision):
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
 
     expected = "CREATE INDEX events_action ON events (action, id)"
     with engine.begin() as connection:
@@ -449,9 +444,6 @@ def replay_review_recipient_migration(test, board, restart, engine):
     predecessor = {**current, "recorded_revision": EVENTS_ACTION, "recognized_revision": EVENTS_ACTION}
     test.assertEqual(migrate(engine), current)
 
-    def stamp(connection, revision):
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
-
     expected = "CREATE INDEX events_review_recipient ON events (waiting_on, task_id) WHERE state = 'human_review'"
     with engine.begin() as connection:
         stamp(connection, EVENTS_ACTION)
@@ -482,34 +474,14 @@ def replay_review_recipient_migration(test, board, restart, engine):
     test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": WORKER_START})
     test.assertEqual(migrate(engine), current)
 
-    for definition in (
-        None,
+    check_event_index(test, restart, engine, "events_review_recipient", (
         expected.replace("waiting_on, task_id", "task_id, waiting_on"),
         expected.partition(" WHERE")[0],
         expected.replace("human_review", "ready"),
         expected.replace("CREATE INDEX", "CREATE UNIQUE INDEX"),
-    ):
-        with engine.begin() as connection:
-            connection.exec_driver_sql("DROP INDEX IF EXISTS events_review_recipient")
-            if definition:
-                connection.exec_driver_sql(definition)
-                stamp(connection, EVENTS_ACTION)
-        if definition:
-            with test.assertRaisesRegex(ValueError, "requires the exact events_review_recipient index"):
-                restart(schema_operation="upgrade")
-            test.assertEqual(migrate(engine), predecessor)
-            with engine.begin() as connection:
-                stamp(connection, WORKER_START)
-        for policy in ("auto", "validate-only"):
-            with test.assertRaisesRegex(ValueError, "requires the exact events_review_recipient index"):
-                restart(schema_startup=policy)
-        with engine.connect() as connection:
-            test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                             WORKER_START)
+    ), previous=predecessor)
 
     with engine.begin() as connection:
-        connection.exec_driver_sql("DROP INDEX events_review_recipient")
-        connection.exec_driver_sql(expected)
         connection.exec_driver_sql("DROP INDEX events_action")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "requires the exact events_action index"):
@@ -524,10 +496,6 @@ def replay_events_task_migration(test, board, restart, engine):
     predecessor = {**current, "recorded_revision": REVIEW_RECIPIENT, "recognized_revision": REVIEW_RECIPIENT}
     test.assertEqual(migrate(engine), current)
 
-    def stamp(connection, revision):
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
-
-    expected = "CREATE INDEX events_task ON events (task_id, id)"
     with engine.begin() as connection:
         stamp(connection, REVIEW_RECIPIENT)
     # Existing ledgers already have the exact index.
@@ -560,38 +528,12 @@ def replay_events_task_migration(test, board, restart, engine):
     test.assertEqual(restart(schema_operation="check"), current)
     test.assertEqual(migrate(engine, apply=True), {**current, "applied_revision": WORKER_START})
 
-    with engine.begin() as connection:
-        connection.exec_driver_sql("DROP INDEX events_task")
-    with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
-        migrate(engine)
-    for policy in ("auto", "validate-only"):
-        with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
-            restart(schema_startup=policy)
-        test.assertNotIn("events_task", {index["name"] for index in inspect(engine).get_indexes("events")})
-
-    for definition in (
+    check_event_index(test, restart, engine, "events_task", (
         "CREATE INDEX events_task ON events (id, task_id)",
         "CREATE INDEX events_task ON events (task_id, id) WHERE task_id IS NOT NULL",
         "CREATE UNIQUE INDEX events_task ON events (task_id, id)",
-    ):
-        with engine.begin() as connection:
-            stamp(connection, REVIEW_RECIPIENT)
-            connection.exec_driver_sql(definition)
-        with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
-            restart(schema_operation="upgrade")
-        test.assertEqual(migrate(engine), predecessor)
-        with engine.begin() as connection:
-            stamp(connection, WORKER_START)
-        for policy in ("auto", "validate-only"):
-            with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
-                restart(schema_startup=policy)
-        with engine.begin() as connection:
-            test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                             WORKER_START)
-            connection.exec_driver_sql("DROP INDEX events_task")
-
+    ), previous=predecessor)
     with engine.begin() as connection:
-        connection.exec_driver_sql(expected)
         connection.exec_driver_sql("DROP INDEX events_review_recipient")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "requires the exact events_review_recipient index"):
@@ -610,10 +552,9 @@ def replay_report_index_migration(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
     title = "Preserve a signed ticket through the Reports index upgrade"
     board.action(owner, "create-task", {"title": title, "step": "Check the same ticket."})
-    indexes = [("events_presence_time", "(at)", "(id)")]
+    indexes = [("events_presence_time", "(id)")]
     if engine.dialect.name == "sqlite":
-        indexes.append(("events_task_report_outcome", "(task_id, id) WHERE action IN ('done', 'decide')",
-                        "(task_id, id) WHERE action = 'done'"))
+        indexes.append(("events_task_report_outcome", "(task_id, id) WHERE action = 'done'"))
     else:
         with engine.connect() as connection:
             test.assertIsNone(migrations.index_definition(connection, "events", "events_task_report_outcome"))
@@ -622,9 +563,6 @@ def replay_report_index_migration(test, board, restart, engine):
     report = {"target_revision": revision, "recorded_revision": revision, "recognized_revision": revision}
     previous = {**report, "recorded_revision": EVENTS_TASK, "recognized_revision": EVENTS_TASK}
 
-    def stamp(connection, value):
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :rev"), {"rev": value})
-
     test.assertEqual(migrate(engine), report)
     with engine.begin() as connection:
         stamp(connection, EVENTS_TASK)
@@ -632,7 +570,7 @@ def replay_report_index_migration(test, board, restart, engine):
 
     with engine.begin() as connection:
         stamp(connection, EVENTS_TASK)
-        for name, _, _ in indexes:
+        for name, _ in indexes:
             connection.exec_driver_sql(f"DROP INDEX {name}")
     with test.assertRaisesRegex(ValueError, "pending migrations"):
         restart(schema_startup="validate-only")
@@ -649,7 +587,7 @@ def replay_report_index_migration(test, board, restart, engine):
             restart()
     test.assertEqual(migrate(engine), previous)
     with engine.connect() as connection:
-        for name, _, _ in indexes:
+        for name, _ in indexes:
             test.assertIsNone(migrations.index_definition(connection, "events", name))
     test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": revision})
     for policy in ("auto", "validate-only"):
@@ -660,29 +598,8 @@ def replay_report_index_migration(test, board, restart, engine):
     test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": revision})
     test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
 
-    for name, expected, wrong in indexes:
-        with engine.begin() as connection:
-            connection.exec_driver_sql(f"DROP INDEX {name}")
-        for definition in (None, wrong):
-            if definition:
-                with engine.begin() as connection:
-                    stamp(connection, EVENTS_TASK)
-                    connection.exec_driver_sql(f"CREATE INDEX {name} ON events {definition}")
-                with test.assertRaisesRegex(ValueError, f"requires the exact {name} index"):
-                    restart(schema_operation="upgrade")
-                test.assertEqual(migrate(engine), previous)
-                with engine.begin() as connection:
-                    stamp(connection, revision)
-            for policy in ("auto", "validate-only"):
-                with test.assertRaisesRegex(ValueError, f"requires the exact {name} index"):
-                    restart(schema_startup=policy)
-            with engine.begin() as connection:
-                if definition:
-                    connection.exec_driver_sql(f"DROP INDEX {name}")
-                else:
-                    test.assertIsNone(migrations.index_definition(connection, "events", name))
-        with engine.begin() as connection:
-            connection.exec_driver_sql(f"CREATE INDEX {name} ON events {expected}")
+    for name, wrong in indexes:
+        check_event_index(test, restart, engine, name, (f"CREATE INDEX {name} ON events {wrong}",), previous=previous)
         test.assertEqual(migrate(engine), report)
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP INDEX events_task")
@@ -707,7 +624,7 @@ def replay_goal_evidence_rollback(test, board, restart, engine):
     revision = "0015_goal_evidence"
     report = {"target_revision": WORKER_START, "recorded_revision": revision, "recognized_revision": revision}
     with engine.begin() as connection:
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :rev"), {"rev": revision})
+        stamp(connection, revision)
     for policy in ("auto", "validate-only"):
         reader, _ = board.login(restart(schema_startup=policy), "Avery")
         test.assertEqual(board.call(reader, path).json["assessment"], original)
@@ -715,22 +632,9 @@ def replay_goal_evidence_rollback(test, board, restart, engine):
     test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
 
     for name in ("events_goal_occurrence", "events_goal_assessment"):
-        with engine.connect() as connection:
-            definition = migrations.index_definition(connection, "events", name)
-        for invalid in (None, "(task_id, actor, id) WHERE action = 'log'"):
-            with engine.begin() as connection:
-                connection.exec_driver_sql(f"DROP INDEX IF EXISTS {name}")
-                if invalid:
-                    connection.exec_driver_sql(f"CREATE INDEX {name} ON events {invalid}")
-            for policy in ("auto", "validate-only"):
-                with test.assertRaisesRegex(ValueError, f"requires the exact {name} index"):
-                    restart(schema_startup=policy)
-            with test.assertRaisesRegex(ValueError, f"requires the exact {name} index"):
-                migrate(engine, apply=True)
-        with engine.begin() as connection:
-            connection.exec_driver_sql(f"DROP INDEX {name}")
-            prefix = "" if engine.dialect.name == "sqlite" else f"CREATE INDEX {name} ON events USING "
-            connection.exec_driver_sql(prefix + definition)
+        check_event_index(test, restart, engine, name, (
+            f"CREATE INDEX {name} ON events (task_id, actor, id) WHERE action = 'log'",
+        ), before_prepare=True)
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP INDEX events_task_worker_start")
     for policy in ("auto", "validate-only"):
@@ -749,12 +653,8 @@ def replay_worker_start_migration(test, board, restart, engine):
     report = {"target_revision": WORKER_START, "recorded_revision": WORKER_START, "recognized_revision": WORKER_START}
     previous = {**report, "recorded_revision": BACKFILL_KEY, "recognized_revision": BACKFILL_KEY}
 
-    def stamp(connection, revision):
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :rev"), {"rev": revision})
-
     test.assertEqual(migrate(engine), report)
     with engine.begin() as connection:
-        original = migrations.index_definition(connection, "events", "events_task_worker_start")
         stamp(connection, BACKFILL_KEY)
     test.assertEqual(migrate(engine, apply=True), {**previous, "applied_revision": WORKER_START})
     with engine.begin() as connection:
@@ -785,25 +685,12 @@ def replay_worker_start_migration(test, board, restart, engine):
         test.assertEqual(migrate(engine), report)
     test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": WORKER_START})
 
-    for invalid in (None, "(id, task_id)", "(task_id, id)", "(task_id, id) WHERE action = 'log'"):
-        with engine.begin() as connection:
-            connection.exec_driver_sql("DROP INDEX IF EXISTS events_task_worker_start")
-            if invalid:
-                connection.exec_driver_sql(f"CREATE INDEX events_task_worker_start ON events {invalid}")
-                stamp(connection, BACKFILL_KEY)
-        if invalid:
-            with test.assertRaisesRegex(ValueError, "requires the exact events_task_worker_start index"):
-                restart(schema_operation="upgrade")
-            test.assertEqual(migrate(engine), previous)
-            with engine.begin() as connection:
-                stamp(connection, WORKER_START)
-        for policy in ("auto", "validate-only"):
-            with test.assertRaisesRegex(ValueError, "requires the exact events_task_worker_start index"):
-                restart(schema_startup=policy)
+    check_event_index(test, restart, engine, "events_task_worker_start", (
+        "CREATE INDEX events_task_worker_start ON events (id, task_id)",
+        "CREATE INDEX events_task_worker_start ON events (task_id, id)",
+        "CREATE INDEX events_task_worker_start ON events (task_id, id) WHERE action = 'log'",
+    ), previous=previous)
     with engine.begin() as connection:
-        connection.exec_driver_sql("DROP INDEX events_task_worker_start")
-        prefix = "" if engine.dialect.name == "sqlite" else "CREATE INDEX events_task_worker_start ON events USING "
-        connection.exec_driver_sql(prefix + original)
         connection.exec_driver_sql("DROP INDEX events_backfill_key")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "requires the exact events_backfill_key index"):
@@ -820,9 +707,6 @@ def replay_backfill_migration(test, board, restart, engine):
     revision = WORKER_START
     report = {"target_revision": revision, "recorded_revision": revision, "recognized_revision": revision}
     previous = {**report, "recorded_revision": REPORT_INDEXES, "recognized_revision": REPORT_INDEXES}
-
-    def stamp(connection, value):
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :rev"), {"rev": value})
 
     test.assertEqual(migrate(engine), report)
     with engine.begin() as connection:
@@ -860,31 +744,11 @@ def replay_backfill_migration(test, board, restart, engine):
         test.assertEqual(count, 1)
 
     expected = "CREATE UNIQUE INDEX events_backfill_key ON events (task_id, actor, backfill_key) WHERE backfill"
+    check_event_index(test, restart, engine, "events_backfill_key", (
+        expected.replace("UNIQUE ", ""), expected.replace("task_id, actor", "actor, task_id"),
+        expected.replace("WHERE backfill", "WHERE NOT backfill"), expected.partition(" WHERE")[0],
+    ), previous=previous)
     with engine.begin() as connection:
-        connection.exec_driver_sql("DROP INDEX events_backfill_key")
-    for definition in (None, expected.replace("UNIQUE ", ""), expected.replace("task_id, actor", "actor, task_id"),
-                       expected.replace("WHERE backfill", "WHERE NOT backfill"), expected.partition(" WHERE")[0]):
-        if definition:
-            with engine.begin() as connection:
-                stamp(connection, REPORT_INDEXES)
-                connection.exec_driver_sql(definition)
-            with test.assertRaisesRegex(ValueError, "requires the exact events_backfill_key index"):
-                restart(schema_operation="upgrade")
-            test.assertEqual(migrate(engine), previous)
-            with engine.begin() as connection:
-                stamp(connection, revision)
-        for policy in ("auto", "validate-only"):
-            with test.assertRaisesRegex(ValueError, "requires the exact events_backfill_key index"):
-                restart(schema_startup=policy)
-        with engine.begin() as connection:
-            test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                             revision)
-            if definition:
-                connection.exec_driver_sql("DROP INDEX events_backfill_key")
-            else:
-                test.assertIsNone(migrations.index_definition(connection, "events", "events_backfill_key", unique=True))
-    with engine.begin() as connection:
-        connection.exec_driver_sql(expected)
         connection.exec_driver_sql("DROP INDEX events_presence_time")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "requires the exact events_presence_time index"):
@@ -930,9 +794,6 @@ def replay_tasks_dri_migration(test, board, restart, engine):
     current = {"target_revision": WORKER_START, "recorded_revision": WORKER_START, "recognized_revision": WORKER_START}
     predecessor = {**current, "recorded_revision": EVENTS_TASK_CURRENT, "recognized_revision": EVENTS_TASK_CURRENT}
     test.assertEqual(migrate(engine), current)
-
-    def stamp(connection, revision):
-        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
 
     def index_exists():
         return any(index["name"] == "tasks_dri" for index in inspect(engine).get_indexes("tasks"))

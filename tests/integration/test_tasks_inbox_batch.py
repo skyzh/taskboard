@@ -183,6 +183,10 @@ class InboxBatchTest(service.BackendTestCase):
                                     "TASKBOARD_URL": managed.test_tasks_service.ORIGIN + managed.test_tasks_service.BASE}),
             patch("taskboard_cli.shared.SharedBoard.action_manifest", return_value=manifest),
         ):
+            code, _, error = fixture.service.shared_cli(client, "start", ticket, "Check the sample.",
+                                                        "--wake-member", reference)
+            self.assertNotEqual(code, 0)
+            self.assertIn(f"tasks --shared next --wake-member {reference}", error)
             code, output, error = fixture.service.shared_cli(client, "next", "--wake-member", reference)
             self.assertEqual((code, error), (0, ""))
             self.assertIn(f'start {ticket} "<current step>" --wake-member {reference}', output)
