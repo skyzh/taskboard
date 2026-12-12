@@ -64,6 +64,15 @@ def _uuid(value):
     return value
 
 
+def _private_file(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        os.close(fd)
+        raise ValueError("Use an operator-owned private regular file.")
+    return fd
+
+
 def _read_token(fd):
     with os.fdopen(fd, "rb") as handle:
         source = os.fstat(handle.fileno())

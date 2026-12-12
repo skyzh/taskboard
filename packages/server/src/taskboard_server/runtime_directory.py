@@ -2,7 +2,7 @@
 
 from base64 import b64encode
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 import json
@@ -136,7 +136,7 @@ def _enrolled_owners(db, enrollments, roster, server):
                     yield project, subject, owner
 
 
-def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=None):
+def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=None, admission=None):
     """Poll once outside the ledger transaction. Return only coverage counts."""
     installation = environ.get(INSTALLATION_SETTING)
     if not installation:
@@ -161,13 +161,21 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
     counts = dict(eligible=0, missing=0, duplicate=0, recorded=0, already_sampled=0)
     if window is not None:
         _bound_writer(db, _open_window(clock(), window), window[1])
-    with tasks_storage.write(db):
+    # The sender checks ownership after network I/O and holds it through transaction exit.
+    with (admission or nullcontext(True)) as publish, (
+        tasks_storage.write(db) if publish else tasks_storage.read(db)
+    ):
+        if not publish:
+            counts["preview"] = 0
         if window is not None:
             _open_window(clock(), window)
         for project, subject, owner in _enrolled_owners(db, enrollments, roster, server):
             counts["eligible"] += 1
             if subject not in activities:
                 counts["duplicate" if occurrences[subject] else "missing"] += 1
+                continue
+            if not publish:
+                counts["preview"] += 1
                 continue
             recorded = runtime.record_directory(db, project, owner, observed_at, run_id, activities[subject])
             counts["recorded" if recorded else "already_sampled"] += 1
