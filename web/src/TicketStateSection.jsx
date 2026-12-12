@@ -11,15 +11,18 @@ const waiting = { state: 'waiting', id: 'waiting-title', title: 'Waiting', label
 const inProgress = { state: 'in_progress', id: 'now-title', title: 'In progress', label: 'tasks in progress' }
 const ready = { state: 'ready', id: 'ready-title', title: 'Ready', label: 'ready tasks' }
 
-export const ownerWorkSections = [inProgress, ready, waiting, decision]
+const done = { state: 'done', id: 'done-title', title: 'Done', label: 'completed tasks' }
+const closed = { state: 'closed', id: 'closed-title', title: 'Closed', label: 'closed tasks' }
+
+export const ownerWorkSections = [inProgress, ready, waiting, decision, done, closed]
 export const teamTicketSections = [
   { ...inProgress, id: 'in-progress-title' },
   ready,
   waiting,
   { state: 'parked', id: 'parked-title', title: 'Parked', label: 'parked tasks' },
   { ...decision, id: 'decisions-title' },
-  { state: 'done', id: 'recent-done-title', title: 'Recent Done', label: 'recently completed tickets' },
-  { state: 'closed', id: 'closed-title', title: 'Closed', label: 'closed tasks' },
+  { ...done, id: 'recent-done-title', title: 'Recent Done', label: 'recently completed tickets' },
+  closed,
 ]
 
 export function TeamTicketSections({ revision, project, allProjects, projects, enabled }) {

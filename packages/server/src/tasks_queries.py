@@ -4351,7 +4351,7 @@ class BoardQueries:
             name = projects.roster_owners(self.db, self.project_roster).get(owner)
             if name:
                 profile = projects.roster_profile(owner, name)
-        current, visible_args = self.current_visible_tasks()
+        current, visible_args = self.current_visible_tasks(active_only=project is None)
         current += " AND (? IS NULL OR tasks.project_prefix = ?)"
         current_args = (*visible_args, project, project)
         counts = self.db.execute(
@@ -4378,7 +4378,12 @@ class BoardQueries:
         ).fetchone()[0]
         reports = self.pending_reports(owner, project=project)
         task_counts = dict(self.db.execute(
-            f"SELECT {WORK_COUNTS} FROM ({current} AND tasks.dri = ?)", (*current_args, owner),
+            f"""
+            SELECT {WORK_COUNTS},
+                   COUNT(CASE WHEN display_state = 'done' THEN 1 END) AS done,
+                   COUNT(CASE WHEN display_state = 'closed' THEN 1 END) AS closed
+            FROM ({current} AND tasks.dri = ?)
+            """, (*current_args, owner),
         ).fetchone())
         has_outcomes = self.db.execute(
             "SELECT 1 FROM events JOIN tasks ON tasks.id = events.task_id "
