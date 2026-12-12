@@ -35,6 +35,7 @@ EVENTS_ACTION = "0009_events_action"
 REVIEW_RECIPIENT = "0010_review_recipient"
 EVENTS_TASK = "0011_events_task"
 REPORT_INDEXES = "0012_report_indexes"
+BACKFILL_KEY = "0013_backfill_key"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -293,19 +294,20 @@ def migration_receipt(connection):
     return config, recorded
 
 
-def index_definition(connection, table, name):
+def index_definition(connection, table, name, *, unique=False):
     parameters = {"table": table, "name": name}
     if connection.dialect.name == "sqlite":
         return connection.execute(text("""
             SELECT sql FROM sqlite_schema
             WHERE type = 'index' AND name = :name AND tbl_name = :table
         """), parameters).scalar()
+    parameters["unique_index"] = unique
     definition = connection.execute(text("""
         SELECT pg_get_indexdef(indexes.indexrelid)
         FROM pg_index AS indexes
         JOIN pg_class AS index_class ON index_class.oid = indexes.indexrelid
         WHERE indexes.indrelid = to_regclass(:table) AND index_class.relname = :name
-          AND indexes.indisvalid AND indexes.indisready AND NOT indexes.indisunique
+          AND indexes.indisvalid AND indexes.indisready AND indexes.indisunique = :unique_index
     """), parameters).scalar()
     return definition.partition(" USING ")[2] if definition else None
 
@@ -389,29 +391,49 @@ def require_report_indexes(connection):
         raise ValueError("Taskboard revision 0012 requires the exact events_task_report_outcome index.")
 
 
+def require_backfill_index(connection):
+    definition = index_definition(connection, "events", "events_backfill_key", unique=True)
+    if connection.dialect.name == "sqlite":
+        # The original installer used a multi-line statement.
+        definition = " ".join((definition or "").split())
+        expected = "CREATE UNIQUE INDEX events_backfill_key ON events (task_id, actor, backfill_key) WHERE backfill"
+    else:
+        expected = "btree (task_id, actor, backfill_key) WHERE backfill"
+    if definition != expected:
+        raise ValueError("Taskboard revision 0013 requires the exact events_backfill_key index.")
+
+
+def compatible_backfill_revision(report):
+    return (report["target_revision"] == REPORT_INDEXES
+            and report["recorded_revision"] == report["recognized_revision"] == BACKFILL_KEY)
+
+
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
-    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == WATCHED_FYI:
+    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == WATCHED_FYI:
         require_current_events_index(connection)
         recognized = EVENTS_TASK_CURRENT
-    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == EVENTS_TASK_CURRENT:
+    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == EVENTS_TASK_CURRENT:
         require_tasks_dri_index(connection)
         recognized = TASKS_DRI
-    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == TASKS_DRI:
+    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == TASKS_DRI:
         require_relationship_kinds(connection)
         recognized = RELATIONSHIP_KINDS
-    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == RELATIONSHIP_KINDS:
+    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == RELATIONSHIP_KINDS:
         require_events_action_index(connection)
         recognized = EVENTS_ACTION
-    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == EVENTS_ACTION:
+    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == EVENTS_ACTION:
         require_review_recipient_index(connection)
         recognized = REVIEW_RECIPIENT
-    if recorded in (EVENTS_TASK, REPORT_INDEXES) and recognized == REVIEW_RECIPIENT:
+    if recorded in (EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == REVIEW_RECIPIENT:
         require_events_task_index(connection)
         recognized = EVENTS_TASK
-    if recorded == REPORT_INDEXES and recognized == EVENTS_TASK:
+    if recorded in (REPORT_INDEXES, BACKFILL_KEY) and recognized == EVENTS_TASK:
         require_report_indexes(connection)
         recognized = REPORT_INDEXES
+    if recorded == BACKFILL_KEY and recognized == REPORT_INDEXES:
+        require_backfill_index(connection)
+        recognized = BACKFILL_KEY
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -433,6 +455,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
+            # Legacy startup would otherwise recreate a missing historical Activity index.
+            if current == BACKFILL_KEY:
+                require_backfill_index(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -446,13 +471,14 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
+        applied = current if compatible_backfill_revision(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

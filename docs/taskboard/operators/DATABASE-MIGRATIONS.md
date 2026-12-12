@@ -155,6 +155,14 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Before deploying `0013_backfill_key`, verify the rollback build on a
+disposable upgraded ledger. It targets `0012_report_indexes` and must retain
+the 0013 receipt during automatic startup, validate-only startup and explicit
+upgrade. Retry an identical historical Activity request with its original key
+and verify that it returns the same receipt. Both databases require a unique
+index on `events (task_id, actor, backfill_key) WHERE backfill`. A missing or
+incompatible index stops startup on an upgraded ledger.
+
 Revision `0012_report_indexes` moves the existing Reports indexes from
 startup into the migration transaction. It adopts matching definitions
 and creates missing indexes. An incompatible definition stops the upgrade.
