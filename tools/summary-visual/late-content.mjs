@@ -53,6 +53,13 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       json: { actor: { id: 'sam', kind: 'human', name: 'Sam' }, sign_in_available: true },
     }))
   }
+  // Summary also loads Outcomes. Keep that section healthy while testing Reports retries.
+  if (preview) {
+    await page.route(url => url.pathname.endsWith('/api/v1/outcomes'), route =>
+      route.fulfill({ json: { items: [], next_cursor: null } }))
+    await page.route(url => url.pathname.endsWith('/api/v1/outcomes/days'), route =>
+      route.fulfill({ json: { week: [] } }))
+  }
   const reports = 'reports?project=T'
   const reportFilter = page.getByRole('radiogroup', { name: 'Assignees' }).getByRole('radio', { name: 'All', exact: true })
   const presence = page.locator('.reports-viewer-count')
