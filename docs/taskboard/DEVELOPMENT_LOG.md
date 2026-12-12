@@ -281,6 +281,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 12, 18:00–24:00 UTC · Team briefing.** The Team overview opens with answerable decisions, separate questions, prioritized work and owner details. Scheduled checks and conditional waits link back to tickets. The existing lists and Outcomes remain available when the briefing cannot load. Requires the scoped team briefing endpoint from T-5049. Signed and portal checks passed at 390 and 1280 pixels. Delivery health is a separate follow-up.
+
 - **December 12, 12:00–18:00 UTC · Signed replay CI.** Two jobs share the [signed workflow tests](BACKEND-COVERAGE.md). Both feed the existing required check. Local discovery still runs all cases. Compare hosted timings after merge.
 
 - **December 12, 06:00–12:00 UTC · Relationship rollback.** Automatic and validate-only startup preserved a simulated 0008 receipt and a Part of row on SQLite and PostgreSQL 16. Both rejected the old constraint with that receipt. Verify this build as the rollback candidate before installing the writer migration.
