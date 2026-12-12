@@ -2169,6 +2169,48 @@ def create_app(
                 return result
         raise RequestError("The decision answer changed during this read. Try again.", 503)
 
+    def feedback_detail(connection, task, actor):
+        import tasks_feedback
+
+        allowed = (actor is not None and actor_key() is not None and bool(task["dri"])
+                   and not local_readonly and not marketplace
+                   and projects.archived_at(connection, projects.row_project(task)) is None
+                   and not knowledge_records.is_archived(connection, task["id"]))
+        return tasks_feedback.detail(connection, task, can_submit=allowed)
+
+    def feedback_action(actor, number, data, *, configure=False):
+        import tasks_feedback
+
+        if not actor_key() or marketplace:
+            raise RequestError("Use a signed board identity for feedback.", 403)
+        with tasks_storage.write(db()) as connection:
+            project = require_visible_task(connection, number)
+            task = ledger.find_task(connection, number)
+            if task is None or ledger.is_knowledge(task):
+                raise NotFound()
+            require_editable_archive_state(connection, number, project=project)
+            if not task["dri"]:
+                raise RequestError("Assign an owner before collecting feedback.", 409)
+            key = actor["ledger_key"]
+            if configure:
+                if key != task["dri"]:
+                    raise RequestError("Only the record owner can configure feedback.", 403)
+                enabled = data.get("enabled")
+                if type(enabled) is not bool:
+                    raise RequestError("Set enabled to true or false.")
+                question = text(data, "question", optional=True, maximum=500)
+                if question is not None and not enabled:
+                    raise RequestError("Enable feedback to set a question.")
+                return tasks_feedback.configure(connection, task, key, enabled, question)
+            answer = text(data, "answer", maximum=4000)
+            request_key = ask_request_key(data)
+            if request_key is None:
+                raise RequestError("Provide a stable request key for feedback.")
+            try:
+                return tasks_feedback.submit(connection, task, key, answer, request_key)
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+
     def detail(number, actor, *, answer_projection=None):
         key = actor["ledger_key"] if actor is not None else None
         project = require_visible_task(db(), number)
@@ -2194,6 +2236,8 @@ def create_app(
         project, _ = projects.identifier(task["key"])
         allowed = key is not None and projects.manages(db(), project, key)
         is_note = ledger.is_knowledge(task)
+        if not is_note and not local_readonly and not marketplace:
+            result["feedback"] = feedback_detail(db(), stored, actor)
         ticket_requests = can_resolve_ticket_request(actor)
         team_can_resolve = not is_note and ticket_requests and can_answer_team_ask(db(), actor, project)
         if not is_note and (key is not None or portal_reader) and not local_readonly:
@@ -4540,6 +4584,10 @@ def create_app(
             result = goal_outcomes.presented(
                 connection, goal, principal, now, detail=True, event_evidence=evidence if signed else None,
             )
+            if goal["legacy_task_id"] is not None and not local_readonly and not marketplace:
+                backing_task = ledger.get_task(connection, goal["legacy_task_id"])
+                if projects.row_project(backing_task) == goal["project"]:
+                    result["feedback"] = feedback_detail(connection, backing_task, g.get("actor"))
             result["routine_explore_paused"] = workflow_settings.routine_explore_paused(connection, goal["project"])
             include_goal_work_setup(connection, goal, principal, result)
             if (principal is not None or portal_reader) and not local_readonly:
@@ -7837,6 +7885,11 @@ def create_app(
         result = settle_attention(actor, request_id, ticket_context=task_id, reply=data)
         return {"resolved_by": actor["ledger_key"], **result, "receipt": f"Ask {request_id} · Answered"}
 
+    @app.post("/api/v1/tasks/<number>/feedback")
+    def submit_ticket_feedback(number):
+        actor = current_actor(write=True, required=True)
+        return feedback_action(actor, task_number(number), json_body({"answer", "request_key"}, writing=True))
+
     @app.post("/api/v1/tasks/<number>/requests/<int:request_id>/resolve")
     def answer_ticket_ask(number, request_id):
         actor = current_actor(write=True, required=True)
@@ -10174,6 +10227,9 @@ def create_app(
         limits = local_dri_action_limits() if profile is not None else {}
         if name in limits:
             raise RequestError(limits[name], 403)
+        if name in {"set-ticket-feedback", "submit-ticket-feedback"}:
+            return feedback_action(actor, task_number(text(data, "id", maximum=32)), data,
+                                   configure=name == "set-ticket-feedback")
         if name == "stats-delivery-latency":
             project = project_scope(data, use_default=False)
             start, end = runtime_timeline_range(data)
