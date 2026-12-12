@@ -387,7 +387,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     db.execute(goal_cadence.SCHEMA)
     goal_outcomes.ensure_schema(db)
     db.execute(review_clock_handoff.SCHEMA)
-    goal_list_evidence.ensure_indexes(db)
     db.execute(goal_review_receipts.SCHEMA)
     if isinstance(db, tasks_storage.Postgres):
         goal_review_receipts.upgrade(db)
@@ -505,7 +504,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute(goal_cadence.SCHEMA)
         goal_outcomes.ensure_schema(db)
         db.execute(review_clock_handoff.SCHEMA)
-        goal_list_evidence.ensure_indexes(db)
         db.execute(goal_review_receipts.SCHEMA)
         goal_review_receipts.upgrade(db)
         db.execute(watcher_health.SCHEMA)

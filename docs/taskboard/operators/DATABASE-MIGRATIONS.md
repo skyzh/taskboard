@@ -155,6 +155,11 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Revision `0015_goal_evidence` installs both Goal evidence indexes on
+shared ledgers. It adopts matching indexes, creates missing ones and
+stops on conflicting definitions. Validate-only installations must run
+the configured upgrade first. No Review data or schedules are rewritten.
+
 Before deploying `0015_goal_evidence`, test the rollback build on a
 disposable upgraded ledger. It targets `0014_worker_start` and must preserve
 the 0015 receipt during automatic startup, validate-only startup and explicit
