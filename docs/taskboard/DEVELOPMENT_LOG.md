@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 12, 06:00–12:00 UTC · Shared sender scheduling.** Operators should [check the sender version and rollback journals](NOTIFICATION-LOG.md#check-a-shared-sender-release) when updating the separately installed sender. Verify the original recipients, runtime reports and a natural receipt. Existing enrollments and delivery settings carry over.
+
 - **December 12, 00:00–06:00 UTC · Goals in Reports Summary.** Open **Reports → Summary** for the same shared project in a signed-in and signed-out session. Compare a standing Goal and a dated Goal. Confirm their titles, status, dates and visible Review links match. Open each title with the keyboard and check that it leads to the same Goal in both sessions.
 
 - **December 12, 00:00–06:00 UTC · Optional ticket and Goal feedback.** A record owner can run `tasks --shared set-feedback T-123 --enable --question 'What should we improve?'`. A signed-in reader can reply under **Feedback** on the ticket or Goal. Human feedback is due immediately in the owner’s signed Inbox. Active work keeps its current step. A Ready pickup caused by feedback links the saved response, and ordinary Parked work shows its previous reason. An assigned Decision or recorded dependency stays open for its normal resolution. Existing records start with feedback off. [Feedback commands](../../skills/taskboard/SKILL.md#invite-optional-feedback)

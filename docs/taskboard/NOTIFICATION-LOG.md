@@ -256,6 +256,29 @@ restart using private state. A signed opt-out or a pending or denied Raft grant
 clears the bearer and stops the sender. A deliberate re-enable starts from
 fresh approval, a fresh signed opt-in, and a new baseline.
 
+### Check a shared sender release
+
+Verify the running **sender** commit and manifest separately from the web
+release. Check the service status against the reviewed sender build and the
+signed delivery runtime for each enrolled agent. A temporary local polling
+override ends at replacement. Verify the configured interval on the new build.
+
+With multiple board-wide recipients, workers share routing and deadline hints
+between empty polls. Each recipient keeps its own enrollment, presence sampling,
+journal, final authorization and send. A pending delivery or retry continues
+through normal polling. Skipped selection still reports worker health.
+The scheduler repeats full selection at least every 60 seconds of polling,
+plus the time spent in a poll. A restart starts with full selection. A single
+recipient, a project-only worker or a diagnostic timing run uses full polls.
+
+Before a switch, record the current and rollback sender versions and confirm
+that both can open the same journal format on disposable data. This change
+adds no journal or board migration. Preserve every journal and wait for its
+previous owner to exit before starting a replacement. Verify the same roster,
+one lock per journal, pending attempts, runtime readback and a naturally due
+signed receipt. On rollback, restore the checked previous sender with those
+same journals and repeat these checks. Do not start a second carrier.
+
 ### Run automatic delivery after observed Idle
 
 For an authorized rollout, use `init-sampled` and `run-sampled`

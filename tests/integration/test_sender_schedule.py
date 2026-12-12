@@ -1,0 +1,112 @@
+"""Exercise shared routing hints against both supported ledgers."""
+
+from contextlib import closing
+from datetime import datetime, timezone
+import sqlite3
+import unittest
+from unittest.mock import Mock, patch
+
+from taskboard_server import sender_schedule
+from taskboard_server.sender_schedule import SenderSchedule, ScopeSchedule
+from tasks_storage import write
+import test_tasks_managed_ready
+
+
+class SenderScheduleTest(unittest.TestCase):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def setUp(self):
+        fixture = test_tasks_managed_ready.ManagedSenderTest()
+        fixture.postgres_dsn = self.postgres_dsn
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.fixture = fixture
+        self.db = self.enterContext(closing(fixture.service.connect()))
+        self.now = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+        self.shared = SenderSchedule(10, clock=lambda: self.now, wall=lambda: self.now)
+        self.first = ScopeSchedule(self.shared, fixture.owner)
+        self.other = ScopeSchedule(self.shared, "other")
+
+    def poll(self, seconds=10):
+        self.now += seconds
+        return self.first.poll(self.db), self.other.poll(self.db)
+
+    def test_one_snapshot_per_round_with_independent_changes_and_restart(self):
+        with patch.object(sender_schedule, "_signals", wraps=sender_schedule._signals) as signals:
+            self.assertEqual(self.poll(0), (True, True))
+            self.assertEqual(self.poll(), (False, False))
+            self.assertEqual(signals.call_count, 2)
+        self.fixture.create()
+        self.assertEqual(self.poll(), (True, False))
+        with write(self.db):
+            self.db.execute("UPDATE tasks SET dri = ? WHERE dri = ?", ("other", self.fixture.owner))
+        self.assertEqual(self.poll(), (True, True))
+        self.assertEqual(self.poll(), (False, False))
+        self.assertTrue(ScopeSchedule(self.shared, self.fixture.owner).poll(self.db))
+
+    def test_settings_and_grants_without_events(self):
+        self.poll(0)
+        for sql, args in (
+            ("INSERT INTO board_settings (key, value) VALUES (?, ?)", ("project:T:fixture", "1")),
+            ("INSERT INTO project_owner_grants (project, principal) VALUES (?, ?)", ("T", self.fixture.owner)),
+            ("DELETE FROM project_owner_grants WHERE project = ?", ("T",)),
+            ("INSERT INTO project_ring1 (project) VALUES (?)", ("T",)),
+            ("INSERT INTO project_ring1_members (project, principal) VALUES (?, ?)", ("T", self.fixture.owner)),
+            ("DELETE FROM project_ring1_members WHERE project = ?", ("T",)),
+        ):
+            with self.subTest(sql=sql), write(self.db):
+                self.db.execute(sql, args)
+            self.assertEqual(self.poll(6), (True, True))
+
+    def test_deadline_without_write_and_bounded_reconciliation(self):
+        due = datetime.fromtimestamp(self.now + 19, timezone.utc).isoformat()
+        with write(self.db):
+            self.db.execute("INSERT INTO ask_recheck_deferrals (requester, cue_key, deferred_until) VALUES (?, ?, ?)",
+                            (self.fixture.owner, "fixture", due))
+        self.assertEqual(self.poll(0), (True, True))
+        self.assertEqual(self.poll(), (False, False))
+        self.assertEqual(self.poll(), (True, False))
+        for _ in range(3):
+            self.assertEqual(self.poll(), (False, False))
+        self.assertEqual(self.poll(), (True, True))
+
+    def test_enrollment_off_and_reenabled_without_event(self):
+        from tasks_agent_delivery import save
+
+        self.poll(0)
+        for revision, mechanism in enumerate(("off", "raft_app")):
+            with write(self.db):
+                self.assertTrue(save(self.db, self.fixture.owner, mechanism, revision))
+            self.assertEqual(self.poll(), (True, False))
+            self.assertEqual(self.poll(), (False, False))
+
+    def test_recovery_deadline_uses_local_journal_even_without_a_board_change(self):
+        self.poll(0)
+        sender = Mock(clock=lambda: self.now, recovery_profile="balanced")
+        sender.state.execute.side_effect = [Mock(fetchone=lambda: None), Mock(fetchone=lambda: (self.now - 165,))]
+        self.first.observe(sender, "idle", {"pending": False, "retry_at": 0})
+        self.assertEqual(self.poll(), (False, False))
+        self.assertEqual(self.poll(), (True, False))
+
+    def test_missed_change_reconciles_even_with_a_frozen_snapshot(self):
+        self.poll(0)
+        self.shared.refresh = self.now + 120
+        self.fixture.create()
+        self.assertEqual(self.poll(59), (False, False))
+        self.assertEqual(self.poll(1), (True, True))
+
+    def test_uncertain_snapshot_and_unsettled_lanes_cannot_skip(self):
+        self.poll(0)
+        with patch.object(sender_schedule, "_signals", side_effect=sqlite3.OperationalError):
+            self.assertEqual(self.poll(), (True, True))
+        self.assertEqual(self.poll(), (True, True))
+        sender = Mock(clock=lambda: self.now, recovery_profile=None)
+        for outcome, pending, retry, backlog in (
+            ("waiting", False, 0, None), ("awaiting_idle", False, 0, None), ("idle", True, 0, None),
+            ("idle", False, self.now + 10, None), ("idle", False, 0, (1,)), ("enrollment_changed", False, 0, None),
+        ):
+            sender.state.execute.return_value.fetchone.return_value = backlog
+            self.first.observe(sender, outcome, {"pending": pending, "retry_at": retry})
+            self.assertTrue(self.first.poll(self.db))
+            self.assertFalse(self.first.poll(self.db))
