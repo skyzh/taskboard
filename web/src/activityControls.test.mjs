@@ -5320,15 +5320,29 @@ test('Team briefing preserves scoped ordering, answer links, ties and separate w
     decisions: [], questions: [], actions: [], owners: [], timed: [], conditional: [] } }
   try {
     const html = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(html, /Partial coverage.*Needs you.*Ship now.*Nonblocking questions.*Any suggestions/)
+    const [preview, more] = html.split('<details class="briefing-more"><summary>More</summary>')
+    assert.match(preview, /Needs you · Unknown.*Next ranked Goal · Unknown/)
+    assert.doesNotMatch(preview, /T-90|T-2|Ship now|Check the diff|Urgent/)
+    assert.match(more, /Partial coverage.*Decisions.*Ship now.*Nonblocking questions.*Any suggestions/)
+    data.handoffs = [{ ...next, rank: 1, goal_ticket: 'T-10', goal_title: 'Release', tied: true,
+      stage: 'review', next_step: 'Verify the build', stages: [{ stage: 'review', owner: 'Avery', event_id: 42 }] }]
+    data.needs_you = { status: 'available', items: [{ ...data.decisions[0], kind: 'decision' }] }
+    data.working = { status: 'available', items: [{ owner: 'Avery', observed_at: data.observed_at }] }
+    const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })).split('briefing-more')[0]
+    assert.match(card, /1 working.*Needs you · 1.*decision-request=3.*Ship now.*Rank 1 · Tied.*T-10.*T-2.*#event-42-log.*Verify the build/)
+    assert.doesNotMatch(card, /Replay|Check the diff/)
+    data.handoffs = []
     assert.match(html, /#task-T-90\?decision-scope=T&amp;decision-request=3/)
     assert.match(html, /#task-T-2\?attention-request=4&amp;decision-scope=T/)
     assert.match(html, /Next across the team.*Order unset.*T-90.*Check the diff.*Urgent.*T-43.*1 more.*T-2/)
     assert.match(html, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
     assert.match(html, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
-    assert.match(empty, /All projects.*No actions or waits/)
-    assert.doesNotMatch(empty, /Needs you|Avery|Coming up/)
+    assert.match(empty, /Next ranked Goal · Unknown.*<summary>More<.*All projects.*No actions or waits/)
+    data.actions = []
+    assert.match(renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })),
+      /Next ranked Goal · Unknown.*<summary>More.*Decisions/)
+    assert.doesNotMatch(empty, /Ship now|Avery|Coming up/)
   } finally {
     delete fixture.resources[path]
     delete fixture.resources[all]
@@ -5364,5 +5378,39 @@ test('Goals keeps the Agent filter on empty lists and every Reports entry path',
     assert.doesNotMatch(render({ goalId: 'G-1' }), /aria-label="Agent"/)
   } finally {
     fixture.resources = {}
+  }
+})
+
+test('Team briefing separates delivery evidence from work dependencies', () => {
+  const path = queryPath('/team-briefing', { project: 'T' })
+  const observed_at = '2026-12-12T21:00:00Z'
+  const render = delivery => {
+    fixture.resources[path] = { data: {
+      observed_at, delivery, actions: [], decisions: [], questions: [], owners: [], timed: [],
+      conditional: [{ ticket: 'T-2', waiting_for: ['T-1'], releases: [], release_count: 0 }],
+    } }
+    return renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
+  }
+  try {
+    assert.match(render(), /Delivery · Unknown/)
+    for (const [status, label] of [['unknown', 'Unknown'], ['current', 'Current'], ['no_delivery_due', 'No delivery due']]) {
+      const html = render({ status, observed_at, exceptions: [] })
+      assert.ok(html.includes('Delivery · ' + label))
+      assert.doesNotMatch(html, /<summary>Delivery/)
+      assert.match(html, /Waiting for.*#task-T-1\?project=T/)
+    }
+    assert.match(render({ status: 'stopped' }), /Delivery stopped for affected recipients.*Lens.*Waiting for/)
+    const exceptions = [
+      { ticket: 'T-2', status: 'acceptance_unconfirmed', observed_at, event_id: 42, retry_at: '2026-12-12T21:05:00Z' },
+      { ticket: 'T-3', status: 'accepted_awaiting_start', observed_at: null, event_id: null, retry_at: null },
+    ]
+    assert.match(render({ status: 'unknown', exceptions }), /Unknown · 2 exceptions.*Acceptance unconfirmed/)
+    const html = render({ status: 'exceptions', observed_at, exceptions })
+    assert.match(html, /<summary>Delivery · 2 exceptions.*<\/summary>/)
+    assert.match(html, /Acceptance unconfirmed.*#task-T-2\?project=T.*#event-42-log.*Next retry.*21:05:00Z/)
+    assert.match(html, /Accepted, awaiting start.*#task-T-3\?project=T/)
+    assert.doesNotMatch(html, /event-null|Invalid Date|1970-/)
+  } finally {
+    delete fixture.resources[path]
   }
 })
