@@ -34,6 +34,81 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.owner, self.path, method="PUT", json={"revision": revision, "settings": {**DEFAULTS, **settings}},
         ).json
 
+    def test_agent_done_evidence_scope_and_pending_proposal(self):
+        action = self.board.action
+        _, recipient = self.board.login(self.app, "Sam")
+        ticket = action(self.owner, "create-task", {"title": "Ship the Team overview", "step": "Prepare a proposal."})["key"]
+        action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Compare options."})
+        action(self.owner, "raise-attention", {"id": ticket, "intent": "ask", "reason": "Build both stages?",
+                                               "recipient": recipient, "options": '["Build", "Pause"]'})
+        saved = self.save(done_evidence_advisory=True)
+        old = saved["settings"].copy()
+        del old["done_evidence_advisory"]
+        old["ask_warning_count"] = 5
+        preserved = action(self.owner, "set-project-advanced-settings", {
+            "project": "T", "revision": "1", "settings": old,
+        })
+        self.assertTrue(preserved["settings"]["done_evidence_advisory"])
+        self.assertFalse(self.board.call(self.owner, "/api/v1/projects/LAB/advanced-settings").json[
+            "settings"]["done_evidence_advisory"])
+        route = f"/api/v1/tasks/{ticket}"
+        before = self.board.call(self.owner, route).json["task"]
+        draft = {"id": ticket, "transition": "done", "note": "The proposal is ready."}
+        rejected = action(self.owner, "advance-task", draft, status=409)
+        self.assertEqual(rejected["code"], "DONE_EVIDENCE_REQUIRED")
+        self.assertIn("Unanswered Asks", rejected["error"])
+        evidence = {"verified_by": "Read the two-stage proposal.", "remaining": "Avery owns the build after approval."}
+        action(self.owner, "advance-task", {**draft, **evidence}, status=409)
+        action(self.owner, "advance-task", {**draft, "force": True}, status=400)
+        self.assertEqual(self.board.call(self.owner, route).json["task"], before)
+        reason = "Only the proposal is in scope. Avery owns delivery separately."
+        accepted = {**draft, **evidence, "force": True, "force_reason": reason}
+        action(self.owner, "advance-task", accepted)
+        action(self.owner, "advance-task", accepted, status=409)
+        events = self.board.call(self.owner, route + "/activity").json["items"]
+        done, = [e for e in events if e["action"] == "done"]
+        self.assertEqual(done["context"]["done_evidence"], {**evidence, "override_reason": reason})
+        self.assertEqual(self.save(2, done_evidence_advisory=False)["settings"]["done_evidence_advisory"], False)
+
+    def test_done_advisory_cli_checklist_and_mandatory_verifier(self):
+        action = self.board.action
+        self.save(done_evidence_advisory=True)
+        for number in (1, 2):
+            ticket = action(self.owner, "create-task", {"title": f"Export {number}", "step": "Read rows."})["key"]
+            action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Read rows.",
+                                                 "steps": '["Count rows"]'})
+        cmd = ("done", "T-1", "Exported both rows.", "--verified-by", "Matched two rows.", "--remaining", "None")
+        code, _, error = self.board.shared_cli(self.owner, *cmd)
+        self.assertNotEqual(code, 0)
+        self.assertIn("Open checklist steps", error)
+        code, _, error = self.board.shared_cli(self.owner, *cmd, "--check", "1")
+        self.assertEqual((code, error), (0, ""))
+        detail = self.board.call(self.owner, "/api/v1/tasks/T-1").json
+        self.assertEqual(detail["task"]["context"]["done_evidence"]["remaining"], "None")
+        self.assertEqual(detail["checklist"][0]["checked"], 1)
+        action(self.owner, "set-done-verifier", {"id": "T-2", "reviewer": self.reader_key})
+        blocked = action(self.owner, "advance-task", {"transition": "done", "id": "T-2", "note": "Exported.",
+                         "force": True, "force_reason": "Scope complete."}, status=409)
+        self.assertIn("done-verification", blocked["error"])
+
+    def test_done_advisory_preserves_humans_and_names_uncollected_work(self):
+        action = self.board.action
+        self.save(done_evidence_advisory=True)
+        human, _ = self.board.login(self.app, "Sam")
+        create = {"title": "Check export", "step": "Read rows."}
+        personal = self.board.call(human, "/api/v1/tasks", method="POST", json=create).json["key"]
+        for step in ("start", "done"):
+            self.board.call(human, f"/api/v1/tasks/{personal}/transition", method="POST",
+                            json={"transition": step, "note": "Check rows."})
+        ticket = action(self.owner, "create-task", create)["key"]
+        action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check rows."})
+        action(self.owner, "delegate", {"id": ticket, "worker": self.reader_key, "role": "review", "brief": "Check."})
+        warning = action(self.owner, "advance-task", {
+            "id": ticket, "transition": "done", "note": "Compared.", "verified_by": "Read rows.", "remaining": "None",
+        }, status=409)
+        self.assertIn("Worker handoffs", warning["error"])
+        self.assertEqual(warning["feedback"][0]["reason_field"], "force_reason")
+
     def test_versioned_settings_are_visible_and_manager_editable_in_scope(self):
         default_document = with_legacy_fields({"revision": 0, "settings": DEFAULTS})
         initial = {"project": "T", "editable": True, **default_document}
@@ -48,7 +123,7 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             "revision": 0, "settings": {**DEFAULTS, "ask_warning_count": True},
         }, status=400)
         for invalid in (
-            {"ready_backlog_enabled": 1}, {"ready_backlog_threshold": 0},
+            {"done_evidence_advisory": 1}, {"ready_backlog_enabled": 1}, {"ready_backlog_threshold": 0},
             {"park_advisory_hours": -1}, {"waiting_review_hours": 1.5},
             {"max_park_hours": 0}, {"knowledge_writing_recommendation": None},
         ):

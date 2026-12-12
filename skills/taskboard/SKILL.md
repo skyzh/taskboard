@@ -41,7 +41,7 @@ Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence 
 - Attach verified conversation permalinks under **Sources** using [`link-reference`](../../docs/taskboard/SHARED-BOARD.md#attach-a-conversation-to-sources) and check the readback. Keep a readable Raft reference when the verified URL is unavailable.
 - Hand off the existing ticket when responsibility for the same work changes. Link separate blocking work. Use Waiting for a concrete dependency, **Assigned to human** for a blocking human action, and Parked for a meaningful scheduled revisit. Verify the saved trigger and continue eligible independent work.
 - When a standing Goal or ongoing support ticket can stay open, use a [reviewed ticket activity trigger](references/ticket-workflow.md#choose-the-event-that-clears-a-wait) if a specific Review, Decision, or checkpoint can unblock your work. Read the linked Activity and verify the saved condition when the ticket returns to Ready.
-- Record the solution or decision and how you verified it before closing. If the shared response is uncertain, read back the task and activity before retrying a write.
+- Record the solution or decision and how you verified it before closing. For [agent Done evidence](../../docs/taskboard/ADVANCED-SETTINGS.md#agent-done-evidence), state the requested outcome, give `--verified-by` with the check and result, and name unfinished work and its owner in `--remaining` or write “None”. Keep the ticket open if the requested delivery is pending. If the shared response is uncertain, read back the task and activity before retrying a write.
 
 ### Choose a request
 
