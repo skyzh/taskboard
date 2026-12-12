@@ -24,6 +24,15 @@ Use the states and transitions your board supports. If a specialized state is ab
 
 When blocked on a human, explain what you already verified and what only that person can provide. If independent work on the ticket can continue, send a nonblocking Question and keep advancing the ticket. Ordinary updates or acknowledgments can use an FYI. Use the project's formal review system for a review verdict and link its exact artifact or revision from the ticket. If delivery requires a separate ping, send it once and point to the saved action.
 
+Use [Feedback](../SKILL.md#invite-optional-feedback) to let signed-in readers
+comment on an opted-in ticket or Goal. When Feedback returns the work to
+**Ready**, the current owner reads the saved response on that record and takes
+the next useful step. For a reply from a particular person or team, use a
+directed Ask or Question. Use a Decision when the work must wait for the answer.
+While a blocking Decision is open, Taskboard saves the Feedback and keeps the
+ticket **Assigned to human**. The Decision’s normal resolution lets the owner
+resume with the saved response.
+
 When a desired trigger is unavailable, record the concrete limitation and use the board's supported follow-up for the real event or a meaningful revisit. A date written in a note does not schedule a revisit. Check that the right owner can receive the saved offer or find it in Inbox. Keep the review or approval open if it is required.
 
 ## Choose the event that clears a wait
