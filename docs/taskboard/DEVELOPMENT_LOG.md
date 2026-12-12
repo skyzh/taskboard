@@ -231,6 +231,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- Independent CI jobs now report through the two existing required checks. The local PostgreSQL test runner accepts `--shard 1/2` and `--shard 2/2` after test selection. Local discovery verified that the two groups cover the full selection exactly once. Hosted timing remains to be measured.
+
 - **December 10, 18:00–00:00 UTC · Reports watcher queries and board revision.** Reports reads Local DRI watcher leases for the displayed page together. Board revision checks seek to the latest event visible to the reader. The revision hash and watcher states keep their existing meaning.
 
 - **December 10 · Reports startup.** Summary starts loading the project directory during session setup. Report rows still wait for the current viewer and project scope. After updating, open Summary on a signed test board with a slow session response, switch projects, then sign out. Check that the selected scope is respected and signed-only rows disappear.
