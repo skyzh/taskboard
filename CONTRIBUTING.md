@@ -2,6 +2,8 @@
 
 Use Python 3.11 or later, uv 0.13.9 or later, and Node.js 20.19+ on the 20.x line or 22.12+ on newer supported lines. Follow [Build from source](docs/taskboard/SETUP.md#build-from-source) to build the web app, then use the disposable server and client fixtures below to test changes. The [server setup guide](docs/taskboard/SHARED-BOARD.md) describes the optional Raft adapter and its environment settings.
 
+For agent-assisted changes to this repository, start with the [Taskboard Development skill](skills/taskboard-development/SKILL.md).
+
 ## Propose a change
 
 Open an issue that explains how to reproduce the problem and what outcome you expect. Use fictional task records and example domains in reports and tests. Public screenshots can use independently verified public project facts. Keep credentials, ledger files, private URLs, and session files in your own environment.

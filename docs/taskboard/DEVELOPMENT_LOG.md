@@ -20,6 +20,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 12, 00:00–06:00 UTC · Queue first page.** After updating, open **Queue** in list view. The first page shows up to 100 tasks matching the selected project and filters. **Load more** continues in batches of 20.
 
+- **December 12, 00:00–06:00 UTC · Taskboard Development skill.** When using the updated source tree, use the standalone skill for changes to Taskboard itself. Check that **Reuse the existing workflow** asks implementers to extend the existing path when possible and record the requirement for a separate path. [Taskboard Development](../../skills/taskboard-development/SKILL.md#reuse-the-existing-workflow)
+
 - **December 12, 00:00–06:00 UTC · Goals index.** On the updated board, open Goals in a project with a ticket-backed milestone that has no saved outcome row. Verify the title and deadline in the list and detail while signed in and signed out. Existing Goal schedules and links require no changes.
 
 - **December 12, 00:00–06:00 UTC · Ticket detail and Team asks.** Open a ticket with a checklist and verify that **Relationships** follows it. On a board with attachment storage disabled, the **Attachments** section is hidden. On an enabled board, signed readers can open saved files and retry a temporary storage failure. **Reports** shows **Team asks** when the selected scope has open requests.
