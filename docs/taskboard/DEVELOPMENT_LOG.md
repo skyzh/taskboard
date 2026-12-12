@@ -301,7 +301,7 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 12, 18:00–24:00 UTC · Inbox Activity links.** After the sender update, new Feedback, recheck and PR conflict notices use the existing Activity page path. This avoids Raft interpreting the event fragment as a channel. Previously delivered notices stay unchanged.
 
-- **December 12, 18:00–24:00 UTC · Ticket Progression.** Open Progression to follow recorded events from newest to oldest. Select a timestamp to open the original Activity entry.
+- **December 12, 18:00–24:00 UTC · Ticket Progression.** Open Progression to follow recorded events from newest to oldest. Follow blocked and resumed work, owner responses, review results and deployment records. The line shows time spent working, waiting or parked. Select a timestamp to open the original Activity entry.
 
 - **December 12, 18:00–24:00 UTC · Goals agent filter.** The Goals list keeps the Agent selector when opened from Reports or when the current filter has no results. Clearing an agent preserves the Reports return path, project, status and sort. Checked signed and portal navigation at 390 and 1280 pixels, including a delayed refresh.
 

@@ -34,6 +34,7 @@ let Reports
 let AssigneePage
 let assigneeReportSections
 let EventRow
+let progressionRows
 let OutcomeRow
 let Outcomes
 let TeamBriefing
@@ -67,7 +68,7 @@ before(async () => {
   const result = await build({
     stdin: {
       contents: `
-        export { WorkLog, WorkQueue, EventRow, TaskDetail, RecordActivity, KnowledgeRecordTools } from './Work.jsx'
+        export { WorkLog, WorkQueue, EventRow, progressionRows, TaskDetail, RecordActivity, KnowledgeRecordTools } from './Work.jsx'
         export { default as DecisionForm, LinkedDecision } from './DecisionForm.jsx'
         export { default as TaskClosure } from './TaskClosure.jsx'
         export { default as TaskDetailsEdit } from './TaskDetailsEdit.jsx'
@@ -169,7 +170,7 @@ before(async () => {
   ;({
     WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
     TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
-    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, OutcomeRow, Outcomes, TeamBriefing,
+    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
@@ -3095,6 +3096,23 @@ test('an event already in the activity list stays in the linked section with one
   assert.equal((markup.match(/id="event-18-log"/g) || []).length, 1)
   assert.match(markup, /<h2 id="linked-activity-heading">Linked event<\/h2>.*id="event-18-log"[^>]+aria-current="location"/)
   assert.doesNotMatch(renderLog([selected], { pending: true }), /id="event-18-log"/)
+})
+
+test('Progression pairs visible blockers and owner follow-ups and separates merges from deployment', () => {
+  const events = [
+    ['wait', 'waiting'], ['log', 'waiting'], ['resume', 'in_progress'],
+    ['log', 'in_progress', { ticket_feedback: { question: 'Which option?' } }],
+    ['update', 'in_progress'], ['park', 'parked'], ['park', 'parked'], ['unpark', 'ready'],
+    ['start', 'in_progress'], ['log', 'in_progress', { manual_review_result: {} }],
+    ['log', 'in_progress', { work_kind: 'pull-merged' }],
+    ['log', 'in_progress', { work_kind: 'release-released' }], ['done', 'done'], ['reopen', 'ready'],
+  ].map(([action, state, context], i) => ({ id: i + 1, at: selected.at, actor: 'Avery', action, state, context }))
+  const rows = progressionRows(events.reverse(), 'Avery')
+  assert.deepEqual(rows.map(row => row.label), ['Reopened', 'Completed', 'Deployed', 'Merged', 'Review verdict',
+    'Work started', 'Returned to Ready', 'Parked', 'Owner follow-up', 'Feedback', 'Resumed', 'Blocked'])
+  assert.equal(rows.at(-2).source.id, 1)
+  assert.equal(rows.at(-4).source.id, 4)
+  assert.equal(progressionRows(events.slice(0, -1), 'Avery').at(-1).source, undefined)
 })
 
 test('Progression links the exact time before each result and leaves Activity unchanged', () => {

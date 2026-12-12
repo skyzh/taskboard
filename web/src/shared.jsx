@@ -89,7 +89,7 @@ const workMarks = {
   'release-rejected': ['Deployment rejected', Ban],
 }
 
-function pullActivityKind(event) {
+export function pullActivityKind(event) {
   const { context } = event
   const githubLog = event.action === 'log' && context?.extension === 'github-events'
   if (githubLog && context.github_event === 'pull-merged') return 'pull-merged'

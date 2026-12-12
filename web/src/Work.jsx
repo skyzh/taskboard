@@ -31,7 +31,7 @@ import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import {
   actions, ActivityMark, addFilterName, Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, LastReported, ResourceStatus, Status,
-  states, TaskLink, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, checklistProgressText, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
+  states, TaskLink, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, checklistProgressText, eventHref, isCheckpointActivity, isDecisionActivity, profileName, pullActivityKind,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
 import { activityHeadline, isScheduledReturn, ticketActivityCopy, waitLabel, waitTriggerLabel } from './workCopy.js'
@@ -385,7 +385,7 @@ function ActivityChanges({ event, expanded }) {
   return null
 }
 
-export function EventRow({ event, permalink = false, showTask = permalink, ticketActivity = false, progression = false,
+export function EventRow({ event, permalink = false, showTask = permalink, ticketActivity = false, progression = false, intervalState, milestoneLabel,
   expanded = false, timeLabel, children }) {
   const { formatTimestamp } = useTimeZone()
   const id = permalink ? eventHref(event.id).slice(1) : undefined
@@ -418,15 +418,15 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
     const [firstEvidence, ...additionalEvidence] = scheduledReturn ? [] : event.links || []
     return (
       <li className="event-row ticket-event-row" id={id} tabIndex={permalink ? -1 : undefined}>
-        {progression ? <span className="progression-dot" aria-hidden="true" /> : <ActivityMark event={event} />}
+        {progression ? <span className="progression-dot" data-state={event.state} data-interval={intervalState} aria-hidden="true" /> : <ActivityMark event={event} />}
         <div className="ticket-event-content">
-          {progression && <div className="event-meta">{timeLink}</div>}
+          {progression && <div className="event-meta">{timeLink}{states[event.state] && states[event.state] !== milestoneLabel && <span>{states[event.state]}</span>}</div>}
           <p className="activity-result">
             {choice && <><MarkdownInline text={choice} relatedTasks={event.related_tasks} />{visibleResult && ' · '}</>}
             {visibleResult && <MarkdownInline text={visibleResult} relatedTasks={event.related_tasks} />}
           </p>
           <p className="event-meta">
-            {activityType && <span>{activityType}</span>}
+            {(milestoneLabel || activityType) && <span>{milestoneLabel || activityType}</span>}
             <InlineProfile className="ticket-event-actor" name={actor} avatarUrl={event.actor_profile?.avatar_url} />
             <ActivityWait event={event} headline={result} />
             {!progression && timeLink}
@@ -451,7 +451,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
     <li className="event-row" id={id} tabIndex={permalink ? -1 : undefined}>
       <p className="activity-result"><ActivityMark event={event} inline /> <MarkdownInline text={result} relatedTasks={event.related_tasks} /></p>
       <p className="event-meta">
-        {activityType && <span>{activityType}</span>}
+        {(milestoneLabel || activityType) && <span>{milestoneLabel || activityType}</span>}
         <span>{actor}</span>
         <ActivityWait event={event} headline={result} />
         {timeLabel}
@@ -620,10 +620,67 @@ export function RecordActivity({ id, task, activity, knowledge, children }) {
   )
 }
 
+const milestoneLabels = {
+  wait: 'Blocked', resume: 'Resumed', park: 'Parked', unpark: 'Returned to Ready',
+  'assign-human': 'Question', reopen: 'Reopened', done: 'Completed',
+}
+
+function milestone(event) {
+  const context = event.context || {}
+  if (event.action === 'deleted') return
+  if (isCheckpointActivity(event)) return 'Checkpoint'
+  if (isDecisionActivity(event)) return 'Decision'
+  if (event.goal_review_completed) return 'Goal review'
+  if (context.ticket_feedback) return 'Feedback'
+  if (context.manual_review_result || context.stamp_verdict) return 'Review verdict'
+  const kind = context.work_kind || pullActivityKind(event)
+  if (['pull-review', 'merge-review'].includes(kind)) return 'Review'
+  if (['pull-merged', 'local-merge'].includes(kind)) return 'Merged'
+  if (kind === 'release-released') return 'Deployed'
+  if (kind === 'release-rolled_back') return 'Rolled back'
+  return milestoneLabels[event.action]
+}
+
+export function progressionRows(items, owner) {
+  const rows = []
+  let blocked, feedback
+  for (const event of [...items].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id)) {
+    if (event.action === 'deleted') {
+      blocked = feedback = undefined
+      continue
+    }
+    let label = milestone(event)
+    const last = rows.at(-1)
+    if (label === 'Parked' && last?.event.state === 'parked') continue
+    if (label === 'Blocked' && last?.label === 'Blocked' && last.event.note === event.note &&
+      last.event.waiting_on === event.waiting_on && last.event.wait_trigger?.source?.id === event.wait_trigger?.source?.id) continue
+    let source, relation
+    if (label === 'Blocked') blocked = event
+    if (blocked && event.action === 'resume' && label !== 'Feedback') {
+      source = blocked
+      relation = 'Original blocker'
+    }
+    if (event.state && event.state !== 'waiting') blocked = undefined
+    if (label === 'Feedback' || event.action === 'decide') feedback = event
+    else if (feedback && owner && event.actor === owner && (label || ['start', 'update'].includes(event.action))) {
+      if (!source) {
+        source = feedback
+        relation = feedback.context?.ticket_feedback ? 'Previous feedback' : 'Previous decision'
+      }
+      feedback = undefined
+      label ||= 'Owner follow-up'
+    }
+    if (event.action === 'start' && ['parked', 'ready', 'waiting'].includes(last?.event.state)) label ||= 'Work started'
+    if (label) rows.push({ event, label, source, relation })
+  }
+  return rows.reverse()
+}
+
 function TicketProgression({ id, record, activity, context }) {
-  const events = (activity.data?.items || []).filter(event =>
-    isCheckpointActivity(event) || isDecisionActivity(event) || event.goal_review_completed)
-    .sort((first, second) => Date.parse(second.at) - Date.parse(first.at) || second.id - first.id)
+  const { task } = record
+  const events = progressionRows(activity.data?.items || [], task.dri)
+  const latest = events[0]?.event
+  const state = taskState(task)
   return (
     <div className="ticket-progression ticket-detail-layout">
       <div className="ticket-detail-work">
@@ -639,8 +696,18 @@ function TicketProgression({ id, record, activity, context }) {
             <p className="section-message">{activity.data.next_cursor == null
               ? 'No progression recorded yet.' : 'No progression in the loaded activity.'}</p>
           )}
+          {latest && <div className="progression-summary">
+            <div>Latest update · <ReportTime at={latest.at} /></div>
+            {state === 'waiting' ? <Dependency task={task} />
+              : ['done', 'closed'].includes(state) ? states[state]
+                : <>Next owner · {profileName(task.waiting_on, task.waiting_profile) || profileName(task.dri, task.dri_profile) || 'Unassigned'}</>}
+          </div>}
           <ol className="event-list" role="list">
-            {events.map(event => <EventRow key={event.id} event={event} ticketActivity progression />)}
+            {events.map(({ event, label, source, relation }, index) => (
+              <EventRow key={event.id} event={event} ticketActivity progression milestoneLabel={label} intervalState={events[index + 1]?.event.state}>
+                {source && <BoardLink href={eventHref(source.id)}>{relation} · {activityHeadline(source)}</BoardLink>}
+              </EventRow>
+            ))}
           </ol>
           <LoadMore page={activity} label={`older activity for ${taskLabel(id, record.task.key)}`} />
         </section>
