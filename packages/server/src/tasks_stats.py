@@ -56,9 +56,15 @@ def task_scope(db, project, principal=None):
     return query + where, (*bindings, project) if project is not None else bindings
 
 
+def _live_event_window(event_columns):
+    # Peer cohorts and ticket flow use ledger history, including backfilled events.
+    window = "events.at >= ? AND events.at < ?"
+    return window + " AND NOT events.backfill" if "backfill" in event_columns else window
+
+
 def decision_interactions(db, scope, bounds, event_columns):
     selection, params = scope
-    live = "AND NOT events.backfill" if "backfill" in event_columns else ""
+    live = _live_event_window(event_columns)
     return db.execute(
         f"""
         WITH selected AS ({selection}), interactions AS (
@@ -70,7 +76,7 @@ def decision_interactions(db, scope, bounds, event_columns):
                 AND request.id = json_extract(events.context, '$.request_event_id')
                 AND request.task_id = events.task_id AND request.id < events.id
                 AND request.action IN ('assign-human', 'redirect-decision')
-            WHERE events.at >= ? AND events.at < ? {live}
+            WHERE {live}
               AND (events.action = 'decide' OR (events.action = 'assign-human'
                 AND json_extract(events.context, '$.human_wait') IS NULL
                 AND json_extract(events.context, '$.attention_escalation.request_id') IS NULL))
@@ -142,7 +148,7 @@ def activity_series(db, scope, bounds, context, bucket_starts, live):
                COALESCE(NULLIF(p.name, ''), NULLIF(p.username, ''), p.ledger_key) AS name
         FROM events JOIN selected ON selected.id = events.task_id
         LEFT JOIN board_principals p ON p.ledger_key = events.actor
-        WHERE events.at >= ? AND events.at < ? {live}
+        WHERE {live}
         """, (*params, *bounds),
     )
     totals = {"events": 0, "completions": 0, "tasknote_events": 0}
@@ -185,7 +191,7 @@ def activity_series(db, scope, bounds, context, bucket_starts, live):
 
 def activity_counts(db, bounds, base, scope, context, bucket_starts):
     selection, params = scope
-    live = "AND NOT events.backfill" if "backfill" in tasks_storage.table_columns(db, "events") else ""
+    live = _live_event_window(tasks_storage.table_columns(db, "events"))
     totals, series = activity_series(db, scope, bounds, context, bucket_starts, live)
     tasks = db.execute(
         f"""
@@ -194,7 +200,7 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts):
                    COUNT(CASE WHEN action = 'source-event' AND actor = 'TaskNote' THEN 1 END) AS tasknote_events,
                    COUNT(*) OVER () AS group_count
             FROM events JOIN selected ON selected.id = events.task_id
-            WHERE at >= ? AND at < ? {live} GROUP BY task_id
+            WHERE {live} GROUP BY task_id
             ORDER BY events DESC, task_id
             LIMIT ?
         )
@@ -218,7 +224,7 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts):
             SELECT events.actor, COUNT(*) AS events, COUNT(CASE WHEN events.action = 'done' THEN 1 END) AS completions
             FROM events JOIN board_principals p ON p.ledger_key = events.actor AND p.kind = 'agent'
             JOIN selected ON selected.id = events.task_id
-            WHERE events.at >= ? AND events.at < ? {live} GROUP BY events.actor
+            WHERE {live} GROUP BY events.actor
         )
         SELECT counts.actor, COALESCE(NULLIF(p.name, ''), NULLIF(p.username, ''), p.ledger_key) AS name,
                counts.events, counts.completions,
