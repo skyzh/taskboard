@@ -2831,9 +2831,9 @@ def create_app(
             return project
 
         args.authorize = authorize
+        if command in ("done", "close") and actor["kind"] == "agent":
+            args.confirm_done = done_evidence.confirm
         if command == "done":
-            if actor["kind"] == "agent":
-                args.confirm_done = done_evidence.confirm
             args.verify_done = lambda connection, task, args, links: done_verifier.done(
                 connection, task, args, links, check_reviewer=lambda db, reviewer, item: require_done_reviewer(
                     db, actor, reviewer, item,
@@ -3071,7 +3071,8 @@ def create_app(
         if related and g.get("local_dri") is not None:
             task_number(related)
         return mutate("close", actor, data, id=number, note=text(data, "reason", maximum=180),
-                      related=related)
+                      related=related, check=(), verified_by=text(data, "verified_by", optional=True),
+                      remaining=text(data, "remaining", optional=True))
 
     def edit_ticket(actor, number, data):
         return mutate("edit", actor, data, id=number, note=writing_text(data, "reason"),
@@ -5843,7 +5844,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/closure")
     def task_closure(number):
         actor = current_actor(write=True)
-        data = json_body({"reason", "related", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+        data = json_body({"reason", "related", "verified_by", "remaining", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         return close_ticket(actor, task_number(number), data)
 
     @app.post("/api/v1/tasks/<number>/confirm-blocker")
@@ -6152,6 +6153,10 @@ def create_app(
             raise RequestError(str(error)) from error
         if measurements is not None and number != watcher_task_id(db()):
             raise RequestError("Use the configured watcher measurement ticket.", 403)
+        if "response_ref" in data or "disposition" in data:
+            fields.update(response_ref=text(data, "response_ref", maximum=40),
+                          disposition=text(data, "disposition", maximum=12),
+                          acknowledge_response=done_evidence.acknowledge)
         return mutate("log", actor, data, id=number, watcher_measurements=measurements,
                       peer_content_action="record-activity" if measurements is None else None, **fields)
 
@@ -6244,7 +6249,8 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/activity")
     def task_activity_add(number):
         actor = current_actor(write=True)
-        data = json_body({"note", "details", "label", "url", *TRANSITION_OVERRIDE_FIELDS})
+        data = json_body({"note", "details", "label", "url", "response_ref", "disposition",
+                          *TRANSITION_OVERRIDE_FIELDS})
         return record_activity(actor, task_number(number), data)
 
     @app.post("/api/v1/tasks/<number>/activity/checkpoint")
