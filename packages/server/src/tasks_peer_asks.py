@@ -139,15 +139,31 @@ def refresh_generated_titles(db, *, task_id=None):
         ledger.bump_revision(db)
 
 
+def review_ack_sql(ask):
+    # The first Done after the pinned result completes the request permanently.
+    # Later Feedback can change the ticket state without changing that receipt.
+    return f"""(
+        SELECT done.id FROM events AS result JOIN events AS done ON done.task_id = result.task_id
+        WHERE result.id = {ask}.result_event_id AND result.task_id = {ask}.task_id
+          AND (json_extract(result.context, '$.manual_review_result') IS NOT NULL
+               OR json_extract(result.context, '$.stamp_verdict') IS NOT NULL)
+          AND done.id > result.id AND done.action = 'done' AND done.actor = {ask}.requester
+        ORDER BY done.id LIMIT 1
+    )"""
+
+
 def find(db, task_id):
-    return db.execute("SELECT * FROM peer_asks WHERE task_id = ?", (task_id,)).fetchone()
+    return db.execute(
+        f"SELECT peer_asks.*, {review_ack_sql('peer_asks')} AS review_ack FROM peer_asks WHERE task_id = ?",
+        (task_id,),
+    ).fetchone()
 
 
 def source_links(db, task_ids):
     placeholders = ", ".join("?" for _ in task_ids)
     rows = db.execute(
         f"""
-        SELECT peer_asks.*, source.project_prefix, source.project_number, source.id,
+        SELECT peer_asks.*, {review_ack_sql('peer_asks')} AS review_ack, source.project_prefix, source.project_number, source.id,
                (SELECT events.at FROM events
                 WHERE events.task_id = peer_asks.task_id AND events.action = 'add'
                 ORDER BY events.id LIMIT 1) AS asked_at,
@@ -177,7 +193,7 @@ def review_links(db, run_ids):
 def phase(ask, task, *, has_started=False):
     if task["display_state"] == "closed":
         return json.loads(task["context"]).get("closure", {}).get("peer_outcome", "closed")
-    if task["state"] == "done":
+    if task["state"] == "done" or ask["review_ack"]:
         return "done"
     if ask["result_event_id"]:
         return "acknowledgment"
@@ -236,7 +252,8 @@ def agent_wait_target(db, name):
 
 def current_wait(db, source):
     return db.execute(
-        "SELECT * FROM peer_asks WHERE source_task_id = ? AND source_wait_event_id = ?",
+        f"""SELECT peer_asks.*, {review_ack_sql('peer_asks')} AS review_ack FROM peer_asks
+            WHERE source_task_id = ? AND source_wait_event_id = ?""",
         (source["id"], source["event_id"]),
     ).fetchone()
 
@@ -413,6 +430,7 @@ def create(db, args, links, *, named_wait=None):
         FROM peer_asks JOIN current ON current.id = peer_asks.task_id
         JOIN events AS opening ON opening.task_id = current.id AND opening.action = 'add'
         WHERE peer_asks.source_task_id = ? AND peer_asks.requester = ? AND peer_asks.recipient = ?
+          AND {review_ack_sql('peer_asks')} IS NULL
           AND current.state <> 'done' AND COALESCE(json_extract(opening.context, '$.manual_review.pull'), '') = ?
           AND json_extract(opening.context, '$.wait_cycle_escalation') IS NULL
         """, (source["id"], args.by, args.recipient, manual_review["pull"] if manual_review else ""),
@@ -692,7 +710,7 @@ def finish(db, args, links, ask, task):
         raise PermissionError("Only the requester or project manager can cancel this peer request.")
     if task["display_state"] == "closed":
         return f"{reference} · Peer request already closed"
-    if task["state"] == "done":
+    if task["state"] == "done" or ask["review_ack"]:
         raise ValueError("This peer request is already complete.")
     return close_request(db, args, links, ask, task)
 
@@ -815,7 +833,10 @@ def correct_result(db, args, ask, task):
 def sync_worker(db, run, operation, actor, links, related=None, *, peer_outcome="canceled"):
     import tasks_core as ledger
 
-    ask = db.execute("SELECT * FROM peer_asks WHERE review_run_id = ?", (run["id"],)).fetchone()
+    # Worker reviews are collected through their run, never a pinned PR acknowledgment.
+    ask = db.execute(
+        "SELECT peer_asks.*, NULL AS review_ack FROM peer_asks WHERE review_run_id = ?", (run["id"],),
+    ).fetchone()
     if ask is None:
         return
     task = ledger.get_task(db, ask["task_id"])

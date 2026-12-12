@@ -70,7 +70,7 @@ def can_return_ready(db, task):
     if state == "parked" and (context.get("readiness") or context.get("goal_criterion_met")
                               or ledger.parked_for_recurrence(db, task, projects.row_project(task))):
         return False
-    if peer_asks.find(db, task["id"]):
+    if (ask := peer_asks.find(db, task["id"])) and not (state == "done" and ask["review_ack"]):
         return False
     if ledger.has_started_ticket_review(db, task):
         return False

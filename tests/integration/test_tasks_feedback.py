@@ -184,6 +184,66 @@ class FeedbackTest(service.BackendTestCase):
         self.assertEqual(after["task"]["state"], "in_progress")
         self.assertEqual(len(after["feedback"]["responses"]), 1)
 
+    def test_feedback_on_acknowledged_pull_review_is_ordinary_owner_work(self):
+        reviewer, reviewer_id = self.board.login(self.app, "Blake")
+        source = self.ticket
+        pull = "https://github.com/example/board/pull/40"
+        pin = {"review_pr": pull, "review_head": "a" * 40, "review_base": "b" * 40}
+        self.advance("start")
+        self.action(self.owner, "link-reference", {"id": source, "label": "PR", "url": pull})
+        self.ticket = self.action(self.owner, "peer-ask", {
+            "id": source, "transition": "manual-create", "recipient": reviewer_id, "note": "Review.", **pin,
+        })["receipt"].split()[0]
+        self.configure(reviewer)
+        self.assertIsNone(self.feedback(self.reader, key="open")["ready_event_id"])
+        self.action(reviewer, "advance-task", {"id": self.ticket, "transition": "start", "note": "Check."})
+        result = {"id": self.ticket, "transition": "manual-result", "note": "Approved.",
+                  "url": pull + "#pullrequestreview-1", **pin}
+        self.action(reviewer, "peer-ask", result)
+        self.assertIsNone(self.feedback(self.reader, key="pending")["ready_event_id"])
+        ack = {"id": self.ticket, "transition": "acknowledge", "note": "Accepted."}
+        self.action(self.owner, "peer-ask", ack)
+
+        def history():
+            return self.board.call(self.owner, "/api/v1/reports/request-log?project=T").json["items"][0]
+
+        original = history()
+        parent = self.board.call(self.owner, f"/api/v1/tasks/{source}").json["task"]
+        before = self.detail(self.owner)["task"]
+        saved = self.feedback(self.reader)
+        self.assertEqual(saved["ready_event_id"], saved["feedback"]["id"])
+        after = self.detail(self.owner)["task"]
+        self.assertEqual((after["state"], after["dri"]), ("ready", before["dri"]))
+        self.assertEqual(after["peer_request"], before["peer_request"])
+        self.assertEqual(history(), original)
+        self.assertNotIn("peer_request_next", self.detail(self.owner))
+        inbox = self.action(self.owner, "my-next", query_string={"project": "T"})
+        cues = [item for item in inbox["ranked_items"] if item["key"] == self.ticket]
+        self.assertEqual([(item["kind"], item["feedback_event"]) for item in cues],
+                         [("ready", saved["ready_event_id"])])
+        code, output, error = self.board.shared_cli(self.owner, "next", "--project", "T")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Feedback received", output)
+        self.assertIn(f"#event-{saved['ready_event_id']}-log", output)
+        self.assertEqual(after["context"]["ticket_feedback"]["previous_event_id"], before["event_id"])
+        self.action(self.owner, "peer-ask", ack)
+        self.assertEqual(self.detail(self.owner)["task"]["event_id"], saved["ready_event_id"])
+        self.advance("start")
+        self.assertEqual(self.feedback(self.reader), saved)
+        self.advance("done")
+        self.assertEqual(self.feedback(self.reader), saved)
+        self.assertEqual(self.detail(self.owner)["task"]["state"], "done")
+        self.assertEqual(history(), original)
+        self.assertEqual(self.board.call(self.owner, f"/api/v1/tasks/{source}").json["task"]["event_id"],
+                         parent["event_id"])
+        self.feedback(self.reader, key="again")
+        fresh = self.action(self.owner, "peer-ask", {
+            "id": source, "transition": "manual-create", "recipient": reviewer_id, "note": "Review again.",
+            **pin, "review_head": "c" * 40,
+        })["receipt"].split()[0]
+        self.assertNotEqual(fresh, self.ticket)
+        self.assertEqual(self.detail(self.owner)["task"]["peer_request"], before["peer_request"])
+
     def test_linked_peer_wait_keeps_its_handback(self):
         reviewer, reviewer_id = self.board.login(self.app, "Blake")
         self.configure(self.owner)
@@ -202,7 +262,9 @@ class FeedbackTest(service.BackendTestCase):
         after = self.detail(self.owner)
         self.assertEqual(after["task"]["state"], "ready")
         self.assertEqual(len(after["feedback"]["responses"]), 1)
-
+        self.ticket = peer
+        self.configure(self.owner)
+        self.assertIsNone(self.feedback(self.reader)["ready_event_id"])
 
     def test_ticket_dependency_clears_through_original_completion(self):
         self.configure(self.owner)
