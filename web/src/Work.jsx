@@ -574,10 +574,11 @@ export function RecordActivity({ id, task, activity, knowledge, children }) {
   const recurringRuns = activity.data?.recurrence_runs?.filter(run =>
     run.task_id !== task.id || run.state === 'missed' || run.state === 'skipped')
   const groups = knowledge ? events.map(event => [event]) : groupWatcherActivity(events)
+  const Heading = knowledge ? 'h3' : 'h2'
   return (
     <section className="ticket-activity" aria-labelledby={`ticket-activity-${id}`}>
       <div className="ticket-activity-heading">
-        <h3 id={`ticket-activity-${id}`}>Activity</h3>
+        <Heading id={`ticket-activity-${id}`}>Activity</Heading>
         {!knowledge && <SegmentedControl label="Activity display" value={mode} options={activityDisplayModes} onChange={setMode} />}
       </div>
       {children}
@@ -806,7 +807,7 @@ export function TaskDetail({ id, revision, session, onChanged,
     )
   }
   return (
-    <article ref={article} id={anchor.slice(1)} className={`record-detail-frame task-detail${sidebar ? ' has-sidebar' : ''}`}
+    <article ref={article} id={anchor.slice(1)} className={`record-detail-frame task-detail${knowledge ? '' : ' record-detail-typography'}${sidebar ? ' has-sidebar' : ''}`}
       aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
       {heading}
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
@@ -914,7 +915,7 @@ export function TaskDetail({ id, revision, session, onChanged,
           <div className="ticket-detail-history">
             {record.workers.length > 0 && (
               <section className="detail-workers" aria-label="Recorded worker runs">
-                <h3>Recorded worker runs</h3>
+                <h2>Recorded worker runs</h2>
                 <ul className="worker-run-list" role="list">
                   {record.workers.map(worker => (
                     <li key={worker.id}>
@@ -925,11 +926,11 @@ export function TaskDetail({ id, revision, session, onChanged,
                         </summary>
                         <WorkerRunTiming run={worker} showSeconds />
                         <section>
-                          <h4>Assignment</h4>
+                          <h3>Assignment</h3>
                           <WorkerAssignment run={worker} empty={<p className="section-message">No assignment recorded.</p>} />
                         </section>
                         <section>
-                          <h4>Result</h4>
+                          <h3>Result</h3>
                           <WorkerResult result={worker.result} />
                           {worker.report && <Markdown text={worker.report} />}
                           {worker.disposition && <Markdown text={worker.disposition} />}

@@ -63,7 +63,7 @@ export default function TicketRecurrence({ ticket, schedule, canEnable, signedIn
   const submit = body => mutation.submit(`/tasks/${encodeURIComponent(ticket)}/recurrence`, body)
   return (
     <section className="ticket-recurrence" aria-labelledby="ticket-recurrence-title">
-      <h3 id="ticket-recurrence-title">Recurrence</h3>
+      <h2 id="ticket-recurrence-title">Recurrence</h2>
       {schedule && <ScheduleSummary schedule={schedule} showOwner={false} showTicket={false} showNextRun={false} />}
       <div className="ticket-recurrence-actions">
         {signedIn && !schedule && canEnable && <RecurrenceForm
