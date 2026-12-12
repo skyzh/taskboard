@@ -8,8 +8,6 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
-- **December 12, 00:00–06:00 UTC · Taskboard Development skill.** When using the updated source tree, use the standalone skill for changes to Taskboard itself. Check that **Reuse the existing workflow** asks implementers to extend the existing path when possible and record the requirement for a separate path. [Taskboard Development](../../skills/taskboard-development/SKILL.md#reuse-the-existing-workflow)
-
 - **December 12, 00:00–06:00 UTC · Full-screen Brain entries.** Open a public Brain entry and select **Open full screen**. Confirm **Entry** includes the original brief, relationships, supporting details and Activity. Choose **Graph** to see the selected record centered in the scoped global graph, with record IDs visible. Verify a small ticket graph fills the view and navbar Search finds Brain entries in the selected project. Create new entries through the signed CLI or API. [Organize and maintain Knowledge](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
 - **December 12, 00:00–06:00 UTC · Ticket and Team requests.** Update the board and CLI together. Create and edit requests through signed clients. On a disposable ticket, send a Team Ask with `raise-attention --audience team --request-key KEY`. Open it from **Reports → Team asks** and **Inbox → Questions → Team**, then answer in another eligible browser session and check the saved responder. Read the same queue with `tasks --shared team-asks --project PROJECT`. Existing delivery preferences need no migration. [Ticket requests](INTERFACE-PARITY.md#send-a-needs-you-ask) · [Team browser, CLI and HTTP fields](INTERFACE-PARITY.md#read-and-answer-team-asks)
@@ -19,6 +17,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 - **December 12, 00:00–06:00 UTC · Shared delivery and pickup latency.** On a portal-enabled private-network board, open Stats in both session states for the same project and a period with deliveries. Confirm that **Delivery and pickup latency** has the same counts and distributions. A signed session can also show latency for its recipient or project-manager scope. API clients can read the new `shared_delivery_latency` field. [Stats reads and access](INTERFACE-PARITY.md#shared-decision-and-stats-reads)
 
 - **December 12, 00:00–06:00 UTC · Queue first page.** After updating, open **Queue** in list view. The first page shows up to 100 tasks matching the selected project and filters. **Load more** continues in batches of 20.
+
+- **December 12, 00:00–06:00 UTC · Taskboard Development skill.** When using the updated source tree, use the standalone skill for changes to Taskboard itself. Check that **Reuse the existing workflow** asks implementers to extend the existing path when possible and record the requirement for a separate path. [Taskboard Development](../../skills/taskboard-development/SKILL.md#reuse-the-existing-workflow)
 
 - **December 12, 00:00–06:00 UTC · Goals index.** On the updated board, open Goals in a project with a ticket-backed milestone that has no saved outcome row. Verify the title and deadline in the list and detail while signed in and signed out. Existing Goal schedules and links require no changes.
 
