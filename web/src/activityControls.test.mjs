@@ -1105,13 +1105,15 @@ test('Stats uses current states and keeps window and agent completion totals', (
       activity: {
         events: 9, completions: 2, tasknote_events: 1,
         tasks: [
+          { id: 5, key: 'T-5', title: 'Active work', state: 'in_progress', events: 1,
+            reported_progress: { id: 91, at: from } },
           { id: 1, key: 'T-1', title: 'Historical completion', state: 'done', events: 4, completions: 0, has_tasknote: 1, tasknote_events: 1 },
           { id: 2, key: 'DEMO-1', title: 'Document the caveats', state: 'human_review', events: 3, completions: 2 },
           { id: 3, title: 'Legacy snapshot', events: 1, completions: 0 },
           { id: 4, key: 'DEMO-2', title: 'An abandoned duplicate', state: 'done', display_state: 'closed',
             events: 1, completions: 0 },
         ],
-        task_count: 4,
+        task_count: 5,
         agents: [{ name: 'Avery Agent', events: 5, completions: 2 }],
         agent_count: 1, other_events: 4,
       },
@@ -1132,6 +1134,8 @@ test('Stats uses current states and keeps window and agent completion totals', (
   assert.match(markup, /class="status closed">Closed<\/span>/)
   assert.match(markup, /<td>Unavailable<\/td>/)
   assert.match(markup, />Avery Agent<\/span><\/th><td>5<\/td><td>2<\/td>/)
+  assert.match(markup, /Active work.*?class="status in_progress"/)
+  assert.doesNotMatch(markup, /Last reported|event-91-log/)
   assert.doesNotMatch(markup, /TaskNote|Note events/i)
   assert.doesNotMatch(markup, />Refresh<\/button>/)
   assert.doesNotMatch(markup, />Retry<\/button>/)
@@ -1140,6 +1144,44 @@ test('Stats uses current states and keeps window and agent completion totals', (
   const failed = renderToStaticMarkup(React.createElement(Stats))
   assert.match(failed, /Unable to load stats. Temporary failure./)
   assert.match(failed, />Retry<\/button>/)
+})
+
+test('Stats displays one authorized delivery scope and distinguishes unsupported stages from missing pairs', () => {
+  const from = '2026-11-20T05:00:00Z'
+  const to = '2026-11-21T05:00:00Z'
+  const empty = { samples: 0 }
+  const zero = { samples: 1, p50_ms: 0, p95_ms: 0 }
+  function group(carrier, kind, pickup = empty) {
+    return { carrier, kind, cues: 1, acceptance: { accepted: 1 }, pickup: {},
+      intervals: { eligible_to_acceptance: zero, acceptance_to_pickup: pickup, acceptance_to_delivery: empty } }
+  }
+  function render(fields) {
+    fixture.state = []
+    const data = {
+      from, to, bucket_seconds: 3600, buckets: [{ from, to, dris: 1, workers: 1 }],
+      worker_hours: { elapsed_seconds: 0 }, activity: { events: 1, completions: 0, tasks: [], agents: [] },
+      ...fields,
+    }
+    return renderToStaticMarkup(React.createElement(Stats, { statsResource: { data } }))
+  }
+  const shared = { shared_delivery_latency: { groups: [group('external', 'ready')] } }
+  const stalled = group('raft_app', 'in_progress')
+  stalled.intervals.eligible_to_acceptance = empty
+  const scoped = { delivery_latency: { groups: [stalled] } }
+  const both = render({ ...shared, ...scoped })
+  assert.equal(both.match(/Delivery and pickup latency/g)?.length, 1)
+  assert.match(both, /role="radiogroup"[^>]*aria-label="Delivery metrics"/)
+  assert.match(both, />Shared<.*>For your scope</)
+  assert.match(both, /External carrier.*0 ms.*No paired timestamps/)
+  assert.doesNotMatch(both, /Stalled work|Accepted to signed pickup/)
+  const personal = render(scoped)
+  assert.match(personal, /Stalled work.*Accepted to signed pickup.*No paired timestamps/)
+  assert.doesNotMatch(personal, /Delivery metrics|Eligible to accepted|Accepted to observed delivery|Shared metrics/)
+  assert.doesNotMatch(render(shared), /Delivery metrics|For your scope|Your scope/)
+  assert.doesNotMatch(render({}), /Delivery and pickup latency|Delivery metrics/)
+  assert.match(render({ delivery_latency: { groups: [] } }), /No delivery cues/)
+  assert.match(render({ delivery_latency: { groups: [group('external', 'ready')] } }), /Accepted to signed pickup/)
+  assert.match(render({ shared_delivery_latency: { groups: [group('external', 'ready', zero)] } }), /Accepted to signed pickup/)
 })
 
 test('Stats shows watcher coverage, leaves missing baseline values blank, and displays measured zero', () => {
