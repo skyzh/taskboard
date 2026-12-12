@@ -974,6 +974,7 @@ form [role="alert"] { color: var(--field-error); }
 button:enabled { cursor: pointer; }
 button:enabled:hover:where(:not(.queue-status-trigger)) { background: var(--wash); }
 button:disabled { opacity: .57; }
+.ticket-reference { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; }
 .prose { white-space: pre-wrap; }
 .markdown > * + * { margin-top: .4rem; }
 .markdown :is(ol, ul) { padding-inline-start: 1.4rem; }
