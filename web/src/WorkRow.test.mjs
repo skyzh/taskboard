@@ -118,10 +118,11 @@ test('Summary shows current steps and waiting context for old and fresh progress
     assert.match(row, /Check the rollback plan/)
     if (state === 'waiting') assert.match(row, /Waiting on <strong>Morgan<\/strong>/)
     if (at) {
-      assert.match(row, /Progress last reported.*href="#event-71-log"/)
+      assert.match(row, state === 'waiting' ? /Progress last reported/ : /Last reported/)
+      assert.match(row, /href="#event-71-log"/)
       assert.ok(row.includes(`dateTime="${at}"`))
     } else {
-      assert.match(row, /Progress report time unknown/)
+      assert.match(row, /Last reported unknown/)
     }
   }
 })
@@ -212,4 +213,34 @@ test('Reports shows the exact receipt and prompts only the owner of an older ste
     release_number: null } }, true)
   assert.match(rolledBack, /Rolled back/)
   assert.doesNotMatch(rolledBack, /Released in #/)
+})
+
+test('current work links owner progress independently of activity across all task rows', () => {
+  const at = '2026-11-24T21:59:59Z'
+  for (const props of [{}, { compactQueue: true }, { report: true }, { report: 'summary' }, { showStatus: false }]) {
+    for (const profile of [{ kind: 'human' }, { dri_kind: 'local' }, { dri_kind: 'team' }]) {
+      const render = (progress, state = 'in_progress') => renderToStaticMarkup(React.createElement(TaskRow, {
+        ...props, task: { ...task, state, dri_profile: profile, last_activity_at: '2026-11-26T22:00:00Z',
+          reported_progress: progress, local_watcher: profile.dri_kind === 'local' ? 'ready_only' : undefined },
+      }))
+      const row = render({ id: 51, at })
+      assert.equal(row.match(/Last reported/g)?.length, 1)
+      assert.match(row, /href="#event-51-log".*dateTime="2026-11-24T21:59:59Z"/)
+      assert.equal(row.includes('Watcher handles Ready asks only'), profile.dri_kind === 'local')
+      for (const missing of [undefined, null, { at }]) {
+        assert.match(render(missing), /Last reported unknown/)
+        assert.doesNotMatch(render(missing), /#event-undefined/)
+      }
+      assert.doesNotMatch(render(undefined, 'ready'), /Last reported/)
+    }
+  }
+})
+
+test('an active blocker links its own report only in the board', () => {
+  const blocked = { ...task, state: 'waiting', blockers: { tickets: [{
+    id: 17, key: 'T-17', state: 'in_progress', reported_progress: { id: 72, at: '2026-11-24T21:59:59Z' },
+  }] } }
+  const render = publicPreview => renderToStaticMarkup(React.createElement(TaskRow, { task: blocked, publicPreview }))
+  assert.match(render(false), /T-17.*Last reported.*href="#event-72-log"/)
+  assert.doesNotMatch(render(true), /Last reported|event-72-log/)
 })

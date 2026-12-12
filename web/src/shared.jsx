@@ -340,6 +340,18 @@ export function taskState(task) {
   return task.display_state || (task.context?.closure ? 'closed' : task.state)
 }
 
+export function LastReported({ task, showWatcher = false }) {
+  if (taskState(task) !== 'in_progress') return null
+  const report = task.reported_progress
+  return <span className="last-activity">
+    {report?.id && report.at
+      ? <>Last reported <BoardLink href={eventHref(report.id)}><ReportTime at={report.at} linked /></BoardLink></>
+      : 'Last reported unknown'}
+    {showWatcher && task.local_watcher === 'ready_only' && <> · Watcher handles Ready asks only</>}
+    {showWatcher && task.local_watcher === 'off' && <> · Automatic follow-up off</>}
+  </span>
+}
+
 export function TaskPriority({ priority, short = false, visuallyHideNormal = false }) {
   const name = priority === 'high' ? 'High' : priority === 'low' ? 'Low' : 'Normal'
   const label = `Priority ${name}`
@@ -484,6 +496,7 @@ export function Dependency({ task, publicPreview = false, showTriggerLabel = tru
             {publicPreview ? <DemoUnavailable as="strong">{taskLabel(ticket.id, ticket.key)}</DemoUnavailable>
               : <BoardLink href={taskHref(ticket.id, ticket.key)}>{taskLabel(ticket.id, ticket.key)}</BoardLink>}
             {ticket.state && ` (${states[ticket.state]})`}
+            {!publicPreview && ticket.state === 'in_progress' && <> · <LastReported task={ticket} /></>}
           </React.Fragment>
         ))}
         {task.blockers?.cycle != null && <strong> · Existing dependency cycle</strong>}

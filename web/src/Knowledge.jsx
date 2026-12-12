@@ -11,7 +11,7 @@ import { PublicKnowledgeAttachments } from './PublicKnowledge.jsx'
 import RecordHistory, { historyHref } from './RecordHistory.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { AssigneeAvatar, EvidenceLinks, LoadMore, ResourceStatus, Status, Timestamp, eventHref, useSignInHref, taskHref } from './shared.jsx'
+import { AssigneeAvatar, EvidenceLinks, LoadMore, LastReported, ResourceStatus, Status, Timestamp, eventHref, useSignInHref, taskHref } from './shared.jsx'
 import TransitionFeedback, { useTransitionRequest } from './TransitionFeedback.jsx'
 
 export function entryHref(key, listHref) {
@@ -370,6 +370,7 @@ function KnowledgeTicket({ ticket, revision }) {
         <p className="knowledge-ticket-meta">
           <span className="ticket-id">{task.key}</span>
           <Status state={task.display_state || task.state} />
+          <LastReported task={task} />
           <BoardLink href={taskHref(task.key)}>Open full ticket</BoardLink>
         </p>
         {record.brief && <Markdown text={record.brief} relatedTasks={record.related_tasks} />}
