@@ -431,9 +431,13 @@ def build_server(board: SharedBoard) -> MCPServer:
         icon: Annotated[Literal["github", "raft", "stamp", "slack", "taskboard", "link", "auto"], Field(
             description="Set a built-in source icon. Use auto to clear. Omit to keep the saved icon.",
         )] | None = None,
+        duplicate_reason: Annotated[str, Field(
+            description="Explain why to keep both matching URLs after reviewing the existing source.",
+        )] | None = None,
     ) -> dict[str, Any]:
         """Attach or update a web reference in Sources with signed ticket permissions."""
-        return ticket_write("link-reference", id=ticket, label=label, url=url, icon=icon)
+        return ticket_write("link-reference", id=ticket, label=label, url=url, icon=icon,
+                            duplicate_reason=duplicate_reason)
 
     @server.tool(annotations=write)
     def taskboard_remove_ticket_link(

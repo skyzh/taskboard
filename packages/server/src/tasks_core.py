@@ -255,7 +255,28 @@ def require_source_editor(db, task, actor):
         raise ValueError(f"{projects.row_reference(task)} is owned by {task['dri']}.")
 
 
-def link_reference(db, task, label, url, actor, *, can_edit_content=False, icon=None):
+class DuplicateSource(ValueError):
+    def __init__(self, keys):
+        self.keys = keys
+        super().__init__("This ticket already has a source with the same URL before the query or fragment. "
+                         "Edit the existing source first, or provide duplicate_reason (--duplicate-reason in the CLI) "
+                         "to keep both.")
+
+
+def matching_sources(url, sources):
+    # An exact URL names the existing row for retries and label or icon edits.
+    base = url.partition("#")[0].partition("?")[0]
+    matches = []
+    for source in sources:
+        if source.url == url:
+            return []
+        if source.url.partition("#")[0].partition("?")[0] == base:
+            matches.append(source_row_key(source))
+    return matches
+
+
+def link_reference(db, task, label, url, actor, *, can_edit_content=False, icon=None,
+                   duplicate_reason=None, visible_sources=None):
     from taskboard_server import source_icons
     from tasks_github import link_github_source, linked_source
 
@@ -286,12 +307,18 @@ def link_reference(db, task, label, url, actor, *, can_edit_content=False, icon=
         github_url = None
     if github_url is not None or not can_edit_content:
         require_source_editor(db, task, actor)
+    sources = visible_sources(db, task) if visible_sources else watches.explicit_source_links(db, number)
+    matches = matching_sources(url, sources)
+    if matches and not (duplicate_reason or "").strip():
+        raise DuplicateSource(matches)
     source_id = None
     if github_url is not None:
         _, url, source_id = link_github_source(db, number, github_url)
     change = watches.link_reference(db, number, url, label, icon=icon)
     if change or source_id is not None:
         audit = {"action": f"reference-{change}" if change else "source-attach", "label": label}
+        if change == "add" and matches:
+            audit["duplicate_reason"] = duplicate_reason.strip()
         if source_id is not None:
             audit.update(source_kind="github", source_id=source_id)
         if icon is not None:
@@ -1758,7 +1785,9 @@ def change_subscription(db, args, links):
             check = getattr(args, "can_edit_content", None)
             return link_reference(db, task, args.label, args.url, args.by,
                                   can_edit_content=check(db, task) if check else False,
-                                  icon=getattr(args, "icon", None))
+                                  icon=getattr(args, "icon", None),
+                                  duplicate_reason=getattr(args, "duplicate_reason", None),
+                                  visible_sources=getattr(args, "visible_sources", None))
         require_source_editor(db, task, args.by)
         if not args.target.startswith(("http://", "https://")):
             raise ValueError("Choose an HTTP(S) URL for the provider source.")

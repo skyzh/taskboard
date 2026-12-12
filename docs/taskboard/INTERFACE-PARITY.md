@@ -446,6 +446,22 @@ tasks --shared remove-ticket-link T-42 <removal-key>
 
 After a conflict, refresh the ticket and confirm the selected row before trying again. Verify the result on a disposable ticket by checking the remaining Sources and Related tasks rows and opening the original Activity evidence. Uploaded files keep their existing attachment actions.
 
+### Matching ticket sources
+
+When ticket detail returns `can_add_reference`, post `label`, `url` and an optional
+`icon` to `/api/v1/tasks/{id}/references`. The signed `link-reference` action
+and `taskboard_link_reference` MCP tool accept the same source fields.
+An exact URL updates the existing label or icon. For a different URL on this
+ticket that matches after removing the query and fragment, HTTP 409
+`DUPLICATE_SOURCE` returns `matching_keys`. Compare those keys with the
+visible `sources[].row_key` values in fresh ticket detail and offer to edit
+the existing source first. The warning omits URLs.
+
+If both links are needed, retry with a nonblank `duplicate_reason` or pass
+`--duplicate-reason` to `tasks --shared link-reference`. The saved source
+keeps its query and fragment. The reason is recorded in Activity, so keep
+private query values out of the explanation.
+
 ### Ticket source icons
 
 Use `tasks --shared link-reference T-1 "Discussion" https://chat.example.test/team --icon raft`
@@ -566,6 +582,6 @@ Ticket, Goal, and Knowledge detail include `relationships` and `can_add_relation
 
 Post to `/api/v1/tasks/{id}/relationships` or `/api/v1/goals/{goal_id}/relationships` with `target_id` and `kind` to add a relationship. Use a canonical project ticket key, the numeric task ID returned by a signed read, or an exact Goal ID beginning with `G-`. For a task in project G, use its numeric task ID to distinguish it from a Goal ID. The signed `save-relationship` action takes the same fields and exactly one of `id` or `goal_id` to identify the authoring record. For a legacy ticket-backed Goal without a Goal outcome ID, use the ticket route or the `id` action field.
 
-Send `relationship_id` and `kind` to edit the outgoing row. Include `target_id` to change its target. The response contains the saved `relationship` and a `changed` flag. Repeating the same add or edit returns the same row with `changed: false`. Both endpoints must be visible, and a relationship between two records is unique regardless of direction. Editing requires permission on the original ticket or Goal.
+Send `relationship_id` and `kind` to edit the outgoing row. Include `target_id` to change its target. The response contains the saved `relationship` and a `changed` flag. Repeating an edit returns the same row with `changed: false`. A duplicate add returns HTTP 409, even for the same kind. Read the existing relationship and edit or remove it before changing its kind. Both endpoints must be visible, and a relationship between two records is unique regardless of direction. Editing requires permission on the original ticket or Goal.
 
 Existing `related_tasks`, workflow waits, and Goal contributions keep their current representations. A saved relationship can label an existing general link. When displaying both sources together, deduplicate the general link using the target task ID.

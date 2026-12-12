@@ -7693,15 +7693,16 @@ class TasksServiceTest(BackendTestCase):
             result = self.action(owner, "task-activity", query_string={"id": "SRE-1", "limit": "1"})
             evidence.append(result["items"][0]["id"])
         add("SRE", "Pi operations rule", brief="Try the supported operation before requesting sudo.")
-        for event, label in zip(evidence, ("Decision source", "Correction source")):
-            self.action(owner, "link-reference", {
-                "id": "SRE-2", "label": label, "url": f"{ORIGIN}{BASE}/#event-{event}-log",
-            })
         for label, url in (
+            ("Decision source", f"{ORIGIN}{BASE}/#event-{evidence[0]}-log"),
+            ("Correction source", f"{ORIGIN}{BASE}/#event-{evidence[1]}-log"),
             ("Other board", "https://other.example/tasks/#event-1-log"),
             ("Missing evidence", f"{ORIGIN}{BASE}/#event-90000-log"),
         ):
-            self.action(owner, "link-reference", {"id": "SRE-2", "label": label, "url": url})
+            self.action(owner, "link-reference", {
+                "id": "SRE-2", "label": label, "url": url,
+                "duplicate_reason": "Each fragment identifies a separate evidence event.",
+            })
         publish("SRE-2")
         add("SRE", "Ordinary sudo ticket")
         add("SRE", "Obsolete sudo decision", brief="Superseded.")

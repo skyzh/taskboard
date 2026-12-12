@@ -1090,6 +1090,12 @@ def create_app(
                 return database_unavailable(unknown=request.method not in ("GET", "HEAD", "OPTIONS"))
             return app.handle_exception(error)
 
+    @app.errorhandler(ledger.DuplicateSource)
+    def duplicate_source_warning(error):
+        code = "DUPLICATE_SOURCE"
+        return jsonify(error=str(error), code=code, matching_keys=error.keys,
+                       feedback=action_feedback("advisory", code, str(error), field="url")), 409
+
     @app.errorhandler(ledger.TransitionConfirmationRequired)
     def transition_warning(error):
         code = "TRANSITION_CONFIRMATION_REQUIRED"
@@ -2412,6 +2418,7 @@ def create_app(
             "can_edit_checklist_text": not is_note and details_editable,
             "can_close": not live_recurrence and not is_note and may_close and task["state"] != "done",
             "can_edit_details": details_editable,
+            "can_add_reference": details_editable and not local_readonly,
             **({"can_log_activity": not archived and can_write_knowledge(db(), actor, project)} if is_note else {}),
             "can_stage_knowledge": not local_readonly and not is_note and editable,
             "can_edit_parking": (
@@ -2841,7 +2848,7 @@ def create_app(
             receipt = ledger.save_task(db(), database_path(), args, links, committed_events=committed_events)
         except DecisionAskReplay as replay:
             return replay.response
-        except (RequestError, ledger.TransitionConfirmationRequired, ledger.TextLengthConfirmationRequired,
+        except (RequestError, ledger.DuplicateSource, ledger.TransitionConfirmationRequired, ledger.TextLengthConfirmationRequired,
                 ledger.ParkLimitExceeded, ledger.ParkAdvisoryConfirmationRequired, peer_asks.DeliveryConfirmationRequired):
             raise
         except ledger.DependencyCycle as error:
@@ -5535,6 +5542,8 @@ def create_app(
             items.append(relationships.present(row, selected, other, base))
         return {"relationships": items, "can_add_relationships": selected.editable}
 
+    duplicate_relationship = "A relationship already exists between these records. Edit or remove it first."
+
     def save_relationship(actor, data, *, number=None, goal_id=None):
         if actor_key() is None:
             raise RequestError("Sign in to save a relationship.", 401)
@@ -5570,11 +5579,9 @@ def create_app(
                     raise RequestError("Choose a different record for the relationship.")
                 if previous is None:
                     row = relationships.add(connection, source.identity, target.identity, kind)
-                    changed = row is not None
                     if row is None:
-                        row = relationships.between(connection, source.identity, target.identity)
-                        if row is None or (row["source"], row["kind"]) != (source.identity, kind):
-                            raise RequestError("A relationship already exists between these records.", 409)
+                        raise RequestError(duplicate_relationship, 409)
+                    changed = True
                 else:
                     changed = (previous["target"], previous["kind"]) != (target.identity, kind)
                     row = relationships.edit(connection, relationship_id, target.identity, kind) if changed else previous
@@ -5593,7 +5600,7 @@ def create_app(
             if constraint == "task_relationships_pair" or (
                 isinstance(error, sqlite3.IntegrityError) and "task_relationships_pair" in str(error)
             ):
-                raise RequestError("A relationship already exists between these records.", 409) from error
+                raise RequestError(duplicate_relationship, 409) from error
             raise
 
     @app.post("/api/v1/tasks/<number>/relationships")
@@ -5603,6 +5610,35 @@ def create_app(
         data = json_body(relationships.FIELDS, writing=True)
         return save_relationship(actor, data, number=task_number(number) if number is not None else None,
                                  goal_id=goal_id)
+
+    def editable_links(connection, task, excluded):
+        number = task["id"]
+        projection = decision_edits.AnswerProjection(connection)
+        history = projection.events(list(ledger.activity(connection, number)), disclose=False)
+        return ledger.task_links(
+            connection, projection.task(task, disclose=False), ledger.checklist_rows(connection, number),
+            base + "/", history, principal=actor_key(), excluded=excluded,
+        )
+
+    def visible_sources(connection, task):
+        _, sources = editable_links(connection, task, ledger.link_exclusions(connection, task["id"]))
+        links = [{"url": source.url, "source": source} for source in sources]
+        return [item["source"] for item in visible_record_links(connection, links)]
+
+    def save_reference(actor, number, data):
+        return mutate(
+            "link-reference", actor, {}, id=number,
+            label=text(data, "label", maximum=ledger.SOURCE_LABEL_LIMIT),
+            url=text(data, "url", maximum=ledger.SOURCE_URL_LIMIT),
+            icon=text(data, "icon", optional=True, maximum=max(map(len, source_icons.ICONS))),
+            duplicate_reason=text(data, "duplicate_reason", optional=True), visible_sources=visible_sources,
+        )
+
+    @app.post("/api/v1/tasks/<number>/references")
+    def ticket_reference(number):
+        actor = current_actor(write=True, required=True)
+        data = json_body({"label", "url", "icon", "duplicate_reason"}, writing=True)
+        return save_reference(actor, task_number(number), data)
 
     def remove_ticket_link(actor, number, data):
         key = text(data, "removal_key", maximum=64)
@@ -5617,12 +5653,7 @@ def create_app(
                 raise RequestError("You do not have permission to edit this ticket.", 403)
             revision = ledger.link_removal_revision(connection, number)
             excluded = ledger.link_exclusions(connection, number)
-            projection = decision_edits.AnswerProjection(connection)
-            history = projection.events(list(ledger.activity(connection, number)), disclose=False)
-            related, sources = ledger.task_links(
-                connection, projection.task(task, disclose=False), ledger.checklist_rows(connection, number),
-                base + "/", history, principal=actor_key(), excluded=excluded,
-            )
+            related, sources = editable_links(connection, task, excluded)
             for kind, items in (("source", sources), ("related", ledger.listed_related(related, excluded))):
                 for selected in items:
                     if ledger.link_removal_key(number, revision, kind, selected) != key:
@@ -11236,12 +11267,7 @@ def create_app(
                 reuse_github=True,
             )
         if name == "link-reference":
-            return mutate(
-                "link-reference", actor, {}, id=number,
-                label=text(data, "label", maximum=ledger.SOURCE_LABEL_LIMIT),
-                url=text(data, "url", maximum=ledger.SOURCE_URL_LIMIT),
-                icon=text(data, "icon", optional=True, maximum=max(map(len, source_icons.ICONS))),
-            )
+            return save_reference(actor, number, data)
         if name == "remove-ticket-link":
             return remove_ticket_link(actor, number, data)
         if name == "fetch-github":

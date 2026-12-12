@@ -1,6 +1,7 @@
 """Exercise relationship writes and reciprocal reads through signed entry points."""
 
 from contextlib import closing
+import json
 
 import test_tasks_service as fixtures
 from tasks_core import record
@@ -30,16 +31,72 @@ class RelationshipTest(fixtures.BackendTestCase):
     def save(self, key="T-1", client=None, status=200, **fields):
         return self.board.action(client or self.owner, "save-relationship", {"id": key, **fields}, status=status)
 
-    def test_signed_create_retry_relabel_and_retarget_preserve_legacy_references(self):
+    def test_source_matching_is_ticket_scoped_and_preserves_exact_retries(self):
+        def save(url, status=200, **fields):
+            return self.board.action(self.owner, "link-reference", {
+                "id": "T-1", "url": url, "label": "Document", **fields,
+            }, status=status)
+
+        url = "https://example.test/report"
+        first = url + "?id=private-value#one"
+        second = url + "#two"
+        save(first)
+        original = self.detail("T-1")
+        self.assertTrue(original["can_add_reference"])
+        self.assertFalse(self.detail("T-1", self.reader)["can_add_reference"])
+        self.board.action(self.owner, "link-reference", {"id": "T-2", "url": second, "label": "Other"})
+        warning = save(second, 409)
+        self.assertEqual(warning["code"], "DUPLICATE_SOURCE")
+        self.assertEqual(warning["matching_keys"], [original["sources"][0]["row_key"]])
+        self.assertNotIn("private-value", json.dumps(warning))
+        self.assertEqual(warning["feedback"][0]["level"], "advisory")
+        save(second, 400, duplicate_reason="  ")
+        self.assertEqual(self.detail("T-1")["sources"], original["sources"])
+        reason = "Separate chapter."
+        self.board.call(self.owner, "/api/v1/tasks/T-1/references", method="POST", json={
+            "label": "Document", "url": second, "duplicate_reason": reason,
+        })
+        save(second, duplicate_reason=reason)
+        save(first, label="Updated")
+        matches = self.detail("T-1")["sources"]
+        self.assertEqual({item["url"]: item["label"] for item in matches}, {first: "Updated", second: "Document"})
+        conflict = self.board.call(self.owner, "/api/v1/tasks/T-1/references", method="POST", status=409,
+                                   json={"url": url, "label": "Index"}).json
+        self.assertCountEqual(conflict["matching_keys"], [item["row_key"] for item in matches])
+        with closing(self.board.connect()) as db:
+            audits = [json.loads(row[0]).get("audit", {}) for row in db.execute(
+                "SELECT context FROM events WHERE task_id = 1 AND action = 'log'"
+            )]
+        self.assertEqual([row["duplicate_reason"] for row in audits if "duplicate_reason" in row], [reason])
+        save(url + "/other")
+
+    def test_source_warning_excludes_invisible_internal_destinations(self):
+        with closing(self.board.connect()) as db, write(db):
+            register(db, "LAB", "Fixture project", self.owner_key)
+        self.board.action(self.owner, "create-task", {"project": "LAB", "title": "Hidden", "step": "Check."})
+        base = fixtures.ORIGIN + fixtures.BASE + "/"
+        self.board.action(self.owner, "link-reference", {
+            "id": "T-1", "label": "Private", "url": base + "#task-LAB-1",
+        })
+        with closing(self.board.connect()) as db, write(db):
+            mark_private(db, "LAB", [])
+        self.board.action(self.owner, "link-reference", {
+            "id": "T-1", "label": "Visible", "url": base + "#task-2",
+        })
+
+    def test_signed_create_duplicate_relabel_and_retarget_preserve_legacy_references(self):
         self.assertEqual(self.detail("T-1")["relationships"], [])
         saved = self.save(target_id="T-2", kind="supported_by")
         row = saved["relationship"]
         self.assertEqual((row["kind"], row["direction"], row["target"]["key"], row["can_edit"]),
                          ("supported_by", "outgoing", "T-2", True))
         self.assertTrue(saved["changed"])
-        replay = self.save(target_id=2, kind="supported_by")
-        self.assertEqual(replay["relationship"], row)
-        self.assertFalse(replay["changed"])
+        self.save(target_id=2, kind="supported_by", status=409)
+        self.save(target_id=2, kind="related_to", status=409)
+        conflict = self.board.call(self.owner, "/api/v1/tasks/T-1/relationships", method="POST", status=409,
+                                   json={"target_id": "T-2", "kind": "supported_by"}).json
+        self.assertIn("Edit or remove", conflict["error"])
+        self.assertEqual(self.detail("T-1")["relationships"], [row])
         self.assertEqual(self.detail("T-1")["related_tasks"][0]["key"], "T-2")
         incoming = self.detail("T-2")["relationships"][0]
         self.assertEqual((incoming["id"], incoming["direction"], incoming["target"]["key"], incoming["can_edit"]),

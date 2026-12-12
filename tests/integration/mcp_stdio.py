@@ -320,6 +320,37 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     outcome = io_action(origin, "goal-outcome", cookie=cookie, query={"ticket": ticket})
                     self.assertEqual(outcome["work_setup"]["advance_mode"], "with_review")
 
+    async def test_source_duplicate_advisory_and_retry(self):
+        python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
+        dsn = os.environ.get("TASKBOARD_MCP_TEST_POSTGRES_DSN")
+        with TemporaryDirectory(prefix="taskboard-source-") as temporary:
+            folder = Path(temporary)
+            with fixture_server(python, ROOT, folder / "service", *certificate(folder), postgres_dsn=dsn) as mounted:
+                origin, cookie, database, environment = mounted
+                seed(python, ROOT, origin, cookie, database, postgres_dsn=dsn)
+                url = "https://example.test/notes"
+                io_action(origin, "link-reference", cookie=cookie, data={
+                    "id": "T-1", "label": "Notes", "url": url + "?id=private-value",
+                })
+                args = ("link-reference", "T-1", "Section", url + "#section")
+                terminal = cli(python, ROOT, environment, *args)
+                self.assertEqual(terminal.returncode, 1)
+                self.assertIn("--duplicate-reason", terminal.stderr)
+                self.assertNotIn("private-value", terminal.stderr)
+                async with connect(environment) as client:
+                    params = {"ticket": "T-1", "label": "Section", "url": url + "#section"}
+                    advisory = await client.call_tool("taskboard_link_reference", params)
+                    self.assertTrue(advisory.is_error)
+                    self.assertEqual(advisory.structured_content["feedback"][0]["code"], "DUPLICATE_SOURCE")
+                    self.assertNotIn("private-value", str(advisory))
+                    saved = await client.call_tool("taskboard_link_reference", {
+                        **params, "duplicate_reason": "Keep section."
+                    })
+                    self.assertFalse(saved.is_error, saved.content)
+                terminal = cli(python, ROOT, environment, *args[:-1], url + "#appendix",
+                               "--duplicate-reason", "Keep appendix.")
+                self.assertEqual(terminal.returncode, 0, terminal.stderr)
+
     async def test_signed_action_feedback_matches_http_cli_and_mcp(self):
         python = Path(os.environ["TASKBOARD_MCP_FIXTURE_PYTHON"]).absolute()
         with TemporaryDirectory(prefix="taskboard-mcp-feedback-") as temporary:

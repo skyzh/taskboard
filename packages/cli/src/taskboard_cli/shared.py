@@ -536,6 +536,8 @@ def shared_write(board, args, *, context):
     elif command == "link-reference":
         action = "link-reference"
         data.update(id=task_ref(args.id), label=args.label, url=args.url)
+        if args.duplicate_reason is not None:
+            data["duplicate_reason"] = args.duplicate_reason
         if args.icon is not None:
             data["icon"] = args.icon
     elif command == "remove-ticket-link":
