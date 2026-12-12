@@ -61,8 +61,17 @@ review. Feedback starts off and the prompt stays open until you disable it.
 
 ```sh
 ./tasks --shared set-feedback T-123 --enable --question 'Is this review helpful?'
+./tasks --shared set-feedback T-123 --enable --question 'What should we do?' --option Keep --option Revise
+./tasks --shared submit-feedback T-123 'Add an example.' --choice Revise --request-key reply-1
+./tasks --shared submit-feedback T-123 'Split the review.' --other --request-key reply-2
 ./tasks --shared set-feedback T-123 --disable
 ```
+
+Omit options for a text box. For a single selection, repeat `--option` for
+up to ten distinct labels. Taskboard adds **Other** for written alternatives.
+Use `--choice` with the exact label and an optional note. For text prompts,
+supply just the answer and request key. Reuse a key only for an unchanged retry.
+Earlier responses keep the question, choices and answer shown when submitted.
 
 Taskboard saves Feedback immediately on the original ticket or Goal. A **Done**
 ticket returns to **Ready** for the same owner. **Ready** work stays ready, and

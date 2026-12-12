@@ -409,10 +409,12 @@ _ACTIONS = {
     "task": _Action("GET", "Read a task, its current step, handoffs, and any due owner progress prompt.", _TASK),
     "set-ticket-feedback": _Action("POST", "Enable or disable optional feedback on your ticket or Goal.", {
         **_TASK, "enabled": "Boolean: enable or disable feedback.",
-    }, {"question": "Optional question shown above the reply."}),
+    }, {"question": "Optional question shown above the reply.",
+        "options": "JSON array of saved labels. Omit for written feedback."}),
     "submit-ticket-feedback": _Action("POST", "Leave optional feedback on an opted-in ticket or Goal.", {
-        **_TASK, "answer": "Written feedback.", "request_key": "Stable key to reuse when retrying this response.",
-    }),
+        **_TASK, "request_key": "Stable key to reuse when retrying this response.",
+    }, {"choice": "One listed Feedback option.", "other": "True for a written alternative.",
+        "answer": "Required for text prompts and Other. Optional note for a listed choice."}),
     "resolve-ticket-ask": _Action("POST", "Answer a Team ask or nonblocking Question from its visible ticket.", {
         **_TASK, "request_id": "Exact request ID from the task.",
     }, {"answer": "Written reply. Required for Other and for older requests without choices.",

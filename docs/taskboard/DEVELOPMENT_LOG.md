@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 12:00–18:00 UTC · Feedback choices.** After updating the server, CLI and [Taskboard skill](../../skills/taskboard/SKILL.md#invite-optional-feedback), owners can repeat `--option` to offer saved choices on tickets and Goals. Verify the labels in `tasks --shared show` and use a browser with the matching Feedback form before opening a choice prompt. Existing prompts keep accepting text. Saved schedules and older responses stay unchanged.
+
 - **December 12, 12:00–18:00 UTC · Shared sender.** After a checked sender update, operators can [preview Stats in the delivery process](../../tools/release/README.md#host-stats-with-delivery). Verify delivery and zero preview writes before separately approving a minute transfer. Existing settings, schedules, skills and API clients need no change.
 
 - **December 12 · Historical Activity.** Revision 0013 installs or adopts the unique request index on shared ledgers. The 0012 rollback build preserved the new receipt and returned the same historical entry in rehearsal. Verify the [rollback target](operators/DATABASE-MIGRATIONS.md) and backup before rollout.
