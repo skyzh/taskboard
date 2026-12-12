@@ -2141,9 +2141,12 @@ def create_app(
         return (actor is not None and actor["kind"] in {"human", "agent"} and actor_key() is not None
                 and not g.get("personal_agent_api") and not g.get("external_agent"))
 
-    def can_answer_team_ask(connection, actor, project):
-        return (can_resolve_ticket_request(actor) and not ring1.dri_removed(connection, project, actor["ledger_key"])
+    def team_ask_project_open(connection, actor, project):
+        return (not ring1.dri_removed(connection, project, actor["ledger_key"])
                 and projects.archived_at(connection, project) is None)
+
+    def can_answer_team_ask(connection, actor, project):
+        return can_resolve_ticket_request(actor) and team_ask_project_open(connection, actor, project)
 
     def answer_editing_enabled():
         fixture_replay = app.testing and app.extensions.get("decision_answer_replay") is True
@@ -2353,7 +2356,6 @@ def create_app(
             **({"can_ask_agent": True} if owns and not is_note and not archived and not done_locked else {}),
             "transition_actions": transition_actions,
             **({"needs_you_actions": needs_you_actions} if needs_you_actions else {}),
-            **({"team_ask_compose": True} if needs_you_actions and team_can_resolve else {}),
             "tag_editable": details_editable,
             **({"done_locked": True} if done_locked else {}),
             "can_tag_decision_record": not is_note and editable and not done_locked,
@@ -8421,7 +8423,9 @@ def create_app(
                 raise NotFound()
             project = projects.row_project(task)
             require_visible_project(connection, project)
-            if not can_answer_team_ask(connection, actor, project) or task["dri"] != sender:
+            approved_human_cli = actor["kind"] == "human" and g.get("personal_agent_api") == "login_required"
+            if (not (can_resolve_ticket_request(actor) or approved_human_cli)
+                    or not team_ask_project_open(connection, actor, project) or task["dri"] != sender):
                 raise RequestError("Only an eligible signed-in ticket owner can send a Team ask.", 403)
             if ledger.is_knowledge(task):
                 raise RequestError("Send a Team ask from a work ticket.", 409)
@@ -11060,6 +11064,16 @@ def create_app(
         if name == "edit-checklist":
             return edit_ticket_checklist(actor, number, data)
         if name == "raise-attention":
+            audience = data.pop("audience", "person")
+            if audience == "team":
+                intent = data.pop("intent", "ask")
+                if intent != "ask":
+                    raise RequestError("Choose Team Ask or Team Question. FYI requires a Person recipient.")
+                fields = {key: value for key, value in data.items() if key != "id"}
+                kind = "attention" if "options" in fields else "ask"
+                return raise_team_ask(actor, number, kind, fields)
+            if audience != "person":
+                raise RequestError("Choose Person or Team for the request audience.")
             return raise_attention(actor, number, data)
         if name == "my-sent-requests":
             return sent_attention_rows(actor, number, data)

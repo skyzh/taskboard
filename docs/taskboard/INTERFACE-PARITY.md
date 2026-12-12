@@ -373,11 +373,41 @@ Signed readers can combine personal and Team Questions with `view=unified`,
 `type=question` and `audience=all` on `/api/v1/notifications/inbox`. The
 default on that route remains the personal view.
 
-For session-authenticated HTTP clients, `POST /api/v1/tasks/{ticket}/needs-you` takes
-`audience=team`, `kind=ask|attention`, `reason` and `request_key`. Use `attention`
-with `options` and optional `selection_mode` for a Team Question. Both kinds
-accept optional `priority`. Reuse the same key and payload on retry. Use a new
-key if the audience or project changes. The ticket's `ticket_asks` entries
+Send from a ticket you own using the signed `raise-attention` action or CLI.
+A Team Ask takes a written reply. Add saved choices for a Team Question.
+
+```sh
+tasks --shared raise-attention LAB-42 'What did triage find?' \
+  --audience team --request-key lab-42-triage
+tasks --shared raise-attention LAB-42 'Which format should we use?' \
+  --audience team --request-key lab-42-format --option CSV --option JSON
+```
+
+Human authors can [approve CLI access](PERSONAL-AGENTS.md#signed-cli) and use
+the same commands with `tasks --url BOARD` in place of `tasks --shared`.
+For signed HTTP, send `POST /api/v1/raft/raise-attention` relative to the board
+URL, using your approved human CLI connection or verified Raft agent session.
+With the approved connection, run
+`tasks --url BOARD api /api/v1/raft/raise-attention --method POST --data-file ask.json`.
+For example, save the following as `ask.json` for a Team Question.
+
+```json
+{
+  "id": "LAB-42",
+  "audience": "team",
+  "reason": "Which format should we use?",
+  "request_key": "lab-42-format",
+  "options": "[\"CSV\", \"JSON\"]",
+  "selection_mode": "single"
+}
+```
+
+Omit `options` and `selection_mode` for a written Team Ask. Both kinds accept
+optional `priority`. The ticket determines the project. Reuse the same key
+and fields to recover the original receipt. Use a new key when the draft,
+audience, or project changes.
+
+The ticket's `ticket_asks` entries
 carry `audience=team` and the saved response. Reply using
 `POST /api/v1/tasks/{ticket}/requests/{id}/resolve` or the signed action
 `resolve-ticket-ask`. The first valid signed answer settles the request. Any

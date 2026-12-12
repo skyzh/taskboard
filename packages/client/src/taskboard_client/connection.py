@@ -466,8 +466,10 @@ class SharedBoard:
 
     def raise_attention(self, ticket, reason, *, recipient=None, request_key=None, unblocks=None, intent=None, options=None,
                         url=None, label=None, force_text=False, selection_mode=None, force=False, force_reason=None,
-                        priority=None, force_text_reason=None):
+                        priority=None, force_text_reason=None, audience=None):
         params = {"id": ticket, "reason": reason, "request_key": request_key if request_key is not None else str(uuid4())}
+        if audience is not None:
+            params["audience"] = audience
         if recipient is not None:
             field = "recipient" if is_stable_person_id(recipient, "human") else "recipient_name"
             params[field] = recipient

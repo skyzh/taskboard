@@ -217,7 +217,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-watches": ("GET", "", "project scope before limit"),
             "my-activity": ("GET", "", "project scope before limit"),
             "raise-attention": ("POST", "id reason",
-                                "recipient recipient_name request_key intent options selection_mode priority unblocks url label force_text force force_reason"),
+                                "audience recipient recipient_name request_key intent options selection_mode priority unblocks url label force_text force force_reason"),
             "cancel-attention": ("POST", "id request_id", ""),
             "my-sent-requests": ("GET", "id", "before limit include_answered include_fyi_history"),
             "edit-fyi": ("POST", "id request_id expected_revision reason", "url label force_text"),

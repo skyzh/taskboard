@@ -740,13 +740,14 @@ _ACTIONS = {
     }, {"at": "Whole-second UTC timestamp for an at checkpoint."}),
     "my-watches": _Action("GET", "Read recent activity on tasks you follow.", optional=_PROJECT | _SCOPE | _PAGINATION),
     "my-activity": _Action("GET", "Read the activity of tasks you own or follow.", optional=_PROJECT | _SCOPE | _PAGINATION),
-    "raise-attention": _Action("POST", "Send a nonblocking Question or FYI from a ticket you own.", {
-        **_TASK, "reason": "What needs their attention.",
+    "raise-attention": _Action("POST", "Send a Team Ask or Question, or a Person Question or FYI, from a ticket you own.", {
+        **_TASK, "reason": "What needs attention.",
     }, {
-        "recipient": "Human's stable ID from assignees. A Taskboard-mode Local DRI defaults to its creator.",
-        "recipient_name": "Exact handle or display name of a signed-in human, instead of recipient.",
-        "request_key": "Optional unique key for this send. Reuse the same key and fields when retrying.",
-        "intent": "Use ask with choices for a Question, or fyi to request a read receipt.",
+        "audience": "Use team for the ticket's project queue, or person (the default) for a named recipient.",
+        "recipient": "Person audience: human's stable ID. A Taskboard-mode Local DRI defaults to its creator.",
+        "recipient_name": "Person audience: exact handle or display name, instead of recipient.",
+        "request_key": "Required for Team, optional for Person. Reuse the same key and fields when retrying.",
+        "intent": "Use ask for a Question or a written Team Ask, or fyi for a Person read receipt.",
         "priority": "For a Question, set high, normal, or low. Omit to use the ticket's current priority.",
         "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,

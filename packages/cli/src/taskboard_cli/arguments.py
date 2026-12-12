@@ -150,7 +150,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     add_transition_override(reminder)
     reminder.set_defaults(note="Update the task reminder.")
 
-    attention = commands.add_parser("raise-attention", help="Send a nonblocking Question or FYI from an owned ticket.")
+    attention = commands.add_parser("raise-attention", help="Send a Team Ask or Question, or a Person Question or FYI.")
     resolve_ask = commands.add_parser("resolve-ask", help="Answer a Team ask or nonblocking Question from its ticket.")
     resolve_ask.add_argument("id", type=task_id, metavar="TICKET")
     resolve_ask.add_argument("request_id", type=int)
@@ -170,8 +170,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     add_details_flag(resolve_question)
     attention.add_argument("id", type=task_id)
     attention.add_argument("reason", type=nonblank)
+    attention.add_argument("--audience", choices=("person", "team"),
+                           help="Use team for the ticket's project queue. Defaults to person.")
     attention.add_argument("--on", type=nonblank,
-                           help="Exact human handle, name, or ID. A Taskboard-mode Local DRI defaults to its creator.")
+                           help="Person audience: exact human handle, name, or ID. A Taskboard-mode Local DRI defaults to its creator.")
     attention.add_argument("--by", type=nonblank)
     attention.add_argument("--unblocks", type=task_id, help="Separate ticket whose owner can wait on this request.")
     attention.add_argument("--intent", choices=("ask", "fyi"), help="Send a Question with choices, or request a read receipt for an FYI.")
@@ -181,7 +183,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                            help=QUESTION_SELECTION_MODE_HELP)
     attention.add_argument("--priority", type=str.lower, choices=PRIORITIES,
                            help="Shared Question priority. If omitted, use the ticket's current priority.")
-    attention.add_argument("--request-key", type=nonblank, help="Reuse this key and the same fields when retrying a send.")
+    attention.add_argument("--request-key", type=nonblank,
+                           help="Required for Team. Reuse this key and the same fields when retrying a send.")
     add_transition_override(attention, help_text="Confirm a Question after the pending Ask advisory.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
 
@@ -1181,6 +1184,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         parser.error("TASKS_MODE must be offline or shared.")
     if args.mode == "offline" and args.command in ("assign-human", "redirect-decision") and args.request_key is not None:
         parser.error("Use --shared to retry a Decision with --request-key.")
+    if args.command == "raise-attention" and args.audience == "team" and args.request_key is None:
+        parser.error("Provide --request-key so the Team ask can be retried.")
     if args.mode == "offline" and args.command in ("assign-human", "raise-attention") and args.priority is not None:
         parser.error("Ask priority requires the signed shared board.")
     if args.command == "complete-recurring-review" and args.mode != "shared":
