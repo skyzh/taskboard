@@ -242,6 +242,7 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
 
 class InboxBatchDelivery:
     def __init__(self, sender, *, legacy_private_stalled=False):
+        self._observed = None
         self.sender = sender
         self.legacy_private_stalled = legacy_private_stalled
         self.db = sender.db
@@ -266,20 +267,24 @@ class InboxBatchDelivery:
                 self.state.execute("ALTER TABLE inbox_batch ADD COLUMN online_ready INTEGER NOT NULL DEFAULT 0")
                 self.online_journal = True
 
+    def _was_observed(self, kind, key):
+        if self._observed is None:
+            self._observed = {(row[0], row[1]) for row in self.state.execute("""
+                SELECT json_extract(member.value, '$.kind'), json_extract(member.value, '$.key')
+                FROM inbox_batch_history
+                LEFT JOIN inbox_batch_lanes AS batch ON batch.event_key = inbox_batch_history.event_key,
+                     json_each(inbox_batch_history.members) AS member
+                WHERE batch.lane IS NULL OR batch.lane = 'quiet'
+            """)}
+        return (kind, key) in self._observed
+
     @timed("inbox_selection")
     def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, direct=False, lane=None,
                   ready_age=None, ready_order_at=None, legacy_ready_order=False):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        observed = {(row[0], row[1]) for row in self.state.execute("""
-            SELECT json_extract(member.value, '$.kind'), json_extract(member.value, '$.key')
-            FROM inbox_batch_history
-            LEFT JOIN inbox_batch_lanes AS batch ON batch.event_key = inbox_batch_history.event_key,
-                 json_each(inbox_batch_history.members) AS member
-            WHERE batch.lane IS NULL OR batch.lane = 'quiet'
-        """)}
-        with tasks_storage.read(self.db):
+        with tasks_storage.read_with_schema_cache(self.db):
             self.sender._check_subscription(saved)
             if lane is None:
                 self.sender._check_app_delivery_pause(saved, direct=direct)
@@ -296,7 +301,7 @@ class InboxBatchDelivery:
                 counts.add("selector_calls")
             members, selected, pending_goal, requires_generic, stalled = select_batch_members(
                 self.db, saved["board"], owner, self.project, wake_at,
-                observed=lambda kind, key: (kind, key) in observed,
+                observed=self._was_observed,
                 allows_ready=lambda event: self.sender._receipt_allows_attempt(event, owner),
                 goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
                 direct=direct or lane == "recovery", now=now, lane=lane,
@@ -464,6 +469,14 @@ class InboxBatchDelivery:
         return at, journal is not None
 
     def tick(self, saved):
+        # Only settlement appends history, and it ends the tick. Reuse the
+        # journal lookup across preflights, never the signed eligibility read.
+        try:
+            return self._tick(saved)
+        finally:
+            self._observed = None
+
+    def _tick(self, saved):
         now = self.sender.clock()
         journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
         lane = "quiet" if self.sender.recovery_profile is not None else None

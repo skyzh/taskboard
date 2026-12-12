@@ -1,6 +1,7 @@
 """Storage operations shared by the SQLite ledger and PostgreSQL adapter."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 import re
 import sqlite3
 
@@ -190,7 +191,36 @@ def open_sqlite(path, *, write_existing=True):
     return db
 
 
+_schema = ContextVar("read_schema", default=None)
+
+
+@contextmanager
+def read_with_schema_cache(db):
+    """Reuse table metadata only within this connection's read snapshot."""
+    with read(db):
+        token = _schema.set((db, {}))
+        try:
+            yield db
+        finally:
+            _schema.reset(token)
+
+
+def _metadata(db, table, query):
+    snapshot = _schema.get()
+    if snapshot is None or snapshot[0] is not db:
+        return query(db, table)
+    _, cache = snapshot
+    key = (query, table)
+    if key not in cache:
+        cache[key] = query(db, table)
+    return cache[key]
+
+
 def table_columns(db, table):
+    return _metadata(db, table, _columns).copy()
+
+
+def _columns(db, table):
     if isinstance(db, Postgres):
         return db.columns(table)
     # The table name is bound rather than interpolated. This also handles old ledgers.
@@ -198,6 +228,10 @@ def table_columns(db, table):
 
 
 def has_table(db, table):
+    return _metadata(db, table, _has_table)
+
+
+def _has_table(db, table):
     if isinstance(db, Postgres):
         return db.has_table(table)
     return db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
