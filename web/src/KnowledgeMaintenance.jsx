@@ -1,5 +1,4 @@
 import React, { useId, useState } from 'react'
-import { BoardLink } from './BoardNavigation.jsx'
 import { useResource } from './data.js'
 import { Markdown } from './Markdown.jsx'
 import { ResourceStatus } from './shared.jsx'
@@ -50,11 +49,10 @@ export function KnowledgePlacement({ item, onChanged }) {
   )
 }
 
-export function KnowledgeStageReview({ change, revision, canApply, onChanged }) {
+export function KnowledgeStageReview({ change, revision }) {
   const [open, setOpen] = useState(false)
   const path = `/knowledge/${encodeURIComponent(change.entry)}/stages/${change.staged_event_id}`
   const review = useResource(open ? path : null, revision)
-  const mutation = useTransitionRequest(onChanged, 'Knowledge proposal applied.')
 
   return (
     <details className="task-ownership" onToggle={event => setOpen(event.currentTarget.open)}>
@@ -66,59 +64,7 @@ export function KnowledgeStageReview({ change, revision, canApply, onChanged }) 
         <h4>Proposed brief</h4>
         <Markdown text={review.data.proposed_brief} />
         {review.data.conflict && <p>{review.data.conflict}</p>}
-        {canApply && (review.data.can_reconcile ? (
-          <button type="button" disabled={mutation.blocked} onClick={() =>
-            mutation.submit(`${path}/apply`, { entry_revision: review.data.entry_revision })}>
-            {mutation.saving ? 'Applying…' : 'Apply proposal'}
-          </button>
-        ) : !review.data.conflict && <p>This proposal is unavailable for application.</p>)}
       </>}
-      <TransitionFeedback mutation={mutation} />
-    </details>
-  )
-}
-
-export function KnowledgeReconciliation({ projects, entryLink, onChanged }) {
-  const [selection, setSelection] = useState('')
-  const [receipt, setReceipt] = useState(null)
-  const project = projects.find(item => item.prefix === selection)?.prefix ?? projects[0]?.prefix
-  const mutation = useTransitionRequest(result => {
-    setReceipt(result)
-    onChanged()
-  })
-
-  return (
-    <details className="panel knowledge-create">
-      <summary>Apply settled proposals</summary>
-      <form className="ownership-form" data-reload-blocked={mutation.blocked}
-        onSubmit={event => {
-          event.preventDefault()
-          if (!project || mutation.blocked) return
-          setReceipt(null)
-          return mutation.submit(`/projects/${encodeURIComponent(project)}/knowledge/reconcile`, {})
-        }}>
-        <label>Project
-          <select value={project} disabled={mutation.blocked}
-            onChange={event => { setSelection(event.target.value); setReceipt(null); mutation.clear() }}>
-            {projects.map(item => <option key={item.prefix} value={item.prefix}>{item.title}</option>)}
-          </select>
-        </label>
-        <p>Apply settled, nonconflicting Knowledge proposals across this project.</p>
-        <button type="submit" disabled={!project || mutation.blocked}>
-          {mutation.saving ? 'Applying…' : 'Apply settled proposals'}
-        </button>
-        <TransitionFeedback mutation={mutation} />
-        {receipt && <p role="status">{receipt.receipt}</p>}
-        {receipt?.unresolved?.length > 0 && (
-          <ul className="context-list" aria-label="Unresolved Knowledge proposals" role="list">
-            {receipt.unresolved.map(({ entry, source, reason, review_event_id }) => (
-              <li key={`${entry}:${source}:${review_event_id ?? ''}`}>
-                <BoardLink href={entryLink(entry)}>{entry}</BoardLink> · From {source} · {reason}
-              </li>
-            ))}
-          </ul>
-        )}
-      </form>
     </details>
   )
 }
