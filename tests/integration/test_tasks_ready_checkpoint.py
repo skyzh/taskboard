@@ -117,6 +117,33 @@ class ReminderScheduleRecoveryTest(unittest.TestCase):
 
 
 class RuntimeObserverTest(unittest.TestCase):
+    def test_passive_reporter_redacts_failed_lookups_without_submitting_a_sample(self):
+        from tools import report_raft_runtime as reporter
+
+        private = "fixture-private-output"
+        reasons = ("carrier-not-started", "carrier-timeout", "carrier-rejected", "carrier-no-reply")
+        cases = [(RaftCommandError(private, reason), reason) for reason in reasons]
+        cases.extend([(RaftCommandError(private, "carrier-timeout\n" + private), "unknown"),
+                      (RuntimeError(private), "unknown")])
+        for error, expected in cases:
+            with (
+                self.subTest(reason=expected),
+                patch.object(sys, "argv", ["report", "--board-url", "https://example.test", "--agent-id", private]),
+                patch.object(reporter, "managed_context", return_value={"actor": {"username": private}}),
+                patch.object(reporter, "raft_runtime_status", side_effect=error),
+                patch.object(reporter, "datetime", wraps=datetime) as clock,
+                patch.object(reporter, "sleep", side_effect=KeyboardInterrupt),
+                patch.object(SharedBoard, "invoke") as submit,
+                patch("sys.stdout", new_callable=StringIO) as output,
+                patch("sys.stderr", new_callable=StringIO) as errors,
+            ):
+                clock.now.return_value = datetime(2026, 12, 12, 11, 21, 59, tzinfo=timezone.utc)
+                with self.assertRaises(KeyboardInterrupt):
+                    reporter.main()
+                self.assertEqual(output.getvalue(), f"Raft presence read failed at 2026-12-12T11:21Z ({expected}).\n")
+                self.assertEqual(errors.getvalue(), "")
+                submit.assert_not_called()
+
     def test_opted_in_watcher_records_each_minute_and_preserves_failed_reads(self):
         board = Mock()
         emit = Mock()
