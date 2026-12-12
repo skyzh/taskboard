@@ -723,6 +723,33 @@ Compare the PID to the unit’s `MainPID` and the manifest to the checked mounte
 release. Verify each transferred scope’s existing subscription and state paths
 and match a naturally delivered cue with the recipient’s signed outcome.
 
+#### Measure normal shared scheduling
+
+For an approved diagnostic window on a multi-scope board-wide sender, set
+`TASKBOARD_SENDER_COUNTS=1` on the worker at startup. Leave
+`TASKBOARD_SENDER_TIMING_RECIPIENT` unset. Timing uses the legacy poll path
+and disables these counters. No board setting or enrollment changes are needed.
+Remove the opt-in at the next authorized restart to stop collecting counts.
+
+Read only `scheduler_counts` from the private status file for analysis. Verify
+the same PID, release and service group at both endpoints. Subtract cumulative
+`events` values, treating absent keys as zero. Each iteration can skip, find
+delivery disabled or run a tick. Errors can interrupt these steps. A tick can
+call the Inbox selector multiple times, including preflight. Compare
+`selector_calls`, `selector_returns` and `members` separately. Members count
+repeated results, including retries. Use receipts to measure accepted delivery.
+A poll records the first applicable reason (missing snapshot, initial or reset,
+shared change, owner change, deadline). Reset counts distinguish enrollment,
+retry, other non-idle results, pending work, backlog and transient errors.
+
+Divide the change in `parent_cpu_ns` by the change in `monotonic_ns` for parent
+cores. Compare with whole-service CPU only over matching monotonic endpoints.
+If endpoints or group membership differ, leave the child share unknown.
+Short-lived children can escape process sampling. Keep the rest of the private
+status file local because its scope rows identify recipients.
+
+#### Restore the checked worker
+
 For an approved worker-only restore, stage a manifest-verified copy of the
 checked retained artifact in a private recovery directory. Place its original
 release metadata as `active-release.json` alongside the artifact directory.

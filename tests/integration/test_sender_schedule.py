@@ -45,6 +45,23 @@ class SenderScheduleTest(unittest.TestCase):
         self.assertEqual(self.poll(), (False, False))
         self.assertTrue(ScopeSchedule(self.shared, self.fixture.owner).poll(self.db))
 
+    def test_retry_and_backlog_force_fresh_polls_without_changing_the_deadline(self):
+        counts = sender_schedule.SchedulerCounts()
+        shared = SenderSchedule(10, clock=lambda: self.now, wall=lambda: self.now, counts=counts)
+        plan = ScopeSchedule(shared, self.fixture.owner)
+        sender = Mock(clock=lambda: self.now, recovery_profile=None)
+        sender.state.execute.return_value.fetchone.return_value = (1,)
+        for outcome, progress in (("retry", {}), ("idle", {"pending": True}),
+                                  ("idle", {"pending": False, "retry_at": self.now + 5}),
+                                  ("idle", {"pending": False, "retry_at": 0})):
+            self.assertTrue(plan.poll(self.db))
+            due = plan.due
+            plan.observe(sender, outcome, progress)
+            self.assertEqual(plan.due, due)
+        self.assertEqual(counts.snapshot()["events"], {
+            "initial_or_reset": 4, "reset_retry": 2, "reset_pending": 1, "reset_backlog": 1,
+        })
+
     def test_settings_and_grants_without_events(self):
         self.poll(0)
         for sql, args in (

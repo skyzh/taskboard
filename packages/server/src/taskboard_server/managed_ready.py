@@ -263,7 +263,8 @@ class ManagedReadySender:
     def __init__(self, db, state, scope, grant, *, clock=time, idle_gate=None, event_id=None, sampled=False,
                  stop_requested=None, command_delivery=None, goal_occurrences=False, inbox_batches=False,
                  enrollment_revision=None, online_ready=None, app_delivery=None, recovery_profile=None,
-                 legacy_private_stalled=False):
+                 legacy_private_stalled=False, scheduler_counts=None):
+        self.scheduler_counts = scheduler_counts
         scope.validate_mode(sampled=sampled, direct=command_delivery is None)
         if goal_occurrences and (not sampled or grant is None):
             raise ValueError("Goal occurrences require direct sampled Raft delivery.")

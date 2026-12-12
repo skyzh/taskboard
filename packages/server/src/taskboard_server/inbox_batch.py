@@ -290,6 +290,10 @@ class InboxBatchDelivery:
             goal_enabled = self.project is None or (self.sender.goal_occurrences and has_subscription(
                 self.db, self.project, owner, GOAL_OCCURRENCES,
             ))
+            blocked = command_claimed(self.db, owner, self.project)
+            counts = self.sender.scheduler_counts
+            if counts:
+                counts.add("selector_calls")
             members, selected, pending_goal, requires_generic, stalled = select_batch_members(
                 self.db, saved["board"], owner, self.project, wake_at,
                 observed=lambda kind, key: (kind, key) in observed,
@@ -297,8 +301,11 @@ class InboxBatchDelivery:
                 goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
                 direct=direct or lane == "recovery", now=now, lane=lane,
                 ready_recovery_age=ready_age, ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
-                blocked=command_claimed(self.db, owner, self.project),
+                blocked=blocked,
             )
+            if counts:
+                counts.add("selector_returns")
+                counts.add("members", len(members))
             return members, selected, tip, pending_goal, requires_generic, stalled
 
     def _clear(self):
