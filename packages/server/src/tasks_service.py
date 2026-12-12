@@ -4252,6 +4252,55 @@ def create_app(
         data = json_body({"principal", "allowed"}) if write else None
         return change_project_owners(actor, project_filter({"project": project}), data)
 
+    @app.route("/api/v1/projects/<project>/self-diagnostics", methods=("GET", "PUT"))
+    def project_self_diagnostics(project):
+        from taskboard_server import self_diagnostics as diagnostics
+
+        write = request.method == "PUT"
+        current_actor(required=True, write=write)
+        data = json_body(set(diagnostics.defaults(project))) if write else None
+        return diagnostic_settings(project_filter({"project": project}), data)
+
+    def diagnostic_settings(source, data=None):
+        from taskboard_server import self_diagnostics as diagnostics
+
+        write = data is not None
+        principal = actor_key()
+        editable = principal is not None and projects.manages(db(), source, principal)
+        if not editable:
+            if write:
+                raise RequestError("Only a project owner can configure diagnostics.", 403)
+            return {"enabled": diagnostics.load(db(), source)["settings"]["enabled"], "can_edit": False}
+        if write:
+            if not isinstance(data, dict) or data.keys() - diagnostics.defaults(source).keys():
+                raise RequestError("Use the project self-diagnostics settings fields.")
+            try:
+                diagnostics.validate(data)
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+            dest = project_filter({"project": data.get("destination_project") or source})
+            data.update(destination_project=dest, investigator=data.get("investigator"))
+            with tasks_storage.write(db()) as connection:
+                require_active_project(connection, source)
+                require_active_project(connection, dest)
+                require_same_ring(connection, source, dest)
+                if not all(projects.manages(connection, key, principal) for key in (source, dest)):
+                    raise RequestError("Choose projects you manage.", 403)
+                if data["investigator"] is not None:
+                    require_person(data["investigator"], "agent", project=dest)
+                if data["enabled"] and not diagnostics.human_owner(connection, dest):
+                    raise RequestError("Choose a destination with a human project owner.")
+                saved = diagnostics.load(connection, source)
+                saved.update(settings=data, by=principal)
+                diagnostics.store(connection, source, saved)
+                audit.record(connection, scope="private", actor=principal, operation="set-self-diagnostics",
+                             record_type="project", record_id=source, at=ledger.timestamp())
+                ledger.bump_revision(connection, source)
+        settings = diagnostics.load(db(), source)["settings"]
+        if not ring1.visible(db(), settings["destination_project"], principal):
+            settings = {**settings, "destination_project": source, "investigator": None}
+        return {**settings, "can_edit": True}
+
     @app.route("/api/v1/projects/<project>/raft-channel", methods=("GET", "PUT"))
     def project_raft_channel(project):
         write = request.method == "PUT"
@@ -10560,6 +10609,19 @@ def create_app(
             return {"receipt": f"{project} · Watcher status recorded"}
         if name in {"raft-channel-show", "raft-channel-set"}:
             return project_channel(actor, project_filter(data), data if write else None)
+        if name == "project-self-diagnostics":
+            return diagnostic_settings(project_filter(data))
+        if name == "set-project-self-diagnostics":
+            settings = data["settings"]
+            if isinstance(settings, str):
+                try:
+                    settings = json.loads(settings)
+                except ValueError as error:
+                    raise RequestError("Encode diagnostics settings as a JSON object.") from error
+            if not isinstance(settings, dict):
+                raise RequestError("Supply diagnostics settings as a JSON object.")
+            project = project_filter(data)
+            return {**diagnostic_settings(project, settings), "receipt": f"{project} · Self-diagnostics saved"}
         if name == "project-watcher-config":
             return project_watcher_settings(project_filter(data))
         if name == "set-project-watcher-config":

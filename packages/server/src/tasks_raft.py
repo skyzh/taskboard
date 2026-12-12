@@ -532,6 +532,12 @@ _ACTIONS = {
         "project": "Exact project prefix.", "revision": "The revision returned by the signed read.",
         "settings": "The complete Advanced settings document encoded as a JSON object.",
     }),
+    "project-self-diagnostics": _Action("GET", "Read project delivery diagnostics settings.", {
+        "project": "Exact project prefix.",
+    }),
+    "set-project-self-diagnostics": _Action("POST", "Configure self-diagnostics as a project owner.", {
+        "project": "Exact project prefix.", "settings": "Complete settings encoded as a JSON object.",
+    }),
     "project-watcher-config": _Action("GET", "Read saved watcher delivery settings for a visible project.", {
         "project": "Exact project prefix, such as T or COURSE.",
     }),
