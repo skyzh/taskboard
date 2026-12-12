@@ -431,3 +431,12 @@ h2 { font-size: clamp(2.1rem, 5vw, 3.75rem); line-height: 1.05; letter-spacing: 
   }
   .squad-roster img { width: 3rem; height: 3rem; }
 }
+
+.handoff-intro {
+  margin: 1rem auto 0;
+  max-width: 48ch;
+  text-wrap: balance;
+  line-height: 1.55;
+  color: var(--light-muted);
+}
+.hero-content .hero-actions { margin-top: 1.5rem; }

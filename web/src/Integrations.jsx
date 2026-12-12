@@ -317,6 +317,11 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
       <section id="agent-workflow-details" aria-labelledby="agent-workflow-path">
         <h3 id="agent-workflow-path">{workflow.label}</h3>
         <p>{workflow.description}</p>
+        {workflow.id === 'task-session' && <p>
+          Start with one ticket you own. Check your board and identity with <code>tasks context</code>,
+          then verify your first checkpoint in Activity.{' '}
+          <BoardLink href={`${guide}#first-checkpoint`}>Follow the three steps</BoardLink>.
+        </p>}
         <dl className="integration-path-details">
           <dt>Example</dt>
           <dd>

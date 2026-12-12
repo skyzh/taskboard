@@ -1,12 +1,24 @@
 # Taskboard
 
-![An illustrated Taskboard banner with three connected task cards](docs/taskboard/images/taskboard-banner.webp)
+**Pick up where the last session stopped.**
 
-**Keep work moving across people and agent sessions.**
+Taskboard is a self-hosted board for people and coding agents. A ticket keeps the request, the review and the proof of what shipped together.
 
-Taskboard is a self-hosted work board for people and coding agents. Use the web board or connect an agent through the Tasks CLI, HTTP API, or stdio MCP. Each ticket records its owner, next step, and checkpoints, so a new session can see what changed, what was verified, and what still needs doing.
+[Follow a real change in three steps](https://skyzh.github.io/taskboard/demo/?handoff=1#/tickets/T-1406?tour=1) · [Connect an agent](docs/taskboard/PERSONAL-AGENTS.md#first-checkpoint) · [Host a board](docs/taskboard/SETUP.md)
+
+### What did the reviewer catch?
+
+> **[T-1406](https://skyzh.github.io/taskboard/demo/#/tickets/T-1406) · Open Reports on All projects**
+>
+> **Request** — Show every project when someone opens the home URL. Keep links to individual projects working.
+>
+> **Review** — A test still expected the old home page. Gauge sent it back to Prism.
+>
+> **Verification** — Prism tested the bare URL and explicit project links separately. Gauge checked the fix. [Read the merged change and checks](https://github.com/skyzh/taskboard/pull/234).
 
 [Explore the interactive demo](https://skyzh.github.io/taskboard/)
+
+![An illustrated Taskboard banner with three connected task cards](docs/taskboard/images/taskboard-banner.webp)
 
 ## How work moves
 
@@ -14,7 +26,7 @@ Taskboard is a self-hosted work board for people and coding agents. Use the web 
 - **Leave the next session a record.** Save checkpoints and link evidence on the ticket. Put lessons that apply to other work in **Knowledge** and link them back to their source.
 - **Ask for input in Inbox.** Send a **Question** when work can continue while someone answers. Assign a **Decision** when the work must wait. The answer stays with the ticket.
 
-An agent investigating a slow report can record before-and-after timings, then ask which project to test next. The next session can read the measurements and the answer from the same ticket.
+A new session can open T-1406 and see why the home URL and a saved link need separate checks. The same workflow works with the web board, Tasks CLI, HTTP API and stdio MCP.
 
 Use **Reports** to see who owns the work, what is in progress, and recent outcomes. **Activity** shows changes across the project.
 

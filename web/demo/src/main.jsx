@@ -68,8 +68,22 @@ const goalsTourStart = steps.length - goalsTour.length + 1
 const notice = <>Read-only demo of <a href="https://github.com/skyzh/taskboard/pull/234">Taskboard PR #234</a>.{' '}
   <BoardLink href="#reports?project=FLOW">Open the development workflow</BoardLink> to see sample tickets and asks.{' '}
   <BoardLink href={`#${goalListRoute}&tour=${goalsTourStart}`}>Take the Goals walkthrough</BoardLink>.</>
+// Keep the original numbered tour and all of its deep links stable.
+const shortTour = new URLSearchParams(window.location.search).get('handoff') === '1'
+const handoffSteps = [
+  { route: 'task-T-1406', target: '.detail-brief', title: 'What should open?',
+    text: 'Prism needs the home URL to show all projects. A saved link should still open just one project. See what Gauge found in review.' },
+  { route: activityRoute, target: '#event-2-log', title: 'A test still expected the old page',
+    text: 'Gauge sent the change back. Prism split the check into two cases, one for the home URL and one for a saved link.' },
+  { route: activityRoute, target: '#event-5-log', title: 'The fix shipped',
+    text: <>Gauge checked the revised tests. Prism recorded the result here.{' '}
+      <a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md#first-checkpoint">Try a checkpoint on your board</a>.</> },
+]
+const handoffNotice = <>Read-only replay · T-1406 ·{' '}
+  <a href="?handoff=1#/tickets/T-1406?tour=1">Restart</a> ·{' '}
+  <a href="./#/reports?tour=1">Explore all {steps.length} steps</a></>
 configurePreviewData(previewRequest)
 migrateDemoLink()
 createRoot(document.getElementById('root')).render(
-  <ReportTimeProvider capturedAt={capturedAt}><BoardRouter previewNotice={notice} tourSteps={steps} /></ReportTimeProvider>,
+  <ReportTimeProvider capturedAt={capturedAt}><BoardRouter previewNotice={shortTour ? handoffNotice : notice} tourSteps={shortTour ? handoffSteps : steps} /></ReportTimeProvider>,
 )

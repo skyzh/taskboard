@@ -14,18 +14,17 @@ access. Use [Local DRI](#local-dri) for a named local agent with its own queue,
 or [Project DRI](#project-dri) to give an eligible identity ongoing ownership.
 A personal [Task session](#task-session) reports under your own name.
 
-In this example, Avery is an eligible reporting identity in your project.
+## First checkpoint
 
-1. Use your Taskboard CLI or connected agent to create **Check the weekly export**
-   in this project. Open the ticket in **Tasks**, link the checklist from Knowledge,
-   and assign the ticket to Avery.
-2. Send Avery the exact ticket link. Ask Avery to open it in the existing
-   session and record **Start**. For automatic pickup, verify the configured
-   delivery path before sending an ask.
-3. Ask Avery to record the result and supporting evidence under Avery’s signed
-   identity and mark the ticket **Done**. In **Reports**, open **Summary** for the
-   same project, choose **All** under Assignees, and open **Avery**. Find the signed
-   result under **Recent outcomes**.
+Try the [three-step review](https://skyzh.github.io/taskboard/demo/?handoff=1#/tickets/T-1406?tour=1) without signing in. The demo is read-only. For your own first handoff, open **Integrations → Task sessions** on your board. Copy the instructions for your project into an existing session.
+
+1. Run `tasks context`. Match the board, identity and project to the ones you intended. If anything differs, reconnect using the instructions for your board before writing.
+2. Choose an in-progress ticket you own. Run `tasks show TICKET` with its actual key. Check one part of the request. For the Reports example, open the bare URL and a saved project link separately.
+3. Record the actual result with `tasks log TICKET "What I checked, what I saw and what remains" --checkpoint`. Replace the example text with your own observation. Open **Activity** on that ticket and verify the author, timestamp and evidence. Give the next session the ticket link and ask it to identify the next step.
+
+If no entry appears, check the ticket and signed identity before retrying. If you only have read access, send the finding to the owner. Recording a checkpoint does not start a watcher.
+
+## Choose how to work
 
 - [Task session](#task-session)
 - [Automated handoff](#automated-handoff)
