@@ -648,8 +648,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
     <section className={`knowledge${showDetail ? ' has-detail' : ''}`} aria-labelledby="knowledge">
       <div className="page-heading">
         <h1 id="knowledge" tabIndex={-1}>Brain</h1>
-        {browseTree && <GlobalKnowledgeGraph key={project || 'all'} project={project} projects={projects}
-          revision={revision} alwaysAvailable={publicRead} />}
+        {browseTree && <GlobalKnowledgeGraph project={project} alwaysAvailable={publicRead} />}
       </div>
       {readable ? <div className="knowledge-layout">
         <aside className="knowledge-browser" aria-label="Knowledge navigation">

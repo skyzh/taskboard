@@ -26,11 +26,13 @@ function BoardPage({ route, preview, branding, ...props }) {
   useLayoutEffect(() => {
     document.title = `${title} — ${appName}`
   }, [title, appName])
-  const navigate = useCallback((href, { replace = false, reveal = true, allowSame = false, preserveHash = false } = {}) => {
+  const navigate = useCallback((href, {
+    replace = false, reveal = true, allowSame = false, preserveHash = false, state = null,
+  } = {}) => {
     const next = legacyLocation(href)
     if (next && preserveHash) next.hash = location.hash
     if (next && (allowSame || routeAddress(next) !== routeAddress(location))) {
-      move(next, { replace, state: reveal ? null : { reveal: false } })
+      move(next, { replace, state: reveal ? state : { ...state, reveal: false } })
     }
   }, [location, move])
   if (legacy) return <Navigate to={legacy} replace />

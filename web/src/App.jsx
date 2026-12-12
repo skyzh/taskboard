@@ -18,6 +18,7 @@ import Goals from './Goals.jsx'
 import AgentManagement from './AgentManagement.jsx'
 import Integrations from './Integrations.jsx'
 import Knowledge, { knowledgeListHref } from './Knowledge.jsx'
+import { GlobalKnowledgeGraphPage } from './GlobalKnowledgeGraph.jsx'
 import Notifications from './Notifications.jsx'
 import PageRefreshAnnouncement, { PageRefreshProvider } from './PageRefresh.jsx'
 import MyActivity from './MyActivity.jsx'
@@ -103,6 +104,7 @@ function useFragment(preview) {
     if ((!fragment && !explicitAnchor) || !reveal || rawFragment !== fragment) return
     const [base, query] = fragment.split('?', 2)
     const params = new URLSearchParams(query ?? fragment)
+    if (base === 'knowledge-graph' && !explicitAnchor && window.history.state?.globalGraphLink) return
     if (base === 'knowledge' && params.has('entry') && !params.has('history') && params.get('view') === 'full') return
     if (!explicitAnchor && base === 'knowledge' && params.has('entry') && previous.startsWith('knowledge?')) {
       const before = new URLSearchParams(previous.split('?', 2)[1])
@@ -115,7 +117,8 @@ function useFragment(preview) {
     let anchor = /^(?:task-|event-|activity$)/.test(base) || scheduleAnchor.test(base) ? base : fragment
     if (fragment.startsWith('notifications-')) anchor = 'notifications'
     if (base === 'reports-all' || base === 'reports') anchor = 'reports'
-    if (['board', 'stats', 'knowledge', 'integrations', 'settings', 'notifications', 'my-activity', 'team-overview'].includes(base)) anchor = base
+    if (['board', 'stats', 'knowledge', 'knowledge-graph', 'integrations', 'settings', 'notifications', 'my-activity',
+      'team-overview'].includes(base)) anchor = base
     if (base === 'knowledge' && (params.has('entry') || params.has('ticket'))) anchor = 'knowledge-detail'
     if (base.startsWith('task-') && params.has('decision-request') && !params.has('history')
       && params.get('view') !== 'progression') anchor = 'ticket-question'
@@ -148,7 +151,7 @@ function useFragment(preview) {
       if (!directSchedules && (target.tabIndex >= 0 || target.hasAttribute('tabindex'))) {
         target.focus({ preventScroll: true })
       }
-      if (welcome || (base === 'knowledge' && !explicitAnchor)) window.scrollTo(0, 0)
+      if (welcome || (['knowledge', 'knowledge-graph'].includes(base) && !explicitAnchor)) window.scrollTo(0, 0)
       else scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
@@ -446,13 +449,14 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     ticket: params.get('ticket')?.trim() || '', activityType: params.get('activity_type')?.trim() || '',
   } : {}
   const supportsAllProjects = globalSearch || (!showAgentManagement && ['reports', 'board', 'activity', 'team-overview',
-    'knowledge', 'stats', 'notifications', 'my-activity', 'schedules', 'assignee', 'task'].includes(view))
+    'knowledge', 'knowledge-graph', 'stats', 'notifications', 'my-activity', 'schedules', 'assignee', 'task'].includes(view))
   const scopedView = supportsAllProjects || namedReports || ['task', 'resources'].includes(view)
   const canSelectProject = scopedView || ['settings', 'integrations'].includes(view)
   const publicBoard = !preview && !needsMemberSignIn && !sessionResource.pending && !sessionUnavailable
   const publicKnowledge = publicBoard && portalReader
   const publicProjectView = publicBoard && (['assignee', 'board', 'reports', 'schedules', 'resources', 'task'].includes(view)
-    || (view === 'knowledge' && publicKnowledge) || (view === 'integrations' && params.has('project')))
+    || (['knowledge', 'knowledge-graph'].includes(view) && publicKnowledge)
+    || (view === 'integrations' && params.has('project')))
   const summaryView = !preview && view === 'reports' && !namedReports
   const canReadProjects = hasSession || publicProjectView
   // The directory authorizes its own request. Keep its result behind the existing session gate.
@@ -471,7 +475,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const recordProject = (recordScope ? undefined : namedTask?.split('-')[0]) || (bareKnowledgeEntry
     ? knowledgeFilters.get('entry').match(/^([A-Z][A-Z0-9]{0,7})-\d+$/)?.[1] : undefined)
   const requestedProject = recordProject || (canSelectProject ? params.get('project') : null)
-  const defaultsToAll = globalSearch || (['activity', 'knowledge', 'stats', 'notifications', 'my-activity'].includes(view) && !logFilters)
+  const defaultsToAll = globalSearch || (['activity', 'knowledge', 'knowledge-graph', 'stats', 'notifications',
+    'my-activity'].includes(view) && !logFilters)
   const allProjectRead = !requestedProject && supportsAllProjects &&
     (allReports || params.get('scope') === 'all' || defaultsToAll)
   // Legacy list links without a scope keep their board default across history navigation.
@@ -642,6 +647,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   }, [view, reportsPending, reportsMode, projectUnavailable, namedReports])
   const activeTab = goalTicket || (showWaitDependencies && view === 'reports') || ['task', 'schedules', 'resources'].includes(view) ? 'board'
     : view === 'my-activity' ? 'activity'
+      : view === 'knowledge-graph' ? 'knowledge'
       : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (goalTicket || view === 'board' || view === 'task' ? 'queue' : view === 'reports' ? 'dependencies' : view)
@@ -913,6 +919,9 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               writeFilterFragment(query.size ? `integrations?${query}` : 'integrations', true)
             }}
             workflowId={integrationWorkflow} challenge={integrationsParams.get('cli')} preview={preview} />}
+          {view === 'knowledge-graph' && <GlobalKnowledgeGraphPage project={knowledgeProject}
+            projects={visibleProjects} entry={params.get('entry') || ''} revision={revision}
+            readable={!preview && (verified || publicKnowledge)} session={session} login={login} />}
           {view === 'knowledge' && <Knowledge key={session.data?.actor?.id}
             session={session} verified={verified} publicRead={publicKnowledge} revision={revision}
             projects={visibleProjects} preview={preview}

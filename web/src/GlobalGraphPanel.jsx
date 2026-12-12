@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from 'react'
-import { GraphPageButtons, GraphStage, KnowledgeGraphDialog, useGraphPage } from './KnowledgeGraph.jsx'
+import React, { useCallback, useEffect, useState } from 'react'
+import { GraphPageButtons, GraphStage, useGraphPage } from './KnowledgeGraph.jsx'
 import { ResourceStatus } from './shared.jsx'
 
 function GlobalGraphContent({ scope, entry, revision, onNavigate, fullView, restoreLink }) {
@@ -26,30 +26,35 @@ function GlobalGraphContent({ scope, entry, revision, onNavigate, fullView, rest
   </>
 }
 
-export function GlobalGraphPanel({ project, projects = [], revision, onNavigate, entry: initialEntry = '', fullView, restoreLink }) {
-  const [scope, setScope] = useState(restoreLink?.scope ?? project ?? '')
-  const [entry, setEntry] = useState(restoreLink?.entry ?? initialEntry)
+export default function GlobalGraphPanel({ project, projects = [], revision, onNavigate, entry: initialEntry = '',
+  fullView, restoreLink, selection, onSelection, pageView }) {
+  const [localSelection, setLocalSelection] = useState(() => ({
+    scope: restoreLink?.scope ?? project ?? '', entry: restoreLink?.entry ?? initialEntry,
+  }))
+  const { scope, entry } = selection ?? localSelection
+  const select = onSelection ?? setLocalSelection
   const [input, setInput] = useState(entry)
+  useEffect(() => setInput(entry), [entry])
   return <>
     <div className="knowledge-global-graph-heading">
-      <h2>Global graph</h2>
+      {!pageView && <h2>Global graph</h2>}
       <label>Project <select value={scope} onChange={event => {
-        setScope(event.currentTarget.value)
-        setEntry('')
+        setInput('')
+        select({ scope: event.currentTarget.value, entry: '' })
       }}>
         <option value="">All projects</option>
         {projects.map(item => <option value={item.prefix} key={item.prefix}>{item.title || item.prefix}</option>)}
       </select></label>
       <form className="knowledge-graph-pages" onSubmit={event => {
         event.preventDefault()
-        setEntry(input.trim().toUpperCase())
+        select({ scope, entry: input.trim().toUpperCase() })
       }}>
         <label>Knowledge entry <input value={input} placeholder="T-123" maxLength={28}
           onChange={event => setInput(event.currentTarget.value)} /></label>
         <button type="submit" disabled={!input.trim()}>Focus</button>
         {entry && <button type="button" onClick={() => {
           setInput('')
-          setEntry('')
+          select({ scope, entry: '' })
         }}>Show overview</button>}
       </form>
     </div>
@@ -57,12 +62,4 @@ export function GlobalGraphPanel({ project, projects = [], revision, onNavigate,
       revision={revision} onNavigate={onNavigate} fullView={fullView}
       restoreLink={scope === restoreLink?.scope && entry === restoreLink.entry ? restoreLink : undefined} />
   </>
-}
-
-export default function GlobalGraphDialog({ onClose, ...props }) {
-  return <div className="knowledge-relationships">
-    <KnowledgeGraphDialog label="Global graph" closeLabel="Close global graph" onClose={onClose} global>
-      <GlobalGraphPanel {...props} />
-    </KnowledgeGraphDialog>
-  </div>
 }
