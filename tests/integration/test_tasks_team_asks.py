@@ -96,6 +96,60 @@ class TeamAsksTest(service.BackendTestCase):
         self.assertEqual(next(item for item in combined["items"] if item["id"] == question["id"]), row)
         self.assertEqual([item["id"] for item in self.call(self.human, PERSONAL_REQUESTS).json["items"]], [person["id"]])
 
+    def test_signed_authoring_preserves_scope_and_retry_identity(self):
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "T", "Taskboard", self.human_id)
+        ticket = self.ticket("Signed Team Question")
+        draft = {"id": ticket, "audience": "team", "reason": "Which format?", "request_key": "signed-format",
+                 "options": '["CSV", "JSON"]', "selection_mode": "single", "priority": "high"}
+        self.action(self.portal, "raise-attention", draft, status=401)
+        self.action(self.agent, "raise-attention", draft, status=403)
+        for invalid in ({"recipient": self.human_id}, {"intent": "fyi"}, {"request_key": None}, {"unblocks": ticket}):
+            self.action(self.owner, "raise-attention", {**draft, **invalid}, status=400)
+
+        receipt = self.action(self.owner, "raise-attention", draft)
+        self.assertEqual(receipt, self.action(self.owner, "raise-attention", draft))
+        self.action(self.owner, "raise-attention", {**draft, "reason": "Which other format?"}, status=409)
+        self.action(self.owner, "raise-attention", {**draft, "priority": "low"}, status=409)
+        self.assertEqual((receipt["audience"], receipt["project"]), ("team", "T"))
+
+        cli = ("raise-attention", ticket, "What did you find?", "--audience", "team", "--request-key", "cli-team-ask")
+        status, output, errors = self.board.shared_cli(self.owner, *cli)
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual(self.board.shared_cli(self.owner, *cli), (status, output, errors))
+        rows = self.queue(self.human, project="T", state="open")["items"]
+        ask, question = sorted(rows, key=lambda row: row["id"], reverse=True)
+        self.assertIn(f"Attention request ID: {ask['id']}", output)
+        self.assertFalse(ask["item"].get("choices"))
+        self.assertEqual(question["id"], receipt["id"])
+        self.assertEqual(question["item"]["choices"], ["CSV", "JSON"])
+
+        self.call(self.human, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Public lab", "dri": self.human_id,
+        })
+        moved = self.call(self.human, f"/api/v1/tasks/{ticket}/project", method="POST", json={"project": "LAB"}).json["key"]
+        self.action(self.owner, "raise-attention", {**draft, "id": moved}, status=409)
+        moved_receipt = self.action(self.owner, "raise-attention", {
+            **draft, "id": moved, "request_key": "lab-format",
+        })
+        self.assertEqual(moved_receipt["project"], "LAB")
+        self.assertEqual(self.queue(self.portal, project="T", state="open")["items"], [])
+
+    def test_confirmed_human_cli_credentials_can_author_a_team_ask(self):
+        token = self.call(self.human, "/api/v1/personal-agents/connections", method="POST",
+                          headers={"Origin": service.ORIGIN}, json={"session": "Fixture CLI"}).json["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        ticket = self.action(self.portal, "create-task", {
+            "title": "Human triage", "step": "Check the sample.",
+        }, headers=headers)["receipt"].split()[0]
+        draft = {"id": ticket, "audience": "team", "reason": "What did you check?", "request_key": "human-cli-ask"}
+        receipt = self.action(self.portal, "raise-attention", draft, headers=headers)
+        self.assertEqual(self.action(self.portal, "raise-attention", draft, headers=headers), receipt)
+        self.action(self.portal, "raise-attention", {**draft, "id": self.ticket("Agent-owned sample")},
+                    status=403, headers=headers)
+        item, = self.queue(self.agent, project="T", state="open")["items"]
+        self.assertEqual(item["item"]["sender"], self.human_id)
+
     def test_public_portal_and_restricted_membership_apply_to_reads_and_answers(self):
         self.call(self.human, "/api/v1/projects", method="POST", json={
             "prefix": "LAB", "title": "Restricted sample project", "visibility": "ring1",
@@ -107,7 +161,10 @@ class TeamAsksTest(service.BackendTestCase):
         draft = {"kind": "attention", "audience": "team", "reason": "Which format?",
                  "options": ["CSV", "JSON"], "selection_mode": "single", "request_key": "sample-format"}
         public_id = self.send(public, draft)["id"]
-        restricted_id = self.send(restricted, draft)["id"]
+        signed_draft = {key: value for key, value in draft.items() if key not in {"kind", "options"}}
+        signed_draft.update(id=restricted, options='["CSV", "JSON"]')
+        self.action(self.agent, "raise-attention", signed_draft, status=404)
+        restricted_id = self.action(self.owner, "raise-attention", signed_draft)["id"]
         self.assertEqual(self.portal.get(service.BASE + TEAM_QUEUE, base_url=service.ORIGIN).status_code, 403)
         public_feed = self.queue(self.portal, scope="all", state="open")
         self.assertEqual(public_feed["actionable_count"], 1)

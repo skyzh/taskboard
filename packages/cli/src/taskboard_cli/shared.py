@@ -375,9 +375,9 @@ def shared_write(board, args, *, context):
         reference = task_ref(args.id)
         unblocks = task_ref(args.unblocks) if args.unblocks is not None else None
         check_ask(command, reference, args.reason, recipient=args.on, unblocks=unblocks, intent=args.intent,
-                  options=args.option, evidence=data or None)
+                  options=args.option, audience=args.audience, evidence=data or None)
         return board.raise_attention(
-            reference, args.reason, recipient=args.on, request_key=args.request_key,
+            reference, args.reason, recipient=args.on, request_key=args.request_key, audience=args.audience,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
             priority=args.priority, **advisory_confirmation(args, "force_text"), **transition_override(args), **data,
         )

@@ -8,7 +8,7 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
-- **December 12, 00:00–06:00 UTC · Team asks.** On the updated board, send a Team Ask from a disposable ticket. Compare Inbox → Questions → Team and Reports in the same project, then answer from another eligible signed session. Check that the queue records the answer and responder. Agents can read the queue with `tasks --shared team-asks --project PROJECT`. Existing named request settings need no migration. [Browser, CLI and HTTP fields](INTERFACE-PARITY.md#read-and-answer-team-asks)
+- **December 12, 00:00–06:00 UTC · Team asks.** Update the board and CLI together, then send a Team Ask from a disposable ticket with `raise-attention --audience team --request-key KEY`. Compare Inbox → Questions → Team and Reports in the same project, then answer from another eligible signed session. Check that the queue records the answer and responder. Agents can read the queue with `tasks --shared team-asks --project PROJECT`. Existing named request settings need no migration. [Browser, CLI and HTTP fields](INTERFACE-PARITY.md#read-and-answer-team-asks)
 
 - **December 12, 00:00–06:00 UTC · Shared project archive.** Open **Settings → Projects → Archived** while signed out on a private-network board with portal reads enabled. Verify that a shared archived project opens its Activity history and stays out of the active picker. The authorized manager can still restore it from the same directory. [Archive a finished project](SHARED-BOARD.md#archive-a-finished-project)
 
