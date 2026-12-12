@@ -1495,7 +1495,7 @@ def replay_goal_review_assessments(test, board, app, connect):
         test.assertIsNone(originally_unassessed["assessment"])
         test.assertEqual(originally_unassessed["latest_review"]["event_id"], other_project["event_id"])
         test.assertEqual(originally_unassessed["latest_review"]["at"], later)
-        test.assertNotIn("latest_review", reported(anonymous, scope="all")["OPS-1"])
+        test.assertEqual(reported(anonymous, scope="all")["OPS-1"], originally_unassessed)
         private_summary = reported(owner, scope="all")["LAB-1"]
         test.assertEqual(private_summary["assessment"]["at"], legacy_at)
         test.assertEqual(private_summary["latest_review"]["event_id"], private_review["event_id"])
@@ -1698,7 +1698,7 @@ def replay_on_demand_goal_assessment(test, board, app, connect):
             test.assertEqual(projected["assessment"]["event_id"], recorded["event_id"])
             last_review = projected["latest_review"]
             test.assertEqual((last_review["event_id"], last_review["at"]), (first_review["event_id"], first_due))
-        test.assertNotIn("latest_review", reports(anonymous, scope="all")["T-1"])
+        test.assertEqual(reports(anonymous, scope="all")["T-1"], reports(viewer, project="T")["T-1"])
         test.assertNotIn("LAB-1", reports(viewer, scope="all"))
 
     with patch("tasks_core.timestamp", return_value=later_due):
@@ -1895,7 +1895,7 @@ class GoalDetailEvidenceTest(TestCase):
             self.assertEqual(signed_projections(), ("pending_done",) * 5)
             self.assertEqual(reports(viewer), {"T-1": "pending_done", "T-2": "unassessed", "T-3": "pending_done",
                                                "G-3": "pending_done", "G-4": "overdue"})
-            self.assertEqual(reports(anonymous), {"T-1": "overdue", "T-2": "unassessed", "T-3": "overdue"})
+            self.assertEqual(reports(anonymous), reports(viewer))
             self.assertEqual(listed(viewer), {"G-1": "pending_done", "G-2": "unassessed",
                                               "G-3": "pending_done", "G-4": "overdue", "T-3": "pending_done"})
             self.assertEqual(listed(anonymous)["G-3"], "overdue")
@@ -1983,8 +1983,9 @@ class GoalDetailEvidenceTest(TestCase):
             query = {**scope, "include_recent": "true"}
             recent = board.call(portal, "/api/v1/reports/goal-activity", query_string=query).json["recent_activity"]
             self.assertEqual(recent, [])
-        report = board.call(portal, "/api/v1/reports", query_string={"view": "all"}).json
-        self.assertEqual(report["items"], [])
+        for summary in ("false", "true"):
+            report = board.call(portal, "/api/v1/reports", query_string={"view": "all", "summary": summary}).json
+            self.assertEqual(report["items"], [])
 
     def test_signed_goal_activity_metadata(self):
         board = self.board
@@ -2188,7 +2189,74 @@ class GoalOutcomeTest(TestCase):
     def action(self, name, fields):
         return self.fixture.action(self.owner, name, fields)
 
-    def test_signed_reports_summary_batches_goal_schedule_reads(self):
+    def test_reports_summary_shares_visible_goal_rows_and_review_evidence(self):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Restricted Goal fixture", self.owner_id)
+            ring1.mark_private(db, "LAB", [self.owner_id])
+        with patch.object(outcomes, "materialize_created_goal"):
+            standing = self.action("save-goal", {"kind": "standing", "summary": "Original standing Goal"})["ticket"]
+        dated = self.action("save-goal", {
+            "kind": "dated", "summary": "Saved dated Goal", "deadline": "2030-04-02",
+        })["ticket"]
+        historical = self.action("save-goal", {
+            "kind": "dated", "summary": "Historical native Goal", "deadline": "2030-04-06",
+        })["ticket"]
+        private = self.action("save-goal", {
+            "kind": "standing", "summary": "Restricted Goal title", "project": "LAB",
+        })["ticket"]
+        assessment = {"status": "on_track", "reason": "The public check passed.", "next_action": "Continue."}
+        self.action("set-goal-review-time", {"id": standing, "time": "09:00"})
+        review = self.action("complete-goal-occurrence", {
+            "id": standing, "occurrence_key": f"review:{standing}:2030-04-01", "note": "The exact Review.",
+            "assessment": assessment, "url": "https://evidence.test/review", "label": "Review evidence",
+        })["event_id"]
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+            db.execute("UPDATE tasks SET priority = 'high' WHERE id = ?", (projects.resolve(db, dated),))
+            historical_task = projects.resolve(db, historical)
+            db.execute("UPDATE goal_outcomes SET legacy_task_id = NULL WHERE legacy_task_id = ?", (historical_task,))
+            db.execute("UPDATE task_goals SET retired = 1 WHERE task_id = ?", (historical_task,))
+            db.execute("UPDATE events SET links = ? WHERE id = ?", (json.dumps([
+                ["Review evidence", "https://evidence.test/review"], ["Local file", "file:///fixture/local-review"],
+            ]), review))
+
+        portal = self.app.test_client()
+        path = "/api/v1/reports"
+        params = {"summary": "true", "view": "all"}
+
+        def rows(reader, **scope):
+            result = self.fixture.call(reader, path, query_string={**params, **scope}).json
+            return {goal["ticket"] or goal["goal_id"]: goal for person in result["items"] for goal in person["goals"]}
+
+        with patch("tasks_core.timestamp", return_value="2030-04-03T17:00:00Z"):
+            for scope in ({"project": "T"}, {"scope": "all"}):
+                with self.subTest(scope=scope):
+                    signed = rows(self.peer, **scope)
+                    self.assertEqual(rows(portal, **scope), signed)
+                    self.assertEqual(set(signed), {standing, dated, f"G-{historical_task}"})
+                    self.assertEqual((signed[dated]["title"], signed[dated]["state"], signed[dated]["priority"],
+                                      signed[dated]["deadline"], signed[dated]["health_status"]),
+                                     ("Saved dated Goal", "open", "high", "2030-04-02", "pending_done"))
+                    self.assertEqual((signed[standing]["title"], signed[standing]["deadline"],
+                                      signed[standing]["health_status"]), ("Original standing Goal", None, "on_track"))
+                    evidence = signed[standing]["latest_review"]
+                    self.assertEqual((evidence["event_id"], evidence["note"]), (review, "The exact Review."))
+                    self.assertTrue(evidence["url"].endswith(f"#event-{review}-log"))
+                    self.assertEqual(evidence["links"], [
+                        {"label": "Review evidence", "url": "https://evidence.test/review", "unavailable": False},
+                        {"label": "Local file", "url": None, "unavailable": True},
+                    ])
+            self.assertIn(private, rows(self.owner, scope="all"))
+            for reader in (portal, self.peer):
+                self.fixture.call(reader, path, query_string={**params, "project": "LAB"}, status=404)
+            self.fixture.call(portal, path, query_string={**params, "view": "watching"}, status=401)
+
+            self.action("delete-activity", {"id": standing, "event": review})
+            for reader in (portal, self.peer):
+                row = rows(reader, project="T")[standing]
+                self.assertIsNone(row.get("latest_review"))
+                self.assertEqual((row["assessment"]["reason"], row["assessment"]["next_action"]), ("", ""))
+
+    def test_reports_summary_batches_goal_schedule_reads(self):
         with closing(self.fixture.connect()) as db, tasks_storage.write(db):
             projects.register(db, "LAB", "Another public project", self.owner_id)
         statements = []
@@ -2211,6 +2279,7 @@ class GoalOutcomeTest(TestCase):
             tracing = patch.object(sqlite3, "connect", trace)
 
         counts = {}
+        portal = self.app.test_client()
         for prior, total in ((0, 2), (2, 12)):
             for number in range(prior + 1, total + 1):
                 self.action("save-goal", {
@@ -2218,19 +2287,20 @@ class GoalOutcomeTest(TestCase):
                 })
                 self.action("set-goal-review-time", {"id": f"T-{number}", "time": "09:00"})
             for scope in ({"project": "T"}, {"scope": "all"}):
-                statements.clear()
-                with tracing:
-                    snapshot = self.fixture.call(self.peer, "/api/v1/reports", query_string={
-                        **scope, "view": "all", "summary": "true",
-                    }).json
-                rows = [goal for person in snapshot["items"] for goal in person["goals"]]
-                self.assertEqual(len(rows), total)
-                self.assertEqual({row["first_review_at"] for row in rows}, {"2030-04-01T16:00:00Z"})
-                key = tuple(scope.items())
-                if total == 2:
-                    counts[key] = len(statements)
-                else:
-                    self.assertLessEqual(len(statements), counts[key] + 4)
+                for reader in (self.peer, portal):
+                    statements.clear()
+                    with tracing:
+                        snapshot = self.fixture.call(reader, "/api/v1/reports", query_string={
+                            **scope, "view": "all", "summary": "true",
+                        }).json
+                    rows = [goal for person in snapshot["items"] for goal in person["goals"]]
+                    self.assertEqual(len(rows), total)
+                    self.assertEqual({row["first_review_at"] for row in rows}, {"2030-04-01T16:00:00Z"})
+                    key = reader, tuple(scope.items())
+                    if total == 2:
+                        counts[key] = len(statements)
+                    else:
+                        self.assertLessEqual(len(statements), counts[key] + 4)
 
     def migrate_goal(self):
         self.action("save-goal", {"kind": "standing", "summary": "Verify additive goal outcomes"})

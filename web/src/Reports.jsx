@@ -4,7 +4,7 @@ import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus, TaskLink, WorkerResult,
-  eventHref, goalHealthLabels, ownerHref, profileName, taskHref, taskLabel,
+  eventHref, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
 import { goalsHref, goalTicketHref, projectHref } from './projectScope.js'
@@ -12,14 +12,13 @@ import { goalsHref, goalTicketHref, projectHref } from './projectScope.js'
 import { TaskRows } from './WorkRow.jsx'
 import { groupOutcomes } from './Overview.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import ReportGoalHealth from './ReportGoalHealth.jsx'
 import GoalRow from './GoalRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import RequestKind from './RequestKind.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import ReportPresence from './ReportPresence.jsx'
-import { GoalDeadline, GoalDueDate } from './DriGoal.jsx'
+import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
 import { briefSourceText } from './workCopy.js'
@@ -88,14 +87,24 @@ export function PendingReports({ owner, name, initial, total, cursor, project, p
   )
 }
 
-const goalSections = {
-  standing: 'dri-standing-goal-title',
-  original: 'dri-goal-title',
-  milestone: 'dri-milestones-title',
+function DemoReportGoal({ goal }) {
+  const { kind, summary, deadline, ticket, public_url: source, health_status: status } = goal
+  const label = ticket == null ? summary : (
+    <><span className="ticket-id">{taskLabel(ticket)}</span>{' '}<span>{summary}</span></>
+  )
+  const metadata = kind === 'standing' ? <span className="report-goal-kind">Standing goal</span>
+    : deadline && <GoalDeadline deadline={deadline} finished={status === null} summary />
+  return <li>
+    {source ? <BoardLink href={source}>{label}</BoardLink>
+      : <DemoUnavailable className="report-goal-text">{label}</DemoUnavailable>}
+    {metadata && <div className="report-goal-health">{metadata}</div>}
+  </li>
 }
 
-function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
+function ReportGoals({ goals, owner, goalScope, from, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
   const Panel = publicPreview ? 'details' : 'div'
+  const route = { agent: owner, from }
+  const RowHeading = Heading === 'h3' ? 'h4' : 'h5'
   return (
     <Panel className="report-owner-section report-goals-panel"
       id={target} data-tour-current={highlighted || undefined}>
@@ -106,37 +115,9 @@ function ReportGoals({ goals, owner, project, goalScope, from, goalsLink, public
         </div>
       )}
       <ul className="report-goals" role="list">
-        {goals.map(goal => {
-          const { kind, summary, deadline, ticket, public_url: source, health_status: status, assessment,
-            latest_review: review } = goal
-          if (!publicPreview && goal.state) {
-            const route = { agent: owner, from }
-            const href = ticket ? goalTicketHref(ticket, goalScope, route)
-              : goalsHref(goalScope, goal.goal_id, route)
-            return <GoalRow key={goal.goal_id || ticket} goal={goal} summary
-              href={href} heading={Heading === 'h3' ? 'h4' : 'h5'} />
-          }
-          const label = ticket == null ? summary : (
-            <><span className="ticket-id">{taskLabel(ticket)}</span>{' '}<span>{summary}</span></>
-          )
-          const showAssessment = !publicPreview && Object.hasOwn(goalHealthLabels, status)
-          const metadata = kind === 'standing' ? <span className="report-goal-kind">Standing goal</span>
-            : deadline && (showAssessment ? <GoalDueDate deadline={deadline} />
-              : <GoalDeadline deadline={deadline} finished={status === null} summary />)
-          return (
-            <li key={ticket || kind + ':' + summary}>
-              {publicPreview && !source ? <DemoUnavailable className="report-goal-text">{label}</DemoUnavailable>
-                : <BoardLink href={publicPreview ? source : ticket ? goalTicketHref(ticket, goalScope, { agent: owner, from })
-                  : ownerHref(owner, goalSections[kind], project)}>{label}</BoardLink>}
-              {publicPreview ? (metadata && <div className="report-goal-health">{metadata}</div>) : (
-                <ReportGoalHealth status={status} assessment={assessment} review={review} showAssessment={false}
-                  showReview={kind === 'standing'} showReviewTime>
-                  {metadata}
-                </ReportGoalHealth>
-              )}
-            </li>
-          )
-        })}
+        {publicPreview ? goals.map(goal => <DemoReportGoal key={goal.ticket || goal.kind + ':' + goal.summary} goal={goal} />)
+          : goals.map(goal => <GoalRow key={goal.goal_id || goal.ticket} goal={goal} summary heading={RowHeading}
+            href={goal.ticket ? goalTicketHref(goal.ticket, goalScope, route) : goalsHref(goalScope, goal.goal_id, route)} />)}
       </ul>
     </Panel>
   )
@@ -377,7 +358,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
         </div>
       )}
       {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
-        project={multipleProjects ? undefined : ownerProject} goalsLink={goalsLink} publicPreview={publicPreview}
+        goalsLink={goalsLink} publicPreview={publicPreview}
         goalScope={project} from={reportFilters?.view}
         target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}
       {outcomes.size > 0 && (
