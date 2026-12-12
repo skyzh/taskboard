@@ -411,6 +411,30 @@ def has_receipts(db, project, *, principal=None):
     ).fetchone() is not None
 
 
+def _receipt_item(row, *, include_triggers, exact_pickups):
+    """Project a visibility-filtered row without exposing internal principal or offer keys."""
+    ticket = projects.row_reference(row)
+    item = {
+        "id": row["source_event_id"], "kind": row["kind"], "recipient": row["recipient_name"],
+        "task_id": row["id"], "task": ticket, "source_at": row["source_at"],
+        "status": row["status"], "status_at": row["status_at"],
+    }
+    if row["kind"] != "wake":
+        item.update({column: row[column] for column in TIME_COLUMNS})
+        return item
+
+    if include_triggers:
+        item.update(trigger=row["source_action"], reason=row["wake_reason"])
+    item.update(cue=f"{ticket} became Ready for this agent.", started_at=row["started_at"])
+    if row["request_ack_event_id"] is not None:
+        item["request_acknowledgment"] = {"id": row["request_ack_event_id"], "at": row["request_ack_at"]}
+    item.update({column: row[column] for column in WAKE_COLUMNS})
+    if exact_pickups and row["signed_offer_at"] is not None:
+        item.update(next_result="offered", next_at=row["signed_offer_at"],
+                    start_event_id=row["pickup_id"], started_at=row["pickup_at"])
+    return item
+
+
 def listing(db, project, recipient, state, kind, *, before, limit, before_wake=False, principal=None,
             include_triggers=False, hide_requests=False, pending_wakes=False, carrier=None, chronological=False,
             exact_pickups=False):
@@ -547,21 +571,7 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
             # A fallback Ready notice may share this source. Include it on the next page.
             cursor = f"{cursor}:wake"
     return {
-        "items": [{
-            "id": row["source_event_id"], "kind": row["kind"], "recipient": row["recipient_name"],
-            "task_id": row["id"], "task": projects.row_reference(row), "source_at": row["source_at"],
-            "status": row["status"], "status_at": row["status_at"],
-            **({
-                **({"trigger": row["source_action"], "reason": row["wake_reason"]} if include_triggers else {}),
-                "cue": f"{projects.row_reference(row)} became Ready for this agent.",
-                "started_at": row["started_at"],
-                **({"request_acknowledgment": {"id": row["request_ack_event_id"], "at": row["request_ack_at"]}}
-                   if row["request_ack_event_id"] is not None else {}),
-                **{column: row[column] for column in WAKE_COLUMNS},
-                **({"next_result": "offered", "next_at": row["signed_offer_at"],
-                    "start_event_id": row["pickup_id"], "started_at": row["pickup_at"]}
-                   if exact_pickups and row["signed_offer_at"] is not None else {}),
-            } if row["kind"] == "wake" else {column: row[column] for column in TIME_COLUMNS}),
-        } for row in rows[:limit]],
+        "items": [_receipt_item(row, include_triggers=include_triggers, exact_pickups=exact_pickups)
+                  for row in rows[:limit]],
         "next_cursor": cursor,
     }
