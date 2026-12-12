@@ -62,6 +62,34 @@ class SenderScheduleTest(unittest.TestCase):
             "initial_or_reset": 4, "reset_retry": 2, "reset_pending": 1, "reset_backlog": 1,
         })
 
+    def test_presence_wait_keeps_routing_changes_deadlines_and_unsettled_work_live(self):
+        gate = Mock()
+        gate.eligible.return_value = False
+        sender = Mock(clock=lambda: self.now, recovery_profile=None, app_delivery="wake", online_ready=None)
+        sender.state.execute.return_value.fetchone.return_value = None
+        settled = {"pending": False, "retry_at": 0}
+        self.poll(0)
+        self.first.observe(sender, "awaiting_idle", settled)
+        self.now += 10
+        self.assertFalse(self.first.poll(self.db, gate))
+        with write(self.db):
+            self.db.execute("INSERT INTO project_owner_grants (project, principal) VALUES (?, ?)",
+                            ("T", self.fixture.owner))
+        self.now += 10
+        self.assertTrue(self.first.poll(self.db, gate))
+        self.first.observe(sender, "awaiting_idle", settled)
+        self.now = self.first.due
+        self.assertTrue(self.first.poll(self.db, gate))
+        for delivery, trial, pending, retry, backlog in (
+            ("inbox", None, False, 0, None), ("wake", object(), False, 0, None),
+            ("wake", None, True, 0, None), ("wake", None, False, self.now + 5, None),
+            ("wake", None, False, 0, (1,)),
+        ):
+            sender.app_delivery, sender.online_ready = delivery, trial
+            sender.state.execute.return_value.fetchone.return_value = backlog
+            self.first.observe(sender, "awaiting_idle", {"pending": pending, "retry_at": retry})
+            self.assertTrue(self.first.poll(self.db, gate))
+
     def test_settings_and_grants_without_events(self):
         self.poll(0)
         for sql, args in (

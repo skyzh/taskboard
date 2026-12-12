@@ -1,6 +1,6 @@
 """Shared hints for when a managed sender must repeat signed selection.
 
-Hints only suppress a repeat of an empty poll. They never select a recipient,
+Hints suppress repeated empty or presence-blocked polls. They never select a recipient,
 authorize a send or advance a journal. A full poll remains the source of truth.
 """
 
@@ -166,19 +166,25 @@ class SenderSchedule:
 
 
 class ScopeSchedule:
-    """Only an idle, fully settled scope can wait for a change or deadline."""
+    """Settled journals can wait for changes, deadlines or explicit Idle."""
 
     def __init__(self, shared, owner):
         self.shared = shared
         self.owner = owner
         self.counts = shared.counts
         self.previous = None
+        self.waiting_for_idle = False
         self.due = 0
 
-    def poll(self, db):
+    def poll(self, db, gate=None):
         current = self.shared.plan(db, self.owner)
         now = self.shared.clock()
         if current is not None and current == self.previous and now < self.due:
+            if self.waiting_for_idle and (gate is None or gate.eligible()):
+                # Recheck visibility and actionability before sending anything.
+                if self.counts:
+                    self.counts.add("idle_eligible")
+                return True
             if self.counts:
                 self.counts.add("skips")
             return False
@@ -200,7 +206,10 @@ class ScopeSchedule:
         return True
 
     def observe(self, sender, outcome, progress):
-        if outcome != "idle":
+        # Quiet delivery and Online trials can send without sustained Idle.
+        self.waiting_for_idle = (outcome == "awaiting_idle" and sender.app_delivery != "inbox"
+                                 and sender.online_ready is None)
+        if outcome != "idle" and not self.waiting_for_idle:
             return self.reset("reset_retry" if outcome == "retry" else "reset_non_idle")
         if progress["pending"]:
             return self.reset("reset_pending")
@@ -223,3 +232,4 @@ class ScopeSchedule:
         if self.counts:
             self.counts.add(reason)
         self.previous = None
+        self.waiting_for_idle = False

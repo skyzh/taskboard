@@ -6,8 +6,8 @@ from textwrap import dedent
 
 from taskboard_client.wake_text import (
     EXPLORE_DEFERRAL_GUIDANCE,
-    APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, DIRECT_WORK_REASON, EXECUTION_DELEGATION,
-    GOAL_OUTCOME, KEEP_EXPLORING_CUE, REVIEW_OUTCOME, SHARED_DRI_BRIEF, SUBAGENT_REPORT, TICKET_OUTCOME,
+    APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, DIRECT_WORK_REASON, EXECUTION_DELEGATION, FOLLOW_THROUGH,
+    GOAL_OUTCOME, KEEP_EXPLORING_CUE, REVIEW_OUTCOME, SHARED_DRI_BRIEF, SUBAGENT_REPORT,
     app_delivery_text, outcome_prompt,
 )
 
@@ -17,13 +17,14 @@ import tasks_projects as projects
 
 
 _CONTINUE_WORK = (
-    f"{TICKET_OUTCOME} If work is still active, name the worker or record a checkpoint and a concrete next step. "
-    "Recheck signed Inbox after the disposition."
+    f"{FOLLOW_THROUGH} "
+    "Take the next authorized step now. For a real dependency, record the owner, clearing evidence "
+    "and return trigger. Continue independent work and recheck signed Inbox."
 )
 _ADVANCE_STEPS = {
     "update": _CONTINUE_WORK,
     "resume": _CONTINUE_WORK,
-    "unpark": "Open the Ready ticket and start its recorded step when you can act.",
+    "unpark": "Check the return condition and start the next runnable step.",
     "wait": "Check other Inbox work until the named dependency clears.",
     "assign-human": "Check other work while the decision is with the recipient.",
     "redirect-decision": "Check other work while the decision is with the recipient.",
@@ -49,7 +50,7 @@ _ACTIONS = {
     "context": "Check your owned queue or review assignments for actionable work.",
     "confirm-blocker": "Pick up the unblocked ticket from its owner's Inbox.",
     "create-knowledge": "Open the knowledge entry by its ticket ID.",
-    "create-task": "Start the task when you can act on its first step.",
+    "create-task": "Start the task and take the first authorized step, or record the prerequisite.",
     "delegate": "Give the worker the ticket link and verify that the run starts.",
     "fetch-github": "Open the task's Activity to read the imported updates.",
     "knowledge-areas": "Open an index by its ticket ID and read its current brief and linked sources.",
@@ -60,9 +61,9 @@ _ACTIONS = {
     "my-activity": "Open a linked ticket if its activity needs action.",
     "my-watches": "Open a linked ticket if an update needs action.",
     "raise-attention": "Check other work while the recipient handles the request.",
-    "record-decision": "Read the ticket Activity to verify the Decision receipt before retrying.",
+    "record-decision": "Verify the Decision in Activity and act on the approved scope.",
     "delete-activity": "Read the ticket Activity to verify the exact deletion marker.",
-    "record-checkpoint": "Read the ticket Activity to verify the checkpoint receipt before retrying.",
+    "record-checkpoint": "Verify the Checkpoint in Activity and continue the next runnable step.",
     "recurring-add": "Check the next occurrence with recurring-show.",
     "recurring-show": "Review the next scheduled occurrence and any open tickets.",
     "recurring-state": "Check the saved recurring definition with recurring-show.",
@@ -89,12 +90,13 @@ _DEFAULTS = {
     "next-selected": "Open the selected ticket and check its current step.",
     "next-empty": "Check any other project queues and assigned reviews before ending the turn.",
     "ready-review": (
-        f"{TICKET_OUTCOME} "
+        f"{FOLLOW_THROUGH} "
+        "Wait on a prerequisite, use a Decision for a blocking choice or Park for a known return time. "
         "Verify the result and record the checked revision and evidence. You can review ordinary work yourself. "
         f"{EXECUTION_DELEGATION} {SHARED_DRI_BRIEF} {SUBAGENT_REPORT} {_WORKER_CLOSEOUT} "
         f"{DIRECT_WORK_REASON} "
         "Arrange independent review when the user asks for it or your project requires it. "
-        f"Recheck signed Inbox and follow the saved mode if it offers a goal. {KEEP_EXPLORING_CUE}"
+        f"Follow the saved Goal mode. {KEEP_EXPLORING_CUE}"
     ),
     "standing-exploration": goals.STANDING_EXPLORATION,
     "standing-start": goals.STANDING_EXPLORATION_START,
@@ -102,7 +104,7 @@ _DEFAULTS = {
         "When Raft is available and the recipient still needs a notice, "
         "mention them once in Raft with the linked ticket URL and the action needed."
     ),
-    "peer-result": "The original requester can acknowledge the result after handling it.",
+    "peer-result": "The requester verifies and acknowledges the result, then resumes eligible work on the source ticket.",
     "goals-existing": "After actionable work and reviews clear, check Inbox for your standing-goal next step. "
                       "Choose a daily Pacific review time for each active goal with goal-review-time.",
     "goals-missing": "Set a standing role goal without a deadline. "
@@ -195,17 +197,17 @@ _PROMPTS = {
     READY_PICKUP: {"prompt": _DEFAULTS["ready-review"]},
     STALLED_FOLLOW_UP: {
         "prompt": (
-            "Read the current ticket, handoff, and latest worker report. Check the owner and next runnable step. "
-            "Continue work you own or route it to its owner with a checkpoint. Wait on a named prerequisite and "
-            "record who can clear it and what evidence clears it. Park for a known revisit, or use a Question for "
-            "a human decision. Keep independent work moving. "
+            "Read the latest handoff and worker report. Verify the blocker still applies. "
+            "Resume work you own or route the next action to its owner. Set Waiting for a named prerequisite "
+            "and record who can clear it and how. Park for a known revisit. Keep independent work moving. "
             "Use signed controls to acknowledge the exact cue or pause future reminders. Recheck signed Inbox."
         ),
     },
     REVIEW_HANDOFF: {"prompt": _WORK_STEPS["review"]},
     WORKER_HANDOFF: {
         "prompt": (
-            f"Read the run brief and checkpoint. {SUBAGENT_REPORT} {_WORKER_CLOSEOUT} Recheck signed Inbox after handback."
+            f"Read the brief and checkpoint. Complete your assigned part and verify it. "
+            f"{SUBAGENT_REPORT} {_WORKER_CLOSEOUT} After Collect, the lead continues the parent’s next runnable step."
         ),
     },
     NEXT_ACTION: {
@@ -244,14 +246,16 @@ _PROMPTS = {
     GOAL_ADVANCE: {
         "prompt": (
             "Open the offered Goal and choose the next action that helps meet its completion check. "
-            "Do the work you can complete within this run. Record what changed, the supporting evidence, "
-            "and the next step or blocker."
+            "Complete that action and verify the result. Link any remaining work to its owner and return trigger. "
+            "Continue authorized work while the run permits."
         ),
     },
     GOAL_REVIEW: {
         "prompt": (
             "Check signed Taskboard Inbox and finish higher-priority tickets or record their blockers. "
             "Open the offered goal and compare its completion check, deadline, evidence, and remaining work. "
+            "During daily review, compare recent decisions and Feedback with delivered behavior. "
+            "Trace missed requirements to their sources and assign each gap a check and an owner. "
             f"{GOAL_FOLLOW_UP_GUIDANCE} "
             "Complete the exact Review with an On track or At risk assessment, reason, and next action. "
             "Name the next owner and link the evidence. Pending Done means an overdue Goal still needs its first Review. "
@@ -271,7 +275,8 @@ _PROMPTS = {
     "checkpoint": {
         "prompt": dedent("""
             At pickup, read the ticket's objective, current handoff, and relevant Activity.
-            Check the linked evidence or wait condition before continuing.
+            Check the linked evidence or wait condition. Act on the next authorized
+            step. Keep an explicit plan-only request scoped to the plan.
 
             Record a Checkpoint in Activity when you make a meaningful discovery,
             even if you keep working. Lead with what you learned. Include evidence,
@@ -317,6 +322,18 @@ _PROMPTS = {
             unverified or remaining work. Keep the ticket open if work needed to meet
             its acceptance criteria remains. Record the blocker and an actionable next
             step or named wait. Say who can act or when to recheck.
+
+            For Feedback on a ticket or Goal, verify each author's identity and access.
+            Send the author an FYI on the original record. Explain what changed,
+            what you verified and what remains open. Link the result or follow-up.
+            Distinguish a merge from verified deployment. Explain any decline or
+            deferral and give the next check when applicable.
+
+            Keep responses private to each author. Check Sent requests first.
+            Taskboard allows one pending FYI per ticket. Edit only your own pending
+            FYI to the same author, preserving earlier updates. If another FYI is
+            pending, track the outstanding reply and recheck after acknowledgment.
+            Verify the saved recipient, message and link before reporting delivery.
 
             For delegated work, read the exact saved run after a callback or restart.
             Verify the Report and evidence, then record Collect for the reviewed result.

@@ -36,7 +36,7 @@ import tasks_codex_usage
 import tasks_attachments
 from taskboard_server import (
     attachment_routes, board_watcher_config, hourly_alerts, inbox_preview, notification_plan, public_knowledge,
-    runtime_stage_sample, shared_asks, unified_inbox,
+    runtime_stage_sample, shared_asks, team_briefing, unified_inbox,
 )
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -154,7 +154,7 @@ FRONTEND_BUILD_HELP = "Run pnpm install --frozen-lockfile and pnpm run build in 
 LOCAL_ADDRESS = "127.0.0.1"
 PORTAL_TOKEN_HEADER = "HTTP_X_PORTAL_UPSTREAM_TOKEN"
 SAVED_PROFILE_READS = {
-    "task", "report_overview", "report_request_log", "raft_action_task", "raft_action_reports-summary",
+    "task", "team_briefing_read", "report_overview", "report_request_log", "raft_action_task", "raft_action_reports-summary",
     "notification_shared_asks", "raft_action_shared-asks", "notification_team_asks", "raft_action_team-asks",
 }
 ADVANCES = frozenset({
@@ -5272,6 +5272,16 @@ def create_app(
         for item in result["items"]:
             item["owner_profile"] = owners.get(item["owner"])
         return result
+
+    @app.get("/api/v1/team-briefing")
+    def team_briefing_read():
+        actor = current_actor()
+        with tasks_storage.read(db()):
+            result = team_briefing.read(
+                query(), project_scope(request.args), ledger.timestamp(),
+                can_answer=can_resolve_ticket_request(actor),
+            )
+        return result, {"Cache-Control": "no-store"}
 
     @app.get("/api/v1/overview")
     def overview():

@@ -1546,10 +1546,11 @@ class BoardQueries:
             after = f" WHERE ({pickup_order}) > (?, ?, ?)"
             event_position = -event_id if rank == 1 and not legacy_ready_order else event_id
             cursor = (ledger.PRIORITIES.index(priority_name), rank, event_position)
-        return self.db.execute(
-            f"SELECT * FROM ({ranked}) AS ranked{after} ORDER BY {pickup_order} LIMIT ?",
-            (cutoff, at, *args, *cursor, limit + 1),
-        ).fetchall()
+        ordered = f"SELECT * FROM ({ranked}) AS ranked{after} ORDER BY {pickup_order}"
+        bindings = (cutoff, at, *args, *cursor)
+        if limit is None:
+            return self.db.execute(ordered, bindings)
+        return self.db.execute(ordered + " LIMIT ?", (*bindings, limit + 1)).fetchall()
 
     def tasks(self, *, state=None, dri=None, waiting_on=None, before=None, limit=20, now=False,
               decided_by=None, search=None, priority_order=False, review_due=None, project=None, tag=None,
