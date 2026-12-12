@@ -691,6 +691,52 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_backfill_rollback(test, board, restart, engine):
+    owner, _ = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Preserve historical Activity", "step": "Check the receipt."})
+    historical = {"id": "T-1", "kind": "checkpoint", "note": "Recovered evidence",
+                  "occurred_at": "2025-06-01T00:00:00Z", "source_url": "https://example.test/evidence",
+                  "request_key": "fixture:historical-receipt"}
+    receipt = board.action(owner, "backfill-activity", historical)
+    test.assertEqual(migrate(engine)["recorded_revision"], REPORT_INDEXES)
+    revision = "0013_backfill_key"
+    with engine.begin() as connection:
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :rev"), {"rev": revision})
+
+    report = {"target_revision": REPORT_INDEXES, "recorded_revision": revision, "recognized_revision": revision}
+    for policy in ("auto", "validate-only"):
+        reader, _ = board.login(restart(schema_startup=policy), "Avery")
+        test.assertEqual(board.action(reader, "backfill-activity", historical), receipt)
+    test.assertEqual(restart(schema_operation="check"), report)
+    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": revision})
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
+
+    expected = "CREATE UNIQUE INDEX events_backfill_key ON events (task_id, actor, backfill_key) WHERE backfill"
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_backfill_key")
+    for definition in (None, expected.replace("UNIQUE ", ""), expected.replace("task_id, actor", "actor, task_id"),
+                       expected.replace("WHERE backfill", "WHERE NOT backfill"), expected.partition(" WHERE")[0]):
+        if definition:
+            with engine.begin() as connection:
+                connection.exec_driver_sql(definition)
+        for policy in ("auto", "validate-only"):
+            with test.assertRaisesRegex(ValueError, "requires the exact events_backfill_key index"):
+                restart(schema_startup=policy)
+        with engine.begin() as connection:
+            test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
+                             revision)
+            if definition:
+                connection.exec_driver_sql("DROP INDEX events_backfill_key")
+            else:
+                test.assertIsNone(migrations.index_definition(connection, "events", "events_backfill_key", unique=True))
+    with engine.begin() as connection:
+        connection.exec_driver_sql(expected)
+        connection.exec_driver_sql("DROP INDEX events_presence_time")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_presence_time index"):
+            restart(schema_startup=policy)
+
+
 def replay_relationship_successor(test, restart, engine):
     import tasks_relationships
     from tasks_storage import postgres_ddl
@@ -1066,6 +1112,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True, **options)
 
         replay_report_index_migration(self, self.board, restart, self.engine)
+
+    def test_sqlite_preserves_the_backfill_successor(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_backfill_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_installs_the_review_recipient_index(self):
         def restart(**options):

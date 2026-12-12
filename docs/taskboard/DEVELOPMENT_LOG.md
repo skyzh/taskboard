@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12 · Historical Activity rollback.** This release still targets 0012. Check that the [rollback build](operators/DATABASE-MIGRATIONS.md) preserves the 0013 receipt and returns the original Activity entry on retry before upgrading.
+
 - **December 12, 12:00–18:00 UTC · Sender diagnostics.** Operators can [measure normal shared scheduling](../../tools/release/README.md#measure-normal-shared-scheduling) after updating the separate sender. Counters default to off. For an approved run, verify the private status totals and PID. Existing delivery settings and journals carry over.
 
 - **December 12 · Reports indexes.** Revision 0012 installs or adopts the presence index on both databases and the outcome index on SQLite. The 0011 rollback build retained both signed tickets and the upgraded receipt in rehearsal. Verify the [rollback target](operators/DATABASE-MIGRATIONS.md) and backup before rollout.
