@@ -8,7 +8,7 @@ import tasks_core as ledger
 import tasks_profiles as profiles
 import tasks_projects as projects
 from tasks_queries import INBOX_READY_CLAIM_FILTER, pacific_day
-from taskboard_server import shared_asks
+from taskboard_server import shared_asks, team_delivery
 
 
 MAX_OWNERS = 100
@@ -85,6 +85,7 @@ def read(board, project, at, *, can_answer):
     if project is not None and projects.archived_at(board.db, project) is not None:
         return result
 
+    result["delivery"] = team_delivery.read(board, current, args, now, MAX_SECTION)
     releases = defaultdict(list)
     waits = {edge["source"]["key"]: edge for edge in board.dependency_edges(project)["items"]
              if edge["source"]["state"] == "waiting"}

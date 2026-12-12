@@ -218,12 +218,12 @@ def _join_board_wide(db, state, enrolled, saved, ledger):
                 )
 
 
-def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_inbox=False, recovery_profile=None):
+def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_inbox=False, recovery_profile=None, scan=None):
     if build:
         with write(db):
             agent_delivery.report(db, owner, enrollment["revision"], revision=build,
                                   state=observed_state, observed_at=_observed_at(), quiet_inbox=quiet_inbox,
-                                  recovery_profile=recovery_profile)
+                                  recovery_profile=recovery_profile, scan=scan)
 
 
 def _backlog_settings(db, project):
@@ -303,6 +303,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                     gate.reset()
                                     grant.invalidate()
                                     next_readback = 0
+                                    sender.inbox_batch.scan = None
                                     sender.enrollment_revision = enrollment["revision"]
                                     last_enrollment = enrollment
                             if enrollment is not None and enrollment["mechanism"] == "off":
@@ -331,6 +332,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                     db, saved["owner"], enrollment, read_build(), observed_state,
                                     quiet_inbox=enrolled.app_delivery == "inbox",
                                     recovery_profile=enrolled.recovery_profile,
+                                    scan=sender.inbox_batch.scan if observed_state == "running" else None,
                                 )
                                 next_readback = monotonic() + 30
                             # A skip follows a settled poll. This scope holds the

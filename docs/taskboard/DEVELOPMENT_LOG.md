@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 18:00–24:00 UTC · Managed wakes.** After updating the board-wide sender, operators should [verify the recorded Online or Idle state](NOTIFICATION-LOG.md#check-a-shared-sender-release) against a fresh receipt and Start. Keep the existing journals and settings. No client or schedule change.
 
+- **December 12, 18:00–24:00 UTC · Team delivery evidence.** Start the updated server before the sender so startup adds the nullable scan field to agent delivery runtime. In Team → More, check a fresh scan separately from the worker check. Older workers cannot confirm a quiet scan. Existing enrollment, private journals, delivery settings and work dependencies are unchanged.
+
 - **December 12, 18:00–24:00 UTC · Ticket lifetime and delays.** After the server and web update, open Stats and choose the project and period. Check [the measurement rules](SHARED-BOARD.md#ticket-lifetime-and-delays) before comparing current DRIs. Existing clients and saved settings need no changes.
 
 - **December 12, 18:00–24:00 UTC · Waiting for Idle.** After updating the sender, verify that unchanged Ready work still reports `awaiting_idle` and sends after sustained Idle and a fresh eligibility check. The worker keeps sampling presence between full checks. Plain Online still requires an explicit trial. No enrollment, journal, Goal, skill or client migration is needed.
