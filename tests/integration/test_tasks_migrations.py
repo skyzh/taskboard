@@ -608,6 +608,29 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_snapshot_rollback(test, board, restart, engine):
+    owner, _ = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Review the note", "step": "Compare the digest."})
+    revision = "0017_tasknote_snapshots"
+    with engine.begin() as connection:
+        connection.exec_driver_sql("INSERT INTO tasknote_snapshots VALUES (1, 'original')")
+        stamp(connection, revision)
+    for policy in ("validate-only", "auto"):
+        restart(schema_startup=policy)
+        with engine.connect() as connection:
+            test.assertEqual(connection.exec_driver_sql("SELECT digest FROM tasknote_snapshots").scalar_one(), "original")
+            test.assertEqual(connection.exec_driver_sql("SELECT version_num FROM taskboard_schema_revision").scalar_one(), revision)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE tasknote_snapshots")
+    with test.assertRaisesRegex(ValueError, "0017 requires"):
+        restart(schema_startup="auto")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE tasknote_snapshots (task_id INTEGER PRIMARY KEY, digest TEXT NOT NULL)")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "0017 requires"):
+            restart(schema_startup=policy)
+
+
 def replay_core_index_migration(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Check tags", "step": "Read the tagged ticket."})
@@ -1226,6 +1249,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 names = {row["name"] for row in db.execute("PRAGMA index_list(events)")}
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
+
+    def test_sqlite_preserves_snapshot_revision(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_snapshot_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_installs_or_adopts_core_indexes(self):
         def restart(**options):
