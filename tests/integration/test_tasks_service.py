@@ -12529,6 +12529,21 @@ class TasksServiceTest(BackendTestCase):
         self.action(avery, "advance-task", {"id": "T-2", "transition": "done", "note": "Everyone has the release."})
         self.assertEqual(self.call(avery, ticket).json["task"]["dri"], avery_id)
 
+    def test_signed_fyi_requires_owner_and_replays_one_receipt(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        _, recipient = self.login(app, "Sam")
+        self.action(owner, "create-task", {"title": "Inspect a sample", "step": "Review the fixture."})
+        draft = {"id": "T-1", "intent": "fyi", "recipient": recipient,
+                 "request_key": "fixture-fyi", "reason": "Check the sample chart."}
+        denial = self.action(peer, "raise-attention", draft, status=403)
+        self.assertEqual(denial["error"], "Only the task owner can raise an attention request.")
+        receipt = self.action(owner, "raise-attention", draft)
+        self.assertEqual(self.action(owner, "raise-attention", draft), receipt)
+        with closing(self.connect()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM attention_requests").fetchone()[0], 1)
+
     def test_nonblocking_ask_and_fyi_keep_the_explicit_sender_intent(self):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
