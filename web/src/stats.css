@@ -184,7 +184,7 @@
 }
 .stats-table th:first-child { text-align: left; }
 .stats-table tbody th { font-weight: 500; overflow-wrap: anywhere; }
-.stats-delivery-latency :is(th[scope="col"], td) { white-space: nowrap; }
+.stats-delivery-latency :is(th[scope="col"], td:not([colspan])) { white-space: nowrap; }
 .stats-delivery-latency-group th { padding-block-start: .65rem; }
 .stats-delivery-latency-group .stats-note { margin: .1rem 0 0; }
 .stats-task-breakdown { container-type: inline-size; }

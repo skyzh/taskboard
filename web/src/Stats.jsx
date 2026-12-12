@@ -3,7 +3,7 @@ import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, useResource } from './data.js'
 import DeliveryLatency from './DeliveryLatency.jsx'
-import { InlineProfile, LastReported, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState, useSignInHref } from './shared.jsx'
+import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState, useSignInHref } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 import RuntimeTimeline from './RuntimeTimeline.jsx'
 import ReporterHealth from './ReporterHealth.jsx'
@@ -437,7 +437,7 @@ function Breakdown({ activity }) {
                 <tr key={row.id} role="row">
                   <th scope="row"><TaskLink id={row.id} reference={row.key} title={row.title} /></th>
                   <td>{row.events}</td>
-                  <td>{row.state ? <><Status state={taskState(row)} /> <LastReported task={row} /></> : 'Unavailable'}</td>
+                  <td>{row.state ? <Status state={taskState(row)} /> : 'Unavailable'}</td>
                 </tr>
               ))}
             </tbody>
@@ -629,10 +629,9 @@ export default function Stats({ revision, period = 'day', project, statsResource
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
-          {data.shared_delivery_latency && <DeliveryLatency groups={data.shared_delivery_latency.groups} shared />}
-          {data.delivery_latency && <DeliveryLatency
-            groups={data.delivery_latency.groups} showScope={Boolean(data.shared_delivery_latency)}
-          />}
+          {(data.shared_delivery_latency || data.delivery_latency) && (
+            <DeliveryLatency shared={data.shared_delivery_latency} scoped={data.delivery_latency} />
+          )}
           {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={runtimeBucketSeconds[data.period ?? period]} />}
           {data.reporter_health && <ReporterHealth health={data.reporter_health} showProject={!project} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
