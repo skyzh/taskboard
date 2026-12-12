@@ -1,5 +1,6 @@
 """Exercise managed Ready and goal delivery against disposable fixtures."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -656,6 +657,7 @@ class ManagedSenderTest(unittest.TestCase):
         lock = Lock()
         self.provider.on_event = lambda body: (429, {"error": "fixture_limit"}, {"Retry-After": "120"})
 
+        first_attempted = Event()
         waiting_for_sign_in = Event()
 
         def initialize_fresh(*args, **kwargs):
@@ -675,7 +677,6 @@ class ManagedSenderTest(unittest.TestCase):
                 return {"commit": None} if board_wide and metadata_reads == 1 else release_info(path)
 
             def transport(request):
-                nonlocal other_client, other_owner, second_key, second_task
                 route = urlsplit(request.full_url).path.rsplit("/", 1)[-1]
                 with lock:
                     if route == "agent":
@@ -685,11 +686,8 @@ class ManagedSenderTest(unittest.TestCase):
                     result = provider(request)
                     if route == "agent-events":
                         seen[recipient] = seen.get(recipient, 0) + 1
-                        if board_wide and recipient == self.identity.subject and len(seen) == 1:
-                            self.assertTrue(waiting_for_sign_in.wait(1))
-                            self.assertFalse(second_state.exists())
-                            other_client, other_owner = self.service.login(app, "Blake")
-                            second_key, second_task = create_other_work(other_client)
+                        if recipient == self.identity.subject:
+                            first_attempted.set()
                         if len(seen) == 2:
                             stop.set()
                     return result
@@ -709,13 +707,19 @@ class ManagedSenderTest(unittest.TestCase):
                       credential, transport=transport)
 
         stop = Event()
-        timer = Timer(3, stop.set)
-        timer.start()
-        try:
-            run_service(stop)
-        finally:
-            timer.cancel()
-            timer.join()
+        # Worker failures become service status. Keep fixture assertions on the test thread.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            service = executor.submit(run_service, stop)
+            try:
+                if board_wide:
+                    self.assertTrue(first_attempted.wait(10), "First sender never attempted delivery")
+                    self.assertTrue(waiting_for_sign_in.wait(10), "Second sender never requested sign-in")
+                    self.assertFalse(second_state.exists())
+                    other_client, other_owner = self.service.login(app, "Blake")
+                    second_key, second_task = create_other_work(other_client)
+                service.result(timeout=10)
+            finally:
+                stop.set()
         self.assertEqual(seen, {self.identity.subject: 1, second.subject: 1})
         expected = ([(second_task, "accepted")] if board_wide else
                     [(first_task, "pending"), (second_task, "accepted")])
