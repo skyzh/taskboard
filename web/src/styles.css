@@ -1729,6 +1729,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .activity-source-errors li + li { margin-top: .4rem; }
 .event-ticket { margin-top: .15rem; }
 .event-ticket a { font-weight: var(--weight-emphasis); }
+.feedback-park-reason { overflow-wrap: anywhere; }
 .event-disclosure { margin-top: .2rem; }
 .event-disclosure summary::marker { color: var(--green); }
 .event-summary { display: -webkit-inline-box; vertical-align: top; max-width: calc(100% - 1.2rem); }
