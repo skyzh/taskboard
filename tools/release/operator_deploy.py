@@ -33,6 +33,11 @@ TEMPORARY_HEALTH_FAILURES = {"request_failed", "unexpected_http_502", "unexpecte
 STARTUP_ATTEMPTS = 8
 
 
+def require_operator(config):
+    if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
+        raise ValueError("Run under the existing authorized Taskboard service account.")
+
+
 def deployment_layout(data):
     current = Path(data["current"]).absolute()
     return ReleaseLayout(
@@ -283,8 +288,7 @@ def project_checked_main(config, layout, commit, activity_url, python, run, *, a
 def run_config(config, record, run=subprocess.run, *, checked_main=None, candidate=None, base=None,
                activity_url=None, read_state=False, source=None, restore_selected_slot=False,
                attempt=None, preflight=None, decision_answer=None):
-    if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
-        raise ValueError("Run under the existing authorized Taskboard service account.")
+    require_operator(config)
     layout = deployment_layout(config)
     python = config.get("python", sys.executable)
     if restore_selected_slot:
@@ -363,8 +367,7 @@ def main():
     try:
         config = read_operator_config(args.config)
         if args.run_notification_worker:
-            if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
-                raise ValueError("Run under the existing authorized Taskboard service account.")
+            require_operator(config)
             exec_notification_worker(config, deployment_layout(config), *args.run_notification_worker,
                                      worker_pin=args.notification_worker_pin)
             return 0

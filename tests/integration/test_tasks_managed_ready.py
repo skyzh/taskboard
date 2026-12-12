@@ -1036,6 +1036,16 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(self.calls(), ["agent", "token"])
         self.assertEqual(self.outcomes(), [(ready, "pending")])
 
+    def test_changed_journal_owner_prevents_delivery_before_transport(self):
+        self.baseline()
+        event = self.create()["event"]
+        with locked_state(self.state, self.ledger) as state, state:
+            state.execute("UPDATE sender SET owner = 'another-owner' WHERE singleton = 1")
+        with self.assertRaisesRegex(ValueError, "Managed Ready sender scope changed"):
+            self.tick()
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.outcomes(), [(event, "pending")])
+
     def test_reopens_state_after_lost_reply_and_uses_the_same_event_id(self):
         old = self.create()
         self.assertGreaterEqual(self.baseline(), old["event"])

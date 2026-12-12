@@ -21,7 +21,7 @@ from time import monotonic
 from raft_auth import Identity
 from taskboard_server.managed_ready import (
     IDLE_RECOVERY_PROFILES, ManagedReadySender, OnlineReadyTrial, SAMPLED_STATE_BY_PROJECT, SampledIdleGate,
-    SenderScope, initialize,
+    SenderScope, initialize, saved_binding,
 )
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant, http_json
 from taskboard_server.managed_ready_operator import (
@@ -257,9 +257,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 return
             saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
             with read(db):
-                if saved is None or scope.binding(db) != tuple(saved[key] for key in (
-                    "ledger", "board", "server", "recipient", "owner", "app",
-                )):
+                if saved is None or scope.binding(db) != saved_binding(saved):
                     raise ValueError("Provide initialized state for the exact enrolled recipient.")
             if saved["stopped"] in _INACTIVE:
                 report(saved["stopped"])

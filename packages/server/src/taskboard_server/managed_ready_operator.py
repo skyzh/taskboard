@@ -15,7 +15,9 @@ from threading import Event
 from time import monotonic
 
 from raft_auth import Identity
-from taskboard_server.managed_ready import SAMPLED_STATE_BY_PROJECT, ManagedReadySender, SampledIdleGate, SenderScope, initialize
+from taskboard_server.managed_ready import (
+    SAMPLED_STATE_BY_PROJECT, ManagedReadySender, SampledIdleGate, SenderScope, initialize, saved_binding,
+)
 from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant, http_json
 from taskboard_server.ready_command import ReadyCommand
 from taskboard_server.ready_signal import connect
@@ -151,9 +153,7 @@ def _operator_delivery_status(db, state, scope, *, resume):
     _check_run_mode(state, None, sampled=True, scope=scope)
     saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
     with (write(db) if resume else read(db)):
-        if ring1.private(db, scope.project) or scope.subscription(db) != tuple(saved[key] for key in (
-            "ledger", "board", "server", "recipient", "owner", "app", "subscription",
-        )):
+        if ring1.private(db, scope.project) or scope.subscription(db) != (*saved_binding(saved), saved["subscription"]):
             raise ValueError("Use the current approved sender scope.")
         owner = saved["owner"]
         at = app_wake_activity.observation_at()

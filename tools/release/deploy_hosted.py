@@ -23,7 +23,7 @@ from github_main import (
 )
 from hosted_compatibility import public_compatibility_proof
 from local_queue import queue_lock, write_json
-from operator_deploy import RETRY_ATTEMPT, deployment_layout, read_operator_config, run_config
+from operator_deploy import RETRY_ATTEMPT, deployment_layout, read_operator_config, require_operator, run_config
 from qualify_public_ci import NODE_VERSION
 from queue_provenance import GIT_COMMIT, SHA256
 from release_compatibility import run_matrix, verify_policy_receipt
@@ -89,8 +89,7 @@ def save_running_release(layout, evidence, outcome):
 def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commit, operate=run_config,
                 retry_commit=None, attempt=None, reuse_public_proof=False, trust_protected_merge=False,
                 decision_answer=None, newest_checked_main=False):
-    if type(config.get("operator_uid")) is not int or config["operator_uid"] != os.getuid():
-        raise ValueError("Run under the existing authorized Taskboard service account.")
+    require_operator(config)
     if (retry_commit is None) != (attempt is None) or (attempt is not None and (
         GIT_COMMIT.fullmatch(retry_commit) is None or RETRY_ATTEMPT.fullmatch(attempt) is None
     )):
