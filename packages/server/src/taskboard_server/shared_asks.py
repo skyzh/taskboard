@@ -11,7 +11,7 @@ KINDS = ("question", "decision")
 
 
 def listing(board, *, project, kind, request_id, before, limit, count, open_recipient=None):
-    scope, scope_args = board.project_visibility("tasks.project_prefix")
+    scope, scope_args = board.project_visibility("tasks.project_prefix", active_only=open_recipient is not None)
     blocked_scope, blocked_args = board.project_visibility("blocked.project_prefix")
     current, current_args = board.current_visible_tasks()
     request_visible = activity_deletions.visible_sql(board.db, "original.id")

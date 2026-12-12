@@ -3,10 +3,11 @@
 from collections import Counter, defaultdict
 from datetime import datetime
 
+import tasks_activity_deletions as deletions
 import tasks_core as ledger
 import tasks_profiles as profiles
 import tasks_projects as projects
-from tasks_queries import INBOX_READY_CLAIM_FILTER
+from tasks_queries import INBOX_READY_CLAIM_FILTER, pacific_day
 from taskboard_server import shared_asks
 
 
@@ -33,11 +34,43 @@ def _actions(board, project, at, current, args):
         lane = lanes[row["dri"]]
         if len(lane) < 2:
             lane.append(row)
+    # Standalone reviews and submitted reports precede active work. Peer
+    # reviews already have their own Inbox ticket and must not appear twice.
+    for run in board.db.execute(f"""
+            WITH current AS ({current})
+            SELECT current.*, worker_runs.worker, worker_runs.status AS run_status
+            FROM worker_runs JOIN current ON current.id = worker_runs.task_id
+            WHERE current.display_state <> 'closed'
+              AND ((worker_runs.role = 'review' AND worker_runs.status IN ('planned', 'running'))
+                   OR worker_runs.status = 'reported')
+              AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)
+            ORDER BY CASE WHEN worker_runs.status = 'reported' THEN 1 ELSE 0 END, worker_runs.id DESC
+            """, args):
+        report = run["run_status"] == "reported"
+        owner = run["dri"] if report else run["worker"]
+        if owner and len(lanes[owner]) < 2:
+            lanes[owner].append({**dict(run), "dri": owner, "state": "report" if report else "review"})
     for row in board.db.execute(current + f""" AND events.state = 'in_progress' AND tasks.dri <> ''
             AND NOT {board.active_exploration_sql("tasks")} ORDER BY events.id DESC""", args):
         lane = lanes[row["dri"]]
         if len(lane) < 2:
             lane.append(row)
+    # Due rechecks precede the signed viewer’s ordinary lanes. Do not infer
+    # private reminders from other owners’ tickets or expose their deferrals.
+    if board.principal:
+        owner = board.principal
+        rechecks = board.requested_asks(
+            owner, project=project, today=pacific_day(at), now=at, due_only=True,
+            all_due=True, feedback_only=bool(lanes.get(owner)),
+        )
+        pending = []
+        for ask in rechecks[:2]:
+            task_id = projects.resolve(board.db, ask["ticket"])
+            row = board.db.execute(current + " AND tasks.id = ?", (*args, task_id)).fetchone()
+            if row:
+                pending.append({**dict(row), "state": "recheck", "dri": owner})
+        if pending:
+            lanes[owner] = (pending + lanes[owner])[:2]
     return lanes
 
 
@@ -112,7 +145,16 @@ def read(board, project, at, *, can_answer):
     ordered = sorted(lanes, key=lambda owner: (ranks[owner], owner))
     if len(ordered) > MAX_OWNERS:
         result["partial"] = True
-    people = profiles.visible_by_keys(board.db, ordered[:MAX_OWNERS], board.base)
+    sections = ("decisions", "questions", "timed", "conditional")
+    owner_keys = {item["owner"] for section in sections for item in result[section] if item["owner"]}
+    owner_keys.update(ordered[:MAX_OWNERS])
+    people = profiles.visible_by_keys(board.db, owner_keys, board.base)
+    for section in sections:
+        for item in result[section]:
+            item["owner_profile"] = people.get(item["owner"])
+    deleted = deletions.deleted_ids(board.db, (
+        row["event_id"] for owner in ordered[:MAX_OWNERS] for row in lanes[owner]
+    ))
 
     def action(row, first):
         key, owner = projects.row_reference(row), row["dri"]
@@ -124,10 +166,18 @@ def read(board, project, at, *, can_answer):
             reasons.append("Overdue")
         if links["release_count"]:
             reasons.append(f"Unblocks {links['release_count']}")
-        reasons.append("Ready since " + row["at"] if row["state"] == "ready" else "In progress")
-        step = "Review the decision" if row["current_action"] == "decide" else ledger.current_summary(row)[1]
+        ready = row["state"] == "ready"
+        step = {"recheck": "Recheck the request", "report": "Collect the worker report", "review": "Review the assigned work"}.get(row["state"])
+        if step:
+            reasons.append(step)
+        else:
+            reasons.append("Ready" if ready else "In progress")
+            step = "Review the decision" if row["current_action"] == "decide" else ledger.current_summary(row)[1]
+            if row["event_id"] in deleted:
+                step = ""
         return {"ticket": key, "title": row["title"], "owner": owner, "owner_profile": people.get(owner),
-                "step": step, "reason": " · ".join(reasons), **links, "order_unset": first and ties[ranks[owner]] > 1}
+                "step": step, "ready_since": row["at"] if ready else None,
+                "reason": " · ".join(reasons), **links, "order_unset": first and ties[ranks[owner]] > 1}
 
     for owner in ordered[:MAX_OWNERS]:
         rows = lanes[owner]

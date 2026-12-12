@@ -93,3 +93,21 @@ class TeamBriefingTest(service.BackendTestCase):
             self.assertNotIn("Restricted", str(result))
             self.assertEqual([row["ticket"] for row in result["actions"]], [public])
         self.fixture.call(self.first, PATH, query_string={"project": "T", "scope": "all"}, status=400)
+
+    def test_review_precedes_active_and_deleted_steps_stay_hidden(self):
+        ticket = self.create(self.first, "Review this")
+        self.advance(ticket, "start")
+        event = self.action(self.first, "task", query_string={"id": ticket})["task"]["event_id"]
+        self.action(self.first, "delete-activity", {"id": ticket, "event": event})
+        self.assertNotIn("Check the decision.", str(self.read(self.second)))
+        self.action(self.first, "delegate", {
+            "id": ticket, "worker": self.other, "role": "review", "brief": "Review the sample.",
+        })
+        active = self.create(self.second, "Another task")
+        self.action(self.second, "advance-task", {"id": active, "transition": "start", "note": "In progress."})
+        expected = self.action(self.second, "my-next", query_string={"project": "T"})["ranked_items"]
+        self.assertEqual([item["key"] for item in expected[:2]], [ticket, active])
+        for viewer in (self.first, self.second, self.app.test_client()):
+            lane = next(item for item in self.read(viewer)["owners"] if item["owner"] == self.other)
+            self.assertEqual([lane[key]["ticket"] for key in ("now", "next")], [ticket, active])
+            self.assertIsNone(lane["now"]["ready_since"])
