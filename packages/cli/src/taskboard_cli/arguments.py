@@ -1064,7 +1064,10 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         command.add_argument("--by", type=nonblank)
         if action == "delegate":
             command.add_argument("id", type=task_id)
-            command.add_argument("worker", type=nonblank)
+            command.add_argument("worker", type=nonblank,
+                                 help="Signed worker, or the public runtime handle when using --subagent.")
+            command.add_argument("--subagent", action="store_true",
+                                 help="Register your already launched child under your signed identity and record Start.")
             command.add_argument("brief", type=nonblank)
             command.add_argument("--role", required=True, choices=("build", "review"))
             command.add_argument("--effort", type=nonblank, default="high")
@@ -1267,8 +1270,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Use --stamp-review when creating or refreshing a peer request.")
         if args.manual_review is not None and args.change not in ("create", "result"):
             parser.error("Use --manual-review when opening, refreshing, or returning a manual PR review.")
-    if args.command == "worker-start" and args.subagent and args.mode != "shared":
-        parser.error("Use --shared worker-start --subagent to verify the launcher.")
+    if args.command in ("delegate", "worker-start") and args.subagent and args.mode != "shared":
+        parser.error(f"Use --shared {args.command} --subagent to verify the launcher.")
     if args.command == "log" and args.wait_review_key is not None and (args.mode != "shared" or not args.checkpoint):
         parser.error("Use --shared log --checkpoint to record a signed wait review.")
     if args.command == "capabilities" and args.mode != "shared":

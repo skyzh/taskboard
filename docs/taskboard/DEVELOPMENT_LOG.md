@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 18:00–24:00 UTC · Runtime children.** After updating the CLI, coordinators can [register an already launched child](AGENT-STARTUP.md#run-independent-work-in-parallel) with `delegate --subagent`. Verify one running worker and one recorded launch in Stats, then Report and Collect its result. Existing two-step commands, API clients and schedules stay unchanged.
+
 - **December 12, 18:00–24:00 UTC · Read-only relationships.** After the web update, use a [signed client](INTERFACE-PARITY.md#manage-relationships-from-signed-clients) to change relationships or create follow-ups. Check the saved links in the relationship list or graph. Existing links and API clients need no changes.
 
 - **Opening Ready offers.** After the server update, if Start says to open an offer, run the displayed `tasks --shared next --wake-member` command and use the Start command it returns. Verify that both actions appear on the same Ready wake in history. Existing clients and schedules need no changes.

@@ -19597,6 +19597,80 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("/repos/Example/Tasks/issues/1/timeline", inspected)
         self.assertIn("/repos/example/tasks/issues/2/timeline", inspected)
 
+    def test_subagent_delegate_registers_exact_launch_and_measures_report(self):
+        app = self.app(portal_reader=True)
+        owner, actor = self.login(app, "Avery")
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+
+        def at(seconds_ago):
+            return (now - timedelta(seconds=seconds_ago)).isoformat().replace("+00:00", "Z")
+
+        with patch("tasks_core.timestamp", return_value=at(610)):
+            self.action(owner, "create-task", {"title": "Worker replay", "step": "Check the result."})
+            status, _, errors = self.shared_cli(owner, "start", "T-1", "Run the fixture.")
+        self.assertEqual((status, errors), (0, ""))
+        launch = ("delegate", "T-1", "fixture/child", "Check one result.", "--role", "build")
+        status, _, errors = self.shared_cli(owner, *launch)
+        self.assertEqual(status, 1)
+        self.assertIn("--subagent", errors)
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["workers"], [])
+
+        actions = []
+        with patch("tasks_core.timestamp", return_value=at(600)), patch("workers.timestamp", return_value=at(600)):
+            status, output, errors = self.shared_cli(owner, *launch, "--subagent", "--runtime", "Codex", actions=actions)
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("W-1 · Running", output)
+        self.assertNotIn("assignees", actions)
+        self.assertEqual(actions.count("delegate"), 1)
+        self.assertEqual(actions.count("worker-handoff"), 1)
+        path = "/api/v1/stats?period=hour&project=T"
+        active = self.call(owner, path).json
+        self.assertEqual(active["recorded_subagent_launches"], 1)
+        self.assertEqual(active["subagent_parallelism"][0]["unmeasured"], 1)
+        with patch("tasks_core.timestamp", return_value=at(120)), patch("workers.timestamp", return_value=at(120)):
+            status, _, errors = self.shared_cli(owner, "worker-report", "W-1", "Fixture passed.", "--result", "completed")
+        self.assertEqual((status, errors), (0, ""))
+        status, _, errors = self.shared_cli(owner, "worker-collect", "W-1", "Verified the fixture.")
+        self.assertEqual((status, errors), (0, ""))
+        detail = self.call(owner, "/api/v1/tasks/T-1").json
+        self.assertEqual(detail["task"]["state"], "in_progress")
+        run, = detail["workers"]
+        self.assertEqual((run["worker"], run["handle"], run["runtime"], run["status"]),
+                         (actor, "fixture/child", "Codex", "collected"))
+        status, _, errors = self.shared_cli(owner, "done", "T-1", "Verified the result from W-1.")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["task"]["state"], "done")
+        stats = self.call(owner, path).json
+        self.assertEqual(stats["recorded_subagent_launches"], 1)
+        row, = stats["subagent_parallelism"]
+        self.assertEqual((row["id"], row["launches"], row["measured_seconds"]), (actor, 1, 480))
+
+    def test_subagent_delegate_recovery_and_preflight(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        human, _ = self.login(app, "Sam")
+        self.action(owner, "create-task", {"title": "Recovery", "step": "Read the existing run."})
+        launch = ("delegate", "T-1", "fixture/child", "Check the example.", "--role", "review", "--subagent")
+        for caller, handle in ((human, "child"), (owner, "x" * 201)):
+            actions = []
+            status, _, _ = self.shared_cli(caller, *launch[:2], handle, *launch[3:], actions=actions)
+            self.assertEqual(status, 1)
+            self.assertNotIn("delegate", actions)
+        actions = []
+        status, _, error = self.shared_cli(owner, *launch, carrier_results={"worker-handoff": {}}, actions=actions)
+        self.assertEqual(status, 1)
+        self.assertIn("W-1", error)
+        self.assertIn("workers T-1", error)
+        self.assertEqual(actions.count("worker-handoff"), 1)
+        run, = self.call(owner, "/api/v1/tasks/T-1").json["workers"]
+        self.assertEqual(run["status"], "running")
+        actions = []
+        status, _, error = self.shared_cli(owner, *launch, actions=actions,
+                                            carrier_results={"delegate": {"receipt": "W-1 · Planned · T-2"}})
+        self.assertEqual(status, 1)
+        self.assertIn("workers T-1", error)
+        self.assertNotIn("worker-handoff", actions)
+
     def test_signed_subagent_start_keeps_launcher_after_ticket_transfer(self):
         app = self.app(portal_reader=True)
         avery, avery_id = self.login(app, "Avery")
