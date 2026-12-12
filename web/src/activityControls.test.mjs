@@ -3987,6 +3987,33 @@ test('a task with no owner shows Unassigned in the queue and detail at any open 
   assert.doesNotMatch(allowed, /Change ownership|#dri=/)
 })
 
+test('Open for feedback composes with list and Kanban scope and suppresses unfiltered counts', () => {
+  const calls = []
+  fixture.resources = {}
+  fixture.pages = { '/tasks': filters => {
+    calls.push(queryPath('/tasks', filters))
+    return { data: { items: [] } }
+  } }
+  for (const layout of ['list', 'kanban']) {
+    for (const allProjects of [false, true]) {
+      fixture.state = [{}, false]
+      const markup = renderToStaticMarkup(React.createElement(WorkQueue, {
+        layout, project: 'T', allProjects, overview: { counts: { done: 18 } },
+        filters: { state: 'done', open_for_feedback: true, dri: 'Avery' }, listStates: ['done'],
+      }))
+      assert.match(markup, /type="checkbox" checked=""\/>Open for feedback/)
+      assert.doesNotMatch(markup, /Done \(18\)/)
+      assert.equal(calls.length, 1)
+      const params = new URLSearchParams(calls.pop().split('?')[1])
+      assert.equal(params.get('open_for_feedback'), 'true')
+      assert.equal(params.get('dri'), 'Avery')
+      assert.equal(params.get('state'), 'done')
+      assert.equal(params.get('project'), allProjects ? null : 'T')
+      assert.equal(params.get('scope'), allProjects ? 'all' : null)
+    }
+  }
+})
+
 test('the Unassigned filter applies to list and Kanban without sending an owner', () => {
   const calls = []
   fixture.pages = { '/tasks': filters => {
