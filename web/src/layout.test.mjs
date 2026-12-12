@@ -54,7 +54,7 @@ before(async () => {
 })
 after(() => vite?.close())
 
-const teamSections = ['in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
+const teamSections = ['briefing-title', 'in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
   'recent-done-title', 'closed-title', 'outcomes-title']
 
 function render(fragment, { welcomeHidden, readResource, ...props } = {}) {
