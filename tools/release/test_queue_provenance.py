@@ -175,9 +175,12 @@ class AuthoritativeFixtureTest(unittest.TestCase):
                 fixture.action(author, "create-task", {"title": title, "step": "Check it."})
 
             def log(client, ticket, details):
-                fixture.action(client, "record-activity", {
-                    "id": ticket, "note": "Fixture release record", "details": json.dumps(details),
-                })
+                payload = {"id": ticket, "note": "Fixture release record", "details": json.dumps(details)}
+                if client is reviewer:
+                    blocked = fixture.action(client, "record-activity", payload, status=409)
+                    self.assertEqual(blocked["code"], "PEER_CONTENT_CONFIRMATION_REQUIRED")
+                    payload.update(force=True, force_reason="Record independent review while Avery retains ownership.")
+                fixture.action(client, "record-activity", payload)
                 return fixture.action(author, "task-activity", query_string={"id": ticket, "limit": 1})["items"][0]
 
             submitted = log(author, "T-1", submission(ticket="T-2", author="wrong"))
