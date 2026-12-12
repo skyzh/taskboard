@@ -438,7 +438,7 @@ class InboxBatchDelivery:
                 ledger.bump_revision(self.db)
             if acceptance == "accepted":
                 app_wake_activity.record_acceptance(self.db, owner, self.project, journal["event_key"], accepted_at)
-                if (lane == "recovery" and presence is not None and presence["gate"] == "idle"
+                if (lane == "recovery" and presence is not None and presence["gate"] in ("idle", "online")
                         and delivery is not None and delivery[1] == "wake"):
                     app_wake_activity.record_idle_recovery(self.db, owner, journal["event_key"], presence["observed_at"])
         with self.state:
@@ -608,7 +608,7 @@ class InboxBatchDelivery:
                 raise _IdleGateClosed
             if not direct:
                 observed = datetime.fromtimestamp(sender.clock(), timezone.utc).isoformat(timespec="microseconds")
-                final_presence = ("online" if online else "idle", observed.replace("+00:00", "Z"))
+                final_presence = (sender.idle_gate.status, observed.replace("+00:00", "Z"))
             preflight()
             with self.state:
                 self.state.execute("UPDATE inbox_batch SET submitted = 1 WHERE singleton = 1")

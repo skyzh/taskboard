@@ -278,6 +278,14 @@ release. Check the service status against the reviewed sender build and the
 signed delivery runtime for each enrolled agent. A temporary local polling
 override ends at replacement. Verify the configured interval on the new build.
 
+In the managed board-wide service, plain Online and explicit Idle both
+qualify for a wake. A regular wake requires 30 seconds in the same eligible
+state and a fresh check at dispatch. Thinking, Working, error, offline,
+unrecognized and failed reads do not qualify. The receipt keeps the actual
+state. Verify it against the signed Start after updating the sender. A
+configured, time-limited Online trial retains its existing restrictions.
+Project-only commands retain their explicit Idle requirement.
+
 With multiple board-wide recipients, workers share routing and deadline hints
 between empty polls. Each recipient keeps its own enrollment, presence sampling,
 journal, final authorization and send. A pending delivery or retry continues
@@ -341,7 +349,7 @@ notices go to quiet Inbox immediately. Working agents can pick them up when
 their runner checks Inbox. The Ready age for an Idle recovery wake is five
 minutes. The existing two-minute eligibility floor applies to stalled work
 already In progress. The sender checks that the cue is still current and the
-recipient is Idle immediately before each recovery wake.
+recipient is Online or Idle immediately before each recovery wake.
 
 The first confirmed recovery wake starts the response window. Recovery can
 send twice more at intervals of at least three minutes. It pauses after
@@ -374,7 +382,7 @@ Acceptance records what the carrier acknowledged. Delivery, Inbox pickup
 and access failures require their own evidence. The pause leaves the queue,
 existing receipts and per-cue retry limits in place.
 
-To restore the previous Idle-gated delivery for scopes that inherit the
+To restore the previous wake delivery for scopes that inherit the
 board-wide default, remove the top-level `"app_delivery": "inbox"` setting
 from the sender configuration and reload the same supervised worker through
 the normal operator procedure. Keep the same release, original sender
@@ -383,8 +391,8 @@ overrides. An already accepted envelope settles under its saved identity.
 After the worker reports its new configuration, the same outstanding
 receipts count immediately for both the sender and Agent management.
 If those receipts trigger a pause, signed work or the existing operator
-resume clears it. Check the first new eligible send after the usual Idle
-gate and verify its receipt alongside the retained Inbox history.
+resume clears it. Check the first new eligible send after the availability
+check and verify its receipt alongside the retained Inbox history.
 
 A newly recorded signed Raft Start, Progress, Done, Wait, Resume, Park or
 goal occurrence completion by that recipient in the same project clears the

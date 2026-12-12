@@ -108,7 +108,7 @@ class AppWakeActivityTest(service.BackendTestCase):
                   "latest_recovery_at": None, "recovery_kind": None}
         self.assertEqual(self.call_operator("delivery-status"), (0, paused))
 
-        grant, idle = Mock(), Mock()
+        grant, idle = Mock(), Mock(status="idle")
         idle.eligible.return_value = True
         for _ in range(2):
             with closing(self.fixture.connect()) as db, locked_state(self.state, self.ledger) as state:
@@ -175,7 +175,7 @@ class AppWakeActivityTest(service.BackendTestCase):
         for _ in range(2):
             self.assertEqual(self.send(self.add(self.avery), accepted), "accepted")
         members = [self.add(self.avery) for _ in range(2)]
-        grant, idle = Mock(), Mock()
+        grant, idle = Mock(), Mock(status="idle")
         grant.token.return_value = self.recipient.access_token
         grant.event_transport.return_value = (202, {"status": "queued"})
         grant.retry_delay.return_value = 0
@@ -208,7 +208,7 @@ class AppWakeActivityTest(service.BackendTestCase):
 
     def exercise_late_batch_settlement(self, *, same_second, legacy=False):
         members = [self.add(self.avery) for _ in range(2)]
-        grant, idle = Mock(), Mock()
+        grant, idle = Mock(), Mock(status="idle")
         grant.token.return_value = self.recipient.access_token
         grant.event_transport.return_value = (202, {"status": "queued"})
         grant.retry_delay.return_value = 0
