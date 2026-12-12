@@ -8,7 +8,7 @@ import tasks_core as ledger
 import tasks_profiles as profiles
 import tasks_projects as projects
 from tasks_queries import INBOX_READY_CLAIM_FILTER, pacific_day
-from taskboard_server import shared_asks, team_delivery
+from taskboard_server import shared_asks, team_delivery, team_handoffs
 
 
 MAX_OWNERS = 100
@@ -74,7 +74,7 @@ def _actions(board, project, at, current, args):
     return lanes
 
 
-def read(board, project, at, *, can_answer):
+def read(board, project, at, *, can_answer, enrollments=None, roster=None):
     now = datetime.fromisoformat(at)
     current, args = board.current_visible_tasks(active_only=True)
     if project is not None:
@@ -123,14 +123,18 @@ def read(board, project, at, *, can_answer):
         for item in result[section]:
             item.update(linked(item["ticket"]))
 
-    if can_answer:
+    needs = {"status": "available" if can_answer and board.principal else "unknown", "items": [], "partial": False}
+    result["needs_you"] = needs
+    if can_answer and board.principal:
         for kind in ("decision", "question"):
             page = shared_asks.listing(board, project=project, kind=kind, request_id=None, before=None,
                                        limit=MAX_SECTION, count=False, open_recipient=board.principal)
             if page["next_cursor"]:
+                needs["partial"] = True
                 result["partial"] = True
             for ask in page["items"]:
                 key = ask["ticket"]
+                needs["items"].append({"kind": kind, "ticket": key, "ask_id": ask["id"], "question": ask["question"]})
                 decision = kind == "decision"
                 result[kind + "s"].append({
                     "ticket": key, "title": ask["ticket_title"], "owner": ask["sender"],
@@ -139,6 +143,8 @@ def read(board, project, at, *, can_answer):
                     "releases": [key] if decision else [], "release_count": int(decision),
                 })
 
+    result["handoffs"] = team_handoffs.cards(board, current, args, now, waits, result, MAX_SECTION)
+    result["working"] = team_handoffs.working(board, project, now, enrollments or {}, roster or {}, current, args)
     lanes = _actions(board, project, at, current, args)
     ranks = {owner: _rank(rows[0], len(releases.get(projects.row_reference(rows[0]), [])), now)
              for owner, rows in lanes.items()}

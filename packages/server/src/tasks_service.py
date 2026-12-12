@@ -5281,6 +5281,7 @@ def create_app(
             result = team_briefing.read(
                 query(), project_scope(request.args), ledger.timestamp(),
                 can_answer=can_resolve_ticket_request(actor),
+                enrollments=runtime_enrollments if shared_stats_reader() else {}, roster=project_roster,
             )
         return result, {"Cache-Control": "no-store"}
 

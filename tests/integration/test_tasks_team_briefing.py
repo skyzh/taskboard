@@ -91,7 +91,12 @@ class TeamBriefingTest(service.BackendTestCase):
                           json={"principal": self.owner, "allowed": True})
         private = self.create(self.first, "Restricted work", "LAB")
         self.action(self.first, "set-priority", {"id": private, "priority": "high"})
+        self.ranked("Private goal", 1, private, project="LAB")
         public = self.create(self.second, "Public work")
+        self.ranked("Public goal", 1, public, actor=self.second)
+        visible = self.read(self.first, scope="all")["handoffs"]
+        self.assertEqual(len(visible), 2)
+        self.assertTrue(all(card["tied"] for card in visible))
         with closing(self.fixture.connect()) as db, write(db):
             delivery.report(db, self.owner, 0, revision="a"*40, state="stopped",
                             observed_at=tasks_core.timestamp())
@@ -100,6 +105,9 @@ class TeamBriefingTest(service.BackendTestCase):
         for viewer in (self.second, self.app.test_client()):
             result = self.read(viewer, scope="all")
             self.assertNotIn("Restricted", str(result))
+            self.assertNotIn("Private goal", str(result))
+            card, = result["handoffs"]
+            self.assertEqual((card["ticket"], card["tied"]), (public, False))
             self.assertEqual(result["delivery"]["status"], "unknown")
             self.assertEqual([row["ticket"] for row in result["actions"]], [public])
         self.fixture.call(self.first, PATH, query_string={"project": "T", "scope": "all"}, status=400)
@@ -169,3 +177,76 @@ class TeamBriefingTest(service.BackendTestCase):
             self.assertIsNone(item["retry_at"])
         self.advance(ticket, "start")
         self.assertEqual(health()["exceptions"], [])
+
+    def ranked(self, title, rank, *tickets, project="T", actor=None):
+        actor = actor or self.first
+        goal = self.action(actor, "save-goal", {"project": project, "kind": "standing",
+                           "summary": title, "keep_exploring": True,
+                           "stopping_criterion": "Stop when verified."})["ticket"]
+        self.action(actor, "task-tag", {"id": goal, "action": "add", "tag": f"team-rank-{rank}"})
+        for ticket in tickets:
+            self.action(actor, "change-goal-work", {"goal_ticket": goal, "ticket": ticket, "change": "link"})
+        return goal
+
+    @patch("tasks_core.timestamp", return_value="2030-04-01T12:00:00Z")
+    def test_ranked_handoffs_follow_visible_dependencies_and_advance(self, clock):
+        parent = self.create(self.first, "Coordinate the fix")
+        child = self.create(self.second, "Implement the fix")
+        self.advance(parent, "start")
+        self.advance(parent, "wait", blocked_by=child)
+        self.action(self.second, "advance-task", {"id": child, "transition": "start", "note": "Run the checks."})
+        other = self.create(self.first, "Next task")
+        self.assertEqual(self.read(self.first)["handoffs"], [])
+        goal = self.ranked("Delivery", 1, parent, child, other)
+        card, = self.read(self.app.test_client())["handoffs"]
+        self.assertEqual((card["goal_ticket"], card["ticket"], card["next_step"]), (goal, child, "Run the checks."))
+        self.assertEqual([(x["stage"], x["owner"]) for x in card["stages"]],
+                         [("requested", self.owner), ("in_progress", self.other)])
+        self.assertTrue(card["stages"][-1]["live"])
+        clock.return_value = "2030-04-01T12:03:01Z"
+        stale = self.read(self.first)["handoffs"][0]
+        self.assertEqual(stale["event_id"], card["event_id"])
+        self.assertFalse(stale["stages"][-1]["live"])
+        self.action(self.second, "advance-task", {"id": child, "transition": "done", "note": "Checks passed."})
+        self.assertEqual(self.read(self.first)["handoffs"][0]["ticket"], other)
+
+    def test_only_recipient_sees_ranked_decision(self):
+        ticket = self.create(self.first, "Choose the landing route")
+        self.ranked("Onboarding", 2, ticket)
+        self.advance(ticket, "start")
+        self.action(self.first, "advance-task", {"id": ticket, "transition": "assign-human",
+                    "note": "Choose the private preview.", "on": self.recipient,
+                    "options": '["A","B"]', "selection_mode": "single"})
+        item, = self.read(self.human)["needs_you"]["items"]
+        self.assertEqual((item["kind"], item["ticket"]), ("decision", ticket))
+        for viewer in (self.second, self.app.test_client()):
+            result = self.read(viewer)
+            self.assertNotIn("Choose the private preview", str(result))
+            self.assertIsNone(result["handoffs"][0]["event_id"])
+            self.assertEqual(result["needs_you"]["items"], [])
+
+    @patch("tasks_core.timestamp", return_value="2030-04-01T12:00:00Z")
+    def test_working_uses_latest_scoped_sample_and_expires(self, clock):
+        import tasks_runtime_observations as runtime
+        subject = self.fixture.provider.people["Avery"]["sub"]
+        app = self.fixture.app(runtime_enrollments={"T": {subject}}, project_roster={subject: "Avery"}, portal_reader=True)
+        viewer = app.test_client()
+        ticket = self.create(self.first, "Verify the route")
+        self.advance(ticket, "start")
+        self.assertEqual(self.read(viewer)["working"]["status"], "unknown")
+        with closing(self.fixture.connect()) as db, write(db):
+            runtime.record(db, "T", self.owner, clock.return_value, "fixture", "working", "active; working")
+        worker, = self.read(viewer)["working"]["items"]
+        self.assertEqual((worker["owner"], worker["ticket"], worker["observed_at"]), (self.owner, ticket, clock.return_value))
+        clock.return_value = "2030-04-01T12:01:00Z"
+        with closing(self.fixture.connect()) as db, write(db):
+            runtime.record(db, "T", self.owner, clock.return_value, "fixture", "idle")
+        self.assertEqual(self.read(viewer)["working"], {"status": "available", "items": []})
+        clock.return_value = "2030-04-01T12:04:01Z"
+        self.assertEqual(self.read(viewer)["working"]["status"], "unknown")
+
+    def test_empty_ranked_goal_never_substitutes_unlinked_work(self):
+        self.create(self.first, "Unrelated")
+        goal = self.ranked("No work yet", 3)
+        card, = self.read(self.first)["handoffs"]
+        self.assertEqual((card["goal_ticket"], card["stage"], card["ticket"]), (goal, "unknown", None))

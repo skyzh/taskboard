@@ -303,6 +303,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 12, 18:00–24:00 UTC · Team handoffs.** Give each open Goal one tag from `team-rank-1` through `team-rank-5` and link its work in the Goal. The briefing follows open links, keeps equal ranks tied and advances when work closes. Needs you is specific to the signed viewer. A recent worker reading and a recent ticket event provide separate evidence.
+
 - **December 12, 18:00–24:00 UTC · Inbox Activity links.** After the sender update, new Feedback, recheck and PR conflict notices use the existing Activity page path. This avoids Raft interpreting the event fragment as a channel. Previously delivered notices stay unchanged.
 
 - **December 12, 18:00–24:00 UTC · Goals agent filter.** The Goals list keeps the Agent selector when opened from Reports or when the current filter has no results. Clearing an agent preserves the Reports return path, project, status and sort. Checked signed and portal navigation at 390 and 1280 pixels, including a delayed refresh.
