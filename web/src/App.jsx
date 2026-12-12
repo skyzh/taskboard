@@ -892,7 +892,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 selectedAgent={reportsParams.get('agent')}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
               : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
-                goalId={goalKey} legacy={legacyGoal} ticket={goalTicket} agent={goalAgent} from={goalSummaryView} revision={revision}
+                goalId={goalKey} legacy={legacyGoal} ticket={goalTicket} agent={goalAgent} from={goalSummaryView} watchingOnly={reportsParams.get('watching') !== 'false'} revision={revision}
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <Reports revision={revision} project={projectsPending ? undefined : project}

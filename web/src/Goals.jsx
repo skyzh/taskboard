@@ -514,21 +514,21 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
   </section>
 }
 
-export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, status, sort, signedIn, revision, onFilter, detailContext }) {
+export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, watchingOnly = true, status, sort, signedIn, revision, onFilter, detailContext }) {
   const board = useBoardLocation()
   const activityEvent = /^#goal-event-([1-9][0-9]{0,18})$/.exec(board?.location.hash || '')?.[1]
   const navigate = useBoardNavigation()
   const requestedStatus = goalFilters.some(option => option.value === status) ? status : undefined
   const filter = requestedStatus || 'open'
   const order = goalSortOptions.some(([value]) => value === sort) ? sort : ''
-  const route = { agent, from, status: requestedStatus, sort: order }
+  const route = { agent, from, watchingOnly, status: requestedStatus, sort: order }
   const selected = ticket || goalId || legacy
   const listHref = goalsHref(project, null, route)
   const listElement = useRef(null)
   const listHeading = useRef(null)
   const returnFocus = useRef(null)
   const summaryScope = projectFilters(project)
-  const watching = from === 'watching' && Boolean(agent)
+  const watching = from === 'watching' && watchingOnly && Boolean(agent)
   const list = useResource(!selected ? queryPath('/goals', { project }) : null, revision)
   const goals = list.data?.items || []
   const sourceTicket = ticket || (!goalId && /^[A-Z][A-Z0-9]{0,7}-[1-9]\d{0,18}$/.test(legacy || '') ? legacy : null)
@@ -677,7 +677,7 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
         <div className="goal-activity-filters">
           <label>Agent<span className="embedded-picker">
             <AgentFilter agent={agent} options={owners}
-              onChange={value => onFilter(goalsHref(project, null, { ...route, agent: value }))} />
+              onChange={value => onFilter(goalsHref(project, null, { ...route, agent: value, watchingOnly: false }))} />
             <ChevronDown size={14} aria-hidden="true" focusable="false" />
           </span></label>
           <label>Sort by<span className="embedded-picker">

@@ -5322,6 +5322,10 @@ test('Goals keeps the Agent filter on empty lists and every Reports entry path',
       assert.match(html, /Back to Reports/)
       assert.doesNotMatch(html, /class="goal-row-title"/)
     }
+    const manual = render({ project: 'T', agent: 'Blake', from: 'watching', watchingOnly: false, sort: 'owner' })
+    assert.match(manual, /view=watching.*Back to Reports/)
+    assert.match(manual, /from=watching&amp;watching=false.*Review 1/)
+    assert.doesNotMatch(manual, /Review 0/)
     assert.match(render({}), /aria-label="Agent".*All agents/)
     assert.match(render({ agent: 'missing' }), /value="missing" selected="">Selected agent/)
     assert.doesNotMatch(render({ goalId: 'G-1' }), /aria-label="Agent"/)
