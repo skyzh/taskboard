@@ -691,6 +691,53 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_goal_evidence_rollback(test, board, restart, engine):
+    owner, _ = board.login(restart(), "Avery")
+    with patch("tasks_core.timestamp", return_value="2030-04-01T16:00:00Z"):
+        board.action(owner, "save-goal", {"kind": "standing", "summary": "Review the sample"})
+        board.action(owner, "set-goal-review-time", {"id": "T-1", "time": "09:00"})
+    with patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z"):
+        board.action(owner, "complete-goal-occurrence", {
+            "id": "T-1", "occurrence_key": "review:T-1:2030-04-01", "note": "Original ticket Review.",
+            "assessment": {"status": "on_track", "reason": "The original check passed.", "next_action": "Continue."},
+        })
+    path = "/api/v1/tasks/T-1/goal"
+    original = board.call(owner, path).json["assessment"]
+    test.assertIsNotNone(original)
+    revision = "0015_goal_evidence"
+    report = {"target_revision": WORKER_START, "recorded_revision": revision, "recognized_revision": revision}
+    with engine.begin() as connection:
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :rev"), {"rev": revision})
+    for policy in ("auto", "validate-only"):
+        reader, _ = board.login(restart(schema_startup=policy), "Avery")
+        test.assertEqual(board.call(reader, path).json["assessment"], original)
+        test.assertEqual(migrate(engine), report)
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
+
+    for name in ("events_goal_occurrence", "events_goal_assessment"):
+        with engine.connect() as connection:
+            definition = migrations.index_definition(connection, "events", name)
+        for invalid in (None, "(task_id, actor, id) WHERE action = 'log'"):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(f"DROP INDEX IF EXISTS {name}")
+                if invalid:
+                    connection.exec_driver_sql(f"CREATE INDEX {name} ON events {invalid}")
+            for policy in ("auto", "validate-only"):
+                with test.assertRaisesRegex(ValueError, f"requires the exact {name} index"):
+                    restart(schema_startup=policy)
+            with test.assertRaisesRegex(ValueError, f"requires the exact {name} index"):
+                migrate(engine, apply=True)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(f"DROP INDEX {name}")
+            prefix = "" if engine.dialect.name == "sqlite" else f"CREATE INDEX {name} ON events USING "
+            connection.exec_driver_sql(prefix + definition)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_task_worker_start")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_task_worker_start index"):
+            restart(schema_startup=policy)
+
+
 def replay_worker_start_migration(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Keep this ticket", "step": "Read the worker receipt."})
@@ -1231,6 +1278,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 names = {row["name"] for row in db.execute("PRAGMA index_list(events)")}
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
+
+    def test_sqlite_preserves_goal_evidence_on_rollback(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_goal_evidence_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_installs_or_adopts_worker_start_index(self):
         def restart(**options):

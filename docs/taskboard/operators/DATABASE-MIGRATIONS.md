@@ -155,6 +155,15 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Before deploying `0015_goal_evidence`, test the rollback build on a
+disposable upgraded ledger. It targets `0014_worker_start` and must preserve
+the 0015 receipt during automatic startup, validate-only startup and explicit
+upgrade. Confirm that a saved Goal Review still shows its original assessment.
+Both databases require the occurrence key expression in `events_goal_occurrence`
+and the descending normalized time and ID in `events_goal_assessment`, including
+their exact log filters. A missing or changed index must stop startup before
+bootstrap can recreate it.
+
 Revision `0014_worker_start` installs the partial worker start index on
 shared ledgers and adopts an existing matching definition. A conflicting
 definition stops the upgrade. Validate-only installations must run the
