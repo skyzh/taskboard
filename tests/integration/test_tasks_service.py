@@ -12409,6 +12409,44 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn(original["event_id"], [event["id"] for event in history])
         self.assertNotIn("ready", [event["state"] for event in history if event["action"] == "park"])
 
+    def test_timed_return_uses_the_last_handoff_not_checkpoint_activity(self):
+        app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
+        owner, key = self.login(app, "Avery")
+        due = "2030-04-01T19:30:00Z"
+        expected = {}
+        for mode in ("checkpoint", "browser", "cli", "replacement"):
+            ticket = self.action(owner, "create-task", {"title": mode, "step": "Check release."})["receipt"].split()[0]
+            route = f"/api/v1/tasks/{ticket}"
+            self.action(owner, "advance-task", {
+                "id": ticket, "transition": "park", "note": "Check rollout.", "defer_until": due,
+                "label": "Evidence", "url": "https://example.test/original",
+            })
+            original = self.call(owner, route).json["task"]
+            note = "Check the next index."
+            if mode == "browser":
+                self.call(owner, route + "/parking", method="POST", json={"note": note})
+            elif mode in ("cli", "replacement"):
+                extra = ["--link", "Evidence", "https://example.test/new"] if mode == "replacement" else []
+                code, _, error = self.shared_cli(owner, "park", ticket, note, *extra)
+                self.assertEqual(code, 0, error)
+            else:
+                note = original["note"]
+            parked = self.call(owner, route).json["task"]
+            self.action(owner, "record-checkpoint", {"id": ticket, "note": "Rollout verified."})
+            self.assertEqual(self.call(owner, route).json["task"]["event_id"], parked["event_id"])
+            self.assertEqual((parked["context"], parked["note"]), (original["context"], note))
+            expected[ticket] = (note, parked["event_id"], "new" if mode == "replacement" else "original")
+
+        with closing(self.connect()) as db, write(db):
+            self.assertEqual(release_due_deferrals(db, due), list(expected))
+            self.assertEqual(release_due_deferrals(db, due), [])
+        for ticket, (note, event, evidence) in expected.items():
+            ready = self.call(owner, f"/api/v1/tasks/{ticket}").json["task"]
+            self.assertEqual((ready["state"], ready["dri"], ready["note"]), ("ready", key, note))
+            self.assertEqual(ready["context"], {"deferred_event_id": event})
+            self.assertEqual([link["url"] for link in ready["links"]], ["https://example.test/" + evidence], ticket)
+
     def test_exact_deferral_agrees_across_cli_and_web_and_survives_restart(self):
         app = self.app(portal_reader=True)
         self.allow_long_parks("T")
