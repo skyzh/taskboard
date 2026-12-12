@@ -96,8 +96,11 @@ export function useInboxAdvance(project, scope, pass) {
 }
 
 export function InboxReply({ form, disabled, busy, children = 'Reply' }) {
-  return <button className="acknowledgment-action acknowledgment-reply" type="submit" form={form} aria-disabled={disabled || undefined}
-    aria-busy={busy || undefined} onClick={disabled ? event => event.preventDefault() : undefined}>
+  // Keep the footer and an in-flight reply focusable. An incomplete inline form skips its submit in the tab order.
+  const blocked = disabled || busy
+  return <button className="acknowledgment-action acknowledgment-reply" type="submit" form={form}
+    disabled={!form && disabled && !busy} aria-disabled={blocked || undefined}
+    aria-busy={busy || undefined} onClick={blocked ? event => event.preventDefault() : undefined}>
     <Reply size={19} aria-hidden="true" />
     <span>{children}</span>
   </button>
@@ -188,7 +191,8 @@ export default function InboxReceiptActions({
     )
     return <footer className="acknowledgment-footer">
       <div className={groupedActions || keepReadSlot ? 'acknowledgment-actions acknowledgment-actions--advance' : 'acknowledgment-actions'}
-        role="group" aria-label="Inbox actions">
+        role="group" aria-label="Inbox actions"
+        data-primary-action={advanceButton ? 'advance' : primary && !keepReadSlot ? 'current' : undefined}>
         {primary?.(checking)}
         {advanceButton}
         {defer && <ReminderDate key={defer.path} {...defer} deferAsk acknowledgment disabled={defer.disabled || checking} />}

@@ -1502,8 +1502,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
   border-radius: .45rem;
 }
 .decision-submit { padding-inline: .8rem; font-weight: var(--weight-emphasis); }
-.decision-submit:enabled:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
-.decision-submit:enabled:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
 .mark-read-button {
   min-inline-size: 2.75rem;
   padding: 0;
@@ -2117,8 +2115,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .acknowledgment-next { grid-column: 3; }
 .acknowledgment-advance { grid-column: 1; grid-row: 2; }
 .acknowledgment-action:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash); }
-.acknowledgment-reply:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
-.acknowledgment-reply:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
 .acknowledgment-actions--advance {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   max-inline-size: 36rem;
@@ -2126,19 +2122,18 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .acknowledgment-actions--advance > [data-acknowledgment-mark-read] { align-self: start; }
 .acknowledgment-actions--advance :is(.acknowledgment-advance, .acknowledgment-next) { grid-area: auto; }
 .acknowledgment-actions--advance:has(.acknowledgment-read) .acknowledgment-next { grid-column: -2; }
-.acknowledgment-actions--advance:has(.acknowledgment-advance) .acknowledgment-reply:not([aria-disabled="true"]) {
-  background: var(--paper);
-  color: var(--ink);
+/* Emphasize the action available to the reader. Leave
+   destructive confirmations and disabled or historical actions neutral. */
+:is(
+  .acknowledgment-actions[data-primary-action="current"] > .acknowledgment-action:first-child,
+  .acknowledgment-actions[data-primary-action="advance"] > .acknowledgment-advance,
+  form:not(:where(dialog *, .project-dri-preview)) button:is([type="submit"], :not([type]))
+):not(:disabled, [aria-disabled="true"]) {
+  background: var(--green);
+  color: var(--paper);
+  &:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--green) 87%, var(--ink)); }
 }
-.acknowledgment-actions--advance:has(.acknowledgment-advance) .acknowledgment-reply:not([aria-disabled="true"]):is(:hover, :focus-visible) {
-  background: var(--wash);
-}
-.acknowledgment-actions--advance .acknowledgment-advance:not([aria-disabled="true"]) { background: var(--green); color: var(--paper); }
-.acknowledgment-actions--advance .acknowledgment-advance:not([aria-disabled="true"]):is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--green) 87%, var(--ink));
-}
-.ask-reply-form .acknowledgment-reply { justify-self: start; padding-inline: .8rem; }
-.ask-reply-form .acknowledgment-reply:disabled { background: var(--paper); color: var(--muted); }
+:is(.ask-reply-form, .decision-form) > .acknowledgment-reply { justify-self: start; padding-inline: .8rem; }
 .acknowledgment-action[data-tooltip]:is(:hover, :focus-visible)::after {
   content: attr(data-tooltip);
   position: absolute;
@@ -2192,7 +2187,6 @@ p.ticket-heading-kind { margin: .25rem 0; }
 @media (max-width: 40rem) {
   .acknowledgment-action { flex-direction: column; min-block-size: 3.75rem; }
   .acknowledgment-actions--advance { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ask-reply-form .acknowledgment-reply { min-block-size: 2.75rem; }
 }
 @container (max-width: 7rem) {
   .acknowledgment-actions--advance:has([data-acknowledgment-mark-read]) { grid-template-columns: minmax(0, 1fr); }
