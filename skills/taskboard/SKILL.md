@@ -66,9 +66,10 @@ review. Feedback starts off and the prompt stays open until you disable it.
 
 Open the original ticket or Goal to read saved responses. A response can return
 the record to **Ready** for its current owner. Taskboard saves Feedback during a
-blocking Decision, a reviewed external wait, or a named peer wait and keeps the
-existing wait in place. The owner resumes with the saved response after the
-Decision is resolved, the evidence check passes, or the peer hands back the work.
+blocking Decision, a reviewed external wait, a named peer wait, or a ticket
+dependency. The current wait stays in place. The owner resumes with the saved
+response when the Decision is resolved, the evidence check passes, the peer hands
+back the work, or the prerequisite finishes.
 
 Feedback stays out of **Needs you** and personal reply queues. Use an Ask or
 Question when you need a directed reply, and use a Decision when the work must

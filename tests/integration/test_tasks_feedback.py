@@ -128,3 +128,22 @@ class FeedbackTest(service.BackendTestCase):
         after = self.detail(self.owner)
         self.assertEqual(after["task"]["state"], "ready")
         self.assertEqual(len(after["feedback"]["responses"]), 1)
+
+
+    def test_ticket_dependency_clears_through_original_completion(self):
+        self.configure(self.owner)
+        self.advance("start")
+        prerequisite = self.action(self.owner, "create-task", {
+            "title": "Prepare the prerequisite", "step": "Check the sample.",
+        })["receipt"].split()[0]
+        self.advance("wait", blocked_by=prerequisite)
+        before = self.detail(self.owner)["task"]["event_id"]
+        self.assertIsNone(self.feedback(self.reader)["ready_event_id"])
+        self.assertEqual(self.detail(self.owner)["task"]["event_id"], before)
+        for transition in ("start", "done"):
+            self.action(self.owner, "advance-task", {
+                "id": prerequisite, "transition": transition, "note": "Check the sample.",
+            })
+        after = self.detail(self.owner)
+        self.assertEqual(after["task"]["state"], "ready")
+        self.assertEqual(len(after["feedback"]["responses"]), 1)
