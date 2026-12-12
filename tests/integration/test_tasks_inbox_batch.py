@@ -305,6 +305,87 @@ class InboxBatchTest(service.BackendTestCase):
 
         self.assertEqual(len(self.wire), 3)
 
+    def quiet_poll(self, offset):
+        return self.poll(offset, goals=True, enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+
+    def test_quiet_batch_retries_six_distinct_members_with_bounded_preview(self):
+        self.start_goal_wake_day()
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            _, review, explore = self.save_due_goal()
+            ready = [fixture.create() for _ in range(4)]
+
+        def lose_reply(event):
+            fixture.provider.accept(event)
+            raise TimeoutError("Lost Inbox acceptance")
+
+        fixture.provider.on_event = lose_reply
+        status, key = self.quiet_poll(0)
+        self.assertEqual(status, "retry")
+        self.restart()
+        fixture.provider.on_event = fixture.provider.accept
+        self.assertEqual(self.quiet_poll(10), ("accepted", key))
+        self.assertEqual(self.wire, [self.wire[0]] * 2)
+        summary = json.loads(self.wire[0])["summary"]
+        self.assertIn("6 items", summary)
+        self.assertIn("and more", summary)
+        self.assertLessEqual(len(summary.encode("utf-16-le")) // 2, 2000)
+        members = json.loads(self.history(key)["members"])
+        self.assertCountEqual([m["key"] for m in members],
+                              [f"ready:{item['event']}" for item in ready] + [review, explore])
+        with closing(fixture.service.connect()) as db:
+            for cue in (review, explore):
+                self.assertEqual(goal_receipt(db, fixture.owner, cue)["acceptance"], "accepted")
+        with patch("tasks_core.timestamp", return_value=self.stamp(20)):
+            self.assertEqual({item["key"] for item in fixture.board.invoke("my-goal-occurrences", {})["items"]},
+                             {review, explore})
+        self.assertEqual(self.quiet_poll(20), ("idle", None))
+
+    def test_pending_quiet_singleton_retries_before_grouping_lower_priority_items(self):
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        first = fixture.create()
+        fixture.board.invoke("set-priority", {"id": first["task"], "priority": "high"}, write=True)
+        fixture.provider.on_event = Mock(side_effect=TimeoutError("Lost reply"))
+        status, key = self.quiet_poll(0)
+        self.assertEqual(status, "retry")
+        later = [fixture.create()["task"] for _ in range(2)]
+        self.restart()
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        self.assertEqual(self.quiet_poll(10), ("accepted", key))
+        self.assertEqual(self.wire, [self.wire[0]] * 2)
+        self.assertEqual([m["ticket"] for m in json.loads(self.history(key)["members"])], [first["task"]])
+        status, group = self.quiet_poll(20)
+        self.assertEqual(status, "accepted")
+        self.assertCountEqual([m["ticket"] for m in json.loads(self.history(group)["members"])], later)
+
+    def test_quiet_preflight_drops_stale_and_newly_hidden_items_before_post(self):
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
+        _, other = fixture.service.login(fixture.service.app(portal_reader=True), "Blake")
+        visible, stale, hidden = fixture.create(), fixture.create(), fixture.create("LAB")
+
+        def change_queue():
+            fixture.board.invoke("advance-task", {
+                "id": stale["task"], "transition": "start", "note": "Already picked up.",
+            }, write=True)
+            with closing(fixture.service.connect()) as db, write(db):
+                mark_private(db, "LAB", (other,))
+
+        fixture.provider.on_exchange = change_queue
+        self.assertEqual(self.quiet_poll(0), ("waiting", None))
+        self.assertEqual(len(json.loads(self.journal()["members"])), 3)
+        self.assertEqual(self.quiet_poll(10)[0], "batch_superseded")
+        self.assertEqual(self.wire, [])
+        fixture.provider.on_exchange = lambda: None
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        status, key = self.quiet_poll(20)
+        self.assertEqual(status, "accepted")
+        self.assertEqual([m["ticket"] for m in json.loads(self.history(key)["members"])], [visible["task"]])
+        self.assertNotIn(hidden["task"], json.loads(self.wire[0])["summary"])
+
     def test_split_recovery_starts_on_first_idle_and_leaves_quiet_ready_available(self):
         fixture = self.fixture
         self.origin = int(self.origin)
@@ -495,7 +576,7 @@ class InboxBatchTest(service.BackendTestCase):
                        report, self.transport, "fixture-secret", lambda: "a" * 40)
 
         self.assertEqual([call.args[0] for call in report.call_args_list],
-                         ["starting", "accepted", "accepted", "idle", "failed"])
+                         ["starting", "accepted", "idle", "idle", "failed"])
         report.assert_called_with("failed", reason="sender_poll_failed", poll_step="delivery", error_type="ValueError")
         self.assertNotIn(private_detail, repr(report.call_args_list))
         self.assertEqual(fixture.state.stat().st_ino, original)
@@ -503,12 +584,11 @@ class InboxBatchTest(service.BackendTestCase):
             self.assertFalse(_progress(state)["pending"])
             self.assertEqual([tuple(row) for row in state.execute(
                 "SELECT lane, ready_age FROM inbox_batch_lanes ORDER BY rowid",
-            )], [("quiet", None), ("quiet", None)])
-        self.assertEqual(len(self.wire), 2)
-        for offset, ready, wire in zip((65, 73), (second, first), self.wire, strict=True):
-            fixture.now = self.origin + offset
-            document = json.loads(wire)
-            reference = f"{document['externalEventId']}:000000"
+            )], [("quiet", None)])
+        document = json.loads(self.wire[0])
+        for position, ready in enumerate((second, first)):
+            fixture.now = self.origin + 65 + 8 * position
+            reference = f"{document['externalEventId']}:{position:06d}"
             self.assertEqual(document["delivery"], "inbox")
             offered = fixture.board.invoke("open-ready-wake", {"wake_member": reference}, write=True)
             self.assertEqual((offered["work"]["key"], offered["source_event_id"]), (ready["task"], ready["event"]))
@@ -517,7 +597,7 @@ class InboxBatchTest(service.BackendTestCase):
             }, write=True)
         fixture.scope = replace(fixture.scope, board_wide=True)
         self.assertEqual(self.poll(80, enrollment_revision=0), ("idle", None))
-        self.assertEqual(len(self.wire), 2)
+        self.assertEqual(len(self.wire), 1)
         self.assertEqual(fixture.state.stat().st_ino, original)
 
     def test_superseded_unsubmitted_quiet_batch_can_be_selected_again(self):
@@ -562,12 +642,11 @@ class InboxBatchTest(service.BackendTestCase):
         outcome, first = self.poll(20, **options)
         self.assertEqual(outcome, "accepted")
         self.assertNotEqual(first, key)
-        receipt = self.history(first)
-        self.assertEqual(self.poll(30, **options), ("accepted", key))
-        self.assertEqual(self.history(first), receipt)
-        self.assertEqual(json.loads(self.history(key)["members"])[0]["ticket"], original["task"])
-        self.assertEqual(self.poll(40, **options), ("idle", None))
-        self.assertEqual(len(self.wire), 2)
+        members = json.loads(self.history(first)["members"])
+        self.assertEqual(len(members), 2)
+        self.assertEqual(members[1]["ticket"], original["task"])
+        self.assertEqual(self.poll(30, **options), ("idle", None))
+        self.assertEqual(len(self.wire), 1)
 
     def test_preexisting_orphaned_quiet_lane_is_reused_without_removing_other_rows(self):
         fixture = self.fixture
