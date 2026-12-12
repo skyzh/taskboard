@@ -606,6 +606,56 @@ def replay_events_task_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_reports_rollback(test, board, restart, engine):
+    owner, owner_id = board.login(restart(), "Avery")
+    title = "Preserve a signed ticket across the Reports rollback"
+    board.action(owner, "create-task", {"title": title, "step": "Check the same ticket."})
+    test.assertEqual(migrate(engine)["recorded_revision"], EVENTS_TASK)
+    revision = "0012_report_indexes"
+    with engine.begin() as connection:
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :rev"), {"rev": revision})
+
+    report = {"target_revision": EVENTS_TASK, "recorded_revision": revision, "recognized_revision": revision}
+    for policy in ("auto", "validate-only"):
+        reader, signed_id = board.login(restart(schema_startup=policy), "Avery")
+        ticket = board.action(reader, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual((ticket["title"], ticket["dri"], signed_id), (title, owner_id, owner_id))
+    test.assertEqual(restart(schema_operation="check"), report)
+    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": revision})
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
+
+    indexes = [("events_presence_time", "(at)", "(id)")]
+    if engine.dialect.name == "sqlite":
+        indexes.append(("events_task_report_outcome", "(task_id, id) WHERE action IN ('done', 'decide')",
+                        "(task_id, id) WHERE action = 'done'"))
+    else:
+        with engine.connect() as connection:
+            test.assertIsNone(migrations.index_definition(connection, "events", "events_task_report_outcome"))
+    for name, expected, wrong in indexes:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(f"DROP INDEX {name}")
+        for definition in (None, wrong):
+            if definition:
+                with engine.begin() as connection:
+                    connection.exec_driver_sql(f"CREATE INDEX {name} ON events {definition}")
+            for policy in ("auto", "validate-only"):
+                with test.assertRaisesRegex(ValueError, f"requires the exact {name} index"):
+                    restart(schema_startup=policy)
+            with engine.begin() as connection:
+                if definition:
+                    connection.exec_driver_sql(f"DROP INDEX {name}")
+                else:
+                    test.assertIsNone(migrations.index_definition(connection, "events", name))
+        with engine.begin() as connection:
+            connection.exec_driver_sql(f"CREATE INDEX {name} ON events {expected}")
+        test.assertEqual(migrate(engine), report)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX events_task")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_task index"):
+            restart(schema_startup=policy)
+
+
 def replay_relationship_successor(test, restart, engine):
     import tasks_relationships
     from tasks_storage import postgres_ddl
@@ -974,6 +1024,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True, **options)
 
         replay_events_task_migration(self, self.board, restart, self.engine)
+
+    def test_sqlite_preserves_the_reports_successor(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_reports_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_installs_the_review_recipient_index(self):
         def restart(**options):
