@@ -18,6 +18,7 @@ from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
 from taskboard_server.managed_ready_service import Enrollment, _join_board_wide, _progress, _run_scope
+from taskboard_server.sender_schedule import SenderSchedule
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
@@ -34,6 +35,8 @@ import test_tasks_service as service
 
 class InboxBatchTest(service.BackendTestCase):
     sqlite_only = {
+        "test_scheduled_scope_delivers_new_quiet_work_after_skipping_unchanged_poll":
+            "Exercises the native worker with a locked SQLite sender journal and board file.",
         "test_scope_sends_ready_backlog_cue_while_recipient_is_working":
             "Starts the local managed sender worker, which opens the configured SQLite ledger file.",
         "test_scope_reports_bounded_poll_failure_after_two_quiet_ready_receipts":
@@ -350,6 +353,53 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertIn(next_ready["task"], json.loads(self.wire[-1])["summary"])
         self.assertEqual(fixture.board.invoke("open-ready-wake", {"wake_member": f"{third}:000000"}, write=True)
                          ["work"]["key"], ready["task"])
+
+    def test_scheduled_scope_delivers_new_quiet_work_after_skipping_unchanged_poll(self):
+        fixture = self.fixture
+        self.origin = fixture.now = int(self.origin // 60) * 60
+        enrollment = Enrollment(fixture.identity.subject, fixture.scope.project, fixture.state,
+                                "fixture-client", None, True, True, board_wide=True,
+                                app_delivery="inbox", recovery_profile="balanced")
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        stop, report = Mock(), Mock()
+        stop.is_set.side_effect = lambda: fixture.now >= self.origin + 40
+        polls, tickets = [], []
+
+        def advance(seconds):
+            if fixture.now == self.origin + 10:
+                tickets.append(fixture.create())
+            fixture.now += seconds
+
+        def sender_for_scope(*args, **options):
+            sender = ManagedReadySender(*args, **options, clock=lambda: fixture.now)
+            tick = sender.tick
+
+            def poll():
+                polls.append(fixture.now - self.origin)
+                return tick()
+
+            sender.tick = poll
+            return sender
+
+        stop.wait.side_effect = advance
+        schedule = SenderSchedule(10, clock=lambda: fixture.now, wall=lambda: fixture.now)
+        with (
+            patch("taskboard_server.managed_ready_service.ManagedReadySender", side_effect=sender_for_scope),
+            patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
+            patch("taskboard_server.managed_ready_service.monotonic", side_effect=lambda: fixture.now),
+        ):
+            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+                       report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule)
+
+        self.assertEqual([call.args[0] for call in report.call_args_list],
+                         ["starting", "idle", "idle", "accepted", "idle"])
+        self.assertEqual(polls, [0, 20, 30])
+        document, = map(json.loads, self.wire)
+        self.assertEqual(document["delivery"], "inbox")
+        reference = f"{document['externalEventId']}:000000"
+        offered = fixture.board.invoke("open-ready-wake", {"wake_member": reference}, write=True)
+        self.assertEqual((offered["work"]["key"], offered["source_event_id"]),
+                         (tickets[0]["task"], tickets[0]["event"]))
 
     def test_scope_sends_ready_backlog_cue_while_recipient_is_working(self):
         fixture = self.fixture
