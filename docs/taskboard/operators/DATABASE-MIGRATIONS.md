@@ -148,6 +148,13 @@ release verifies both the `events_task_current` and `tasks_dri` indexes and
 preserves the `0007` receipt. Open the same signed ticket after each restart.
 Older builds that reject `0007` require the pre-upgrade backup.
 
+Before enabling revision `0008_relationship_kinds`, verify the rollback build
+on a disposable upgraded ledger. The compatible build still targets `0007`.
+It must recognize and preserve `0008` through automatic and validate-only
+startup, read the new relationship kinds and reject a receipt on the old
+two-kind schema. It can only create the original two kinds. Preserve the
+pre-upgrade backup for builds that reject the new revision.
+
 Project postboards add their own tables in the existing startup transaction.
 The tables preserve the project opt-in and revision history during database
 backup and SQLite-to-PostgreSQL snapshot import. The postboard tables do not
