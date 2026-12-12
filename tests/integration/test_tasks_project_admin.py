@@ -21,6 +21,60 @@ DENIED = "Taskboard project creation permission is required."
 
 
 class ProjectAdminTest(service.BackendTestCase):
+    def test_portal_archive_directory_preserves_project_scope_and_writes(self):
+        fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        call, action = fixture.call, fixture.action
+        app = fixture.app(portal_reader=True, project_admin_subject=fixture.provider.people["Sam"]["sub"])
+        manager, _ = fixture.login(app, "Sam")
+        viewer, _ = fixture.login(app, "Quinn")
+        writer, writer_id = fixture.login(app, "Avery")
+        portal = app.test_client()
+        archive_query = {"lifecycle": "archived"}
+
+        self.assertEqual(call(portal, PROJECTS, query_string=archive_query).json["items"], [])
+        for prefix, visibility in (("LAB", "shared"), ("HIDE", "ring1")):
+            call(manager, PROJECTS, method="POST", json={
+                "prefix": prefix, "title": f"Finished {prefix}", "visibility": visibility,
+            })
+            if visibility == "ring1":
+                call(manager, f"{PROJECTS}/{prefix}/ring1", method="PUT", json={"principal": writer_id, "allowed": True})
+            call(manager, "/api/v1/schedules/maintenance", method="POST", json={
+                "project": prefix, "state": "paused",
+            })
+            action(writer, "create-task", {"project": prefix, "title": "Finished work", "step": "Check history."})
+            for transition in ("start", "done"):
+                action(writer, "advance-task", {"id": f"{prefix}-1", "transition": transition, "note": "Checked."})
+            call(manager, f"{PROJECTS}/{prefix}/archive", method="POST", json={})
+
+        public_directory = call(portal, PROJECTS, query_string=archive_query).json
+        self.assertEqual(public_directory, call(viewer, PROJECTS, query_string=archive_query).json)
+        public_project, = public_directory["items"]
+        self.assertEqual(public_project["prefix"], "LAB")
+        self.assertFalse(public_project["can_manage_lifecycle"])
+        self.assertIsNotNone(public_project["archived_at"])
+        self.assertEqual(call(portal, PROJECTS + "/LAB").json["project"], public_project)
+        call(portal, PROJECTS + "/HIDE", status=404)
+        self.assertEqual({row["prefix"] for row in call(manager, PROJECTS, query_string=archive_query).json["items"]},
+                         {"LAB", "HIDE"})
+        self.assertEqual({row["prefix"] for row in call(portal, PROJECTS).json["items"]}, {"T"})
+        self.assertEqual(call(portal, "/api/v1/tasks", query_string={"scope": "all"}).json["items"], [])
+        call(portal, "/api/v1/activity", query_string={"project": "LAB"})
+        call(portal, "/api/v1/tasks/LAB-1")
+        call(portal, "/api/v1/tasks/HIDE-1", status=404)
+
+        call(portal, PROJECTS + "/LAB/archive", method="POST", json={}, status=401)
+        call(portal, PROJECTS + "/LAB/restore", method="POST", json={}, status=401)
+        call(viewer, PROJECTS + "/LAB/restore", method="POST", json={}, status=403)
+        call(manager, PROJECTS + "/LAB/restore", method="POST", json={})
+        self.assertEqual(call(portal, PROJECTS, query_string=archive_query).json["items"], [])
+        self.assertEqual({row["prefix"] for row in call(portal, PROJECTS).json["items"]}, {"T", "LAB"})
+
+        closed_board = fixture.app(portal_reader=False)
+        call(closed_board.test_client(), PROJECTS, query_string=archive_query, status=401)
+        call(closed_board.test_client(), PROJECTS + "/LAB", status=401)
+
     def test_archived_project_preserves_knowledge_history_and_resource_release(self):
         fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
