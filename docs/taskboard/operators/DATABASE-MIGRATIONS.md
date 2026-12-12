@@ -135,13 +135,18 @@ restart. The rollback target verifies the existing partial index and preserves
 the `0006` receipt. Older builds that reject the receipt require the pre-upgrade
 backup.
 
-This compatibility release continues to record `0006_events_task_current` on
-new ledgers. It can also serve a rollback copy already at `0007_tasks_dri`
-when both the `events_task_current` and `tasks_dri` indexes have their
-expected definitions. Rehearse both startup policies on an upgraded copy
-before enabling a release that writes `0007`. Confirm that `check` reports
-`0006` as the target and `0007` as the recorded and recognized revision, then
-open the same signed ticket after each restart.
+Revision `0007_tasks_dri` installs the index used to find tickets by owner.
+It creates a missing index, adopts the exact index installed by earlier
+releases, and stops if a different definition already uses that name. A
+validate-only installation applies the configured upgrade before startup.
+
+Before applying the writer release to a live ledger, verify the checked
+rollback release can reopen the same upgraded rehearsal ledger in both
+automatic and validate-only modes. Its `check` should report `0006` as the
+target and `0007` as the recorded and recognized revision. The rollback
+release verifies both the `events_task_current` and `tasks_dri` indexes and
+preserves the `0007` receipt. Open the same signed ticket after each restart.
+Older builds that reject `0007` require the pre-upgrade backup.
 
 Project postboards add their own tables in the existing startup transaction.
 The tables preserve the project opt-in and revision history during database
