@@ -3621,6 +3621,23 @@ test('ticket detail opens its checklist with a progress count and readable step 
   assert.match(markup, /by Blake Writer/)
 })
 
+test('ticket detail offers Show more only above 30 visible relationships', () => {
+  for (const count of [0, 30, 31, 45]) {
+    fixture.resources = { '/tasks/1': { data: {
+      task: { id: 1, key: 'T-1', title: 'Example', state: 'in_progress', dri: 'Morgan' },
+      sources: [], workers: [], checklist: [],
+      related_tasks: Array.from({ length: count }, (_, i) => ({
+        id: i + 2, key: `T-${i + 2}`, title: `Example ${i}`, url: `#task-T-${i + 2}`,
+      })),
+    } } }
+    fixture.pages = {}
+    fixture.state = []
+    const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session: {} }))
+    assert.equal((markup.match(/class="record-relationship-link"/g) || []).length, Math.min(count, 30))
+    assert.equal(markup.includes('>Show more</button>'), count > 30)
+  }
+})
+
 test('each ticket worker disclosure contains its assignment and result', () => {
   fixture.resources = { '/tasks/1': { data: {
     task: { id: 1, key: 'T-1', title: 'Check the CSV', state: 'in_progress', dri: 'Morgan' },
