@@ -22,7 +22,7 @@ import test_tasks_service as fixture
 import tasks_service
 from taskboard_server import external_agents, migrate as migrations, startup_schema
 from taskboard_server.migrate import (
-    AGENT_API_USAGE, EVENTS_TASK_CURRENT, PROFILE_BASELINE, WATCHED_FYI, migrate, migrate_extension,
+    AGENT_API_USAGE, EVENTS_TASK_CURRENT, PROFILE_BASELINE, TASKS_DRI, WATCHED_FYI, migrate, migrate_extension,
 )
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
@@ -340,6 +340,73 @@ def replay_events_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_tasks_dri_rollback(test, board, restart, engine):
+    owner, owner_id = board.login(restart(), "Avery")
+    title = "Read the same ticket after a schema rollback"
+    board.action(owner, "create-task", {"title": title, "step": "Check the saved ticket."})
+    without_successor = migrate(engine)
+    test.assertEqual(without_successor["target_revision"], EVENTS_TASK_CURRENT)
+    test.assertEqual(without_successor["recorded_revision"], EVENTS_TASK_CURRENT)
+
+    def stamp(connection, revision):
+        connection.execute(text(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = :revision"), {"revision": revision})
+
+    expected = "CREATE INDEX tasks_dri ON tasks (dri, id)"
+    with engine.begin() as connection:
+        stamp(connection, TASKS_DRI)
+
+    for policy in ("auto", "validate-only"):
+        reader, signed_id = board.login(restart(schema_startup=policy), "Avery")
+        ticket = board.action(reader, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual((ticket["title"], ticket["dri"], signed_id), (title, owner_id, owner_id))
+
+    successor = {"target_revision": EVENTS_TASK_CURRENT, "recorded_revision": TASKS_DRI,
+                 "recognized_revision": TASKS_DRI}
+    test.assertEqual(migrate(engine), successor)
+    test.assertEqual(migrate(engine, apply=True), {**successor, "applied_revision": TASKS_DRI})
+    test.assertEqual(restart(schema_operation="check"), successor)
+    test.assertEqual(restart(schema_operation="upgrade"), {**successor, "applied_revision": TASKS_DRI})
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX tasks_dri")
+    with test.assertRaisesRegex(ValueError, "requires the exact tasks_dri index"):
+        migrate(engine)
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact tasks_dri index"):
+            restart(schema_startup=policy)
+        test.assertNotIn("tasks_dri", {index["name"] for index in inspect(engine).get_indexes("tasks")})
+
+    for definition in (
+        "CREATE INDEX tasks_dri ON tasks (id, dri)",
+        "CREATE INDEX tasks_dri ON tasks (dri, id) WHERE dri IS NOT NULL",
+        "CREATE UNIQUE INDEX tasks_dri ON tasks (dri, id)",
+    ):
+        with engine.begin() as connection:
+            connection.exec_driver_sql(definition)
+        for policy in ("auto", "validate-only"):
+            with test.assertRaisesRegex(ValueError, "requires the exact tasks_dri index"):
+                restart(schema_startup=policy)
+        with engine.begin() as connection:
+            test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
+                             TASKS_DRI)
+            connection.exec_driver_sql("DROP INDEX tasks_dri")
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql(expected)
+        connection.exec_driver_sql("DROP INDEX events_task_current")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "requires the exact events_task_current index"):
+            restart(schema_startup=policy)
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE INDEX events_task_current ON events (task_id, id) "
+                                   "WHERE action NOT IN ('source-event', 'log')")
+        stamp(connection, "0008_unknown")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "does not match the recognized schema"):
+            restart(schema_startup=policy)
+
+
 def reject_incompatible_profile_definition(test, engine, definition):
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE board_principals DROP COLUMN role")
@@ -560,6 +627,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True, **options)
 
         replay_events_index_migration(self, self.board, restart, self.engine)
+
+    def test_sqlite_rollback_preserves_the_exact_tasks_dri_successor(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_tasks_dri_rollback(self, self.board, restart, self.engine)
 
     def test_unrecognized_profile_layout_is_rejected_before_recording_baseline(self):
         self.board.app(portal_reader=True)
