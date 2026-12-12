@@ -403,11 +403,6 @@ def require_backfill_index(connection):
         raise ValueError("Taskboard revision 0013 requires the exact events_backfill_key index.")
 
 
-def compatible_backfill_revision(report):
-    return (report["target_revision"] == REPORT_INDEXES
-            and report["recorded_revision"] == report["recognized_revision"] == BACKFILL_KEY)
-
-
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY) and recognized == WATCHED_FYI:
@@ -455,9 +450,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
-            # Legacy startup would otherwise recreate a missing historical Activity index.
-            if current == BACKFILL_KEY:
-                require_backfill_index(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -471,14 +463,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
-        applied = current if compatible_backfill_revision(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

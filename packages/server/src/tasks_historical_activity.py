@@ -19,11 +19,13 @@ INSTANT = re.compile(
 )
 
 
-def ensure_schema(db):
+def ensure_schema(db, *, versioned=False):
     columns = tasks_storage.table_columns(db, "events")
     for name, definition in COLUMNS.items():
         if name not in columns:
             db.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
+    if versioned:
+        return  # Revision 0013 owns the index on the shared ledger.
     db.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS events_backfill_key
         ON events (task_id, actor, backfill_key) WHERE backfill
