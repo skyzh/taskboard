@@ -238,7 +238,7 @@ export default function AssigneePage({ owner, section, revision, project, allPro
     <>
       <BackLink className="back-link" href={reportsHref}>Back to Reports</BackLink>
       <header id="assignee-title" className="assignee-page-heading">
-        <AssigneeAvatar name={name} url={profile?.avatar_url} large />
+        <AssigneeAvatar name={name} kind={profile?.kind} url={profile?.avatar_url} large />
         <div>
           <div className="dri-name-line">
             <h1>{name}<DriWorkStatus inProgress={entry.in_progress} /></h1>

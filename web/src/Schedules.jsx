@@ -196,7 +196,7 @@ function ScheduleRowIdentity({ schedule, projectName, state, children }) {
   const owner = scheduleOwner(schedule)
   return <div className="goal-list-meta">
     {state && <strong>{scheduleStates[state]}</strong>}
-    <InlineProfile name={owner.name} avatarUrl={owner.profile?.avatar_url} showAvatar={Boolean(owner.id)} />
+    <InlineProfile name={owner.name} kind={owner.profile?.kind} avatarUrl={owner.profile?.avatar_url} showAvatar={Boolean(owner.id)} />
     <span>{projectName}</span>
     {children}
   </div>
@@ -264,9 +264,9 @@ function RecentScheduleActivity({ schedules, goals, project, allProjects }) {
           <h3><BoardLink href={row.href}><MarkdownInline text={row.title} links={false} /></BoardLink></h3>
           <div className="goal-list-meta">
             <span>{row.dueAt ? 'Triggered' : 'Recorded'} <ScheduleDate value={row.at} /></span>
-            {row.actor && <InlineProfile name={profileName(row.actor, row.actorProfile)} avatarUrl={row.actorProfile?.avatar_url} />}
+            {row.actor && <InlineProfile name={profileName(row.actor, row.actorProfile)} kind={row.actorProfile?.kind} avatarUrl={row.actorProfile?.avatar_url} />}
             {row.owner.id !== row.actor && <span>
-              Schedule owner <InlineProfile name={row.owner.name} avatarUrl={row.owner.profile?.avatar_url} />
+              Schedule owner <InlineProfile name={row.owner.name} kind={row.owner.profile?.kind} avatarUrl={row.owner.profile?.avatar_url} />
             </span>}
           </div>
           <p className="schedule-activity-outcome"><MarkdownInline text={row.outcome} links={false} /></p>

@@ -289,7 +289,7 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
     <li className="report-owner">
       <div className="report-owner-heading" id={tourTargets.owner}
         data-tour-current={tourTargets.owner === activeTarget && activeTarget ? true : undefined}>
-        {owner && <AssigneeAvatar name={name} url={profile?.avatar_url} large />}
+        {owner && <AssigneeAvatar name={name} kind={profile?.kind} url={profile?.avatar_url} large />}
         <div>
           <div className={canUnwatch ? 'report-watching-name-line' : 'dri-name-line'}>
             <OwnerHeading>

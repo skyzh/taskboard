@@ -176,7 +176,7 @@ export default function Profile({ session, fragment, theme, freshness, settingsH
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
       <button ref={trigger} type="button" className="profile-toggle" aria-expanded={open} aria-controls={panelId}
         aria-label={verified ? `${name}’s profile` : name} onClick={() => setOpen(value => !value)}>
-        <InlineProfile className="profile-name" name={name} avatarUrl={actor?.avatar_url} showAvatar={verified} />
+        <InlineProfile className="profile-name" name={name} kind={actor?.kind} avatarUrl={actor?.avatar_url} showAvatar={verified} />
         <span className="profile-chevron" aria-hidden="true" />
       </button>
       <div id={panelId} className="profile-actions" hidden={!open}>

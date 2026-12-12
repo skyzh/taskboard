@@ -427,7 +427,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
           </p>
           <p className="event-meta">
             {(milestoneLabel || activityType) && <span>{milestoneLabel || activityType}</span>}
-            <InlineProfile className="ticket-event-actor" name={actor} avatarUrl={event.actor_profile?.avatar_url} />
+            <InlineProfile className="ticket-event-actor" name={actor} kind={event.actor_profile?.kind} avatarUrl={event.actor_profile?.avatar_url} />
             <ActivityWait event={event} headline={result} />
             {!progression && timeLink}
           </p>

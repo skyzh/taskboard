@@ -456,7 +456,7 @@ function Breakdown({ activity }) {
               {agents.map((row, index) => (
                 <tr key={index}>
                   <th scope="row">
-                    <InlineProfile className="stats-agent" name={row.name} avatarUrl={row.avatar_url} />
+                    <InlineProfile className="stats-agent" name={row.name} kind="agent" avatarUrl={row.avatar_url} />
                   </th>
                   <td>{row.events}</td><td>{row.completions}</td>
                 </tr>

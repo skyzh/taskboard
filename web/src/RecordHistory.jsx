@@ -41,7 +41,7 @@ function VersionTimeline({ timeline, currentHref, selected, ticketHistory }) {
                   {time(event.at)}
                   {event.action !== 'deleted' && (ticketHistory
                     ? <InlineProfile name={profileName(event.actor, event.actor_profile) || 'Actor unavailable'}
-                      avatarUrl={event.actor_profile?.avatar_url} />
+                      kind={event.actor_profile?.kind} avatarUrl={event.actor_profile?.avatar_url} />
                     : <> · {profileName(event.actor, event.actor_profile)}</>)}
                 </small>
               </NavigationLink>
