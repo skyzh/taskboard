@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 18:00–24:00 UTC · Managed wakes.** After updating the board-wide sender, operators should [verify the recorded Online or Idle state](NOTIFICATION-LOG.md#check-a-shared-sender-release) against a fresh receipt and Start. Keep the existing journals and settings. No client or schedule change.
 
+- **December 12, 18:00–24:00 UTC · Team delivery evidence.** Start the updated server before the sender so startup adds the nullable scan field to agent delivery runtime. In Team → More, check a fresh scan separately from the worker check. Older workers cannot confirm a quiet scan. Existing enrollment, private journals, delivery settings and work dependencies are unchanged.
+
 - **December 12, 18:00–24:00 UTC · Ticket lifetime and delays.** After the server and web update, open Stats and choose the project and period. Check [the measurement rules](SHARED-BOARD.md#ticket-lifetime-and-delays) before comparing current DRIs. Existing clients and saved settings need no changes.
 
 - **December 12, 18:00–24:00 UTC · Self-diagnostics.** Project owners can [enable delivery investigations](SHARED-BOARD.md#delivery-self-diagnostics) after updating the server and ordinary recurring timer. Confirm the destination owner and read back the saved settings. Existing projects stay off until configured.
@@ -302,6 +304,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 - **PR #923 · Project workflow limits.** Managers can set the Ask warning, per-recipient Ask quota, writing recommendation, Park limit, and pickup and overdue grace in Advanced Settings. Refresh `skills/taskboard/SKILL.md` so senders check `ask_policy` on receipt and retry, and use the next eligible time when a recipient quota is full. FYIs remain uncapped. [Workflow limits change](https://github.com/skyzh/taskboard/pull/923) · [Advanced Settings](ADVANCED-SETTINGS.md)
 
 ### Other changes
+
+- **December 12, 18:00–24:00 UTC · Team handoffs.** Give each open Goal one tag from `team-rank-1` through `team-rank-5` and link its work in the Goal. The briefing follows open links, keeps equal ranks tied and advances when work closes. Needs you is specific to the signed viewer. A recent worker reading and a recent ticket event provide separate evidence.
 
 - **December 12, 18:00–24:00 UTC · Inbox Activity links.** After the sender update, new Feedback, recheck and PR conflict notices use the existing Activity page path. This avoids Raft interpreting the event fragment as a channel. Previously delivered notices stay unchanged.
 

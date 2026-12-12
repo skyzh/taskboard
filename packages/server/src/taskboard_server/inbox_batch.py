@@ -245,6 +245,8 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
 class InboxBatchDelivery:
     def __init__(self, sender, *, legacy_private_stalled=False):
         self._observed = None
+        self.scan = None
+        self.attempt_key = None
         self.sender = sender
         self.legacy_private_stalled = legacy_private_stalled
         self.db = sender.db
@@ -536,6 +538,10 @@ class InboxBatchDelivery:
             if selected:
                 eligible = self.sender.idle_gate.eligible(first_sample=True)
                 direct = False
+        # Timestamp a real selection only. A skipped scheduler poll is not a scan.
+        attempts = self.scan["attempts"] if self.scan and journal and self.attempt_key == key else []
+        self.scan = {"at": datetime.fromtimestamp(self.sender.clock(), timezone.utc).isoformat(),
+                     "empty": not (selected or journal or pending_goal or ticket_only), "attempts": attempts}
         if journal is not None:
             expired = journal["attempts"] >= _ATTEMPTS or now >= journal["first_attempt"] + _RETRY_WINDOW
             privacy_changed = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
@@ -600,8 +606,10 @@ class InboxBatchDelivery:
             if current != members or private:
                 raise _SampledChoiceChanged
 
+        submitted_at = None
+
         def submit(request):
-            nonlocal final_presence
+            nonlocal final_presence, submitted_at
             eligible = direct or (sender.idle_gate.eligible(final=True, status="online") if online
                                   else sender.idle_gate.eligible(final=True, first_sample=lane == "recovery"))
             if not eligible:
@@ -618,6 +626,7 @@ class InboxBatchDelivery:
             check_stop()
             if online and not sender.online_ready_enabled():
                 raise _IdleGateClosed
+            submitted_at = sender.clock()
             try:
                 if lane == "recovery":
                     status, payload = sender.grant.event_transport(request, isolated_retry=True)
@@ -701,6 +710,17 @@ class InboxBatchDelivery:
                 self._remember_deadline(retry_at)
             elif provider_delay:
                 self._remember_deadline(sender.clock() + provider_delay)
+        if submitted_at is not None:
+            retry = datetime.fromtimestamp(retry_at, timezone.utc).isoformat()
+            if self.attempt_key != key or not self.scan["attempts"]:
+                self.attempt_key = key
+                self.scan["attempts"] = [
+                    {"ticket": m.ticket, "event_id": m.source_event,
+                     "at": datetime.fromtimestamp(submitted_at, timezone.utc).isoformat(),
+                     "first_retry_at": retry} for m in members if m.kind == "ready"
+                ]
+            for attempt in self.scan["attempts"]:
+                attempt["retry_at"] = retry
         return outcome, key
 
     def _remember_deadline(self, retry_at):
