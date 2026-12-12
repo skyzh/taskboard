@@ -30,7 +30,7 @@ import RolloutStatus from './RolloutStatus.jsx'
 import TicketRecurrence from './TicketRecurrence.jsx'
 import { TaskRows } from './WorkRow.jsx'
 import {
-  actions, ActivityMark, addFilterName, Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, ResourceStatus, Status,
+  actions, ActivityMark, addFilterName, Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, HiddenPeerRequests, InlineProfile, LoadMore, Options, OutcomeNote, PeerRequestContext, RecordedActivity, LastReported, ResourceStatus, Status,
   states, TaskLink, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, checklistProgressText, eventHref, isCheckpointActivity, isDecisionActivity, profileName,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
@@ -474,6 +474,7 @@ function TicketIdentity({ task, state, goalHealth }) {
       <div className="detail-owner"><Assignee task={task} /></div>
       <p className="detail-meta ticket-status-meta">
         <Status state={state} />
+        <LastReported task={task} />
         <PriorityCue priority={task.priority} />
       </p>
       {goalHealth && <ReportGoalHealth label="Goal health" status={goalHealth.health_status}
@@ -877,7 +878,7 @@ export function TaskDetail({ id, revision, session, onChanged,
                 <h2 id={`goal-work-${id}`}>Linked work for this goal</h2>
                 <ul className="context-list">
                   {record.goal.tickets.map(ticket => <li key={ticket.id}>
-                    <TaskLink id={ticket.id} reference={ticket.key} title={ticket.title} />
+                    <TaskLink id={ticket.id} reference={ticket.key} title={ticket.title} /> <LastReported task={ticket} />
                   </li>)}
                 </ul>
               </section>

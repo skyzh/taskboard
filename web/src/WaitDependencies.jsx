@@ -4,7 +4,7 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import { dependencyGraph } from './dependencyGraph.js'
 import InlineMedia from './InlineMedia.jsx'
-import { ResourceStatus, Status, Timestamp } from './shared.jsx'
+import { LastReported, ResourceStatus, Status, Timestamp } from './shared.jsx'
 import { WaitAge } from './WaitAge.jsx'
 import { waitTriggerLabel } from './workCopy.js'
 import './dependency-view.css'
@@ -107,6 +107,7 @@ function GraphNode({ node, verbose }) {
         {node.record.state && <Status state={node.record.state} />}
       </div>
       <div className="dependency-node-name"><NodeName node={node} /></div>
+      <LastReported task={node.record} />
       {waiting && <div className="dependency-node-wait">
         {!verbose && waiting.wait_trigger && <span>{waitTriggerLabel(waiting.wait_trigger)}</span>}
         <WaitLink item={waiting} />
@@ -152,7 +153,7 @@ export function DependencyGraph({ items, contributors, verbose = false }) {
         <ul>
           {graph.nodes.filter(node => node.waiting).map(node => (
             <li key={node.id}>
-              {node.target ? <p><NodeName node={nodes.get(node.target)} /> enables <NodeName node={node} /></p>
+              {node.target ? <p><NodeName node={nodes.get(node.target)} /> <LastReported task={nodes.get(node.target).record} /> enables <NodeName node={node} /></p>
                 : <><p><NodeName node={node} /></p><p>{missingTarget[node.waiting.kind] || missingTarget.legacy}</p></>}
               {verbose ? <WaitDetails item={node.waiting} /> : <>
                 {node.waiting.wait_trigger && <p><strong>{waitTriggerLabel(node.waiting.wait_trigger)}</strong></p>}
