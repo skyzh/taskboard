@@ -3,7 +3,7 @@ import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, useResource } from './data.js'
 import DeliveryLatency from './DeliveryLatency.jsx'
-import { InlineProfile, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState, useSignInHref } from './shared.jsx'
+import { InlineProfile, LastReported, ResourceStatus, Status, TaskLink, Timestamp, eventHref, taskState, useSignInHref } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 import RuntimeTimeline from './RuntimeTimeline.jsx'
 import ReporterHealth from './ReporterHealth.jsx'
@@ -398,7 +398,7 @@ function Breakdown({ activity }) {
                 <tr key={row.id} role="row">
                   <th scope="row"><TaskLink id={row.id} reference={row.key} title={row.title} /></th>
                   <td>{row.events}</td>
-                  <td>{row.state ? <Status state={taskState(row)} /> : 'Unavailable'}</td>
+                  <td>{row.state ? <><Status state={taskState(row)} /> <LastReported task={row} /></> : 'Unavailable'}</td>
                 </tr>
               ))}
             </tbody>

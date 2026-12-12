@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { Reply } from 'lucide-react'
 import { useResource } from './data.js'
-import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, ResourceStatus, Status, TaskLink, checklistProgressText, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
+import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, LastReported, ResourceStatus, Status, TaskLink, checklistProgressText, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { reportTaskCue } from './workCopy.js'
 import { Markdown, MarkdownExcerpt, MarkdownInline } from './Markdown.jsx'
@@ -86,8 +86,8 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const showLeadingStatus = showStatus && (reportSummary || currentWork)
   const dependency = task.wait_trigger || task.waiting_on || task.blockers
   const activityAt = task.last_activity_at || task.at
-  const showReportedProgress = report && !publicPreview
-    && (reportSummary || state === 'in_progress') && task.reported_progress !== undefined
+  const showReportedProgress = !publicPreview && (state === 'in_progress'
+    || (reportSummary && task.reported_progress !== undefined))
   const progressReport = task.reported_progress
   const detailNote = detailedReport && (cue ? cue.details : task.note)
   const fullNextStep = profileReady && cue?.text
@@ -104,13 +104,11 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   )
   const lastActivity = detailedReport && activityAt && !showReportedProgress &&
     <span>Last activity <ReportTime at={activityAt} label={profileReady ? 'Last activity' : undefined} /></span>
-  const reportTime = showReportedProgress && (
+  const reportTime = showReportedProgress && (state === 'in_progress' ? <LastReported task={task} showWatcher /> :
     <p className="event-meta">
       {progressReport
         ? <>Progress last reported <BoardLink href={eventHref(progressReport.id)}><ReportTime at={progressReport.at} linked /></BoardLink></>
         : 'Progress report time unknown'}
-      {task.local_watcher === 'ready_only' && <> · Watcher handles Ready asks only</>}
-      {task.local_watcher === 'off' && <> · Automatic follow-up off</>}
     </p>
   )
   const context = (

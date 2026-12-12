@@ -19,7 +19,7 @@ import RecordFeedback from './RecordFeedback.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
+import { EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, LastReported, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
 import { useTimeZone } from './timeZone.js'
 import { DependencyGraph } from './WaitDependencies.jsx'
@@ -336,7 +336,7 @@ function WorkPrerequisite({ dependency }) {
   } else if (target) {
     prerequisite = <>Waiting for <TaskLink reference={target.key} title={target.title} />
       {target.step && <> · Step {target.step.position}. {target.step.label}</>}
-      {' '}<Status state={target.state} />
+      {' '}<Status state={target.state} /> <LastReported task={target} />
       {dependency.needs_verification && <> · Verify prerequisite</>}
     </>
   } else {
@@ -351,7 +351,7 @@ function WorkPrerequisite({ dependency }) {
 function LinkedWorkDetails({ work, dependency }) {
   const signedDetails = Object.hasOwn(work, 'brief') || Object.hasOwn(work, 'outcome')
   const status = <>
-    <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /></p>
+    <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /><LastReported task={work} /></p>
     {dependency && <WorkPrerequisite dependency={dependency} />}
   </>
   if (!signedDetails) return status
@@ -397,6 +397,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   </div>
   const work = (goal.linked_work || []).map(item => ({
     key: item.ticket, title: item.title, state: item.state, url: taskHref(item.ticket),
+    reported_progress: item.reported_progress,
   }))
   const linkedWork = (goal.linked_work || []).map((item, index) => ({
     label: 'Linked work', reverseLabel: 'Contributes to', node: work[index],
