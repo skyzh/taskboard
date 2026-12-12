@@ -476,7 +476,12 @@ def require_tasknote_snapshots(connection):
                 and catalog.get_pk_constraint(table)["constrained_columns"] == ["task_id"]
                 and len(keys) == 1 and keys[0]["constrained_columns"] == ["task_id"]
                 and keys[0]["referred_table"] == "tasks" and keys[0]["referred_columns"] == ["id"]):
-            return
+            # Different PostgreSQL schemas can each have a table named tasks.
+            if connection.dialect.name != "postgresql" or connection.exec_driver_sql(
+                "SELECT confrelid = 'tasks'::regclass FROM pg_catalog.pg_constraint "
+                "WHERE conrelid = 'tasknote_snapshots'::regclass AND contype = 'f'"
+            ).scalar_one():
+                return
     raise ValueError("Taskboard revision 0017 requires the tasknote_snapshots table, digest and task reference.")
 
 
