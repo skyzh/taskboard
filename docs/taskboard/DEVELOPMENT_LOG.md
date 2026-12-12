@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
+- **December 11, 18:00–24:00 UTC · Goal controls.** After updating the board, compare a public Goal signed out and signed in. Confirm both views show its saved schedules, Relationships and Reviews. Use signed clients to change Goal schedules, ownership or relationships. Verify an assigned human can still answer a Goal decision in the browser. [Goal reads and writes](INTERFACE-PARITY.md#public-goal-reads)
+
 - **December 11, 18:00–24:00 UTC · Shared decision and Stats reads.** On the private-network Taskboard, compare the same public ticket decision link and Stats project and period in both session states. Human Attention, Runtime, and subagent measurements use the same project scope. Verify that the assigned human can still answer and that an anonymous reader cannot open a restricted project or submit a reply. [Shared decision and Stats reads](INTERFACE-PARITY.md#shared-decision-and-stats-reads)
 
 - **December 11, 18:00–24:00 UTC · Shared Goal Reviews and activity.** On the private-network Taskboard, open the same public Goal signed in and signed out. Verify that both views show its latest Review and Recent Goal Activity, and open an original Review by its Activity link. Check that a restricted project's Goal remains unavailable to an anonymous reader. [Public Goal reads](INTERFACE-PARITY.md#public-goal-reads)
