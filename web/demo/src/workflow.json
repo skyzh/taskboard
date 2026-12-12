@@ -2128,6 +2128,10 @@
             "source_key": "FLOW-14"
           },
           "priority": "normal",
+          "reported_progress": {
+            "at": "2026-11-24T06:03:40+00:00",
+            "id": 50
+          },
           "state": "in_progress",
           "summary_label": "Current step",
           "title": "Check whether the single-project layout still opens Reports directly",
@@ -2200,6 +2204,10 @@
           "links": [],
           "note": "Verified reload. Check Back from Tasks.",
           "priority": "normal",
+          "reported_progress": {
+            "at": "2026-11-24T05:44:00+00:00",
+            "id": 10
+          },
           "state": "in_progress",
           "summary_label": "Current step",
           "title": "Test explicit Reports project links",
@@ -2355,6 +2363,10 @@
           "priority": "normal",
           "record_kind": "work",
           "reminder": null,
+          "reported_progress": {
+            "at": "2026-11-24T05:44:00+00:00",
+            "id": 10
+          },
           "state": "in_progress",
           "summary_label": "Current step",
           "title": "Test explicit Reports project links",
@@ -3462,6 +3474,10 @@
               {
                 "id": 20,
                 "key": "FLOW-15",
+                "reported_progress": {
+                  "at": "2026-11-24T06:03:40+00:00",
+                  "id": 50
+                },
                 "state": "in_progress"
               }
             ]
@@ -3686,6 +3702,10 @@
           "priority": "normal",
           "record_kind": "work",
           "reminder": null,
+          "reported_progress": {
+            "at": "2026-11-24T06:03:40+00:00",
+            "id": 50
+          },
           "state": "in_progress",
           "summary_label": "Current step",
           "title": "Check whether the single-project layout still opens Reports directly",
@@ -4386,6 +4406,10 @@
               {
                 "id": 6,
                 "key": "FLOW-1",
+                "reported_progress": {
+                  "at": "2026-11-24T05:44:00+00:00",
+                  "id": 10
+                },
                 "state": "in_progress"
               }
             ]
@@ -5555,6 +5579,10 @@
               {
                 "id": 20,
                 "key": "FLOW-15",
+                "reported_progress": {
+                  "at": "2026-11-24T06:03:40+00:00",
+                  "id": 50
+                },
                 "state": "in_progress"
               }
             ]
@@ -5653,6 +5681,10 @@
               {
                 "id": 6,
                 "key": "FLOW-1",
+                "reported_progress": {
+                  "at": "2026-11-24T05:44:00+00:00",
+                  "id": 10
+                },
                 "state": "in_progress"
               }
             ]
@@ -5784,6 +5816,10 @@
           "links": [],
           "note": "Verified reload. Check Back from Tasks.",
           "priority": "normal",
+          "reported_progress": {
+            "at": "2026-11-24T05:44:00+00:00",
+            "id": 10
+          },
           "state": "in_progress",
           "summary_label": "Current step",
           "title": "Test explicit Reports project links",
@@ -5868,6 +5904,10 @@
             "source_key": "FLOW-14"
           },
           "priority": "normal",
+          "reported_progress": {
+            "at": "2026-11-24T06:03:40+00:00",
+            "id": 50
+          },
           "state": "in_progress",
           "summary_label": "Current step",
           "title": "Check whether the single-project layout still opens Reports directly",
@@ -6139,6 +6179,10 @@
         "source_key": "FLOW-14"
       },
       "priority": "normal",
+      "reported_progress": {
+        "at": "2026-11-24T06:03:40+00:00",
+        "id": 50
+      },
       "state": "in_progress",
       "summary_label": "Current step",
       "title": "Check whether the single-project layout still opens Reports directly",
@@ -6154,6 +6198,10 @@
           {
             "id": 20,
             "key": "FLOW-15",
+            "reported_progress": {
+              "at": "2026-11-24T06:03:40+00:00",
+              "id": 50
+            },
             "state": "in_progress"
           }
         ]
@@ -6516,6 +6564,10 @@
           {
             "id": 6,
             "key": "FLOW-1",
+            "reported_progress": {
+              "at": "2026-11-24T05:44:00+00:00",
+              "id": 10
+            },
             "state": "in_progress"
           }
         ]
@@ -6685,6 +6737,10 @@
       "links": [],
       "note": "Verified reload. Check Back from Tasks.",
       "priority": "normal",
+      "reported_progress": {
+        "at": "2026-11-24T05:44:00+00:00",
+        "id": 10
+      },
       "state": "in_progress",
       "summary_label": "Current step",
       "title": "Test explicit Reports project links",
