@@ -34,6 +34,7 @@ RELATIONSHIP_KINDS = "0008_relationship_kinds"
 EVENTS_ACTION = "0009_events_action"
 REVIEW_RECIPIENT = "0010_review_recipient"
 EVENTS_TASK = "0011_events_task"
+REPORT_INDEXES = "0012_report_indexes"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -378,26 +379,44 @@ def require_events_task_index(connection):
         raise ValueError("Taskboard revision 0011 requires the exact events_task index.")
 
 
+def require_report_indexes(connection):
+    sqlite = connection.dialect.name == "sqlite"
+    presence = "CREATE INDEX events_presence_time ON events (at)" if sqlite else "btree (at)"
+    if index_definition(connection, "events", "events_presence_time") != presence:
+        raise ValueError("Taskboard revision 0012 requires the exact events_presence_time index.")
+    outcome = "CREATE INDEX events_task_report_outcome ON events (task_id, id) WHERE action IN ('done', 'decide')"
+    if sqlite and index_definition(connection, "events", "events_task_report_outcome") != outcome:
+        raise ValueError("Taskboard revision 0012 requires the exact events_task_report_outcome index.")
+
+
+def compatible_report_revision(report):
+    return (report["target_revision"] == EVENTS_TASK
+            and report["recorded_revision"] == report["recognized_revision"] == REPORT_INDEXES)
+
+
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
-    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK) and recognized == WATCHED_FYI:
+    if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == WATCHED_FYI:
         require_current_events_index(connection)
         recognized = EVENTS_TASK_CURRENT
-    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK) and recognized == EVENTS_TASK_CURRENT:
+    if recorded in (TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == EVENTS_TASK_CURRENT:
         require_tasks_dri_index(connection)
         recognized = TASKS_DRI
-    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK) and recognized == TASKS_DRI:
+    if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == TASKS_DRI:
         require_relationship_kinds(connection)
         recognized = RELATIONSHIP_KINDS
-    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK) and recognized == RELATIONSHIP_KINDS:
+    if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == RELATIONSHIP_KINDS:
         require_events_action_index(connection)
         recognized = EVENTS_ACTION
-    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK) and recognized == EVENTS_ACTION:
+    if recorded in (REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES) and recognized == EVENTS_ACTION:
         require_review_recipient_index(connection)
         recognized = REVIEW_RECIPIENT
-    if recorded == EVENTS_TASK and recognized == REVIEW_RECIPIENT:
+    if recorded in (EVENTS_TASK, REPORT_INDEXES) and recognized == REVIEW_RECIPIENT:
         require_events_task_index(connection)
         recognized = EVENTS_TASK
+    if recorded == REPORT_INDEXES and recognized == EVENTS_TASK:
+        require_report_indexes(connection)
+        recognized = REPORT_INDEXES
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -419,6 +438,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
+            # Legacy startup would otherwise recreate missing indexes before validation.
+            if current == REPORT_INDEXES:
+                require_report_indexes(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -432,13 +454,14 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
+        applied = current if compatible_report_revision(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:
