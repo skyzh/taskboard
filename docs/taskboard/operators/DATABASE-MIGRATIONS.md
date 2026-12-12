@@ -155,6 +155,12 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Revision `0010_review_recipient` creates a partial index for finding
+human review requests by recipient. The queue still checks the current
+event and project permissions, so reassigned and resolved requests do
+not reappear. The upgrade rejects conflicting definitions and leaves the
+previous receipt in place.
+
 Before deploying `0010_review_recipient`, verify that the rollback build
 targets `0009_events_action` and can read a signed ticket on a disposable
 upgraded ledger. Automatic and validate-only startup must preserve the

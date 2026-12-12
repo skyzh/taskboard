@@ -368,11 +368,6 @@ def require_review_recipient_index(connection):
         raise ValueError("Taskboard revision 0010 requires the exact events_review_recipient index.")
 
 
-def compatible_review_recipient_revision(report):
-    return (report["target_revision"] == EVENTS_ACTION
-            and report["recorded_revision"] == report["recognized_revision"] == REVIEW_RECIPIENT)
-
-
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT) and recognized == WATCHED_FYI:
@@ -424,14 +419,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
-        applied = current if compatible_review_recipient_revision(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

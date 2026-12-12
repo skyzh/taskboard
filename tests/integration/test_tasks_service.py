@@ -15869,6 +15869,17 @@ class TasksServiceTest(BackendTestCase):
                          {"count": 1, "next": {
                              "id": 1, "key": "T-1", "decision_request_id": remaining["event_id"],
                          }})
+        # A historical assignment must not return a redirected decision to the old recipient.
+        self.action(agent, "advance-task", {"id": "T-1", "transition": "redirect-decision", "on": quinn_id,
+                                            "note": "Ask the other reviewer."})
+        self.assertEqual(self.call(sam, route, query_string={"project": "T"}).json["items"], [])
+        self.assertEqual(self.call(sam, route + "/next", query_string={"project": "T"}).json, {"count": 0, "next": None})
+        redirected = self.call(quinn, route, query_string={"project": "T"}).json["items"]
+        self.assertEqual([item["key"] for item in redirected], ["T-1", "T-3"])
+        self.action(agent, "advance-task", {"id": "T-1", "transition": "redirect-decision", "on": sam_id,
+                                            "note": "Return it to the original reviewer."})
+        returned, = self.call(sam, route, query_string={"project": "T"}).json["items"]
+        self.assertEqual(returned["key"], "T-1")
         self.action(agent, "advance-task", {"id": "T-1", "transition": "withdraw-decision", "reason": "Closed elsewhere.", "note": "Read the next step."})
         self.assertEqual(self.call(sam, route + "/next", query_string={"project": "T"}).json, {"count": 0, "next": None})
 

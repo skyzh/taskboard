@@ -1581,6 +1581,11 @@ class BoardQueries:
             if value is not None:
                 terms.append(f"{column} = ?")
                 args.append(value)
+        if state == "human_review" and waiting_on is not None:
+            # Narrow the candidate tickets before looking up the current event.
+            # Keep the current state and recipient checks for superseded assignments.
+            terms.append("tasks.id IN (SELECT task_id FROM events WHERE state = 'human_review' AND waiting_on = ?)")
+            args.append(waiting_on)
         if states:
             placeholders = ", ".join("?" for _ in states)
             terms.append(f"{display_state} IN ({placeholders})")
