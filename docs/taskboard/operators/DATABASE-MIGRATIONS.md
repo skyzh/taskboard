@@ -155,6 +155,12 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Revision `0014_worker_start` installs the partial worker start index on
+shared ledgers and adopts an existing matching definition. A conflicting
+definition stops the upgrade. Validate-only installations must run the
+configured upgrade first. Unversioned local ledgers still install the
+index during bootstrap.
+
 Before deploying `0014_worker_start`, test the rollback build against a
 disposable upgraded ledger. It targets `0013_backfill_key` and must preserve
 the 0014 receipt during automatic startup, validate-only startup and explicit
