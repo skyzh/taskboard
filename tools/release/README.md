@@ -723,6 +723,64 @@ Compare the PID to the unit’s `MainPID` and the manifest to the checked mounte
 release. Verify each transferred scope’s existing subscription and state paths
 and match a naturally delivered cue with the recipient’s signed outcome.
 
+#### Host Stats with delivery
+
+The server package exports `taskboard_server.managed_ready_service.command`
+and `taskboard_server.sender_stats.run`. The [example host](../../examples/shared_sender.py)
+passes the Stats function to the delivery command. It needs the checked release
+directory containing `SHA256SUMS`, the normal board-wide sender configuration
+and a private status directory. From a checkout with server dependencies installed,
+run the example in a disposable environment with synthetic bindings first.
+
+```sh
+PYTHONPATH=packages/server/src:packages/client/src python examples/shared_sender.py \
+    "$CHECKED_RELEASE" --config "$CONFIG" --status "$STATUS"
+```
+
+The equivalent managed command adds `--shared-stats` to
+`tasks_managed_ready.py run-service`. Existing senders without that flag
+continue with delivery alone. Both hosts verify the Raft server before starting
+the workers. The SQLite sender retains the 10-second delivery interval and
+all existing journal and authorization checks. One additional thread reads
+the installation directory once per UTC minute on a separate connection.
+Directory Busy combines Working and Thinking. Idle, Unknown and Inactive
+remain distinct. Historical native labels stay intact. Delivery continues
+its own fresh presence checks because the directory cannot authorize a wake.
+
+Supply the fixed server and installation settings, client binding and roster
+used by the directory collector in the sender's private environment. Set
+`TASKS_RUNTIME_ENROLLMENTS` to the authorized project and agent subject pairs
+for this sender only. Keep other projects on their existing schedule.
+Start in preview. Verify the private status file's `stats` receipt shows
+`preview`, matching configured, eligible and preview totals, zero missing
+or duplicate subjects and zero recorded rows. Verify delivery separately.
+Failed scans leave a gap and retry at the next minute.
+
+For a separately approved handover, start in advance with
+`--stats-transfer ASSIGNMENT RELEASE_LOCK` and an operator-owned mode 0600
+assignment containing `{}`. Use the actual deployment lock. The host reads
+the assignment after fetching presence and holds a shared lock through
+transaction completion. Check for release contention before transferring.
+A conflicting release can reject the revision, so coordinate a clear window.
+Never hold the lock across a network request.
+
+Under the exclusive release lock, atomically replace the assignment with
+a JSON object containing `server` (the configured UUID), `project`,
+`subjects` (the exact list of enrolled agent UUIDs), and whole-minute UTC
+timestamps `from` (inclusive) and `until` (exclusive). Verify final standalone
+receipts, stop and drain those reporters and disable their restart sources
+before the first assigned minute. Preserve ordinary session watchers.
+Check each receipt's slot and run ID against the project ledger and compare
+the project and All views. Count rejected standalone attempts separately
+from shared `already_sampled` conflicts. Verify journal identities, delivery
+latency and continued single ownership after restart.
+
+To reverse, replace the assignment with `{}` under the same exclusive lock,
+verify shared writes have drained and restore the saved standalone jobs for
+the next unowned minute. Arrange the same handback or an approved extension
+before expiry. Record any missed minutes without backfilling. Leave stock
+collection and the web service running throughout.
+
 #### Measure normal shared scheduling
 
 For an approved diagnostic window on a multi-scope board-wide sender, set
