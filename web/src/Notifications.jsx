@@ -192,38 +192,39 @@ function TaskReminders({ revision, project }) {
   )
 }
 
-function isDeliveryHistory(route, params) {
-  return (route === 'notifications' || route === 'inbox') && params.get('delivery-view') === 'history'
-}
-
-function PersonalNotifications({ revision, session, onChanged, fragment, project, projects }) {
+function notificationView(fragment) {
   const [route, query] = fragment.split('?', 2)
   const params = new URLSearchParams(query)
-  const scope = project || (params.get('scope') === 'all' ? 'all' : undefined)
-  const message = params.get('inbox-event')
+  if (params.get('view') === sharedAsksView) return { kind: 'shared', params }
   const inbox = route === 'notifications' || route === 'inbox'
-  const deliveryHistory = isDeliveryHistory(route, params)
-  const recipient = params.get('recipient')?.trim().slice(0, 160) || undefined
-  const focusedMessage = inbox && /^[1-9]\d{0,18}$/.test(message || '')
+  if (inbox && params.get('delivery-view') === 'history') {
+    return { kind: 'history', params, recipient: params.get('recipient')?.trim().slice(0, 160) || undefined }
+  }
   const logFilters = notificationLogFilters(fragment)
-  const actor = session.data?.actor
+  if (logFilters) return { kind: 'log', params, logFilters }
+  const message = params.get('inbox-event')
+  if (inbox && /^[1-9]\d{0,18}$/.test(message || '')) return { kind: 'message', params, message }
+  return { kind: 'inbox', params, legacyQuestions: route === 'notifications-needs-me' }
+}
 
-  if (deliveryHistory) return <>
+function PersonalNotifications({ revision, actor, teamAsks, onChanged, view, project, projects }) {
+  const { params, recipient, logFilters, message } = view
+  if (view.kind === 'history') return <>
     <AppDeliveryHistory project={project} recipient={recipient} revision={revision} />
-    <BoardLink href={wakeDiagnosticsHref(scope || 'all', recipient)}>Wake diagnostics</BoardLink>
+    <BoardLink href={wakeDiagnosticsHref(project || 'all', recipient)}>Wake diagnostics</BoardLink>
   </>
   if (logFilters) return <>
     <BoardLink href={projectHref('#activity?action=wake', project || 'all')}>Wake activity</BoardLink>
     <NotificationLog project={project} state={logFilters.state} kind={logFilters.kind} agent={logFilters.agent}
       allProjects={logFilters.allProjects} projects={projects} revision={revision} />
   </>
-  if (focusedMessage) return <FocusedInboxMessage key={`${project || 'all'}:${message}`} eventId={message}
+  if (view.kind === 'message') return <FocusedInboxMessage key={`${project || 'all'}:${message}`} eventId={message}
     revision={revision} project={project} onChanged={onChanged} />
 
   return <>
-    <UnifiedInbox key={project || 'all'} params={params} legacyQuestions={route === 'notifications-needs-me'}
+    <UnifiedInbox key={project || 'all'} params={params} legacyQuestions={view.legacyQuestions}
       revision={revision} project={project} onChanged={onChanged} allowQuestionReply={actor?.kind === 'human'}
-      teamAsks={session.data?.capabilities?.team_asks === true} />
+      teamAsks={teamAsks} />
     {actor?.kind === 'agent' && <AgentInboxWork key={`${actor.id}:${project || 'all'}`}
       revision={revision} owner={actor.id} project={project} onChanged={onChanged} />}
     <TaskReminders revision={revision} project={project} />
@@ -231,14 +232,14 @@ function PersonalNotifications({ revision, session, onChanged, fragment, project
 }
 
 export default function Notifications({ session, verified, revision, onChanged, fragment = 'notifications', project, projects }) {
-  const [route, query] = fragment.split('?', 2)
-  const params = new URLSearchParams(query)
-  const shared = params.get('view') === sharedAsksView
+  const view = notificationView(fragment)
+  const { params } = view
+  const shared = view.kind === 'shared'
   const teamAsks = session.data?.capabilities?.team_asks === true
   const yourQuestions = teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'
   const viewLink = projectHref(shared ? yourQuestions : `#inbox?view=${sharedAsksView}`, project || 'all')
   const actor = session.data?.actor
-  const deliveryRead = !shared && (isDeliveryHistory(route, params) || Boolean(notificationLogFilters(fragment)))
+  const deliveryRead = view.kind === 'history' || view.kind === 'log'
   const portalDelivery = actor?.kind === 'portal' && deliveryRead
   const portalTeam = !shared && !deliveryRead && actor?.kind === 'portal' && teamAsks
     && params.get('type') === 'question' && params.get('audience') === 'team'
@@ -256,8 +257,8 @@ export default function Notifications({ session, verified, revision, onChanged, 
       {(session.pending || (!verified && sessionFailed)) && <ResourceStatus resource={session} label="your session" />}
       {(verified || portalDelivery) && (shared
         ? <SharedAsks key={JSON.stringify([identity, project])} project={project} revision={revision} />
-        : <PersonalNotifications key={identity} revision={revision} session={session} onChanged={onChanged}
-          fragment={fragment} project={project} projects={projects} />)}
+        : <PersonalNotifications key={identity} revision={revision} actor={actor} teamAsks={teamAsks} onChanged={onChanged}
+          view={view} project={project} projects={projects} />)}
       {portalTeam && !verified && <UnifiedInbox key={`portal:${project || 'all'}`} params={params} portalTeam
         teamAsks revision={revision} project={project} onChanged={onChanged} />}
       {!verified && !portalDelivery && !portalTeam && !session.pending && !sessionFailed && (

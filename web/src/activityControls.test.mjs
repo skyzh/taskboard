@@ -2602,6 +2602,33 @@ test('all wake types use one scoped history with exact stalled evidence', () => 
   assert.doesNotMatch(markup, /event-batch:91|<span>Delivered<\/span>/)
 })
 
+test('portal delivery links preserve the recipient without opening personal or shared asks', () => {
+  function render(fragment, kind) {
+    fixture.state = []
+    fixture.resources = {}
+    fixture.pages = {
+      '/notifications/inbox': () => assert.fail('Personal Inbox mounted'),
+      '/notifications/asks': () => assert.fail('Shared asks mounted'),
+      '/notifications/app-deliveries': filters => {
+        assert.deepEqual(filters, { project: 'T', recipient: 'Avery' })
+        return { data: { items: [] } }
+      },
+    }
+    const session = { data: { actor: kind && { kind }, sign_in_available: true, capabilities: { team_asks: true } } }
+    return renderToStaticMarkup(React.createElement(Notifications, { session, verified: false, fragment, project: 'T' }))
+  }
+  for (const route of ['notifications', 'inbox']) {
+    const history = route + '?delivery-view=history&recipient=%20Avery%20&type=question&audience=team'
+    const portal = render(history, 'portal')
+    assert.match(portal, /App delivery history/)
+    assert.match(portal, /actor=Avery&amp;project=T/)
+    assert.doesNotMatch(portal, /Team asks|Sign in with Raft to view your inbox/)
+    assert.match(render(history), /Sign in with Raft to view your inbox/)
+    assert.match(render(history + '&view=all-asks', 'portal'), /Sign in with Raft to view all asks/)
+  }
+  assert.match(render('notifications-log?status=invalid', 'portal'), /Sign in with Raft to view your inbox/)
+})
+
 test('Project log retains the last signed empty state during refresh', () => {
   const empty = { data: { items: [], agent_options: [], has_receipts: false } }
   const failed = { error: Object.assign(Error('Try again later.'), { status: 503 }) }
