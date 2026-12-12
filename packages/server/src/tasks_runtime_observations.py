@@ -191,19 +191,24 @@ def project_samples(db, project, owners, start, end, now, *, ordered=True):
                        timestamp(now - RETENTION), timestamp(min(now, end)))).fetchall()
 
 
-def reporter_health(db, enrollments, roster, *, project, principal, now):
-    """Read scoped reporter evidence independently of the chart's selected period."""
+def _visible_enrollments(db, enrollments, roster, principal, project=None):
     visibility, bindings = ring1.visibility(db, "projects.prefix", principal)
     visible = db.execute(f"SELECT prefix FROM projects WHERE {visibility} ORDER BY prefix", bindings)
-    rows = []
-    end = now.replace(second=0, microsecond=0)
-    start = end - REPORTER_HEALTH_WINDOW
     for (prefix,) in visible:
         if (project is not None and prefix != project) or not (subjects := enrollments.get(prefix)):
             continue
         project_roster = roster if prefix == projects.DEFAULT else {}
         enrolled = [agent for agent in project_agents(db, prefix, project_roster, principal=principal)
                     if agent["subject"] in subjects]
+        yield prefix, enrolled
+
+
+def reporter_health(db, enrollments, roster, *, project, principal, now):
+    """Read scoped reporter evidence independently of the chart's selected period."""
+    rows = []
+    end = now.replace(second=0, microsecond=0)
+    start = end - REPORTER_HEALTH_WINDOW
+    for prefix, enrolled in _visible_enrollments(db, enrollments, roster, principal, project):
         rows.extend(project_reporter_health(db, prefix, enrolled, start, end, now))
     return {"window_seconds": int(REPORTER_HEALTH_WINDOW.total_seconds()), "reporters": rows}
 
@@ -296,16 +301,11 @@ def merge_project_samples(slots):
 
 
 def all_projects(db, enrollments, roster, *, principal, start, end, now):
-    visibility, bindings = ring1.visibility(db, "projects.prefix", principal)
-    visible = db.execute(f"SELECT prefix FROM projects WHERE {visibility} ORDER BY prefix", bindings)
     names = {}
     samples = defaultdict(lambda: defaultdict(list))
     coverage = []
-    for (project,) in visible:
-        if not (subjects := enrollments.get(project)):
-            continue
-        agents = project_agents(db, project, roster if project == projects.DEFAULT else {}, principal=principal)
-        enrolled = {agent["ledger_key"]: agent["name"] for agent in agents if agent["subject"] in subjects}
+    for project, agents in _visible_enrollments(db, enrollments, roster, principal):
+        enrolled = {agent["ledger_key"]: agent["name"] for agent in agents}
         names.update(enrolled)
         observed_through = None
         # The merged timeline puts samples in slot order after combining projects.

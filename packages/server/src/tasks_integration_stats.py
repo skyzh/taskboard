@@ -10,6 +10,13 @@ import tasks_storage
 from tasks_core import has_event_context
 
 
+def _project_scope(db, column, project, actor):
+    visible, bindings = ring1.visibility(db, column, actor)
+    if project:
+        return f"{visible} AND {column} = ?", (*bindings, project)
+    return visible, bindings
+
+
 def _github_identity(row):
     if row["repository"] and row["activity_id"]:
         return row["repository"], row["activity_id"]
@@ -27,8 +34,7 @@ def _github_identity(row):
 def _github_counts(db, bounds, project, actor):
     if not has_event_context(db):
         return 0, False, {}
-    visibility, bindings = ring1.visibility(db, "tasks.project_prefix", actor)
-    scope = "AND tasks.project_prefix = ?" if project else ""
+    scope, bindings = _project_scope(db, "tasks.project_prefix", project, actor)
     rows = db.execute(
         f"""
         WITH activity AS (
@@ -41,11 +47,11 @@ def _github_counts(db, bounds, project, actor):
             WHERE (
                 (action = 'log' AND actor = ? AND json_extract(context, '$.extension') = ?)
                 OR (action = 'source-event' AND actor = 'GitHub' AND json_extract(context, '$.source_kind') = 'github')
-            ) AND {visibility} {scope}
+            ) AND {scope}
         )
         SELECT DISTINCT project, repository, activity_id, kind, target FROM activity
         WHERE kind <> 'deployed' AND SUBSTR(provider_at, 1, 19) >= ? AND SUBSTR(provider_at, 1, 19) < ?
-        """, (extensions.ACTOR, extensions.EVENTS, *bindings, *((project,) if project else ()), *bounds),
+        """, (extensions.ACTOR, extensions.EVENTS, *bindings, *bounds),
     )
     identities = set()
     pull_requests = defaultdict(lambda: {"opened": set(), "merged": set()})
@@ -65,11 +71,10 @@ def _github_counts(db, bounds, project, actor):
 
 
 def _pull_request_projects(db, project, actor, github_enabled, project_extensions, pull_requests, covered_projects):
-    visibility, bindings = ring1.visibility(db, "projects.prefix", actor)
-    scope = "AND prefix = ?" if project else ""
+    scope, bindings = _project_scope(db, "projects.prefix", project, actor)
     rows = db.execute(
-        f"SELECT prefix, title FROM projects WHERE {visibility} {scope} ORDER BY title COLLATE NOCASE, prefix",
-        (*bindings, *((project,) if project else ())),
+        f"SELECT prefix, title FROM projects WHERE {scope} ORDER BY title COLLATE NOCASE, prefix",
+        bindings,
     )
 
     def metric(count, automatic):
@@ -97,8 +102,7 @@ def _raft_notices(db, bounds, project, actor):
         return {"status": "sign_in", "count": None}
     if not tasks_storage.has_table(db, "notification_log"):
         return {"status": "unavailable", "count": None}
-    visibility, bindings = ring1.visibility(db, "tasks.project_prefix", actor)
-    scope = "AND tasks.project_prefix = ?" if project else ""
+    scope, bindings = _project_scope(db, "tasks.project_prefix", project, actor)
     row = db.execute(
         f"""
         SELECT COUNT(*) AS known,
@@ -108,8 +112,8 @@ def _raft_notices(db, bounds, project, actor):
         JOIN tasks ON tasks.id = events.task_id
         JOIN projects ON projects.prefix = tasks.project_prefix
         WHERE SUBSTR(log.send_confirmed_at, 1, 19) < ?
-          AND (projects.prefix IN ({projects.MANAGED_BY}) OR log.recipient = ?) AND {visibility} {scope}
-        """, (bounds[0], bounds[1], actor, actor, actor, *bindings, *((project,) if project else ())),
+          AND (projects.prefix IN ({projects.MANAGED_BY}) OR log.recipient = ?) AND {scope}
+        """, (bounds[0], bounds[1], actor, actor, actor, *bindings),
     ).fetchone()
     if not row["known"]:
         return {"status": "unavailable", "count": None}
