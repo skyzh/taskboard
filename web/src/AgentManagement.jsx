@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import InboxWorkDetails from './InboxWorkDetails.jsx'
 import { BackLink, BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import DeliveryCoverage, { DeliveryIndicator } from './DeliveryCoverage.jsx'
@@ -191,14 +192,13 @@ function InboxRows({ label, items }) {
     <section aria-label={label}>
       <h3>{label}</h3>
       <ol className="event-list">
-        {items.map(({ key, ticket, title, label: name, at, href, parkReason }) => (
+        {items.map(({ key, ticket, title, label: name, at, href, workDetails }) => (
           <li className="event-row" key={key}>
             <p className="event-ticket"><TaskLink reference={ticket} title={title} /></p>
-            <p className="event-meta">
+            {workDetails ?? <p className="event-meta">
               {href ? <BoardLink href={href}>{name}</BoardLink> : name}
               {at && <Timestamp at={at} />}
-            </p>
-            {parkReason && <p className="feedback-park-reason">Previously Parked · {parkReason}</p>}
+            </p>}
           </li>
         ))}
       </ol>
@@ -221,15 +221,10 @@ function AgentInbox({ agent, project, revision }) {
         }))} />
         <InboxRows label="Actionable work" items={inbox.work
           .filter(item => item.kind !== 'wait-review' || !scheduledWaits.has(item.key))
-          .map(item => {
-            const feedbackEvent = item.kind === 'ready' && item.feedback_event
-            return {
-              key: `${item.kind}:${item.key}`, ticket: item.key, title: item.title,
-              label: feedbackEvent ? 'Feedback received' : workLabels[item.kind] || 'Actionable work',
-              parkReason: feedbackEvent && item.feedback_previous_park_reason,
-              href: feedbackEvent ? projectHref(eventHref(feedbackEvent), project) : undefined,
-            }
-          })} />
+          .map(item => ({
+            key: `${item.kind}:${item.key}`, ticket: item.key, title: item.title,
+            workDetails: <InboxWorkDetails item={item} project={project} fallback={workLabels[item.kind] || 'Actionable work'} />,
+          }))} />
         <InboxRows label="Review waiting work" items={inbox.wait_review.map(item => ({
           key: item.wait_event, ticket: item.key, title: item.title,
           label: item.due_at ? 'Waiting review due' : 'Waiting activity', at: item.due_at,

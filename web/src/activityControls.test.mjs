@@ -39,6 +39,7 @@ let Outcomes
 let TimeZoneContext
 let createTimeZoneFormatters
 let Notifications
+let AgentManagement
 let Goals
 let GoalOccurrences
 let DriGoal
@@ -80,6 +81,7 @@ before(async () => {
         export { default as AssigneePage, assigneeReportSections } from './AssigneePage.jsx'
         export { OutcomeRow, Outcomes } from './Overview.jsx'
         export { TimeZoneContext, createTimeZoneFormatters } from './timeZone.js'
+        export { default as AgentManagement } from './AgentManagement.jsx'
         export { default as Notifications } from './Notifications.jsx'
         export { default as Goals } from './Goals.jsx'
         export { default as GoalOccurrences } from './GoalOccurrences.jsx'
@@ -167,7 +169,7 @@ before(async () => {
     TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
     ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, OutcomeRow, Outcomes,
     TimeZoneContext, createTimeZoneFormatters,
-    Notifications, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
+    Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
     TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageReview,
   } = module.exports)
@@ -1798,23 +1800,41 @@ test('Inbox keeps dated and standing goals after actionable work and every loade
   }
 })
 
-test('Agent Inbox links feedback-caused Ready work to the saved response', () => {
-  fixture.state = []
-  fixture.pages = { '/notifications/inbox': { data: { items: [] } } }
-  const path = '/notifications/work?project=T&refresh_guidance=true'
-  const session = { data: { actor: { id: 'Avery', kind: 'agent' } } }
-  const render = item => {
-    fixture.resources = { [path]: { data: { items: [item] } } }
-    return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
-  }
+test('Both Inbox views link only Feedback pickups and preserve the full previous Park reason', () => {
+  const project = 'T'
+  const actor = { id: 'Avery', name: 'Avery', kind: 'agent' }
   const work = { kind: 'ready', id: 1, key: 'T-1', title: 'Review the sample' }
-  assert.match(render({ ...work, feedback_event: 27 }), /href="#event-27-log\?project=T"[^>]*>Feedback received<\/a>/)
-  const parked = { ...work, feedback_event: 27, feedback_previous_park_reason: 'Waiting for design verification.' }
-  assert.match(render(parked), /Previously Parked · Waiting for design verification\./)
-  assert.doesNotMatch(render({ ...work, feedback_event: 27 }), /Previously Parked/)
-  assert.doesNotMatch(render({ ...parked, kind: 'in_progress' }), /Previously Parked/)
-  assert.match(render(work), /Ready to start/)
-  assert.doesNotMatch(render({ ...work, kind: 'in_progress', feedback_event: 27 }), /Feedback received/)
+  const reason = 'Waiting for design verification. ' + 'a'.repeat(64)
+  const parked = { ...work, feedback_event: 27, feedback_previous_park_reason: reason }
+  function notifications(item) {
+    fixture.state = []
+    fixture.pages = { '/notifications/inbox': { data: { items: [] } } }
+    fixture.resources = { '/notifications/work?project=T&refresh_guidance=true': { data: { items: [item] } } }
+    const session = { data: { actor } }
+    return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project }))
+  }
+  function management(item) {
+    fixture.state = [0, actor.id]
+    fixture.resources = { '/reports/agent-inbox?project=T': { data: { agents: [actor] } } }
+    fixture.pages = { '/reports/agent-inbox': { data: {
+      agent: actor, work: [item], wait_review: [], goal_occurrences: [], items: [], standing_goals: [], dated_goals: [],
+    } } }
+    return renderToStaticMarkup(React.createElement(AgentManagement, { project, canViewInbox: true }))
+  }
+  for (const render of [notifications, management]) {
+    const link = /href="#event-27-log\?project=T"[^>]*>Feedback received<\/a>/
+    const markup = render(parked)
+    assert.match(markup, link)
+    assert.ok(markup.includes('Previously Parked · ' + reason))
+    const withoutReason = render({ ...work, feedback_event: 27 })
+    assert.match(withoutReason, link)
+    assert.doesNotMatch(withoutReason, /Previously Parked/)
+    for (const item of [work, { ...work, feedback_previous_park_reason: reason }, { ...parked, kind: 'in_progress' }]) {
+      const ordinary = render(item)
+      assert.match(ordinary, item.kind === 'ready' ? /Ready to start/ : /Continue work in progress/)
+      assert.doesNotMatch(ordinary, /Feedback received|Previously Parked|#event-27-log/)
+    }
+  }
 })
 
 test('Inbox handles dated goals as its only content and accepts older work responses', () => {
