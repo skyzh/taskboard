@@ -437,7 +437,8 @@ _ACTIONS = {
     "create-task": _Action("POST", "Create a task you will own.", {
         "title": "Short, actionable task title. Read field-guidance for the project’s wording and example.",
         "step": "First step for the owner.",
-    }, {"brief": "Background and scope of the work.", **_PROJECT, **_EVIDENCE, **_TEXT_OVERRIDE}),
+    }, {"brief": "Background and scope of the work.", "origin_ticket": "Optional originating ticket key.",
+        **_PROJECT, **_EVIDENCE, **_TEXT_OVERRIDE}),
     "knowledge-areas": _Action("GET", "List knowledge area indexes on the signed-in board.", optional=_PROJECT | {
         "tree": "Use true to include folder counts and paths with an unavailable index.",
     }),
@@ -785,13 +786,16 @@ _ACTIONS = {
     }, {"duplicate_reason": "Explain why a second source with the same URL before query or fragment is needed.",
         "icon": "Set github, raft, stamp, slack, taskboard or link. Use auto to clear. Omit to keep the saved icon."}),
     "save-relationship": _Action("POST", "Add or edit a manual relationship from its authoring record.", {
-        "kind": "related_to or supported_by.",
+        "kind": "related_to, supported_by, originated_from, part_of or depends_on.",
     }, {
         "id": "Canonical ticket reference for the authoring record. Choose id or goal_id.",
         "goal_id": "Exact Goal ID for the authoring record. Choose id or goal_id.",
         "target_id": "Numeric task ID or canonical ticket or Goal key. Required on create.",
         "relationship_id": "Stable outgoing relationship ID when editing.",
     }),
+    "remove-relationship": _Action("POST", "Remove an outgoing manual relationship.", {
+        "relationship_id": "Stable outgoing relationship ID.",
+    }, {"id": "Authoring ticket key. Choose id or goal_id.", "goal_id": "Authoring Goal ID. Choose id or goal_id."}),
     "remove-ticket-link": _Action("POST", "Remove one Sources or Related tasks row using ticket edit permission.", {
         **_TASK, "removal_key": "Exact selection key from the current signed ticket detail.",
     }),

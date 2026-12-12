@@ -347,11 +347,6 @@ def require_relationship_kinds(connection):
         raise ValueError("Taskboard revision 0008 requires the expanded relationship kinds.")
 
 
-def compatible_relationship_revision(report):
-    return (report["target_revision"] == TASKS_DRI
-            and report["recorded_revision"] == report["recognized_revision"] == RELATIONSHIP_KINDS)
-
-
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS) and recognized == WATCHED_FYI:
@@ -398,13 +393,12 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             return
 
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
-        applied = current if compatible_relationship_revision(report) else target
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

@@ -1630,6 +1630,7 @@
       "status": "on_track"
     },
     "can_add_relationships": false,
+    "can_create_follow_up": false,
     "can_edit": false,
     "can_edit_work_setup": false,
     "can_transfer_owner": true,
@@ -1699,6 +1700,7 @@
       "username": "avery"
     },
     "owner_transfer_advisory": "This Goal belongs to someone else. Transferring it changes its owner.",
+    "peer_relationships": [],
     "priority": "normal",
     "project": "FLOW",
     "relationships": [],
@@ -2259,6 +2261,7 @@
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -2308,6 +2311,7 @@
         "ownership_actions": [
           "reassign"
         ],
+        "peer_relationships": [],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [
           {
@@ -2587,6 +2591,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": false,
         "can_edit_details": false,
@@ -2617,6 +2622,7 @@
         "ownership_actions": [
           "reopen"
         ],
+        "peer_relationships": [],
         "related_tasks": [],
         "relationships": [],
         "sources": [],
@@ -2769,6 +2775,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": false,
         "can_edit_details": false,
@@ -2790,6 +2797,20 @@
         },
         "ownership_actions": [
           "reopen"
+        ],
+        "peer_relationships": [
+          {
+            "can_edit": false,
+            "direction": "incoming",
+            "kind": "peer_request",
+            "target": {
+              "id": 17,
+              "key": "FLOW-12",
+              "record_kind": "ticket",
+              "title": "Check the commands against the signed fixture",
+              "url": "tickets/FLOW-12"
+            }
+          }
         ],
         "related_tasks": [
           {
@@ -3082,6 +3103,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": false,
         "can_edit_details": false,
@@ -3102,6 +3124,20 @@
           "id": 39
         },
         "ownership_actions": [],
+        "peer_relationships": [
+          {
+            "can_edit": false,
+            "direction": "outgoing",
+            "kind": "peer_request",
+            "target": {
+              "id": 16,
+              "key": "FLOW-11",
+              "record_kind": "ticket",
+              "title": "Document the signed replay commands",
+              "url": "tickets/FLOW-11"
+            }
+          }
+        ],
         "related_tasks": [],
         "relationships": [],
         "sources": [],
@@ -3294,6 +3330,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": false,
         "can_edit_checklist": false,
         "can_edit_checklist_text": false,
         "can_edit_details": true,
@@ -3322,6 +3359,7 @@
           "id": 44
         },
         "ownership_actions": [],
+        "peer_relationships": [],
         "related_tasks": [],
         "relationships": [],
         "sources": [],
@@ -3436,6 +3474,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -3455,6 +3494,20 @@
           "id": 49
         },
         "ownership_actions": [],
+        "peer_relationships": [
+          {
+            "can_edit": false,
+            "direction": "incoming",
+            "kind": "peer_request",
+            "target": {
+              "id": 20,
+              "key": "FLOW-15",
+              "record_kind": "ticket",
+              "title": "Check whether the single-project layout still opens Reports directly",
+              "url": "tickets/FLOW-15"
+            }
+          }
+        ],
         "related_tasks": [
           {
             "id": 20,
@@ -3647,6 +3700,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -3666,6 +3720,20 @@
           "id": 50
         },
         "ownership_actions": [],
+        "peer_relationships": [
+          {
+            "can_edit": false,
+            "direction": "outgoing",
+            "kind": "peer_request",
+            "target": {
+              "id": 19,
+              "key": "FLOW-14",
+              "record_kind": "ticket",
+              "title": "Verify Reports with one project",
+              "url": "tickets/FLOW-14"
+            }
+          }
+        ],
         "related_tasks": [],
         "relationships": [],
         "sources": [],
@@ -3796,6 +3864,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": false,
         "can_edit_checklist": false,
         "can_edit_checklist_text": false,
         "can_edit_details": false,
@@ -3838,6 +3907,7 @@
           "id": 55
         },
         "ownership_actions": [],
+        "peer_relationships": [],
         "related_tasks": [],
         "relationships": [],
         "routine_explore_paused": false,
@@ -4058,6 +4128,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -4077,6 +4148,20 @@
           "id": 14
         },
         "ownership_actions": [],
+        "peer_relationships": [
+          {
+            "can_edit": false,
+            "direction": "incoming",
+            "kind": "peer_request",
+            "target": {
+              "id": 8,
+              "key": "FLOW-3",
+              "record_kind": "ticket",
+              "title": "Review the signed fixture for scope drift",
+              "url": "tickets/FLOW-3"
+            }
+          }
+        ],
         "related_tasks": [
           {
             "id": 8,
@@ -4265,6 +4350,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -4284,6 +4370,20 @@
           "id": 13
         },
         "ownership_actions": [],
+        "peer_relationships": [
+          {
+            "can_edit": false,
+            "direction": "outgoing",
+            "kind": "peer_request",
+            "target": {
+              "id": 7,
+              "key": "FLOW-2",
+              "record_kind": "ticket",
+              "title": "Run the signed Reports replay",
+              "url": "tickets/FLOW-2"
+            }
+          }
+        ],
         "related_tasks": [],
         "relationships": [],
         "sources": [],
@@ -4377,6 +4477,7 @@
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": true,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -4398,6 +4499,7 @@
         "ownership_actions": [
           "reassign"
         ],
+        "peer_relationships": [],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "relationships": [],
@@ -4580,6 +4682,7 @@
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": true,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -4601,6 +4704,7 @@
         "ownership_actions": [
           "reassign"
         ],
+        "peer_relationships": [],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "relationships": [],
@@ -4766,6 +4870,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -4787,6 +4892,7 @@
         "ownership_actions": [
           "reassign"
         ],
+        "peer_relationships": [],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "relationships": [],
@@ -4976,6 +5082,7 @@
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -4997,6 +5104,7 @@
         "ownership_actions": [
           "reassign"
         ],
+        "peer_relationships": [],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "relationships": [],
@@ -5091,6 +5199,7 @@
         "can_assign_on_reopen": false,
         "can_close": true,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": true,
         "can_edit_details": true,
@@ -5112,6 +5221,7 @@
         "ownership_actions": [
           "reassign"
         ],
+        "peer_relationships": [],
         "reassign_advisory": "This ticket is assigned to someone else. Reassigning it changes its owner.",
         "related_tasks": [],
         "relationships": [],
@@ -5244,6 +5354,7 @@
         "can_assign_on_reopen": false,
         "can_close": false,
         "can_confirm_blocker": false,
+        "can_create_follow_up": true,
         "can_edit_checklist": false,
         "can_edit_checklist_text": false,
         "can_edit_details": false,
@@ -5266,6 +5377,7 @@
         "ownership_actions": [
           "reopen"
         ],
+        "peer_relationships": [],
         "related_tasks": [],
         "relationships": [],
         "sources": [],
