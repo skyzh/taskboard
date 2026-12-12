@@ -102,16 +102,12 @@ class ReleasePlanTest(unittest.TestCase):
             self.process.wait(timeout=5)
             self.process = None
 
-    def restart(self, delay=0):
+    def restart(self):
         self.stop()
         command = [
             sys.executable, "-B", self.root / "current" / "tasks", "--offline", "--db", self.database,
             "serve", "--portal-reader", "--port", str(self.port),
         ]
-        if delay:
-            command = [sys.executable, "-c",
-                       "import os, sys, time; time.sleep(float(sys.argv[1])); os.execv(sys.argv[2], sys.argv[2:])",
-                       str(delay), *command]
         self.process = subprocess.Popen(command, env={
             "TASKS_PUBLIC_URL": "https://release-fixture.example.test/tasks",
             "TASKS_PORTAL_UPSTREAM_TOKEN": PORTAL_HEADER["X-Portal-Upstream-Token"],
@@ -230,13 +226,24 @@ class ReleasePlanTest(unittest.TestCase):
                 "schema_version": 1, "status": status, "manifest_sha256": expected, "checks": checks,
             }))
 
+        def restart():
+            if layout.current.resolve() == layout.releases / digest:
+                self.stop()
+            else:
+                self.restart()
+
+        def finish_startup(_seconds):
+            self.assertEqual(probes, [(digest, "fail")])
+            # Keep the service down for the first probe and give the real startup
+            # the fixture's usual readiness deadline before the retry.
+            self.restart()
+            self.assertTrue(self.healthy(digest))
+
         healthy = mounted_verifier(layout, self.checks, self.checks_digest, sys.executable,
                                   "https://fixture.example.test/tasks/", ["Avery=" + digest],
-                                  run, pause=lambda _: time.sleep(.13))
-        result = run_fixture_release(self.root, artifact, self.entry(digest),
-                                     lambda: self.restart(delay=.25), healthy)
-        self.assertEqual(probes[0], (digest, "fail"))
-        self.assertEqual(probes[-1], (digest, "pass"))
+                                  run, pause=finish_startup)
+        result = run_fixture_release(self.root, artifact, self.entry(digest), restart, healthy)
+        self.assertEqual(probes, [(digest, "fail"), (digest, "pass")])
         self.assertEqual((result["status"], result["active"]), ("released", digest))
         self.assertEqual(len(self.pids), 2)
 
