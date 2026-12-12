@@ -885,15 +885,6 @@ export function TaskDetail({ id, revision, session, onChanged,
               <h2 id={`task-description-${id}`}>Description</h2>
               <Markdown text={record.brief} className="prose" relatedTasks={inlineRelatedTasks} />
             </section>}
-            {(graphHref || relationships.length > 0) && <RecordRelationships relationships={relationships}
-              graphHref={graphHref} ready={relationshipsReady}>
-              {relationshipStatus}
-            </RecordRelationships>}
-            {signedIn && !preview && (
-              <TicketAttachments key={`${session.data.actor.id}:${task.key || id}`}
-                ticket={task.key || id} revision={revision} enabled={session.data.attachments_enabled !== false}
-                readOnly onChanged={onChanged} />
-            )}
             {record.checklist.length > 0 && (
               <details className="detail-checklist" open={checklistOpen}
                 onToggle={event => setChecklistOpen(event.currentTarget.open)}>
@@ -903,6 +894,14 @@ export function TaskDetail({ id, revision, session, onChanged,
                 </summary>
                 <ChecklistSteps steps={record.checklist} relatedTasks={inlineRelatedTasks} showMissingTimes />
               </details>
+            )}
+            {(graphHref || relationships.length > 0) && <RecordRelationships relationships={relationships}
+              graphHref={graphHref} ready={relationshipsReady}>
+              {relationshipStatus}
+            </RecordRelationships>}
+            {signedIn && !preview && session.data.attachments_enabled !== false && (
+              <TicketAttachments key={`${session.data.actor.id}:${task.key || id}`}
+                ticket={task.key || id} revision={revision} readOnly onChanged={onChanged} />
             )}
             <TicketRecurrence schedule={record.recurrence} />
           </>}

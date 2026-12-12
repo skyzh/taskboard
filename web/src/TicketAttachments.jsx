@@ -12,17 +12,16 @@ function size(bytes) {
   return `${number.format(bytes)} B`
 }
 
-export default function TicketAttachments({ ticket, revision, enabled, readOnly, onChanged }) {
+export default function TicketAttachments({ ticket, revision, readOnly, onChanged }) {
   const path = `/tasks/${encodeURIComponent(ticket)}/attachments`
-  const list = useResource(enabled ? path : null, revision, { localErrorCode: storageUnavailable })
+  const list = useResource(path, revision, { localErrorCode: storageUnavailable })
   const input = useRef(null)
   const [selection, setSelection] = useState(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(null)
   const loadError = list.error ?? list.retryError
-  const disabled = !enabled || loadError?.code === attachmentsDisabled
-  const data = disabled || list.lastError ? null : list.data
+  const data = list.lastError ? null : list.data
   const canEdit = !readOnly && data?.can_edit
   const editable = canEdit && !list.pending
   const tooLarge = selection && selection.file.size > data?.max_upload_bytes
@@ -71,12 +70,13 @@ export default function TicketAttachments({ ticket, revision, enabled, readOnly,
     })
   }
 
+  if (list.lastError?.code === attachmentsDisabled) return null
+
   return (
     <section className="ticket-attachments" aria-label="Attachments" data-reload-blocked={pending || (canEdit && Boolean(selection))}>
       <h2>Attachments</h2>
-      {disabled && <p>Attachments are disabled on this board. Ask the board operator to enable them before uploading files.</p>}
       {list.pending && !data && !loadError && <p role="status">Loading attachments…</p>}
-      {loadError && !disabled && (
+      {loadError && (
         <div className="section-message" role="status">
           <p>{loadError.code === storageUnavailable ? 'Attachment storage is unavailable.' : loadError.message}</p>
           <button type="button" aria-disabled={list.pending || undefined}
@@ -111,7 +111,7 @@ export default function TicketAttachments({ ticket, revision, enabled, readOnly,
         </form>}
       </>}
       {canEdit && tooLarge && <p role="alert">Choose a file within the upload limit.</p>}
-      {error && !disabled && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error}</p>}
     </section>
   )
 }

@@ -528,7 +528,7 @@ function OtherProjectRequests({ count }) {
   )
 }
 
-function TeamAsksSection({ project, revision }) {
+function TeamAsksSection({ project, revision, returnFocus }) {
   const page = useLoadedPages('/notifications/team-asks', { ...(project ? { project } : { scope: 'all' }),
     state: 'open', count: 'true' }, revision, { limit: 3, keepErrorWhilePending: true })
   const items = page.data?.items
@@ -537,21 +537,22 @@ function TeamAsksSection({ project, revision }) {
   useLayoutEffect(() => {
     if (page.pending || !retryFocus.current) return
     if (!retryFocus.current.isConnected && document.activeElement === document.body) {
-      heading.current?.focus({ preventScroll: true })
+      (heading.current || returnFocus?.current)?.focus({ preventScroll: true })
     }
     retryFocus.current = null
-  }, [page.pending])
+  }, [page.pending, returnFocus])
   function retry() {
     retryFocus.current = document.activeElement
     page.retry()
   }
+  if (items?.length === 0 && !page.error && !page.retryError) return null
+
   return <section className="reports-needs-you" aria-labelledby="reports-team-asks-title">
     <div className="needs-you-heading">
       <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
       {Number.isInteger(page.data?.actionable_count) && <span>{page.data.actionable_count} open</span>}
       <BoardLink href={projectHref('#inbox?type=question&audience=team', project || 'all')}>View team asks</BoardLink>
     </div>
-    {items?.length === 0 && <p className="section-message">No open Team requests.</p>}
     {items?.length > 0 && <ul role="list">
       {items.map(({ item, effective_priority: priority }) => <li key={item.id}>
         <BoardLink href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}>
@@ -667,7 +668,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
         {(showNeedsYou || otherProjectRequestCount > 0) &&
           <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
             otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} teamAsks={teamAsks} />}
-        {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} />}
+        {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} returnFocus={heading} />}
       </div>
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
