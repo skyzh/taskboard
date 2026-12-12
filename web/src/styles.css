@@ -2171,7 +2171,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
 :is(
   .acknowledgment-actions[data-primary-action="current"] > .acknowledgment-action:first-child,
   .acknowledgment-actions[data-primary-action="advance"] > .acknowledgment-advance,
-  form:not(:where(dialog *, .project-dri-preview)) button:is([type="submit"], :not([type]))
+  form:not(:where(dialog *, .project-dri-preview, .task-search)) button:is([type="submit"], :not([type]))
 ):not(:disabled, [aria-disabled="true"]) {
   background: var(--green);
   color: var(--paper);
