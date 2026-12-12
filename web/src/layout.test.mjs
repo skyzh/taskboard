@@ -477,3 +477,24 @@ test('record detail keeps empty graph access for readers and long titles start a
     }
   }
 })
+
+test('only a signed source editor can add the first ticket source', () => {
+  for (const [kind, allowed, visible] of [
+    ['agent', true, true], ['human', true, true], ['portal', true, false],
+    ['human', false, false], ['agent', undefined, false],
+  ]) {
+    const markup = render('#task-T-7?project=T&decision-request=19', {
+      readResource(path) {
+        if (path === '/session') return { data: { actor: { kind, id: kind, name: kind } } }
+        if (path === '/projects') return { data: { items: [{ prefix: 'T' }], default_project: 'T' } }
+        if (path === '/tasks/T-7') return { data: {
+          task: { id: 7, key: 'T-7', title: 'Link evidence', state: 'ready' },
+          checklist: [], sources: [], workers: [], can_add_reference: allowed,
+        } }
+        return {}
+      },
+    })
+    assert.equal(markup.includes('Add source'), visible, kind)
+    assert.equal(markup.includes('Sources · 0'), visible, kind)
+  }
+})
