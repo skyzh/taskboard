@@ -155,6 +155,14 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Before deploying `0010_review_recipient`, verify that the rollback build
+targets `0009_events_action` and can read a signed ticket on a disposable
+upgraded ledger. Automatic and validate-only startup must preserve the
+0010 receipt. The rollback build requires the preceding schema and the
+nonunique `events_review_recipient` index on `events (waiting_on, task_id)`
+with predicate `state = 'human_review'`. It does not install the index.
+If the check fails, use the pre-upgrade backup with the earlier build.
+
 Revision `0009_events_action` moves creation of `events_action` from service
 startup to the migration. It adopts the existing nonunique index on
 `events (action, id)` or creates it if absent. A conflicting definition
