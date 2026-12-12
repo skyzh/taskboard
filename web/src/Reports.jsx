@@ -3,8 +3,8 @@ import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.js
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
-  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus, TaskLink, WorkerResult,
-  eventHref, ownerHref, profileName, taskHref, taskLabel,
+  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
+  RetainedReadStatus, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
 import { goalsHref, goalTicketHref, projectHref } from './projectScope.js'
@@ -566,15 +566,20 @@ function TeamAsksSection({ project, revision, returnFocus }) {
     retryFocus.current = document.activeElement
     page.retry()
   }
-  const empty = items?.length === 0 && !page.error && !page.retryError
+  const failure = page.error ?? page.retryError
+  const empty = items?.length === 0 && !failure
+  const populated = items?.length > 0
 
   return <TeamAsksPanel hidden={empty} returnFocus={returnFocus}>
     <div className="needs-you-heading">
       <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
-      {Number.isInteger(page.data?.actionable_count) && <span>{page.data.actionable_count} open</span>}
       <BoardLink href={projectHref('#inbox?type=question&audience=team', project || 'all')}>View team asks</BoardLink>
+      {populated && <RetainedReadStatus message="Couldn’t refresh Team asks." failed={Boolean(failure)}
+        pending={page.pending} retry={retry}>
+        {Number.isInteger(page.data?.actionable_count) && `${page.data.actionable_count} open`}
+      </RetainedReadStatus>}
     </div>
-    {items?.length > 0 && <ul role="list">
+    {populated && <ul role="list">
       {items.map(({ item, effective_priority: priority }) => <li key={item.id}>
         <BoardLink href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}>
           <span className="team-ask-preview">
@@ -592,7 +597,7 @@ function TeamAsksSection({ project, revision, returnFocus }) {
         </BoardLink>
       </li>)}
     </ul>}
-    <ResourceStatus resource={{ ...page, retry }} label="team asks" />
+    {!populated && <ResourceStatus resource={{ ...page, retry }} label="team asks" />}
   </TeamAsksPanel>
 }
 

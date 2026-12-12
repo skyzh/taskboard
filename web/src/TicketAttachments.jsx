@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { request, useResource } from './data.js'
-import { Timestamp, profileName } from './shared.jsx'
+import { RetainedReadStatus, Timestamp, profileName } from './shared.jsx'
 
 const storageUnavailable = 'attachment_storage_unavailable'
 const attachmentsDisabled = 'attachments_disabled'
@@ -16,14 +16,16 @@ export default function TicketAttachments({ ticket, revision, readOnly, onChange
   const path = `/tasks/${encodeURIComponent(ticket)}/attachments`
   const list = useResource(path, revision, { localErrorCode: storageUnavailable })
   const input = useRef(null)
+  const heading = useRef(null)
+  const retryFocus = useRef(null)
   const [selection, setSelection] = useState(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(null)
   const loadError = list.error ?? list.retryError
-  const data = list.lastError ? null : list.data
+  const data = list.data
   const canEdit = !readOnly && data?.can_edit
-  const editable = canEdit && !list.pending
+  const editable = canEdit && !list.pending && !list.lastError
   const tooLarge = selection && selection.file.size > data?.max_upload_bytes
   useEffect(() => {
     if (readOnly) {
@@ -31,6 +33,19 @@ export default function TicketAttachments({ ticket, revision, readOnly, onChange
       setConfirming(null)
     }
   }, [readOnly])
+
+  useLayoutEffect(() => {
+    if (list.pending || !retryFocus.current) return
+    if (!retryFocus.current.isConnected && document.activeElement === document.body) {
+      heading.current?.focus({ preventScroll: true })
+    }
+    retryFocus.current = null
+  }, [list.pending])
+
+  function retry() {
+    retryFocus.current = document.activeElement
+    list.retry()
+  }
 
   function select(file) {
     setSelection(file ? { file, id: crypto.randomUUID() } : null)
@@ -74,13 +89,17 @@ export default function TicketAttachments({ ticket, revision, readOnly, onChange
 
   return (
     <section className="ticket-attachments" aria-label="Attachments" data-reload-blocked={pending || (canEdit && Boolean(selection))}>
-      <h2>Attachments</h2>
+      <div className="ticket-attachments-heading">
+        <h2 ref={heading} tabIndex={-1}>Attachments</h2>
+        {data && <RetainedReadStatus message="Couldn’t refresh attachments." failed={Boolean(list.lastError)}
+          pending={list.pending} retry={retry} retryLabel="Retry loading attachments" />}
+      </div>
       {list.pending && !data && !loadError && <p role="status">Loading attachments…</p>}
-      {loadError && (
+      {!data && loadError && (
         <div className="section-message" role="status">
           <p>{loadError.code === storageUnavailable ? 'Attachment storage is unavailable.' : loadError.message}</p>
           <button type="button" aria-disabled={list.pending || undefined}
-            onClick={list.pending ? undefined : list.retry}>Retry loading attachments</button>
+            onClick={list.pending ? undefined : retry}>Retry loading attachments</button>
         </div>
       )}
       {data && <>
