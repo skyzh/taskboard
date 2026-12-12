@@ -2748,7 +2748,8 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     if not has_event_context(db):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
     historical_activity.ensure_schema(db, versioned=versioned)
-    db.execute(WORKER_START_RECEIPT_INDEX)
+    if not versioned:
+        db.execute(WORKER_START_RECEIPT_INDEX)
     columns = task_columns(db)
     if "priority" not in columns:
         db.execute(
