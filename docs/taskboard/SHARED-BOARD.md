@@ -52,6 +52,13 @@ Collection failures leave the original response intact.
 
 ## Show approved daily agent usage
 
+Signed members on a fixed Raft board can open **Stats → Daily token usage · Board-wide**.
+Opening the section reads the approved snapshot once. Close and reopen it for
+a fresh read. Check the Pacific date and coverage before comparing counts.
+The selected project and time period do not filter this snapshot. The total
+sums only reported agents. Missing counts and an unavailable feed show
+**Unknown**. No tokens are apportioned to tickets or projects.
+
 A fixed Raft board can read an opt-in aggregate for signed Reports. Set
 `TASKS_AGENT_USAGE_SNAPSHOT` to the absolute path of an approved, atomically
 replaced JSON snapshot. Get approval for the fields, board, agent mapping,
