@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from taskboard_cli.goal_wake import GoalWake, GoalWakeState, WakeScheduleStopped, reminder_title
-from taskboard_cli.ready_checkpoint import RaftCommandError, offer_stalled_work, wake_with_title, watch_ready_count
+from taskboard_cli.ready_checkpoint import RaftCommandError, offer_stalled_work, raft_ask_recheck, wake_with_title, watch_ready_count
 
 
 BOARD = "https://tasks.example.test/tasks/"
@@ -392,6 +392,63 @@ class GoalWakeTest(unittest.TestCase):
         sent.assert_called_once()
         goal.assert_not_called()
         self.assertEqual(seen[0]["reminder"], "#00110022")
+
+    def test_feedback_recheck_uses_both_signed_selectors_and_links_the_event(self):
+        due = DAY + "T18:30:00Z"
+        key = f"feedback:44:{due}"
+        feedback = {"kind": "feedback", "request_id": 44, "ticket": "T-12", "remind_on": due, "cue_key": key,
+                    "question": "Private response stays out of the wake.", "source_url": f"{BOARD}#event-44-log"}
+        expected = {"scope": "all", "timed_ask_rechecks": "true", "feedback_rechecks": "true"}
+        calls = []
+
+        class FeedbackFixture(SignedFixture):
+            def invoke(self, action, data=None, *, write=False):
+                if action == "context":
+                    return {**super().invoke(action, data, write=write), "ask_recheck_cues": True,
+                            "inbox_wake_cues": True, "timed_ask_rechecks": True, "feedback_rechecks": True}
+                if action in ("my-next", "my-inbox-wake"):
+                    calls.append((action, data, write))
+                    return {"ask_recheck": feedback}
+                return super().invoke(action, data, write=write)
+
+        clock = 0
+
+        def sleep_for(seconds):
+            nonlocal clock
+            clock += seconds
+            self.assertLess(clock, 60)
+
+        def notify(offer, eligible, record_wake):
+            self.assertNotIn("question", offer)
+            self.assertNotIn("source_url", offer)
+            self.assertTrue(eligible())
+            with patch("taskboard_cli.ready_checkpoint.wake_with_title", return_value="wake-requested") as wake:
+                outcome = raft_ask_recheck(offer, "#test", "message", eligible, record_wake=record_wake)
+            title = wake.call_args.args[0]
+            self.assertIn("Feedback recheck due for T-12.", title)
+            self.assertIn(feedback["source_url"], title)
+            self.assertTrue(title.endswith(f"[Taskboard feedback {key}]"))
+            self.assertNotIn(feedback["question"], title)
+            self.assertEqual(wake.call_args.kwargs["cue_identity"], key)
+            record_wake("#00110022")
+            return outcome
+
+        def observe(event):
+            if event.get("kind") == "ask-recheck-wake-requested":
+                self.assertEqual(event["cue_key"], key)
+                raise KeyboardInterrupt
+
+        with (
+            patch("taskboard_cli.ready_checkpoint.monotonic", side_effect=lambda: clock),
+            patch("taskboard_cli.ready_checkpoint.sleep", side_effect=sleep_for),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            watch_ready_count(FeedbackFixture(), OWNER, lambda _: True, self.fail, observe,
+                              goal_state=self.path, notify_goal=self.fail, notify_ask=notify, notify_inbox=self.fail)
+        self.assertEqual(calls, [
+            ("my-inbox-wake", expected, False), ("my-next", expected, False),
+            ("my-next", expected, False), ("my-inbox-wake", expected, False),
+        ])
 
 
     def test_separate_occurrences_survive_restart_and_allow_a_new_explore_pass(self):

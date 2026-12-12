@@ -548,6 +548,12 @@ class InstalledMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(invoke.call_args_list, [call("context"), call("my-next", {
                 "scope": "all", "for_wake": "true", "refresh_guidance": "false", "timed_ask_rechecks": "true",
             })])
+        capabilities = {"timed_ask_rechecks": True, "feedback_rechecks": True}
+        with patch.object(board, "invoke", side_effect=[capabilities, result]) as invoke:
+            await server.call_tool("taskboard_next", {"project": "LAB"})
+            self.assertEqual(invoke.call_args_list, [call("context"), call("my-next", {
+                "project": "LAB", "timed_ask_rechecks": "true", "feedback_rechecks": "true",
+            })])
 
     async def test_wait_and_resume_route_exact_signed_transitions(self):
         board = SharedBoard("tasks-board")

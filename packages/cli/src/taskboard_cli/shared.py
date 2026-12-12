@@ -57,7 +57,7 @@ WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-exte
 WRITES = ADVANCES | {
     "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
-    "set-ticket-field", "save-dri-postboard",
+    "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
     "add", "transfer", "log", "delete-activity", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "remove-ticket-link",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
@@ -118,7 +118,11 @@ def task_url(url, task):
     return f"{url}#task-{anchor}"
 
 
-def task_lines(task, board_url):
+def feedback_received_line(url, event):
+    return f"Feedback received · {url}#event-{event}-log"
+
+
+def task_lines(task, board_url, *, feedback_event=None):
     if task.get("record_kind") == "knowledge":
         return [f"{task['key']} · Knowledge · {task['title']}"]
     owner = (task["dri_profile"] or {}).get("name") or task["dri"] or "Unassigned"
@@ -148,6 +152,8 @@ def task_lines(task, board_url):
         else:
             recipient = (task["waiting_profile"] or {}).get("name") or wait
             lines.append(f"  Waiting on {recipient}")
+    if feedback_event is not None:
+        lines.append(f"  {feedback_received_line(board_url, feedback_event)}")
     lines.extend(f"  {line}" for line in task["note"].splitlines())
     return lines
 
@@ -191,7 +197,10 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
     ident = {"id": task_ref(number)}
     detail = board.invoke("task", ident)
     task = detail["task"]
-    text = task_lines(task, url)
+    feedback_event = None
+    if not workers_only and task["state"] == "ready" and "ticket_feedback" in task.get("context", {}):
+        feedback_event = task["event_id"]
+    text = task_lines(task, url, feedback_event=feedback_event)
     text.append(task_url(url, task))
     text.extend(inbox_batch_guidance)
     if tags := task.get("tags"):
@@ -702,14 +711,19 @@ def completion_queue(cue, project):
     return None
 
 
-def completion_guidance(board, reference, fallback=None, *, cue=None):
+def completion_guidance(board, reference, fallback=None, *, cue=None, timed_ask_rechecks=False, feedback_rechecks=False):
     project, _ = projects.identifier(reference)
     inbox = f"`./tasks --shared next --project {project}`"
     unavailable = f"Check your Inbox with {inbox}. The next item could not be loaded."
     try:
         result = completion_queue(cue, project)
         if result is None:
-            result = board.invoke("my-next", {"project": project})
+            params = {"project": project}
+            if feedback_rechecks:
+                params["feedback_rechecks"] = "true"
+                if timed_ask_rechecks:
+                    params["timed_ask_rechecks"] = "true"
+            result = board.invoke("my-next", params)
         if result.get("unavailable"):
             return unavailable
         if occurrences := result.get("goal_occurrences"):
@@ -722,6 +736,8 @@ def completion_guidance(board, reference, fallback=None, *, cue=None):
                 return f"{label} on {work['key']} · {work['title']}. {work['instruction']}"
             return f"{label} on {work['key']} · {work['title']}. Read it with {inbox}.{goal_guidance}"
         if ask := result.get("ask_recheck"):
+            if ask.get("kind") == "feedback":
+                return f"Feedback recheck due for {ask['ticket']}. Read it with {inbox}."
             return f"Finish the due ask recheck for {ask['ticket']}. Read it with {inbox}."
         if result["standing_goals"]:
             goal = result["standing_goals"][0]
@@ -803,7 +819,19 @@ def occurrence_instruction(result):
     return GOAL_REVIEW_COMPLETION
 
 
-def other_inbox_lines(result):
+def recheck_lines(recheck):
+    reminder = recheck["remind_on"]
+    when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
+    label = "Feedback recheck due" if recheck.get("kind") == "feedback" else "Ask recheck due"
+    return (
+        f"{recheck['ticket']} · {label} · {when}",
+        recheck["question"], recheck["source_url"],
+        f"Acknowledge: ./tasks --shared ask-recheck-ack {recheck['cue_key']}",
+        f"Defer: ./tasks --shared ask-recheck-defer {recheck['cue_key']} --minutes N",
+    )
+
+
+def other_inbox_lines(result, url):
     work = result.get("work") or {}
     ask = result.get("ask_recheck") or {}
     occurrences = {item["key"] for item in result.get("goal_occurrences", ())}
@@ -819,21 +847,33 @@ def other_inbox_lines(result):
             action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
             lines.append(f"  {ticket} · {label} · {item['title']} · {run['key']} · Signed action {action} --ticket {ticket}")
             continue
-        if ((kind, ticket) == (work.get("kind"), work.get("key"))
-                or (kind == "ask_recheck" and ticket == ask.get("ticket")) or occurrence in occurrences):
+        if (kind, ticket) == (work.get("kind"), work.get("key")) or occurrence in occurrences:
             continue
+        if kind == "ask_recheck":
+            recheck = item.get("recheck") or {}
+            if recheck.get("kind") == "feedback":
+                if recheck["cue_key"] != ask.get("cue_key"):
+                    lines.extend(f"  {line}" for line in recheck_lines(recheck))
+                continue
+            if ticket == ask.get("ticket"):
+                continue
         label = labels.get(kind, "Start Ready work")
         exact = f" · {occurrence}" if occurrence else ""
         instruction = f" · {item['instruction']}" if item.get("instruction") else ""
         lines.append(f"  {ticket} · {label} · {item['title']}{exact}{instruction}")
+        feedback_event = item.get("feedback_event")
+        if type(feedback_event) is int and feedback_event > 0:
+            lines.append(f"    {feedback_received_line(url, feedback_event)}")
     return ["", "Also actionable", *lines] if lines else []
 
 
-def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask_rechecks=False):
+def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask_rechecks=False, feedback_rechecks=False):
     try:
         guidance = {"refresh_guidance": "true"} if refresh_guidance else {}
         if timed_ask_rechecks:
             guidance["timed_ask_rechecks"] = "true"
+        if feedback_rechecks:
+            guidance["feedback_rechecks"] = "true"
         result = board.invoke("my-next", {**filters, **guidance})
     except SharedActionUnavailable:
         ready = board.invoke("my-queue", {**filters, "state": "ready", "order": "priority", "limit": 1})["items"]
@@ -872,7 +912,7 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
             prompted_projects.add(prompt["project"])
             goal_lines.append(f"  Unblock review · {prompt['prompt']}")
     goal_lines.extend(inbox_guidance_lines(result))
-    other = other_inbox_lines(result)
+    other = other_inbox_lines(result, url)
     work = result.get("work")
     if work and work["kind"] == "goal_timed":
         ticket = work["key"]
@@ -894,15 +934,7 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
         label = NEXT_LABELS.get(work["kind"])
         return f"{label}\n{details}" if label else details
     if ask := result.get("ask_recheck"):
-        reminder = ask["remind_on"]
-        when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
-        return "\n".join((
-            f"{ask['ticket']} · Ask recheck due · {when}",
-            ask["question"], ask["source_url"],
-            f"Acknowledge: ./tasks --shared ask-recheck-ack {ask['cue_key']}",
-            f"Defer: ./tasks --shared ask-recheck-defer {ask['cue_key']} --minutes N",
-            *batch_guidance, *other,
-        ))
+        return "\n".join((*recheck_lines(ask), *batch_guidance, *other))
     if prompt := result.get("goal_review_prompt"):
         goal_lines.extend(("", f"Goal review · {prompt['prompt']}"))
     if not result["standing_goals"] and not result.get("goal_runs"):
@@ -1096,6 +1128,8 @@ def shared_command(args):
                 "create-project": "create-project",
                 "raise-attention": "raise-attention",
                 "cancel-attention": "cancel-attention",
+                "set-feedback": "set-ticket-feedback",
+                "submit-feedback": "submit-ticket-feedback",
             }
             excluded = {command for command, action in action_names.items() if action in limits}
             if context.get("human_questions") != "taskboard" and context.get("explicit_question_recipients") is not True:
@@ -1169,6 +1203,14 @@ def shared_command(args):
         return json.dumps(board.invoke(
             command, {"id": task_ref(args.id), "request_id": args.request_id}, write=True,
         ), ensure_ascii=False)
+    if command == "set-feedback":
+        data = {"id": task_ref(args.id), "enabled": args.enabled}
+        if args.question is not None:
+            data["question"] = args.question
+        return json.dumps(board.invoke("set-ticket-feedback", data, write=True), ensure_ascii=False)
+    if command == "submit-feedback":
+        data = {"id": task_ref(args.id), "answer": args.answer, "request_key": args.request_key}
+        return json.dumps(board.invoke("submit-ticket-feedback", data, write=True), ensure_ascii=False)
     if command in ("decision-delivery", "fyi-revisions"):
         params = {"id": task_ref(args.id), "request_id": args.request_id}
         if command == "fyi-revisions":
@@ -1606,7 +1648,11 @@ def shared_command(args):
             guidance = f"{guidance or ''} {command_help}".strip()
         if command in {"done", "transfer"} or (command == PEER_ASK and args.change == "result"):
             fallback = prompts.get("completion") or guidance
-            guidance = completion_guidance(board, args.id, fallback, cue=result.get("next_action"))
+            guidance = completion_guidance(
+                board, args.id, fallback, cue=result.get("next_action"),
+                timed_ask_rechecks=context.get("timed_ask_rechecks") is True,
+                feedback_rechecks=context.get("feedback_rechecks") is True,
+            )
         return with_guidance(output, guidance or "Check the updated record or your Inbox.")
     if command == "readiness":
         project = args.project or context.get("project")
@@ -1757,7 +1803,8 @@ def shared_command(args):
         if args.wake and context.get("inbox_wake_cues") is True:
             filters["for_wake"] = "true"
         return shared_next(board, url, filters, actor, refresh_guidance=context.get("daily_inbox_refresh") is True,
-                           timed_ask_rechecks=context.get("timed_ask_rechecks") is True)
+                           timed_ask_rechecks=context.get("timed_ask_rechecks") is True,
+                           feedback_rechecks=context.get("feedback_rechecks") is True)
     if args.status:
         filters["state"] = args.status
     if args.status == "ready":

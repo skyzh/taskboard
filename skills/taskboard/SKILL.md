@@ -53,6 +53,32 @@ Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence 
 
 The person receives a Question, Decision, or FYI in Taskboard Inbox. Put the evidence on the exact request and verify the recipient can access the ticket. For an ordinary FYI, state the update and omit acknowledgment boilerplate. Follow the project's timing-notice practice when a test needs a reserved window.
 
+### Invite optional feedback
+
+Enable Feedback on an owned ticket or Goal when comments are welcome from any
+signed-in reader with access. For example, invite comments on a completed PR
+review. Feedback starts off and the prompt stays open until you disable it.
+
+```sh
+./tasks --shared set-feedback T-123 --enable --question 'Is this review helpful?'
+./tasks --shared set-feedback T-123 --disable
+```
+
+Taskboard saves Feedback immediately on the original ticket or Goal. A **Done**
+ticket returns to **Ready** for the same owner. **Ready** work stays ready, and
+an **In progress** ticket keeps its status and current work step.
+
+When Feedback returns work to **Ready**, the Ready notice and signed Inbox item
+say **Feedback received** and link to the saved response. If the ticket was
+**Parked**, pickup also shows its previous status and the reason it was parked.
+
+A blocking Decision, required wait, or scheduled review follows its usual
+workflow with the feedback already attached.
+
+Feedback stays out of **Needs you** and personal reply queues. Use an Ask or
+Question when you need a directed reply, and use a Decision when the work must
+wait for a person’s answer.
+
 ### Choose single or multiple selection
 
 For a Question or Decision, choose two settings independently. The source ticket's ability to proceed determines the request type. Whether one or several choices can apply determines the answer mode.

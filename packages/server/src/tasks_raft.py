@@ -156,6 +156,7 @@ _ACTIONS = {
                              optional=_PROJECT | _SCOPE | {
                                  "include_occurrences": "Use exact Explore and Review wakes.",
                                  "timed_ask_rechecks": "Use true if the client understands exact UTC ask recheck keys.",
+                                 "feedback_rechecks": "Use true if the client understands Feedback rechecks.",
                              }),
     "my-notification-plan": _Action("GET", "Read a versioned plan for your current signed notification cue.",
                                     {"project": "Exact shared project prefix."}, {
@@ -165,6 +166,7 @@ _ACTIONS = {
         "for_wake": "Show the same signed selection as a wake, with delivery eligibility applied.",
         "refresh_guidance": "Use true when the client displays the daily Inbox guidance cue.",
         "timed_ask_rechecks": "Use true if the client understands exact UTC ask recheck keys.",
+        "feedback_rechecks": "Use true if the client understands Feedback rechecks.",
     }),
     "open-ready-wake": _Action("POST", "Reopen an accepted Ready member in your signed Inbox.", {
         "wake_member": "Opaque member reference from the app wake.",
@@ -405,6 +407,12 @@ _ACTIONS = {
         **_TASK, "tag": "Tag to change.", "action": "Choose add or remove.",
     }),
     "task": _Action("GET", "Read a task, its current step, handoffs, and any due owner progress prompt.", _TASK),
+    "set-ticket-feedback": _Action("POST", "Enable or disable optional feedback on your ticket or Goal.", {
+        **_TASK, "enabled": "Boolean: enable or disable feedback.",
+    }, {"question": "Optional question shown above the reply."}),
+    "submit-ticket-feedback": _Action("POST", "Leave optional feedback on an opted-in ticket or Goal.", {
+        **_TASK, "answer": "Written feedback.", "request_key": "Stable key to reuse when retrying this response.",
+    }),
     "resolve-ticket-ask": _Action("POST", "Answer a Team ask or nonblocking Question from its visible ticket.", {
         **_TASK, "request_id": "Exact request ID from the task.",
     }, {"answer": "Written reply. Required for Other and for older requests without choices.",
