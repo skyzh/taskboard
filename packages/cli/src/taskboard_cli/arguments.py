@@ -241,7 +241,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
 
     submit_feedback = commands.add_parser(
         "submit-feedback", help="Leave optional feedback on a ticket or Goal with an open prompt.",
-        description="Feedback saves immediately. An open ticket dependency stays in place until its prerequisite completes.",
+        description=("Feedback saves immediately. A blocking Decision or required wait stays in place until resolved. "
+                     "A ticket dependency clears when its prerequisite completes."),
         epilog="Use resolve-ask or resolve-question for a reply to a directed request.",
     )
     submit_feedback.add_argument("id", type=task_id, metavar="TICKET")
