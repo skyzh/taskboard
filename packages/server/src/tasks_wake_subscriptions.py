@@ -15,11 +15,43 @@ SCHEMA = """
 """
 
 
+# Keep the activation boundary in the same subscription row. A repeated
+# subscribe must not advance it and a new subscription never replays old logs.
+CONFLICT = "pull-conflict:"
+
+
+def set_conflict(db, project, owner, ticket, enabled):
+    prefix = f"{CONFLICT}{ticket}:"
+    if not enabled:
+        return bool(db.execute(
+            "DELETE FROM wake_subscriptions WHERE project = ? AND owner = ? AND event_type LIKE ?",
+            (project, owner, prefix + "%"),
+        ).rowcount)
+    if CONFLICT + ticket in subscriptions(db, project, owner):
+        return False
+    after = db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+    return set_subscription(db, project, owner, prefix + str(after), True)
+
+
 def subscriptions(db, project, owner):
-    return [row["event_type"] for row in db.execute(
+    return [event.rsplit(":", 1)[0] if event.startswith(CONFLICT) else event for (event,) in db.execute(
         "SELECT event_type FROM wake_subscriptions WHERE project = ? AND owner = ? ORDER BY event_type",
         (project, owner),
     )]
+
+
+def conflict_watches(db, owner=None):
+    """Start from subscriptions so SQLite skips the watch list when no agent opted in."""
+    return db.execute("""
+        SELECT sub.owner, task.id, sub.event_type
+        FROM wake_subscriptions sub
+        CROSS JOIN task_watches w
+        JOIN tasks task ON task.id = w.task_id AND task.project_prefix = sub.project
+        WHERE sub.event_type LIKE 'pull-conflict:%' AND w.watcher = sub.owner
+          AND sub.event_type LIKE 'pull-conflict:' || task.project_prefix || '-' ||
+              CAST(COALESCE(task.project_number, task.id) AS TEXT) || ':%'
+          AND NOT EXISTS (SELECT 1 FROM project_ring1 WHERE project = sub.project)
+    """ + (" AND sub.owner = ?" if owner is not None else ""), (owner,) if owner is not None else ())
 
 
 def has_subscription(db, project, owner, event_type):
