@@ -72,7 +72,7 @@ export default function Settings(props) {
 }
 
 function SettingsContent({
-  session, theme, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
+  briefing, chooseBriefing, session, theme, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
   revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
@@ -104,6 +104,11 @@ function SettingsContent({
             onChange={event => celebrations.choose(event.currentTarget.checked)} />
           Answer celebrations
         </label>
+        {chooseBriefing && <label className="settings-preference settings-welcome-banner">
+          <input type="checkbox" checked={briefing}
+            onChange={event => chooseBriefing(event.currentTarget.checked)} />
+          Try the new Home, Team overview and Summary layout on this browser
+        </label>}
         {canEdit && <label className="settings-preference settings-welcome-banner">
           <input type="checkbox" checked={knowledgeGraph}
             onChange={event => setKnowledgeGraphPreference(event.currentTarget.checked)} />

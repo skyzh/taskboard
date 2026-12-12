@@ -55,14 +55,14 @@ before(async () => {
 after(() => vite?.close())
 
 const teamSections = ['in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
-  'recent-done-title', 'closed-title']
+  'recent-done-title', 'closed-title', 'outcomes-title']
 
-function render(fragment, { welcomeHidden, readResource, ...props } = {}) {
+function render(fragment, { welcomeHidden, briefing, readResource, ...props } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document }
   try {
     globalThis.window = {
       location: { hash: fragment }, matchMedia: () => ({ matches: false }),
-      localStorage: { getItem: key => key === 'tasks-board.reports-welcome-hidden' ? welcomeHidden : null },
+      localStorage: { getItem: key => key === 'tasks-board.reports-welcome-hidden' ? welcomeHidden : key === 'tasks-board.team-briefing' ? briefing : null },
     }
     globalThis.document = { documentElement: { dataset: {} } }
     globalThis[resourceFixture] = readResource
@@ -107,16 +107,16 @@ test('a board outage reserves space for missing reads and keeps specific errors 
 
 test('Reports links to Team overview without embedding the board-wide feed', () => {
   const home = render('#reports?view=home')
-  assert.match(home, /id="briefing-title"/)
+  assert.doesNotMatch(home, /id="briefing-title"/)
   assert.doesNotMatch(home, /id="waiting-title"|id="outcomes-title"/)
-  assert.match(render('#briefing-title'), /id="briefing-title"/)
+  assert.doesNotMatch(render('#briefing-title'), /id="briefing-title"/)
   assert.match(render('#outcomes-title'), /id="outcomes-title"/)
   const reports = render('#reports', { readResource(path) {
     if (path === '/session') return { data: { actor: { kind: 'human', name: 'Sam', id: 'sam' } } }
     if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
     return {}
   } })
-  assert.match(reports, /id="outcomes-title"/)
+  assert.doesNotMatch(reports, /id="outcomes-title"|>Home<|id="briefing-title"/)
   assert.match(reports, /id="reports"[^>]*>Reports/)
   assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview\?project=T"[^>]*>.*?<span>Team overview<\/span>/)
   assert.doesNotMatch(reports, /id="queue-heading"|class="section-index"/)
@@ -134,6 +134,19 @@ test('Reports links to Team overview without embedding the board-wide feed', () 
     assert.doesNotMatch(overview, /id="now-title"|href="#now-title"/)
     assert.doesNotMatch(overview, /Dependency map|Workstreams|href="#workstreams-title"/)
   }
+})
+
+test('the briefing split requires an explicit browser opt-in and leaves the demo alone', () => {
+  const enabled = { briefing: 'true' }
+  for (const fragment of ['', '#reports?view=home']) {
+    assert.match(render(fragment, enabled), />Home<\/span>/)
+    assert.doesNotMatch(render(fragment, { briefing: 'false' }), />Home<\/span>/)
+  }
+  assert.match(render('#reports?view=home', enabled), /id="briefing-title"/)
+  assert.doesNotMatch(render('#team-overview', enabled), /id="outcomes-title"/)
+  assert.match(render('#outcomes-title', enabled), /id="outcomes-title"/)
+  assert.match(render('#briefing-title', enabled), /id="briefing-title"/)
+  assert.doesNotMatch(render('#reports', { ...enabled, previewNotice: 'Demo' }), />Home<\/span>/)
 })
 
 test('the direct Reports tour waits for the configured project', () => {
@@ -174,7 +187,7 @@ test('the signed board keeps its existing onboarding actions', () => {
 test('the home URL and combined Reports link wait for the project list', () => {
   for (const fragment of ['', '#reports-all']) {
     const reports = render(fragment)
-    if (!fragment) assert.match(reports, /aria-current="page"[^>]*>.*?<span>Home<\/span>/)
+    if (!fragment) assert.doesNotMatch(reports, /aria-current="page"[^>]*>.*?<span>Home<\/span>/)
     else assert.match(reports, /href="#reports-all" aria-current="page"[^>]*>.*?<span>Reports<\/span>/)
     assert.match(reports, /<h1 id="reports">Reports/)
     assert.match(reports, /role="status">.*Loading Reports…/)
