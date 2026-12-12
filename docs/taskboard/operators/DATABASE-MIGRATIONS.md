@@ -155,6 +155,14 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Before deploying `0011_events_task`, use a disposable upgraded ledger
+to check the rollback build. It still targets `0010_review_recipient`.
+Verify that both automatic and validate-only startup preserve the 0011
+receipt and read the same signed ticket. The rollback build requires the
+preceding schema and the exact nonunique `events_task` index on
+`events (task_id, id)`. It rejects a missing index before startup can
+recreate it. Keep the pre-upgrade backup for older builds.
+
 Revision `0010_review_recipient` creates a partial index for finding
 human review requests by recipient. The queue still checks the current
 event and project permissions, so reassigned and resolved requests do
