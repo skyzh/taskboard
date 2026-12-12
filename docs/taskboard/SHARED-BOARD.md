@@ -1440,10 +1440,10 @@ tickets for proposed changes, assignments, and reviews.
 ./tasks knowledge-add 'Latency measurements' --project OPS --brief 'Keep the paired samples.' --area 'Storage performance'
 ```
 
-On the signed **Knowledge** tab, project administrators can choose an existing
-area when creating an entry or use **File in a Knowledge area** later. They can
-also change the maintenance DRI. Use the signed CLI or API for routine entry
-changes. The browser and signed placement action include the advisory when the
+Create entries and make routine entry changes through the signed CLI or API.
+Project administrators can still use **File in a Knowledge area** and
+**Change maintenance DRI** on the entry in **Brain**. The browser and signed
+placement action include the advisory when the
 placement has another owner. Creating an unfiled entry returns an advisory.
 The placement owner is the assigned maintenance DRI, the DRI of a legacy
 ticket when present, or the author of an unassigned Knowledge entry.
@@ -1456,6 +1456,8 @@ closed tagged tickets continue as work tickets. The same Knowledge permissions
 apply to migrated entries.
 
 On the signed **Knowledge** tab, expand an area under **Browse by area** to find its index, nested areas, and entries. Use **More** to continue a folder's list. **Unfiled** lists entries without a placement in their current project. The project selector scopes the directory and entry list. If an index is under review, its folder still offers the available entries. Search and saved entry links open the same records.
+
+Use the navbar **Search Taskboard** control to find entries in Brain's selected project or across **All projects**. **Open full screen** shows the same entry details in the **Entry** tab. **Graph** opens the global graph focused on that entry. Change its project or enter another Knowledge ID to refocus it. Graph labels show record IDs, with titles available when you point to or focus a node.
 
 Archive or restore a Knowledge entry through the signed CLI or API. Archived entries stay readable through search and their original links. They leave Browse and maintenance sweeps. Find the entry with `./tasks search-results --type knowledge` and its title. Pass the returned reference to `./tasks search-result` and use the entry’s `archive_revision`.
 

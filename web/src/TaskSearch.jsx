@@ -8,7 +8,7 @@ import { entryHref } from './Knowledge.jsx'
 import { MarkdownInline } from './Markdown.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { TaskRows } from './WorkRow.jsx'
-import { projectFilters } from './projectScope.js'
+import { projectFilters, projectHref } from './projectScope.js'
 import { rankSearchHits, searchHref, searchTypes, ticketSearchParams } from './searchRoutes.js'
 import { matchesBoardShortcut } from './shortcuts.js'
 
@@ -50,7 +50,7 @@ export function TaskSearch({ query, fragment, typed, type, project, ticket, acti
   }
 
   function suggestionHref(match) {
-    if (match.type === 'knowledge') return entryHref(match.key)
+    if (match.type === 'knowledge') return projectHref(entryHref(match.key), project, { replace: true })
     const context = ticketSearchParams({ query: needle, type, project: typed ? project || 'all' : undefined })
     return `${taskHref(match.id, match.key)}?${context}`
   }

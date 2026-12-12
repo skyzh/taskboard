@@ -3,7 +3,7 @@ import { Maximize2, X } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import { MarkdownInline } from './Markdown.jsx'
-import { graphNodeKey, mountKnowledgeGraph } from './knowledgeGraphRenderer.js'
+import { mountKnowledgeGraph } from './knowledgeGraphRenderer.js'
 import { ResourceStatus } from './shared.jsx'
 import './knowledgeRelationships.css'
 
@@ -25,7 +25,7 @@ function connectionsByNode(nodes, edges) {
   return connections
 }
 
-export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, showList, restoreLink }) {
+export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, showList, restoreLink, fit }) {
   const descriptionPrefix = useId()
   const records = data.center ? [data.center, ...data.nodes] : data.nodes
   const connections = connectionsByNode(records, data.edges)
@@ -51,6 +51,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
       signal: controller.signal,
       links: links.current,
       reduceMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      fit,
     }).then(graph => {
       if (!controller.signal.aborted) {
         renderer.current = graph
@@ -64,7 +65,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
       renderer.current?.destroy()
       renderer.current = null
     }
-  }, [data])
+  }, [data, fit])
 
   function keyDown(event) {
     if (event.key !== '+' && event.key !== '=' && event.key !== '-') return
@@ -87,7 +88,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
             else links.current.delete(node.id)
           }} data-graph-node={node.id} aria-describedby={descriptionId} onClick={onNavigate}
             onFocus={() => renderer.current?.focus(node.id)} onBlur={() => renderer.current?.focus(null)}>
-            <span data-graph-title>{graphNodeKey(node, data.showKeys)}<MarkdownInline text={node.title} links={false} /></span>
+            <span data-graph-title>{node.id}{' '}<MarkdownInline text={node.title} links={false} /></span>
             <span className="visually-hidden">
               {node.type === 'goal' ? 'Goal' : node.type === 'ticket' ? 'Ticket' : 'Knowledge entry'}.
             </span>
@@ -95,7 +96,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
           <span className="visually-hidden" id={descriptionId}>
             {related.length ? related.map(({ label, record, key }) => (
               <React.Fragment key={label + key}>
-                {label} {graphNodeKey(record, data.showKeys)}<MarkdownInline text={record.title} links={false} />.{' '}
+                {label} {record.id}{' '}<MarkdownInline text={record.title} links={false} />.{' '}
               </React.Fragment>
             )) : 'No visible connections.'}
           </span>
@@ -110,6 +111,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
   </div>
 }, (previous, next) => previous.expanded === next.expanded
   && previous.controls === next.controls
+  && previous.fit === next.fit
   && previous.showList === next.showList
   && previous.restoreLink === next.restoreLink
   && previous.onNavigate === next.onNavigate
@@ -151,8 +153,8 @@ export function GraphPageButtons({ page, label }) {
   </div>
 }
 
-export default function KnowledgeGraph({ entry, revision, fullView, onNavigate, restoreLink }) {
-  const page = useGraphPage(`/knowledge/${encodeURIComponent(entry)}/relationships`, {}, 'after', revision, restoreLink?.cursors)
+export default function KnowledgeGraph({ entry, revision }) {
+  const page = useGraphPage(`/knowledge/${encodeURIComponent(entry)}/relationships`, {}, 'after', revision)
   const { resource } = page
   const { data } = resource
   const [expanded, setExpanded] = useState(false)
@@ -163,16 +165,15 @@ export default function KnowledgeGraph({ entry, revision, fullView, onNavigate, 
   }
   const content = <>
     <ResourceStatus resource={resource} label="relationships" />
-    {data && (data.nodes.length ? <GraphStage data={data} expanded={expanded} showList={fullView} restoreLink={restoreLink}
-      onNavigate={onNavigate ? event => onNavigate(event, page.cursors) : undefined} />
+    {data && (data.nodes.length ? <GraphStage data={data} expanded={expanded} />
       : <p className="section-message">No visible relationships.</p>)}
     <GraphPageButtons page={page} label="relationships" />
   </>
-  return <div className="knowledge-relationship-graph" data-full-view={fullView || undefined}>
+  return <div className="knowledge-relationship-graph">
     {expanded ? <KnowledgeGraphDialog label="Expanded graph view" closeLabel="Close expanded graph" onClose={closeExpanded}>
       {content}
     </KnowledgeGraphDialog> : content}
-    {!fullView && (data?.nodes.length || expanded) && <button type="button" className="knowledge-graph-expand" ref={expand}
+    {(data?.nodes.length > 0 || expanded) && <button type="button" className="knowledge-graph-expand" ref={expand}
       aria-label="Expand graph" onClick={() => setExpanded(true)}><Maximize2 size={16} aria-hidden="true" /></button>}
   </div>
 }
