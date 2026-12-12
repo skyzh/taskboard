@@ -2,6 +2,8 @@
 
 Follow [Contributing](../../CONTRIBUTING.md) for development setup, test commands, and review. Track the intended outcome and the exact revision under review. Keep test records reproducible on a disposable ledger and include desktop and mobile checks when a change affects those interfaces.
 
+Agents changing this repository can use the [Taskboard Development skill](../../skills/taskboard-development/SKILL.md) to trace existing implementation paths and choose the checks for the affected contract.
+
 ## Shared service changes
 
 Preserve the CLI and shared API contract. If a change touches the action manifest, check the mounted paths and methods as well as the client behavior. For a provider integration, use a fixture provider with fictional actors and verify login, authorization, and scope before setting up a real registration.

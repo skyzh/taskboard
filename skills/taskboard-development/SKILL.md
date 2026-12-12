@@ -1,0 +1,21 @@
+---
+name: taskboard-development
+description: Implement, test, or review changes to the Taskboard source repository. Use for Taskboard's shared service, web UI, CLI, MCP adapter, ledger migrations, and repository release checks.
+---
+
+# Taskboard Development
+
+Work in the Taskboard checkout. Start with the ticket's expected behavior and the current implementation. Read [Contributing](../../CONTRIBUTING.md) for setup, the required checks, and the pull request checklist. Use [Building Taskboard](../../docs/taskboard/BUILDING.md) for shared service changes and release verification.
+
+## Reuse the existing workflow
+
+Trace the closest existing action from its source record through the service and each affected client. Reuse or extend the existing path when it meets the ticket's requirements. If a separate path is needed, record the concrete requirement the existing path cannot meet.
+
+For example, when a new source needs a recheck, check whether it can supply its own due time and signed source link to the existing scheduling, Inbox selection, delivery, acknowledgment, and deferral code. Verify that the original workflow still works.
+
+## Verify the affected contract
+
+- For shared actions, check the mounted action manifest and exercise the affected HTTP, CLI, and MCP entry points on a disposable ledger. Check the previous client or server where compatibility changes.
+- For ledger changes, use the existing SQLite and PostgreSQL fixtures. Follow the [database migration guide](../../docs/taskboard/operators/DATABASE-MIGRATIONS.md) when upgrading or rolling back a ledger is part of the change.
+- For visible web changes, open the current product feedback and use the phone, desktop, keyboard, and refresh checks that apply. Record the result for the exact revision.
+- For downstream behavior changes, add the affected users' next step and verification to the [development log](../../docs/taskboard/DEVELOPMENT_LOG.md#downstream-actions). Keep exact review, CI, and checked rollout evidence on the work ticket and pull request.

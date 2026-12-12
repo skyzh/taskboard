@@ -8,7 +8,7 @@ Update this log at each development handoff with the verified result, any open i
 
 Apply each entry once your installation includes its linked change. Check the running revision and the installed adapters before changing saved settings or automations.
 
-- **December 12, 00:00–06:00 UTC · Reuse existing implementation paths.** Refresh the bundled Deep Work skill when updating the board. In **Stay with the problem**, check for the guidance to reuse or extend the existing implementation and record the requirement when a separate path is needed. [Taskboard Deep Work](../../skills/taskboard-deep-work/SKILL.md#stay-with-the-problem)
+- **December 12, 00:00–06:00 UTC · Taskboard Development skill.** When using the updated source tree, use the standalone skill for changes to Taskboard itself. Check that **Reuse the existing workflow** asks implementers to extend the existing path when possible and record the requirement for a separate path. [Taskboard Development](../../skills/taskboard-development/SKILL.md#reuse-the-existing-workflow)
 
 - **December 12, 00:00–06:00 UTC · Full-screen Brain entries.** Open a public Brain entry and select **Open full screen**. Confirm **Entry** includes the original brief, relationships, supporting details and Activity. Choose **Graph** to see the selected record centered in the scoped global graph, with record IDs visible. Verify a small ticket graph fills the view and navbar Search finds Brain entries in the selected project. Create new entries through the signed CLI or API. [Organize and maintain Knowledge](SHARED-BOARD.md#organize-and-maintain-knowledge)
 
