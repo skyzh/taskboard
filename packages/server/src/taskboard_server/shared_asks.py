@@ -10,7 +10,7 @@ from tasks_queries import ATTENTION_FROM, TASK_REFERENCE, TICKET_ASK_VISIBLE
 KINDS = ("question", "decision")
 
 
-def listing(board, *, project, kind, request_id, before, limit, count):
+def listing(board, *, project, kind, request_id, before, limit, count, open_recipient=None):
     scope, scope_args = board.project_visibility("tasks.project_prefix")
     blocked_scope, blocked_args = board.project_visibility("blocked.project_prefix")
     current, current_args = board.current_visible_tasks()
@@ -18,6 +18,9 @@ def listing(board, *, project, kind, request_id, before, limit, count):
     answer_visible = activity_deletions.visible_sql(board.db, "answer.id")
     conditions = []
     filters = []
+    if open_recipient is not None:
+        conditions.append("recipient = ? AND state = 'open'")
+        filters.append(open_recipient)
     if kind is not None:
         conditions.append("kind = ?")
         filters.append(kind)
