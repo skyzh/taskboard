@@ -20,7 +20,6 @@ SCHEMA = (
     )""",
     "CREATE INDEX IF NOT EXISTS reports_presence_expiry ON reports_presence (expires_at)",
     "CREATE INDEX IF NOT EXISTS reports_presence_project ON reports_presence (project, expires_at, viewer)",
-    "CREATE INDEX IF NOT EXISTS events_presence_time ON events (at)",
 )
 
 
