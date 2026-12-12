@@ -2714,3 +2714,197 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(self.journal()["submitted"], 0)
         self.assertEqual(self.poll(40)[0], "batch_superseded")
         self.assertEqual(fixture.outcomes(), [(first["event"], "pending"), (second["event"], "pending")])
+
+    def watched_pull(self):
+        from test_tasks_github_conflicts import link_ticket
+        f = self.fixture
+        author, _ = f.service.login(f.service.app(portal_reader=True), "Blake")
+        self.pull_author = author
+        ticket = link_ticket(f.service, author, "T")
+        subscription = {"project": "T", "event_type": f"pull-conflict:{ticket}", "enabled": "true"}
+        f.service.action(f.board.client, "set-wake-subscription", subscription, status=400)
+        f.board.invoke("watch-task", {"id": ticket}, write=True)
+        return ticket, subscription
+
+    def observe_pull(self, mergeable, *, enabled=True):
+        import test_tasks_github_conflicts as gh
+        calls = []
+
+        def transport(request):
+            calls.append(request.full_url)
+            if request.full_url == gh.METADATA:
+                return 200, {}, {"state": "open", "merged": False, "mergeable": mergeable,
+                                 "base": {"ref": "main"}, "head": {"sha": gh.HEAD}}
+            if "check-runs" in request.full_url:
+                return 200, {}, {"check_runs": []}
+            return 200, {}, []
+
+        rule = replace(gh.CONFIGURATION["T"][gh.EVENTS], report_conflicts=enabled)
+        with closing(self.fixture.service.connect()) as db:
+            result = gh.refresh(db, gh.GitHubReader(transport=transport), {"T": {gh.EVENTS: rule}},
+                                board_url=service.ORIGIN + service.BASE)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(calls, [gh.API + "issues/4/timeline?per_page=20&page=1",
+                                 gh.API + "pulls/4/reviews?per_page=20&page=1", gh.METADATA,
+                                 gh.API + f"commits/{gh.HEAD}/check-runs?filter=all&per_page=100"])
+        return result["activity"]
+
+    def conflict_offer(self):
+        return self.fixture.board.invoke("my-next", {
+            "project": "T", "timed_ask_rechecks": "true", "feedback_rechecks": "true",
+        }).get("ask_recheck")
+
+    def test_watched_conflict_opt_in_and_episode_delivery(self):
+        f = self.fixture
+        ticket, sub = self.watched_pull()
+        for state in (True, False):
+            self.assertEqual(self.observe_pull(state, enabled=False), 0)
+        self.observe_pull(True)
+        self.assertEqual(self.observe_pull(False), 1)
+        self.assertIsNone(self.conflict_offer())
+        f.board.invoke("set-wake-subscription", sub, write=True)
+        self.assertIsNone(self.conflict_offer())
+        self.observe_pull(True)
+        self.assertEqual(self.observe_pull(False), 1)
+        f.board.invoke("set-wake-subscription", sub, write=True)
+        first = self.conflict_offer()
+        self.assertEqual((first["kind"], first["ticket"]), ("conflict", ticket))
+        self.assertIn(f"#event-{first['request_id']}-log", first["source_url"])
+        self.established_idle()
+        self.assertEqual(self.poll(30)[0], "accepted")
+        self.assertIn(f"#event-{first['request_id']}-log", json.loads(self.wire[0])["summary"])
+        for state in (None, False):
+            self.assertEqual(self.observe_pull(state), 0)
+        self.assertEqual(self.poll(40)[0], "idle")
+        f.board.invoke("acknowledge-ask-recheck", {"cue_key": first["cue_key"]}, write=True)
+        self.assertIsNone(self.conflict_offer())
+        self.observe_pull(True)
+        self.observe_pull(False)
+        self.assertNotEqual(self.conflict_offer()["cue_key"], first["cue_key"])
+        self.restart()
+        self.established_idle(50)
+        self.assertEqual(self.poll(80)[0], "accepted")
+        f.board.invoke("set-wake-subscription", dict(sub, enabled="false"), write=True)
+        self.assertIsNone(self.conflict_offer())
+        self.observe_pull(True)
+        self.observe_pull(False)
+        self.assertEqual(self.poll(90)[0], "idle")
+        self.assertTrue(f.service.call(f.board.client, f"/api/v1/tasks/{ticket}/watch").json["watching"])
+        self.assertEqual(len(self.wire), 2)
+        self.assertEqual(len(f.provider.accepted), 2)
+
+    def test_watched_conflict_retry_and_unwatch(self):
+        f = self.fixture
+        ticket, sub = self.watched_pull()
+        f.board.invoke("set-wake-subscription", sub, write=True)
+        self.observe_pull(True)
+        self.observe_pull(False)
+        original = f.provider.on_event
+
+        def lost(document):
+            original(document)
+            raise TimeoutError("Lost accepted response")
+
+        f.provider.on_event = lost
+        self.established_idle()
+        status, key = self.poll(30)
+        self.assertEqual(status, "retry")
+        f.provider.on_event = original
+        self.restart()
+        self.established_idle(40)
+        self.assertEqual(self.poll(70), ("accepted", key))
+        self.assertEqual(len(self.wire), 2)
+        self.assertEqual(self.wire[0], self.wire[1])
+        self.assertEqual(len(f.provider.accepted), 1)
+        f.board.invoke("watch-task", {"id": ticket, "watch": "false"}, write=True)
+        self.assertIsNone(self.conflict_offer())
+        f.board.invoke("watch-task", {"id": ticket}, write=True)
+        self.observe_pull(True)
+        self.observe_pull(False)
+        self.assertIsNone(self.conflict_offer())
+
+    def test_watched_conflict_access_revoked_during_exchange(self):
+        f = self.fixture
+        ticket, sub = self.watched_pull()
+        f.board.invoke("set-wake-subscription", sub, write=True)
+        self.observe_pull(True)
+        self.observe_pull(False)
+        self.established_idle()
+
+        def revoke():
+            with closing(f.service.connect()) as db, write(db):
+                mark_private(db, "T", [])
+
+        f.provider.on_exchange = revoke
+        self.poll(30)
+        self.assertEqual(self.wire, [])
+        self.assertIsNone(f.board.invoke("my-next", {
+            "scope": "all", "timed_ask_rechecks": "true", "feedback_rechecks": "true",
+        }).get("ask_recheck"))
+
+    def test_watched_conflict_schedule_and_ready_priority(self):
+        from taskboard_server.sender_schedule import ScopeSchedule
+
+        f = self.fixture
+        ticket, sub = self.watched_pull()
+        code, output, error = f.service.shared_cli(f.board.client, "wake-subscribe", sub["event_type"])
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn(sub["event_type"], output)
+        f.service.action(self.pull_author, "record-activity", {"id": ticket, "note": "Ordinary progress."})
+        for state in (True, False):
+            self.assertEqual(self.observe_pull(state, enabled=False), 0)
+        self.observe_pull(True)
+        self.assertIsNone(self.conflict_offer())
+        self.assertEqual(self.poll(0), ("idle", None))
+        self.assertEqual(self.wire, [])
+        now = int(f.now // 60) * 60
+        scope = ScopeSchedule(SenderSchedule(10, clock=lambda: now, wall=lambda: now), f.owner)
+        with closing(f.service.connect()) as db:
+            self.assertTrue(scope.poll(db))
+            now += 10
+            self.assertFalse(scope.poll(db))
+            self.observe_pull(False)
+            now += 10
+            self.assertTrue(scope.poll(db))
+        offer = self.conflict_offer()
+        self.assertIn("conflicts with main", offer["question"])
+        code, output, error = f.service.shared_cli(f.board.client, "next")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Watched PR conflict", output)
+        self.assertIn(offer["source_url"], output)
+        ready = f.create()
+        selected = f.board.invoke("my-next", {
+            "project": "T", "timed_ask_rechecks": "true", "feedback_rechecks": "true",
+        })
+        self.assertEqual(selected["work"]["key"], ready["task"])
+        self.assertEqual(selected["ranked_items"][0]["key"], ready["task"])
+        self.observe_pull(True)
+        f.board.invoke("advance-task", {
+            "id": ready["task"], "transition": "start", "note": "Take ordinary work.",
+        }, write=True)
+        self.assertIsNone(self.conflict_offer())
+
+    def test_watched_conflict_quiet_delivery_and_pending_opt_out(self):
+        f = self.fixture
+        f.scope = replace(f.scope, board_wide=True)
+        options = {"enrollment_revision": 0, "app_delivery": "inbox", "recovery_profile": "balanced"}
+        ticket, sub = self.watched_pull()
+        f.board.invoke("set-wake-subscription", sub, write=True)
+        self.observe_pull(True)
+        self.observe_pull(False)
+        event = self.conflict_offer()["request_id"]
+        f.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        self.assertEqual(self.poll(0, **options)[0], "accepted")
+        self.assertEqual(self.poll(10, **options)[0], "idle")
+        document, = map(json.loads, self.wire)
+        self.assertEqual(document["delivery"], "inbox")
+        self.assertIn(ticket, document["summary"])
+        self.assertIn(f"#event-{event}-log", document["summary"])
+        self.observe_pull(True)
+        self.observe_pull(False)
+        f.provider.on_event = Mock(side_effect=TimeoutError("Lost reply"))
+        self.assertEqual(self.poll(20, **options)[0], "retry")
+        f.board.invoke("set-wake-subscription", dict(sub, enabled="false"), write=True)
+        self.assertEqual(self.poll(30, **options)[0], "batch_superseded")
+        self.assertEqual(self.poll(40, **options)[0], "idle")
+        self.assertEqual(len(self.wire), 2)

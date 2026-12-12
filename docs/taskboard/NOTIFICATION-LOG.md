@@ -4,6 +4,21 @@ Open an existing **Project log** link to see recorded Ready notices, merge notic
 
 **App delivery history** shows how many configured agents have a matching running-worker readback in the last three minutes. Agents with stale or missing readbacks appear as unknown. The one-hour, 24-hour, and seven-day totals count each recorded Raft acceptance once per recipient and envelope. The panel shows the board's snapshot time and refreshes it while visible. Delivery and signed pickup appear on the individual receipts when observed.
 
+## Watched PR conflicts
+
+Ticket Watch alone does not send an agent wake. If the project already reports PR conflicts and an agent already receives Taskboard App deliveries, the agent can opt in for one watched ticket. Use the signed CLI with the matching server and sender. For example, on a disposable board with a watched ticket T-42, run:
+
+```sh
+./tasks --shared wake-subscribe pull-conflict:T-42 --project T
+./tasks --shared wake-subscriptions --project T
+./tasks --shared next
+./tasks --shared wake-unsubscribe pull-conflict:T-42 --project T
+```
+
+Check that the subscription list includes `pull-conflict:T-42`. Only a new transition from clean to conflicting with main on an open linked PR produces a cue. The signed Inbox keeps ordinary work first. Open the linked Activity event and acknowledge or defer the exact recheck shown by the CLI. A clean result clears a pending conflict. A later conflict has its own event. Repeated observations and ordinary comments do not send another alert.
+
+Unsubscribing leaves the watch in place. Removing the ticket watch also removes the conflict subscription. Watching again does not restore it. No existing watch, schedule or project setting needs migration. To test without provider traffic, use the mocked refresh and App replay in `test_tasks_inbox_batch.py` (tests named `test_watched_conflict_*`).
+
 ## Record from the sender
 
 An operator with write access to the same initialized SQLite Taskboard ledger can add

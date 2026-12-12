@@ -1519,16 +1519,30 @@ def create_app(
             raise NotFound()
         if not write:
             return {"project": project, "subscriptions": wake_subscriptions.subscriptions(db(), project, owner)}
-        event_type = data["event_type"]
-        if event_type not in (wake_subscriptions.OWNED_READY, wake_subscriptions.GOAL_OCCURRENCES):
-            raise RequestError("Choose owned-ready or goal-occurrences.")
+        event_type = text(data, "event_type", maximum=64)
+        conflict = event_type.startswith(wake_subscriptions.CONFLICT)
+        if not conflict and event_type not in (wake_subscriptions.OWNED_READY, wake_subscriptions.GOAL_OCCURRENCES):
+            raise RequestError("Choose owned-ready, goal-occurrences or pull-conflict:TICKET.")
         if event_type == wake_subscriptions.GOAL_OCCURRENCES and project not in wake_subscriptions.MANAGED_READY_PROJECTS:
             raise RequestError("Goal occurrence delivery is available in Project T and Tiny LLM.", 403)
         enabled = data["enabled"]
         if enabled not in ("true", "false"):
             raise RequestError("enabled must be true or false.")
         with tasks_storage.write(db()) as connection:
-            if wake_subscriptions.set_subscription(connection, project, owner, event_type, enabled == "true"):
+            if conflict:
+                ticket = event_type.removeprefix(wake_subscriptions.CONFLICT)
+                number = task_number(ticket)
+                task = ledger.find_task(connection, number)
+                if task is None or projects.row_reference(task) != ticket or projects.row_project(task) != project:
+                    raise NotFound()
+                if enabled == "true":
+                    require_active_project(connection, project)
+                    if not watches.watches_task(connection, owner, number):
+                        raise RequestError("Watch this ticket before subscribing to PR conflicts.")
+                changed = wake_subscriptions.set_conflict(connection, project, owner, ticket, enabled == "true")
+            else:
+                changed = wake_subscriptions.set_subscription(connection, project, owner, event_type, enabled == "true")
+            if changed:
                 ledger.bump_revision(connection, project)
                 audit.record(connection, scope="private", actor=owner, operation="set-wake-subscription",
                              record_type="wake_subscription", record_id=f"{project}/{event_type}", at=ledger.timestamp())
@@ -10242,6 +10256,7 @@ def create_app(
         items = [{
             "kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck",
             **({"title": "Feedback recheck due", "recheck": ask} if ask["kind"] == "feedback" else {}),
+            **({"title": "Watched PR conflict", "recheck": ask} if ask["kind"] == "conflict" else {}),
         } for ask in asks]
         for work in works:
             item = inbox_work_result(work)
@@ -10607,7 +10622,7 @@ def create_app(
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(rf"(decision|attention|feedback):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
+                cue = re.fullmatch(rf"(decision|attention|feedback|conflict):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
                 kind, identifier, reminder = cue.groups()
@@ -10730,6 +10745,8 @@ def create_app(
                     instruction = "Open the due ask and check its current outcome."
                     if ask["kind"] == "feedback":
                         instruction = "Open the exact feedback and decide what needs follow-up."
+                    if ask["kind"] == "conflict":
+                        instruction = "Check the linked PR and coordinate the conflict with its owner."
                     return {
                         **result,
                         "ask_recheck": ask,

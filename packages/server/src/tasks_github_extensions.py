@@ -199,7 +199,8 @@ def _record_conflicts(db, source_id, item, metadata, projects, checked_at, read_
                 "kind": "pull-conflict", "at": checked_at,
                 "note": f"Pull request #{item.number} now conflicts with main. Update the branch to resolve it.",
                 "links": [("GitHub pull request", item.url)],
-                "context": {"github_repository": repository(item), "github_source": item.url, "base_ref": "main"},
+                "context": {"github_repository": repository(item), "github_source": item.url, "base_ref": "main",
+                            "conflict_episode": f"{source_id}:{episode}"},
             }
             for task in tasks:
                 count += int(extensions.record(db, task["id"], source_id, f"conflict:{project}:{episode}", evidence,

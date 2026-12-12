@@ -48,6 +48,19 @@ def task_id(value):
     return number if project == projects.DEFAULT else f"{project}-{number}"
 
 
+def wake_event_type(value):
+    if value in ("owned-ready", "goal-occurrences"):
+        return value
+    if value.startswith("pull-conflict:"):
+        try:
+            project, number = projects.identifier(value.split(":", 1)[1])
+            if value == f"pull-conflict:{project}-{number}":
+                return value
+        except ValueError:
+            pass
+    raise argparse.ArgumentTypeError("Choose owned-ready, goal-occurrences or pull-conflict:TICKET.")
+
+
 def worker_run_id(value):
     try:
         number = int(value.upper().removeprefix("W-"))
@@ -869,8 +882,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         subscription.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
         if action != "wake-subscriptions":
             subscription.add_argument(
-                "event_type", choices=("owned-ready", "goal-occurrences"),
-                help="Choose owned Ready work or signed Explore and scheduled Review occurrences.",
+                "event_type", type=wake_event_type,
+                help="Choose owned-ready, goal-occurrences or pull-conflict:TICKET for a watched ticket.",
             )
     attachment_list = commands.add_parser("attachment-list", help="List visible attachments on one shared ticket.")
     attachment_list.add_argument("ticket")
