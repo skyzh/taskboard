@@ -588,7 +588,7 @@ Existing `related_tasks`, workflow waits, and Goal contributions keep their curr
 
 Use the same URLs with `/remove` appended and send `relationship_id` to remove an outgoing row. The signed `remove-relationship` action also needs the authoring `id` or `goal_id`. Both return the removed ID and a receipt. Peer requests appear separately in `peer_relationships`, directed from child to parent and read-only. Both Knowledge graph views use the stored manual kinds and `peer_request` for edges between visible nodes.
 
-Post `project`, `title`, `step`, optional `brief` and optional `origin_ticket` to `/api/v1/tasks` or use the signed `create-task` action. The result includes `key` and `receipt`. An explicit origin ticket key saves an Originated from row in the creation transaction. Omission creates an independent ticket. Use `can_create_follow_up` to offer creation even when the originating ticket is already Done.
+Post `project`, `title`, `step`, optional `brief` and optional `origin_ticket` to `/api/v1/tasks` or use the signed `create-task` action. The result includes `key` and `receipt`. An explicit origin ticket key saves an Originated from row in the creation transaction. Omission creates an independent ticket. The `can_create_follow_up` flag reports signed API permission even when the originating ticket is already Done. The web interface keeps the relationship list and graph read-only regardless of write permissions.
 
 ### Manage relationships from signed clients
 
