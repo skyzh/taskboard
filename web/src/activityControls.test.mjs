@@ -5363,10 +5363,13 @@ test('Team briefing preserves scoped ordering, answer links, ties and separate w
     assert.match(html, /#task-T-90\?decision-scope=T&amp;decision-request=3/)
     assert.match(html, /#task-T-2\?attention-request=4&amp;decision-scope=T/)
     assert.match(html, /Next across the team.*Order unset.*T-90.*Check the diff.*Urgent.*T-43.*1 more.*T-2/)
-    assert.match(html, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
-    assert.match(html, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
+    const team = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T', mode: 'team' }))
+    assert.doesNotMatch(team, /Team briefing|Next ranked Goal/)
+    assert.doesNotMatch(html, /Scheduled returns|Conditional waits/)
+    assert.match(team, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
+    assert.match(team, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
-    assert.match(empty, /Next ranked Goal · Unknown.*<summary>More<.*All projects.*No actions or waits/)
+    assert.match(empty, /Next ranked Goal · Unknown.*<summary>More<.*All projects.*No actions in this view/)
     data.actions = []
     assert.match(renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })),
       /Next ranked Goal · Unknown.*<summary>More.*Decisions/)
@@ -5417,7 +5420,7 @@ test('Team briefing separates delivery evidence from work dependencies', () => {
       observed_at, delivery, actions: [], decisions: [], questions: [], owners: [], timed: [],
       conditional: [{ ticket: 'T-2', waiting_for: ['T-1'], releases: [], release_count: 0 }],
     } }
-    return renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
+    return renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T', mode: 'team' }))
   }
   try {
     assert.match(render(), /Delivery · Unknown/)
