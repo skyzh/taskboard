@@ -30,6 +30,7 @@ from taskboard_server.managed_ready_operator import (
 from taskboard_server.ready_backlog_delivery import ReadyBacklogDelivery
 from taskboard_server.ready_wake_operator import _Parser, _read_token, _token_fd, _uuid
 from taskboard_server.sender_poll_timing import PollTiming
+from taskboard_server.sender_schedule import ScopeSchedule, SenderSchedule
 import tasks_agent_delivery as agent_delivery
 from tasks_release_info import release_info
 from tasks_storage import has_table, open_sqlite, read, write
@@ -232,7 +233,7 @@ def _backlog_settings(db, project):
 
 
 def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build,
-               timing=None, *, legacy_private_stalled=False):
+               timing=None, *, legacy_private_stalled=False, schedule=None):
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
     scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
     failure_reason = "journal_setup_failed"
@@ -283,6 +284,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 backlog = ReadyBacklogDelivery(sender, _backlog_settings)
                 report("starting" if enrolled.board_wide else "running", **_progress(state))
                 failure_reason = "sender_poll_failed"
+                plan = ScopeSchedule(schedule, saved["owner"]) if schedule else None
                 last_enrollment = None
                 next_readback = 0
                 while not stop.is_set():
@@ -294,6 +296,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 with read(db):
                                     enrollment = agent_delivery.get(db, saved["owner"])
                                 if enrollment != last_enrollment:
+                                    if plan:
+                                        plan.reset()
                                     gate.reset()
                                     grant.invalidate()
                                     next_readback = 0
@@ -301,6 +305,11 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                     last_enrollment = enrollment
                             if enrollment is not None and enrollment["mechanism"] == "off":
                                 outcome = "enrollment_off"
+                            elif plan and not plan.poll(db):
+                                # Preserve continuous presence sampling even between empty scans.
+                                if enrolled.app_delivery != "inbox":
+                                    gate.eligible()
+                                outcome = "idle"
                             else:
                                 poll_step = "delivery"
                                 outcome, _ = sender.tick()
@@ -318,8 +327,13 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 )
                                 next_readback = monotonic() + 30
                             poll_step = "journal_progress"
-                            report(outcome, **_progress(state))
+                            progress = _progress(state)
+                            if plan:
+                                plan.observe(sender, outcome, progress)
+                            report(outcome, **progress)
                         except _TRANSIENT:
+                            if plan:
+                                plan.reset()
                             gate.reset()
                             report("retrying")
                         else:
@@ -421,12 +435,16 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
                 report(scope, "failed", reason=reason)
             snapshot()
         else:
+            # A lone scope costs less to poll directly. Keep diagnostic timing
+            # comparable with the full legacy poll.
+            schedule = SenderSchedule(_POLL_SECONDS) if len(scopes) > 1 and not timed_scope else None
             for scope in scopes:
                 pool.submit(_run_scope, ledger, server, slug, scope, stop,
                             lambda status, scope=scope, **details: report(scope, status, **details),
                             transport, slot_secret, read_build,
                             PollTiming() if scope is timed_scope else None,
-                            legacy_private_stalled=timed_scope is not None)
+                            legacy_private_stalled=timed_scope is not None,
+                            schedule=schedule if scope.board_wide else None)
         try:
             while not stop.wait(1):
                 snapshot()
