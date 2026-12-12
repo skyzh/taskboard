@@ -3097,6 +3097,16 @@ test('an event already in the activity list stays in the linked section with one
   assert.doesNotMatch(renderLog([selected], { pending: true }), /id="event-18-log"/)
 })
 
+test('Progression links the exact time before each result and leaves Activity unchanged', () => {
+  const row = progression => renderToStaticMarkup(React.createElement(EventRow, {
+    event: selected, ticketActivity: true, progression,
+  }))
+  const timeline = row(true)
+  assert.match(timeline, /progression-dot.*<a [^>]*href="[^"]*event-18-log[^"]*"[^>]*><time[^>]*>[^<]+<\/time><\/a>.*activity-result/)
+  assert.equal(timeline.split('<time ').length, 2)
+  assert.doesNotMatch(row(false), /progression-dot/)
+})
+
 test('a scheduled return gives the transition its own headline and keeps the saved handoff in details', () => {
   const event = {
     ...selected, action: 'unpark', label: 'Returned to Ready', actor: 'Taskboard', headline: null,

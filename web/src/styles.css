@@ -1759,6 +1759,27 @@ p.ticket-heading-kind { margin: .25rem 0; }
   gap: .45rem;
   padding-block: .3rem;
 }
+.ticket-progression .ticket-activity > .event-list > .ticket-event-row {
+  position: relative;
+  align-items: start;
+  border: 0;
+  padding-block: 0 1.2rem;
+}
+.ticket-progression .progression-dot {
+  justify-self: center;
+  margin-block-start: .36rem;
+  inline-size: .65rem;
+  block-size: .65rem;
+  border-radius: 50%;
+  background: var(--green);
+}
+.ticket-progression .ticket-event-row:not(:last-child) > .progression-dot::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(.525rem - 1px);
+  inset-block: 1.2rem -.15rem;
+  border-inline-start: 2px solid var(--line);
+}
 .ticket-event-content { min-width: 0; overflow-wrap: anywhere; }
 .ticket-event-row .event-meta { gap: .1rem .55rem; }
 .activity-changes { margin-block: .5rem; }

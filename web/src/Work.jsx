@@ -410,7 +410,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
     : event.goal_review_completed ? 'Goal review' : null
   const timeLink = (
     <BoardLink href={eventHref(event.id)} aria-label={`Link to ${event.label.toLowerCase()} by ${actor} at ${formatTimestamp(event.at)}`}>
-      <ReportTime at={event.at} linked />
+      {progression ? <time dateTime={event.at}>{formatTimestamp(event.at)}</time> : <ReportTime at={event.at} linked />}
     </BoardLink>
   )
   if (ticketActivity) {
@@ -418,8 +418,9 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
     const [firstEvidence, ...additionalEvidence] = scheduledReturn ? [] : event.links || []
     return (
       <li className="event-row ticket-event-row" id={id} tabIndex={permalink ? -1 : undefined}>
-        <ActivityMark event={event} />
+        {progression ? <span className="progression-dot" aria-hidden="true" /> : <ActivityMark event={event} />}
         <div className="ticket-event-content">
+          {progression && <div className="event-meta">{timeLink}</div>}
           <p className="activity-result">
             {choice && <><MarkdownInline text={choice} relatedTasks={event.related_tasks} />{visibleResult && ' · '}</>}
             {visibleResult && <MarkdownInline text={visibleResult} relatedTasks={event.related_tasks} />}
@@ -428,7 +429,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
             {activityType && <span>{activityType}</span>}
             <InlineProfile className="ticket-event-actor" name={actor} avatarUrl={event.actor_profile?.avatar_url} />
             <ActivityWait event={event} headline={result} />
-            {timeLink}
+            {!progression && timeLink}
           </p>
           {showTask && <p className="event-ticket"><TaskLink reference={event.task_key} id={event.task_id} title={event.task_title} /></p>}
           <ActivityChanges event={event} expanded={expanded} />
