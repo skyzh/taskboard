@@ -31,9 +31,14 @@ function recipientAsk(item) {
 
 export function AskReplyForm({ id, choices = [], multiple, pending, disabled, onAnswer, onEdit, actions,
   submitClassName, submitLabel = 'Send reply', resetKey }) {
+  const form = useRef(null)
   const [answer, setAnswer] = useState(emptyAnswer)
   const [savingDefer, setSavingDefer] = useState(false)
-  useEffect(() => setAnswer(emptyAnswer), [resetKey])
+  useEffect(() => {
+    if (!resetKey) return
+    form.current?.reset()
+    setAnswer(emptyAnswer)
+  }, [resetKey])
   const incomplete = answerIsIncomplete(choices, answer, multiple)
   const edit = changes => {
     onEdit()
@@ -42,7 +47,7 @@ export function AskReplyForm({ id, choices = [], multiple, pending, disabled, on
   const formId = `attention-reply-${id}`
   return (
     <>
-      <form id={formId} className="ownership-form ask-reply-form"
+      <form id={formId} ref={form} className="ownership-form ask-reply-form"
         data-reload-blocked={Boolean(pending || answer.choice || answer.selectedChoices.length || answer.other || answer.note)}
         onSubmit={event => {
           event.preventDefault()
