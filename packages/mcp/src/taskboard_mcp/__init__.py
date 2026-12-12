@@ -912,8 +912,9 @@ def build_server(board: SharedBoard) -> MCPServer:
         steps: list[str] | None = None, started: list[int] | None = None, checked: list[int] | None = None,
         url: str | None = None, label: str | None = None,
         eta: str | None = None, clear_eta: bool = False,
+        verified_by: str | None = None, remaining: str | None = None,
     ) -> dict[str, Any]:
-        return ticket_write("advance-task", id=ticket, transition=transition, note=note, details=details,
+        return ticket_write("advance-task", verified_by=verified_by, remaining=remaining, id=ticket, transition=transition, note=note, details=details,
                             force=force or None, force_reason=force_reason, force_text=force_text or None,
                             force_text_reason=force_text_reason, url=url, label=label,
                             steps=json.dumps(steps) if steps else None, started=json.dumps(started) if started else None,
@@ -1542,12 +1543,11 @@ def build_server(board: SharedBoard) -> MCPServer:
         ticket: Ticket, note: Note, details: Details | None = None,
         force: bool = False, force_reason: str | None = None, force_text: ForceText = False,
         force_text_reason: ForceTextReason | None = None,
-        checked: ChecklistChecked | None = None,
+        checked: ChecklistChecked | None = None, verified_by: str | None = None, remaining: str | None = None,
     ) -> dict[str, Any]:
-        """Complete an in-progress ticket and record the outcome, optionally marking checklist steps complete."""
+        """Complete the requested outcome. Give verification and remaining work when the project asks for evidence."""
         return advance(ticket, "done", note, details, force=force, force_reason=force_reason, force_text=force_text,
-        force_text_reason=force_text_reason,
-                       checked=checked)
+                       force_text_reason=force_text_reason, checked=checked, verified_by=verified_by, remaining=remaining)
 
     @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False))
     def taskboard_close(
