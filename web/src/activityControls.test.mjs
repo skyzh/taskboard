@@ -555,7 +555,7 @@ test('Ticket and Goal details show opted-in feedback with scoped replies and sav
     for (const detail of [ticketDetail, goalDetail]) {
       const signed = renderToStaticMarkup(detail(feedback, true))
       assert.match(signed, /What should change\?/)
-      assert.match(signed, /Sending feedback returns this record to Ready for its owner/)
+      assert.match(signed, /Feedback is saved on this record for its owner/)
       assert.match(signed, /class="ownership-form ask-reply-form"/)
       assert.match(signed, />Send feedback<\/button>/)
       assert.match(signed, /Recorded feedback.*Avery.*What was missing\?.*Another example would help\./)
