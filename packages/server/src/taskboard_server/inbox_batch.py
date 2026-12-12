@@ -138,7 +138,7 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY, _LEGACY_PRIVATE
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
                          goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None,
                          lane=None, ready_recovery_age=None, ready_order_at=None, legacy_ready_order=False,
-                         blocked=()):
+                         blocked=(), pending_singleton=False):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
@@ -221,7 +221,9 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             item.kind, item.ticket, item.key, task["id"], item.source_event, source_at,
             item.wait_event, item.blocker_event, item.blocker_ticket,
         ))
-        if direct:
+        # Only fresh quiet envelopes can grow. Older journals must retry
+        # the original single member under its original event key.
+        if direct and (lane != "quiet" or pending_singleton):
             break
     requires_generic = project_filter is None and any(
         ring1.private(db, projects.identifier(ticket)[0])
@@ -280,7 +282,7 @@ class InboxBatchDelivery:
 
     @timed("inbox_selection")
     def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, direct=False, lane=None,
-                  ready_age=None, ready_order_at=None, legacy_ready_order=False):
+                  ready_age=None, ready_order_at=None, legacy_ready_order=False, pending_singleton=False):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -306,7 +308,7 @@ class InboxBatchDelivery:
                 goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
                 direct=direct or lane == "recovery", now=now, lane=lane,
                 ready_recovery_age=ready_age, ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
-                blocked=blocked,
+                blocked=blocked, pending_singleton=pending_singleton,
             )
             if counts:
                 counts.add("selector_returns")
@@ -523,6 +525,7 @@ class InboxBatchDelivery:
             saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
             ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
             ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
+            pending_singleton=journal is not None and len(members) == 1,
         )
         if journal is None and lane == "quiet" and not selected and not pending_goal and self._recovery_due(saved, now):
             lane = "recovery"
@@ -591,6 +594,7 @@ class InboxBatchDelivery:
             current, _, _, _, requires_generic, _ = self._selected(
                 saved, journal["ledger_tip"], ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
                 ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
+                pending_singleton=len(members) == 1,
             )
             private = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if current != members or private:
