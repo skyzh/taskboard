@@ -10,6 +10,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 12, 00:00–06:00 UTC · Shared project archive.** Open **Settings → Projects → Archived** while signed out on a private-network board with portal reads enabled. Verify that a shared archived project opens its Activity history and stays out of the active picker. The authorized manager can still restore it from the same directory. [Archive a finished project](SHARED-BOARD.md#archive-a-finished-project)
 
+- **December 12, 00:00–06:00 UTC · Shared delivery and pickup latency.** On a portal-enabled private-network board, open Stats in both session states for the same project and a period with deliveries. Confirm that **Delivery and pickup latency** has the same counts and distributions. A signed session can also show latency for its recipient or project-manager scope. API clients can read the new `shared_delivery_latency` field. [Stats reads and access](INTERFACE-PARITY.md#shared-decision-and-stats-reads)
+
 - **December 12, 00:00–06:00 UTC · Queue first page.** After updating, open **Queue** in list view. The first page shows up to 100 tasks matching the selected project and filters. **Load more** continues in batches of 20.
 
 - **December 11, 18:00–24:00 UTC · Goal controls.** After updating the board, compare a public Goal signed out and signed in. Confirm both views show its saved schedules, Relationships and Reviews. Use signed clients to change Goal schedules, ownership or relationships. Verify an assigned human can still answer a Goal decision in the browser. [Goal reads and writes](INTERFACE-PARITY.md#public-goal-reads)

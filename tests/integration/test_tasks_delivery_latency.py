@@ -36,9 +36,9 @@ def replay_delivery_latency(test, board, app, connect):
                                             projects.resolve(db, source["task"]), source["event"], source["at"])
                                 for source in sources])
 
-    def read(client, project=None, status=200):
+    def read(client, project=None, status=200, through="2030-04-01T19:10:00Z"):
         with patch("tasks_stats.datetime", wraps=datetime) as clock:
-            clock.now.return_value = datetime.fromisoformat("2030-04-01T19:10:00Z")
+            clock.now.return_value = datetime.fromisoformat(through)
             return board.call(client, endpoint, query_string={
                 "period": "hour", **({"project": project} if project else {}),
             }, status=status).json
@@ -165,7 +165,24 @@ def replay_delivery_latency(test, board, app, connect):
     test.assertEqual(read(viewer)["delivery_latency"], {"groups": []})
     test.assertEqual(read(owner, "LAB")["delivery_latency"]["groups"][0]["cues"], 1)
     read(viewer, "LAB", status=404)
-    test.assertNotIn("delivery_latency", read(app.test_client()))
+    public_viewer = app.test_client()
+    public = read(public_viewer, "T")
+    test.assertNotIn("delivery_latency", public)
+    shared = {"groups": [
+        {**provider, "carrier": "external"},
+        groups["raft_app", "goal_review"],
+        stalled,
+        app_ready,
+    ]}
+    test.assertEqual(public["shared_delivery_latency"], shared)
+    for client in (owner, viewer, manager):
+        test.assertEqual(read(client, "T")["shared_delivery_latency"], shared)
+        test.assertEqual(read(client)["shared_delivery_latency"], shared)
+    test.assertEqual(read(public_viewer)["shared_delivery_latency"], shared)
+    test.assertEqual(read(public_viewer, "T", through="2030-04-01T20:10:00Z")["shared_delivery_latency"],
+                     {"groups": []})
+    test.assertNotIn("shared_delivery_latency", read(owner, "LAB"))
+    read(public_viewer, "LAB", status=404)
 
 
 class DeliveryLatencyTest(service.BackendTestCase):

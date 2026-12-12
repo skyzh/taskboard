@@ -5260,6 +5260,10 @@ def create_app(
                 result["delivery_latency"] = read_stats_delivery_latency(
                     connection, project, result["from"], result["to"],
                 )
+            if shared_details and (project is None or not ring1.private(connection, project)):
+                result["shared_delivery_latency"] = tasks_delivery_latency.snapshot(
+                    connection, result["from"], result["to"], project=project, principal=actor_key(), shared=True,
+                )
             result["integrations"] = integration_stats.snapshot(
                 connection, (result["from"], result["to"]), project=project,
                 actor=actor["ledger_key"] if actor else None,

@@ -589,7 +589,10 @@ export default function Stats({ revision, period = 'day', project, statsResource
           <ActivityTrend data={data} group={group} onGroupChange={setGroup} />
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
-          {data.delivery_latency && <DeliveryLatency groups={data.delivery_latency.groups} />}
+          {data.shared_delivery_latency && <DeliveryLatency groups={data.shared_delivery_latency.groups} shared />}
+          {data.delivery_latency && <DeliveryLatency
+            groups={data.delivery_latency.groups} showScope={Boolean(data.shared_delivery_latency)}
+          />}
           {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={runtimeBucketSeconds[data.period ?? period]} />}
           {data.reporter_health && <ReporterHealth health={data.reporter_health} showProject={!project} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
