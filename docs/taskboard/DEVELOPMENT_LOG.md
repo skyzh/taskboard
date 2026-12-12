@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 12, 18:00–24:00 UTC · Private trial.** From an updated checkout, [try one ticket offline](SETUP.md#try-one-ticket-offline). Choose an answer and verify that the agent receives a Ready ticket. Existing boards and clients need no changes.
+
 - **December 12, 18:00–24:00 UTC · Managed wakes.** After updating the board-wide sender, operators should [verify the recorded Online or Idle state](NOTIFICATION-LOG.md#check-a-shared-sender-release) against a fresh receipt and Start. Keep the existing journals and settings. No client or schedule change.
 
 - **December 12, 18:00–24:00 UTC · Team delivery evidence.** Start the updated server before the sender so startup adds the nullable scan field to agent delivery runtime. In Team → More, check a fresh scan separately from the worker check. Older workers cannot confirm a quiet scan. Existing enrollment, private journals, delivery settings and work dependencies are unchanged.
