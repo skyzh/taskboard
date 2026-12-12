@@ -19335,6 +19335,10 @@ class TasksServiceTest(BackendTestCase):
             for period, expected in (("hour", hour), ("day", day)):
                 stats = self.call(client, "/api/v1/stats", query_string={**scope, "period": period}).json
                 self.assertEqual(stats["recorded_subagent_launches"], expected)
+                # Repeated receipts, linked reviews and private projects must not inflate hours.
+                children = stats["runtime_metrics"]["subagents"]
+                self.assertEqual(children["measured"], 0 if project else 1)
+                self.assertEqual(children["unmeasured"], 3 if client is avery else 2)
 
     def test_stats_subagent_peak_and_overlap_use_signed_run_and_presence_evidence(self):
         subject = self.provider.people["Avery"]["sub"]
@@ -19371,7 +19375,16 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(result["subagent_parallelism"], [{"id": actor, "name": "Avery", "launches": 3, "peak": 2,
                          "unmeasured": 1, "overlap_seconds": 60, "presence_covered_seconds": 60,
                          "measured_seconds": 120}])
-        for field in ("human_attention", "runtime_timeline", "reporter_health", "subagent_parallelism"):
+        metrics = result["runtime_metrics"]
+        self.assertEqual(metrics["window_seconds"], 3600)
+        self.assertEqual(metrics["subagents"], {
+            "peak": 2, "average": 170 / 3600, "active_seconds": 120, "additive_seconds": 170,
+            "measured": 2, "unmeasured": 1,
+        })
+        self.assertEqual(metrics["agents"]["covered_seconds"], 60)
+        self.assertEqual(metrics["agents"]["average"], 60 / 3600)
+        self.assertEqual(metrics["by_dri"][0]["longest_seconds"], 60)
+        for field in ("human_attention", "runtime_timeline", "reporter_health", "subagent_parallelism", "runtime_metrics"):
             self.assertEqual(public[field], result[field])
         self.assertNotIn("delivery_latency", public)
 

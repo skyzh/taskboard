@@ -1111,6 +1111,28 @@ an optional project prefix and `period=hour`, `day`, or `week`. Each rollup
 and chart uses a rolling UTC window that includes its start and excludes
 its snapshot boundary.
 
+**Concurrency and active time.** The optional `runtime_metrics` field on the
+shared Stats response uses the same visible runtime and marked worker evidence.
+The project view includes activity elsewhere by agents on its timeline.
+All projects combines a person's visible readings once per minute. Conflicts,
+missing readings, plain Online, directory-only samples and errors are gaps.
+Working and Thinking count as active. Explicit Idle and Offline count as
+inactive. Continuous activity ends at the first gap or inactive reading.
+An observed streak is not a session count.
+
+Subagent time follows the signed launcher on visible work tickets, including
+after a transfer. Each distinct marked run uses Start through Report or Stop
+and clips carry-in time to the window. Open runs and invalid endpoints
+are untimed. Peer-linked reviews and ordinary unmarked workers are excluded.
+
+For each column, peak is the largest simultaneous count. Average is the sum of
+active seconds divided by the full selected window in seconds. Active time
+counts overlapping intervals once. Agent hours add the intervals for each
+agent or each run separately. The two evidence sources can overlap. Missing
+coverage makes measured totals lower bounds. When no usable evidence exists,
+the response uses null. Expand **Time by DRI** to inspect coverage and hours.
+
+
 The signed Stats view includes three human-attention counts. **Questions asked**
 counts the original nonblocking Question or blocking Decision prompt at posting.
 **Decisions made** counts the saved answer by a human. **FYIs posted** counts

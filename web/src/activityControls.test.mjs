@@ -1244,6 +1244,39 @@ test('Agent working periods uses finer blocks alongside coarser Stats buckets in
   }
 })
 
+test('Runtime metrics keep measured zero, gaps, elapsed time and additive agent hours distinct', () => {
+  const from = '2026-11-20T05:00:00Z'
+  const to = '2026-11-20T06:00:00Z'
+  const subagents = { peak: 2, average: 1.25, active_seconds: 3600, additive_seconds: 4500, measured: 2, unmeasured: 1 }
+  const data = {
+    project: 'T', period: 'hour', from, to, bucket_seconds: 300, buckets: [{ from, to, dris: 0, workers: 0 }],
+    activity: { events: 0, completions: 0, tasks: [], agents: [] },
+    worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
+    runtime_metrics: {
+      window_seconds: 3600, subagents,
+      agents: { peak: 0, average: 0, active_seconds: 0, additive_seconds: 0, covered_seconds: 60, possible_seconds: 3600, longest_seconds: 0 },
+      by_dri: [{ id: 'sample', name: 'Sample', active_seconds: null, longest_seconds: null, in_timeline: false, subagents }],
+    },
+  }
+  const render = (project = 'T', period = 'hour') => {
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(TimeZoneContext.Provider, {
+      value: createTimeZoneFormatters('UTC'),
+    }, React.createElement(Stats, { project, period, statsResource: { data } })))
+  }
+  const markup = render()
+  assert.match(markup, /Average concurrent<\/th><td>0<\/td><td>1.25/)
+  assert.match(markup, /Active time<\/th><td>0 s<\/td><td>1 hr/)
+  assert.match(markup, /Agent hours<\/th><td>0 h<\/td><td>1.25 h/)
+  assert.match(markup, /3,540 s missing/)
+  assert.match(markup, /2 measured subagent runs · 1 untimed/)
+  assert.match(markup, /No timeline.*Longest activity<\/dt><dd>Unavailable/)
+  assert.doesNotMatch(render('LAB'), /Concurrency and active time/)
+  assert.doesNotMatch(render('T', 'day'), /Concurrency and active time/)
+  delete data.runtime_metrics
+  assert.doesNotMatch(render(), /Concurrency and active time/)
+})
+
 test('Agent working periods shows directory readings distinctly alongside historical samples and gaps', () => {
   const at = (minute, seconds = 0) => new Date(Date.UTC(2026, 10, 21, 8, minute, seconds)).toISOString()
   const from = at(0)
