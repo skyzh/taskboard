@@ -2,6 +2,7 @@ import React, { useContext, useId } from 'react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import AskDestinationSettings from './AskDestinationSettings.jsx'
 import { NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
+import DiagnosticsSettings from './DiagnosticsSettings.jsx'
 import BrowserPush from './BrowserPush.jsx'
 import CodexUsage, { useCodexUsage } from './CodexUsage.jsx'
 import FieldGuidanceSettings, { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
@@ -130,6 +131,9 @@ function SettingsContent({
         active={requested === 'watcher-settings'} onProjectChange={value => navigateSection('watcher-settings', value)} />
       {human && <BoardWatcherSettings active={requested === 'watcher-settings'} revision={revision} />}
     </>],
+    human && project && projects?.some(item => item.prefix === project) && ['self-diagnostics', 'Self-diagnostics',
+      requested === 'self-diagnostics' && <DiagnosticsSettings key={project} project={project} projects={projects}
+        revision={revision} onProjectChange={value => navigateSection('self-diagnostics', value)} />],
     stampProjects.length > 0 && ['stamp-reviews', 'Stamp reviews', requested === 'stamp-reviews' &&
       <section className="panel settings-panel" aria-labelledby="stamp-reviews-heading">
         <h2 id="stamp-reviews-heading" tabIndex={-1}>Stamp reviews</h2>
