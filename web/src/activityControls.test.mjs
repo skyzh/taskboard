@@ -579,7 +579,9 @@ test('Ticket and Goal details show opted-in feedback with scoped replies and sav
       const choiceForm = renderToStaticMarkup(detail({ ...feedback, options }, true))
       assert.match(choiceForm, /Choose an option.*type="radio".*Keep it.*Change it.*Other \(write an answer\)/)
       assert.doesNotMatch(renderToStaticMarkup(detail({ ...feedback, options: [] }, true)), /decision-choice/)
-      assert.match(signed, />Send reply<\/button>/)
+      for (const form of [signed, choiceForm]) {
+        assert.match(form, /<button class="acknowledgment-action acknowledgment-reply" type="submit" disabled="" aria-disabled="true"><svg[^>]*class="lucide lucide-reply"[^>]*aria-hidden="true".*?<\/svg><span>Send reply<\/span><\/button>/)
+      }
       assert.match(signed, /Recorded feedback.*Avery.*What was missing\?.*Another example would help\./)
       const portal = renderToStaticMarkup(detail(feedback, false))
       assert.match(portal, /Another example would help\./)
@@ -1634,13 +1636,14 @@ test('a linked ticket request shows the exact update and labeled acknowledgment 
   assert.match(markup, /<button[^>]*aria-label="Mark read"[^>]*><svg.*?<\/svg><span>Mark read<\/span><\/button>/)
   assert.match(markup, /<summary[^>]*aria-label="Defer"[^>]*><svg.*?<\/svg><span>Defer<\/span><\/summary>/)
   assert.doesNotMatch(markup, /Next inbox item|Skip to next Inbox item|Read and next/)
+  assert.match(markup, /data-primary-action="current"/)
   assert.match(markup, /aria-live="polite"/)
   assert.match(render({ ...item, remind_on: '2026-12-01' }),
     /<summary[^>]*aria-label="Change deferral"[^>]*><svg.*?<\/svg><span>Change deferral<\/span><\/summary>/)
   const read = render({ ...item, handled_at: '2026-11-26T17:00:00Z' })
   assert.match(read,
     /<button[^>]*class="acknowledgment-action acknowledgment-read"[^>]*aria-label="Read"[^>]*aria-disabled="true"[^>]*><svg.*?<\/svg><span>Read<\/span><\/button>/)
-  assert.doesNotMatch(read, /aria-label="Defer"|aria-label="Mark read"/)
+  assert.doesNotMatch(read, /aria-label="Defer"|aria-label="Mark read"|data-primary-action=/)
 })
 
 test('refreshing an exact Ask receipt keeps loading inside the Ask section', () => {
@@ -1658,6 +1661,31 @@ test('refreshing an exact Ask receipt keeps loading inside the Ask section', () 
   assert.match(markup, /aria-label="Ask".*acknowledgment-status.*Refreshing attention requests/)
   assert.doesNotMatch(markup, /data-section-loading/)
   assert.doesNotMatch(markup, /aria-label="Acknowledgment"/)
+})
+
+test('Inbox highlights the current action only when no advance action is rendered', () => {
+  const path = '/notifications/inbox?project=T&view=unified&limit=1&count=true'
+  const next = { items: [{ kind: 'request', id: 9 }], actionable_count: 1 }
+  const render = (resource, actionBar) => {
+    fixture.resources[path] = resource
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(InboxReceiptActions, { project: 'T', actionBar }))
+  }
+  try {
+    for (const label of ['Reply', 'Mark read']) {
+      const advance = { label: label === 'Reply' ? 'Reply and next' : 'Read and next' }
+      const actions = { primary: () => React.createElement('button', null, label), advance }
+      assert.match(render({ data: next, pending: true }, actions), /data-primary-action="advance".*data-inbox-advance="true"/)
+      for (const resource of [{ data: { items: [] } }, { pending: true }, { data: next, lastError: Error('Offline') }]) {
+        const markup = render(resource, actions)
+        assert.match(markup, /data-primary-action="current"/)
+        assert.doesNotMatch(markup, /data-inbox-advance|Skip to next/)
+      }
+    }
+    assert.doesNotMatch(render({ data: next }, {}), /data-primary-action/)
+  } finally {
+    delete fixture.resources[path]
+  }
 })
 
 test('Inbox receipts keep the last successful state during a same-scope refresh', () => {

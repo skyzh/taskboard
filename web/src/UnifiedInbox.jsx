@@ -244,7 +244,6 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       {inlineReply && <>
         <div id={replyRegion} hidden={!replyOpen}>
           <AskReplyForm id={id} choices={item.choices} multiple={item.selection_mode === 'multiple'}
-            inline
             pending={reading} disabled={reading || savingDate || mutation.blocked}
             onAnswer={answerQuestion} onEdit={() => {
               if (mutation.feedback?.pendingRequest) mutation.clear()
