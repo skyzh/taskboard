@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta
 
+import json
+
 import tasks_app_wake_activity as app_wake_activity
 import tasks_ring1 as ring1
 import tasks_runtime_observations as runtime_observations
@@ -51,6 +53,8 @@ def ensure_schema(db):
         db.execute("DROP TABLE agent_delivery_runtime")
         db.execute("ALTER TABLE agent_delivery_runtime_upgrade RENAME TO agent_delivery_runtime")
     columns = table_columns(db, "agent_delivery_runtime")
+    if "scan" not in columns:
+        db.execute("ALTER TABLE agent_delivery_runtime ADD COLUMN scan TEXT")
     if "quiet_inbox" not in columns:
         db.execute("ALTER TABLE agent_delivery_runtime ADD COLUMN quiet_inbox INTEGER NOT NULL DEFAULT 0")
     if "recovery_profile" not in columns:
@@ -102,13 +106,13 @@ def save(db, owner, mechanism, revision, *, same_choice=False):
     return True if updated.rowcount else None
 
 
-def report(db, owner, enrollment_revision, *, revision, state, observed_at, quiet_inbox=False, recovery_profile=None):
+def report(db, owner, enrollment_revision, *, revision, state, observed_at, quiet_inbox=False, recovery_profile=None, scan=None):
     """Record only a readback for the enrollment the running worker checked."""
     db.execute(
         """INSERT INTO agent_delivery_runtime (
-               owner, enrollment_revision, revision, mode, state, observed_at, quiet_inbox, recovery_profile
+               owner, enrollment_revision, revision, mode, state, observed_at, quiet_inbox, recovery_profile, scan
            )
-           SELECT principal.ledger_key, COALESCE(enrollment.revision, 0), ?, 'raft_app', ?, ?, ?, ?
+           SELECT principal.ledger_key, COALESCE(enrollment.revision, 0), ?, 'raft_app', ?, ?, ?, ?, ?
            FROM board_principals AS principal
            LEFT JOIN agent_delivery_enrollments AS enrollment ON enrollment.owner = principal.ledger_key
            WHERE principal.ledger_key = ? AND principal.kind = 'agent'
@@ -116,9 +120,10 @@ def report(db, owner, enrollment_revision, *, revision, state, observed_at, quie
            ON CONFLICT (owner) DO UPDATE SET enrollment_revision = excluded.enrollment_revision,
                revision = excluded.revision, mode = excluded.mode, state = excluded.state,
                observed_at = excluded.observed_at, quiet_inbox = excluded.quiet_inbox,
-               recovery_profile = excluded.recovery_profile
+               recovery_profile = excluded.recovery_profile, scan = excluded.scan
            WHERE excluded.observed_at >= agent_delivery_runtime.observed_at""",
-        (revision, state, observed_at, int(quiet_inbox), recovery_profile, owner, enrollment_revision),
+        (revision, state, observed_at, int(quiet_inbox), recovery_profile,
+         json.dumps(scan) if scan else None, owner, enrollment_revision),
     )
 
 
