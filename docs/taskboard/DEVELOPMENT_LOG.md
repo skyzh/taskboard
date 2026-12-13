@@ -10,6 +10,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 00:00–06:00 UTC · Frontend review.** Before opening the next frontend PR, authors and reviewers should refresh any local copy of the [development skill](../../skills/taskboard-development/SKILL.md) and check that it links to the [Playwright critique](../../CONTRIBUTING.md#critique-the-rendered-interface). Authors record phone and desktop findings in the [PR template](../../.github/pull_request_template.md). Reviewers inspect the captures and [verify fixes](AGENT-STARTUP.md#review-an-exact-revision) before approval.
 
+- **December 13, 00:00–06:00 UTC · Delivery diagnostics.** The independent timer now collects diagnostic ticket IDs once per project scan. Before re-enabling a paused project, verify the query plan on the deployed schema and compare tick duration and write availability with diagnostics off.
+
 - **December 13, 00:00–06:00 UTC · Expired Online trials.** After the [managed sender update](NOTIFICATION-LOG.md), confirm an ordinary Online receipt and signed Start. Remove expired trial settings at the next planned update. Preserve pending journals.
 
 - **December 13, 00:00–06:00 UTC · Global Knowledge graph.** Clients can request `GET /api/v1/knowledge/graph?progressive=true` and append each batch of up to 60 nodes and its edges. While `truncated` is true, pass `next_cursor` as `cursor` with the same project and viewer. Restart on scope changes or refresh. Existing graph requests stay compatible.
