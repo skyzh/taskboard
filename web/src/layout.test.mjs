@@ -160,18 +160,14 @@ test('the direct Reports tour waits for the configured project', () => {
   assert.match(render('#reports'), /class="reports-tour-trigger" disabled="">Take the tour/)
 })
 
-test('the demo starts with the full welcome banner even when a real-board dismissal is saved', () => {
+test('the demo starts with the short welcome banner even when a real-board dismissal is saved', () => {
   const welcomeHidden = 'true'
   assert.doesNotMatch(render('#reports', { welcomeHidden }), /reports-welcome-title/)
   const demo = render('#reports', { welcomeHidden, previewNotice: 'Fictional demo' })
   const title = demo.match(/<h2 id="reports-welcome-title">(.*?)<\/h2>/)?.[1] ?? ''
-  assert.equal(title.replace(/<[^>]+>/g, ''), 'Give every agent the context to keep going with Taskboard')
+  assert.equal(title.replace(/<[^>]+>/g, ''), 'Start with Taskboard')
   assert.match(title, /Taskboard<span class="brand-mark" aria-hidden="true">/)
-  assert.match(demo, /With a team of agents[\s\S]*?<\/details><div class="reports-welcome-goals"><h3>Goals<\/h3>/)
-  assert.match(demo, /<details class="reports-welcome-details" open="">/)
-  assert.match(demo, /With your own session/)
-  assert.match(demo, /With a watcher/)
-  assert.match(demo, /With a team of agents/)
+  assert.doesNotMatch(demo, /reports-welcome-steps|reports-welcome-goals|How it works/)
   const actions = demo.match(/class="reports-welcome-actions">(.*?)<\/div>/s)?.[1]
   assert.match(actions, /^<button[^>]*class="reports-tour-trigger reports-welcome-primary"[^>]*>Take the tour<\/button><a href="https:\/\/github\.com\/skyzh\/taskboard\/blob\/main\/docs\/taskboard\/SETUP\.md">Setup Your Own<\/a>$/)
   assert.doesNotMatch(demo, /Onboard your agent|Configure this way/)
@@ -186,7 +182,8 @@ test('the signed board keeps its existing onboarding actions', () => {
     return {}
   } })
   assert.match(board, /class="reports-welcome-primary" href="#integrations\?project=T">Onboard your agent<\/a>.*class="reports-tour-trigger"[^>]*>Take the tour<\/button>/s)
-  assert.match(board, /aria-label="Configure this way for task sessions"/)
+  assert.match(board, /SETUP\.md">Setup guide<\/a>/)
+  assert.doesNotMatch(board, /reports-welcome-steps|reports-welcome-goals|How it works/)
   assert.match(board, /See the demo \(opens the public example in a new tab\)/)
   assert.doesNotMatch(board, /Setup Your Own/)
 })

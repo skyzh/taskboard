@@ -102,13 +102,12 @@ function DemoReportGoal({ goal }) {
 }
 
 function ReportGoals({ goals, owner, goalScope, from, goalsLink, publicPreview, target, highlighted, heading: Heading }) {
-  const Panel = publicPreview ? 'details' : 'div'
   const route = { agent: owner, from }
   const RowHeading = Heading === 'h3' ? 'h4' : 'h5'
   return (
-    <Panel className="report-owner-section report-goals-panel"
+    <div className="report-owner-section report-goals-panel"
       id={target} data-tour-current={highlighted || undefined}>
-      {publicPreview ? <summary>Goals</summary> : (
+      {publicPreview ? <Heading>Goals</Heading> : (
         <div className="report-goals-heading">
           <Heading>Goals</Heading>
           <BoardLink href={goalsLink}>View goals</BoardLink>
@@ -119,7 +118,7 @@ function ReportGoals({ goals, owner, goalScope, from, goalsLink, publicPreview, 
           : goals.map(goal => <GoalRow key={goal.goal_id || goal.ticket} goal={goal} summary heading={RowHeading}
             href={goal.ticket ? goalTicketHref(goal.ticket, goalScope, route) : goalsHref(goalScope, goal.goal_id, route)} />)}
       </ul>
-    </Panel>
+    </div>
   )
 }
 
@@ -243,13 +242,6 @@ function ownerRank(entry) {
   return Math.min(3, ...(entry.tasks || []).map(teamRank))
 }
 
-function OwnerDetails({ compact, name, children }) {
-  return compact ? <details className="team-details">
-    <summary>More about {name}</summary>
-    {children}
-  </details> : children
-}
-
 export function AssigneeReport({ entry, compact, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
   projectNames, reportFilters, onWatchChanged }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
@@ -268,6 +260,7 @@ export function AssigneeReport({ entry, compact, revision, project, projectTitle
   const current = compact && previewTasks[0]
   const secondary = compact ? previewTasks.slice(1) : previewTasks
   const moreTasks = (taskCount ?? tasks.length) - previewTasks.length
+  const OwnerBody = compact ? 'div' : React.Fragment
   const WorkSections = watchingPerson == null ? React.Fragment : 'div'
   const workSectionProps = watchingPerson == null ? {} : {
     className: 'report-watching-work',
@@ -337,7 +330,7 @@ export function AssigneeReport({ entry, compact, revision, project, projectTitle
         </div>
       </div>
       {compact && !current && <p className="last-activity">No current task shown</p>}
-      <OwnerDetails compact={compact} name={name}>
+      <OwnerBody {...(compact ? { className: 'team-details' } : {})}>
         {compact && <div className="report-line">
           {profile?.short_role && <span>{profile.short_role}</span>}
           {workCounts && <span>{workCounts}</span>}
@@ -383,7 +376,7 @@ export function AssigneeReport({ entry, compact, revision, project, projectTitle
           </div>
         )}
         {ownerLinks}
-      </OwnerDetails>
+      </OwnerBody>
     </li>
   )
 }
@@ -462,29 +455,25 @@ export function ReportRequests({ page, project, revision, teamAsks }) {
   const items = page.data?.items
   const inbox = teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'
   return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
-    {items?.length && !page.error ? <details className="request-brief">
-      <summary>
-        <strong>Needs you · {page.data.actionable_count ?? items.length}</strong>
-        <span><MarkdownInline text={questionText(items[0])} links={false} /></span>
-        <span className="request-action">View {items.length === 1 ? 'request' : 'requests'}</span>
-      </summary>
-      <div className="reports-needs-you">
-        <ul role="list">{items.map(row => {
-          const { item, kind } = row
-          return <li key={row.key}>
-            <BoardLink href={inboxItemHref(row, project)}>
-              <span className="needs-you-task"><MarkdownInline text={questionText(row)} links={false} /></span>
-              <span className="needs-you-action">
-                <RequestParticipant identity={kind === 'decision' ? item.requester || item.dri : item.sender}
-                  profile={kind === 'decision' ? item.requester_profile || item.dri_profile : item.sender_profile} />
-                <span className="ticket-id">{item.task_key || item.key}</span>
-              </span>
-            </BoardLink>
-          </li>
-        })}</ul>
+    {items?.length && !page.error ? <section className="request-brief reports-needs-you" aria-labelledby="report-question-title">
+      <div className="request-brief-heading">
+        <h2 id="report-question-title">Needs you · {page.data.actionable_count ?? items.length}</h2>
         <BoardLink href={projectHref(inbox, project || 'all')}>View all in Inbox</BoardLink>
       </div>
-    </details> : <ResourceStatus resource={page} label="work that needs you" />}
+      <ul role="list">{items.map(row => {
+        const { item, kind } = row
+        return <li key={row.key}>
+          <BoardLink href={inboxItemHref(row, project)}>
+            <span className="needs-you-task"><MarkdownInline text={questionText(row)} links={false} /></span>
+            <span className="needs-you-action">
+              <RequestParticipant identity={kind === 'decision' ? item.requester || item.dri : item.sender}
+                profile={kind === 'decision' ? item.requester_profile || item.dri_profile : item.sender_profile} />
+              <span className="ticket-id">{item.task_key || item.key}</span>
+            </span>
+          </BoardLink>
+        </li>
+      })}</ul>
+    </section> : <ResourceStatus resource={page} label="work that needs you" />}
     {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={focus} />}
   </div>
 }

@@ -36,7 +36,7 @@ export default function ReportTasks({ overview, project, revision, params, onFil
   return <section className="reports task-history" aria-labelledby="reports">
     <div className="page-heading"><h1 id="reports" tabIndex={-1}>Find a task</h1></div>
     <form role="search" onSubmit={event => { event.preventDefault(); update(text) }}>
-      <ReportSearch label="Search tasks by title or ID" query={text} count={[owner, state].filter(Boolean).length}
+      <ReportSearch label="Search tasks by title or ID" query={text}
         change={value => {
           setText(value)
           clearTimeout(timer.current)

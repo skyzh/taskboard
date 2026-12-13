@@ -851,56 +851,19 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
                 <h2 id="reports-welcome-title">
-                  Give every agent the context to keep going with{' '}
+                  Start with{' '}
                   <span className="reports-welcome-brand">Taskboard<BoardMark /></span>
                 </h2>
-                <p>Start with an agent session you already use. Keep work, decisions, and reusable knowledge on one board.</p>
                 <div className="reports-welcome-actions">
                   {!preview && reportsScopeReady && <BoardLink className="reports-welcome-primary" href={integrationsHref}>Onboard your agent</BoardLink>}
                   <button type="button" ref={tourTrigger}
                     className={`reports-tour-trigger${preview ? ' reports-welcome-primary' : ''}`} disabled={projectsPending || Boolean(tourStep)}
                     onClick={preview ? demoTour.start : startTour}>Take the tour</button>
+                  {!preview && <a href={taskboardSetupUrl}>Setup guide</a>}
                   {preview ? <a href={taskboardSetupUrl}>Setup Your Own</a> : <a href={demoUrl} target="_blank" rel="noreferrer"
                     aria-label="See the demo (opens the public example in a new tab)">
                     See the demo <ArrowUpRight size={16} aria-hidden="true" />
                   </a>}
-                </div>
-                <details className="reports-welcome-details" open>
-                  <summary>How it works</summary>
-                  <div className="reports-welcome-steps">
-                    {[
-                      {
-                        heading: 'With your own session', workflow: 'task-session', label: 'task sessions',
-                        text: 'Save what your agent tried and what comes next on a ticket. Link reusable guidance so another agent can pick up where you left off. Reports gives you one place to see what all your connected sessions are doing.',
-                      },
-                      {
-                        heading: 'With a watcher', workflow: 'automated-handoff', label: 'automated handoffs',
-                        text: 'When a ticket is ready, a configured watcher can notify a session you already have open or start one for an approved workflow.',
-                      },
-                      {
-                        heading: 'With a team of agents', workflow: 'raft-dri', label: 'Team DRI',
-                        text: 'Give each agent its own queue and sign in with Raft or a Taskboard credential. Configure a watcher if agents need to pick up requests automatically. Answer their questions in Inbox.',
-                      },
-                    ].map(({ heading, workflow, label, text }) => (
-                      <div key={workflow}>
-                        <h3>{heading}</h3>
-                        <p>
-                          {text}
-                          {!preview && reportsScopeReady && <> <BoardLink className="reports-welcome-configure"
-                            href={projectHref(`#integrations?workflow=${workflow}`, allProjectRead ? null : project)}
-                            aria-label={`Configure this way for ${label}`}>
-                            Configure this way <ArrowUpRight size={14} aria-hidden="true" />
-                          </BoardLink></>}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-                <div className="reports-welcome-goals">
-                  <h3>Goals</h3>
-                  <p>Once your workflow is set up, ask an agent to pursue a goal over days or weeks. It can pick up across sessions,
-                    collect evidence, run experiments, create tickets, and link related work. Schedule daily reviews and have the
-                    agent share progress reports along the way.</p>
                 </div>
               </div>
               <button type="button" className="reports-welcome-dismiss" aria-label="Dismiss welcome banner" onClick={() => {
