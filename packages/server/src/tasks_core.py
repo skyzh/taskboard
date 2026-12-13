@@ -2,7 +2,7 @@
 """Server ledger operations and administration."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import cache
 from hashlib import sha256
@@ -2171,14 +2171,6 @@ def check_operator_schema(db):
         )
 
 
-def register_project(database, project, title, dri, args):
-    if not database.is_file():
-        raise ValueError("Select an initialized task ledger.")
-    with closing(tasks_storage.open_sqlite(database)) as db:
-        check_operator_schema(db)
-        return register_project_on(db, project, title, dri, args)
-
-
 def register_project_on(db, project, title, dri, args):
     with tasks_storage.write(db):
         live = live_board_url(db)
@@ -2200,14 +2192,6 @@ def register_project_on(db, project, title, dri, args):
             if live:
                 bump_revision(db)
         return project, maintenance.describe(maintenance.find(db, project=project), project)
-
-
-def import_release_event(database, data):
-    if not database.is_file():
-        raise ValueError("Select an initialized task ledger.")
-    with closing(tasks_storage.open_sqlite(database)) as db:
-        check_operator_schema(db)
-        return import_release_on(db, data)
 
 
 def import_release_on(db, data):
@@ -2774,6 +2758,35 @@ def _collect_operator_stats(args, path):
     print("Taskboard Stats directory: " + json.dumps(receipt, sort_keys=True), file=sys.stderr, flush=True)
 
 
+_PROJECT_AND_RECEIPT_COMMANDS = ("register-project", "release-event", "notification-event")
+
+
+def _run_project_or_receipt(args, *, path=None, db=None):
+    # A release receipt is parsed before opening SQLite. Notifications require
+    # an existing ledger first and validate their own log table, not task_steps.
+    if args.command == "release-event":
+        with args.receipt.open(encoding="utf-8") as receipt:
+            release = json.load(receipt)
+    if path is None:
+        connection = nullcontext(db)  # PostgreSQL is owned by the caller.
+    else:
+        if not path.is_file():
+            raise ValueError("Select an initialized task ledger.")
+        connection = closing(tasks_storage.open_sqlite(path))
+    with connection as ledger:
+        if path is not None and args.command != "notification-event":
+            check_operator_schema(ledger)
+        if args.command == "register-project":
+            project, settings = register_project_on(ledger, args.prefix, args.title, args.dri, args)
+            print(f"Registered project {project} · {args.dri} · {args.title}")
+            print(json.dumps(settings))
+        elif args.command == "release-event":
+            print(json.dumps(import_release_on(ledger, release)))
+        else:
+            with args.receipt.open(encoding="utf-8") as receipt:
+                print(json.dumps(import_notification_on(ledger, json.load(receipt))))
+
+
 def run_operator(args):
     """Run server and operator commands. Ticket commands use the service."""
     try:
@@ -2792,20 +2805,12 @@ def run_operator(args):
                 print(json.dumps(import_snapshot(args.snapshot.expanduser().resolve(), dsn), sort_keys=True))
             else:
                 with closing(tasks_storage.Postgres(dsn)) as db:
-                    if args.command == "register-project":
-                        project, settings = register_project_on(db, args.prefix, args.title, args.dri, args)
-                        print(f"Registered project {project} · {args.dri} · {args.title}")
-                        print(json.dumps(settings))
+                    if args.command in _PROJECT_AND_RECEIPT_COMMANDS:
+                        _run_project_or_receipt(args, db=db)
                     elif args.command == "recurring-tick":
                         output = save_task(db, args, [])
                         _collect_operator_stats(args, None)
                         print(output)
-                    elif args.command == "release-event":
-                        with args.receipt.open(encoding="utf-8") as receipt:
-                            print(json.dumps(import_release_on(db, json.load(receipt))))
-                    elif args.command == "notification-event":
-                        with args.receipt.open(encoding="utf-8") as receipt:
-                            print(json.dumps(import_notification_on(db, json.load(receipt))))
                     elif args.command == "restore-legacy-goals":
                         from tasks_goals import restore_legacy_goals
 
@@ -2855,20 +2860,8 @@ def run_operator(args):
                   websocket_revisions=args.websocket_revisions, marketplace_root=args.marketplace_root,
                   server_config=args.config)
             return 0
-        if args.command == "register-project":
-            project, settings = register_project(path, args.prefix, args.title, args.dri, args)
-            print(f"Registered project {project} · {args.dri} · {args.title}")
-            print(json.dumps(settings))
-            return 0
-        if args.command == "release-event":
-            with args.receipt.open(encoding="utf-8") as receipt:
-                print(json.dumps(import_release_event(path, json.load(receipt))))
-            return 0
-        if args.command == "notification-event":
-            if not path.is_file():
-                raise ValueError("Select an initialized task ledger.")
-            with closing(tasks_storage.open_sqlite(path)) as db, args.receipt.open(encoding="utf-8") as receipt:
-                print(json.dumps(import_notification_on(db, json.load(receipt))))
+        if args.command in _PROJECT_AND_RECEIPT_COMMANDS:
+            _run_project_or_receipt(args, path=path)
             return 0
         if args.command == "oidc-member":
             from tasks_service import set_oidc_member
