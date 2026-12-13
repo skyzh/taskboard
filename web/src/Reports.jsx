@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
-import { attentionTicketHref, decisionTicketHref, inboxItemHref } from './InboxReceiptActions.jsx'
+import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, BoardMark, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
   RetainedReadStatus, useSectionRetry, Status, taskState, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
@@ -447,46 +447,39 @@ export function useNeedsYou(project, revision, enabled = true, cacheScope) {
     project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true, cacheScope })
 }
 
-export function useReportQuestions(project, revision, enabled, cacheScope) {
-  return useLoadedPages(enabled ? '/notifications/inbox' : null, {
-    ...projectFilters(project), view: 'unified', type: 'question', state: 'active', count: 'true',
-  }, revision, { limit: 3, keepErrorWhilePending: true, cacheScope })
-}
-
-function questionText({ kind, item }) {
-  return kind === 'decision' ? item.note : item.reason
+export function useReportPreview(project, revision, enabled, cacheScope) {
+  // Count the same scoped, due items that supply the preview, in server order.
+  return useLoadedPages(enabled ? '/notifications/needs-you' : null, projectFilters(project), revision,
+    { limit: 100, loadAll: true, keepErrorWhilePending: true, cacheScope })
 }
 
 export function ReportRequests({ page, project, revision, teamAsks, returnFocus, assigneeControl }) {
   const focus = useRef(null)
   const { heading, retry } = useSectionRetry(page, returnFocus || focus)
   const items = page.error ? null : page.data?.items
-  const inbox = teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'
   return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
     {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
     {items?.length > 0 && <section className="request-brief reports-needs-you" aria-labelledby="report-question-title">
       <div className="request-brief-heading">
         <h2 id="report-question-title" ref={heading} tabIndex={-1}>
-          Needs you · {page.data.actionable_count ?? items.length}
+          Needs you · {items.length}
         </h2>
-        <BoardLink href={projectHref(inbox, project || 'all')}>View all in Inbox</BoardLink>
+        <BoardLink href={projectHref('#inbox', project || 'all')}>View all in Inbox</BoardLink>
       </div>
-      <ul role="list">{items.map(row => {
-        const { item, kind } = row
-        return <li key={row.key}>
-          <BoardLink href={inboxItemHref(row, project)}>
-            <span className="needs-you-task"><MarkdownInline text={questionText(row)} links={false} /></span>
+      <ul role="list">{items.slice(0, 3).map(item => (
+        <li key={item.id}>
+          <BoardLink href={needsYouHref(item, project)}>
+            <span className="needs-you-task"><MarkdownInline text={item.detail || item.title} links={false} /></span>
             <span className="needs-you-action">
-              <RequestKind kind={kind === 'request' ? 'ask' : kind} hasChoices={item.choices?.length > 0} />
-              <PriorityCue priority={row.effective_priority} />
-              <RequestParticipant identity={kind === 'decision' ? item.requester || item.dri : item.sender}
-                profile={kind === 'decision' ? item.requester_profile || item.dri_profile : item.sender_profile} />
-              <span className="ticket-id">{item.task_key || item.key}</span>
-              {row.at && <span className="needs-you-age"><ReportTime at={row.at} linked /></span>}
+              <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
+              <PriorityCue priority={item.effective_priority} />
+              <RequestParticipant identity={item.requester} profile={item.requester_profile} />
+              <span className="ticket-id">{item.ticket}</span>
+              {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
             </span>
           </BoardLink>
         </li>
-      })}</ul>
+      ))}</ul>
     </section>}
     {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl || focus} />}
   </div>
@@ -636,7 +629,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
   const [accessFailure, setAccessFailure] = useState(null)
-  const localRequests = useReportQuestions(project, revision, showNeedsYou && !team, JSON.stringify([viewer?.id, accessAttempt]))
+  const localRequests = useReportPreview(project, revision, showNeedsYou && !team, JSON.stringify([viewer?.id, accessAttempt]))
   const needsYou = sharedRequests || localRequests
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),

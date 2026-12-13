@@ -89,10 +89,10 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     }
   }
 
-  const needsResponse = { json: { items: [{ id: 1, key: 'request:1', kind: 'request', type: 'question',
-    at: '2026-11-30T18:05:00Z', effective_priority: 'high',
-    item: { task_id: 1, task_key: 'T-1', sender: 'Avery', reason: 'A delayed report' } }], actionable_count: 1, next_cursor: null } }
-  const holdQuestions = response => holdResponse(page, '/notifications/inbox', response, { type: 'question' })
+  const needsResponse = { json: { items: [{ id: 'request:1', kind: 'request', intent: 'ask',
+    asked_at: '2026-11-30T18:05:00Z', effective_priority: 'high',
+    ticket: 'T-1', requester: 'Avery', detail: 'A delayed report' }], next_cursor: null } }
+  const holdQuestions = response => holdResponse(page, '/notifications/needs-you', response)
   const reportsRoute = url => url.pathname.endsWith('/api/v1/reports')
   const linksRoute = url => url.pathname.endsWith('/api/v1/projects/T/links')
   const projectLinks = page.getByRole('navigation', { name: 'Project links' })
@@ -129,7 +129,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   const noAccess = { status: 403, json: { error: 'Access changed' } }
   const activeSummary = await holdResponse(page, '/reports', noAccess, { view: 'active' })
   const allSummary = await holdResponse(page, '/reports', noAccess, { view: 'all' })
-  const needsRoute = url => url.pathname.endsWith('/api/v1/notifications/inbox') && url.searchParams.get('type') === 'question'
+  const needsRoute = url => url.pathname.endsWith('/api/v1/notifications/needs-you')
   await page.route(needsRoute, route => route.fulfill(needsResponse))
   try {
     const personalRow = page.getByRole('link', { name: /A delayed report/ })
