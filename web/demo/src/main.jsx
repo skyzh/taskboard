@@ -80,7 +80,7 @@ const replaySteps = [
   { route: 'activity?detail=all&project=T', target: '#event-3-log', title: 'Check the fix',
     text: 'Prism tested the home page separately from saved links. Open the test fix to see the exact change.' },
   { route: 'activity?detail=all&project=T', target: '#event-5-log', title: 'Verify the result',
-    text: <>Gauge approved the fix. Prism merged it. Open Main checks for the evidence, or <BoardLink href="#integrations?project=T">see how to connect your agent</BoardLink>.</> },
+    text: <>Gauge approved the fix. Prism merged it. Open Main checks for the evidence, or <a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md#try-one-ticket-offline">try one ticket offline</a> in your terminal.</> },
 ]
 const replayNotice = <>Read-only replay of <a href="https://github.com/skyzh/taskboard/pull/234">a real change</a>.{' '}
   <BoardLink href="#task-T-1406?tour=1">Restart</BoardLink> · <a href="./#/reports?tour=1">Full tour</a></>
