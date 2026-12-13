@@ -233,7 +233,24 @@ function compareSummaryGoals(left, right) {
   return left.deadline.localeCompare(right.deadline)
 }
 
-export function AssigneeReport({ entry, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
+function teamRank(task) {
+  if (task.state === 'in_progress') return 0
+  if (task.summary_needs_decision || ['waiting', 'human_review'].includes(task.state)) return 1
+  return 2
+}
+
+function ownerRank(entry) {
+  return Math.min(3, ...(entry.tasks || []).map(teamRank))
+}
+
+function OwnerDetails({ compact, name, children }) {
+  return compact ? <details className="team-details">
+    <summary>More about {name}</summary>
+    {children}
+  </details> : children
+}
+
+export function AssigneeReport({ entry, compact, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
   projectNames, reportFilters, onWatchChanged }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
     watched_tickets: watchedTickets } = entry
@@ -247,7 +264,8 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
     progressCount > 0 && `${progressCount} in progress`,
     waitingCount > 0 && `${waitingCount} waiting`,
   ].filter(Boolean).join(' · ')
-  const previewTasks = tasks.slice(0, 3)
+  const previewTasks = (compact ? [...tasks].sort((a, b) => teamRank(a) - teamRank(b)) : tasks).slice(0, 3)
+  const secondary = compact ? previewTasks.slice(1) : previewTasks
   const moreTasks = (taskCount ?? tasks.length) - previewTasks.length
   const WorkSections = watchingPerson == null ? React.Fragment : 'div'
   const workSectionProps = watchingPerson == null ? {} : {
@@ -315,57 +333,64 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
           )}
         </div>
       </div>
-      <WorkSections {...workSectionProps}>
-        {watchedTickets?.items.length > 0 && (
-          <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
-            revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onWatchChanged={onWatchChanged} />
-        )}
-        {previewTasks.length > 0 && (
-          <div className="report-owner-section report-owner-current" id={tourTargets.current}
-            data-tour-current={tourTargets.current === activeTarget && activeTarget ? true : undefined}>
-            <TaskRows items={previewTasks} owner={false} label={`Current work for ${name}`} report="summary" revision={revision}
-              publicPreview={publicPreview} projectNames={projectNames} />
+      {compact && (previewTasks.length ? <div className="report-owner-section report-owner-current">
+        <TaskRows items={previewTasks.slice(0, 1)} owner={false} label={`Current work for ${name}`}
+          report="summary" revision={revision} projectNames={projectNames} />
+      </div> : <p className="last-activity">No current task shown</p>)}
+      <OwnerDetails compact={compact} name={name}>
+        <WorkSections {...workSectionProps}>
+          {watchedTickets?.items.length > 0 && (
+            <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
+              revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onWatchChanged={onWatchChanged} />
+          )}
+          {secondary.length > 0 && (
+            <div className="report-owner-section report-owner-current" id={tourTargets.current}
+              data-tour-current={tourTargets.current === activeTarget && activeTarget ? true : undefined}>
+              <TaskRows items={secondary} owner={false} label={`${compact ? 'Other' : 'Current'} work for ${name}`} report="summary" revision={revision}
+                publicPreview={publicPreview} projectNames={projectNames} />
+            </div>
+          )}
+        </WorkSections>
+        {!publicPreview && entry.legacy_peer_waits?.length > 0 && (
+          <div className="report-owner-section">
+            <WorkHeading>Waiting on {name}</WorkHeading>
+            <ul className="report-outcomes" aria-label={`Requests for ${name}`} role="list">
+              {entry.legacy_peer_waits.map(wait => (
+                <li className="ask-row" key={wait.id}>
+                  <span>Request from {wait.requester}</span>
+                  <ReportTime at={wait.at} />
+                  <TaskLink reference={wait.task_key} id={wait.task_id} title={wait.task_title} />
+                </li>
+              ))}
+            </ul>
           </div>
         )}
-      </WorkSections>
-      {!publicPreview && entry.legacy_peer_waits?.length > 0 && (
-        <div className="report-owner-section">
-          <WorkHeading>Waiting on {name}</WorkHeading>
-          <ul className="report-outcomes" aria-label={`Requests for ${name}`} role="list">
-            {entry.legacy_peer_waits.map(wait => (
-              <li className="ask-row" key={wait.id}>
-                <span>Request from {wait.requester}</span>
-                <ReportTime at={wait.at} />
-                <TaskLink reference={wait.task_key} id={wait.task_id} title={wait.task_title} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
-        goalsLink={goalsLink} publicPreview={publicPreview}
-        goalScope={project} from={reportFilters?.view}
-        target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}
-      {outcomes.size > 0 && (
-        <div className="report-owner-section" id={tourTargets.outcomes} data-tour-current={tourTargets.outcomes === activeTarget && activeTarget ? true : undefined}>
-          <WorkHeading>Recent outcomes</WorkHeading>
-          <ol className="report-outcomes" aria-label={`Recent outcomes for ${name}`} role="list">
-            {[...outcomes].map(([id, events]) => <ReportOutcome key={id} event={events[0]} publicPreview={publicPreview} />)}
-          </ol>
-        </div>
-      )}
-      {ownerLinks}
+        {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
+          goalsLink={goalsLink} publicPreview={publicPreview}
+          goalScope={project} from={reportFilters?.view}
+          target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}
+        {outcomes.size > 0 && (
+          <div className="report-owner-section" id={tourTargets.outcomes} data-tour-current={tourTargets.outcomes === activeTarget && activeTarget ? true : undefined}>
+            <WorkHeading>Recent outcomes</WorkHeading>
+            <ol className="report-outcomes" aria-label={`Recent outcomes for ${name}`} role="list">
+              {[...outcomes].map(([id, events]) => <ReportOutcome key={id} event={events[0]} publicPreview={publicPreview} />)}
+            </ol>
+          </div>
+        )}
+        {ownerLinks}
+      </OwnerDetails>
     </li>
   )
 }
 
-export function AssigneeReportList({ entries, label, revision, project, projectTitle, publicPreview,
+export function AssigneeReportList({ entries, compact, label, revision, project, projectTitle, publicPreview,
   tourOwner, tourTargets, activeTarget, projectNames, reportFilters, onWatchChanged }) {
   if (!entries?.length) return null
+  const ordered = compact ? [...entries].sort((a, b) => ownerRank(a) - ownerRank(b)) : entries
   return (
     <ol className="report-list" aria-label={label} role="list">
-      {entries.map(entry => (
-        <AssigneeReport key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
+      {ordered.map(entry => (
+        <AssigneeReport compact={compact} key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
           projectNames={projectNames} reportFilters={reportFilters} onWatchChanged={onWatchChanged}
           publicPreview={publicPreview} tourTargets={entry.owner === tourOwner ? tourTargets : undefined} activeTarget={activeTarget} />
       ))}
@@ -675,7 +700,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
         <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
-        <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
+        <AssigneeReportList compact={team && !watching} entries={page.data?.items} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>

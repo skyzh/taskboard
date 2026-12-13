@@ -835,3 +835,6 @@
 .dri-goal-form select { display: block; width: 100%; }
 .dri-goal-form .goal-exploration-toggle { display: flex; align-items: center; gap: .5rem; }
 .dri-goal-form .goal-exploration-toggle input { flex: none; width: auto; margin: 0; }
+
+.team-details > summary { color: var(--muted); cursor: pointer; padding-block: .65rem; width: fit-content; }
+.team-details > summary:hover { color: var(--green); }
