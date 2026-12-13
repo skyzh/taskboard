@@ -48,6 +48,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 12, 18:00–24:00 UTC · Protected main CI.** Before starting a single writer, [preview the original cursor](../../tools/release/README.md#route-protected-main-ci-failures). Check that runs 48955368826 and 48959698104 reuse T-4953 and T-4962 respectively for their first two attempts. If a later attempt reports `owner_reopen_required`, ask the ticket owner to reopen it and check the next poll for the retained attempt.
 
+- **Self-diagnostics.** In Settings, choose a project and its monitored agents, a destination you manage and an investigator from that destination. Review the limits and save to opt in. Escalation uses the existing Waiting workflow. Requires the project self-diagnostics endpoint.
+
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
 
 - **Ticket note snapshots.** The [rollback check](operators/DATABASE-MIGRATIONS.md) preserves saved note digests and stops startup if a database marked as upgraded has lost its snapshot table.
