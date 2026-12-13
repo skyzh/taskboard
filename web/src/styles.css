@@ -192,18 +192,11 @@ main [id] { scroll-margin-top: .8rem; }
 .brand-copy { display: grid; min-width: 0; }
 .brand-name { overflow: hidden; text-overflow: ellipsis; }
 .brand-mark {
-  display: grid;
+  display: block;
   flex: none;
-  align-content: center;
-  gap: .16rem;
   width: 1.52rem;
   height: 1.52rem;
-  padding-inline: .33rem;
-  border-radius: .26rem;
-  background: #264f94;
 }
-.brand-mark i { display: block; height: .11rem; background: #fff; border-radius: 1rem; }
-.brand-mark i:last-child { width: 64%; }
 .site-credit-compact {
   display: block;
   width: max-content;
