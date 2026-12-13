@@ -1,4 +1,4 @@
-"""One bounded aggregate of naturally accepted runtime-observation requests."""
+"""Bounded worker lifecycle and signed runtime-observation timing."""
 
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
@@ -12,6 +12,7 @@ from time import monotonic, perf_counter_ns
 
 
 CONFIG = "TASKS_RUNTIME_STAGE_SAMPLE"
+REPORT_CONFIG = "TASKS_REPORT_STAGE_SAMPLE"
 ENDPOINT = "raft_action_report-runtime-observation"
 MARKER = "TASKBOARD_RUNTIME_STAGE_SAMPLE"
 CLAIM = "runtime-stage-sample.claim"
@@ -35,7 +36,16 @@ def unique_object(pairs):
 
 
 def configuration(environment, port, read_release):
-    raw = environment.get(CONFIG)
+    if REPORT_CONFIG in environment:
+        if CONFIG in environment:
+            raise ValueError("Choose one stage sample per worker.")
+        from .report_stage_sample import ReportAggregate
+        return parse_sample(environment, port, read_release, REPORT_CONFIG, ReportAggregate)
+    return parse_sample(environment, port, read_release, CONFIG, Aggregate)
+
+
+def parse_sample(environment, port, read_release, config, factory):
+    raw = environment.get(config)
     if raw is None:
         return None
     try:
@@ -50,10 +60,10 @@ def configuration(environment, port, read_release):
                 or expires_at.utcoffset() != timedelta(0) or not directory.is_absolute()):
             raise ValueError
     except (TypeError, ValueError):
-        raise ValueError(f"Use a valid bounded {CONFIG} for one exact release and slot.") from None
+        raise ValueError(f"Use a valid bounded {config} for one exact release and slot.") from None
     if port != approved_port:
-        raise ValueError(f"The listening port must match {CONFIG}.")
-    return Aggregate(release, slot, expires_at, directory, read_release)
+        raise ValueError(f"The listening port must match {config}.")
+    return factory(release, slot, expires_at, directory, read_release)
 
 
 def claim_once(directory):
@@ -104,7 +114,9 @@ def measure_write(context, timing):
     timing.record("commit", commit_started)
 
 
-class Aggregate:
+class WorkerSample:
+    marker = MARKER
+
     def __init__(self, release, slot, expires_at, directory, read_release):
         self.release = release
         self.slot = slot
@@ -115,12 +127,6 @@ class Aggregate:
         self.timer = None
         self.deadline = None
         self.logger = None
-        self.accepted = 0
-        self.slow = 0
-        self.app_counts = [0] * (len(BUCKETS_MS) + 1)
-        self.stage_counts = {stage: self.app_counts.copy() for stage in STAGES}
-        self.slow_largest = dict.fromkeys(STAGES, 0)
-        self.usage_measured = 0
 
     def arm(self, logger):
         """Run inside the serving worker, once the selected release is pinned."""
@@ -144,6 +150,30 @@ class Aggregate:
 
     def within_window(self):
         return monotonic() < self.deadline and utc_now() < self.expires_at
+
+    def stop(self, reason="worker_exit"):
+        with self.lock:
+            terminal = self._finish(reason) if self.timer is not None else None
+        self._emit(terminal)
+
+    def _emit(self, terminal):
+        if terminal is not None:
+            try:
+                self.logger.warning("%s %s", self.marker, json.dumps(terminal, separators=(",", ":")))
+            except OSError:
+                # A missing terminal aggregate leaves the sample inconclusive.
+                pass
+
+
+class Aggregate(WorkerSample):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.accepted = 0
+        self.slow = 0
+        self.app_counts = [0] * (len(BUCKETS_MS) + 1)
+        self.stage_counts = {stage: self.app_counts.copy() for stage in STAGES}
+        self.slow_largest = dict.fromkeys(STAGES, 0)
+        self.usage_measured = 0
 
     def start(self, started_ns):
         if self.timer is not None and self.within_window():
@@ -175,11 +205,6 @@ class Aggregate:
                     terminal = self._finish("observation_limit")
         self._emit(terminal)
 
-    def stop(self, reason="worker_exit"):
-        with self.lock:
-            terminal = self._finish(reason) if self.timer is not None else None
-        self._emit(terminal)
-
     def _finish(self, reason):
         self.timer.cancel()
         self.timer = None
@@ -196,11 +221,3 @@ class Aggregate:
             "slow_largest_stage": self.slow_largest,
             "usage_measured": self.usage_measured,
         }
-
-    def _emit(self, terminal):
-        if terminal is not None:
-            try:
-                self.logger.warning("%s %s", MARKER, json.dumps(terminal, separators=(",", ":")))
-            except OSError:
-                # A missing terminal aggregate leaves the sample inconclusive.
-                pass
