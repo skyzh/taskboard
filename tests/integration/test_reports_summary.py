@@ -184,6 +184,73 @@ class ActiveSummaryHumanCutoffTest(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
 
+    @patch("tasks_core.timestamp", return_value="2026-12-13T09:00:00Z")
+    def test_active_summary_batches_exactly_ten_eligible_sqlite_owners_per_project(self, timestamp):
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(board.doCleanups)
+        board.setUp()
+        app = board.app(portal_reader=True)
+        public = app.test_client()
+        signed, viewer = board.login(app, "Avery")
+        _, human = board.login(app, "Sam")
+        owners = [f"raft:agent:example-{i}" for i in range(11)]
+
+        def ticket(db, owner, project="T"):
+            return ledger.create_task_record(
+                db, Namespace(title="Summary work", dri=owner, brief="", project=project, by=viewer, step="Check."),
+                [], state="in_progress", at=timestamp.return_value,
+            )
+
+        def read(client, scope):
+            args = dict(view="active", limit=20, **scope)
+            if client is signed:
+                return board.action(client, "reports-summary", query_string=args)
+            return board.call(client, "/api/v1/reports", query_string=dict(summary="true", **args)).json
+
+        def individual(queries, people, project):
+            return {owner: queries.last_activity(owner=owner, project=project) for owner in people}
+
+        with closing(board.connect()) as db, write(db):
+            projects.register(db, "LAB", "Restricted", human)
+            mark_private(db, "LAB", [human])
+            projects.register(db, "OPS", "Public", viewer)
+            ticket(db, human)
+            for owner in owners[:9]:
+                ticket(db, owner)
+            for owner in owners[:3]:
+                ticket(db, owner, "OPS")
+            number = ticket(db, owners[0])
+            latest = ledger.record(db, number, "log", viewer, "in_progress", "Same time.", None, [])
+            imported = ledger.record(db, number, "log", viewer, "in_progress", "Imported.", None, [])
+            db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (imported,))
+            ticket(db, owners[0], "LAB")
+            queries = BoardQueries(db, "https://board.example/", public_reader=True)
+            self.assertEqual(queries.report_last_activity(owners, "LAB"), {})
+            self.assertEqual(queries.report_last_activity(owners[9:], "T"), {})
+
+        for count in (9, 10, 11):
+            if count > 9:
+                with closing(board.connect()) as db, write(db):
+                    ticket(db, owners[count - 1])
+            for client in (public, signed):
+                for scope in ({"project": "T"}, {"scope": "all"}):
+                    with self.subTest(count=count, public=client is public, scope=scope):
+                        with patch.object(BoardQueries, "report_last_activity", autospec=True,
+                                          side_effect=BoardQueries.report_last_activity) as batch:
+                            actual = read(client, scope)
+                        if count == 10 and not self.postgres_dsn:
+                            batch.assert_called_once()
+                            _, people, project = batch.call_args.args
+                            self.assertEqual(project, "T")
+                            self.assertCountEqual(people, owners[:count])
+                        else:
+                            batch.assert_not_called()
+                        with patch.object(BoardQueries, "report_last_activity", individual):
+                            self.assertEqual(actual, read(client, scope))
+                        rows = {row["owner"]: row for row in actual["items"]}
+                        self.assertEqual(set(rows), {human, *owners[:count]})
+                        self.assertEqual(rows[owners[0]]["last_activity"], {"id": latest, "at": timestamp.return_value})
+
     def test_active_summary_uses_the_scoped_human_activity_cutoff(self):
         board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
