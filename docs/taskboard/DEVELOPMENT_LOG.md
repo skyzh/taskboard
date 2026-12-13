@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 18:00–24:00 UTC · Reports.** After the web update, signed-in recipients can see every due item in Needs you. With more than three items, check that the row count matches the heading in a project and in All projects. No settings, schedules or API clients need changes.
+
 - **December 13, 06:00–12:00 UTC · Ledger upgrades.** A direct upgrade could record 0019 with an invalid merge queue. The [transactional installer](operators/DATABASE-MIGRATIONS.md#check-the-merge-queue-before-startup) now verifies the queue before commit. On earlier ledgers, rehearse an explicit upgrade for a missing index. Preserve the backup and verify the latest submission after restart.
 
 - **December 13, 06:00–12:00 UTC · Merge queue.** Check the [merge queue table and descending index](operators/DATABASE-MIGRATIONS.md#check-the-merge-queue-before-startup) before rollout. SQLite and PostgreSQL now reject missing or malformed indexes on stamped 0019 and 0020 ledgers before preparation. Recover a missing table from a verified backup. The migration suite passed 29 SQLite and nine PostgreSQL checks. The revision stays unchanged.

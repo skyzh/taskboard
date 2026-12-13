@@ -471,7 +471,7 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
         </h2>
         <BoardLink href={projectHref('#inbox', project || 'all')}>View all in Inbox</BoardLink>
       </div>
-      <ul role="list">{items.slice(0, 3).map(item => (
+      <ul role="list">{items.map(item => (
         <li key={item.id}>
           <BoardLink href={needsYouHref(item, project)}>
             <span className="needs-you-task"><MarkdownInline text={item.detail || item.title} links={false} /></span>
