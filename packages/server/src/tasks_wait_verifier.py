@@ -188,7 +188,7 @@ def confirm(db, task, wait_event, actor, note, links):
     return receipt
 
 
-def release_github_wait(db, task, source_id, source_event, evidence):
+def release_github_wait(db, task, source_id, source_event, evidence, *, actor=None):
     """Return one current reviewed wait to Ready on a newly verified source event."""
     if task["state"] != "waiting" or not task["dri"] or evidence["at"] <= task["at"]:
         return
@@ -209,7 +209,12 @@ def release_github_wait(db, task, source_id, source_event, evidence):
         links.append(("Verified GitHub activity", f"{url.rstrip('/')}/#event-{source_event}-log"))
     receipt = ({"source_event_id": source_event} if source_event is not None
                else {"provider_receipt": evidence["context"]["github_activity_id"]})
-    ledger.record_confirmed_blocker(db, task, "Taskboard", note, links, {"verified_github_wait": {
+    if actor is None:
+        from taskboard_server import watcher_identity
+        actor = watcher_identity.resolve(db, project, "github-events")
+        if not actor:
+            return
+    ledger.record_confirmed_blocker(db, task, actor, note, links, {"verified_github_wait": {
         **wait, **receipt, "event": kind, "provider_at": evidence["at"],
         "owner": task["dri"],
     }})

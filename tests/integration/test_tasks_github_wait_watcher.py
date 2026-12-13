@@ -103,7 +103,11 @@ class GitHubWaitWatcherTest(unittest.TestCase):
                    if event["action"] == "log" and event.get("context", {}).get("merge_commit") == COMMIT]
         ready, = [event for event in activity if event.get("context", {}).get("confirmed_blocker_event") == submitted["wait_event_id"]]
         self.assertEqual((source["id"], ready["id"]), (approved["source_event_id"], approved["ready_event_id"]))
-        self.assertEqual((ready["actor"], ready["context"]["verified_github_wait"]["owner"]), ("Taskboard", self.owner_id))
+        self.assertEqual(ready["context"]["verified_github_wait"]["owner"], self.owner_id)
+        self.assertEqual(ready["actor"], source["actor"])
+        for event in (source, ready):
+            self.assertEqual(event["actor_profile"]["id"], event["actor"])
+            self.assertEqual(event["actor_profile"]["kind"], "agent")
 
     def merge_notifications(self):
         with closing(self.board.connect()) as db:
@@ -168,6 +172,12 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
         self.board.call(self.manager, f"{ENROLL}/{enrolled['id']}", method="DELETE")
         self.call(SUBMIT, token, data=submitted, status=401)
+        self.assert_one_release(submitted, receipt)
+        match, = self.board.action(self.owner, "search-activity", query_string={
+            "q": "GitHub merged pull request #17", "project": PROJECT,
+        })["items"]
+        self.assertEqual(match["actor"], enrolled["principal"])
+        self.assertEqual(match["actor_profile"]["name"], "Sample merge watcher")
 
     def test_existing_stock_release_produces_a_single_watcher_disposition(self):
         token = self.exchange(self.enroll()["claim"])["token"]
@@ -233,3 +243,34 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.assertEqual(self.merge_notifications(), [
             (receipt["source_event_id"], self.owner_id) for receipt in (watcher_receipt, stock_receipt)
         ])
+
+    def test_builtin_profile_is_project_bound_and_keeps_history_after_removal(self):
+        from taskboard_server import watcher_identity
+        import tasks_ring1 as ring1
+
+        first = self.wait(35)
+        self.now = MERGED_AT
+        self.stock_refresh()
+        actor = "watcher:T:github-events"
+        original = [row for row in self.activity(first) if row["actor"] == actor]
+        self.assertEqual({row["action"] for row in original}, {"resume", "log"})
+        self.assertEqual({row["actor_profile"]["name"] for row in original}, {"GitHub watcher (T)"})
+        with closing(self.board.connect()) as db, write(db):
+            self.assertEqual(watcher_identity.resolve(db, PROJECT, extensions.EVENTS), actor)
+            other = watcher_identity.resolve(db, "OPS", extensions.EVENTS)
+            self.assertNotEqual(other, actor)
+            self.assertNotEqual(watcher_identity.resolve(db, PROJECT, extensions.STAMP_REVIEWS), actor)
+            ring1.mark_private(db, "OPS", [self.owner_id])
+            self.assertIsNone(watcher_identity.resolve(db, "OPS", extensions.EVENTS))
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, '{}', '{}')", (PROJECT, actor))
+            self.assertIsNone(watcher_identity.resolve(db, PROJECT, extensions.EVENTS))
+        self.now = WAIT_AT
+        second = self.wait(36)
+        self.now = MERGED_AT
+        self.stock_refresh()
+        self.assertFalse(any(row["actor"] == actor for row in self.activity(second)))
+        self.assertEqual([row for row in self.activity(first) if row["actor"] == actor], original)
+        hits = self.board.call(self.owner, "/api/v1/search", query_string={
+            "project": PROJECT, "type": "activity", "q": "GitHub merged pull request #35",
+        }).json["items"]
+        self.assertEqual([hit["actor_profile"]["id"] for hit in hits], [actor])

@@ -19,6 +19,7 @@ from tasks_github import (
 from tasks_github_ci_delivery import deliver_ci
 from tasks_release_info import release_info
 import tasks_storage
+from taskboard_server import watcher_identity
 
 
 _BATCH_SIZE = 10
@@ -211,7 +212,8 @@ def _record_conflicts(db, source_id, item, metadata, projects, checked_at, read_
 def refresh(db, reader, configured, *, release_source=None, board_url, require_reads=None):
     """Run one bounded provider read and project rule pass outside service requests."""
     configured = {key: value for key, value in configured.items()
-                  if value.get(extensions.STATUS) or value.get(extensions.EVENTS)}
+                  if (value.get(extensions.STATUS) or value.get(extensions.EVENTS))
+                  and watcher_identity.eligible(db, key, watcher_identity.key(key, extensions.EVENTS))}
     result = {"sources": 0, "activity": 0, "deployments": 0, "errors": []}
     try:
         _refresh(db, reader, configured, release_source, board_url, require_reads, result)

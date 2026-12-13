@@ -21907,7 +21907,7 @@ class TasksServiceTest(BackendTestCase):
                   if entry["item"].get("context", {}).get("github_event") == "pull-merged"]
         self.assertEqual({item["task_key"] for item in merges}, {"T-1", "T-2"})
         self.assertEqual(len(merges), 2)
-        self.assertFalse(any(entry["item"].get("actor") == "GitHub extension" for entry in notices(other)))
+        self.assertFalse(any(entry["item"].get("actor") == "watcher:T:github-events" for entry in notices(other)))
 
         pin(second, sha256(manifest).hexdigest())
         self.assertEqual(tick()["deployments"], 2)
@@ -21915,7 +21915,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([detail(n)["task"]["state"] for n in ("T-1", "T-2", "T-3", "COURSE-1")],
                          ["done", "done", "in_progress", "in_progress"])
         history = self.call(avery, "/api/v1/tasks/T-1/activity").get_json()["items"]
-        self.assertEqual([event["action"] for event in history if event["actor"] == "GitHub extension"],
+        self.assertEqual([event["action"] for event in history if event["actor"] == "watcher:T:github-events"],
                          ["done", "log", "log"])
         self.assertEqual(reads.count(f"compare/{first}...{second}?per_page=1"), 1)
 

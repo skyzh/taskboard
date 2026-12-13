@@ -45,7 +45,8 @@ def _github_counts(db, bounds, project, actor):
                    json_extract(context, '$.github_source') AS target
             FROM events JOIN tasks ON tasks.id = events.task_id
             WHERE (
-                (action = 'log' AND actor = ? AND json_extract(context, '$.extension') = ?)
+                (action = 'log' AND (actor = ? OR actor LIKE 'watcher:%' OR actor LIKE 'external-agent:%')
+                 AND json_extract(context, '$.extension') = ?)
                 OR (action = 'source-event' AND actor = 'GitHub' AND json_extract(context, '$.source_kind') = 'github')
             ) AND {scope}
         )

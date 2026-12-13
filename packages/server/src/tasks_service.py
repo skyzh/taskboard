@@ -145,7 +145,7 @@ from taskboard_server.request_fields import (
 )
 from taskboard_server import (
     external_agents, github_wait_watcher, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
-    reports_presence, watcher_config,
+    reports_presence, watcher_config, watcher_identity,
 )
 from taskboard_server import (
     project_dri_removal, project_lifecycle, site_branding, slow_requests, source_icons, wake_plan_receipts, wake_reports,
@@ -924,6 +924,9 @@ def create_app(
             member_login = BrowserLogin(app, base, provider=provider, mode=member_mode,
                                         admit=admit_member, resolve=resolve_member)
     def prepare_features(connection):
+        for project in project_extensions:
+            for extension in watcher_identity.configured(project, project_extensions).values():
+                watcher_identity.register(connection, project, extension)
         if personal_codex_pilot:
             for statement in personal_codex.SCHEMA:
                 connection.execute(statement)
@@ -3447,6 +3450,8 @@ def create_app(
     def project_agent(actor, project):
         if actor is None or actor["kind"] != "agent" or ring1.dri_removed(db(), project, actor["ledger_key"]):
             return False
+        if actor["ledger_key"].startswith("watcher:"):
+            return actor["ledger_key"] in watcher_identity.configured(project, project_extensions)
         if actor["ledger_key"].startswith("external-agent:"):
             if not external_agent_auth:
                 return False
@@ -3824,6 +3829,10 @@ def create_app(
         people = [project_admin.registration(row)
                   for row in project_admin.registered_principals(connection, actor["server_id"])
                   if project_admin.eligible(row) and not ring1.dri_removed(connection, project, row["ledger_key"])]
+        configured = watcher_identity.configured(project, project_extensions)
+        people.extend(project_admin.registration(row) for row in watcher_identity.profiles(connection, project)
+                      if row["ledger_key"] in members or (row["ledger_key"] in configured
+                          and not ring1.dri_removed(connection, project, row["ledger_key"])))
         history = ring1.membership_history(connection, project)
         return {"project": project,
                 "members": [{**person, "removable": person["id"] not in owners}
@@ -3843,7 +3852,9 @@ def create_app(
             if allowed:
                 require_active_project(connection, project)
             person = profiles.get(connection, principal)
-            if allowed and (person is None or person["server_id"] != actor["server_id"]
+            configured = (person is not None and person["server_id"] == watcher_identity.SERVER
+                          and principal in watcher_identity.configured(project, project_extensions))
+            if allowed and (person is None or (person["server_id"] != actor["server_id"] and not configured)
                             or not project_admin.eligible(person) or ring1.dri_removed(connection, project, principal)):
                 raise RequestError("Choose a verified person or agent on this board.", 404)
             if not allowed and principal in projects.owner_keys(connection, project):
@@ -10096,7 +10107,8 @@ def create_app(
             rule = project_extensions.get(projects.row_project(task), {}).get(extensions.EVENTS)
             actions = rule.merge if rule and rule.repository == repository(item) else None
             recorded = record_pull_merge(connection, number, source, item, commit, at,
-                                         actions or extensions.Actions(), release_wait=actions is not None)
+                                         actions or extensions.Actions(), release_wait=actions is not None,
+                                         watcher=None if actions is not None else actor["ledger_key"])
             if recorded:
                 ledger.bump_revision(connection)
         status = "recorded" if recorded else "already recorded"

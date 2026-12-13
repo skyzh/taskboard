@@ -138,6 +138,10 @@ class StampExtensionTest(fixtures.BackendTestCase):
         events = fixture.call(owner, "/api/v1/tasks/1/activity").json["items"]
         recorded = [event for event in events if event["context"].get("extension") == "stamp-reviews"]
         self.assertEqual(len(recorded), 1)
+        self.assertEqual(recorded[0]["actor"], "watcher:T:stamp-reviews")
+        self.assertEqual(recorded[0]["actor_profile"]["name"], "Stamp watcher (T)")
+        self.assertEqual(next(event for event in events if event["context"].get("stamp_imported_result"))["actor"],
+                         recorded[0]["actor"])
         self.assertEqual(recorded[0]["context"]["stamp_verdict"]["reviewer"], reviewer)
         self.assertIn(evidence_url, [link["url"] for link in recorded[0]["links"]])
         request = fixture.call(owner, "/api/v1/tasks/T-2").json["task"]
