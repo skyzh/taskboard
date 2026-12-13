@@ -546,6 +546,8 @@ def without_wait_target(context):
 
 
 class BoardQueries:
+    report_timing = None
+
     def __init__(self, db, base, *, local_links=False, project_roster=None,
                  standing_exploration=goals.STANDING_EXPLORATION, principal=None, source_icon_rules=(),
                  public_reader=False):
@@ -3861,6 +3863,7 @@ class BoardQueries:
 
     def all_project_reports(self, view, before, limit, hide_requests, personal_owner, *, summary_view=None,
                             viewer=None, human_cutoff=None, goal_window=None, answer_projection=None):
+        timing = self.report_timing
         scopes = {}
         owners = {}
         scoped_view = "recent" if view == "recent" else "all"
@@ -3898,7 +3901,11 @@ class BoardQueries:
                 rows_by_project.setdefault(project, []).append(row)
         outcomes = None
         if summary_view == "active" and isinstance(self.db, tasks_storage.Postgres):
+            if timing is not None:
+                started = timing.begin()
             outcomes = self.combined_active_outcomes(rows_by_project, hide_requests)
+            if timing is not None:
+                timing.add("recent", started)
         by_project = {
             project: {entry["owner"]: entry for entry in scopes[project](rows, combining=True, outcomes_by_pair=outcomes)}
             for project, rows in rows_by_project.items()
@@ -3962,6 +3969,7 @@ class BoardQueries:
 
     def project_reports(self, view, before, limit, project, hide_requests, personal_owner, *, owner=None, watcher=None,
                         summary_view=None, viewer=None, human_cutoff=None, goal_window=None, answer_projection=None):
+        timing = self.report_timing
         shared_goal_rows = bool(summary_view and (self.principal is not None or self.public_reader))
         current = ledger.current_tasks_sql(self.db) + " WHERE tasks.project_prefix = ?"
         peer_work = watches.has_table(self.db, "peer_asks")
@@ -4157,6 +4165,8 @@ class BoardQueries:
                 SELECT id, dri, state, display_state, at, context, waiting_on, project_prefix
                 FROM ({current})
             )"""
+        if timing is not None:
+            started = timing.begin()
         rows = self.db.execute(
             f"""
             WITH {rollup_current},
@@ -4228,6 +4238,8 @@ class BoardQueries:
                   *rank_args, *activity_args,
                   before or "", *filter_args, *owner_filter_args, *roster_args, *paging_args),
         ).fetchall()
+        if timing is not None:
+            timing.add("owner", started)
 
         def render(visible, *, combining=False, local_watchers=None, outcomes_by_pair=None):
             people = [row["dri"] for row in visible]
@@ -4238,7 +4250,11 @@ class BoardQueries:
                 ]
                 # Only the ten-owner page showed a consistent gain in SQLite replays.
                 if len(eligible) == 10:
+                    if timing is not None:
+                        started = timing.begin()
                     activities = self.report_last_activity(eligible, project)
+                    if timing is not None:
+                        timing.add("last", started)
             directory = profiles.visible_by_keys(self.db, people, self.base)
             if not summary_view and local_watchers is None:
                 local_watchers = local_dri.ready_pairs(self.db, {
@@ -4263,9 +4279,13 @@ class BoardQueries:
                 preview_work = current_work
                 if self.public_reader and summary_view == "active" and viewer is None and not watcher:
                     preview_work = f"(state = 'in_progress' OR {ready_peer})"
+                if timing is not None:
+                    started = timing.begin()
                 candidates = self.summary_report_candidates(
                     current, project, active_people, preview_work, watch_args, viewer,
                 )
+                if timing is not None:
+                    timing.add("rank", started)
                 tasks = self.report_task_rows(candidates, answer_projection=answer_projection, disclose_answers=False,
                                               local_watchers=local_watchers)
                 ranked_candidates = self.summary_ranked_rows(candidates, tasks)
@@ -4314,13 +4334,21 @@ class BoardQueries:
                 elif activities is not None:
                     last_activity = activities.get(person)
                 else:
+                    if timing is not None:
+                        started = timing.begin()
                     last_activity = self.last_activity(owner=person, project=project)
+                    if timing is not None:
+                        timing.add("last", started)
                 tasks = self.summary_preview(ranked, summary_view) if summary_view and not combining else owned
                 if outcomes_by_pair is None:
+                    if timing is not None:
+                        started = timing.begin()
                     outcomes = self.recent_report_outcomes(
                         person, project, exclude_requests=exclude_requests, watcher=watcher,
                         combined_active=combining and summary_view == "active",
                     )
+                    if timing is not None:
+                        timing.add("recent", started)
                 else:
                     outcomes = outcomes_by_pair[project, person]
                 if not (summary_view and combining):

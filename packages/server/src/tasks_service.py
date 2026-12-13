@@ -36,7 +36,7 @@ import tasks_codex_usage
 import tasks_attachments
 from taskboard_server import (
     attachment_routes, board_watcher_config, hourly_alerts, inbox_preview, notification_plan, public_knowledge,
-    runtime_stage_sample, shared_asks, team_briefing, unified_inbox,
+    report_stage_sample, runtime_stage_sample, shared_asks, team_briefing, unified_inbox,
 )
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -652,6 +652,9 @@ def create_app(
         raise ValueError("Runtime reporting requires a fixed-server Raft board with the operator deferral timer.")
     if runtime_stage_probe is not None and (not personal_api_enabled or postgres_dsn):
         raise ValueError("Runtime stage sampling requires a fixed-server Raft SQLite board.")
+    report_probe = None
+    if isinstance(runtime_stage_probe, report_stage_sample.ReportAggregate):
+        report_probe, runtime_stage_probe = runtime_stage_probe, None
     if project_admin_subject is not None:
         if not personal_api_enabled:
             raise ValueError("Project administration requires a fixed-server Raft board.")
@@ -790,6 +793,9 @@ def create_app(
         if started_ns is None:
             return response
         ended_ns = perf_counter_ns()
+        if report_probe is not None and response.status_code == 200:
+            if timing := g.pop("report_timing", None):
+                report_probe.accept(timing, ended_ns)
         if runtime_stage_probe is not None and response.status_code == 200:
             if timing := g.get("runtime_stage_timing"):
                 runtime_stage_probe.accept(timing, ended_ns)
@@ -6410,6 +6416,15 @@ def create_app(
         before = text(args, "before", optional=True, maximum=162 if view == "all" or personal_owner or watching else 160)
         limit = integer(args.get("limit", 10), "limit", maximum=20)
         board = query()
+        if (report_probe is not None and request.method == "GET" and request.endpoint == "report_overview"
+                and board.public_reader and summary and view == "active" and before is None and limit == 10
+                and project in (projects.DEFAULT, None) and not hide_requests and personal_owner is None
+                and all(k in ("summary", "view", "limit", "project", "scope") and len(args.getlist(k)) == 1
+                        for k in args)):
+            # Compatible reads can retry the entire render. Charge every attempt to one GET.
+            if "report_timing" not in g:
+                g.report_timing = report_probe.start(g.request_started_ns, project or "all")
+            board.report_timing = g.report_timing
         if watching:
             result = board.watching_reports(
                 actor["ledger_key"], project=project, before=before, limit=limit, hide_requests=hide_requests,
@@ -11981,7 +11996,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             os.environ, port, lambda: release_info(CHECKOUT or PACKAGE)["commit"],
         )
     if stage_probe is not None and (not websocket_revisions or witness is not None):
-        raise ValueError(f"Use {runtime_stage_sample.CONFIG} on the revision-socket server in its own sample window.")
+        raise ValueError("Use stage sampling on the revision-socket server in its own sample window.")
     if witness is not None and (local_readonly or marketplace or urlsplit(url).path.rstrip("/") != "/tasks"):
         raise ValueError(f"Use {installer_witness.CONFIG} on the shared /tasks mount.")
     human_installation = os.environ.get("TASKS_RAFT_HUMAN_SESSION_INSTALLATION_ID")

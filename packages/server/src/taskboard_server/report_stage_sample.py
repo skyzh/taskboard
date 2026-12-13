@@ -1,0 +1,101 @@
+"""One fixed-size aggregate for public Active Summary GETs on a pinned worker."""
+
+from bisect import bisect_left
+from time import perf_counter_ns
+
+from .runtime_stage_sample import WorkerSample
+
+
+CAP = 30
+BUCKETS_MS = (1, 5, 10, 25, 50, 75, 90, 100, 110, 150, 250, 500, 1000)
+EDGES = tuple(ms * 1_000_000 for ms in BUCKETS_MS)
+INTERVALS = ("owner", "rank", "last", "recent")
+STAGES = (*INTERVALS, "activity", "residual", "app")
+LEADERS = ("owner", "rank", "activity", "residual")
+
+
+class ReportTiming:
+    def __init__(self, started_ns, scope):
+        self.started_ns = started_ns
+        self.scope = scope
+        self.elapsed = dict.fromkeys(INTERVALS, 0)
+        self.calls = dict.fromkeys(INTERVALS, 0)
+        self.invalid = self.busy = self.done = False
+
+    def begin(self):
+        self.invalid |= self.busy
+        self.busy = True
+        return perf_counter_ns()
+
+    def add(self, stage, started):
+        delta = perf_counter_ns() - started
+        self.invalid |= not self.busy or delta < 0
+        self.busy = False
+        self.elapsed[stage] += delta
+        self.calls[stage] += 1
+
+
+def empty_scope():
+    return {
+        "count": 0,
+        "calls": dict.fromkeys(INTERVALS, 0),
+        "sums_ns": dict.fromkeys(STAGES, 0),
+        "hist": {key: [0] * (len(EDGES) + 1) for key in STAGES},
+        "leaders": dict.fromkeys(LEADERS, 0),
+        "over_100_ms_leaders": dict.fromkeys(LEADERS, 0),
+    }
+
+
+class ReportAggregate(WorkerSample):
+    marker = "TASKBOARD_REPORT_STAGE_SAMPLE"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.scopes = {"T": empty_scope(), "all": empty_scope()}
+
+    def start(self, started_ns, scope):
+        if self.timer is not None and self.scopes[scope]["count"] < CAP and self.within_window():
+            return ReportTiming(started_ns, scope)
+        return None
+
+    def accept(self, timing, ended_ns):
+        terminal = None
+        with self.lock:
+            scope = self.scopes[timing.scope]
+            if self.timer is None or timing.done or scope["count"] >= CAP:
+                return
+            timing.done = True
+            app = ended_ns - timing.started_ns
+            residual = app - sum(timing.elapsed.values())
+            if not self.within_window():
+                terminal = self._finish("time_limit")
+            elif timing.invalid or timing.busy or not timing.calls["owner"] or residual < 0:
+                terminal = self._finish("invalid")
+            else:
+                values = dict(timing.elapsed, app=app, residual=residual,
+                              activity=timing.elapsed["last"] + timing.elapsed["recent"])
+                scope["count"] += 1
+                for key, count in timing.calls.items():
+                    scope["calls"][key] += count
+                for key, value in values.items():
+                    scope["sums_ns"][key] += value
+                    scope["hist"][key][bisect_left(EDGES, value)] += 1
+                leader = max(LEADERS, key=values.get)
+                scope["leaders"][leader] += 1
+                if app > 100_000_000:
+                    scope["over_100_ms_leaders"][leader] += 1
+                if all(item["count"] == CAP for item in self.scopes.values()):
+                    terminal = self._finish("observation_limit")
+        self._emit(terminal)
+
+    def _finish(self, reason):
+        self.timer.cancel()
+        self.timer = None
+        return {
+            "release": self.release,
+            "slot": self.slot,
+            "stop_reason": reason,
+            "bucket_upper_ms": [*BUCKETS_MS, None],
+            "complete": {key: item["count"] == CAP for key, item in self.scopes.items()},
+            "scopes": self.scopes,
+        }
