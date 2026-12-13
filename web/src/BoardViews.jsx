@@ -17,7 +17,7 @@ const sectionChildren = {
   ],
 }
 
-const briefingLinks = [
+const reportLinks = [
   ['summary', 'Team', '#reports'],
   ['team-overview', 'Tasks', '#team-overview'],
   ['goals', 'Goals', '#reports?view=goals', 'board-read'],
@@ -30,10 +30,10 @@ export function useReportTabs(signed) {
   const [tabs, setTabs] = useState(() => {
     try {
       const ids = window.localStorage.getItem(orderKey)?.split(',') || []
-      const saved = [...new Set(ids)].map(id => briefingLinks.find(tab => tab[0] === id)).filter(Boolean)
-      return [...saved, ...briefingLinks.filter(tab => !saved.includes(tab))]
+      const saved = [...new Set(ids)].map(id => reportLinks.find(tab => tab[0] === id)).filter(Boolean)
+      return [...saved, ...reportLinks.filter(tab => !saved.includes(tab))]
     } catch {
-      return briefingLinks
+      return reportLinks
     }
   })
   function move(id, target) {
@@ -98,7 +98,7 @@ function useTabDrag(move) {
 const sectionNames = { board: 'Tasks', reports: 'Reports' }
 const defaultChildren = { board: 'queue', reports: 'summary' }
 
-export function BoardSectionViews({ briefing, reportTabs, current, child, reportsHref, projectScope, defaultProject, project,
+export function BoardSectionViews({ reportTabs, current, child, reportsHref, projectScope, defaultProject, project,
   sharedProjectViewsAvailable, goalsAvailable = sharedProjectViewsAvailable }) {
   const navigation = useRef(null)
   const board = useBoardLocation()
@@ -110,12 +110,12 @@ export function BoardSectionViews({ briefing, reportTabs, current, child, report
     const active = row?.querySelector('[aria-current]')
     if (active) revealLink(row, active)
   }, [tasks, child, sharedProjectViewsAvailable])
-  const trial = briefing && current === 'reports'
-  const items = trial ? reportTabs.tabs : sectionChildren[current]
+  const sortable = Boolean(reportTabs) && current === 'reports'
+  const items = sortable ? reportTabs.tabs : sectionChildren[current]
   const links = items?.filter(([id, , , access]) => !access || (id === 'goals' ? goalsAvailable : sharedProjectViewsAvailable))
   if (!links) return null
   return (
-    <nav ref={navigation} data-report-tabs={trial || undefined} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}
+    <nav ref={navigation} data-report-tabs={sortable || undefined} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}
       onFocus={tasks ? event => {
         const link = event.target.closest('a')
         if (link) revealLink(event.currentTarget, link)
@@ -125,8 +125,8 @@ export function BoardSectionViews({ briefing, reportTabs, current, child, report
           ? (projectScope === 'all' ? defaultProject : projectScope || project)
           : projectScope
         return (
-          <NavigationLink key={id} {...(trial && drag(id, links, index))} href={route ? projectHref(route, scope) : reportsHref}
-            state={board && trial ? { reportTab: true } : undefined}
+          <NavigationLink key={id} {...(sortable && drag(id, links, index))} href={route ? projectHref(route, scope) : reportsHref}
+            state={board && sortable ? { reportTab: true } : undefined}
             aria-current={id === child ? 'page' : undefined}><NavigationLabel>{label}</NavigationLabel></NavigationLink>
         )
       })}

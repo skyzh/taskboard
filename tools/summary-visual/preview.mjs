@@ -9,7 +9,7 @@ const api = JSON.parse(await read('synthetic-api.json'))
 const build = original.match(/name="tasks-frontend-build" content="([a-f0-9]{64})"/)?.[1]
 if (!build) throw new Error('Missing stamped frontend build')
 api['/tasks/api/v1/frontend-build'] = {build}
-api['/tasks/api/v1/reports?view=active&project=T&limit=20'] = api['/tasks/api/v1/reports?project=T&limit=20']
+api['/tasks/api/v1/reports?view=all&project=T&limit=20'] = api['/tasks/api/v1/reports?project=T&limit=20']
 const measure = await read('measure.js')
 const capture = `
 (async () => {

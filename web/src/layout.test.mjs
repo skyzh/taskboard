@@ -115,23 +115,23 @@ test('Reports links to Team overview without embedding the board-wide feed', () 
   const home = render('#reports?view=home')
   assert.doesNotMatch(home, /id="briefing-title"/)
   assert.doesNotMatch(home, /id="waiting-title"|id="outcomes-title"/)
-  assert.doesNotMatch(render('#briefing-title'), /id="briefing-title"/)
+  assert.match(render('#briefing-title'), /id="briefing-title"/)
   assert.match(render('#outcomes-title'), /id="outcomes-title"/)
   const reports = render('#reports', { readResource(path) {
     if (path === '/session') return { data: { actor: { kind: 'human', name: 'Sam', id: 'sam' } } }
     if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
     return {}
   } })
-  assert.doesNotMatch(reports, /id="outcomes-title"|>Ongoing<|id="briefing-title"/)
-  assert.match(reports, /id="reports"[^>]*>Reports/)
-  assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview\?project=T"[^>]*>.*?<span>Team overview<\/span>/)
+  assert.doesNotMatch(reports, /id="outcomes-title"|id="briefing-title"/)
+  assert.match(reports, /id="reports"[^>]*>Team/)
+  assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview\?project=T"[^>]*>.*?<span>Tasks<\/span>/)
   assert.doesNotMatch(reports, /id="queue-heading"|class="section-index"/)
 
   for (const fragment of ['team-overview', ...teamSections, 'now-title', 'map', 'workstreams-title']) {
     const overview = render(`#${fragment}`)
-    assert.match(overview, /id="team-overview"[^>]*>Team overview/)
+    assert.match(overview, /id="team-overview"[^>]*>Tasks/)
     assert.match(overview, /href="#reports" aria-current="location"[^>]*>.*?<span>Reports<\/span>/)
-    assert.match(overview, /href="#team-overview" aria-current="page"[^>]*>.*?<span>Team overview<\/span>/)
+    assert.match(overview, /href="#team-overview" aria-current="page"[^>]*>.*?<span>Tasks<\/span>/)
     assert.match(overview, /class="section-index"/)
     assert.doesNotMatch(overview, /id="queue-heading"|href="#queue-heading"|class="task-detail"/)
     assert.deepEqual(Array.from(overview.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), teamSections)
@@ -195,7 +195,7 @@ test('history links load the matching Tasks list with the same scope, owner and 
   }
 })
 
-test('the briefing split requires an explicit browser opt-in and leaves the demo alone', () => {
+test('Reports ignores retired browser preferences and preserves demo navigation', () => {
   const enabled = { briefing: 'true', readResource(path) {
     if (path === '/session') return { data: { actor: { kind: 'portal' } } }
     if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
@@ -203,7 +203,10 @@ test('the briefing split requires an explicit browser opt-in and leaves the demo
   } }
   for (const fragment of ['', '#reports?view=home']) {
     assert.match(render(fragment, enabled), />Ongoing<\/span>/)
-    assert.doesNotMatch(render(fragment, { briefing: 'false' }), />Ongoing<\/span>/)
+    for (const briefing of [undefined, 'false', 'true']) {
+      assert.match(render(fragment, { ...enabled, briefing }), />Ongoing<\/span>/)
+      assert.doesNotMatch(render('#settings', { ...enabled, briefing }), /Try Reports v2/)
+    }
   }
   assert.match(render('', enabled), /<h1[^>]*>Team<\/h1>/)
   const reordered = { ...enabled, tabOrder: 'home,summary,team-overview,goals' }
@@ -282,8 +285,7 @@ test('the signed board keeps its existing onboarding actions', () => {
 test('the home URL and combined Reports link wait for the project list', () => {
   for (const fragment of ['', '#reports-all']) {
     const reports = render(fragment)
-    if (!fragment) assert.doesNotMatch(reports, /aria-current="page"[^>]*>.*?<span>Ongoing<\/span>/)
-    else assert.match(reports, /href="#reports-all" aria-current="page"[^>]*>.*?<span>Reports<\/span>/)
+    assert.match(reports, /data-report-tab="summary"[^>]*aria-current="page"/)
     assert.match(reports, /<h1 id="reports">Reports/)
     assert.match(reports, /role="status">.*Loading Reports…/)
     assert.doesNotMatch(reports, /id="queue-heading"/)
@@ -355,7 +357,7 @@ test('project views load for shared-board readers and the demo exposes only Goal
     const nav = render('#board', options) + render('#reports', options)
     assert.ok(reads.includes('/session'))
     assert.match(nav, /<span>Queue<\/span><\/span><\/a>/)
-    assert.match(nav, /<span>Team overview<\/span><\/span><\/a>/)
+    assert.ok(nav.includes(`<span>${previewNotice ? 'Team overview' : 'Tasks'}</span></span></a>`))
     for (const [title, fragment, path] of pages) {
       const canOpen = available || Boolean(previewNotice && title === 'Goals')
       assert.equal(nav.includes(`<span>${title}</span></span></a>`), canOpen, `${kind} ${fragment} link`)
@@ -618,7 +620,7 @@ test('only a signed source editor can add the first ticket source', () => {
   }
 })
 
-test('Reports resolves footer links for the selected project or each visible project in both layouts', () => {
+test('Reports resolves visible project links regardless of retired preferences', () => {
   for (const briefing of ['true', 'false']) {
     const reads = []
     const readResource = path => {

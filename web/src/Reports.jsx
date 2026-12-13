@@ -629,7 +629,7 @@ function TeamAsksSection({ project, revision, returnFocus }) {
   </TeamAsksPanel>
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team }) {
+function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
@@ -710,7 +710,12 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     sharedRequests?.retry()
     checkAccess(attempt => attempt + 1)
   }
-  const blocked = accessFailure || (showNeedsYou && accessError)
+  const blocked = Boolean(accessFailure || (showNeedsYou && accessError))
+  useLayoutEffect(() => {
+    if (!blocked || !onAccessBlocked) return
+    onAccessBlocked(true)
+    return () => onAccessBlocked(false)
+  }, [blocked, onAccessBlocked])
   if (blocked) {
     return <ResourceStatus resource={{
       error: accessError || accessFailure?.error, pending: checkingAccess, retry: retryAccess,
@@ -745,12 +750,12 @@ const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watc
 
 export default function Reports({
   revision, viewer, project, projects, assigneeView = 'active',
-  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests,
+  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const presence = viewer?.kind === 'human' && presenceScope &&
     <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />
-  const reportProps = { revision, viewer, view, hideRequests, teamAsks, team, sharedRequests }
+  const reportProps = { revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
