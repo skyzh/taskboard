@@ -426,6 +426,14 @@ the desktop and phone widths and exact preview evidence for affected visual
 behavior. When no visual case applies, explain why. Return missing cases to the
 owning ticket and verify them on the candidate before approving.
 
+For every frontend PR, independently open the author's phone and desktop
+captures from the [pre-PR Playwright critique](../../CONTRIBUTING.md#critique-the-rendered-interface).
+Compare the rendered states with the approved design or previous UI. Replay
+the affected interactions on the exact revision. Check representative data,
+visual hierarchy, repeated or missing information and the next action. Verify
+fixes against fresh captures. For invisible changes, confirm the stated visual
+parity on the affected views. Return gaps to the author before approval.
+
 **Public views.** For PRs that change public views, shared navigation, or the data
 shown on a public page, authors include paired browser evidence and reviewers
 verify it on the exact candidate. Open the same public URL in a signed-out
