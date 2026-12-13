@@ -110,7 +110,7 @@ def attended_socket():
         yield server, address
 
 
-def accept_claim(server, first, current, grant, records, candidate, *, diagnostic=None):
+def accept_claim(server, first, current, grant, records, candidate, *, diagnostic=None, before_claim=None):
     if first is None:
         return "initial_identity_unavailable"
     stage = "accept_peer"
@@ -123,6 +123,8 @@ def accept_claim(server, first, current, grant, records, candidate, *, diagnosti
                 if (peer_identity(connection) != (pid, os.getuid())
                         or request.readline(34) != invocation.encode("ascii") + b"\n"):
                     return "peer_identity_mismatch"
+                if before_claim is not None:
+                    before_claim()
                 stage = "verify_initial_process"
                 if current() != first:
                     return "initial_identity_changed"

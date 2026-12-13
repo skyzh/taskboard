@@ -745,6 +745,62 @@ Path({str(harness.executed)!r}).write_text(probe.release if probe else "off")
         self.assertEqual(self.harness.started, [(CANDIDATE, True)])
         self.assertEqual(self.harness.stopped, [self.f.units[CANDIDATE]])
 
+    def check_loss(self, *, before_claim, fault):
+        f = self.f
+        original = f.slots.run
+
+        def lose_fallback():
+            if fault == "missing":
+                f.processes.pop(f.units[PRIOR])
+            elif fault == "armed":
+                self.env.return_value = b"TASKS_RUNTIME_STAGE_SAMPLE=fixture"
+            else:
+                f.unhealthy_slot = PRIOR
+
+        def run(command, **options):
+            result = original(command, **options)
+            if before_claim and command[0] == "systemd-run":
+                lose_fallback()
+            return result
+
+        def probe(port, credential):
+            self.harness.probe(port, credential)
+            if not before_claim and port == CANDIDATE:
+                lose_fallback()
+
+        f.slots.run = run
+        f.slots._check_http.side_effect = probe
+        mounted = Mock(return_value=False)
+        result = f.release(mounted)
+        self.assertEqual(result["status"], "rejected", result)
+        self.assertEqual(result["reason_code"], "report_fallback_unavailable")
+        mounted.assert_not_called()
+        self.assertEqual(f.slots.selected(), PRIOR)
+        self.assertEqual(f.layout.current.resolve(), f.previous)
+        self.assertEqual(self.harness.stopped, [f.units[CANDIDATE]])
+        directory = self.grant.directory(self.harness.records)
+        self.assertEqual(directory.exists(), not before_claim)
+        self.assertEqual((directory / "runtime-stage-sample.claim").exists(), not before_claim)
+        self.assertEqual(self.harness.executed.read_text(), "off" if before_claim else self.grant.commit)
+
+    def test_missing_fallback_at_claim(self):
+        self.check_loss(before_claim=True, fault="missing")
+
+    def test_unhealthy_fallback_at_claim(self):
+        self.check_loss(before_claim=True, fault="unhealthy")
+
+    def test_missing_fallback_at_selection(self):
+        self.check_loss(before_claim=False, fault="missing")
+
+    def test_unhealthy_fallback_at_selection(self):
+        self.check_loss(before_claim=False, fault="unhealthy")
+
+    def test_armed_fallback_at_claim(self):
+        self.check_loss(before_claim=True, fault="armed")
+
+    def test_armed_fallback_at_selection(self):
+        self.check_loss(before_claim=False, fault="armed")
+
     def test_failed_mounted_check_stops_candidate_and_preserves_spent_claim(self):
         result = self.f.release(lambda digest: digest == self.f.base)
         self.assertEqual(result["status"], "rolled_back", result)

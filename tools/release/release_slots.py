@@ -74,16 +74,20 @@ class ReleaseSlots:
         return "report_launch" if self.report else "decision_answer_launch"
 
     def check_report(self, port, previous):
+        self.report.require_open()
+        if self.report.directory(self.claim_records).exists():
+            raise ReleaseRejected("The Reports decision was already consumed.")
+        self.verify_report_fallback(port, previous)
+
+    def verify_report_fallback(self, port, previous):
         from tasks_release_info import release_info
 
         grant = self.report
-        grant.require_open()
         fallback = self.selected()
         if (fallback == port or (port, self.units[port]) != (grant.port, grant.unit)
                 or self.units[fallback] != ("taskboard-slot-b.service" if grant.slot == "A" else "taskboard-slot-a.service")
-                or file_hash(previous / "SHA256SUMS") != grant.base or release_info(previous)["commit"] != grant.parent
-                or grant.directory(self.claim_records).exists()):
-            raise ReleaseRejected("Reports slot, fallback or unused decision changed.")
+                or file_hash(previous / "SHA256SUMS") != grant.base or release_info(previous)["commit"] != grant.parent):
+            raise ReleaseRejected("Reports slot or fallback changed.")
         pid = self.pinned_pid(fallback, previous)
         names = {item.partition(b"=")[0] for item in read_process_environment(pid).split(b"\0")}
         shared = self.environment.read_bytes()
@@ -147,7 +151,7 @@ class ReleaseSlots:
         if self.report:
             self.check_report(port, previous)
         self._launch(port, release, attempts=_CANDIDATE_STARTUP_ATTEMPTS, decision_answer=self.decision_answer,
-                     report=self.report)
+                     report=self.report, previous=previous)
         self._record_release(port, release)
 
     def restore_selected(self, layout):
@@ -186,7 +190,7 @@ class ReleaseSlots:
         except OSError:
             raise SlotCommandFailed(stage, "execution_error") from None
 
-    def _launch(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS, decision_answer=None, report=None):
+    def _launch(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS, decision_answer=None, report=None, previous=None):
         unit = self.units[port]
         grant = report or decision_answer
         if grant is not None:
@@ -228,13 +232,21 @@ class ReleaseSlots:
                 def identity():
                     return self._initial_identity(unit, release)
 
+                def recheck_fallback():
+                    try:
+                        self.verify_report_fallback(port, previous)
+                    except (OSError, ValueError, MountedCheckFailed, subprocess.SubprocessError) as error:
+                        self.launch_result["status"] = "fallback_unavailable"
+                        raise ReleaseRejected("Recover the selected Reports fallback before proceeding.",
+                                              "report_fallback_unavailable") from error
+
                 diagnostic["stage"] = "read_initial_identity"
                 first = identity()
                 if first is not None:
                     diagnostic["slot_invocation"] = first[0]
                 diagnostic["stage"] = "claim_handshake"
                 status = accept_claim(listener, first, identity, grant, self.claim_records, release.name,
-                                      diagnostic=diagnostic)
+                                      diagnostic=diagnostic, before_claim=recheck_fallback if report else None)
                 self.launch_result["status"] = diagnostic["outcome"] = status
                 if status != "confirmed":
                     raise ReleaseRejected("The candidate did not confirm its initial attended claim.", self.launch_key)
@@ -242,6 +254,8 @@ class ReleaseSlots:
                 self.launch_result.update(invocation=invocation, pid=pid)
             diagnostic.update(stage="verify_candidate", outcome="candidate_check_failed")
             self.verify(port, release, attempts=attempts)
+            if report:
+                recheck_fallback()
             self.verify_initial_process(port, release)
             if report:
                 report.require_open()

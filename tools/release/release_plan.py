@@ -348,7 +348,11 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
             slots.prepare(candidate_port, directory, previous)
         except Exception as failure:
             cleanup = discard_attended_candidate(slots, candidate_port, directory, marker)
-            reason = failure.code if isinstance(failure, ReleaseRejected) and failure.code == "decision_answer_launch" else "candidate_slot_unavailable"
+            reason = "candidate_slot_unavailable"
+            if isinstance(failure, ReleaseRejected) and failure.code in (
+                "decision_answer_launch", "report_launch", "report_fallback_unavailable",
+            ):
+                reason = failure.code
             return {"ticket": entry["ticket"], "candidate": digest, "active": entry["base"],
                     "status": "rejected", "reason_code": reason,
                     **failed_check(failure), **attended_launch_result(slots), **cleanup, "backup": backup.name}
