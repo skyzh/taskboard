@@ -93,6 +93,7 @@
 }
 
 @media (max-width: 40rem) {
+  .request-brief .needs-you-action { column-gap: .3rem; }
   .request-brief .needs-you-task {
     display: -webkit-box;
     -webkit-box-orient: vertical;

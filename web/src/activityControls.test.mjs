@@ -894,11 +894,15 @@ test('the scoped profile offers a new standing Goal alongside existing editable 
 
 test('Reports previews unified Inbox questions in server order and links to the scoped list', () => {
   const page = { data: { actionable_count: 12, items: [
-    { key: 'decision:9', id: 9, kind: 'decision', item: { key: 'T-1', requester: 'Avery', note: 'Move the meeting to Friday?' } },
+    { key: 'decision:9', id: 9, at: selected.at, effective_priority: 'high', kind: 'decision', item: { key: 'T-1', requester: 'Avery', note: 'Move the meeting to Friday?' } },
     { key: 'request:12', id: 12, kind: 'request', item: { task_key: 'T-2', sender: 'Blake', reason: 'Send the agenda?' } },
   ] } }
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
   assert.doesNotMatch(html, /<details|<summary|aria-expanded=/)
+  assert.match(html, /data-request-kind="decision".*data-priority="high".*needs-you-age.*<time.*data-request-kind="ask"/)
+  const loading = data => renderToStaticMarkup(React.createElement(ReportRequests, { page: { pending: true, data }, project: 'T' }))
+  assert.doesNotMatch(loading(), /Needs you|View all in Inbox/)
+  assert.match(loading(page.data), /Needs you · 12.*Move the meeting/)
   assert.equal(html.split('Move the meeting').length, 2)
   assert.match(html, /Needs you · 12.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*T-1.*Send the agenda.*Blake.*T-2/)
   assert.match(html, /#inbox\?type=question&amp;project=T.*View all in Inbox/)
