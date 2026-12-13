@@ -27,9 +27,9 @@ p{color:#435953;max-width:48ch;margin:18px 0 28px}
 .slip:nth-child(2){left:10%;top:6%;transform:rotate(-5deg)}
 .slip:nth-child(3){right:10%;top:39%;transform:rotate(4deg);background:#ffdf84}
 .slip:nth-child(4){left:21%;bottom:5%;transform:rotate(-2deg);background:var(--mint)}
-@media(prefers-reduced-motion:no-preference) and (min-width:900px){
+@media(prefers-reduced-motion:no-preference) and (width > 42rem){
  .trail{animation:route 4s linear 1}
- .slip{animation:lift 6s ease both}
+ .slip{animation:lift 6s ease infinite}
  .slip:nth-child(3){animation-delay:.6s}
  .slip:nth-child(4){animation-delay:1.2s}
 }
