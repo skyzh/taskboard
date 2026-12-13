@@ -39,6 +39,17 @@ class TeamBriefingTest(service.BackendTestCase):
             "id": ticket, "transition": transition, "note": "Check the decision.", **options,
         })
 
+    def test_high_work_is_visible_beyond_owner_and_action_limits(self):
+        tickets = [self.create(self.first, f"Urgent {i}") for i in range(4)]
+        for key in tickets:
+            self.action(self.first, "set-priority", {"id": key, "priority": "high"})
+        self.create(self.second, "Ordinary")
+        self.advance(tickets[0], "start")
+        for actor in (self.human, self.app.test_client()):
+            result = self.read(actor, project="T")
+            self.assertCountEqual([row["ticket"] for row in result["urgent"]], tickets)
+            self.assertEqual(result["urgent"][0]["stage"], "in_progress")
+
     def test_full_scope_inbox_order_and_ties(self):
         with patch("tasks_core.timestamp", return_value="2030-04-01T12:00:00Z"):
             first = self.create(self.first, "Oldest urgent")

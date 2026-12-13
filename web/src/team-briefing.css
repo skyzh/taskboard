@@ -117,3 +117,6 @@
     overflow-wrap: anywhere;
   }
 }
+
+.team-briefing > section > h2 { margin: 1.25rem 0 0; font-size: 1.125rem; }
+.handoff > div:only-child { grid-column: 1 / -1; }

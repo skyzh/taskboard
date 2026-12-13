@@ -921,7 +921,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
             : home ? <section className="reports" aria-labelledby="reports">
-              <div className="page-heading"><h1 id="reports" tabIndex={-1}>What changed</h1></div>
+              <div className="page-heading"><h1 id="reports" tabIndex={-1}>Progress</h1></div>
               <TeamBriefing key={teamOverviewScope} mode="home" revision={revision} project={projectRead} projects={visibleProjects} />
             </section>
             : reportTasks ? <ReportTasks overview={overview.data} project={projectRead} revision={revision} params={reportsParams}

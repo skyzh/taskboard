@@ -5417,16 +5417,28 @@ test('Progress pairs scoped completions with next steps and omits viewer asks', 
       completed: { ticket: 'T-1', title: 'Build candidate', event_id: 42, at: data.observed_at } }]
     data.needs_you = { status: 'available', items: [{ ...data.decisions[0], kind: 'decision' }] }
     const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(card, /Rank 1.*Tied.*T-10.*view=goal.*Release.*#event-42-log.*Build candidate.*Avery · Review.*T-2.*Verify the build/)
+    assert.match(card, /Rank 1.*Tied.*T-10.*view=goal.*Release.*Avery · Review.*T-2.*Verify the build.*Latest completion.*#event-42-log.*Build candidate/)
     assert.doesNotMatch(card, /Ship now|Needs you|Latest activity/)
     assert.match(card, /view=tasks&amp;state=done&amp;project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
     assert.match(empty, /No linked completions.*reports-all/)
     data.handoffs.push({ goal_ticket: 'T-99', goal_title: 'Unchanged goal' })
+    data.handoffs.push({ ...next, goal_ticket: 'T-20', goal_title: 'Restore CPU headroom',
+      ticket: 'T-4', stage: 'in_progress', next_step: 'Compare CPU before rollout' })
     Object.assign(data.handoffs[0], { ticket: 'T-90', next_step: 'Waiting on you', stage: 'waiting' })
     const waiting = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(waiting, /Avery · Assigned to human.*decision-request=3.*Ship now/)
-    assert.doesNotMatch(waiting, /Unchanged goal|Your decision/)
+    assert.match(waiting, /Waiting for a decision.*Avery · Assigned to human.*decision-request=3.*Latest completion.*In progress.*Restore CPU headroom.*Compare CPU before rollout/)
+    assert.doesNotMatch(waiting, /Unchanged goal|Your decision|Ship now/)
+    data.urgent = [{ ticket: 'T-30', title: 'Unranked incident', stage: 'ready', owner: 'Blake' }]
+    data.handoffs[0].completed = null
+    fixture.resources['/goals?project=T'] = { data: { items: [
+      { ticket: 'T-45', title: 'Unstaffed release', state: 'open', health_status: 'at_risk',
+        owner: 'Avery', assessment: { next_action: 'Choose a reviewer' } },
+    ] } }
+    const grouped = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
+    assert.match(grouped, /At risk.*Unstaffed release.*Avery.*Choose a reviewer.*High priority.*Unranked incident.*Waiting for a decision.*Restore CPU headroom/)
+    assert.doesNotMatch(grouped, /Latest completion|stalled/)
+    delete fixture.resources['/goals?project=T']
   } finally {
     delete fixture.resources[path]
     delete fixture.resources[all]
