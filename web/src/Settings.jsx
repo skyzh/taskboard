@@ -6,7 +6,6 @@ import DiagnosticsSettings from './DiagnosticsSettings.jsx'
 import BrowserPush from './BrowserPush.jsx'
 import CodexUsage, { useCodexUsage } from './CodexUsage.jsx'
 import FieldGuidanceSettings, { AgentPromptSettings } from './FieldGuidanceSettings.jsx'
-import { setKnowledgeGraphPreference, useKnowledgeGraphPreference } from './knowledgeGraphPreference.js'
 import { ProfileForm, ProfileSignIn } from './Profile.jsx'
 import AdvancedSettings from './AdvancedSettings.jsx'
 import ProjectSettings from './ProjectSettings.jsx'
@@ -78,7 +77,6 @@ function SettingsContent({
   revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
   const celebrations = useAnswerCelebrations()
-  const knowledgeGraph = useKnowledgeGraphPreference()
   const trackRefresh = useContext(PageRefreshRegistration)
   const board = useBoardLocation()
   const actor = session.data?.actor
@@ -109,11 +107,6 @@ function SettingsContent({
           <input type="checkbox" checked={briefing}
             onChange={event => chooseBriefing(event.currentTarget.checked)} />
           Try the new Home, Team overview and Summary layout on this browser
-        </label>}
-        {canEdit && <label className="settings-preference settings-welcome-banner">
-          <input type="checkbox" checked={knowledgeGraph}
-            onChange={event => setKnowledgeGraphPreference(event.currentTarget.checked)} />
-          Show Knowledge graph on this browser
         </label>}
       </AppearanceSettings>],
     (canEdit || session.pending || session.error || session.data?.sign_in_available) && ['profile', 'Profile',
