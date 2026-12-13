@@ -867,7 +867,19 @@
   font-size: .875rem;
   overflow-wrap: anywhere;
 }
-.timeline-filters > label { display: flex; gap: .4rem; align-items: center; min-height: 2.75rem; }
+.timeline-stale { display: flex; align-items: center; }
+.timeline-stale button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2.75rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+.timeline-stale button:hover { color: var(--ink); }
+.timeline-filters > label, .timeline-stale label { display: flex; gap: .4rem; align-items: center; min-height: 2.75rem; }
 .jump-to-now { margin-inline-start: auto; min-height: 2.75rem; font-size: .85rem; }
 .ongoing:not(:has(#timeline-now)) .jump-to-now { display: none; }
 @media (max-width: 36rem) {

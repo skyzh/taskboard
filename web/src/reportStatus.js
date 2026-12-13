@@ -51,7 +51,13 @@ export function visibleTimeline(rows, now, { history, stale, owners }) {
   return rows.filter(row => {
     if (owners.length && !owners.includes(row.owner)) return false
     if (row.kind === 'history') return history
-    if (row.kind !== 'task' || row.item.state !== 'in_progress' || stale) return true
+    if (row.kind !== 'task' || stale) return true
+    if (row.item.state === 'ready') {
+      // Ready rows are displayed at Now. Age starts at the latest Ready transition.
+      const ready = Date.parse(row.item.at)
+      return !Number.isFinite(ready) || now - ready < 3 * 3_600_000
+    }
+    if (row.item.state !== 'in_progress') return true
     const reported = Date.parse(row.item.reported_progress?.at)
     return !Number.isFinite(reported) || now - reported < 3_600_000
   })
