@@ -31,6 +31,8 @@ const tourTargets = [
   ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal outcome"]'],
   ['/tickets/FLOW-16?view=goal&project=FLOW', '.record-relationship-list > li:has(> a[href="#/tickets/FLOW-10"])'],
   ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal review history"]'],
+  ['/knowledge/FLOW-13?project=FLOW', '.knowledge-detail'],
+  ['/tickets/FLOW-6', '.decision-choices'],
 ]
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -237,20 +239,6 @@ async function capture(pageURL, directory) {
           await reportViews.getByRole('radio', { name: 'Active', exact: true }).click()
           await page.locator('.report-owner').first().waitFor()
         }
-
-        step = 'full board request to release'
-        await go('?handoff=1#/tickets/T-1406?tour=1')
-        const replayTargets = ['.detail-brief', '.request-log', '#event-2-log', '#event-3-log', '#event-5-log']
-        for (const [index, target] of replayTargets.entries()) {
-          await page.locator('#tour-title').filter({ hasText: `${index + 1} of 5` }).waitFor()
-          await page.locator(`${target}[data-tour-target]`).waitFor()
-          await page.getByRole('navigation', { name: 'Taskboard views' }).waitFor()
-          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
-          const name = index === replayTargets.length - 1 ? 'Finish' : 'Next'
-          await page.locator('.demo-tour').getByRole('button', { name, exact: true }).press('Enter')
-        }
-        await page.getByRole('link', { name: 'Restart', exact: true }).click()
-        await page.locator('#tour-title').filter({ hasText: '1 of 5' }).waitFor()
 
         step = 'static demo requests'
         assert.deepEqual(unexpected, [], 'The demo requested a write, API, or external resource')

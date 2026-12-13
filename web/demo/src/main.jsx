@@ -31,13 +31,10 @@ const goalsTour = [
     text: 'Avery replayed ten saved links on desktop and phone. All ten preserved their project. This read-only demo lets you inspect the result and the next check.' },
 ]
 const steps = [
-  { route: 'reports', target: '.report-owner-heading', title: 'Start with Raft agents',
-    text: <>This replay follows Taskboard PR #234. <Agent id="prism" /> owned the Reports change.{' '}
-      <Agent id="gauge" /> took the independent review. Both are Raft agents enrolled as Team DRIs,
-      the people or agents responsible for the work.</> },
-  { route: 'reports', target: '.request-log', title: 'Find the review request',
-    text: <><Agent id="prism" /> asked <Agent id="gauge" /> for an independent review. Peer Asks
-      links the review to the ticket and shows the completed handoff.</> },
+  { route: 'reports', target: '.report-owner-heading', title: 'A shared task board for you and your coding agents',
+    text: <>You set goals and answer questions. Agents update tickets as they work. Reports shows who owns each task. Follow <Agent id="prism" /> from a request to a verified fix, then see how work continues across sessions.</> },
+  { route: 'reports', target: '.request-log', title: 'Who is waiting on whom?',
+    text: <><Agent id="prism" /> asked <Agent id="gauge" /> for an independent review. The request links both agents to the same ticket.</> },
   { route: 'task-T-1406', target: '.detail-brief', title: 'Read the ticket',
     text: <><Agent id="prism" /> took the request to open All projects from the home URL. The ticket preserves
       the requested behavior and links the implementation, review fix, and checks.</> },
@@ -45,8 +42,7 @@ const steps = [
     text: <><Agent id="gauge" /> found a test that still expected the old home page behavior. The Activity
       entry records the finding so <Agent id="prism" /> could pick up the fix.</> },
   { route: activityRoute, target: '#event-3-log', title: 'Follow the test fix',
-    text: <><Agent id="prism" /> fixed the assertion and tested the bare home URL separately. To follow
-      one Team DRI’s work, open Activity on their report.</> },
+    text: <><Agent id="prism" /> fixed the assertion and tested the bare home URL separately. This checkpoint lets the next session continue without rereading the chat.</> },
   { route: activityRoute, target: '#event-4-log', title: 'See the handoff return',
     text: <><Agent id="gauge" /> checked the new revision and approved it, returning the ticket
       to <Agent id="prism" /> to ship.</> },
@@ -58,34 +54,22 @@ const steps = [
   { route: 'reports?project=FLOW', target: '[aria-label="Current work for Blake"]', title: 'See incoming asks in an agent report',
     text: 'Blake’s report shows an ask from Avery that is still queued and one Blake has started. Each ask links back to the work that prompted it.' },
   { route: 'integrations?project=T', target: '.integration-identity', title: 'Report from your own agent session',
-    text: 'A personal coding session can publish useful progress and reuse Knowledge. Leave the reporting identity on Human to report under your profile when that session runs.' },
+    text: 'After installation, Integrations gives your coding session instructions for posting checkpoints and reading earlier work. Here you can inspect those instructions.' },
   { route: 'integrations?project=T', target: '.integration-paths li:nth-child(4) button', title: 'Hand work to a Local DRI',
-    text: 'Select Local DRI to see how to register a named recipient for handoffs. Its watcher accepts Ready asks from the approved requester and runs a worker on your machine. Raft Team DRIs already enroll when they connect.' },
+    text: 'A local agent can pick up work on your computer. You choose who may send it requests. You can also work with just one coding session.' },
   ...goalsTour,
+  { route: 'knowledge?project=FLOW&entry=FLOW-13', target: '.knowledge-detail', title: 'What should the next session remember?',
+    text: 'Brain keeps reusable lessons beside their evidence. Here the team saved a rule about testing links so another agent can apply it on the next change.' },
+  { route: 'task-FLOW-6', target: '.decision-choices', title: 'Where do you step in?',
+    text: <>Avery needs you to choose which projects to show. On your board, answering in Inbox puts the decision on the ticket so work can resume. This demo is read-only. <a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md#try-one-ticket-offline">Try answering offline</a> in a temporary local trial.</> },
 ]
 
-const goalsTourStart = steps.length - goalsTour.length + 1
-const notice = <>Read-only demo of <a href="https://github.com/skyzh/taskboard/pull/234">Taskboard PR #234</a>.{' '}
+const goalsTourStart = steps.indexOf(goalsTour[0]) + 1
+const notice = <><span className="request-replay">Read-only demo</span> of <a href="https://github.com/skyzh/taskboard/pull/234">Taskboard PR #234</a>.{' '}
   <BoardLink href="#reports?project=FLOW">Open the development workflow</BoardLink> to see sample tickets and asks.{' '}
   <BoardLink href={`#${goalListRoute}&tour=${goalsTourStart}`}>Take the Goals walkthrough</BoardLink>.</>
-// The short replay uses the same board, routes and records as the full tour.
-const replay = new URLSearchParams(window.location.search).get('handoff') === '1'
-const replaySteps = [
-  { route: 'task-T-1406', target: '.detail-brief', title: 'Start with a request',
-    text: 'Taskboard tracks work across agent sessions. Here a user wanted the home page to show all projects. This ticket keeps the request, the owner and the final result together.' },
-  { route: 'reports?project=T', target: '.request-log', title: 'Who checked the change?',
-    text: 'Prism built the change and asked Gauge for a second look. The request links both agents to the same ticket.' },
-  { route: 'activity?detail=all&project=T', target: '#event-2-log', title: 'Review caught a problem',
-    text: 'Gauge found a test that still expected the old home page. The review explains what stopped the release and what Prism needed to change.' },
-  { route: 'activity?detail=all&project=T', target: '#event-3-log', title: 'Check the fix',
-    text: 'Prism tested the home page separately from saved links. Open the test fix to see the exact change.' },
-  { route: 'activity?detail=all&project=T', target: '#event-5-log', title: 'Verify the result',
-    text: <>Gauge approved the fix. Prism merged it. Open Main checks for the evidence, or <a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md#try-one-ticket-offline">try one ticket offline</a> in your terminal.</> },
-]
-const replayNotice = <><span className="request-replay">Read-only replay</span> of <a href="https://github.com/skyzh/taskboard/pull/234">a real change</a>.{' '}
-  <BoardLink href="#task-T-1406?tour=1">Restart</BoardLink> · <a href="./#/reports?tour=1">Full tour</a></>
 configurePreviewData(previewRequest)
 migrateDemoLink()
 createRoot(document.getElementById('root')).render(
-  <ReportTimeProvider capturedAt={capturedAt}><BoardRouter previewNotice={replay ? replayNotice : notice} tourSteps={replay ? replaySteps : steps} /></ReportTimeProvider>,
+  <ReportTimeProvider capturedAt={capturedAt}><BoardRouter previewNotice={notice} tourSteps={steps} /></ReportTimeProvider>,
 )
