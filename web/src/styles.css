@@ -770,7 +770,8 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .outcome-meta, .event-meta { color: var(--muted); font-size: .8rem; }
 .outcome-time { display: inline-flex; align-items: baseline; gap: .32rem; flex-wrap: wrap; }
 .outcome-note, .event-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.outcome-details { margin: .18rem 0 0 1.55rem; font-size: .8rem; }
+.outcome-compact + :is(.event-body, .outcome-details) { margin-inline-start: 1.55rem; }
+.outcome-details { margin-top: .18rem; font-size: .8rem; }
 .outcome-details summary { width: fit-content; }
 .expanded-outcomes { margin-top: .35rem; background: var(--wash); border-radius: .3rem; padding: .55rem .7rem; }
 .expanded-outcomes > li + li { margin-top: .45rem; border-top: 1px solid var(--line); padding-top: .45rem; }
