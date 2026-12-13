@@ -661,12 +661,36 @@ def replay_report_index_migration(test, board, restart, engine):
 
 
 def replay_merge_queue_index(test, board, restart, engine):
+    from taskboard_server.migrations.merge_queue import CREATE_INDEX, CREATE_QUEUE
+    from tasks_storage import postgres_ddl
+
     app = restart()
+
+    def rebuild_queue(ddl):
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE merge_candidates")
+            connection.exec_driver_sql(postgres_ddl(ddl) if engine.dialect.name == "postgresql" else ddl)
+            connection.exec_driver_sql(CREATE_INDEX)
+
+    # One unique key is insufficient unless it matches the submit conflict target.
+    rebuild_queue(CREATE_QUEUE.replace("UNIQUE (task_id, candidate, target)", "UNIQUE (task_id)"))
+    for receipt in (ATTENTION_WAIT_LINKS, migrations.GOAL_RELATIONSHIPS):
+        with engine.begin() as connection:
+            stamp(connection, receipt)
+        for check in (lambda: migrate(engine), lambda: migrate(engine, apply=True),
+                      lambda: restart(schema_startup="validate-only"), restart):
+            with test.assertRaisesRegex(ValueError, "unexpected unique"):
+                check()
+    rebuild_queue(CREATE_QUEUE)
+    with engine.begin() as connection:
+        stamp(connection, ATTENTION_WAIT_LINKS)
+
     owner, _ = board.login(app, "Avery")
     reviewer, _ = board.login(app, "Blake")
     board.action(owner, "create-task", {"title": "Review", "step": "Check the queue."})
     board.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Review."})
-    for candidate in ("a" * 40, "b" * 40):
+
+    def submit(candidate):
         board.merge_activity(owner, "T-1", "submit", candidate=candidate)
         board.merge_activity(reviewer, "T-1", "review", candidate=candidate)
 
@@ -674,8 +698,65 @@ def replay_merge_queue_index(test, board, restart, engine):
         with engine.connect() as connection:
             return connection.exec_driver_sql("SELECT * FROM merge_candidates ORDER BY submission_event_id").all()
 
+    submit("a" * 40)
+    before = rows()
+
+    def recorded():
+        with engine.connect() as connection:
+            return connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar_one()
+
+    # An extra unique key blocks the next submission for the same ticket.
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE UNIQUE INDEX only_one_per_ticket ON merge_candidates (task_id)")
+    with test.assertRaisesRegex(ValueError, "unexpected unique"):
+        migrate(engine)
+    with engine.begin() as connection:
+        stamp(connection, migrations.ATTENTION_INDEXES)
+        connection.exec_driver_sql("DROP INDEX merge_candidates_latest")
+    for upgrade in (lambda: migrate(engine), lambda: migrate(engine, apply=True), restart):
+        with test.assertRaisesRegex(ValueError, "unexpected unique"):
+            upgrade()
+        test.assertEqual(recorded(), migrations.ATTENTION_INDEXES)
+        test.assertEqual(rows(), before)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX only_one_per_ticket")
+        connection.exec_driver_sql("CREATE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id DESC)")
+
+    submit("b" * 40)
     before = rows()
     test.assertEqual(len(before), 2)
+    # A direct upgrade must never record a target its own next check rejects.
+    for definition in ("CREATE INDEX merge_candidates_latest ON merge_candidates (task_id)",
+                       "CREATE UNIQUE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id DESC)"):
+        with engine.begin() as connection:
+            stamp(connection, migrations.ATTENTION_INDEXES)
+            connection.exec_driver_sql("DROP INDEX merge_candidates_latest")
+            connection.exec_driver_sql(definition)
+        for upgrade in (lambda: migrate(engine), lambda: migrate(engine, apply=True), restart):
+            with test.assertRaisesRegex(ValueError, "exact merge_candidates_latest"):
+                upgrade()
+            test.assertEqual(recorded(), migrations.ATTENTION_INDEXES)
+            test.assertEqual(rows(), before)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX merge_candidates_latest")
+    with test.assertRaisesRegex(ValueError, "exact merge_candidates_latest"):
+        restart()
+    test.assertEqual(migrate(engine)["recorded_revision"], migrations.ATTENTION_INDEXES)
+    with engine.connect() as connection:
+        test.assertIsNone(migrations.index_definition(connection, "merge_candidates", "merge_candidates_latest"))
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], ATTENTION_WAIT_LINKS)
+    test.assertEqual(migrate(engine)["recognized_revision"], ATTENTION_WAIT_LINKS)
+    with engine.begin() as connection:
+        stamp(connection, migrations.ATTENTION_INDEXES)
+        connection.exec_driver_sql("DROP INDEX merge_candidates_latest")
+    with patch.object(command, "upgrade", side_effect=RuntimeError("injected upgrade failure")):
+        with test.assertRaisesRegex(RuntimeError, "injected upgrade failure"):
+            migrate(engine, apply=True)
+    with engine.connect() as connection:
+        test.assertIsNone(migrations.index_definition(connection, "merge_candidates", "merge_candidates_latest"))
+    test.assertEqual(migrate(engine)["recorded_revision"], migrations.ATTENTION_INDEXES)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], ATTENTION_WAIT_LINKS)
+    test.assertEqual(rows(), before)
     check_index(test, restart, engine, "merge_candidates_latest", [
         "CREATE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id)",
         "CREATE UNIQUE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id DESC)",
@@ -687,7 +768,18 @@ def replay_merge_queue_index(test, board, restart, engine):
     test.assertEqual([entry["candidate"] for entry in queue], ["b" * 40])
 
     with engine.begin() as connection:
+        stamp(connection, migrations.ATTENTION_INDEXES)
+        connection.exec_driver_sql("DROP INDEX merge_candidates_latest")
+        connection.exec_driver_sql("ALTER TABLE merge_candidates RENAME COLUMN candidate TO wrong_candidate")
+    with test.assertRaisesRegex(ValueError, "intact merge_candidates"):
+        migrate(engine, apply=True)
+    with engine.begin() as connection:
+        test.assertIsNone(migrations.index_definition(connection, "merge_candidates", "merge_candidates_latest"))
         connection.exec_driver_sql("DROP TABLE merge_candidates")
+    for upgrade in (lambda: migrate(engine), lambda: migrate(engine, apply=True), restart):
+        with test.assertRaisesRegex(ValueError, "merge_candidates.*verified backup"):
+            upgrade()
+        test.assertEqual(recorded(), migrations.ATTENTION_INDEXES)
     for receipt in (ATTENTION_WAIT_LINKS, migrations.GOAL_RELATIONSHIPS):
         with engine.begin() as connection:
             stamp(connection, receipt)
@@ -1658,6 +1750,21 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             tasks_service.prepare(self.board.database, None, server, initial_project=("Z", "Sample"), **options)
 
         replay_settings_bootstrap(self, self.engine, prepare)
+
+    def test_pre_priority_adoption_stops_if_events_can_already_record_merges(self):
+        from taskboard_server.migrations.settings import CREATE_SETTINGS
+
+        self.board.database.touch()
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql(CREATE_SETTINGS)
+            connection.exec_driver_sql("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, dri TEXT, brief TEXT)")
+            connection.exec_driver_sql("""
+                CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, action TEXT, actor TEXT,
+                                     at TEXT, state TEXT, note TEXT, waiting_on TEXT, links TEXT, context TEXT)
+            """)
+        with self.assertRaisesRegex(ValueError, "merge_candidates.*verified backup"):
+            self.board.app()
+        self.assertFalse(inspect(self.engine).has_table("merge_candidates"))
 
     def test_sqlite_merge_queue_index(self):
         def restart(**options):

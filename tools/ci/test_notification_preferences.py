@@ -1455,6 +1455,18 @@ class StorageReplayTest(unittest.TestCase):
 
         dsn = self.postgres_fixture()
 
+        for ddl, message in (("DROP INDEX merge_candidates_latest", "merge_candidates_latest"),
+                             ("DROP TABLE merge_candidates", "merge_candidates.*verified backup")):
+            damaged = snapshot.with_name("damaged.sqlite3")
+            with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(damaged)) as backup:
+                source.backup(backup)
+                backup.execute(ddl)
+                backup.commit()
+            with patch("tasks_storage_import.prepare_postgres") as prepare:
+                with self.assertRaisesRegex(ValueError, message):
+                    import_snapshot(damaged, dsn)
+                prepare.assert_not_called()
+
         def interrupt_copy(source, destination, table):
             if table == "events":
                 raise RuntimeError("Fictional snapshot copy failure")

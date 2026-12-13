@@ -20,6 +20,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
+from taskboard_server.migrations.merge_queue import (
+    MISSING_TABLE, SQLITE_INDEX, initial_queue, install_merge_queue, require_queue_table, require_queue_uniqueness,
+)
 from taskboard_server.migrations.settings import bootstrap_settings, require_settings
 from tasks_api_usage import TABLE as API_USAGE_TABLE
 from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_disconnected
@@ -313,6 +316,7 @@ def migration_receipt(connection):
     # Validate before startup can silently recreate an empty merge queue.
     if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
         require_merge_queue_index(connection)
+        require_queue_uniqueness(connection)
     return config, recorded
 
 
@@ -336,12 +340,11 @@ def index_definition(connection, table, name, *, unique=False):
 
 def require_merge_queue_index(connection):
     expected = (
-        "CREATE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id DESC)"
-        if connection.dialect.name == "sqlite" else "btree (task_id, submission_event_id DESC)"
+        SQLITE_INDEX if connection.dialect.name == "sqlite" else "btree (task_id, submission_event_id DESC)"
     )
     if index_definition(connection, "merge_candidates", "merge_candidates_latest") != expected:
         if not inspect(connection).has_table("merge_candidates"):
-            raise ValueError("Taskboard is missing merge_candidates. Restore a verified backup before startup.")
+            raise ValueError(MISSING_TABLE)
         raise ValueError("Taskboard requires the exact merge_candidates_latest index.")
 
 
@@ -655,11 +658,23 @@ def revision_report(connection):
 
 
 @contextmanager
-def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False):
+def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
         prepare_connection(connection, timing=timing)
         config, current = migration_receipt(connection)
         bootstrap_ledger(connection, initialize=prepare is not None, snapshot_import=snapshot_import)
+        legacy = current not in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
+        fresh = current is None and prepare is not None and initial_queue(connection)
+        if legacy and not fresh and (current or apply):
+            require_queue_table(connection)
+            # Only explicit upgrades may supply an absent predecessor index.
+            # A dry run reports the older revision without installing anything.
+            has_index = inspect(connection).has_index("merge_candidates", "merge_candidates_latest")
+            if has_index:
+                require_merge_queue_index(connection)
+            require_queue_uniqueness(connection)
+            if not has_index and apply and not explicit_upgrade:
+                require_merge_queue_index(connection)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
             if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
@@ -679,10 +694,14 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
 
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
+            if legacy:
+                install_merge_queue(connection, fresh=fresh)
             if current is None:
                 command.stamp(config, baseline)
             if (current or baseline) != target:
                 command.upgrade(config, target)
+            if legacy:
+                require_merge_queue_index(connection)
         yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
@@ -691,7 +710,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
 
 
 def migrate(engine, *, apply=False):
-    with migration(engine, apply=apply) as (_, report):
+    with migration(engine, apply=apply, explicit_upgrade=apply) as (_, report):
         return report
 
 
@@ -728,10 +747,11 @@ def migrate_extension(engine, name, scripts, *, apply=False):
         return {**report, "applied_revision": target}
 
 
-def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None, snapshot_import=False):
+def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None, snapshot_import=False,
+                        explicit_upgrade=False):
     try:
         with migration(engine, apply=True, prepare=prepare, timing=timing,
-                       snapshot_import=snapshot_import) as (connection, _):
+                       snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade) as (connection, _):
             result = finish(connection.connection.driver_connection) if finish is not None else None
             return verify(connection) if verify is not None else result
     except SQLAlchemyError as error:
