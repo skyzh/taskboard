@@ -848,3 +848,9 @@ tasks --shared --url "$mount_url" api \
 ```
 
 For All projects, send `scope=all` to the API and `--all` to the check. Add `--expect acceptance_to_delivery` when the verified receipt also has an observed delivery timestamp. An `unexpected_zero_delivery_latency` receipt is an incident cue for the verified scope and time range. Link the opaque control reference and mounted revision in the Stats incident.
+
+## SQLite operator commands
+
+Use `tasks --db PATH` for SQLite administration. Remove the redundant `--offline` argument from installed commands before switching to a CLI that omits it. The shorter invocation works on the previous release too. Keep the package manager’s offline build flags.
+
+Update the installed recurring and deferral service units and reload the service manager. Keep the same database, user, environment and schedules. Check the effective commands and successful exits on both ordinary timers. Update the release runner and compatibility fixture together. Verify project registration on a disposable fixture and check that the next ordinary deployment records its release event once.
