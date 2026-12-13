@@ -110,3 +110,4 @@ footer b{margin-right:auto}
 .command{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:#e6eee5;border-radius:10px;margin:12px 0;width:fit-content}
 .command code{overflow-wrap:anywhere}
 .command button{padding:4px;text-decoration:underline}
+@media(max-width:450px){nav{width:100%;justify-content:space-between}header{gap:9px}}
