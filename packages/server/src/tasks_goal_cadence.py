@@ -14,7 +14,7 @@ import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
 from tasks_workflow_settings import routine_explore_paused
-from tasks_recurring import checked_slot, utc, utc_text
+from tasks_recurring import checked_slot, clear_move, moved_slot, moved_slots, utc, utc_text
 
 
 SCHEMA = """
@@ -149,6 +149,7 @@ def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None
             intervals.preserve_history(db, owner, number, ticket, current_interval, next_interval, now)
         intervals.write(db, number, next_interval)
     if (next_time, next_paused, next_interval) != (current_time, paused_time, current_interval):
+        clear_move(db, f"legacy:{number}")
         ledger.bump_revision(db, project)
     if next_interval is not None:
         return {"ticket": ticket, "review_time": None, **describe_interval(db, task, next_interval, now)}
@@ -158,6 +159,39 @@ def change_schedule(db, owner, number, change, value=None, *, cadence_hours=None
 
 def completed_today(at, now):
     return at is not None and datetime.fromisoformat(at).astimezone(goals.PACIFIC).date() == now.date()
+
+
+def review_slot(db, number, now, *, daily=None, interval=None):
+    move = moved_slot(db, f"legacy:{number}")
+    if move and now < utc(move["following"]):
+        target = utc(move["target"])
+        if daily and now.astimezone(goals.PACIFIC).date() != target.astimezone(goals.PACIFIC).date():
+            return None
+        return target if target <= now else None
+    if daily:
+        slot = goals.review_slot(now.date(), daily)
+        return slot if slot <= now else None
+    return intervals.current_slot(interval, now)
+
+
+def apply_move(db, number, schedule, now, *, moves=None):
+    if not schedule or schedule["state"] != "active":
+        return schedule
+    move = moved_slot(db, f"legacy:{number}", moves)
+    if move and now < utc(move["following"]):
+        target = utc(move["target"])
+        if target > now:
+            schedule["next_at"] = move["target"]
+            return schedule
+        if schedule["cadence"] == "daily":
+            day = target.astimezone(goals.PACIFIC).date()
+            key = f"review:{projects.for_task(db, number)}:{day}"
+            consumed = now.astimezone(goals.PACIFIC).date() > day
+        else:
+            key = intervals.occurrence_key(projects.for_task(db, number), target)
+            consumed = False
+        schedule["next_at"] = move["following"] if consumed or occurrence_receipt(db, number, key) else move["target"]
+    return schedule
 
 
 def describe_schedule(active_time, paused_time, last_completed, now):
@@ -196,11 +230,11 @@ def ticket_schedule(db, task, current_time, paused_time, *, now=None, last_compl
     supplied_time = now is not None
     now = now or datetime.fromisoformat(ledger.timestamp()).astimezone(goals.PACIFIC)
     if interval is not None:
-        return describe_interval(db, task, interval, now)
+        return apply_move(db, number, describe_interval(db, task, interval, now), now)
     if not supplied_time and current_time:
         _, history, _ = review_history(db, [task])
         last_completed = history.get(number)
-    return describe_schedule(current_time, paused_time, last_completed, now)
+    return apply_move(db, number, describe_schedule(current_time, paused_time, last_completed, now), now)
 
 
 def first_ticket_review_at(db, task):
@@ -250,12 +284,14 @@ def first_ticket_review_dates(db, tasks, now):
               AND json_extract(context, '$.goal_occurrence') IN ({marks})
         """, (*interval_keys, *interval_keys.values()))
         completed = {(row["task_id"], row["occurrence_key"]) for row in receipts}
+    moves = moved_slots(db, (f"legacy:{number}" for number in settings))
     dates = {}
     for task in tasks:
         number = task["id"]
         current, paused, interval = settings[number]
         schedule = (describe_interval(db, task, interval, now, completed=completed) if interval is not None
                     else describe_schedule(current, paused, completions.get(number), now))
+        apply_move(db, number, schedule, now, moves=moves)
         dates[number] = schedule["next_at"] if schedule is not None else None
     return dates
 
@@ -358,13 +394,13 @@ def _occurrence_slots(db, owner, project, now):
         if setup is not None and setup["review_schedule_id"] is not None:
             continue
         if review_time:
-            due_at = goals.review_slot(now.date(), review_time)
-            if now < due_at:
+            due_at = review_slot(db, number, now, daily=review_time)
+            if due_at is None:
                 continue
             key = f"review:{ticket}:{day}"
         else:
             schedule = intervals.read(db, number)
-            due_at = intervals.current_slot(schedule, now) if schedule else None
+            due_at = review_slot(db, number, now, interval=schedule) if schedule else None
             if due_at is None:
                 continue
             key = intervals.occurrence_key(ticket, due_at)
@@ -555,7 +591,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
         native_review = setup is not None and setup["review_schedule_id"] is not None
         interval = intervals.read(db, number) if not native_review else None
         if interval:
-            if (slot := intervals.current_slot(interval, now)) is not None:
+            if (slot := review_slot(db, number, now, interval=interval)) is not None:
                 key = intervals.occurrence_key(ticket, slot)
                 if occurrence_receipt(db, number, key) is None:
                     scheduled.append({**summary, "kind": "interval", "key": key, "day": today})
@@ -566,7 +602,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
         deadline = row["deadline"]
         if completed_today(last_completed.get(number), now):
             continue
-        daily_due = review_time is not None and instant >= goals.review_slot(now.date(), review_time)
+        daily_due = review_time is not None and review_slot(db, number, now, daily=review_time) is not None
         deadline_due = deadline and (
             deadline < today or (deadline == today and instant >= goals.review_slot(now.date(), review_time or DEADLINE_TIME))
         )

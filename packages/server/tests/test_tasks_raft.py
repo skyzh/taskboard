@@ -161,7 +161,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "recurring-tick": ("POST", "project", ""),
             "recurring-state": ("POST", "change", "id ticket next_at"),
             "ticket-recurrence": (
-                "POST", "id change", "cadence_hours next_at review_time note details url label force_text review_ready_event_id",
+                "POST", "id change", "cadence_hours next_at schedule_id review_time note details url label force_text review_ready_event_id",
             ),
             "complete-recurring-review": ("POST", "note", "id ticket details url label force_text review_ready_event_id"),
             "my-recurring-schedules": ("GET", "", "project scope before limit"),

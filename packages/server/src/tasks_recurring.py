@@ -245,29 +245,61 @@ def create_definition(db, owner, key, title, step, hours, next_at, as_of, *, aut
     return number, True
 
 
-def due_slots(row, as_of):
+def moved_slots(db, keys):
+    params = tuple("next-run:" + key for key in keys)
+    if not params:
+        return {}
+    marks = ", ".join("?" for _ in params)
+    rows = db.execute(f"SELECT key, value FROM board_settings WHERE key IN ({marks})", params)
+    return {row["key"].removeprefix("next-run:"): json.loads(row["value"]) for row in rows}
+
+
+def moved_slot(db, key, moves=None):
+    if moves is not None:
+        return moves.get(key)
+    row = db.execute("SELECT value FROM board_settings WHERE key = ?", ("next-run:" + key,)).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+def save_move(db, key, original, target, following):
+    db.execute("""
+        INSERT INTO board_settings (key, value) VALUES (?, ?)
+        ON CONFLICT (key) DO UPDATE SET value = excluded.value
+    """, ("next-run:" + key, json.dumps({"original": original, "target": target, "following": following})))
+
+
+def clear_move(db, key):
+    db.execute("DELETE FROM board_settings WHERE key = ?", ("next-run:" + key,))
+
+
+def due_slots(row, as_of, move=None):
     start = utc(row["next_at"])
     spacing = timedelta(hours=row["cadence_hours"])
     total = (as_of - start) // spacing + 1 if start <= as_of else 0
+    if total and move:
+        total = 1 + max(0, (as_of - utc(move["following"])) // spacing + 1)
     return start, spacing, total
 
 
 def record_due(db, definition, as_of, make_task=None, *, make_review=None):
-    start, spacing, count = due_slots(definition, as_of)
+    reference = f"R-{definition['id']}"
+    move = moved_slot(db, reference)
+    start, spacing, count = due_slots(definition, as_of, move)
     result = {"expected": count, "issued": 0, "unissued": 0}
     if not count:
         return result
     # Only the most recent due slot can still be done on time.
     latest = count - 1
+    due = start
     for offset in range(count):
-        due = start + offset * spacing
+        deadline = utc(move["following"]) if move and offset == 0 else due + spacing
         ready = make_review(definition, utc_text(due)) if make_review is not None and offset == latest else None
         task_id = make_task(definition, utc_text(due)) if make_task is not None and offset == latest else None
         db.execute(
             """
             INSERT INTO recurring_occurrences (definition_id, due_at, deadline_at, task_id, issued_at)
             VALUES (?, ?, ?, ?, ?)
-            """, (definition["id"], utc_text(due), utc_text(due + spacing), task_id,
+            """, (definition["id"], utc_text(due), utc_text(deadline), task_id,
                    utc_text(as_of) if task_id is not None else None),
         )
         if ready is not None:
@@ -276,8 +308,11 @@ def record_due(db, definition, as_of, make_task=None, *, make_review=None):
                 (definition["id"], utc_text(due), ready),
             )
         result["issued" if task_id is not None or ready is not None else "unissued"] += 1
+        due = deadline
+    if move:
+        clear_move(db, reference)
     db.execute("UPDATE recurring_definitions SET next_at = ? WHERE id = ?",
-               (utc_text(start + count * spacing), definition["id"]))
+               (utc_text(due), definition["id"]))
     return result
 
 
@@ -308,6 +343,22 @@ def edit(db, args, as_of, *, attach_review=None, receipt_reference=None):
     change = args.command.removeprefix("recurring-")
     reference = f"R-{row['id']}"
     receipt_reference = receipt_reference or reference
+    if change == "move":
+        target = utc(args.next_at)
+        if state != "active" or target <= now or utc(row["next_at"]) <= now:
+            raise ValueError("Move an active future slot to a future UTC time.")
+        move = moved_slot(db, reference)
+        original = move["original"] if move else row["next_at"]
+        first = utc(original)
+        hours = row["cadence_hours"]
+        checked_slot(target, hours)
+        spacing = timedelta(hours=hours)
+        following = first + max(1, (target - first) // spacing + 1) * spacing
+        save_move(db, reference, original, utc_text(target), utc_text(following))
+        db.execute("UPDATE recurring_definitions SET next_at = ? WHERE id = ?", (utc_text(target), row["id"]))
+        audit.record(db, scope="private", actor=args.by, operation=args.command,
+                     record_type="recurrence", record_id=reference, at=as_of)
+        return f"{receipt_reference} · Next run {utc_text(target)} · Following {utc_text(following)}"
     if change == "resume":
         if state != "paused":
             raise ValueError("Resume a paused definition.")
@@ -339,6 +390,7 @@ def edit(db, args, as_of, *, attach_review=None, receipt_reference=None):
         raise ValueError("A canceled definition cannot be restarted.")
     if state == "active":
         record_due(db, row, now)
+        clear_move(db, reference)
     db.execute("UPDATE recurring_definitions SET state = ? WHERE id = ?", (target, row["id"]))
     audit.record(db, scope="private", actor=args.by, operation=args.command,
                  record_type="recurrence", record_id=reference, at=as_of)
@@ -523,7 +575,7 @@ def report(db, number, owner, as_of, *, task_scope=("1 = 1", ()), viewer=None, p
                 if not reference.startswith(f"{projects.DEFAULT}-"):
                     item["task_key"] = reference
             recent.append({**item, "status": state})
-    unmaterialized = due_slots(row, now)[2] if row["state"] == "active" else 0
+    unmaterialized = due_slots(row, now, moved_slot(db, f"R-{number}"))[2] if row["state"] == "active" else 0
     if unmaterialized:
         counts["expected"] += unmaterialized
         counts["missed"] += unmaterialized - 1
