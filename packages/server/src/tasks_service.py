@@ -439,8 +439,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         tasks_recurring.ensure_project_binding(db)
         projects.ensure_alias_schema(db)
         db.execute(projects.OWNER_GRANTS_SCHEMA)
-        for statement in tasks_recurring.RETIREMENT_SCHEMA:
-            db.execute(statement)
         ring1.ensure_schema(db)
         db.execute(project_admin.SCHEMA)
         db.execute(personal_agents.INSTRUCTIONS_SCHEMA)
@@ -952,6 +950,7 @@ def create_app(
         connection.execute(CREATE_SETTINGS)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(CREATE_QUEUE)
+        connection.execute(tasks_recurring.RETIREMENT_SCHEMA[0])
         connection.execute(ATTENTION_SCHEMA)
         connection.execute(ATTENTION_WAIT_SCHEMA)
         prepare_attention_dependents(connection)

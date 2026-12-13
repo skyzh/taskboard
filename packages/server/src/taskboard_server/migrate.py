@@ -25,6 +25,7 @@ from taskboard_server.migrations.merge_queue import (
 )
 from taskboard_server.migrations.settings import bootstrap_settings, require_settings
 from tasks_api_usage import TABLE as API_USAGE_TABLE
+from tasks_recurring import RETIREMENT_SCHEMA
 from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_disconnected
 
 
@@ -47,6 +48,11 @@ CORE_INDEXES = "0016_core_indexes"
 TASKNOTE_SNAPSHOTS = "0017_tasknote_snapshots"
 ATTENTION_INDEXES = "0018_attention_indexes"
 ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
+# Retirement history first shipped while 0005 was current.
+PRE_RETIREMENT_REVISIONS = (
+    None, PROFILE_BASELINE, PROFILE_SHORT_ROLE, RECURRING_REVIEW_TICKETS, AGENT_API_USAGE, WATCHED_FYI,
+)
+RETIREMENT_EVENT = """SELECT 1 FROM events WHERE context LIKE '%"recurrence_disabled"%' LIMIT 1"""
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -317,6 +323,8 @@ def migration_receipt(connection):
     if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
         require_merge_queue_index(connection)
         require_queue_uniqueness(connection)
+    if recorded not in PRE_RETIREMENT_REVISIONS:
+        require_retirements(connection)
     return config, recorded
 
 
@@ -336,6 +344,57 @@ def index_definition(connection, table, name, *, unique=False):
           AND indexes.indisvalid AND indexes.indisready AND indexes.indisunique = :unique_index
     """), parameters).scalar()
     return definition.partition(" USING ")[2] if definition else None
+
+
+def require_retirements(connection):
+    table = "recurring_review_retirements"
+    catalog = inspect(connection)
+    if not catalog.has_table(table):
+        raise ValueError(f"Missing {table}. Restore a verified backup before startup.")
+    name = "recurring_review_retirements_task"
+    expected = (RETIREMENT_SCHEMA[1].replace(" IF NOT EXISTS", "") if connection.dialect.name == "sqlite"
+                else "btree (task_id, event_id DESC)")
+    if index_definition(connection, table, name) != expected:
+        raise ValueError(f"Taskboard requires the exact {name} index.")
+    columns = {c["name"]: (str(c["type"]), c["nullable"]) for c in catalog.get_columns(table)}
+    expected_columns = {
+        "definition_id": ("BIGINT", False), "task_id": ("BIGINT", False),
+        "event_id": ("BIGINT", False), "due_at": ("TEXT", True),
+    }
+    keys = catalog.get_foreign_keys(table)
+    if connection.dialect.name == "sqlite":
+        # Reflection can omit the actions of inline SQLite references.
+        rows = connection.exec_driver_sql("PRAGMA foreign_key_list(recurring_review_retirements)").mappings()
+        actions = [(row["on_update"], row["on_delete"]) for row in rows]
+    else:
+        actions = [(key["options"].get("onupdate", "NO ACTION"), key["options"].get("ondelete", "NO ACTION"))
+                   for key in keys]
+    targets = {(tuple(key["constrained_columns"]), key["referred_table"], tuple(key["referred_columns"]))
+               for key in keys if key["referred_schema"] in (None, catalog.default_schema_name)}
+    expected_targets = {
+        (("definition_id",), "recurring_definitions", ("id",)),
+        (("task_id",), "tasks", ("id",)),
+        (("event_id",), "events", ("id",)),
+        (("definition_id", "due_at"), "recurring_occurrences", ("definition_id", "due_at")),
+    }
+    if (columns != expected_columns or len(keys) != len(expected_targets) or targets != expected_targets
+            or any(pair != ("NO ACTION", "NO ACTION") for pair in actions)
+            or catalog.get_pk_constraint(table)["constrained_columns"] != ["definition_id"]
+            or [key["column_names"] for key in catalog.get_unique_constraints(table)] != [["event_id"]]
+            or any(index["unique"] for index in catalog.get_indexes(table) if not index.get("duplicates_constraint"))):
+        raise ValueError(f"Taskboard requires an intact {table} table.")
+
+
+def install_retirements(connection):
+    # 0005 spans both sides of the retirement feature. A disable event
+    # on a ledger without the table means an empty replacement would lose history.
+    if not inspect(connection).has_table("recurring_review_retirements"):
+        columns = {c["name"] for c in inspect(connection).get_columns("events")}
+        if "context" in columns and connection.execute(text(RETIREMENT_EVENT)).first():
+            raise ValueError("Missing recurring_review_retirements. Restore a verified backup before upgrade.")
+        connection.exec_driver_sql(RETIREMENT_SCHEMA[0])
+    connection.exec_driver_sql(RETIREMENT_SCHEMA[1])
+    require_retirements(connection)
 
 
 def require_merge_queue_index(connection):
@@ -696,6 +755,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if legacy:
                 install_merge_queue(connection, fresh=fresh)
+            if current in PRE_RETIREMENT_REVISIONS:
+                install_retirements(connection)
             if current is None:
                 command.stamp(config, baseline)
             if (current or baseline) != target:

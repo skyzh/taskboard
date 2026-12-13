@@ -5,6 +5,7 @@ from functools import partial
 import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
+from taskboard_server.migrate import PRE_RETIREMENT_REVISIONS, RETIREMENT_EVENT
 from taskboard_server.migrations.merge_queue import require_snapshot_queue
 from taskboard_server.migrations.settings import require_sqlite_settings
 from tasks_attachments import BYTE_SCHEMA, METADATA_SCHEMA
@@ -98,6 +99,13 @@ def import_snapshot(path, dsn):
             raise ValueError("The source snapshot contains a broken reference.")
         require_sqlite_settings(source)
         require_snapshot_queue(source, tables)
+        if "recurring_review_retirements" not in tables:
+            receipt = (source.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()
+                       if SCHEMA_REVISION_TABLE in tables else None)
+            columns = {row["name"] for row in source.execute("PRAGMA table_info(events)")}
+            if ((receipt and receipt[0] not in PRE_RETIREMENT_REVISIONS)
+                    or ("context" in columns and source.execute(RETIREMENT_EVENT).fetchone())):
+                raise ValueError("Missing recurring_review_retirements. Restore a verified backup before import.")
         settings = dict(source.execute("SELECT key, value FROM board_settings"))
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
