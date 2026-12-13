@@ -501,11 +501,10 @@ def require_attention_indexes(connection):
     columns = inspect(connection).get_columns("attention_requests")
     if not any(c["name"] == "request_key" and c["nullable"] and str(c["type"]) == "TEXT" for c in columns):
         raise ValueError("Taskboard revision 0018 requires a nullable text request_key.")
-
-
-def compatible_attention(report):
-    return (report["target_revision"] == TASKNOTE_SNAPSHOTS
-            and report["recorded_revision"] == report["recognized_revision"] == ATTENTION_INDEXES)
+    required = {"id", "task_id", "sender", "recipient", "reason", "links", "raised_at", "handled_at",
+                "answer", "question", "canceled_at", "remind_on", "unblocks_task_id", "intent", "resolved_by"}
+    if missing := required - {column["name"] for column in columns}:
+        raise ValueError(f"Taskboard revision 0018 requires attention_requests.{min(missing)}.")
 
 
 def recognize_through_snapshots(connection, recorded):
@@ -579,9 +578,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
             if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES):
                 require_tasknote_snapshots(connection)
-            # Legacy preparation would silently restore missing indexes.
-            if current == ATTENTION_INDEXES:
-                require_attention_indexes(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
@@ -595,14 +591,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
-        applied = current if compatible_attention(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

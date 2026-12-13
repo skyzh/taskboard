@@ -46,7 +46,7 @@ from test_tasks_knowledge_sweeps import (
 from test_tasks_migrations import (
     reject_incompatible_profile_definition, replay_additive_rollback, replay_events_action_migration,
     replay_events_index_migration, replay_events_task_migration, replay_extension_migration, replay_review_recipient_migration,
-    replay_attention_rollback,
+    replay_attention_migration,
     replay_snapshot_migration, replay_core_index_migration, replay_goal_evidence_migration, replay_worker_start_migration, replay_backfill_migration, replay_report_index_migration, replay_relationship_successor, replay_tasks_dri_migration,
     replay_validate_only_startup, replay_versioned_profiles,
 )
@@ -79,7 +79,7 @@ import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
 from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, TASKNOTE_SNAPSHOTS, migrate, migration, postgres_engine
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, ATTENTION_INDEXES, migrate, migration, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -889,7 +889,7 @@ class StorageReplayTest(unittest.TestCase):
 
         replay_report_index_migration(self, self.board, restart, engine)
 
-    def test_postgres_preserves_attention_successor(self):
+    def test_postgres_upgrades_attention_requests(self):
         dsn = self.postgres_fixture()
         engine = postgres_engine(dsn)
         self.addCleanup(engine.dispose)
@@ -897,7 +897,7 @@ class StorageReplayTest(unittest.TestCase):
         def restart(**options):
             return self.postgres_app(dsn, **options)
 
-        replay_attention_rollback(self, self.board, restart, engine)
+        replay_attention_migration(self, self.board, restart, engine)
 
     def test_postgres_installs_or_adopts_tasknote_snapshots(self):
         dsn = self.postgres_fixture()
@@ -1099,6 +1099,7 @@ class StorageReplayTest(unittest.TestCase):
         legacy = action(owner, "raise-attention", before)
         with closing(Postgres(dsn)) as db:
             self.assertEqual(db.execute("SELECT schema_version FROM taskboard_writer WHERE id = 1").fetchone()[0], 1)
+            db.execute("UPDATE taskboard_schema_revision SET version_num = '0017_tasknote_snapshots'")
             db.execute("ALTER TABLE attention_requests DROP COLUMN request_key")
             db.execute("ALTER TABLE attention_requests DROP COLUMN intent")
             db.execute("ALTER TABLE attention_requests DROP COLUMN question")
@@ -1431,8 +1432,8 @@ class StorageReplayTest(unittest.TestCase):
         self.assertNotIn(SCHEMA_REVISION_TABLE, imported)
         target_engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
         self.addCleanup(target_engine.dispose)
-        self.assertEqual(migrate(target_engine)["recorded_revision"], TASKNOTE_SNAPSHOTS)
-        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], TASKNOTE_SNAPSHOTS)
+        self.assertEqual(migrate(target_engine)["recorded_revision"], ATTENTION_INDEXES)
+        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], ATTENTION_INDEXES)
 
         owner, signed_id = self.board.login(self.postgres_app(dsn), "Avery")
         task = self.board.action(owner, "task", query_string={"id": "T-1"})["task"]

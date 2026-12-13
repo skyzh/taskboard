@@ -15,7 +15,8 @@ import tasks_profiles
 import tasks_projects
 import tasks_ring1
 import tasks_stats
-from tasks_service import ATTENTION_WAIT_SCHEMA, create_app, ensure_attention_requests
+from tasks_service import ATTENTION_WAIT_SCHEMA, create_app
+from taskboard_server.migrations.attention import ATTENTION_SCHEMA
 
 
 NOW = datetime.fromisoformat("2026-11-20T12:00:00Z")
@@ -72,7 +73,7 @@ class StatsTest(unittest.TestCase):
                                     include_human_attention=True)["human_attention"]
 
     def test_human_attention_reports_legacy_coverage_and_half_open_periods(self):
-        ensure_attention_requests(self.db)
+        self.db.execute(ATTENTION_SCHEMA)
         self.db.execute(ATTENTION_WAIT_SCHEMA)
         self.db.execute("ALTER TABLE events ADD COLUMN backfill INTEGER NOT NULL DEFAULT 0")
         request = self.event(1, "assign-human", "Avery", "10:55", "human_review")
@@ -116,7 +117,7 @@ class StatsTest(unittest.TestCase):
             "questions_asked": {"count": 0, "status": "partial"},
             "fyis_posted": {"count": None, "status": "unavailable"},
         })
-        ensure_attention_requests(self.db)
+        self.db.execute(ATTENTION_SCHEMA)
         self.db.execute(ATTENTION_WAIT_SCHEMA)
         self.assertEqual(self.attention_snapshot(), {
             metric: {"count": 0, "status": "recorded"}
