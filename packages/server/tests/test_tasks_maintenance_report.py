@@ -4,6 +4,7 @@ from argparse import Namespace
 import sqlite3
 import unittest
 
+from taskboard_server.migrations.settings import CREATE_SETTINGS
 import tasks_core as ledger
 import tasks_maintenance_report as report
 import tasks_projects as projects
@@ -65,7 +66,7 @@ class MaintenanceReportTest(unittest.TestCase):
         self.assertNotIn("LAB-2", without_roster)
 
     def test_shared_links_follow_public_waits_and_keep_private_requests_private(self):
-        self.db.execute(ledger.BOARD_SETTINGS_SCHEMA)
+        self.db.execute(CREATE_SETTINGS)
         self.db.execute("INSERT INTO board_settings VALUES ('live_url', 'https://example.test/tasks/')")
         self.db.execute("""
             CREATE TABLE attention_requests (

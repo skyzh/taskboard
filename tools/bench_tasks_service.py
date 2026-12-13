@@ -16,6 +16,7 @@ from urllib.request import urlopen
 from checkout import ROOT, add_packages
 
 add_packages("client", "server")
+from taskboard_server.migrations.settings import CREATE_SETTINGS
 from tasks_core import ensure_schema
 TASK_COUNT = 10000
 EVENTS_PER_TASK = 8
@@ -29,6 +30,7 @@ def seed(path):
     )
     with closing(sqlite3.connect(path)) as db, db:
         db.row_factory = sqlite3.Row
+        db.execute(CREATE_SETTINGS)
         ensure_schema(db)
         db.executemany(
             "INSERT INTO tasks (id, title, dri, brief) VALUES (?, ?, ?, ?)",

@@ -6,13 +6,19 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 06:00–12:00 UTC · Queue filters.** Deploy the server and refresh the Raft action definitions before upgrading the CLI. Check `tasks list --waiting-on @name` for both owned and unassigned work. Older services reject the new filter.
+
 - **December 13, 06:00–12:00 UTC · CLI Inbox.** After upgrading the CLI, follow the Goal action and exact run key shown after Done. Check the same selection with `tasks next` while the queue is unchanged. If an older service lacks `my-next`, use the web Inbox until the service and integration are updated.
+
+- **December 13, 06:00–12:00 UTC · Operator commands.** Keep existing project registration and receipt import commands on SQLite and PostgreSQL. They now share dispatch. Ledger setup, backup and legacy restore are unchanged. No migration is needed.
 
 - **December 13, 06:00–12:00 UTC · Protected main CI.** Keep the current writer running alone. The [optional extension job](../../tools/release/README.md#optional-protected-main-intake-in-the-extension-job) requires an explicit grant and a separately reviewed cursor handover. No migration or timer change.
 
 - **December 13, 06:00–12:00 UTC · Activity writes.** Upgrade the server before the CLI. After deployment, CLI and HTTP writers can omit Details for a short ordinary headline. Verify the headline in ticket Activity and check the [field formats](USING.md#field-formats) for plain notes and Checkpoints. Existing clients remain supported. No settings, schedules or stored entries need migration.
 
 - **December 13, 06:00–12:00 UTC · Search.** After deployment, paste a GitHub pull request or issue URL into global search. Check **Current source** for tickets tracking it. **Source added** in Activity records the earlier attachment even if the link has since been removed.
+
+- **December 13, 06:00–12:00 UTC · Settings bootstrap.** Install settings before project lookup on empty databases. [Check recovery guidance](operators/DATABASE-MIGRATIONS.md#before-the-first-project-lookup) for a populated ledger missing settings. SQLite and PostgreSQL rollback checks preserved bindings and custom settings. Review legacy adoption before release.
 
 - **December 13, 06:00–12:00 UTC · Goal contributions.** Keep revision 0019 active. The [compatible fallback](operators/DATABASE-MIGRATIONS.md#goal-work-compatibility) also recognizes the separately prepared relationship layout. No storage upgrade runs. Use the Goal work action to link or unlink. Match read-only contributions by ticket pair across relationship and Goal views. A materialized Goal with no work stays empty even when older editor settings still list a ticket. No migration or schedule changes are needed.
 
@@ -361,6 +367,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 - **PR #923 · Project workflow limits.** Managers can set the Ask warning, per-recipient Ask quota, writing recommendation, Park limit, and pickup and overdue grace in Advanced Settings. Refresh `skills/taskboard/SKILL.md` so senders check `ask_policy` on receipt and retry, and use the next eligible time when a recipient quota is full. FYIs remain uncapped. [Workflow limits change](https://github.com/skyzh/taskboard/pull/923) · [Advanced Settings](ADVANCED-SETTINGS.md)
 
 ### Other changes
+
+- **December 13, 06:00–12:00 UTC · Operator tests.** The SQLite test now explicitly removes the notification table from its expected location before checking rejection and unchanged ledger bytes. All ten control audit tests passed locally. Verify protected CI before rollout.
 
 - **December 13, 06:00–12:00 UTC · Progression.** Show the next owner with a linked profile and avatar. Include creation and completed Explore events once, keeping scheduled reviews distinct. Phone and desktop checks covered photo fallback, owner links and evidence. Verify the deployed view after review.
 

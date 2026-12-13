@@ -110,6 +110,7 @@ from tasks_ui_routes import BoardPage, board_return_allowed
 from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
+from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server import done_evidence, startup_schema
 from taskboard_server.migrations.attention import ATTENTION_SCHEMA
@@ -321,7 +322,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
                    require_initial=False, legacy_preview=False, timing=None):
     with startup_phase(timing, "ledger_schema"):
         ledger.ensure_schema(db, seed_legacy_project=legacy_preview and initial_project is None, versioned=True)
-    db.execute(ledger.BOARD_SETTINGS_SCHEMA)
     db.execute(ticket_fields.SCHEMA)
     relationships.ensure_schema(db)
     projects.bootstrap(db, initial_project, required=require_initial)
@@ -392,7 +392,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
 
 
 def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
-                     require_initial=False, finish=None, verify=None):
+                     require_initial=False, finish=None, verify=None, snapshot_import=False):
     def finish_postgres(connection):
         prepare_attention_dependents(tasks_storage.Postgres(connection=connection))
         if finish is not None:
@@ -401,7 +401,7 @@ def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=N
     return prepare_and_upgrade(postgres_engine(dsn), partial(
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
-    ), finish=finish_postgres, verify=verify)
+    ), finish=finish_postgres, verify=verify, snapshot_import=snapshot_import)
 
 
 def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_project, require_initial):
@@ -547,7 +547,7 @@ def bind_owner(database, server_id, kind, subject, ledger_key):
             """, (ledger_key, ledger_key, ledger_key),
         ).fetchone():
             raise ValueError("This name does not appear in the selected ledger.")
-        db.execute(ledger.BOARD_SETTINGS_SCHEMA)
+        require_sqlite_settings(db)
         profiles.ensure_principals(db)
         added = db.execute("INSERT OR IGNORE INTO board_settings VALUES ('raft_server_id', ?)", (server_id,))
         if db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()[0] != server_id:
@@ -565,7 +565,7 @@ def bind_owner(database, server_id, kind, subject, ledger_key):
 def import_assignee(database, owner, record, image):
     with closing(connect(database)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute(ledger.BOARD_SETTINGS_SCHEMA)
+        require_sqlite_settings(db)
         profiles.ensure_principals(db)
         db.execute(profiles.IMPORT_SCHEMA)
         if profiles.import_assignee(db, owner, record, image):
@@ -948,6 +948,7 @@ def create_app(
             browser_push.ensure_schema(connection)
 
     def reference_schema(connection):
+        connection.execute(CREATE_SETTINGS)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(ATTENTION_SCHEMA)
         connection.execute(ATTENTION_WAIT_SCHEMA)
@@ -11065,12 +11066,14 @@ def create_app(
             state = status_arg(data)
             return query().tasks(
                 dri=key, state=state, project=project_scope(data), answer_projection=answer_projection,
+                waiting_selector=text(data, "waiting_on", optional=True, strip=False),
                 **queue_page_args(data, state, ready_order_at=ledger.timestamp()),
             )
         if name == "unassigned-tasks":
             state = status_arg(data)
             return query().tasks(
                 dri="", state=state, project=project_scope(data), answer_projection=answer_projection,
+                waiting_selector=text(data, "waiting_on", optional=True, strip=False),
                 **queue_page_args(data, state),
             )
         if name == "my-task-reminders":

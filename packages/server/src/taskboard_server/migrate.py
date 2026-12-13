@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
+from taskboard_server.migrations.settings import bootstrap_settings, require_settings
 from tasks_api_usage import TABLE as API_USAGE_TABLE
 from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_disconnected
 
@@ -145,7 +146,6 @@ def profile_revision(connection):
     for table, expected in (
         ("tasks", {"id": Integer, "title": Text, "dri": Text}),
         ("events", {"id": Integer, "task_id": Integer, "actor": Text}),
-        ("board_settings", {"key": Text, "value": Text}),
     ):
         columns = {column["name"]: column for column in catalog.get_columns(table)}
         if any(
@@ -156,6 +156,7 @@ def profile_revision(connection):
         ):
             raise ValueError(f"The Taskboard {table} table has an unsupported layout.")
 
+    require_settings(connection)
     profiles = {column["name"]: column for column in catalog.get_columns("board_principals")}
     postgres = connection.dialect.name == "postgresql"
     validate_profile_columns(profiles, postgres=postgres)
@@ -188,14 +189,20 @@ def postgres_engine(dsn):
     return create_engine("postgresql+psycopg://", creator=lambda: Postgres.connect(dsn), poolclass=NullPool)
 
 
-def prepare_connection(connection, *, initialize):
+def prepare_connection(connection, *, initialize, snapshot_import=False, timing=None):
     if connection.dialect.name == "sqlite":
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        with startup_phase(timing, "begin_wait"):
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            if timing is not None:
+                timing.locked_since = perf_counter_ns()
+        if initialize:
+            bootstrap_settings(connection)
         return
     connection.exec_driver_sql(
         "SELECT pg_advisory_xact_lock(hashtext(current_database()), hashtext(current_schema()))"
     )
     if initialize:
+        bootstrap_settings(connection, snapshot_import=snapshot_import)
         connection.exec_driver_sql("""
             CREATE TABLE IF NOT EXISTS taskboard_writer (
                 id SMALLINT PRIMARY KEY CHECK (id = 1),
@@ -629,12 +636,10 @@ def revision_report(connection):
 
 
 @contextmanager
-def migration(engine, *, apply=False, prepare=None, timing=None):
+def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
-        with startup_phase(timing, "begin_wait"):
-            prepare_connection(connection, initialize=prepare is not None)
-            if timing is not None:
-                timing.locked_since = perf_counter_ns()
+        prepare_connection(connection, initialize=prepare is not None, snapshot_import=snapshot_import,
+                           timing=timing)
         config, current = migration_receipt(connection)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
@@ -704,9 +709,10 @@ def migrate_extension(engine, name, scripts, *, apply=False):
         return {**report, "applied_revision": target}
 
 
-def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None):
+def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None, snapshot_import=False):
     try:
-        with migration(engine, apply=True, prepare=prepare, timing=timing) as (connection, _):
+        with migration(engine, apply=True, prepare=prepare, timing=timing,
+                       snapshot_import=snapshot_import) as (connection, _):
             result = finish(connection.connection.driver_connection) if finish is not None else None
             return verify(connection) if verify is not None else result
     except SQLAlchemyError as error:

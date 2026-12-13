@@ -29,6 +29,58 @@ from taskboard_server.migrate import (
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
 
+def replay_settings_bootstrap(test, engine, prepare):
+    def snapshot():
+        with engine.connect() as connection:
+            tables = sorted(inspect(connection).get_table_names())
+            return (tables, connection.exec_driver_sql(
+                f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}"
+            ).all(), connection.exec_driver_sql("SELECT key, value FROM board_settings ORDER BY key").all())
+
+    def stop(*args, **kwargs):
+        raise RuntimeError("injected failure")
+
+    with patch.object(tasks_service.projects, "bootstrap", stop), test.assertRaisesRegex(RuntimeError, "injected"):
+        prepare()
+    test.assertEqual(inspect(engine).get_table_names(), [])
+    with test.assertRaisesRegex(RuntimeError, "injected"):
+        prepare(finish=stop)
+    test.assertEqual(inspect(engine).get_table_names(), [])
+
+    prepare()
+    with engine.begin() as connection:
+        connection.exec_driver_sql("INSERT INTO board_settings VALUES ('custom', 'keep')")
+    original = snapshot()
+    test.assertEqual(dict(original[2])["default_project"], "Z")
+    prepare()
+    test.assertEqual(snapshot(), original)
+    with test.assertRaisesRegex(ValueError, "another Raft Server"):
+        prepare(server="other")
+    test.assertEqual(snapshot(), original)
+    with test.assertRaisesRegex(RuntimeError, "injected"):
+        prepare(finish=stop)
+    test.assertEqual(snapshot(), original)
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE board_settings RENAME TO saved_settings")
+    for layout in (None, "key TEXT, value TEXT NOT NULL", "key TEXT PRIMARY KEY, value TEXT",
+                   "key TEXT PRIMARY KEY, value INTEGER NOT NULL"):
+        with test.subTest(layout=layout):
+            if layout:
+                with engine.begin() as connection:
+                    connection.exec_driver_sql(f"CREATE TABLE board_settings ({layout})")
+            with test.assertRaisesRegex(ValueError, "board_settings"):
+                prepare()
+            test.assertEqual(inspect(engine).has_table("board_settings"), bool(layout))
+            if layout:
+                with engine.begin() as connection:
+                    connection.exec_driver_sql("DROP TABLE board_settings")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE saved_settings RENAME TO board_settings")
+    prepare()
+    test.assertEqual(snapshot(), original)
+
+
 def replay_validate_only_startup(test, board, restart, engine, *, postgres_dsn=None):
     owner, owner_id = board.login(restart(), "Avery")
     title = "Keep the existing ticket through explicit preparation"
@@ -1371,9 +1423,9 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 sleep(0.06)
                 incumbent.commit()
 
-        def begin(connection, *, initialize):
+        def begin(connection, **options):
             attempting.set()
-            prepare_connection(connection, initialize=initialize)
+            prepare_connection(connection, **options)
 
         def delayed_knowledge(db):
             sleep(0.03)
@@ -1403,6 +1455,25 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         self.assertGreaterEqual(record["locked_ms"], record["prepare_ms"])
         for duration in record.values():
             self.assertGreaterEqual(duration, 0)
+
+    def test_sqlite_startup_counts_failed_settings_bootstrap_as_locked(self):
+        with patch.object(migrations, "perf_counter_ns", return_value=0) as clock:
+            def fail_bootstrap(connection):
+                clock.return_value = 40_000_000
+                raise ValueError("invalid settings")
+
+            with (
+                patch.object(migrations, "bootstrap_settings", side_effect=fail_bootstrap),
+                self.assertLogs("tasks_service", level="WARNING") as logs,
+                self.assertRaisesRegex(ValueError, "invalid settings"),
+            ):
+                self.board.app()
+
+        record = self.startup_record(logs)
+        self.assertEqual(record["outcome"], "failed")
+        self.assertEqual(record["begin_wait_ms"], 0)
+        self.assertEqual(record["locked_ms"], 40)
+        self.assertIn("rollback_close_ms", record)
 
     def test_sqlite_startup_reports_failed_preparation_after_rollback(self):
         self.board.app()
@@ -1496,6 +1567,56 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(tasknote_snapshots)").fetchall()), not versioned)
+
+    def test_missing_settings_on_pre_service_ticket_requires_operator_review(self):
+        from argparse import Namespace
+        from tasks_core import create_task_record, ensure_schema
+        self.board.database.touch()
+
+        with closing(open_sqlite(self.board.database)) as db, db:
+            ensure_schema(db)
+            create_task_record(db, Namespace(title="Old ticket", step="Keep", project="T",
+                                             brief="", dri="Avery", by="Avery"), [])
+        server = "00000000-0000-0000-0000-000000000001"
+        subject = "00000000-0000-0000-0000-000000000002"
+
+        def dump():
+            with closing(open_sqlite(self.board.database)) as db:
+                return list(db.iterdump())
+
+        before = dump()
+        for operation in (
+            lambda: tasks_service.prepare(self.board.database, None, server),
+            lambda: tasks_service.bind_owner(self.board.database, server, "agent", subject, "Avery"),
+            lambda: tasks_service.import_assignee(self.board.database, "Avery", {}, None),
+        ):
+            with self.assertRaisesRegex(ValueError, "board_settings"):
+                operation()
+            self.assertEqual(dump(), before)
+
+    def test_snapshot_requires_valid_settings_before_opening_destination(self):
+        import tasks_storage_import
+
+        self.board.seed_ticket("Bound ticket", dri="Avery", step="Keep its binding.")
+        with closing(open_sqlite(self.board.database)) as db, db:
+            binding = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
+            self.assertEqual(binding[0], fixture.SERVER)
+            db.execute("DROP TABLE board_settings")
+
+        for layout in (None, "key TEXT, value TEXT NOT NULL"):
+            with self.subTest(layout=layout), patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+                if layout:
+                    with closing(open_sqlite(self.board.database)) as db, db:
+                        db.execute(f"CREATE TABLE board_settings ({layout})")
+                with self.assertRaisesRegex(ValueError, "board_settings"):
+                    tasks_storage_import.import_snapshot(self.board.database, "unused")
+                prepare.assert_not_called()
+
+    def test_sqlite_settings_bootstrap(self):
+        def prepare(server="fixture", **options):
+            tasks_service.prepare(self.board.database, None, server, initial_project=("Z", "Sample"), **options)
+
+        replay_settings_bootstrap(self, self.engine, prepare)
 
     def test_sqlite_preserves_wait_links(self):
         def restart(**options):

@@ -280,7 +280,7 @@ class TasksServiceTest(BackendTestCase):
     def seed_historical_ticket(self, title, step, links=()):
         from signal_ledger import fixture_ledger
 
-        db = fixture_ledger(self, self.database)
+        db = fixture_ledger(self, self.database, historical=True)
         args = Namespace(command="add", title=title, dri="Avery", by="Avery", brief="", project="T", step=step)
         save_task(db, args, links)
         return db
@@ -3441,6 +3441,39 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(signed_rows[question]["intent"], "ask")
         self.assertNotIn("choices", signed_rows[question])
         self.assertNotIn("has_choices", signed_rows[request])
+
+    def test_operator_registration_and_receipt_replay(self):
+        _, owner = self.login(self.app(), "Avery")
+        register = ("register-project", "LAB", "Fixture lab", "--dri")
+        with self.assertRaises(subprocess.CalledProcessError) as denied:
+            self.cli_in_process(*register, "NeverSignedIn")
+        self.assertEqual(denied.exception.stdout, "")
+        self.assertIn("already signed in", denied.exception.stderr)
+        first = self.cli_in_process(*register, owner)
+        self.assertEqual(self.cli_in_process(*register, owner), first)
+        message, settings = first.splitlines()
+        self.assertEqual(message, f"Registered project LAB · {owner} · Fixture lab")
+        self.assertEqual(json.loads(settings)["schedule"]["owner"], owner)
+
+        source = self.scratch / "receipt.json"
+        source.write_text("{}", encoding="utf-8")
+        for command in ("release-event", "notification-event"):
+            with self.subTest(command=command), self.assertRaises(subprocess.CalledProcessError) as failed:
+                self.cli_in_process(command, str(source))
+            self.assertEqual(failed.exception.returncode, 1)
+            self.assertEqual(failed.exception.stdout, "")
+            self.assertIn("receipt fields", failed.exception.stderr)
+
+        self.seed_ticket("Check release", dri=owner, step="Verify the receipt.")
+        source.write_text(json.dumps({
+            "release_id": "sample", "ticket": "T-1", "candidate": "a" * 64, "status": "released",
+            "active": "a" * 64, "at": "2026-11-21T07:42:00Z",
+        }), encoding="utf-8")
+        for _ in range(2):
+            self.assertEqual(self.cli_in_process("release-event", str(source)),
+                             '{"release_id": "sample", "ticket": "T-1", "status": "released", "release_number": 1}\n')
+        with closing(self.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM release_events").fetchone()[0], 1)
 
     def test_project_notification_log_uses_only_scoped_receipts(self):
         app = self.app(portal_reader=True)
@@ -6675,7 +6708,10 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([row["project"] for row in result["items"]], ["OPS", "T"])
 
     def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
+        from taskboard_server.migrations.settings import CREATE_SETTINGS
+
         with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(CREATE_SETTINGS)
             for statement in SCHEMA:
                 db.execute(statement)
             db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Original task', 'Avery', '')")
@@ -16659,6 +16695,8 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(fetch.call_count, 2)
 
     def test_existing_profile_rows_keep_board_edits_during_upgrade(self):
+        from signal_ledger import fixture_ledger
+
         name = "Sam"
         person = self.provider.people[name]
         key = f"raft:human:{person['sub']}"
@@ -16667,7 +16705,8 @@ class TasksServiceTest(BackendTestCase):
         photo = BytesIO()
         Image.new("RGB", (3, 3), "blue").save(photo, format="PNG")
         digest = sha256(photo.getvalue()).hexdigest()
-        with closing(sqlite3.connect(self.database)) as db, db:
+        db = fixture_ledger(self, self.database, historical=True)
+        with db:
             db.execute("""
                 CREATE TABLE board_principals (
                     server_id TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,

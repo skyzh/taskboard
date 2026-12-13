@@ -4,17 +4,24 @@ from argparse import Namespace
 import sqlite3
 
 import tasks_core
+from taskboard_server.migrations.settings import CREATE_SETTINGS
+from tasks_service import prepare
 from tasks_storage import write
 
 
-def fixture_ledger(case, path):
+def fixture_ledger(case, path, *, historical=False):
+    if not historical:
+        prepare(path, None, None, initial_project=("T", "Taskboard"))
     db = sqlite3.connect(path)
     case.addCleanup(db.close)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
-    with write(db):
-        tasks_core.ensure_schema(db)
-        db.execute(tasks_core.BOARD_SETTINGS_SCHEMA)
+    if historical:
+        # These tests install predecessor tables before the first service upgrade.
+        with write(db):
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'board_settings'").fetchone():
+                db.execute(CREATE_SETTINGS)
+            tasks_core.ensure_schema(db)
     return db
 
 

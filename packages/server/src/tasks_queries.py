@@ -3,7 +3,7 @@
 import json
 import re
 from collections import deque
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from functools import cache, partial
@@ -1598,6 +1598,26 @@ class BoardQueries:
             return self.db.execute(ordered, bindings)
         return self.db.execute(ordered + " LIMIT ?", (*bindings, limit + 1)).fetchall()
 
+    def waiting_rows(self, cursor, selector, limit, render):
+        """Resolve aliases in batches and exclude redacted dependencies before counting matches."""
+        folded = selector.removeprefix("@").casefold()
+        rows, items = [], []
+        while len(rows) <= limit and (batch := cursor.fetchmany(100)):
+            recipients = profiles.visible_by_keys(self.db, [row["waiting_on"] for row in batch], self.base)
+            targets = {selector}
+            for key, profile in recipients.items():
+                if any(folded == alias.casefold() for field in ("id", "name", "username")
+                       if (alias := profile.get(field))):
+                    targets.add(key)
+            candidates = [row for row in batch if row["waiting_on"] in targets]
+            if candidates:
+                # A hidden blocker or deleted activity can clear the rendered target.
+                for row, item in zip(candidates, render(candidates), strict=True):
+                    if item["waiting_on"] in targets:
+                        rows.append(row)
+                        items.append(item)
+        return rows, items
+
     def tasks(self, *, state=None, dri=None, waiting_on=None, before=None, limit=20, now=False,
               decided_by=None, search=None, priority_order=False, review_due=None, project=None, tag=None,
               managed_by=None, hide_requests=False, exclude_goals=False, github_url=None, include_knowledge=False,
@@ -1605,7 +1625,7 @@ class BoardQueries:
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
               inbox_ready_at=None, stalled_before=None, ready_order_at=None, legacy_ready_order=False,
               exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
-              states=(), completion_order=False, open_for_feedback=False):
+              states=(), completion_order=False, open_for_feedback=False, waiting_selector=None):
         if ready_order_at is not None:
             at = datetime.fromisoformat(ready_order_at)
             if at.tzinfo is None:
@@ -1762,7 +1782,7 @@ class BoardQueries:
             terms.append("events.id < ?")
             args.append(before)
         snapshot = tasks_storage.read(self.db) if (
-            sqlite_search and answer_projection is not None and not self.db.in_transaction
+            (waiting_selector is not None or (sqlite_search and answer_projection is not None)) and not self.db.in_transaction
         ) else nullcontext()
         with snapshot:
             if sqlite_search and (answer_projection is None or not decision_edits.has_tracked_answers(self.db)):
@@ -1774,9 +1794,27 @@ class BoardQueries:
                 args.append(task_id)
                 filter_search = None
             sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge, include_completion=completion_order)
+            render = partial(
+                self.task_rows, include_report_fields=dri is not None and state in WORK_STATES,
+                include_last_activity=include_last_activity, answer_projection=answer_projection,
+                disclose_answers=disclose_answers,
+            )
+            rendered = None
             if filter_search is None:
                 where = " WHERE " + " AND ".join(terms) if terms else ""
-                if ready_order_at is not None:
+                if waiting_selector is not None:
+                    filtered = sql + where + " AND events.waiting_on IS NOT NULL"
+                    if ready_order_at is not None:
+                        source = closing(self.inbox_ready_rows(
+                            filtered, args, before, None, ready_order_at, legacy_ready_order=legacy_ready_order,
+                        ))
+                    elif isinstance(self.db, tasks_storage.Postgres):
+                        source = self.db.search_cursor(filtered + f" ORDER BY {order}", args)
+                    else:
+                        source = closing(self.db.execute(filtered + f" ORDER BY {order}", args))
+                    with source as cursor:
+                        rows, rendered = self.waiting_rows(cursor, waiting_selector, limit, render)
+                elif ready_order_at is not None:
                     rows = self.inbox_ready_rows(
                         sql + where, args, before, limit, ready_order_at, legacy_ready_order=legacy_ready_order,
                     )
@@ -1787,11 +1825,7 @@ class BoardQueries:
                     terms, args, order, limit, priority_order, filter_search, base_sql=sql,
                     answer_projection=answer_projection, completion_order=completion_order, mark_deleted_activity=True,
                 )
-            include_report_fields = dri is not None and state in WORK_STATES
-            result = page(rows, limit, "event_id", lambda visible: self.task_rows(
-                visible, include_report_fields=include_report_fields, include_last_activity=include_last_activity,
-                answer_projection=answer_projection, disclose_answers=disclose_answers,
-            ))
+            result = page(rows, limit, "event_id", render if rendered is None else lambda _: rendered[:limit])
         if open_for_feedback:
             # A reply can also be the current Ready handoff. Keep its contents on detail only.
             for item in result["items"]:

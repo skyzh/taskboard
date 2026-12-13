@@ -5,6 +5,7 @@ from functools import partial
 import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
+from taskboard_server.migrations.settings import require_sqlite_settings
 from tasks_attachments import BYTE_SCHEMA, METADATA_SCHEMA
 from tasks_goal_review_receipts import upgrade as upgrade_goal_review_receipts
 from tasks_goals import migrate_goal_tickets
@@ -94,10 +95,12 @@ def import_snapshot(path, dsn):
             raise ValueError("The source snapshot has incomplete attachment tables.")
         if source.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("The source snapshot contains a broken reference.")
-        settings = dict(source.execute("SELECT key, value FROM board_settings")) if "board_settings" in tables else {}
+        require_sqlite_settings(source)
+        settings = dict(source.execute("SELECT key, value FROM board_settings"))
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
-        return prepare_postgres(dsn, None, None, finish=partial(copy_snapshot, source, tables, settings))
+        return prepare_postgres(dsn, None, None, snapshot_import=True,
+                                finish=partial(copy_snapshot, source, tables, settings))
 
 
 def copy_snapshot(source, tables, settings, connection):
