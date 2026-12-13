@@ -1,16 +1,12 @@
 import React from 'react'
-import { ChevronDown } from 'lucide-react'
+import Dropdown from './Dropdown.jsx'
 
 export default function ProjectPicker({ projects, value, allProjects, onChange }) {
-  const selected = (allProjects && value === 'all') || projects.some(project => project.prefix === value)
+  const options = projects.map(project => [project.prefix, project.title])
+  if (allProjects) options.unshift(['all', 'All projects'])
   return (
-    <label className="project-switcher embedded-picker">
-      <select aria-label="Project" value={selected ? value : ''} onChange={event => onChange(event.target.value)}>
-        {!selected && <option value="" disabled>Choose project</option>}
-        {allProjects && <option value="all">All projects</option>}
-        {projects.map(project => <option key={project.prefix} value={project.prefix}>{project.title}</option>)}
-      </select>
-      <ChevronDown size={14} aria-hidden="true" focusable="false" />
-    </label>
+    <div className="project-switcher embedded-picker">
+      <Dropdown label="Project" value={value} placeholder="Choose project" options={options} onChange={onChange} />
+    </div>
   )
 }

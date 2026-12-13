@@ -47,16 +47,34 @@ export function useDropdownPosition() {
   return { popupId, trigger, popup, positionPopup }
 }
 
-export default function Dropdown({ label, summary, children }) {
+export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder }) {
   const { popupId, trigger, popup, positionPopup } = useDropdownPosition()
+
+  const search = useRef({ text: '', at: 0 })
+  const selected = options?.find(([id]) => id === value)?.[1] ?? placeholder
+
+  function choose(id) {
+    popup.current.hidePopover()
+    trigger.current.focus({ preventScroll: true })
+    if (id !== value) onChange(id)
+  }
 
   function navigate(event) {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
-    if (!keys.includes(event.key)) return
+    const typing = options && event.key.length === 1 && event.key !== ' ' &&
+      !event.ctrlKey && !event.metaKey && !event.altKey
+    if (!typing && !keys.includes(event.key)) return
     event.preventDefault()
     const panel = popup.current
     if (!panel.matches(':popover-open')) panel.showPopover()
     const choices = [...panel.querySelectorAll('button:enabled, input:enabled')]
+    if (typing) {
+      const at = Date.now()
+      const text = (at - search.current.at < 750 ? search.current.text : '') + event.key.toLowerCase()
+      search.current = { text, at }
+      choices.find(item => item.textContent.toLowerCase().startsWith(text))?.focus()
+      return
+    }
     const index = choices.indexOf(event.target)
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
       : event.key === 'ArrowDown' ? (index + 1) % choices.length : index <= 0 ? choices.length - 1 : index - 1
@@ -65,14 +83,17 @@ export default function Dropdown({ label, summary, children }) {
 
   return <>
     <button type="button" ref={trigger} popoverTarget={popupId} className="queue-status-trigger"
+      aria-label={options ? label + ' · ' + selected : undefined} aria-describedby={describedBy}
       onClick={() => trigger.current.focus({ preventScroll: true })} onKeyDown={navigate}>
-      {label} · {summary}
+      {options ? selected : <>{label} · {summary}</>}
     </button>
     <fieldset ref={popup} id={popupId} popover="auto" className="queue-status-popup"
       onBeforeToggle={event => { if (event.newState === 'open') positionPopup() }}
       onKeyDown={navigate}>
       <legend className="visually-hidden">{label}</legend>
-      {children}
+      {options ? options.map(([id, name]) => (
+        <button type="button" key={id} aria-pressed={id === value} onClick={() => choose(id)}>{name}</button>
+      )) : children}
     </fieldset>
   </>
 }
