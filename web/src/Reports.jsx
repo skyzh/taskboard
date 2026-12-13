@@ -456,26 +456,30 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
   const items = page.error ? null : page.data?.items
   const inbox = teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'
   return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
-    {(items?.length > 0 || page.error || page.pending) && <section className="request-brief reports-needs-you" aria-labelledby="report-question-title">
+    {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
+    {items?.length > 0 && <section className="request-brief reports-needs-you" aria-labelledby="report-question-title">
       <div className="request-brief-heading">
         <h2 id="report-question-title" ref={heading} tabIndex={-1}>
-          Needs you{items?.length > 0 && ` · ${page.data.actionable_count ?? items.length}`}
+          Needs you · {page.data.actionable_count ?? items.length}
         </h2>
         <BoardLink href={projectHref(inbox, project || 'all')}>View all in Inbox</BoardLink>
       </div>
-      {items?.length > 0 ? <ul role="list">{items.map(row => {
+      <ul role="list">{items.map(row => {
         const { item, kind } = row
         return <li key={row.key}>
           <BoardLink href={inboxItemHref(row, project)}>
             <span className="needs-you-task"><MarkdownInline text={questionText(row)} links={false} /></span>
             <span className="needs-you-action">
+              <RequestKind kind={kind === 'request' ? 'ask' : kind} hasChoices={item.choices?.length > 0} />
+              <PriorityCue priority={row.effective_priority} />
               <RequestParticipant identity={kind === 'decision' ? item.requester || item.dri : item.sender}
                 profile={kind === 'decision' ? item.requester_profile || item.dri_profile : item.sender_profile} />
               <span className="ticket-id">{item.task_key || item.key}</span>
+              {row.at && <span className="needs-you-age"><ReportTime at={row.at} linked /></span>}
             </span>
           </BoardLink>
         </li>
-      })}</ul> : <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
+      })}</ul>
     </section>}
     {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl || focus} />}
   </div>
@@ -626,7 +630,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
   const [accessFailure, setAccessFailure] = useState(null)
-  const localRequests = useReportQuestions(project, revision, showNeedsYou && !team, accessAttempt)
+  const localRequests = useReportQuestions(project, revision, showNeedsYou && !team, JSON.stringify([viewer?.id, accessAttempt]))
   const needsYou = sharedRequests || localRequests
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),

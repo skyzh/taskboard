@@ -10,6 +10,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 00:00–06:00 UTC · Wait-link migration.** Revision 0019 moves the wait table and event index into migrations. Check [rollback compatibility](operators/DATABASE-MIGRATIONS.md) on a disposable copy and verify unresolved waits after reopening.
 
+- **December 13, 06:00–12:00 UTC · Needs you.** The three Summary rows use Inbox type, priority and relative age. Keep the section hidden until questions arrive and retain the current list during a refresh in the same scope. Delayed and denied responses were checked in the browser. Verify deployment after review.
+
 - **December 13, 00:00–06:00 UTC · Summary questions.** Needs you shows the first three active questions in Inbox order and the full count. Select View all in Inbox for the remaining questions in the same project scope.
 
 - **December 13, 00:00–06:00 UTC · Sender polling.** After the checked sender upgrade, compare parent and child CPU separately for the same workload. Verify that due reminders, Ready tickets and recovery cues reach the same recipients in the same order. No configuration or schema change is required.
