@@ -55,7 +55,7 @@ demoGoal.linked_work.unshift({
 })
 demoGoal.relationships.unshift({
   id: 'demo-follow-up', direction: 'incoming', kind: 'originated_from', can_edit: false,
-  target: { id: task.id, key: task.key, title: task.title, record_kind: 'ticket', url: 'tickets/' + task.key },
+  target: { id: task.id, key: task.key, title: task.title, record_kind: 'ticket', url: '#task-' + task.key },
 })
 const events = [released, approved, asked, corrected, blocker, opened]
 const counts = { ready: 0, in_progress: 0, parked: 0, human_review: 0 }
@@ -78,7 +78,7 @@ const reportNote = {
 const detail = {
   relationships: [{
     id: 'demo-follow-up', direction: 'outgoing', kind: 'originated_from', can_edit: false,
-    target: { id: 21, key: demoGoal.ticket, title: demoGoal.summary, record_kind: 'goal', url: 'tickets/FLOW-16?view=goal' },
+    target: { id: 21, key: demoGoal.ticket, title: demoGoal.title, record_kind: 'goal', url: '#task-FLOW-16?view=goal&project=FLOW' },
   }],
   task, brief: 'Beacon created this follow-up from goal FLOW-16. Speed up the query without changing which tasks people see or their order.',
   checklist: [], sources, related_tasks: [], workers: [], last_activity: released,

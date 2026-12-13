@@ -116,6 +116,15 @@ async function capture(pageURL, directory) {
         await ticket.waitFor()
         await screenshot('ticket')
 
+        step = 'follow-up to goal and back'
+        const origin = page.locator('.record-relationship-list li').filter({ hasText: 'Originated from' })
+        await origin.getByRole('link', { name: /FLOW-16.*Make Taskboard load faster/ }).click()
+        await page.locator('[aria-label="Goal review history"]').waitFor()
+        await page.getByRole('heading', { name: /Make Taskboard load faster/ }).first().waitFor()
+        const followUp = page.locator('.record-relationship-list li').filter({ hasText: 'Follow-ups' })
+        await followUp.getByRole('link', { name: /T-4779/ }).click()
+        await ticket.waitFor()
+
         step = 'activity bookmark and focus'
         await go('#/activity/events/4')
         await page.locator('li#event-4-log').waitFor()
