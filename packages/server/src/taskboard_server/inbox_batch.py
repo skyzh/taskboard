@@ -521,6 +521,9 @@ class InboxBatchDelivery:
         ticket_only = bool(journal["online_ready"]) if journal is not None and self.online_journal else False
         if journal is None:
             ticket_only = online
+        elif ticket_only and self.sender.idle_gate.status != "idle":
+            # A frozen trial envelope cannot become an ordinary Online wake.
+            eligible = False
         online = online and ticket_only
         ready_order_at, legacy_ready_order = self._ready_order(journal, now)
         selected, items, tip, pending_goal, requires_generic, stalled = self._selected(
@@ -612,7 +615,7 @@ class InboxBatchDelivery:
             nonlocal final_presence, submitted_at
             eligible = direct or (sender.idle_gate.eligible(final=True, status="online") if online
                                   else sender.idle_gate.eligible(final=True, first_sample=lane == "recovery"))
-            if not eligible:
+            if not eligible or (ticket_only and not online and sender.idle_gate.status != "idle"):
                 raise _IdleGateClosed
             if not direct:
                 observed = datetime.fromtimestamp(sender.clock(), timezone.utc).isoformat(timespec="microseconds")

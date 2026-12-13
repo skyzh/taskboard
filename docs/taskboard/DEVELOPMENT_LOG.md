@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 00:00–06:00 UTC · Frontend review.** Before opening the next frontend PR, authors and reviewers should refresh any local copy of the [development skill](../../skills/taskboard-development/SKILL.md) and check that it links to the [Playwright critique](../../CONTRIBUTING.md#critique-the-rendered-interface). Authors record phone and desktop findings in the [PR template](../../.github/pull_request_template.md). Reviewers inspect the captures and [verify fixes](AGENT-STARTUP.md#review-an-exact-revision) before approval.
 
+- **December 13, 00:00–06:00 UTC · Expired Online trials.** After the [managed sender update](NOTIFICATION-LOG.md), confirm an ordinary Online receipt and signed Start. Remove expired trial settings at the next planned update. Preserve pending journals.
+
 - **December 12, 18:00–24:00 UTC · Private trial.** From an updated checkout, [try one ticket offline](SETUP.md#try-one-ticket-offline). Choose an answer and verify that the agent receives a Ready ticket. Existing boards and clients need no changes.
 
 - **December 12, 18:00–24:00 UTC · Managed wakes.** After updating the board-wide sender, operators should [verify the recorded Online or Idle state](NOTIFICATION-LOG.md#check-a-shared-sender-release) against a fresh receipt and Start. Keep the existing journals and settings. No client or schedule change.
