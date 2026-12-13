@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 00:00–06:00 UTC · Reports preview.** Open Needs you to see pending requests. Progress pairs outcomes with next steps. Search All tasks and All goals by title or ID, then open Filters to narrow the list. Team shows one current task per person with more work under each name.
+
 - **December 13, 00:00–06:00 UTC · Reports navigation.** In the four-tab preview, open a compact Needs you row for the full question. After scrolling down, switch tabs and check that the chosen heading is visible below the navigation.
 
 - **December 13, 00:00–06:00 UTC · Attention requests.** Before deploying revision 0018, [rehearse rollback](operators/DATABASE-MIGRATIONS.md) on a disposable ledger. Check both lookup indexes and confirm that requests without keys survive repeated upgrades.

@@ -31,7 +31,7 @@ import PersonalCodex from './PersonalCodex.jsx'
 import Profile from './Profile.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import ReportTasks from './ReportTasks.jsx'
-import Reports, { ReportsHeading, ReportRequests, useNeedsYou } from './Reports.jsx'
+import Reports, { ReportsHeading, ReportRequests, useReportQuestions } from './Reports.jsx'
 import Schedules from './Schedules.jsx'
 import SectionIndex from './SectionIndex.jsx'
 import Resources from './Resources.jsx'
@@ -127,7 +127,7 @@ function useFragment(preview) {
     if (base.startsWith('task-') && params.has('decision-request') && !params.has('history')
       && params.get('view') !== 'progression') anchor = 'ticket-question'
     anchor = teamOverviewAnchor(base) || (['work-log-title', 'queue-heading'].includes(base) ? base : anchor)
-    const targetId = explicitAnchor || (params.get('dri') ? section || 'assignee-title'
+    const targetId = explicitAnchor || (params.get('dri') && params.get('view') !== 'tasks' ? section || 'assignee-title'
       : params.get('search')?.trim() ? 'search-results' : params.has('schedules') ? 'schedules' : section || anchor)
     const teamOverview = board?.route === 'team-overview' || (!board && !params.has('dri')
       && (base === 'team-overview' || teamOverviewAnchor(base)))
@@ -157,7 +157,13 @@ function useFragment(preview) {
         target.focus({ preventScroll: true })
       }
       if (welcome || (['knowledge', 'knowledge-graph'].includes(base) && !explicitAnchor)) window.scrollTo(0, 0)
-      else scrollTarget.scrollIntoView({ block: 'start' })
+      else if (alignReport && pageControls?.matches('[data-report-tabs]')) {
+        // A sticky tab row is already visible even when its content is far above the viewport.
+        const content = target.closest('.reports')
+        const header = document.querySelector('.app-header')
+        if (content) window.scrollBy(0, content.getBoundingClientRect().top - (header?.getBoundingClientRect().bottom || 0)
+          - pageControls.offsetHeight - parseFloat(getComputedStyle(pageControls).marginBottom))
+      } else scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
     if (!waitForSections && revealAnchor()) return
@@ -430,7 +436,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const goalsAvailable = preview || sharedProjectViewsAvailable
   const params = new URLSearchParams(taskContext ?? fragment)
   const logFilters = notificationLogFilters(fragment)
-  const owner = params.get('dri')
+  const owner = reportTasks ? null : params.get('dri')
   const knowledgeFilters = taskAnchor === 'knowledge' ? new URLSearchParams(taskContext) : null
   const knowledgeOrder = !preview && knowledgeFilters?.get('order') === 'updated' ? 'updated' : ''
   const requestedAreaOrder = knowledgeFilters?.get('area-order')
@@ -690,7 +696,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   }[activeChild]
   const fourTabs = briefing && view === 'reports' && activeTab === 'reports' && !detailView
   const showRequests = fourTabs && verified && !projectsPending && !projectUnavailable && !scopePending && !unavailableProjectView
-  const sharedRequests = useNeedsYou(projectRead, revision, showRequests, session.data?.actor?.id)
+  const sharedRequests = useReportQuestions(projectRead, revision, showRequests, session.data?.actor?.id)
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
@@ -915,11 +921,11 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
             : home ? <section className="reports" aria-labelledby="reports">
-              <div className="page-heading"><h1 id="reports">Progress</h1></div>
+              <div className="page-heading"><h1 id="reports" tabIndex={-1}>Progress</h1></div>
               <TeamBriefing key={teamOverviewScope} mode="home" revision={revision} project={projectRead} projects={visibleProjects} />
             </section>
             : reportTasks ? <ReportTasks overview={overview.data} project={projectRead} revision={revision} params={reportsParams}
-              navigation={historyNavigation} onFilter={next => writeFilterFragment(next, false)} />
+              navigation={historyNavigation} onFilter={writeFilterFragment} />
             : showWaitDependencies
               ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
               : showAgentManagement
@@ -927,7 +933,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 sharedRead={sharedProjectViewsAvailable}
                 selectedAgent={reportsParams.get('agent')}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
-              : showGoals ? <Goals allLabel={fourTabs} key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
+              : showGoals ? <Goals allLabel={fourTabs} query={reportsParams.get('goal_q')} health={reportsParams.get('health')} key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
                 goalId={goalKey} legacy={legacyGoal} ticket={goalTicket} agent={goalAgent} from={goalSummaryView} watchingOnly={reportsParams.get('watching') !== 'false'} revision={revision}
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />

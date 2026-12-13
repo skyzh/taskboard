@@ -81,7 +81,7 @@ def read(board, project, at, *, can_answer, enrollments=None, roster=None):
         current += " AND tasks.project_prefix = ?"
         args = (*args, project)
     result = {"observed_at": at, "project": project, "partial": False,
-              "decisions": [], "questions": [], "timed": [], "conditional": [], "owners": [], "actions": []}
+              "urgent": [], "decisions": [], "questions": [], "timed": [], "conditional": [], "owners": [], "actions": []}
     if project is not None and projects.archived_at(board.db, project) is not None:
         return result
 
@@ -155,6 +155,16 @@ def read(board, project, at, *, can_answer, enrollments=None, roster=None):
     sections = ("decisions", "questions", "timed", "conditional")
     owner_keys = {item["owner"] for section in sections for item in result[section] if item["owner"]}
     owner_keys.update(ordered[:MAX_OWNERS])
+    # Select High work before the per-owner and action limits. Goals have their own risk view.
+    urgent = board.db.execute(current + """
+        AND tasks.priority = 'high' AND events.state IN ('ready', 'in_progress')
+        AND NOT EXISTS (SELECT 1 FROM task_goals WHERE task_id = tasks.id AND retired = 0)
+        ORDER BY events.id DESC LIMIT ?
+        """, (*args, MAX_SECTION + 1)).fetchall()
+    if len(urgent) > MAX_SECTION:
+        result["partial"] = True
+        urgent = urgent[:MAX_SECTION]
+    owner_keys.update(row["dri"] for row in urgent if row["dri"])
     people = profiles.visible_by_keys(board.db, owner_keys, board.base)
     for section in sections:
         for item in result[section]:
@@ -162,6 +172,8 @@ def read(board, project, at, *, can_answer, enrollments=None, roster=None):
     deleted = deletions.deleted_ids(board.db, (
         row["event_id"] for owner in ordered[:MAX_OWNERS] for row in lanes[owner]
     ))
+
+    deleted.update(deletions.deleted_ids(board.db, (row["event_id"] for row in urgent)))
 
     def action(row, first):
         key, owner = projects.row_reference(row), row["dri"]
@@ -186,6 +198,7 @@ def read(board, project, at, *, can_answer, enrollments=None, roster=None):
                 "step": step, "ready_since": row["at"] if ready else None,
                 "reason": " · ".join(reasons), **links, "order_unset": first and ties[ranks[owner]] > 1}
 
+    result["urgent"] = [{**action(row, False), "stage": row["state"]} for row in urgent]
     for owner in ordered[:MAX_OWNERS]:
         rows = lanes[owner]
         head = action(rows[0], True)
