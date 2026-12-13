@@ -571,7 +571,10 @@ class TasksTest(unittest.TestCase):
         board = TasksServiceTest()
         self.addCleanup(board.doCleanups)
         board.setUp()
+        from taskboard_server.migrations.settings import CREATE_SETTINGS
+
         with closing(sqlite3.connect(board.database)) as db, db:
+            db.execute(CREATE_SETTINGS)
             db.executescript(
                 """
                 CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, dri TEXT, brief TEXT);
