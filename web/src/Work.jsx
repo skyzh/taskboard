@@ -1,6 +1,6 @@
 import TicketSources from './TicketSources.jsx'
 import TicketAttachments from './TicketAttachments.jsx'
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
@@ -46,54 +46,14 @@ import { projectFilters, projectHref } from './projectScope.js'
 import { groupWatcherActivity } from './watcherActivity.js'
 import PriorityCue from './PriorityCue.jsx'
 
+import { useDropdownPosition } from './Dropdown.jsx'
+
 const ownerOptionPrefix = 'owner:'
 const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'kanban', label: 'Kanban' }]
 const activityPageOptions = { limit: 100, moreLimit: 20 }
 
 function QueueStatusOptions({ selected, onChange, status, workFilter, onClearWorkFilter, closedAvailable, counts }) {
-  const popupId = useId()
-  const trigger = useRef(null)
-  const popup = useRef(null)
-  const positionPopup = useCallback(() => {
-    const panel = popup.current
-    const anchor = trigger.current.getBoundingClientRect()
-    const viewport = window.visualViewport
-    const { clientHeight, clientWidth } = document.documentElement
-    const top = viewport?.offsetTop ?? 0
-    const left = viewport?.offsetLeft ?? 0
-    const right = left + (viewport?.width ?? clientWidth)
-    const bottom = top + (viewport?.height ?? clientHeight)
-    const edge = 8
-    const gap = 4
-    const width = Math.min(Math.max(anchor.width, 216), right - left - edge * 2)
-    const above = anchor.top - top - edge - gap
-    const below = bottom - anchor.bottom - edge - gap
-    const openAbove = below < 384 && above > below
-    const start = getComputedStyle(trigger.current).direction === 'rtl' ? anchor.right - width : anchor.left
-    Object.assign(panel.style, {
-      left: `${Math.max(left + edge, Math.min(start, right - width - edge))}px`,
-      top: openAbove ? 'auto' : `${anchor.bottom + gap}px`,
-      bottom: openAbove ? `${clientHeight - anchor.top + gap}px` : 'auto',
-      width: `${width}px`,
-    })
-    panel.style.setProperty('--available-height', `${Math.max(0, openAbove ? above : below)}px`)
-  }, [])
-  useEffect(() => {
-    function reposition() {
-      if (popup.current?.matches(':popover-open')) positionPopup()
-    }
-    const viewport = window.visualViewport
-    window.addEventListener('scroll', reposition, { passive: true })
-    window.addEventListener('resize', reposition)
-    viewport?.addEventListener('scroll', reposition, { passive: true })
-    viewport?.addEventListener('resize', reposition)
-    return () => {
-      window.removeEventListener('scroll', reposition)
-      window.removeEventListener('resize', reposition)
-      viewport?.removeEventListener('scroll', reposition)
-      viewport?.removeEventListener('resize', reposition)
-    }
-  }, [positionPopup])
+  const { popupId, trigger, popup, positionPopup } = useDropdownPosition()
   const label = [status || 'All statuses', workFilter].filter(Boolean).join(' · ')
   return <div className="queue-status-filter">
     <span>Status</span>

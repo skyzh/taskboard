@@ -944,7 +944,7 @@ select option:disabled { color: GrayText; }
   font-weight: var(--weight-emphasis);
   cursor: pointer;
 }
-.project-scope-bar .project-switcher select {
+.project-scope-bar .project-switcher .queue-status-trigger {
   block-size: var(--page-picker-height);
   block-size: max(var(--page-picker-height), calc(1lh + .8rem));
   min-block-size: var(--page-picker-height);
@@ -1048,6 +1048,7 @@ button:disabled { opacity: .57; }
 }
 .queue-status-popup > button {
   width: 100%;
+  overflow-wrap: anywhere;
   border-color: transparent;
   text-align: start;
 }
@@ -1569,7 +1570,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .settings-navigation { display: none; }
   .settings-section-picker { display: grid; gap: .25rem; }
-  .settings-section-picker select { max-inline-size: 100%; }
+  .settings-section-picker .queue-status-trigger { max-inline-size: 100%; }
 }
 .permission-settings h3 { margin-block: .65rem .2rem; }
 .permission-list { margin: .2rem 0 .8rem; }
@@ -1669,7 +1670,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
   margin-top: .45rem;
   font-size: .88rem;
 }
-.settings-preference select { max-inline-size: 100%; }
+.settings-preference :is(select, .queue-status-trigger) { max-inline-size: 100%; }
 .settings-welcome-banner {
   display: inline-flex;
   align-items: center;
@@ -1957,7 +1958,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
     white-space: nowrap;
   }
   .queue-toolbar { display: flex; align-items: center; gap: .35rem; margin-block: .65rem .5rem; }
-  .project-switcher select { height: 2.75rem; }
+  .project-switcher .queue-status-trigger { height: 2.75rem; }
   .queue-toolbar .queue-layout { margin: 0; }
   .queue-filter-toggle { display: inline-block; margin-inline-start: auto; min-height: 2.75rem; min-width: 2.75rem; white-space: nowrap; }
   .queue-filter-toggle[data-status="true"] {

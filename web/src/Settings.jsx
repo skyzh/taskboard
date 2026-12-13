@@ -1,3 +1,4 @@
+import Dropdown from './Dropdown.jsx'
 import React, { useContext, useId } from 'react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import AskDestinationSettings from './AskDestinationSettings.jsx'
@@ -41,14 +42,11 @@ export function AppearanceSettings({ theme, timeZonePreference, chooseTimeZone, 
           ))}
         </div>
       </fieldset>
-      <label className="settings-preference">
-        Display time zone
-        <select value={timeZonePreference ?? ''} onChange={event => chooseTimeZone(event.target.value)}
-          aria-describedby={usesBrowserZone ? browserZoneId : undefined}>
-          <option value="">Browser time zone</option>
-          {timeZones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
-        </select>
-      </label>
+      <div className="settings-preference">Display time zone
+        <Dropdown label="Display time zone" value={timeZonePreference ?? ''} onChange={chooseTimeZone}
+          describedBy={usesBrowserZone ? browserZoneId : undefined}
+          options={[['', 'Browser time zone'], ...timeZones.map(zone => [zone, zone])]} />
+      </div>
       {usesBrowserZone && <p className="settings-browser-zone" id={browserZoneId}>{browserTimeZone}</p>}
       {children}
     </section>
@@ -130,12 +128,10 @@ function SettingsContent({
     stampProjects.length > 0 && ['stamp-reviews', 'Stamp reviews', requested === 'stamp-reviews' &&
       <section className="panel settings-panel" aria-labelledby="stamp-reviews-heading">
         <h2 id="stamp-reviews-heading" tabIndex={-1}>Stamp reviews</h2>
-        <label className="settings-preference">Project for Stamp reviews
-          <select value={stampProject} onChange={event => navigateSection('stamp-reviews', event.currentTarget.value)}>
-            <option value="">Choose a project</option>
-            {stampProjects.map(item => <option key={item.prefix} value={item.prefix}>{item.title}</option>)}
-          </select>
-        </label>
+        <div className="settings-preference">Project for Stamp reviews
+          <Dropdown label="Project for Stamp reviews" value={stampProject} onChange={value => navigateSection('stamp-reviews', value)}
+            options={[['', 'Choose a project'], ...stampProjects.map(item => [item.prefix, item.title])]} />
+        </div>
         {stampProject && <StampIntegration key={stampProject} project={stampProject} revision={revision} />}
       </section>],
     canEdit && project && ['agent-prompts', 'Agent prompts',
@@ -181,11 +177,10 @@ function SettingsContent({
               {...(board && { state: { reveal: false } })}><NavigationLabel>{label}</NavigationLabel></NavigationLink></li>
           ))}</ul>
         </nav>
-        <label className="settings-section-picker">Settings section
-          <select value={active} onChange={event => navigateSection(event.currentTarget.value)}>
-            {sections.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>
+        <div className="settings-section-picker">Settings section
+          <Dropdown label="Settings section" value={active} onChange={navigateSection}
+            options={sections.map(([id, label]) => [id, label])} />
+        </div>
         <div className="settings-panels">
           {sections.map(([id, , panel]) => <PageRefreshRegistration.Provider key={id} value={id === active ? trackRefresh : null}>
             <div hidden={id !== active}>{panel}</div>

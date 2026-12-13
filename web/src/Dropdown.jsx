@@ -1,0 +1,99 @@
+import React, { useCallback, useEffect, useId, useRef } from 'react'
+
+export function useDropdownPosition() {
+  const popupId = useId()
+  const trigger = useRef(null)
+  const popup = useRef(null)
+  const positionPopup = useCallback(() => {
+    const panel = popup.current
+    const anchor = trigger.current.getBoundingClientRect()
+    const viewport = window.visualViewport
+    const { clientHeight, clientWidth } = document.documentElement
+    const top = viewport?.offsetTop ?? 0
+    const left = viewport?.offsetLeft ?? 0
+    const right = left + (viewport?.width ?? clientWidth)
+    const bottom = top + (viewport?.height ?? clientHeight)
+    const edge = 8
+    const gap = 4
+    const width = Math.min(Math.max(anchor.width, 216), right - left - edge * 2)
+    const above = anchor.top - top - edge - gap
+    const below = bottom - anchor.bottom - edge - gap
+    const openAbove = below < 384 && above > below
+    const start = getComputedStyle(trigger.current).direction === 'rtl' ? anchor.right - width : anchor.left
+    Object.assign(panel.style, {
+      left: `${Math.max(left + edge, Math.min(start, right - width - edge))}px`,
+      top: openAbove ? 'auto' : `${anchor.bottom + gap}px`,
+      bottom: openAbove ? `${clientHeight - anchor.top + gap}px` : 'auto',
+      width: `${width}px`,
+    })
+    panel.style.setProperty('--available-height', `${Math.max(0, openAbove ? above : below)}px`)
+  }, [])
+  useEffect(() => {
+    function reposition() {
+      if (popup.current?.matches(':popover-open')) positionPopup()
+    }
+    const viewport = window.visualViewport
+    window.addEventListener('scroll', reposition, { passive: true })
+    window.addEventListener('resize', reposition)
+    viewport?.addEventListener('scroll', reposition, { passive: true })
+    viewport?.addEventListener('resize', reposition)
+    return () => {
+      window.removeEventListener('scroll', reposition)
+      window.removeEventListener('resize', reposition)
+      viewport?.removeEventListener('scroll', reposition)
+      viewport?.removeEventListener('resize', reposition)
+    }
+  }, [positionPopup])
+  return { popupId, trigger, popup, positionPopup }
+}
+
+export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder }) {
+  const { popupId, trigger, popup, positionPopup } = useDropdownPosition()
+
+  const search = useRef({ text: '', at: 0 })
+  const selected = options?.find(([id]) => id === value)?.[1] ?? placeholder
+
+  function choose(id) {
+    popup.current.hidePopover()
+    trigger.current.focus({ preventScroll: true })
+    if (id !== value) onChange(id)
+  }
+
+  function navigate(event) {
+    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
+    const typing = options && event.key.length === 1 && event.key !== ' ' &&
+      !event.ctrlKey && !event.metaKey && !event.altKey
+    if (!typing && !keys.includes(event.key)) return
+    event.preventDefault()
+    const panel = popup.current
+    if (!panel.matches(':popover-open')) panel.showPopover()
+    const choices = [...panel.querySelectorAll('button:enabled, input:enabled')]
+    if (typing) {
+      const at = Date.now()
+      const text = (at - search.current.at < 750 ? search.current.text : '') + event.key.toLowerCase()
+      search.current = { text, at }
+      choices.find(item => item.textContent.toLowerCase().startsWith(text))?.focus()
+      return
+    }
+    const index = choices.indexOf(event.target)
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
+      : event.key === 'ArrowDown' ? (index + 1) % choices.length : index <= 0 ? choices.length - 1 : index - 1
+    choices[next]?.focus()
+  }
+
+  return <>
+    <button type="button" ref={trigger} popoverTarget={popupId} className="queue-status-trigger"
+      aria-label={options ? label + ' · ' + selected : undefined} aria-describedby={describedBy}
+      onClick={() => trigger.current.focus({ preventScroll: true })} onKeyDown={navigate}>
+      {options ? selected : <>{label} · {summary}</>}
+    </button>
+    <fieldset ref={popup} id={popupId} popover="auto" className="queue-status-popup"
+      onBeforeToggle={event => { if (event.newState === 'open') positionPopup() }}
+      onKeyDown={navigate}>
+      <legend className="visually-hidden">{label}</legend>
+      {options ? options.map(([id, name]) => (
+        <button type="button" key={id} aria-pressed={id === value} onClick={() => choose(id)}>{name}</button>
+      )) : children}
+    </fieldset>
+  </>
+}
