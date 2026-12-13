@@ -45,6 +45,22 @@ class ProjectDRIRemovalTest(service.BackendTestCase):
             "principal": preview["principal"], "destination": destination, "preview": preview["preview"],
         }, **kwargs)
 
+    def test_builtin_watcher_can_be_removed_but_cannot_receive_work(self):
+        import tasks_extensions as extensions
+        import json
+
+        self.open_board(project_extensions=extensions.configuration(json.dumps({"T": {extensions.EVENTS: {
+            "repository": "example/board", "merge": {"notify_dri": True},
+        }}})))
+        watcher = "watcher:T:github-events"
+        ticket = self.create(self.agent, "Keep this assignment")
+        preview = self.preview()
+        self.assertNotIn(watcher, [row["id"] for row in preview["destinations"]])
+        self.remove(preview, watcher, status=400)
+        self.assertEqual(self.ticket(ticket)["dri"], self.principal)
+        self.remove(self.preview(watcher))
+        self.preview(watcher, status=404)
+
     def test_reassignment_preserves_other_projects_waits_and_history(self):
         self.open_board()
         self.board.cli("register-project", "OPS", "Other project", "--dri", self.principal)

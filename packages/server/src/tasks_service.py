@@ -1417,7 +1417,7 @@ def create_app(
 
     def require_person(key, kind=None, task_id=None, *, project=None):
         person = profiles.get(db(), key)
-        if person is None or (kind is not None and person["kind"] != kind):
+        if person is None or key.startswith("watcher:") or (kind is not None and person["kind"] != kind):
             raise RequestError("Choose a known assignee who has signed in to this board.", 404)
         if task_id is not None:
             project = require_visible_task(db(), task_id)
@@ -3794,13 +3794,14 @@ def create_app(
             affected, events = project_dri_removal.assignments(connection, project, principal)
             active_runs = project_dri_removal.active_worker_runs(connection, project, principal)
             key = project_dri_removal.preview(project, principal, affected, events, active_runs)
-            destinations = [row for identifier, row in agents.items() if identifier != principal]
+            destinations = {identifier: row for identifier, row in agents.items()
+                            if identifier != principal and not identifier.startswith("watcher:")}
             if not write:
                 return {"project": project, "principal": principal, "assignments": affected,
-                        "active_worker_runs": active_runs, "destinations": destinations, "preview": key}
+                        "active_worker_runs": active_runs, "destinations": list(destinations.values()), "preview": key}
             if key != preview_key:
                 raise RequestError("The affected assignments have changed. Review the removal preview again.", 409)
-            if destination is not None and (destination == principal or destination not in agents):
+            if destination is not None and destination not in destinations:
                 raise RequestError("Choose a different eligible DRI in this project.", 400)
             if blocked := next((item for item in affected if "blocker" in item), None):
                 raise RequestError(f"{blocked['key']}: {blocked['blocker']}", 409)
@@ -9439,7 +9440,8 @@ def create_app(
         term = text(data, "query", optional=True, maximum=100) or ""
         limit = paging["limit"]
         project = project_filter(data, use_default=True)
-        scope = ""
+        # Built-in watchers keep attribution but cannot pick up assigned work.
+        scope = " AND board_principals.ledger_key NOT LIKE 'watcher:%'"
         subjects = []
         connection = db()
         if project == projects.DEFAULT and project_roster is not None:
@@ -10111,6 +10113,8 @@ def create_app(
                                          watcher=None if actions is not None else actor["ledger_key"])
             if recorded:
                 ledger.bump_revision(connection)
+            elif not extensions.already_recorded(connection, number, source, f"merged:{commit}"):
+                raise RequestError("The GitHub watcher is unavailable for this project.", 409)
         status = "recorded" if recorded else "already recorded"
         return {"receipt": f"{projects.row_reference(task)} · Pull request merge {status}"}
 
