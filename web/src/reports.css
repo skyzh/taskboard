@@ -145,7 +145,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.report-project-links .brand-mark { width: 1.25rem; height: 1.25rem; }
+.report-project-links strong { align-self: center; overflow-wrap: anywhere; }
 .report-project-mark {
   display: grid;
   place-items: center;
@@ -166,7 +166,7 @@
 .report-project-mark[data-kind="github"] { --project-mark: url('./project-marks/github.svg'); }
 .report-project-mark[data-kind="stamp"] { --project-mark: url('./project-marks/stamp.svg'); }
 @media (max-width: 44rem) {
-  .report-project-links { display: grid; gap: 0; }
+  .report-project-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
   .report-project-links a { width: 100%; }
 }
 .reports-welcome {

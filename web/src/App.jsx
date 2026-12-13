@@ -1054,7 +1054,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             </>
           )}
           {activeTab === 'reports' && !projectsPending && !projectUnavailable && !unavailableProjectView &&
-            <ReportFooter project={projectRead} revision={revision} />}
+            <ReportFooter project={projectRead} projects={visibleProjects} revision={revision} />}
           </>}
         </div>
       </main>

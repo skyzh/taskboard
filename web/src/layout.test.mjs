@@ -617,3 +617,28 @@ test('only a signed source editor can add the first ticket source', () => {
     assert.equal(markup.includes('Sources · 0'), visible, kind)
   }
 })
+
+test('Reports resolves footer links for the selected project or each visible project in both layouts', () => {
+  for (const briefing of ['true', 'false']) {
+    const reads = []
+    const readResource = path => {
+      if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+      if (path === '/projects') return { data: { items: [
+        { prefix: 'T', title: 'Taskboard' }, { prefix: 'S', title: 'Support' }, { prefix: 'E', title: 'Empty' },
+      ] } }
+      if (!path?.endsWith('/links')) return {}
+      reads.push(path)
+      const prefix = path.split('/')[2]
+      return { data: { links: prefix === 'E' ? [] : [{ kind: 'raft', url: 'https://example.org/' + prefix }] } }
+    }
+    const all = render('', { briefing, readResource })
+    assert.deepEqual(reads, ['/projects/T/links', '/projects/S/links', '/projects/E/links'])
+    assert.match(all, /Project links for Taskboard.*href="https:\/\/example.org\/T".*Project links for Support.*href="https:\/\/example.org\/S"/)
+    assert.doesNotMatch(all, /Project links for Empty/)
+    reads.length = 0
+    const scoped = render('#reports?project=S', { briefing, readResource })
+    assert.deepEqual(reads, ['/projects/S/links'])
+    assert.match(scoped, /href="https:\/\/example.org\/S"/)
+    assert.doesNotMatch(scoped, /href="https:\/\/example.org\/T"/)
+  }
+})
