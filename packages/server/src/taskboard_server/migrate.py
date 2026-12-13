@@ -189,18 +189,23 @@ def postgres_engine(dsn):
     return create_engine("postgresql+psycopg://", creator=lambda: Postgres.connect(dsn), poolclass=NullPool)
 
 
-def prepare_connection(connection, *, initialize, snapshot_import=False, timing=None):
+def prepare_connection(connection, *, timing=None):
     if connection.dialect.name == "sqlite":
         with startup_phase(timing, "begin_wait"):
             connection.exec_driver_sql("BEGIN IMMEDIATE")
             if timing is not None:
                 timing.locked_since = perf_counter_ns()
+    else:
+        connection.exec_driver_sql(
+            "SELECT pg_advisory_xact_lock(hashtext(current_database()), hashtext(current_schema()))"
+        )
+
+
+def bootstrap_ledger(connection, *, initialize, snapshot_import):
+    if connection.dialect.name == "sqlite":
         if initialize:
             bootstrap_settings(connection)
         return
-    connection.exec_driver_sql(
-        "SELECT pg_advisory_xact_lock(hashtext(current_database()), hashtext(current_schema()))"
-    )
     if initialize:
         bootstrap_settings(connection, snapshot_import=snapshot_import)
         connection.exec_driver_sql("""
@@ -305,6 +310,9 @@ def migration_config(connection, scripts, version_table):
 def migration_receipt(connection):
     config = migration_config(connection, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
     recorded = MigrationContext.configure(connection, opts={"version_table": SCHEMA_REVISION_TABLE}).get_current_revision()
+    # Validate before startup can silently recreate an empty merge queue.
+    if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
+        require_merge_queue_index(connection)
     return config, recorded
 
 
@@ -324,6 +332,17 @@ def index_definition(connection, table, name, *, unique=False):
           AND indexes.indisvalid AND indexes.indisready AND indexes.indisunique = :unique_index
     """), parameters).scalar()
     return definition.partition(" USING ")[2] if definition else None
+
+
+def require_merge_queue_index(connection):
+    expected = (
+        "CREATE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id DESC)"
+        if connection.dialect.name == "sqlite" else "btree (task_id, submission_event_id DESC)"
+    )
+    if index_definition(connection, "merge_candidates", "merge_candidates_latest") != expected:
+        if not inspect(connection).has_table("merge_candidates"):
+            raise ValueError("Taskboard is missing merge_candidates. Restore a verified backup before startup.")
+        raise ValueError("Taskboard requires the exact merge_candidates_latest index.")
 
 
 def require_current_events_index(connection):
@@ -638,9 +657,9 @@ def revision_report(connection):
 @contextmanager
 def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
-        prepare_connection(connection, initialize=prepare is not None, snapshot_import=snapshot_import,
-                           timing=timing)
+        prepare_connection(connection, timing=timing)
         config, current = migration_receipt(connection)
+        bootstrap_ledger(connection, initialize=prepare is not None, snapshot_import=snapshot_import)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
             if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
