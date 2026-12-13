@@ -5,6 +5,14 @@ from urllib.parse import urlencode
 
 
 KINDS = ("related_to", "supported_by", "originated_from", "part_of", "depends_on")
+# Goal owners manage contributions through the Goal work endpoint only.
+CONTRIBUTION = "contributes_to"
+GOAL_WORK_SQL = """
+    SELECT goal.goal_id, edge.source, CAST(substr(edge.source, 6) AS BIGINT) AS task_id
+    FROM goal_outcomes AS goal JOIN task_relationships AS edge
+      ON edge.target = COALESCE('task:' || goal.legacy_task_id, 'goal:' || goal.goal_id)
+    WHERE edge.kind = 'contributes_to'
+"""
 FIELDS = {"target_id", "relationship_id", "kind"}
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS task_relationships (
@@ -83,7 +91,7 @@ def edit(db, relationship_id, target, kind):
 def present(row, selected, other, base):
     outgoing = row["source"] == selected.identity
     return {"id": row["id"], "kind": row["kind"], "direction": "outgoing" if outgoing else "incoming",
-            "target": other.public(base), "can_edit": outgoing and selected.editable}
+            "target": other.public(base), "can_edit": outgoing and selected.editable and row["kind"] != CONTRIBUTION}
 
 
 def creates_cycle(db, source, target):

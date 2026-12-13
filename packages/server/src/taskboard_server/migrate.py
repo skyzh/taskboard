@@ -42,6 +42,7 @@ CORE_INDEXES = "0016_core_indexes"
 TASKNOTE_SNAPSHOTS = "0017_tasknote_snapshots"
 ATTENTION_INDEXES = "0018_attention_indexes"
 ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
+GOAL_RELATIONSHIPS = "0020_goal_relationships"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -339,24 +340,39 @@ def require_tasks_dri_index(connection):
         raise ValueError("Taskboard revision 0007 requires the exact tasks_dri index.")
 
 
-def require_relationship_kinds(connection):
+def require_relationship_kinds(connection, *, contributions=False):
     """Recognize only the expanded kind constraint from the next release."""
     kinds = ("related_to", "supported_by", "originated_from", "part_of", "depends_on")
+    expanded = (*kinds, "contributes_to")
+    allowed = (expanded,) if contributions else (kinds, expanded)
     if connection.dialect.name == "sqlite":
         definition = connection.exec_driver_sql(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'task_relationships'"
         ).scalar()
-        valid = definition and f"CHECK (kind IN {kinds})" in definition
+        valid = definition and any(f"CHECK (kind IN {options})" in definition for options in allowed)
     else:
         definition = connection.exec_driver_sql("""
             SELECT pg_get_constraintdef(oid) FROM pg_constraint
             WHERE conrelid = to_regclass('task_relationships') AND conname = 'task_relationships_kind_check'
               AND contype = 'c' AND convalidated
         """).scalar()
-        values = ", ".join(f"'{kind}'::text" for kind in kinds)
-        valid = definition == f"CHECK ((kind = ANY (ARRAY[{values}])))"
+        options = (", ".join(f"'{kind}'::text" for kind in group) for group in allowed)
+        valid = any(definition == f"CHECK ((kind = ANY (ARRAY[{values}])))" for values in options)
     if not valid:
         raise ValueError("Taskboard revision 0008 requires the expanded relationship kinds.")
+
+
+def require_goal_relationships(connection):
+    require_relationship_kinds(connection, contributions=True)
+    expected = (
+        "CREATE UNIQUE INDEX goal_contributions ON task_relationships (source, target) WHERE kind = 'contributes_to'"
+        if connection.dialect.name == "sqlite"
+        else "btree (source, target) WHERE (kind = 'contributes_to'::text)"
+    )
+    if index_definition(connection, "task_relationships", "goal_contributions", unique=True) != expected:
+        raise ValueError("Taskboard revision 0020 requires the exact goal_contributions index.")
+    if inspect(connection).has_table("goal_outcome_work"):
+        raise ValueError("Taskboard revision 0020 cannot retain a separate Goal work table.")
 
 
 def require_events_action_index(connection):
@@ -582,15 +598,18 @@ def recognize_through_snapshots(connection, recorded):
 
 
 def schema_report(connection, config, recorded):
-    has_attention = recorded in (ATTENTION_INDEXES, ATTENTION_WAIT_LINKS)
+    has_attention = recorded in (ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
     predecessor = TASKNOTE_SNAPSHOTS if has_attention else recorded
     recognized = recognize_through_snapshots(connection, predecessor)
     if has_attention and recognized == TASKNOTE_SNAPSHOTS:
         require_attention_indexes(connection)
         recognized = ATTENTION_INDEXES
-        if recorded == ATTENTION_WAIT_LINKS:
+        if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
             require_wait_links(connection)
             recognized = ATTENTION_WAIT_LINKS
+        if recorded == GOAL_RELATIONSHIPS:
+            require_goal_relationships(connection)
+            recognized = GOAL_RELATIONSHIPS
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -613,7 +632,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
         config, current = migration_receipt(connection)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
-            if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS):
+            if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
                 require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)

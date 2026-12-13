@@ -25,9 +25,17 @@ function RecordLink({ node }) {
   </BoardLink>
 }
 
-export function recordRelationshipRows(record) {
-  return [...(record?.relationships || []), ...(record?.peer_relationships || [])].map(relationship => {
+// Older responses can have only the Goal projection. Prefer its local
+// navigation and progress when the same ticket also has a stored edge.
+export function recordRelationshipRows(record, projections = []) {
+  const pending = new Map(projections.map(row => [row.ticketKey || row.node.key, row]))
+  const rows = [...(record?.relationships || []), ...(record?.peer_relationships || [])].map(relationship => {
     const { direction, kind, target } = relationship
+    if (kind === 'contributes_to' && pending.has(target.key)) {
+      const row = pending.get(target.key)
+      pending.delete(target.key)
+      return { ...row, node: { ...row.node, id: target.id }, relationshipId: relationship.id }
+    }
     const incoming = direction === 'incoming'
     const [forward, reverse] = relationshipLabels[kind] || manualKinds.related_to
     return {
@@ -36,6 +44,7 @@ export function recordRelationshipRows(record) {
       relationshipId: kind === 'peer_request' ? undefined : relationship.id,
     }
   })
+  return [...rows, ...pending.values()]
 }
 
 export function DetailRelationships(props) {
@@ -116,11 +125,9 @@ export function useTicketRelationships(record, enabled, revision) {
     }
   })
   const knowledgeKeys = new Set(entries.map(({ node }) => node.key))
-  const manual = recordRelationshipRows(record)
-  const manualIds = new Set(manual.map(({ node }) => String(node.id)))
-  const related = (record?.related_tasks || []).filter(node => !knowledgeKeys.has(node.key) && !manualIds.has(String(node.id)))
-    .map(node => ({ label: 'Related to', reverseLabel: 'Related to', node, legacy: true }))
   const goals = (record?.linked_goals || []).map(goal => ({
+    directed: true,
+    ticketKey: goal.ticket || goal.legacy_ticket,
     label: 'Contributes to',
     reverseLabel: 'Linked work',
     node: {
@@ -130,8 +137,12 @@ export function useTicketRelationships(record, enabled, revision) {
       type: 'goal',
     },
   }))
+  const manual = recordRelationshipRows(record, goals)
+  const manualIds = new Set(manual.map(({ node }) => String(node.id)))
+  const related = (record?.related_tasks || []).filter(node => !knowledgeKeys.has(node.key) && !manualIds.has(String(node.id)))
+    .map(node => ({ label: 'Related to', reverseLabel: 'Related to', node, legacy: true }))
   return {
-    relationships: [...waits, ...manual, ...related, ...entries, ...goals],
+    relationships: [...waits, ...manual, ...related, ...entries],
     ready: !enabled || Boolean(dependencies.data && knowledge.data),
     status: enabled && <>
       <ResourceStatus resource={dependencies} label="dependencies" />

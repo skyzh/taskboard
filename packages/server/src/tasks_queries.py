@@ -30,6 +30,7 @@ import tasks_knowledge as knowledge
 import tasks_maintenance as maintenance
 import tasks_profiles as profiles
 import tasks_projects as projects
+import tasks_relationships as relationships
 import tasks_ring1 as ring1
 import tasks_peer_asks as peer_asks
 import tasks_recurring as recurring
@@ -580,7 +581,7 @@ class BoardQueries:
         if self.principal is None:
             scope += " AND state <> 'human_review'"
         if goal_id is not None:
-            scope += " AND id IN (SELECT task_id FROM goal_outcome_work WHERE goal_id = ?)"
+            scope += f" AND id IN (SELECT task_id FROM ({relationships.GOAL_WORK_SQL}) AS work WHERE goal_id = ?)"
             bindings = (*bindings, goal_id)
         if focal is not None:
             focal_id = focal["id"]
@@ -1360,13 +1361,24 @@ class BoardQueries:
         release_results = releases.ticket_results(self.db, release_ids) if include_release_results else {}
         goal_rows = {}
         if tasks_storage.table_columns(self.db, "task_goals"):
+            # Pre-materialization ledgers can still contain only a legacy selection.
+            has_work, work_args = "NULL", ()
+            if tasks_storage.has_table(self.db, "goal_outcomes"):
+                scope, work_args = ring1.visibility(self.db, "contributor.project_prefix", self.principal)
+                has_work = f"""(SELECT EXISTS (
+                    SELECT 1 FROM task_relationships AS link
+                    JOIN tasks AS contributor ON contributor.id = CAST(substr(link.source, 6) AS BIGINT)
+                    WHERE link.kind = 'contributes_to' AND link.target = 'task:' || CAST(task_goals.task_id AS TEXT)
+                        AND {scope}
+                ) FROM goal_outcomes WHERE legacy_task_id = task_goals.task_id)"""
             goal_rows = {row["task_id"]: row for row in self.db.execute(
                 f"""
-                SELECT task_id, kind, deadline, ticket_ids, exploration.value AS stopping_criterion FROM task_goals
+                SELECT task_id, kind, deadline, ticket_ids, {has_work} AS has_work,
+                       exploration.value AS stopping_criterion FROM task_goals
                 LEFT JOIN board_settings AS exploration
                   ON exploration.key = '{goals.EXPLORATION_SETTING}' || CAST(task_goals.task_id AS TEXT)
                 WHERE retired = 0 AND task_id IN ({placeholders})
-                """, ids,
+                """, (*work_args, *ids),
             )}
         if local_watchers is None:
             local_watchers = local_dri.ready_pairs(self.db, {
@@ -2227,7 +2239,7 @@ class BoardQueries:
             "checklist": steps,
             "related_tasks": related,
             "sources": sources,
-            "goal": goals.ticket_details(self.db, row),
+            "goal": goals.ticket_details(self.db, row, principal=self.principal),
             "workers": runs,
             "last_activity": self.last_activity(task_id=number),
         }

@@ -1,12 +1,14 @@
 """Manual record links shared by signed clients."""
 
-LABELS = {
+MANUAL_LABELS = {
     "related_to": ("Related to", "Related to"),
     "supported_by": ("Supported by", "Supports"),
     "originated_from": ("Originated from", "Follow-ups"),
     "part_of": ("Part of", "Contains"),
     "depends_on": ("Depends on", "Required by"),
 }
+
+LABELS = {**MANUAL_LABELS, "contributes_to": ("Contributes to", "Linked work")}
 
 
 def _author(ticket, goal_id):

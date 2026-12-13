@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 06:00–12:00 UTC · Goal contributions.** Before revision 0020, operators must stop older writers, back up the ledger and [rehearse the upgrade and restore](operators/DATABASE-MIGRATIONS.md). Verify one link in each direction and unchanged schedules. API clients displaying both relationships and Goal projections should match by ticket key and show each contribution once. Use the Goal work action to link or unlink. No skill or schedule edits are required.
+
 - **December 13, 00:00–06:00 UTC · SQLite operators.** Before upgrading the CLI, [update the installed commands](../../tools/release/README.md#sqlite-operator-commands) for both timers, the release runner and the compatibility fixture. Verify both scheduled ticks and the next release receipt.
 
 - **December 13, 00:00–06:00 UTC · Wait-link migration.** Revision 0019 moves the wait table and event index into migrations. Check [rollback compatibility](operators/DATABASE-MIGRATIONS.md) on a disposable copy and verify unresolved waits after reopening.

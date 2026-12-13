@@ -155,6 +155,20 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+Revision `0020_goal_relationships` moves linked work into directed
+`contributes_to` relationships. Back up the ledger and stop older writers
+before upgrading. Rehearse on a disposable copy. Compare the Goal’s linked
+work and contributor tickets before and after the upgrade, including a pair
+with an existing manual relationship. Each contribution should appear once,
+with the same ID in both directions. Confirm that the review schedule is
+unchanged and that removing a contribution leaves the manual relationship
+intact. Existing materialized links take precedence over earlier ticket
+selections. Unmaterialized Goals retain valid selections by ticket ID.
+
+The upgrade removes `goal_outcome_work`. Restore the pre-upgrade backup
+before running a previous build. The current PostgreSQL importer accepts
+earlier closed SQLite snapshots and migrates the links during import.
+
 Revision `0019_attention_wait_links` installs or adopts the wait-link table,
 adds a missing nullable `started_event_id` and creates the full, non-unique
 `attention_wait_event` index on `attention_wait_links (event_id)`.

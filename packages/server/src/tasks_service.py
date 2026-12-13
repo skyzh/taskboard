@@ -5678,6 +5678,8 @@ def create_app(
                     previous = relationships.by_id(connection, relationship_id, source.identity)
                     if previous is None:
                         raise NotFound()
+                    if previous["kind"] == relationships.CONTRIBUTION:
+                        raise RequestError("Change linked work through the Goal.", 403)
                     original = relationship_by_identity(connection, actor, previous["target"])
                     require_same_ring(connection, source.project, original.project)
                 target = (relationship_target(connection, actor, data["target_id"])
