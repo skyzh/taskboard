@@ -47,6 +47,7 @@ from test_tasks_migrations import (
     reject_incompatible_profile_definition, replay_additive_rollback, replay_events_action_migration,
     replay_events_index_migration, replay_events_task_migration, replay_extension_migration, replay_review_recipient_migration,
     replay_attention_migration,
+    replay_wait_link_compatibility,
     replay_snapshot_migration, replay_core_index_migration, replay_goal_evidence_migration, replay_worker_start_migration, replay_backfill_migration, replay_report_index_migration, replay_relationship_successor, replay_tasks_dri_migration,
     replay_validate_only_startup, replay_versioned_profiles,
 )
@@ -888,6 +889,16 @@ class StorageReplayTest(unittest.TestCase):
             return self.postgres_app(dsn, **options)
 
         replay_report_index_migration(self, self.board, restart, engine)
+
+    def test_postgres_preserves_wait_links(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+
+        def restart(**options):
+            return self.postgres_app(dsn, **options)
+
+        replay_wait_link_compatibility(self, self.board, restart, engine)
 
     def test_postgres_upgrades_attention_requests(self):
         dsn = self.postgres_fixture()
