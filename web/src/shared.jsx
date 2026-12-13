@@ -368,7 +368,13 @@ export function DriWorkStatus({ inProgress, compact = false }) {
 }
 
 export function BoardMark() {
-  return <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+  return (
+    <svg className="brand-mark" aria-hidden="true" viewBox="0 0 32 32" fill="none" strokeLinecap="round">
+      <rect x="1" y="1" width="30" height="30" rx="7" fill="var(--green)" />
+      <path d="M8 9h16M8 15h12M8 21h6" stroke="var(--paper)" strokeWidth="2.6" strokeOpacity=".85" />
+      <path d="m18 22 3 3 5-7" stroke="var(--paper)" strokeWidth="2.8" strokeLinejoin="round" />
+    </svg>
+  )
 }
 
 export function BoardBrand({ href, branding = defaultSiteBranding }) {

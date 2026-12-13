@@ -238,13 +238,23 @@ function assertWelcomeGuidance(markup) {
   assert.match(welcome, /<h3>Goals<\/h3>.*pursue a goal over days or weeks.*Schedule daily reviews/s)
 }
 
+test('the decorative checklist mark preserves the custom board name and credit', () => {
+  const board = render('#board', { branding: { name: 'Field notes', credit: 'below-name' } })
+  const brand = board.match(/<a class="brand"[^>]*>(.*?)<\/a>/s)?.[1] ?? ''
+  assert.match(brand, /<svg class="brand-mark" aria-hidden="true" viewBox="0 0 32 32"/)
+  assert.match(brand, /<path d="M8 9h16M8 15h12M8 21h6"/)
+  assert.match(brand, /<path d="m18 22 3 3 5-7"/)
+  assert.match(brand, /<span class="brand-name">Field notes<\/span>/)
+  assert.match(brand, /<span class="visually-hidden">Powered by Taskboard<\/span>/)
+})
+
 test('the demo starts with the full welcome banner even when a real-board dismissal is saved', () => {
   const welcomeHidden = 'true'
   assert.doesNotMatch(render('#reports', { welcomeHidden }), /reports-welcome-title/)
   const demo = render('#reports', { welcomeHidden, previewNotice: 'Fictional demo' })
   const title = demo.match(/<h2 id="reports-welcome-title">(.*?)<\/h2>/)?.[1] ?? ''
   assert.equal(title.replace(/<[^>]+>/g, ''), 'Give every agent the context to keep going with Taskboard')
-  assert.match(title, /Taskboard<span class="brand-mark" aria-hidden="true">/)
+  assert.match(title, /Taskboard<svg class="brand-mark" aria-hidden="true"/)
   assertWelcomeGuidance(demo)
   const actions = demo.match(/class="reports-welcome-actions">(.*?)<\/div>/s)?.[1]
   assert.match(actions, /^<button[^>]*class="reports-tour-trigger reports-welcome-primary"[^>]*>Take the tour<\/button><a href="https:\/\/github\.com\/skyzh\/taskboard\/blob\/main\/docs\/taskboard\/SETUP\.md">Setup Your Own<\/a>$/)

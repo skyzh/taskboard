@@ -145,7 +145,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.report-project-links .brand-mark { width: 1.25rem; height: 1.25rem; padding-inline: .25rem; }
+.report-project-links .brand-mark { width: 1.25rem; height: 1.25rem; }
 .report-project-mark {
   display: grid;
   place-items: center;
@@ -183,7 +183,7 @@
 .reports-welcome h2 { font-size: 1.05rem; }
 .reports-welcome-brand { white-space: nowrap; }
 .reports-welcome-brand .brand-mark {
-  display: inline-grid;
+  display: inline-block;
   margin-inline-start: .35rem;
   vertical-align: middle;
 }
