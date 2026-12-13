@@ -110,6 +110,7 @@ from tasks_ui_routes import BoardPage, board_return_allowed
 from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
+from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
@@ -193,25 +194,6 @@ RESOURCE_FIELDS = {
     "enqueue": {"request_key", "ticket", "minutes", "checked_conditions", "units"},
     "cancel": {"queue_id"},
 }
-
-
-ASK_RECHECK_ACKNOWLEDGMENTS = """
-    CREATE TABLE IF NOT EXISTS ask_recheck_acknowledgments (
-        requester TEXT NOT NULL,
-        cue_key TEXT NOT NULL,
-        acknowledged_at TEXT NOT NULL,
-        PRIMARY KEY (requester, cue_key)
-    )
-"""
-
-ASK_RECHECK_DEFERRALS = """
-    CREATE TABLE IF NOT EXISTS ask_recheck_deferrals (
-        requester TEXT NOT NULL,
-        cue_key TEXT NOT NULL,
-        deferred_until TEXT NOT NULL,
-        PRIMARY KEY (requester, cue_key)
-    )
-"""
 
 
 NOTIFICATION_PREFERENCES = """
@@ -361,8 +343,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     db.execute(unified_inbox.WATCHED_DEFERRALS)
     if not (marketplace or legacy_preview):
         decision_edits.ensure_schema(db)
-    db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
-    db.execute(ASK_RECHECK_DEFERRALS)
     db.execute(NOTIFICATION_PREFERENCES)
     db.execute(wake_subscriptions.SCHEMA)
     tasks_goal_wake_receipts.ensure_schema(db)
@@ -423,8 +403,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         agent_delivery.ensure_schema(db)
         db.execute(unified_inbox.WATCHED_DEFERRALS)
         decision_edits.ensure_schema(db)
-        db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
-        db.execute(ASK_RECHECK_DEFERRALS)
         db.execute(ticket_fields.SCHEMA)
         relationships.ensure_schema(db)
         projects.bootstrap(db, initial_project, required=require_initial)
@@ -943,6 +921,8 @@ def create_app(
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(CREATE_QUEUE)
         connection.execute(DECISION_REMINDER_SCHEMA)
+        for statement in RECHECK_TABLES.values():
+            connection.execute(statement)
         connection.execute(tasks_recurring.RETIREMENT_SCHEMA[0])
         connection.execute(ATTENTION_SCHEMA)
         connection.execute(ATTENTION_WAIT_SCHEMA)

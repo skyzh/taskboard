@@ -48,7 +48,7 @@ from test_tasks_migrations import (
     reject_incompatible_profile_definition, replay_additive_rollback, replay_events_action_migration,
     replay_events_index_migration, replay_events_task_migration, replay_extension_migration, replay_review_recipient_migration,
     replay_attention_migration, replay_settings_bootstrap,
-    replay_decision_reminders, replay_merge_queue_index, replay_retirements,
+    replay_ask_rechecks, replay_decision_reminders, replay_merge_queue_index, replay_retirements,
     replay_wait_link_compatibility,
     replay_snapshot_migration, replay_core_index_migration, replay_goal_evidence_migration, replay_worker_start_migration, replay_backfill_migration, replay_report_index_migration, replay_relationship_successor, replay_tasks_dri_migration,
     replay_validate_only_startup, replay_versioned_profiles,
@@ -902,6 +902,12 @@ class StorageReplayTest(unittest.TestCase):
 
         replay_settings_bootstrap(self, engine, prepare)
 
+    def test_postgres_ask_rechecks(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+        replay_ask_rechecks(self, self.board, lambda **options: self.postgres_app(dsn, **options), engine)
+
     def test_postgres_decision_reminders(self):
         dsn = self.postgres_fixture()
         engine = postgres_engine(dsn)
@@ -1453,25 +1459,23 @@ class StorageReplayTest(unittest.TestCase):
         snapshot = self.board.database.with_name("versioned.sqlite3")
         with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
             source.backup(backup)
-        damaged = snapshot.with_name("missing-reminders.sqlite3")
-        with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(damaged)) as backup:
-            source.backup(backup)
-            backup.execute("DROP TABLE decision_reminders")
-        with patch("tasks_storage_import.prepare_postgres") as prepare:
-            with self.assertRaisesRegex(ValueError, "Missing decision_reminders"):
-                import_snapshot(damaged, self.postgres_fixture())
-            prepare.assert_not_called()
-        damaged = snapshot.with_name("missing-retirements.sqlite3")
-        with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(damaged)) as backup:
-            source.backup(backup)
-            backup.execute("DROP TABLE recurring_review_retirements")
-        with patch("tasks_storage_import.prepare_postgres") as prepare:
-            with self.assertRaisesRegex(ValueError, "Missing recurring_review_retirements"):
-                import_snapshot(damaged, self.postgres_fixture())
-            prepare.assert_not_called()
+        for table in ("ask_recheck_acknowledgments", "ask_recheck_deferrals",
+                      "decision_reminders", "recurring_review_retirements"):
+            damaged = snapshot.with_name(f"missing-{table}.sqlite3")
+            with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(damaged)) as backup:
+                source.backup(backup)
+                backup.execute(f"DROP TABLE {table}")
+            with patch("tasks_storage_import.prepare_postgres") as prepare:
+                with self.assertRaisesRegex(ValueError, f"Missing {table}"):
+                    import_snapshot(damaged, self.postgres_fixture())
+                prepare.assert_not_called()
         source_engine = create_engine("sqlite+pysqlite://", creator=lambda: open_sqlite(snapshot), poolclass=NullPool)
         self.addCleanup(source_engine.dispose)
         with source_engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE ask_recheck_deferrals")
+            connection.exec_driver_sql(
+                "INSERT INTO ask_recheck_acknowledgments VALUES ('sender', 'cue', '2030-01-01T00:00:00Z')"
+            )
             connection.exec_driver_sql("DROP TABLE recurring_review_retirements")
             connection.exec_driver_sql("DROP TABLE watched_fyi_receipts")
             connection.exec_driver_sql("DROP TABLE watched_fyi_preferences")
@@ -1516,6 +1520,11 @@ class StorageReplayTest(unittest.TestCase):
         self.addCleanup(target_engine.dispose)
         self.assertEqual(migrate(target_engine)["recorded_revision"], ATTENTION_WAIT_LINKS)
         self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], ATTENTION_WAIT_LINKS)
+
+        with target_engine.connect() as connection:
+            self.assertEqual(connection.exec_driver_sql("SELECT * FROM ask_recheck_acknowledgments").all(),
+                             [("sender", "cue", "2030-01-01T00:00:00Z")])
+            self.assertEqual(connection.exec_driver_sql("SELECT * FROM ask_recheck_deferrals").all(), [])
 
         owner, signed_id = self.board.login(self.postgres_app(dsn), "Avery")
         task = self.board.action(owner, "task", query_string={"id": "T-1"})["task"]

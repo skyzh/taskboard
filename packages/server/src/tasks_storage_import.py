@@ -7,6 +7,7 @@ import sqlite3
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import RETIREMENT_EVENT, THROUGH_WATCHED_FYI
 from taskboard_server.migrations import decision_reminders
+from taskboard_server.migrations.ask_rechecks import require_sqlite_rechecks
 from taskboard_server.migrations.merge_queue import require_snapshot_queue
 from taskboard_server.migrations.settings import require_sqlite_settings
 from tasks_attachments import BYTE_SCHEMA, METADATA_SCHEMA
@@ -103,6 +104,7 @@ def import_snapshot(path, dsn):
         receipt = (source.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()
                    if SCHEMA_REVISION_TABLE in tables else None)
         modern = receipt and receipt[0] not in THROUGH_WATCHED_FYI
+        require_sqlite_rechecks(source, tables, legacy=not modern)
         if "decision_reminders" in tables:
             decision_reminders.require_sqlite_reminders(source)
         elif modern or ("audit_events" in tables and source.execute(decision_reminders.PRIOR_USE).fetchone()):
