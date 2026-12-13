@@ -12,6 +12,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 06:00–12:00 UTC · Activity writes.** Upgrade the server before the CLI. After deployment, CLI and HTTP writers can omit Details for a short ordinary headline. Verify the headline in ticket Activity and check the [field formats](USING.md#field-formats) for plain notes and Checkpoints. Existing clients remain supported. No settings, schedules or stored entries need migration.
 
+- **December 13, 06:00–12:00 UTC · Reports trial.** Enable “Try Reports v2 on this browser” in Settings. Drag a tab or use Alt + Left or Right to choose the first view. Team shows all assignees. Watching uses the same layout when signed in. Ongoing combines recent outcomes, work and schedules. Both layouts show Board and configured project links below each report.
+
 - **December 13, 06:00–12:00 UTC · Search.** After deployment, paste a GitHub pull request or issue URL into global search. Check **Current source** for tickets tracking it. **Source added** in Activity records the earlier attachment even if the link has since been removed.
 
 - **December 13, 06:00–12:00 UTC · Goal contributions.** Keep revision 0019 active. The [compatible fallback](operators/DATABASE-MIGRATIONS.md#goal-work-compatibility) also recognizes the separately prepared relationship layout. No storage upgrade runs. Use the Goal work action to link or unlink. Match read-only contributions by ticket pair across relationship and Goal views. A materialized Goal with no work stays empty even when older editor settings still list a ticket. No migration or schedule changes are needed.

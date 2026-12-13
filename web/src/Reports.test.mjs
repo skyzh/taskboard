@@ -6,6 +6,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
 let vite
+let ProjectLinks
+let ReportRequests
 let AssigneeReport
 let AssigneeReportList
 let QueuedAsksContent
@@ -21,6 +23,8 @@ before(async () => {
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   })
   const reportModule = await vite.ssrLoadModule('/src/Reports.jsx')
+  ProjectLinks = reportModule.ProjectLinks
+  ReportRequests = reportModule.ReportRequests
   AssigneeReport = reportModule.AssigneeReport
   AssigneeReportList = reportModule.AssigneeReportList
   QueuedAsksContent = (await vite.ssrLoadModule('/src/QueuedAsks.jsx')).QueuedAsksContent
@@ -421,4 +425,29 @@ test('Team leads with active work and shows secondary work without a disclosure'
   assert.equal(html.match(/href="#task-3"/g)?.length, 1)
   assert.doesNotMatch(html, /<details|aria-expanded=/)
   assert.equal(entries[0].owner, 'Avery')
+})
+
+test('Reports has no Team asks panel before the first response', () => {
+  const html = renderToStaticMarkup(React.createElement(ReportRequests, {
+    project: 'T', page: { data: { items: [] } }, teamAsks: true, revision: 0,
+  }))
+  assert.doesNotMatch(html, /reports-team-asks-title|View team asks/)
+})
+
+test('the trimmed Team keeps work and history links without repeating outcome rows', () => {
+  const entries = [{ owner: 'Avery', tasks: [{ id: 1, title: 'Verify totals', state: 'in_progress' }],
+    recent_outcomes: [{ task_id: 2, task_title: 'Finished export', id: 3, at: '2026-12-13T07:00:00Z' }] }]
+  const html = renderToStaticMarkup(React.createElement(AssigneeReportList, { entries, trimmed: true, project: 'T' }))
+  assert.match(html, /Verify totals.*All outcomes.*All tasks/)
+  assert.doesNotMatch(html, /Recent outcomes|Finished export/)
+})
+
+test('Reports footer keeps the Board scope and shows configured destinations only', () => {
+  const render = props => renderToStaticMarkup(React.createElement(ProjectLinks, props))
+  const links = ['github', 'raft', 'stamp', 'unknown'].map(kind => ({ kind, url: 'https://example.org/' + kind }))
+  const scoped = render({ project: 'T', links })
+  assert.match(scoped, /#board\?project=T/)
+  for (const link of links.slice(0, 3)) assert.ok(scoped.includes(link.url))
+  assert.doesNotMatch(scoped, /unknown/)
+  assert.match(render({}), /#board\?scope=all/)
 })

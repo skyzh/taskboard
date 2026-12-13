@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 import { projectHref } from './projectScope.js'
@@ -18,19 +18,91 @@ const sectionChildren = {
 }
 
 const briefingLinks = [
-  ['home', 'Progress', '#reports?view=home'],
-  ['tasks', 'All tasks', '#reports?view=tasks'],
-  ['goals', 'All goals', '#reports?view=goals', 'board-read'],
-  ['summary', 'Team'],
+  ['summary', 'Team', '#reports'],
+  ['team-overview', 'Tasks', '#team-overview'],
+  ['goals', 'Goals', '#reports?view=goals', 'board-read'],
+  ['home', 'Ongoing', '#reports?view=home'],
+  ['watching', 'Watching', '#reports?view=watching'],
 ]
+const orderKey = 'tasks-board.report-tab-order'
+
+export function useReportTabs(signed) {
+  const [tabs, setTabs] = useState(() => {
+    try {
+      const ids = window.localStorage.getItem(orderKey)?.split(',') || []
+      const saved = [...new Set(ids)].map(id => briefingLinks.find(tab => tab[0] === id)).filter(Boolean)
+      return [...saved, ...briefingLinks.filter(tab => !saved.includes(tab))]
+    } catch {
+      return briefingLinks
+    }
+  })
+  function move(id, target) {
+    if (!target || id === target) return
+    const next = tabs.filter(tab => tab[0] !== id)
+    next.splice(tabs.findIndex(tab => tab[0] === target), 0, tabs.find(tab => tab[0] === id))
+    setTabs(next)
+    try {
+      window.localStorage.setItem(orderKey, next.map(tab => tab[0]).join(','))
+    } catch {
+      // The order still works for this session.
+    }
+  }
+  return { tabs: signed ? tabs : tabs.filter(([id]) => id !== 'watching'), move }
+}
+
+function useTabDrag(move) {
+  const drag = useRef(null)
+  const suppressClick = useRef(false)
+  function clear() {
+    drag.current?.target?.removeAttribute('data-drop-target')
+    drag.current = null
+  }
+  return (id, links, index) => ({
+    'data-report-tab': id,
+    'aria-keyshortcuts': 'Alt+ArrowLeft Alt+ArrowRight',
+    title: 'Drag or use Alt + Left or Right to reorder. The first tab opens by default.',
+    draggable: false,
+    onPointerDown(event) {
+      if (!event.isPrimary || event.button !== 0) return
+      suppressClick.current = false
+      drag.current = { x: event.clientX, id }
+      event.currentTarget.setPointerCapture(event.pointerId)
+    },
+    onPointerMove(event) {
+      const active = drag.current
+      if (!active || !event.isPrimary || Math.abs(event.clientX - active.x) < 6 && !active.target) return
+      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-report-tab]')
+      active.target?.removeAttribute('data-drop-target')
+      active.target = target
+      target?.setAttribute('data-drop-target', '')
+      suppressClick.current = true
+    },
+    onPointerUp() {
+      if (drag.current) move(drag.current.id, drag.current.target?.dataset.reportTab)
+      clear()
+    },
+    onLostPointerCapture: clear,
+    onClick(event) {
+      if (suppressClick.current && event.detail) event.preventDefault()
+      suppressClick.current = false
+    },
+    onKeyDown(event) {
+      if (!event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+      event.preventDefault()
+      move(id, links[index + (event.key === 'ArrowLeft' ? -1 : 1)]?.[0])
+      requestAnimationFrame(() => document.querySelector('[data-report-tab="' + id + '"]')?.focus())
+    },
+  })
+}
 
 const sectionNames = { board: 'Tasks', reports: 'Reports' }
 const defaultChildren = { board: 'queue', reports: 'summary' }
 
-export function BoardSectionViews({ briefing, current, child, reportsHref, projectScope, defaultProject, project,
+export function BoardSectionViews({ briefing, reportTabs, current, child, reportsHref, projectScope, defaultProject, project,
   sharedProjectViewsAvailable, goalsAvailable = sharedProjectViewsAvailable }) {
   const navigation = useRef(null)
   const board = useBoardLocation()
+  const drag = useTabDrag(reportTabs?.move)
   const tasks = current === 'board'
   useEffect(() => {
     if (!tasks) return
@@ -38,22 +110,23 @@ export function BoardSectionViews({ briefing, current, child, reportsHref, proje
     const active = row?.querySelector('[aria-current]')
     if (active) revealLink(row, active)
   }, [tasks, child, sharedProjectViewsAvailable])
-  const items = briefing && current === 'reports' ? briefingLinks : sectionChildren[current]
+  const trial = briefing && current === 'reports'
+  const items = trial ? reportTabs.tabs : sectionChildren[current]
   const links = items?.filter(([id, , , access]) => !access || (id === 'goals' ? goalsAvailable : sharedProjectViewsAvailable))
   if (!links) return null
   return (
-    <nav ref={navigation} data-report-tabs={items === briefingLinks || undefined} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}
+    <nav ref={navigation} data-report-tabs={trial || undefined} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}
       onFocus={tasks ? event => {
         const link = event.target.closest('a')
         if (link) revealLink(event.currentTarget, link)
       } : undefined}>
-      {links.map(([id, label, route, access]) => {
+      {links.map(([id, label, route, access], index) => {
         const scope = access === 'project'
           ? (projectScope === 'all' ? defaultProject : projectScope || project)
           : projectScope
         return (
-          <NavigationLink key={id} href={route ? projectHref(route, scope) : reportsHref}
-            state={board && items === briefingLinks ? { reportTab: true } : undefined}
+          <NavigationLink key={id} {...(trial && drag(id, links, index))} href={route ? projectHref(route, scope) : reportsHref}
+            state={board && trial ? { reportTab: true } : undefined}
             aria-current={id === child ? 'page' : undefined}><NavigationLabel>{label}</NavigationLabel></NavigationLink>
         )
       })}

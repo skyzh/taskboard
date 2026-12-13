@@ -145,6 +145,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+.report-project-links .brand-mark { width: 1.25rem; height: 1.25rem; padding-inline: .25rem; }
 .report-project-mark {
   display: grid;
   place-items: center;
@@ -820,3 +821,55 @@
 @media (max-width: 22rem) {
   .reports-heading .report-assignee-views > button { padding-inline: .25rem; }
 }
+
+.timeline { --clock: 8.4rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
+.timeline-row, .timeline-now {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--clock) 1.8rem minmax(12rem, 17rem) minmax(0, 1fr);
+  grid-template-areas: "time rail info heading";
+  align-items: baseline;
+  padding-block: .5rem;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.timeline-row::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--rail);
+  border-inline-start: 1px solid var(--line);
+}
+.timeline-row::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--rail) - .22rem);
+  inset-block-start: .93rem;
+  inline-size: .5rem;
+  block-size: .5rem;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 3px var(--paper);
+}
+.timeline-row[data-state="in_progress"]::after { background: #205695; }
+.timeline-row[data-state="ready"]::after, .timeline-row[data-state="goal"]::after { background: var(--green); }
+.timeline-now { color: var(--green); font-weight: var(--weight-emphasis); text-align: end; padding-block: .25rem; }
+.timeline-now::after { content: ""; grid-column: 2 / -1; align-self: center; margin-inline-start: .65rem; border-top: 1px solid currentColor; }
+.timeline-time { grid-area: time; text-align: end; font-variant-numeric: tabular-nums; font-size: .8125rem; }
+.timeline-time small { display: block; font-size: .75rem; color: var(--muted); }
+.timeline-info { grid-area: info; display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .55rem; font-size: .82rem; }
+.timeline-info .assignee a { color: var(--ink); }
+.timeline-info .status::before { display: none; }
+.timeline-next, .timeline-action { font-size: .77rem; color: var(--green); font-weight: var(--weight-emphasis); }
+@media (max-width: 55rem) {
+  .timeline { --clock: 5rem; }
+  .timeline-row, .timeline-now { grid-template-columns: var(--clock) 1.8rem minmax(0, 1fr); }
+  .timeline-row { grid-template-areas: "time rail info" "time rail heading"; row-gap: .16rem; }
+}
+
+.board-section-views [data-report-tab] { touch-action: pan-y; user-select: none; }
+.board-section-views [data-drop-target] { box-shadow: inset 0 -3px var(--green); }
+
+.timeline-row[hidden] { display: none; }
+.timeline-row[data-state="history"],
+.timeline-row[data-state="history"] :is(a, .timeline-action, .ticket-id) { color: var(--muted); }
