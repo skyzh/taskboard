@@ -1,7 +1,5 @@
 """Install the original merge queue on first adoption, before stamping a ledger."""
 
-from sqlalchemy import inspect
-
 from tasks_storage import postgres_ddl
 
 
@@ -27,6 +25,8 @@ SQLITE_INDEX = CREATE_INDEX.replace(" IF NOT EXISTS", "")
 
 def initial_queue(connection):
     """Only after settings bootstrap proves an empty or supported destination."""
+    from sqlalchemy import inspect
+
     catalog = inspect(connection)
     if not catalog.has_table("tasks"):
         return True
@@ -93,6 +93,8 @@ def install_merge_queue(connection, *, fresh):
 
 def require_queue_table(connection):
     """Only an intact predecessor may receive a missing index."""
+    from sqlalchemy import inspect
+
     catalog = inspect(connection)
     table = "merge_candidates"
     if not catalog.has_table(table):

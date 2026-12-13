@@ -8,8 +8,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
@@ -931,6 +934,7 @@ class RecurringFixtureTest(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
     sqlite_only = {
+        "test_local_operators_without_sqlalchemy": "Runs the standalone SQLite operator commands.",
         "test_parallel_local_replay_issues_one_task": "Uses two operator processes writing the same SQLite file.",
         "test_scheduler_requires_explicit_local_database": "Checks argument guards for the SQLite operator.",
         "test_project_setup_retry_and_schedule_edits_preserve_occurrence_ids": "Checks SQLite maintenance commands.",
@@ -1363,6 +1367,25 @@ class RecurringFixtureTest(unittest.TestCase):
         ))
         finished = self.report(TWENTY)
         self.assertEqual((finished["state"], finished["expected"], finished["missed"]), ("canceled", 3, 3))
+
+    def test_local_operators_without_sqlalchemy(self):
+        self.define()
+        with TemporaryDirectory() as directory:
+            # The operator environment has Pillow but no server migration stack.
+            (Path(directory) / "sqlalchemy.py").write_text("raise ImportError('unexpected SQLAlchemy import')\n")
+            sources = [directory, *(str(ROOT / "packages" / name / "src") for name in ("server", "client"))]
+
+            def run(script, *args):
+                return subprocess.run(
+                    [sys.executable, "-B", str(ROOT / script), "--db", str(self.fixture.database), *args],
+                    env={**os.environ, "PYTHONPATH": os.pathsep.join(sources)},
+                    check=True, text=True, capture_output=True, timeout=15,
+                ).stdout
+
+            run("tools/release/main_ci_extension.py", "--help")
+            deferred = run("tasks", "recurring-tick", "--deferrals-only", "--as-of", ZERO)
+            self.assertEqual(json.loads(deferred)["released_deferrals"], [])
+            self.assertEqual(json.loads(run("tasks", "recurring-tick", "--as-of", ZERO))["issued"], 1)
 
     def test_parallel_local_replay_issues_one_task(self):
         self.define()
