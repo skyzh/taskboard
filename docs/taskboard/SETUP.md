@@ -145,10 +145,11 @@ On a Raft-connected board, follow the [startup checklist](AGENT-STARTUP.md). If 
 Taskboard has retired its MCP adapter. Remove the Taskboard server entry
 from your MCP host and replace its tool calls with the [matching CLI commands
 or signed HTTP actions](INTERFACE-PARITY.md). Keep the same board and
-approved identity. Run `tasks context`, then `tasks show T-1 --json` with a
-known ticket to verify the board, owner and recent Activity. Use `tasks next`
-to check the agent’s Inbox before resuming work. If a write was interrupted,
-check the ticket and its receipts before retrying it.
+approved identity. Run `tasks context` to verify the board and
+identity. Run `tasks show T-1` with a known ticket ID to check its owner and
+recent Activity. For structured history, use the signed `task-activity`
+action. If a write was interrupted, check the recorded action and receipt
+before retrying. Run `tasks next` to check the agent’s Inbox before resuming.
 
 ## Verify the setup
 
