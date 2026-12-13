@@ -630,10 +630,15 @@ def move_next(db, goal, principal, schedule_id, target, now):
         raise ValueError("Move a future run to a future time.")
     if schedule["stop_after"] and max(target, original) >= schedule["stop_after"]:
         raise ValueError("Keep the next run before the final Review.")
-    if (legacy and schedule["cadence"] == "daily"
-            and utc(target).astimezone(goals.PACIFIC).date() < utc(original).astimezone(goals.PACIFIC).date()):
-        raise ValueError("The earlier daily Review was already completed. Choose a later day.")
-    following = next_at(schedule, max(utc(original), utc(target))) or schedule["stop_after"]
+    if legacy and schedule["cadence"] == "daily":
+        # A completed legacy Review consumes its Pacific date, even before the usual clock time.
+        original_day = utc(original).astimezone(goals.PACIFIC).date()
+        target_day = utc(target).astimezone(goals.PACIFIC).date()
+        if target_day < original_day:
+            raise ValueError("The earlier daily Review was already completed. Choose a later day.")
+        following = utc_text(goals.review_slot(target_day + timedelta(days=1), schedule["local_time"]))
+    else:
+        following = next_at(schedule, max(utc(original), utc(target))) or schedule["stop_after"]
     save_move(db, key, original, target, following)
     return following
 

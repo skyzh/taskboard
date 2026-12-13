@@ -96,6 +96,43 @@ class CanonicalGoalActionsTest(TestCase):
             schedule, = self.fixture.action(owner, "goal-outcome", query_string={"ticket": ticket})["schedules"]
             self.assertEqual(schedule["next_at"], "2030-11-03T17:00:00Z")
 
+    def test_legacy_move_before_daily_clock_consumes_the_local_day(self):
+        owner, _, _, ticket, _ = self.seed_goal()
+        action = self.fixture.action
+        action(owner, "ticket-recurrence", {"id": ticket, "change": "enable", "review_time": "12:00"})
+
+        def schedule():
+            return action(owner, "goal-outcome", query_string={"ticket": ticket})["schedules"][0]
+
+        def reviews():
+            return [row for row in action(owner, "my-goal-occurrences")["items"] if row["kind"] == "review"]
+
+        def wake_keys():
+            result = action(owner, "my-inbox-wake", query_string={"include_occurrences": "true"})
+            return [row["key"] for row in result["goal_candidates"]]
+
+        target = "2030-04-05T18:30:00Z"
+        following = "2030-04-06T19:00:00Z"
+        moved = action(owner, "ticket-recurrence", {
+            "id": ticket, "change": "move", "schedule_id": schedule()["schedule_id"], "next_at": target,
+        })
+        with patch("tasks_core.timestamp", return_value=target):
+            review, = reviews()
+            self.assertIn(review["key"], wake_keys())
+            action(owner, "complete-goal-occurrence", {
+                "id": ticket, "occurrence_key": review["key"], "note": "Reviewed the sample.",
+                "force_without_assessment": True, "force_without_assessment_reason": "Test an isolated daily Review.",
+            })
+            self.assertEqual((moved["following_at"], schedule()["next_at"]), (following, following))
+        with patch("tasks_core.timestamp", return_value="2030-04-05T19:00:00Z"):
+            self.assertFalse(reviews())
+            self.assertNotIn(review["key"], wake_keys())
+            self.assertEqual(schedule()["next_at"], following)
+        with patch("tasks_core.timestamp", return_value=following):
+            successor, = reviews()
+            self.assertEqual(successor["due_at"], following)
+            self.assertIn(successor["key"], wake_keys())
+
     def test_move_daily_legacy_review_suppresses_intervening_cues(self):
         import tasks_goal_cadence as cadence
         from datetime import datetime
