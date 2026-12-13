@@ -44,9 +44,11 @@ def require_sqlite_rechecks(db, tables, *, legacy):
     for table in RECHECK_TABLES:
         if table not in tables:
             continue
-        columns = [(r[1], r[2], r[3], r[5]) for r in db.execute(f"PRAGMA table_info({table})")]
-        expected = [(name, "TEXT", 1, key) for name, key in zip(expected_columns(table), (1, 2, 0))]
-        if (columns != expected or db.execute(f"PRAGMA foreign_key_list({table})").fetchone()
+        # Both shipped definitions use SQLite's default BINARY comparisons.
+        # index_xinfo alone misses a NOCASE column overridden by a BINARY key.
+        row = db.execute("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", (table,)).fetchone()
+        expected = RECHECK_TABLES[table].replace(" IF NOT EXISTS", "")
+        if (not row or row[0].lower().split() != expected.lower().split()
                 or any(r[2] and r[3] != "pk" for r in db.execute(f"PRAGMA index_list({table})"))):
             raise ValueError(f"Taskboard requires an intact {table} table.")
 

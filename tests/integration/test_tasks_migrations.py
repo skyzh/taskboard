@@ -1978,6 +1978,39 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             self.board.app()
         self.assertFalse(inspect(self.engine).has_table("merge_candidates"))
 
+    def test_sqlite_ask_rechecks_require_binary_keys(self):
+        import sqlite3
+        import tasks_storage_import
+        from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
+
+        self.board.app(portal_reader=True)
+        for table, ddl in RECHECK_TABLES.items():
+            for key in ("requester", "cue_key"):
+                column = ddl.replace(f"{key} TEXT", f"{key} TEXT COLLATE NOCASE")
+                primary = "PRIMARY KEY (requester, cue_key)"
+                for damaged in (column, ddl.replace(primary, primary.replace(key, f"{key} COLLATE NOCASE")),
+                                column.replace(primary, primary.replace(key, f"{key} COLLATE BINARY"))):
+                    with self.subTest(ddl=damaged), patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+                        with self.engine.begin() as connection:
+                            connection.exec_driver_sql(f"DROP TABLE {table}")
+                            connection.exec_driver_sql(damaged)
+                        with self.assertRaisesRegex(ValueError, f"intact {table}"):
+                            self.board.app(schema_startup="validate-only")
+                        snapshot = self.board.database.with_name("rechecks.sqlite3")
+                        with closing(open_sqlite(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db:
+                            source.backup(db)
+                        with self.assertRaisesRegex(ValueError, f"intact {table}"):
+                            tasks_storage_import.import_snapshot(snapshot, "unused")
+                        prepare.assert_not_called()
+                        with self.engine.begin() as connection:
+                            stamp(connection, migrations.WATCHED_FYI)
+                        with self.assertRaisesRegex(ValueError, f"intact {table}"):
+                            migrate(self.engine, apply=True)
+                        with self.engine.begin() as connection:
+                            connection.exec_driver_sql(f"DROP TABLE {table}")
+                            connection.exec_driver_sql(ddl)
+                            stamp(connection, migrations.ATTENTION_WAIT_LINKS)
+
     def test_sqlite_ask_rechecks(self):
         def restart(**options):
             self.board.provider = fixture.FixtureRaft()
