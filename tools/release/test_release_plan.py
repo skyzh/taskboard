@@ -61,7 +61,7 @@ class ReleasePlanTest(unittest.TestCase):
         old.rename(self.old)
         (self.root / "current").symlink_to(self.old)
         subprocess.run([
-            sys.executable, "-B", LEGACY_TASKS, "--offline", "--db", self.database,
+            sys.executable, "-B", LEGACY_TASKS, "--db", self.database,
             "add", "Preserve this fixture task", "--dri", "Avery", "--step", "Review the smoke result.",
         ], check=True, stdout=subprocess.DEVNULL, timeout=5)
         with socket.socket() as reserve:
@@ -105,7 +105,7 @@ class ReleasePlanTest(unittest.TestCase):
     def restart(self):
         self.stop()
         command = [
-            sys.executable, "-B", self.root / "current" / "tasks", "--offline", "--db", self.database,
+            sys.executable, "-B", self.root / "current" / "tasks", "--db", self.database,
             "serve", "--portal-reader", "--port", str(self.port),
         ]
         self.process = subprocess.Popen(command, env={
@@ -185,7 +185,7 @@ class ReleasePlanTest(unittest.TestCase):
         def check(active_digest):
             if active_digest == digest:
                 subprocess.run([
-                    sys.executable, "-B", LEGACY_TASKS, "--offline", "--db", self.database,
+                    sys.executable, "-B", LEGACY_TASKS, "--db", self.database,
                     "start", "T-1", "This update committed after the backup.", "--by", "Avery",
                 ], check=True, stdout=subprocess.DEVNULL, timeout=5)
             return self.healthy(active_digest)
@@ -289,7 +289,7 @@ class ReleasePlanTest(unittest.TestCase):
         def record(outcome):
             self.assertEqual(outcome["status"], "released", outcome)
             subprocess.run([
-                sys.executable, "-B", LEGACY_TASKS, "--offline", "--db", self.database,
+                sys.executable, "-B", LEGACY_TASKS, "--db", self.database,
                 "log", outcome["ticket"], "Fixture release " + outcome["status"] + " " + outcome["active"],
                 "--by", "Fixture runner",
             ], check=True, stdout=subprocess.DEVNULL, timeout=5)

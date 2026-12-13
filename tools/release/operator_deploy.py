@@ -280,7 +280,7 @@ def project_checked_main(config, layout, commit, activity_url, python, run, *, a
     with TemporaryDirectory(prefix=".projection-", dir=receipt.parent) as directory:
         projection = Path(directory) / "release.json"
         write_json(projection, release_event(result, receipt_url=activity_url))
-        launched = run([python, "-B", layout.current / "tasks", "--offline", "--db", layout.database,
+        launched = run([python, "-B", layout.current / "tasks", "--db", layout.database,
                         "release-event", projection], capture_output=True, text=True, check=True, timeout=30)
     return json.loads(launched.stdout)
 

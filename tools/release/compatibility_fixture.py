@@ -234,7 +234,7 @@ def fixture_server(python, source, directory, certificate, key, *, browser=None,
 def seed(python, source, origin, cookie, database, *, postgres_dsn=None):
     actor = io_action(origin, "context", cookie=cookie)["actor"]
     expect(actor["kind"] == "agent" and actor["name"] == "Avery", "The fixture did not sign in as Avery.")
-    storage = ["--postgres"] if postgres_dsn else ["--offline", "--db", database]
+    storage = ["--postgres"] if postgres_dsn else ["--db", database]
     env = {**os.environ, "TASKS_POSTGRES_DSN": postgres_dsn} if postgres_dsn else None
     subprocess.run([python, "-B", source / "tasks", *storage,
                     "register-project", "COURSE", "Synthetic project", "--dri", actor["id"]],
