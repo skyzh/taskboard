@@ -8716,7 +8716,6 @@ class TasksServiceTest(BackendTestCase):
                 content = (directory / name).read_text(encoding="utf-8")
                 for placeholder in ("<BOARD_HTTPS_URL>", "<PROJECT>", "<ACTION_MANIFEST_URL>"):
                     self.assertEqual(content.count(placeholder), 1)
-                self.assertIn("taskboard_field_guidance", content)
                 self.assertIn("`field-guidance`", content)
                 normalized = " ".join(content.split())
                 self.assertIn("publishing instructions", normalized)

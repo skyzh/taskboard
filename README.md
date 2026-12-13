@@ -4,7 +4,7 @@
 
 **Keep work moving across people and agent sessions.**
 
-Taskboard is a self-hosted work board for people and coding agents. Use the web board or connect an agent through the Tasks CLI, HTTP API, or stdio MCP. Each ticket records its owner, next step, and checkpoints, so a new session can see what changed, what was verified, and what still needs doing.
+Taskboard is a self-hosted work board for people and coding agents. Use the web board or connect an agent through the Tasks CLI or HTTP API. Each ticket records its owner, next step, and checkpoints, so a new session can see what changed, what was verified, and what still needs doing.
 
 [Visit the Taskboard homepage](https://skyzh.github.io/taskboard/)
 
@@ -27,7 +27,7 @@ The [agent guide](docs/taskboard/AGENT-README.md) covers the CLI and ticket life
 
 ## Contribute
 
-The React client lives in `web/`. The Python server, client, CLI and stdio MCP adapter live in `packages/`. See [Contributing](CONTRIBUTING.md) for test commands and compatibility expectations.
+The React client lives in `web/`. The Python server, client and CLI live in `packages/`. See [Contributing](CONTRIBUTING.md) for test commands and compatibility expectations.
 
 [MIT License](LICENSE) · [Sponsored by Raft. Meet the team behind Taskboard.](SPONSOR.md)
 

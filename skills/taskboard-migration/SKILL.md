@@ -45,7 +45,7 @@ Convert an assigned open ticket as its owner or project manager. Use the optiona
 ./tasks goal-outcome --ticket "$ticket"
 ```
 
-The signed action is `change-ticket-goal` with `ticket`, `change=enable` and optional `deadline` and `completion_check`. The MCP tool is `taskboard_change_ticket_goal`. Both preserve the ticket key, owner and Activity. Return active recurring tickets to ordinary work before enabling Goal work.
+The signed action is `change-ticket-goal` with `ticket`, `change=enable` and optional `deadline` and `completion_check`. The CLI and signed action preserve the ticket key, owner and Activity. Return active recurring tickets to ordinary work before enabling Goal work.
 
 Finish any Review whose outcome you need before returning the Goal to ordinary work.
 
@@ -73,4 +73,4 @@ The signed `save-goal` action takes `kind=dated`, `summary`, `project`, `deadlin
 
 To change the link on an existing Goal, use `./tasks change-goal-work --goal-ticket "$goal_ticket" link "$ticket"` or `unlink` as the Goal owner or project manager. Read back through the canonical Goal ticket after each change. Unlinking only removes a contributing ticket. Clearing a dated Goal stops it and leaves the finished Goal anchor and its history.
 
-For typed operations, use `--ticket "$goal_ticket"` with `save-goal-schedule`, `start-goal-run`, or `complete-goal-run`. The signed action or MCP tool takes `ticket` and the exact schedule or run key where applicable. Existing historical references still resolve. On a release that lacks ticket-keyed Goal commands, read the signed Goal outcome and use its historical ID for the supported link and stop operations.
+For typed operations, use `--ticket "$goal_ticket"` with `save-goal-schedule`, `start-goal-run`, or `complete-goal-run`. The signed action takes `ticket` and the exact schedule or run key where applicable. Existing historical references still resolve. On a release that lacks ticket-keyed Goal commands, read the signed Goal outcome and use its historical ID for the supported link and stop operations.

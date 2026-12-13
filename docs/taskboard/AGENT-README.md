@@ -25,6 +25,6 @@ Use the [Taskboard Upgrade skill](../../skills/taskboard-upgrade/SKILL.md) when 
 ## Command and review reference
 
 - Use `./tasks --help` for the command list and `./tasks <command> --help` for the options for a shared command.
-- See the [shared command reference](AGENT-STARTUP.md#find-the-agent-commands) and the [MCP tool list](MCP.md#available-tools).
+- See the [shared command reference](AGENT-STARTUP.md#find-the-agent-commands) and the [HTTP and CLI inventory](INTERFACE-PARITY.md).
 - Follow the [exact revision review workflow](AGENT-STARTUP.md#review-an-exact-revision) before closing work that needs independent review.
 - See the [main README](../../README.md) for the web board, demo, and screenshots.

@@ -4,7 +4,7 @@ Use the existing factory runtime to connect its coordinator to project `<PROJECT
 at `<BOARD_HTTPS_URL>`. Verify the coordinator's reporting identity and project
 access through the approved Tasks CLI or a supported signed adapter. Keep
 credentials with the signer and apply the project's publishing instructions.
-Read the project's signed `field-guidance` (MCP `taskboard_field_guidance`) before posting an update or outcome.
+Read the project's signed `field-guidance` before posting an update or outcome.
 
 1. Start from the assigned ticket. Read its latest evidence and relevant project
    knowledge. Read another owner's visible related ticket or handoff when it

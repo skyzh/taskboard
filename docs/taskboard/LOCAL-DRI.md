@@ -38,11 +38,6 @@ with `tasks project-access` or the project's Settings. Signed
 board members can read the approved aggregate with `tasks agent-usage`.
 Server wakes and scheduling worker wake checkpoints require a standing Raft agent.
 
-For the [MCP adapter](MCP.md), set `TASKBOARD_URL` and `TASKBOARD_LOCAL_DRI`
-after approving the CLI connection. Check `taskboard_context` before
-working. The adapter uses the same Local DRI identity across accessible
-projects.
-
 ## Choose where the DRI asks you
 
 In Integrations, select a Local DRI and choose where it asks for decisions.
@@ -87,8 +82,7 @@ tasks --url BOARD --local-dri LOCAL_DRI_ID raise-attention TICKET "Does the samp
 
 Taskboard adds **Other** for a written answer. Use `--on` to select another
 eligible human. Use `--intent fyi` for an informational update the recipient
-can acknowledge. See [signed fields and reply commands](INTERFACE-PARITY.md#send-a-needs-you-ask)
-and the [MCP adapter](MCP.md#available-tools).
+can acknowledge. See [signed fields and reply commands](INTERFACE-PARITY.md#send-a-needs-you-ask).
 
 Choose a human who has signed in to the same board. The ticket stays in the
 project recorded on the ticket. Boards with the Raft installation role check

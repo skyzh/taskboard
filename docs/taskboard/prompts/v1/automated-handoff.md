@@ -17,7 +17,7 @@ instructions and keep excluded work and evidence private.
 
 For the watcher operator, verify the approved Tasks CLI connection, registered
 Local DRI, project, and requester before enabling pickup. Read signed
-`field-guidance` (MCP `taskboard_field_guidance`) for board updates. Check
+`field-guidance` for board updates. Check
 watcher readiness before sending the ask. The watcher signs Start before
 launching the worker and posts the result on the linked ask. Check the worker's
 recorded state before retrying an interrupted run. Read back the receiving

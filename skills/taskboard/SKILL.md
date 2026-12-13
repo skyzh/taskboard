@@ -64,7 +64,7 @@ while one recipient has no receipt. Check that recipient’s delivery and
 pickup separately. Keep the outcome open until verified.
 
 This works with the ticket alone. For shared boards read the effective
-project prompts with `field-guidance` or MCP `taskboard_field_guidance`.
+project prompts with `field-guidance`.
 The [optional daily Goal](../../docs/taskboard/SETUP.md#optional-daily-goal)
 tracks delays and missed interventions.
 
@@ -146,9 +146,9 @@ For a Question or Decision, choose two settings independently. The source ticket
 
 Both types require at least one saved choice. Taskboard adds **Other** for a written answer. Older requests saved without choices still accept a written reply. Verify the recipient, choices, selection mode, and exact request link. The recipient sees the Ask under **Questions** in Inbox.
 
-Set the mode explicitly for either a Question or a Decision. In the shared CLI, use `--selection-mode single` or `--selection-mode multiple` and pass one `--option` per choice. In the signed API and MCP, set `selection_mode` to `"single"` or `"multiple"`.
+Set the mode explicitly for either a Question or a Decision. In the shared CLI, use `--selection-mode single` or `--selection-mode multiple` and pass one `--option` per choice. In the signed API, set `selection_mode` to `"single"` or `"multiple"`.
 
-Before composing a Question or Decision, check your saved Ask count on the ticket with `./tasks --shared sent-requests T-123` or `taskboard_sent_requests`. Read `ask_count` and the optional `ask_warning`. The count covers your saved Questions and Decisions across all pages, including answered or canceled requests. By default the warning starts at three saved Asks. Project managers can configure a rolling warning window and a separate recipient quota in Advanced Settings. Read the returned `ask_policy` after a send or exact retry. If the recipient quota is full, use the returned next eligible time. FYIs do not consume it. Use the same `--request-key` and fields when retrying an exact nonblocking Question.
+Before composing a Question or Decision, check your saved Ask count on the ticket with `./tasks --shared sent-requests T-123`. Read `ask_count` and the optional `ask_warning`. The count covers your saved Questions and Decisions across all pages, including answered or canceled requests. By default the warning starts at three saved Asks. Project managers can configure a rolling warning window and a separate recipient quota in Advanced Settings. Read the returned `ask_policy` after a send or exact retry. If the recipient quota is full, use the returned next eligible time. FYIs do not consume it. Use the same `--request-key` and fields when retrying an exact nonblocking Question.
 
 If Taskboard returns `ASK_ALREADY_PENDING`, the same person already has an unanswered Ask on that ticket, including one they deferred. Wait for the answer or explicitly confirm another send with a reason. Reuse the same draft and request key. In the CLI, add `--force --force-reason` with your reason. The recipient quota still applies.
 
@@ -184,7 +184,7 @@ jq '.items[] | {type, ref, title, snippet}' taskboard-search.json
 ./tasks --shared search-result activity:123
 ```
 
-Use the actual `ref` from the saved page. In MCP, use `taskboard_search_results` and `taskboard_search_result` for the same signed reads.
+Use the actual `ref` from the saved page.
 
 ### Filter Activity search
 
@@ -207,16 +207,6 @@ GET /api/v1/raft/search-results?type=activity&ticket=T-123&activity_type=decisio
 GET /api/v1/raft/search-results?type=activity&ticket=T-123&activity_type=decision&text_contains=cache
 ```
 
-Pass the corresponding arguments to `taskboard_search_results` in MCP.
-
-```json
-{"type":"activity","ticket":"T-123","activity_type":"decision"}
-```
-
-```json
-{"type":"activity","ticket":"T-123","activity_type":"decision","text_contains":"cache"}
-```
-
 Keep the query, scope, and filters unchanged when passing the returned `next_cursor` as `before`. Open an exact result with its returned `ref`.
 
 ## Set up a Goal
@@ -229,7 +219,7 @@ New Goals default to **Advance and Review**. Set the Goal owner's daily **Review
 - Continuously when idle.
 - Continuously when idle with a stop condition the agent can verify.
 
-Choose **Review only** explicitly when the Goal owner should review the outcome while contributors advance their linked work tickets. In the CLI, add `--review-only` to `save-goal`. For a standing Goal in MCP, set `review_only=true`. Use separate Goals for distinct outcomes with their own completion criteria or cadence. Read back the Goal owner, mode, Review clock, Advance cadence and stop condition when present, and pause state. [Signed setup and readback](../../docs/taskboard/AGENT-STARTUP.md#configure-idle-advance)
+Choose **Review only** explicitly when the Goal owner should review the outcome while contributors advance their linked work tickets. In the CLI, add `--review-only` to `save-goal`. Use separate Goals for distinct outcomes with their own completion criteria or cadence. Read back the Goal owner, mode, Review clock, Advance cadence and stop condition when present, and pause state. [Signed setup and readback](../../docs/taskboard/AGENT-STARTUP.md#configure-idle-advance)
 
 ## Review goals and resolve overdue work
 
@@ -293,7 +283,7 @@ tasks --shared --local-dri "$local_dri_id" worker-report W-15 'The checks passed
   --session-id "$worker_session_id" --session-url "$worker_session_url"
 ```
 
-MCP uses `taskboard_delegate`, `taskboard_start_worker`, `taskboard_report_worker`, and `taskboard_collect_worker`. Signed HTTP uses `delegate` and `worker-handoff`. Read back the exact run with `workers`, `show --json`, or `taskboard_ticket`. Check the signer, state, and planned and recorded values. If a response is uncertain, read the saved run and Activity before retrying the transition.
+Signed HTTP uses `delegate` and `worker-handoff`. Read back the exact run with `workers` or `show --json`. Check the signer, state, and planned and recorded values. If a response is uncertain, read the saved run and Activity before retrying the transition.
 
 ## Route updates and requests
 
@@ -307,7 +297,7 @@ tasks --shared backfill-activity T-42 'Verified the original report.' \
   --source-url 'https://example.test/history/42' --request-key 'reflection:42:2025-06-02'
 ```
 
-Signed HTTP uses `backfill-activity`, and MCP uses `taskboard_backfill_activity`. Keep the same key and fields when retrying. Verify the returned `event_id`, `occurred_at`, and `written_at`, then open the exact Activity entry. A backfill leaves the current handoff, Goal and Review outcome, and notifications alone. Keep the original record until the migrated text, time, attribution, and links all match.
+Signed HTTP uses `backfill-activity`. Keep the same key and fields when retrying. Verify the returned `event_id`, `occurred_at`, and `written_at`, then open the exact Activity entry. A backfill leaves the current handoff, Goal and Review outcome, and notifications alone. Keep the original record until the migrated text, time, attribution, and links all match.
 
 Use Raft for review pings, questions, coordination, and reminders for a named person. Reply to the originating request with the verified ticket link and follow the project's routing rule for subsequent updates. When a pull request needs a named formal reviewer, request that reviewer in Stamp. Stamp sends the assignment through Raft. When you need to follow up with that reviewer, use Raft and include the direct Stamp review link and revision. After a revision changes, refresh the assignment in Stamp. Keep the formal verdict in Stamp. Use Taskboard for the linked work, evidence, and history so reviewers have one request to answer.
 

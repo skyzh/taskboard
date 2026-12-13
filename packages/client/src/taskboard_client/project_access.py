@@ -1,4 +1,4 @@
-"""Signed project access requests shared by the CLI and MCP adapters."""
+"""Signed project access requests for the CLI."""
 
 
 def read(board, project, role):

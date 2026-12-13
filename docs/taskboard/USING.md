@@ -64,8 +64,8 @@ assignee directory. Pass both IDs when transferring the Goal.
   --owner "$new_owner" --expected-owner "$current_owner" 'Hand over the weekly review.'
 ```
 
-Use the same inputs in MCP with `taskboard_transfer_goal_owner`. If the saved
-owner changed, read the Goal again before deciding whether to transfer it.
+If the saved owner changed, read the Goal again before deciding whether
+to transfer it.
 After transfer, read it back and verify the new owner and the same schedule
 and run keys. The new owner can continue a started run. Linked work and
 previous Activity keep their attribution.
@@ -153,7 +153,7 @@ Use readable paragraphs and keep the context the reader needs. The board asks
 for confirmation when a ticket brief, handoff, or workflow message exceeds the
 project’s recommendation, which defaults to 4,000 characters. Knowledge briefs
 have a separate recommendation that defaults to 12,000 characters. Confirm in
-the browser or retry the same draft with CLI `--force-text` or signed API and MCP
+the browser or retry the same draft with CLI `--force-text` or signed API
 `force_text: true`. Agents add a specific reason through `--force-text-reason` or
 `force_text_reason`.
 Workflow transitions can require their own confirmation.

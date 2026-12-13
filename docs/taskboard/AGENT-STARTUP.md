@@ -85,7 +85,7 @@ Retrying during the deferral keeps that expiry. A cue that is still due becomes 
 
 ### Configure idle Advance
 
-New Goals start in **Advance and Review** with Advance paired with the scheduled Review. Set the time and time zone in the Goal schedule editor or use `save-goal-work-setup --advance-mode with_review`. Choose **Review only** at creation if the owner should review the outcome while contributors own linked work tickets. Add `--review-only` to `save-goal` or set `review_only=true` on the MCP standing Goal tool to make that choice explicit.
+New Goals start in **Advance and Review** with Advance paired with the scheduled Review. Set the time and time zone in the Goal schedule editor or use `save-goal-work-setup --advance-mode with_review`. Choose **Review only** at creation if the owner should review the outcome while contributors own linked work tickets. Add `--review-only` to `save-goal` to make that choice explicit.
 
 Choose **Continuously when idle** for distinct Explore passes while Inbox is clear, or include a written stop condition such as “both sample imports have been verified.”
 
@@ -230,9 +230,8 @@ Create a knowledge entry with `./tasks knowledge-add TITLE --project T --brief B
 ## Find the agent commands
 
 Run `./tasks capabilities` for the shared command list and
-`./tasks <command> --help` for the options on one command. The
-[MCP tool list](MCP.md#available-tools) shows the tools in the local adapter.
-Use the shared CLI or web board for other actions.
+`./tasks <command> --help` for the options on one command. See the
+[interface inventory](INTERFACE-PARITY.md) for signed HTTP actions.
 
 | When | What to use |
 | --- | --- |
@@ -276,18 +275,18 @@ Taskboard picks the glyph from the recorded action. Use these commands for ordin
 | You verified the outcome | `done` | `check` | The ticket and its outcome. Link the result or verification when available. |
 
 Read `field-guidance` for the project's effective Checkpoint, End task, and Knowledge prompts.
-In MCP, call `taskboard_field_guidance`. Over signed HTTP, discover `field-guidance`
+Over signed HTTP, discover `field-guidance`
 in the board's action manifest. The response includes the full text and a
 fictional example.
 
-Use `log --checkpoint`, `taskboard_checkpoint`, or signed `record-checkpoint`
+Use `log --checkpoint` or signed `record-checkpoint`
 when you make a meaningful discovery, even while you keep working.
 It adds the reasoning and evidence to Activity and preserves the current
 handoff. Before pausing or handing off changed work, refresh the handoff using
 the appropriate progress or wait action. An unchanged idle check needs no
 entry. Read the End task prompt before submitting Done and the Knowledge prompt
-before adding or changing a knowledge entry. Use `log --decision --details`,
-`taskboard_record_decision`, or signed `record-decision` for concrete choices.
+before adding or changing a knowledge entry. Use `log --decision --details`
+or signed `record-decision` for concrete choices.
 Cite an existing Inbox answer when it already records the choice.
 
 The public defaults adapt the handoff structure and resume checks used in the

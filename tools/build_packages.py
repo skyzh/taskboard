@@ -1,4 +1,4 @@
-"""Build the four Taskboard wheels from checkout source and the built React app."""
+"""Build the three Taskboard wheels from checkout source and the built React app."""
 
 import argparse
 from pathlib import Path
@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from checkout import ROOT
 
 
-COMPONENTS = ("client", "cli", "mcp", "server")
+COMPONENTS = ("client", "cli", "server")
 
 
 def build(output):

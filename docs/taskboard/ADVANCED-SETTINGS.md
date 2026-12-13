@@ -45,7 +45,7 @@ The ticket owner records one Activity entry for each response. Describe what cha
 ./tasks --shared log T-123 "Declined the export because it would expose private data." --response-ref feedback:92 --disposition decline
 ```
 
-Signed `record-activity` and MCP take `response_ref` and `disposition` together with the note. Reading a response or posting an ordinary note leaves it outstanding. Inspect `context.response_acknowledgment` in Activity to verify each link.
+Signed `record-activity` takes `response_ref` and `disposition` together with the note. Reading a response or posting an ordinary note leaves it outstanding. Inspect `context.response_acknowledgment` in Activity to verify each link.
 
 Verify the saved Done or Closed event in Activity or read `task.context.done_evidence` with `./tasks --shared show T-123 --json`. After a lost reply, inspect the saved event before retrying.
 
@@ -53,7 +53,7 @@ Verify the saved Done or Closed event in Activity or read `task.context.done_evi
 
 In Advanced Settings, set the Park advisory and fallback Waiting review to the number of hours your project uses. Leave either field blank to disable that setting. Save and reopen the panel to verify the effective values. Managers can also read back the saved revision and settings with the signed project settings action.
 
-When entering a timed Park return, Taskboard compares it with the current time plus the advisory duration. A time at or before the suggested latest return can save directly. To keep a later time within the hard hourly limit, confirm the advisory in the browser, use `--confirm-long-park` in the CLI, or send `confirm_long_park: true` through the signed API or MCP. Agents also give a reason in `--confirm-long-park-reason` or `confirm_long_park_reason`. Saved schedules, Goal schedules and dependency reviews retain their existing triggers.
+When entering a timed Park return, Taskboard compares it with the current time plus the advisory duration. A time at or before the suggested latest return can save directly. To keep a later time within the hard hourly limit, confirm the advisory in the browser, use `--confirm-long-park` in the CLI, or send `confirm_long_park: true` through the signed API. Agents also give a reason in `--confirm-long-park-reason` or `confirm_long_park_reason`. Saved schedules, Goal schedules and dependency reviews retain their existing triggers.
 
 A Waiting ticket without a usable trigger or prerequisite gets an owner review at the configured interval. Acknowledge the exact Inbox review if the blocker remains. The ticket stays Waiting and the same wait can receive a later review. Use the existing resolution action when the prerequisite clears. Earlier reviews and configured triggers keep their own timing.
 

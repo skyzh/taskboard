@@ -9,7 +9,7 @@ Keep working on the user's task. Report meaningful checkpoints while working and
 - Report a result, blocker, or handoff. In the headline, say what changed. Use details for evidence, links, and the next step or decision needed. Keep reports short and omit credentials and sensitive work material.
 - Generate a UUID once per session for `session_id` and choose a short descriptive `session` label. Keep both stable across the session. Generate a fresh `replay_key` for each checkpoint, and reuse that key and the same JSON if retrying after a lost response. A successful response includes the Activity `event_id`.
 - When the setup page says to use a connection, read its token from the session environment variable `TASKBOARD_PERSONAL_CODEX_TOKEN` and send it only to the supplied Taskboard origin in `Authorization: Bearer …`. When reporting from the configured tailnet, send no authorization header and include the session UUID and label in each POST. If an unsigned request returns 401 and you have no connection, ask for the signed setup.
-- Use the existing ticket for every checkpoint. Continue work if reporting is unavailable and mention the failure at handoff. The signed-in human handles decisions, ownership, and completion. No Inbox polling, Taskboard CLI, or MCP is needed.
+- Use the existing ticket for every checkpoint. Continue work if reporting is unavailable and mention the failure at handoff. The signed-in human handles decisions, ownership, and completion. You can skip Inbox polling and the Taskboard CLI.
 
 ### HTTP requests
 
