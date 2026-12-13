@@ -213,6 +213,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "record-decision": ("POST", "id note details", "url label"),
             "record-checkpoint": ("POST", "id note", "details wait_review_key url label force force_reason"),
             "delegate": ("POST", "id worker role brief", "effort model runtime force_text"),
+            "register-subagent": ("POST", "id handle role brief", "effort model runtime force_text"),
             "worker-handoff": ("POST", "run transition",
                                "note handle result model runtime session_id session_url subagent url label force_text"),
             "worker-check-show": ("GET", "run", ""),
