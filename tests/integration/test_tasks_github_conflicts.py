@@ -53,6 +53,12 @@ def replay_pull_conflicts(test, fixture, app, open_board):
         register(db, "LAB", "Fictional lab", member_id)
         register(db, "HIDDEN", "Fictional restricted project", member_id)
         mark_private(db, "HIDDEN", [member_id])
+    membership = "/api/v1/projects/HIDDEN/ring1"
+    watcher = "watcher:HIDDEN:github-events"
+    choices = fixture.call(member, membership).json["choices"]
+    test.assertIn(watcher, [row["id"] for row in choices])
+    fixture.call(member, membership, method="PUT", json={"principal": "watcher:T:github-events", "allowed": True}, status=404)
+    fixture.call(member, membership, method="PUT", json={"principal": watcher, "allowed": True})
     ticket = link_ticket(fixture, owner, "T")
     lab_ticket = link_ticket(fixture, member, "LAB")
     hidden_ticket = link_ticket(fixture, member, "HIDDEN")
@@ -105,6 +111,8 @@ def replay_pull_conflicts(test, fixture, app, open_board):
     test.assertEqual(tick(False), 0)
     first, = outcomes(owner, ticket)
     restricted, = outcomes(member, hidden_ticket)
+    test.assertEqual(restricted["actor"], watcher)
+    test.assertEqual(first["actor"], "watcher:T:github-events")
     test.assertEqual(outcomes(member, lab_ticket), [])
     fixture.call(outsider, f"/api/v1/tasks/{hidden_ticket}/activity", status=404)
     test.assertEqual(first["note"], "Pull request #4 now conflicts with main. Update the branch to resolve it.")

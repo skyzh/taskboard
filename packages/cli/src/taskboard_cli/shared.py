@@ -1771,7 +1771,8 @@ def shared_command(args):
         if args.activity:
             result = board.invoke("search-activity", params)
             lines = [
-                f"{event['task_key']} · {event['excerpt']}\n  {event['url']}"
+                f"{event['task_key']} · " + (f"{event['actor_profile']['name']} · " if event.get("actor_profile") else "")
+                + f"{event['excerpt']}\n  {event['url']}"
                 for event in result["items"]
             ]
             if not lines:

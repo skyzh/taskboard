@@ -620,7 +620,7 @@ def update_source(db, ask, actor, reference, note, *, awaiting_acknowledgment=Fa
         ledger.record(db, source["id"], "update", actor, "ready", note, None, [], context)
 
 
-def submit_result(db, args, links, ask, task, *, stamp_verdict=None, manual_review=None):
+def submit_result(db, args, links, ask, task, *, stamp_verdict=None, manual_review=None, watcher=None):
     import tasks_core as ledger
 
     reference = projects.row_reference(task)
@@ -637,15 +637,15 @@ def submit_result(db, args, links, ask, task, *, stamp_verdict=None, manual_revi
     context = {"stamp_verdict": stamp_verdict} if stamp_verdict else {}
     if manual_review:
         context["manual_review_result"] = manual_review
-    event = ledger.record(db, task["id"], "transfer", args.by, "ready", args.note, None, links, context)
+    event = ledger.record(db, task["id"], "transfer", watcher or args.by, "ready", args.note, None, links, context)
     db.execute("UPDATE peer_asks SET result_event_id = ? WHERE task_id = ?", (event, task["id"]))
-    update_source(db, ask, args.by, reference, "The peer result is ready for acknowledgment.",
+    update_source(db, ask, watcher or args.by, reference, "The peer result is ready for acknowledgment.",
                   awaiting_acknowledgment=True, event_context={"stamp_imported_result": True} if stamp_verdict else None)
     return f"{reference} · Ready for acknowledgment"
 
 
 def apply_stamp_verdict(db, request_id, *, pull, reviewer, verdict, head, base, evidence_id, evidence_url,
-                        current_head, current_base, checks_passed, merged=False):
+                        current_head, current_base, checks_passed, merged=False, watcher=None):
     """Apply a provider-verified receipt inside the caller's ledger transaction."""
     import tasks_core as ledger
 
@@ -665,8 +665,10 @@ def apply_stamp_verdict(db, request_id, *, pull, reviewer, verdict, head, base, 
             if verdict == "approved" else "Stamp requested changes on this revision.")
     if merged:
         note = "Stamp approved the merged revision and all required checks passed."
-    submit_result(db, Namespace(by=reviewer, note=note), [("Stamp review", evidence_url)], ask, task,
-                  stamp_verdict={"id": evidence_id, "pull": pull, "head": head, "base": base, "verdict": verdict})
+    if watcher and projects.row_project(task) != projects.row_project(source):
+        return False
+    submit_result(db, Namespace(by=reviewer, note=note), [("Stamp review", evidence_url)], ask, task, watcher=watcher,
+                  stamp_verdict={"id": evidence_id, "reviewer": reviewer, "pull": pull, "head": head, "base": base, "verdict": verdict})
     return True
 
 

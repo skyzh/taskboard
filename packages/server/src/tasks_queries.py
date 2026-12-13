@@ -236,9 +236,16 @@ def is_routine_acknowledgment(note):
     return ROUTINE_ACKNOWLEDGMENT.fullmatch(note.strip()) is not None
 
 
+def stamp_receipt_sql(event):
+    return (f"({event}.action = 'log' AND ({event}.actor = 'Stamp' OR "
+            f"{event}.actor LIKE 'watcher:%:stamp-reviews'))")
+
+
 def report_activity_sql(acknowledge, *, project_scoped, action_scoped):
     # A linked worker review already has its own report on the original ticket.
     # Prefer the first imported Stamp receipt to any mirrored result.
+    receipt_import = stamp_receipt_sql("receipt")
+    event_import = stamp_receipt_sql("events")
     project_match = "AND receipt_task.project_prefix = tasks.project_prefix" if project_scoped else ""
     action_match = "AND receipt.action = events.action" if action_scoped else ""
     return f"""
@@ -268,8 +275,8 @@ def report_activity_sql(acknowledge, *, project_scoped, action_scoped):
             WHERE json_extract(receipt.context, '$.stamp_verdict.id') = json_extract(events.context, '$.stamp_verdict.id')
               AND COALESCE(json_extract(receipt.context, '$.stamp_verdict.reviewer'), receipt.actor)
                   = COALESCE(json_extract(events.context, '$.stamp_verdict.reviewer'), events.actor)
-              AND ((receipt.actor = 'Stamp' AND events.actor <> 'Stamp')
-                   OR ((receipt.actor = 'Stamp') = (events.actor = 'Stamp') AND receipt.id < events.id))
+              AND (({receipt_import} AND NOT {event_import})
+                   OR ({receipt_import} = {event_import} AND receipt.id < events.id))
               {project_match} {action_match}
         ))
     """
@@ -2651,7 +2658,7 @@ class BoardQueries:
             actor = None
         if actor is not None and feed == "reports":
             terms.append(
-                "(events.actor = ? OR (events.actor = 'Stamp' AND events.action = 'log' "
+                f"(events.actor = ? OR ({stamp_receipt_sql('events')} "
                 "AND json_extract(events.context, '$.stamp_verdict.reviewer') = ?))"
             )
             args.extend((actor, actor))
@@ -2820,15 +2827,22 @@ class BoardQueries:
 
         return collect(batches())
 
+    def watcher_attribution(self, matches):
+        keys = {row["actor"] for row, _ in matches if (row["actor"] or "").startswith(("watcher:", "external-agent:"))}
+        return {key: {"actor": key, "actor_profile": person}
+                for key, person in profiles.visible_by_keys(self.db, keys, self.base).items()}
+
     def search_activity(self, search, *, project, before, limit, answer_projection=None):
         with tasks_storage.read(self.db):
-            matches = [{
-                "id": row["id"], "task_key": row["task_key"], "excerpt": excerpt,
-                "url": f"{self.base}/#event-{row['id']}-log",
-            } for row, excerpt in self._activity_search_matches(
+            results = self._activity_search_matches(
                 search.casefold(), project=project, through=None if before is None else before - 1,
                 limit=limit, render=activity_excerpt, answer_projection=answer_projection,
-            )]
+            )
+            watchers = self.watcher_attribution(results)
+            matches = [{
+                "id": row["id"], "task_key": row["task_key"], "excerpt": excerpt,
+                "url": f"{self.base}/#event-{row['id']}-log", **watchers.get(row["actor"], {}),
+            } for row, excerpt in results]
         if answer_projection is not None:
             answer_projection.disclose_loaded(item["id"] for item in matches[:limit])
         return page(matches, limit, "id", list)
@@ -2922,9 +2936,11 @@ class BoardQueries:
                     render=lambda row, needle: activity_search_snippet(row, needle, required_text),
                     answer_projection=answer_projection, ticket=ticket, action=activity_type,
                 )
+                watchers = self.watcher_attribution(matches)
                 hits.extend((row["id"], search_hit(
                     "activity", row["id"], row["task_key"], row["project_prefix"], row["title"],
                     f"{self.base}/#event-{row['id']}-log", snippet,
+                    **watchers.get(row["actor"], {}),
                     **({"at": row["at"], "action": row["action"],
                         "label": ledger.event_label(row["action"], ledger.event_context(row))} if filtered else {}),
                 ), row["action"] == "decide" and bool(snippet)) for row, snippet in matches)
@@ -4401,6 +4417,10 @@ class BoardQueries:
         return result
 
     def assignee(self, owner, *, project=projects.DEFAULT, include_projects=False):
+        if owner.startswith("watcher:"):
+            owning_project = owner.split(":", 2)[1]
+            if project not in (None, owning_project) or not ring1.visible(self.db, owning_project, self.principal):
+                return None
         profile = profiles.visible_by_keys(self.db, [owner], self.base).get(owner)
         if profile is None and project in (None, projects.DEFAULT) and self.project_roster:
             name = projects.roster_owners(self.db, self.project_roster).get(owner)

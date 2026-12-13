@@ -132,7 +132,9 @@ def merge_observation(db, number, source, item, commit, at):
     if not extensions.already_recorded(db, number, source, f"merged:{commit}"):
         return None
     return db.execute("""
-        SELECT id FROM events WHERE task_id = ? AND action = 'log' AND actor = ?
+        SELECT id FROM events WHERE task_id = ? AND action = 'log'
+          AND (actor = ? OR actor LIKE 'watcher:%' OR actor LIKE 'external-agent:%')
+          AND json_extract(context, '$.extension') = 'github-events'
           AND json_extract(context, '$.github_event') = 'pull-merged'
           AND json_extract(context, '$.github_source') = ?
           AND json_extract(context, '$.merge_commit') = ? AND json_extract(context, '$.provider_at') = ?
@@ -148,7 +150,7 @@ def linked_source(db, number, item):
 def released(db, project, number, wait_event, item, commit, at):
     rows = db.execute("""
         SELECT id, context FROM events WHERE task_id = ? AND id > ? AND action = 'resume'
-          AND state = 'ready' AND actor = 'Taskboard' ORDER BY id
+          AND state = 'ready' AND (actor = 'Taskboard' OR actor LIKE 'watcher:%' OR actor LIKE 'external-agent:%') ORDER BY id
     """, (number, wait_event)).fetchall()
     for row in rows:
         context = ledger.event_context(row)
@@ -228,10 +230,10 @@ def submit(db, project, principal, item, data, *, reader, require_grant):
                 raise Rejected("The exact linked GitHub source changed.", 409)
             if existing := merge_observation(db, number, expected, item, commit, provider_at):
                 wait_verifier.release_github_wait(db, task, expected, existing["id"],
-                                                  github.pull_merge_evidence(item, commit, provider_at))
+                                                  github.pull_merge_evidence(item, commit, provider_at), actor=principal)
             else:
                 github.record_pull_merge(db, number, expected, item, commit, provider_at, extensions.Actions(),
-                                         defer_merge_notification=True)
+                                         defer_merge_notification=True, watcher=principal)
             if (ready := released(db, project, number, wait_event, item, commit, provider_at)) is None:
                 raise Rejected("The verified GitHub observation could not release the exact wait.", 409)
             result.update(disposition="applied", **ready)

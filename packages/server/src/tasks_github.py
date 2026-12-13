@@ -11,6 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from taskboard_client.github import SOURCE as _SOURCE, linked_source
 
 import tasks_core
+from taskboard_server import watcher_identity
 import tasks_extensions as extensions
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token, shared_github_rest_budget
 from tasks_github_ci import read_check_snapshot
@@ -593,9 +594,9 @@ def pending_merge_time(db, task_id, source_id, commit):
     return row["provider_at"] if row else None
 
 
-def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, release_wait=True, defer_merge_notification=False):
+def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, release_wait=True, defer_merge_notification=False, watcher=None):
     return extensions.record(db, task_id, source_id, f"merged:{commit}", pull_merge_evidence(item, commit, at),
-                             actions, release_wait=release_wait, defer_merge_notification=defer_merge_notification)
+                             actions, release_wait=release_wait, defer_merge_notification=defer_merge_notification, watcher=watcher)
 
 
 def observe_metadata(db, source, item, metadata, settings, checked_at, *, update_status=True):
@@ -677,6 +678,10 @@ def _save_review_comments(db, source, item, review_id, updates, linked, rules, *
         policy = rules.get(number, {}).get("review_comment")
         if policy is None and not manual:
             continue
+        if policy is not None:
+            project = tasks_core.get_task(db, number)["project_prefix"]
+            if not watcher_identity.eligible(db, project, watcher_identity.key(project, extensions.EVENTS)):
+                continue
         # Pre-grouping deliveries are historical Activity. Receipt keys also
         # let a previous watcher version skip comments already in a group.
         eligible = [update for update in accepted if not (

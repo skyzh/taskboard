@@ -7,6 +7,7 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
+from taskboard_server import watcher_identity
 import tasks_core as ledger
 from tasks_extensions import COMMIT, STAMP_REVIEWS, record_observation, report_success
 from tasks_github import _source, linked_source, repository
@@ -177,6 +178,9 @@ def refresh_approvals(db, reader, configured, pull, *, require_link=False):
             save_health(db, project, repo, url)
         current = linked_tickets(db, url, repo, configured)
         for row in current:
+            actor = watcher_identity.resolve(db, row["project_prefix"], STAMP_REVIEWS)
+            if not actor:
+                continue
             for approval in observations:
                 person = db.execute(
                     """SELECT ledger_key, COALESCE(NULLIF(name, ''), NULLIF(username, ''), ledger_key) AS name
@@ -190,7 +194,7 @@ def refresh_approvals(db, reader, configured, pull, *, require_link=False):
                 note = f"{person['name']} approved the linked pull request in Stamp."
                 recorded = record_observation(
                     db, row["id"], row["source_id"], f"stamp-approval:{approval.evidence_id}",
-                    "Stamp", note, [("Stamp approval", approval.evidence_url)],
+                    actor, note, [("Stamp approval", approval.evidence_url)],
                     {"extension": STAMP_REVIEWS, "stamp_verdict": verdict},
                 )
                 result["recorded"] += int(recorded is not None)
@@ -198,7 +202,7 @@ def refresh_approvals(db, reader, configured, pull, *, require_link=False):
                     task = recorded[0] if recorded is not None else ledger.get_task(db, row["id"])
                     ask = peer_asks.current_wait(db, task)
                     if ask and peer_asks.apply_stamp_verdict(
-                        db, ask["task_id"], pull=key, reviewer=person["ledger_key"], verdict="approved",
+                        db, ask["task_id"], watcher=actor, pull=key, reviewer=person["ledger_key"], verdict="approved",
                         head=approval.head, base=approval.base, evidence_id=approval.evidence_id,
                         evidence_url=approval.evidence_url, current_head=approval.head,
                         current_base=approval.base, checks_passed=True, merged=approval.merged_with_checks,

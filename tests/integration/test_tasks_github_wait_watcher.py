@@ -10,6 +10,7 @@ import tasks_core as ledger
 import tasks_extensions as extensions
 from tasks_github import GitHubReader, RefreshDeferred
 from tasks_github_extensions import refresh
+from tasks_projects import resolve
 from tasks_storage import write
 from taskboard_server.github_wait_watcher import ENROLLMENT, LOOKUP, SUBMIT
 
@@ -103,7 +104,11 @@ class GitHubWaitWatcherTest(unittest.TestCase):
                    if event["action"] == "log" and event.get("context", {}).get("merge_commit") == COMMIT]
         ready, = [event for event in activity if event.get("context", {}).get("confirmed_blocker_event") == submitted["wait_event_id"]]
         self.assertEqual((source["id"], ready["id"]), (approved["source_event_id"], approved["ready_event_id"]))
-        self.assertEqual((ready["actor"], ready["context"]["verified_github_wait"]["owner"]), ("Taskboard", self.owner_id))
+        self.assertEqual(ready["context"]["verified_github_wait"]["owner"], self.owner_id)
+        self.assertEqual(ready["actor"], source["actor"])
+        for event in (source, ready):
+            self.assertEqual(event["actor_profile"]["id"], event["actor"])
+            self.assertEqual(event["actor_profile"]["kind"], "agent")
 
     def merge_notifications(self):
         with closing(self.board.connect()) as db:
@@ -168,6 +173,12 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.assertEqual(self.call(SUBMIT, token, data=submitted), receipt)
         self.board.call(self.manager, f"{ENROLL}/{enrolled['id']}", method="DELETE")
         self.call(SUBMIT, token, data=submitted, status=401)
+        self.assert_one_release(submitted, receipt)
+        match, = self.board.action(self.owner, "search-activity", query_string={
+            "q": "GitHub merged pull request #17", "project": PROJECT,
+        })["items"]
+        self.assertEqual(match["actor"], enrolled["principal"])
+        self.assertEqual(match["actor_profile"]["name"], "Sample merge watcher")
 
     def test_existing_stock_release_produces_a_single_watcher_disposition(self):
         token = self.exchange(self.enroll()["claim"])["token"]
@@ -194,7 +205,8 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.assertEqual(self.merge_notifications(), [])
         report = {"id": submitted["ticket"], "merge_url": url, "merge_commit": COMMIT}
         self.board.action(self.owner, "fetch-github", report)
-        self.board.action(self.owner, "fetch-github", report)
+        duplicate = self.board.action(self.owner, "fetch-github", report)
+        self.assertIn("merge already recorded", duplicate["receipt"])
         self.assertEqual(self.merge_notifications(), [(receipt["source_event_id"], self.owner_id)])
         self.stock_refresh()
         self.assertEqual(self.merge_notifications(), [(receipt["source_event_id"], self.owner_id)])
@@ -233,3 +245,70 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.assertEqual(self.merge_notifications(), [
             (receipt["source_event_id"], self.owner_id) for receipt in (watcher_receipt, stock_receipt)
         ])
+
+    def test_builtin_profile_is_project_bound_and_keeps_history_after_removal(self):
+        from taskboard_server import watcher_identity
+        import tasks_ring1 as ring1
+
+        first = self.wait(35)
+        self.now = MERGED_AT
+        self.stock_refresh()
+        actor = "watcher:T:github-events"
+        original = [row for row in self.activity(first) if row["actor"] == actor]
+        self.assertEqual({row["action"] for row in original}, {"resume", "log"})
+        self.assertEqual({row["actor_profile"]["name"] for row in original}, {"GitHub watcher (T)"})
+        with closing(self.board.connect()) as db, write(db):
+            self.assertEqual(watcher_identity.resolve(db, PROJECT, extensions.EVENTS), actor)
+            other = watcher_identity.resolve(db, "OPS", extensions.EVENTS)
+            self.assertNotEqual(other, actor)
+            self.assertNotEqual(watcher_identity.resolve(db, PROJECT, extensions.STAMP_REVIEWS), actor)
+            ring1.mark_private(db, "OPS", [self.owner_id])
+            self.assertIsNone(watcher_identity.resolve(db, "OPS", extensions.EVENTS))
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, '{}', '{}')", (PROJECT, actor))
+            self.assertIsNone(watcher_identity.resolve(db, PROJECT, extensions.EVENTS))
+        self.now = WAIT_AT
+        second = self.wait(36)
+        self.now = MERGED_AT
+        self.stock_refresh()
+        self.assertFalse(any(row["actor"] == actor for row in self.activity(second)))
+        self.assertEqual([row for row in self.activity(first) if row["actor"] == actor], original)
+        hits = self.board.call(self.owner, "/api/v1/search", query_string={
+            "project": PROJECT, "type": "activity", "q": "GitHub merged pull request #35",
+        }).json["items"]
+        self.assertEqual([hit["actor_profile"]["id"] for hit in hits], [actor])
+
+    def test_private_watcher_is_excluded_before_assignee_pagination(self):
+        from taskboard_server import watcher_identity
+        import tasks_ring1 as ring1
+
+        with closing(self.board.connect()) as db, write(db):
+            watcher = watcher_identity.register(db, "OPS", extensions.EVENTS)
+            ring1.mark_private(db, "OPS", [self.owner_id])
+        for client in (self.reviewer, self.anonymous):
+            page = self.board.call(client, "/api/v1/assignees", query_string={
+                "project": PROJECT, "query": "watcher", "limit": 1,
+            }).json
+            self.assertEqual(page["items"], [])
+            self.assertIsNone(page["next_cursor"])
+            for scope in ({"project": PROJECT}, {"scope": "all"}, {"project": "OPS"}):
+                self.board.call(client, "/api/v1/assignee", query_string={"owner": watcher, **scope}, status=404)
+        for scope in ({"project": "OPS"}, {"scope": "all"}):
+            result = self.board.call(self.owner, "/api/v1/assignee", query_string={"owner": watcher, **scope})
+            self.assertEqual(result.json["profile"]["id"], watcher)
+
+    def test_removed_watcher_cannot_acknowledge_an_unrecorded_merge(self):
+        submitted = self.wait(38)
+        self.now = MERGED_AT
+        url = f"https://github.com/{REPOSITORY}/pull/38"
+        with closing(self.board.connect()) as db, write(db):
+            source = db.execute("SELECT id FROM sources WHERE target = ?", (url,)).fetchone()["id"]
+            extensions.save_status(db, source, "merged", MERGED_AT, merge_commit=COMMIT, merged_at=MERGED_AT)
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, '{}', '{}')", (PROJECT, "watcher:T:github-events"))
+        result = self.board.action(self.owner, "fetch-github", {
+            "id": submitted["ticket"], "merge_url": url, "merge_commit": COMMIT,
+        }, status=409)
+        self.assertIn("watcher is unavailable", str(result))
+        self.assertEqual(self.merge_notifications(), [])
+        with closing(self.board.connect()) as db:
+            number = resolve(db, submitted["ticket"])
+            self.assertFalse(extensions.already_recorded(db, number, source, f"merged:{COMMIT}"))

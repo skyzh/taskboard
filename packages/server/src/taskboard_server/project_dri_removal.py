@@ -10,7 +10,7 @@ import tasks_peer_asks as peer_asks
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
-from taskboard_server import board_watcher_config, external_agents, project_admin
+from taskboard_server import board_watcher_config, external_agents, project_admin, watcher_identity
 
 
 def candidates(connection, project, server):
@@ -25,6 +25,7 @@ def candidates(connection, project, server):
             WHERE enrollment.project = ? ORDER BY LOWER(person.name), person.ledger_key
         """, (project,)):
             people.setdefault(row["ledger_key"], row)
+    people.update((row["ledger_key"], row) for row in watcher_identity.profiles(connection, project))
     return people.values()
 
 

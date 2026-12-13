@@ -9,6 +9,7 @@ from taskboard_client.references import prefix
 from taskboard_server.watcher_config import FIRST_MANAGED_REVISION
 from tasks_github_ci import TrackedCheck
 
+from taskboard_server import watcher_identity
 import tasks_core as ledger
 import tasks_projects as projects
 import tasks_storage
@@ -350,11 +351,16 @@ def notify_dri(db, event, recipient):
     )
 
 
-def record(db, task_id, source_id, observation, evidence, actions, *, release_wait=True, defer_merge_notification=False):
+def record(db, task_id, source_id, observation, evidence, actions, *, release_wait=True, defer_merge_notification=False,
+           watcher=None):
+    project = projects.row_project(ledger.get_task(db, task_id))
+    actor = watcher or watcher_identity.resolve(db, project, EVENTS)
+    if not actor:
+        return False
     context = {"extension": EVENTS, "github_event": evidence["kind"], "provider_at": evidence["at"],
                **evidence["context"]}
     saved = record_observation(
-        db, task_id, source_id, observation, ACTOR, evidence["note"], evidence["links"], context,
+        db, task_id, source_id, observation, actor, evidence["note"], evidence["links"], context,
     )
     if saved is None:
         from tasks_knowledge import is_archived
@@ -375,13 +381,13 @@ def record(db, task_id, source_id, observation, evidence, actions, *, release_wa
     if defer_merge_notification:
         db.execute("INSERT INTO github_pending_merge_notifications VALUES (?, ?, ?, ?, ?)",
                    (task_id, source_id, observation, event, task["dri"]))
-        wait_verifier.release_github_wait(db, task, source_id, event, evidence)
+        wait_verifier.release_github_wait(db, task, source_id, event, evidence, actor=actor)
         return True
     if actions.notify_dri:
         notify_dri(db, event, task["dri"])
     if release_wait:
-        wait_verifier.release_github_wait(db, task, source_id, event, evidence)
+        wait_verifier.release_github_wait(db, task, source_id, event, evidence, actor=actor)
     if (actions.complete and task["state"] in ledger.TRANSITIONS["done"][0]
             and ledger.task_goal_kind(db, task_id) != "standing" and not ledger.peer_asks.find(db, task_id)):
-        ledger.complete_from_extension(db, task, ACTOR, evidence["note"], evidence["links"], context)
+        ledger.complete_from_extension(db, task, actor, evidence["note"], evidence["links"], context)
     return True
