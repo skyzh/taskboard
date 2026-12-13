@@ -15,6 +15,11 @@ import test_tasks_service as service
 
 
 class DeliveryDiagnosticsTest(service.BackendTestCase):
+    sqlite_only = {
+        "test_diagnostic_exclusion_does_not_rescan_creations_per_ticket":
+            "Inspects SQLite trace callbacks and EXPLAIN QUERY PLAN parent IDs.",
+    }
+
     def setUp(self):
         f = self.f = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         f.setUp()
@@ -282,8 +287,6 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
                         json={**self.options, "agent_scope": "selected", **changes}, status=code)
 
     def test_diagnostic_exclusion_does_not_rescan_creations_per_ticket(self):
-        if self.postgres_dsn:
-            self.skipTest("SQLite query plan")
         self.create()
         with closing(self.f.connect()) as db:
             statements = []
