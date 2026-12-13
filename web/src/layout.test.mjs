@@ -160,14 +160,25 @@ test('the direct Reports tour waits for the configured project', () => {
   assert.match(render('#reports'), /class="reports-tour-trigger" disabled="">Take the tour/)
 })
 
-test('the demo starts with the short welcome banner even when a real-board dismissal is saved', () => {
+function assertWelcomeGuidance(markup) {
+  const welcome = markup.match(/<aside class="reports-welcome".*?<\/aside>/s)?.[0] ?? ''
+  assert.doesNotMatch(welcome, /<details|<summary|aria-expanded/)
+  assert.match(welcome, /Start with an agent session you already use.*Keep work, decisions, and reusable knowledge on one board\./s)
+  assert.match(welcome, /<h3>How it works<\/h3>/)
+  assert.match(welcome, /With your own session.*Save what your agent tried.*Reports gives you one place/s)
+  assert.match(welcome, /With a watcher.*a configured watcher can notify a session/s)
+  assert.match(welcome, /With a team of agents.*Answer their questions in Inbox/s)
+  assert.match(welcome, /<h3>Goals<\/h3>.*pursue a goal over days or weeks.*Schedule daily reviews/s)
+}
+
+test('the demo starts with the full welcome banner even when a real-board dismissal is saved', () => {
   const welcomeHidden = 'true'
   assert.doesNotMatch(render('#reports', { welcomeHidden }), /reports-welcome-title/)
   const demo = render('#reports', { welcomeHidden, previewNotice: 'Fictional demo' })
   const title = demo.match(/<h2 id="reports-welcome-title">(.*?)<\/h2>/)?.[1] ?? ''
-  assert.equal(title.replace(/<[^>]+>/g, ''), 'Start with Taskboard')
+  assert.equal(title.replace(/<[^>]+>/g, ''), 'Give every agent the context to keep going with Taskboard')
   assert.match(title, /Taskboard<span class="brand-mark" aria-hidden="true">/)
-  assert.doesNotMatch(demo, /reports-welcome-steps|reports-welcome-goals|How it works/)
+  assertWelcomeGuidance(demo)
   const actions = demo.match(/class="reports-welcome-actions">(.*?)<\/div>/s)?.[1]
   assert.match(actions, /^<button[^>]*class="reports-tour-trigger reports-welcome-primary"[^>]*>Take the tour<\/button><a href="https:\/\/github\.com\/skyzh\/taskboard\/blob\/main\/docs\/taskboard\/SETUP\.md">Setup Your Own<\/a>$/)
   assert.doesNotMatch(demo, /Onboard your agent|Configure this way/)
@@ -182,8 +193,11 @@ test('the signed board keeps its existing onboarding actions', () => {
     return {}
   } })
   assert.match(board, /class="reports-welcome-primary" href="#integrations\?project=T">Onboard your agent<\/a>.*class="reports-tour-trigger"[^>]*>Take the tour<\/button>/s)
-  assert.match(board, /SETUP\.md">Setup guide<\/a>/)
-  assert.doesNotMatch(board, /reports-welcome-steps|reports-welcome-goals|How it works/)
+  assertWelcomeGuidance(board)
+  for (const workflow of ['task-session', 'automated-handoff', 'raft-dri']) {
+    assert.ok(board.includes(`href="#integrations?workflow=${workflow}&amp;project=T"`))
+  }
+  assert.match(board, /aria-label="Configure this way for task sessions"/)
   assert.match(board, /See the demo \(opens the public example in a new tab\)/)
   assert.doesNotMatch(board, /Setup Your Own/)
 })
