@@ -69,6 +69,7 @@ export default function Handoffs({ data, project, goals }) {
     </div>
     {Object.entries(groups).map(([label, rows]) => rows.length > 0 && <section key={label}>
       <h2>{label}</h2>
+      {label === 'High priority' && <p className="briefing-note">Ready and In progress tasks only</p>}
       {rows.map(({ card, decision, pending, parent, risk }) => {
         const status = pending ? states.human_review : card.stage === 'review' ? 'Review' : states[card.stage]
         const result = card.completed

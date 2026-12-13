@@ -5436,7 +5436,7 @@ test('Progress pairs scoped completions with next steps and omits viewer asks', 
         owner: 'Avery', assessment: { next_action: 'Choose a reviewer' } },
     ] } }
     const grouped = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(grouped, /At risk.*Unstaffed release.*Avery.*Choose a reviewer.*High priority.*Unranked incident.*Waiting for a decision.*Restore CPU headroom/)
+    assert.match(grouped, /At risk.*Unstaffed release.*Avery.*Choose a reviewer.*High priority.*Ready and In progress tasks only.*Unranked incident.*Waiting for a decision.*Restore CPU headroom/)
     assert.doesNotMatch(grouped, /Latest completion|stalled/)
     delete fixture.resources['/goals?project=T']
   } finally {
