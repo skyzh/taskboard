@@ -2678,7 +2678,7 @@ class TasksServiceTest(BackendTestCase):
         exact = commit_input(external, attempt)
         self.action(owner, advance, {**exact, "note": "Change the reviewed trigger."}, status=409)
         code, receipt, error = self.shared_cli(
-            owner, "wait", external["id"], external["wait"]["note"], "--wait-attempt", str(attempt),
+            owner, "wait", external["id"], external["wait"]["note"], "--wait-attempt", str(attempt), "--details", "  ",
         )
         self.assertEqual((code, error), (0, ""))
         self.assertIn("Wait recorded", receipt)
@@ -2768,6 +2768,8 @@ class TasksServiceTest(BackendTestCase):
         new_note = {"id": "T-3", "note": "The reviewer added cutoff evidence.",
                     "force": True, "force_reason": "Attach the reviewer’s cutoff evidence to the prerequisite."}
         self.action(reviewer, "record-activity", new_note)
+        latest = self.action(reviewer, "task-activity", query_string={"id": "T-3"})["items"][0]
+        self.assertEqual(latest["headline"], new_note["note"])
         resumed_watch = read_task("T-1")
         self.assertEqual((resumed_watch["state"], resumed_watch["dri"]), ("ready", owner_id))
         self.assertIn("The exact cutoff was recorded.", resumed_watch["note"])
@@ -11878,7 +11880,7 @@ class TasksServiceTest(BackendTestCase):
         for details in (attempted, {**attempted, "squash": candidate[:7]}):
             output, errors = StringIO(), StringIO()
             argv = ["./tasks", "--shared", "log", "T-1", "Record the local merge.", "--details",
-                    json.dumps(details)]
+                    "  " + json.dumps(details)]
             with (patch.object(sys, "argv", argv), patch("taskboard_client.connection.subprocess.run") as invoke,
                   redirect_stdout(output), redirect_stderr(errors)):
                 self.assertEqual(tasks_main(), 1)

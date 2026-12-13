@@ -444,6 +444,8 @@
       },
       "at": "2026-11-24T05:58:40+00:00",
       "context": {},
+      "details": null,
+      "headline": "The signed replay steps are verified.",
       "id": 42,
       "label": "Completed",
       "links": [],
@@ -783,6 +785,8 @@
       },
       "at": "2026-11-24T05:52:20+00:00",
       "context": {},
+      "details": null,
+      "headline": "Reports links retain the selected project.",
       "id": 31,
       "label": "Completed",
       "links": [],
@@ -1198,6 +1202,8 @@
       "context": {
         "blocked_by": 6
       },
+      "details": null,
+      "headline": "Need the explicit-project test result.",
       "id": 17,
       "label": "Wait recorded",
       "links": [],
@@ -5632,6 +5638,8 @@
           },
           "at": "2026-11-24T05:58:40+00:00",
           "context": {},
+          "details": null,
+          "headline": "The signed replay steps are verified.",
           "id": 42,
           "label": "Completed",
           "links": [],
@@ -5688,6 +5696,8 @@
           },
           "at": "2026-11-24T05:52:20+00:00",
           "context": {},
+          "details": null,
+          "headline": "Reports links retain the selected project.",
           "id": 31,
           "label": "Completed",
           "links": [],
@@ -5874,6 +5884,7 @@
           "context": {
             "blocked_by": 6
           },
+          "details": "",
           "dri": "raft:agent:00000000-0000-0000-0000-000000000028",
           "dri_profile": {
             "avatar_url": null,

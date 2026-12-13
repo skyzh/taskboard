@@ -127,6 +127,38 @@ class MountedCliTest(unittest.TestCase):
         self.actor = seed(sys.executable, ROOT, origin, cookie, self.database, postgres_dsn=dsn)
         return origin, cookie, env
 
+    def test_activity_normalization_across_mounted_writers(self):
+        origin, cookie, team = self.mount(direct_reads=True, project_admin=True)
+        local, headers = local_reader(origin, team, self.folder, self.public_cert, human_session(origin, "Sam"))
+        ticket = read_json(origin, MOUNT + "/api/v1/raft/create-task", headers=headers, data={
+            "project": "COURSE", "title": "Local Activity", "step": "Read the results.",
+        })["receipt"].split()[0]
+        path = MOUNT + "/api/v1/tasks/T-2/activity"
+        for note, details, structured in (
+            ("Ready to review.", None, True),
+            ("Empty details.", "", True),
+            ("Inspect /tmp/sample.", None, False),
+            ("a" * 181, None, False),
+            ("Keep both lines.\nSecond line.", None, False),
+            ("See /tmp/proof.", "  First\nSecond  ", True),
+        ):
+            args = () if details is None else ("--details", details)
+            cli_success(sys.executable, ROOT, team, "log", "T-2", note, *args)
+            cli_success(sys.executable, ROOT, local, "--local-dri", local["TASKBOARD_LOCAL_DRI"], "log", ticket, note, *args)
+            read_json(origin, path, cookie=cookie, data={"note": note, **({} if details is None else {"details": details})})
+            http, signed = read_json(origin, path, cookie=cookie)["items"][:2]
+            direct = io_action(origin, "task-activity", cookie=cookie, query={"id": ticket})["items"][0]
+            for event in (signed, direct, http):
+                with self.subTest(note=note, event=event["id"]):
+                    self.assertEqual(event["note"], note)
+                    self.assertEqual(event.get("headline"), note if structured else None)
+                    self.assertEqual(event.get("details"), details.strip() if details else None)
+        for env, options, ref in ((team, (), "T-2"), (local, ("--local-dri", local["TASKBOARD_LOCAL_DRI"]), ticket)):
+            result = cli(sys.executable, ROOT, env, *options, "log", ref, "a" * 181, "--checkpoint")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("one-line Activity headline", result.stderr)
+            self.assertIn("Error [INVALID_REQUEST]", result.stderr)
+
     def test_two_signed_clients_delegate_collect_and_reopen(self):
         origin, cookie, owner = self.mount()
         with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
