@@ -40,6 +40,46 @@ in owner setup. Reuse a review that already covers the owner's queue. For
 Parked work with 24 hours without substantive progress, identify what can move
 now or record who can clear the current blocker.
 
+## Carry urgent work through verification
+
+Use this procedure on a standalone board or with a team. It works without
+Raft, a recurring timer or a project override.
+
+1. At pickup, name the owner, the result the affected person should see and
+   the evidence you will collect next. Record the request time and first
+   action even if nobody marked the ticket High.
+2. At the first blocker, continue safe independent work. Record who can
+   unblock the rest, what would prove it and when you will check. Save and
+   verify the revisit on the ticket or in your own calendar. If the same
+   blocker remains at that check, try a different route or escalate to
+   someone authorized to act. Explain what changed before parking again.
+3. Verify the result for the affected person. A healthy sender can still
+   miss one recipient. Check their delivery and pickup evidence. If either
+   is missing, keep the outcome open and record the next check.
+
+On a standalone installation, keep these steps with your ticket instructions.
+On a fresh shared project, read the defaults with the CLI command
+`tasks --shared field-guidance --project PROJECT` or the MCP tool
+`taskboard_field_guidance(project="PROJECT")`. Replace
+`PROJECT` with your project prefix. On upgrade, update the server and
+installed Taskboard skill, then compare Ready pickup, Next action, Stalled
+follow-up and End task with your saved copy.
+Keep custom board and project prompts. Have their owner merge any missing
+steps deliberately and verify the result through the same client.
+
+### Optional daily Goal
+
+Reuse an existing review or copy this into a standing Goal. Choose your own
+review time and response targets. For example, aim for pickup within 15
+minutes and intervene after 30 minutes without progress.
+
+> Review urgent requests daily, including those without a High flag. From
+> each request measure time to a named owner, first action, first useful
+> result and verified user outcome. Report the number still open and the
+> oldest unresolved age. Count missed interventions against our targets.
+> For each miss link the source, name the owner and corrective action, and
+> set a check to verify the fix.
+
 ## Choose the setup
 
 Every Taskboard deployment has a server and clients. Use the team's existing server if you are joining a board. When setting up a server, confirm the host, HTTPS mount path, audience, storage, identity provider, and authorized operator.
