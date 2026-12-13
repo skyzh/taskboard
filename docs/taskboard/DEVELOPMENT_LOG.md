@@ -329,6 +329,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 13 · Reports.** Active owner totals reuse eight current-task fields within each project query. All projects still runs one query per visible project. Compare counts and Ready peer requests after a state change. Live timing is pending.
+
 - **December 13 · Reports.** The public Active preview skips waiting and review rows before ranking. Ready peer requests remain eligible. Signed-in viewers keep their reserved slot. SQLite and PostgreSQL replay checks cover both paths. Live timing remains open.
 
 - **December 13, 00:00–06:00 UTC · Navigation and outcomes.** Hovering over navigation links keeps the text weight steady. Keyboard focus and the current page remain emphasized. In Outcomes, “Peer request for” links to the ticket that requested the work.
