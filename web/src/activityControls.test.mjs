@@ -38,6 +38,7 @@ let progressionRows
 let AssigneeAvatar
 let OutcomeRow
 let Outcomes
+let DiagnosticsSettings
 let TeamBriefing
 let TimeZoneContext
 let createTimeZoneFormatters
@@ -82,6 +83,7 @@ before(async () => {
         export { default as ReminderDate } from './ReminderDate.jsx'
         export { default as Reports, PendingReports } from './Reports.jsx'
         export { default as AssigneePage, assigneeReportSections } from './AssigneePage.jsx'
+        export { default as DiagnosticsSettings } from './DiagnosticsSettings.jsx'
         export { default as TeamBriefing } from './TeamBriefing.jsx'
         export { OutcomeRow, Outcomes } from './Overview.jsx'
         export { TimeZoneContext, createTimeZoneFormatters } from './timeZone.js'
@@ -171,7 +173,7 @@ before(async () => {
   ;({
     WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
     TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
-    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing,
+    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing, DiagnosticsSettings,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
@@ -5327,6 +5329,35 @@ test('ticket relationships keep origin, hierarchy, dependency, waits and peer re
     fixture.resources = {}
     fixture.pages = {}
     fixture.state = []
+  }
+})
+
+test('Self-diagnostics restricts destinations and reads investigators from the chosen project', () => {
+  const projects = [{ prefix: 'T', title: 'Taskboard', can_manage_lifecycle: true },
+    { prefix: 'OPS', title: 'Operations', can_manage_lifecycle: true }, { prefix: 'R', title: 'Read only' }]
+  const config = { can_edit: true, enabled: true, destination_project: 'OPS', investigator: 'a',
+    agent_scope: 'selected', selected_agents: ['b'], daily_limit: 3, open_limit: 1, ready_minutes: 10, in_progress_minutes: 30 }
+  const render = () => renderToStaticMarkup(React.createElement(DiagnosticsSettings, { project: 'T', projects }))
+  fixture.resources = {
+    '/projects/T/self-diagnostics': { data: config },
+    '/reports/agent-inbox?project=T': { data: { agents: [{ id: 'b', name: 'Blake' }] } },
+    '/reports/agent-inbox?project=OPS': { data: { agents: [{ id: 'a', name: 'Avery' }] } },
+  }
+  try {
+    const html = render()
+    assert.match(html, /role="switch".*checked/)
+    assert.match(html, /Selected agents only.*Human and watcher-only.*Agents in T.*Search agents.*1 selected.*checked.*Blake/)
+    config.selected_agents = []
+    assert.match(render(), /Nobody will be monitored/)
+    config.agent_scope = 'all'
+    assert.doesNotMatch(render(), /Agents in T|Blake/)
+    assert.match(html, /Destination project.*selected="">Operations.*Investigator.*selected="">Avery/)
+    assert.doesNotMatch(html.split('Destination project')[1], /Read only/)
+    assert.match(html, /max="100".*max="1440"/)
+    config.can_edit = false
+    assert.doesNotMatch(render(), /Investigator|Avery|Save self-diagnostics/)
+  } finally {
+    fixture.resources = {}
   }
 })
 
