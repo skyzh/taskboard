@@ -27,6 +27,10 @@ startup rejects this destination. The SQLite source must still have a valid
 
 Fresh server setup installs the queue after the ticket and event tables in
 the migration transaction. The offline initializer uses the same definitions.
+The original SQLite layout with only settings, pre-priority tickets and events
+without context can also initialize the queue. Once events can record merge
+activity, a missing queue requires backup recovery. Extra unique indexes that
+could block subsequent submissions stop the upgrade.
 The numbered chain still ends at 0019.
 
 For an earlier ledger, check the queue before upgrading. A missing table,

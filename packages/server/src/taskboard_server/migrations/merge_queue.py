@@ -26,6 +26,34 @@ SQLITE_INDEX = CREATE_INDEX.replace(" IF NOT EXISTS", "")
 
 
 
+def initial_queue(connection):
+    """Only after settings bootstrap proves an empty or supported destination."""
+    catalog = inspect(connection)
+    if not catalog.has_table("tasks"):
+        return True
+    # The pre-priority SQLite layout predates typed merge events. Never
+    # infer an empty queue from a missing table on a later ledger.
+    return (connection.dialect.name == "sqlite"
+            and set(catalog.get_table_names()) == {"board_settings", "tasks", "events"}
+            and [c["name"] for c in catalog.get_columns("tasks")] == ["id", "title", "dri", "brief"]
+            and [c["name"] for c in catalog.get_columns("events")] == [
+                "id", "task_id", "action", "actor", "at", "state", "note", "waiting_on", "links",
+            ])
+
+
+def require_queue_uniqueness(connection):
+    # Only the submission primary key and the candidate/target constraint
+    # may enforce uniqueness. A unique task_id would block resubmission.
+    query = (
+        """SELECT count(*) FROM pragma_index_list('merge_candidates') WHERE "unique" AND origin != 'pk'"""
+        if connection.dialect.name == "sqlite" else
+        """SELECT count(*) FROM pg_index WHERE indrelid = to_regclass('merge_candidates')
+           AND indisunique AND NOT indisprimary"""
+    )
+    if connection.exec_driver_sql(query).scalar_one() != 1:
+        raise ValueError("Taskboard merge_candidates has an unexpected unique index layout.")
+
+
 def require_snapshot_queue(source, tables):
     if "merge_candidates" not in tables:
         raise ValueError(MISSING_TABLE)

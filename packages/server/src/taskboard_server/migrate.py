@@ -20,7 +20,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations.merge_queue import MISSING_TABLE, SQLITE_INDEX, install_merge_queue, require_queue_table
+from taskboard_server.migrations.merge_queue import (
+    MISSING_TABLE, SQLITE_INDEX, initial_queue, install_merge_queue, require_queue_table, require_queue_uniqueness,
+)
 from taskboard_server.migrations.settings import bootstrap_settings, require_settings
 from tasks_api_usage import TABLE as API_USAGE_TABLE
 from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_disconnected
@@ -314,6 +316,7 @@ def migration_receipt(connection):
     # Validate before startup can silently recreate an empty merge queue.
     if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
         require_merge_queue_index(connection)
+        require_queue_uniqueness(connection)
     return config, recorded
 
 
@@ -660,15 +663,17 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         prepare_connection(connection, timing=timing)
         config, current = migration_receipt(connection)
         bootstrap_ledger(connection, initialize=prepare is not None, snapshot_import=snapshot_import)
-        # Only an empty destination admitted by bootstrap_ledger may create a queue.
         legacy = current not in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
-        fresh = current is None and prepare is not None and not inspect(connection).has_table("tasks")
+        fresh = current is None and prepare is not None and initial_queue(connection)
         if legacy and not fresh and (current or apply):
             require_queue_table(connection)
             # Only explicit upgrades may supply an absent predecessor index.
             # A dry run reports the older revision without installing anything.
-            if (apply and not explicit_upgrade) or inspect(connection).has_index(
-                    "merge_candidates", "merge_candidates_latest"):
+            has_index = inspect(connection).has_index("merge_candidates", "merge_candidates_latest")
+            if has_index:
+                require_merge_queue_index(connection)
+            require_queue_uniqueness(connection)
+            if not has_index and apply and not explicit_upgrade:
                 require_merge_queue_index(connection)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
