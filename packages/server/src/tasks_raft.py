@@ -367,10 +367,12 @@ _ACTIONS = {
         **_PROJECT}),
     "my-queue": _Action("GET", "List tasks you own.", optional={
         "state": "Only include tasks in this state.",
+        "waiting_on": "Match an exact dependency or a visible recipient ID, name or username.",
         "order": "Use priority to order Ready tasks by priority and Ready age.", **_PROJECT, **_SCOPE, **_PAGINATION,
     }),
     "unassigned-tasks": _Action("GET", "List tasks that need an owner.", optional={
         "state": "Only include tasks in this state.",
+        "waiting_on": "Match an exact dependency or a visible recipient ID, name or username.",
         "order": "Use priority to order Ready tasks by priority and Ready age.", **_PROJECT, **_SCOPE, **_PAGINATION,
     }),
     "my-task-reminders": _Action("GET", "Read a page of your due date-only ticket reminders.",

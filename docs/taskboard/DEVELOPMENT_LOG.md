@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 06:00–12:00 UTC · Queue filters.** Deploy the server and refresh the Raft action definitions before upgrading the CLI. Check `tasks list --waiting-on @name` for both owned and unassigned work. Older services reject the new filter.
+
 - **December 13, 06:00–12:00 UTC · CLI Inbox.** After upgrading the CLI, follow the Goal action and exact run key shown after Done. Check the same selection with `tasks next` while the queue is unchanged. If an older service lacks `my-next`, use the web Inbox until the service and integration are updated.
 
 - **December 13, 06:00–12:00 UTC · Protected main CI.** Keep the current writer running alone. The [optional extension job](../../tools/release/README.md#optional-protected-main-intake-in-the-extension-job) requires an explicit grant and a separately reviewed cursor handover. No migration or timer change.

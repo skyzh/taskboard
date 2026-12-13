@@ -77,18 +77,6 @@ def assert_actor(value, actor):
         raise ValueError(f"Shared work uses the signed-in actor {actor['name']}.")
 
 
-def matches_waiting_on(task, selector):
-    if selector is None or selector == task["waiting_on"]:
-        return True
-    profile = task["waiting_profile"] or {}
-    selector = selector.removeprefix("@").casefold()
-    return any(
-        selector == alias.casefold()
-        for field in ("id", "name", "username")
-        if (alias := profile.get(field))
-    )
-
-
 def evidence(args):
     links = getattr(args, "link", ())
     if not links:
@@ -1907,7 +1895,9 @@ def shared_command(args):
     if args.status == "ready":
         filters["order"] = "priority"
     listing = "unassigned-tasks" if args.unassigned else "my-queue"
-    tasks = [task for task in board.pages(listing, filters) if matches_waiting_on(task, args.waiting_on)]
+    if args.waiting_on is not None:
+        filters["waiting_on"] = args.waiting_on
+    tasks = list(board.pages(listing, filters))
     if tasks:
         output = "\n".join(line for task in tasks for line in task_lines(task, url))
         return with_guidance(output, prompts.get("list", "Open a ticket to read its current step and evidence."))

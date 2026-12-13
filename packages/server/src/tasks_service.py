@@ -11068,12 +11068,14 @@ def create_app(
             state = status_arg(data)
             return query().tasks(
                 dri=key, state=state, project=project_scope(data), answer_projection=answer_projection,
+                waiting_selector=text(data, "waiting_on", optional=True, strip=False),
                 **queue_page_args(data, state, ready_order_at=ledger.timestamp()),
             )
         if name == "unassigned-tasks":
             state = status_arg(data)
             return query().tasks(
                 dri="", state=state, project=project_scope(data), answer_projection=answer_projection,
+                waiting_selector=text(data, "waiting_on", optional=True, strip=False),
                 **queue_page_args(data, state),
             )
         if name == "my-task-reminders":
