@@ -27,7 +27,8 @@ def register(db, source, task, wait_event):
 def release(db, source_id, event_id, at, action, actor, context, board_url):
     if "ticket_feedback" in context:
         return
-    if action == "log" and context.keys() - {"transition_override"} and not (
+    # A plain headline may carry an empty details field. It is still a reviewer note.
+    if action == "log" and context.keys() - {"transition_override", "activity_details"} and not (
         context.get("activity_details") or context.get("audit", {}).get("action") == "checklist-complete"
     ):
         return

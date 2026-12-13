@@ -3,8 +3,6 @@
 import json
 import sys
 
-from taskboard_client.work import ACTIVITY_TECHNICAL, STRUCTURED_ACTIVITY, activity_details, is_activity_headline
-
 from .arguments import arguments
 from .shared import feedback_lines, shared_command
 
@@ -16,13 +14,6 @@ def main(argv=None):
             if args.review_on is None:
                 raise ValueError("--review-criteria requires --review-on.")
             raise ValueError("--review-on requires --review-criteria.")
-        if args.command in STRUCTURED_ACTIVITY:
-            if args.details is not None or getattr(args, "checkpoint", False):
-                args.details = activity_details(args.note, args.details or "")
-            elif (not getattr(args, "verification_attempt", None)
-                  and is_activity_headline(args.note) and not ACTIVITY_TECHNICAL.search(args.note)):
-                # Keep long or technical note-only input compatible with existing commands.
-                args.details = ""
         if args.mode == "shared":
             print(shared_command(args))
             return 0

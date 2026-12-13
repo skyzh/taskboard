@@ -122,6 +122,7 @@ from taskboard_server.request_fields import (
     RequestError,
     action_feedback,
     advisory_reason_fields,
+    activity_details,
     activity_text as parse_activity_text,
     array_arg,
     day_arg,
@@ -1412,8 +1413,9 @@ def create_app(
     def writing_text(data, field, *, optional=False):
         return parse_writing_text(data, field, optional=optional, recommendation=writing_recommendation(data))
 
-    def activity_text(data, command):
-        return parse_activity_text(data, command, recommendation=writing_recommendation(data))
+    def activity_text(data, command, *, auto_headline=False):
+        return parse_activity_text(data, command, recommendation=writing_recommendation(data),
+                                   auto_headline=auto_headline)
 
     def require_person(key, kind=None, task_id=None, *, project=None):
         person = profiles.get(db(), key)
@@ -2084,10 +2086,7 @@ def create_app(
                 if not personal_codex.REPLAY_KEY.fullmatch(key):
                     raise RequestError("Use an ASCII replay key of up to 128 characters.")
                 headline = text(data, "headline")
-                try:
-                    details = ledger.activity_details(headline, data.get("details", ""))
-                except ValueError as error:
-                    raise RequestError(str(error)) from error
+                details = activity_details(headline, data.get("details", ""))
                 try:
                     event = personal_codex.append_progress(
                         connection, reporter, task, key, headline, details, tailnet=tailnet,
@@ -6182,7 +6181,7 @@ def create_app(
     def record_activity(actor, number, data):
         from tasks_ready_measurement import activity_measurements
 
-        fields = activity_text(data, "log")
+        fields = activity_text(data, "log", auto_headline=True)
         try:
             measurements = activity_measurements(fields.get("details"))
         except ValueError as error:
@@ -8556,12 +8555,7 @@ def create_app(
         options = question_options(data)
         selection_mode = question_selection_mode(data)
         priority = question_priority(data)
-        details = None
-        if "details" in data:
-            try:
-                details = ledger.activity_details(note, data["details"])
-            except ValueError as error:
-                raise RequestError(str(error)) from error
+        details = activity_details(note, data["details"]) if "details" in data else None
         links = one_link(data)
         owner = actor["ledger_key"]
         escalation = {"request_id": request_id, "wait_event": wait_event}
@@ -10037,8 +10031,9 @@ def create_app(
         clear_eta = str(data.get("clear_eta", "false")).lower()
         if clear_eta not in ("true", "false"):
             raise RequestError("clear_eta must be true or false.")
+        auto_headline = command in ("wait", "done") and "verification_attempt" not in data
         activity = (parse_activity_text(data, command, confirm_note_length=False)
-                    if decision_request_key else activity_text(data, command))
+                    if decision_request_key else activity_text(data, command, auto_headline=auto_headline))
         return mutate(
             command, actor, data, id=number, on=on, option=options, selection_mode=selection_mode, ask_priority=priority,
             decision_request_key=decision_request_key,

@@ -693,7 +693,7 @@ def shared_write(board, args, *, context):
                     else:
                         data["on"] = board.person(args.on, "human")
             elif command == "wait" and args.wait_attempt is not None:
-                if data.pop("details", None):
+                if data.pop("details", "").strip():
                     raise ValueError("Use only the exact attempt and the original note for a reviewed wait.")
                 data["wait_attempt_id"] = args.wait_attempt
             elif command == "wait":
@@ -1250,7 +1250,7 @@ def shared_command(args):
     if command not in READS | WRITES:
         raise ValueError(f"{command} is unavailable through the Taskboard server.")
     if command == "log" and not (args.checkpoint or args.decision):
-        merge_details(args.details)
+        merge_details((args.details or "").strip())
     board = DirectBoard(direct_url, **direct_options) if direct_url and not managed else SharedBoard(service)
     context = managed_context(board, direct_url, agent_id) if managed else board.invoke("context")
     require_local_dri_context(context, local_dri)

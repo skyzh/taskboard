@@ -135,6 +135,13 @@ If an existing Parked ticket has an unanswered human blocker, return it to Ready
 
 ## Field formats
 
+For ordinary Activity, Wait and Done entries, the server treats a short,
+nontechnical line as a headline. A longer note, multiple lines or a technical
+reference such as a file path can stand alone as a plain note. To choose a
+headline explicitly, supply Details, even if empty. Checkpoints always require
+a one-line headline of at most 180 characters. Keep the exact submitted fields
+when retrying a verified completion.
+
 Use plain text when formatting adds nothing. Inline Markdown supports emphasis, strikethrough, and inline code. It supports links where the text is outside an existing link or form control. Block Markdown also supports paragraphs, headings, quotes, lists, tables, and code blocks. A fenced block marked exactly `mermaid` renders supported diagrams in block Markdown fields.
 
 | Field | Format in the web board |

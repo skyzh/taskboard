@@ -148,7 +148,9 @@ class TasksTest(unittest.TestCase):
         for command, action, fields in (
             (["log", "T-8", "Updated the report.", "--response-ref", "feedback:42", "--disposition", "action"],
              "record-activity", {"id": "T-8", "note": "Updated the report.", "response_ref": "feedback:42",
-                                 "disposition": "action", "details": ""}),
+                                 "disposition": "action"}),
+            (["log", "T-8", "Updated the report.", "--details", "Restored the table."],
+             "record-activity", {"id": "T-8", "note": "Updated the report.", "details": "Restored the table."}),
             (["close", "T-8", "Duplicate.", "--related", "T-7", "--verified-by", "Compared both reports.",
               "--remaining", "Sam owns T-7.", "--force", "--force-reason", "Confirmed with Sam."],
              "close-task", {"id": "T-8", "reason": "Duplicate.", "related": "T-7", "verified_by": "Compared both reports.",

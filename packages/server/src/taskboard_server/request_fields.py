@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, available_timezones
 
+from taskboard_client.work import ACTIVITY_TECHNICAL, is_activity_headline
 import tasks_core as ledger
 from tasks_github import linked_source
 from tasks_queries import PACIFIC
@@ -288,18 +289,25 @@ def shared_ticket_search(data):
     return {"github_url": canonical_url}
 
 
-def activity_text(data, command, *, recommendation=ledger.TEXT_RECOMMENDATION, confirm_note_length=True):
-    note = (text(data, "note", maximum=None) if command == "log" or not confirm_note_length
-            else writing_text(data, "note", recommendation=recommendation))
-    if "details" not in data:
-        return {"note": note}
-    if command not in ledger.STRUCTURED_ACTIVITY:
-        raise RequestError("This action does not take Activity details.")
+def activity_details(note, details):
     try:
-        details = ledger.activity_details(note, data["details"])
+        return ledger.activity_details(note, details)
     except ValueError as error:
         raise RequestError(str(error)) from error
-    return {"note": note, "details": details}
+
+
+def activity_text(data, command, *, recommendation=ledger.TEXT_RECOMMENDATION, confirm_note_length=True,
+                  auto_headline=False):
+    note = (text(data, "note", maximum=None) if command == "log" or not confirm_note_length
+            else writing_text(data, "note", recommendation=recommendation))
+    if "details" in data:
+        if command not in ledger.STRUCTURED_ACTIVITY:
+            raise RequestError("This action does not take Activity details.")
+        return {"note": note, "details": activity_details(note, data["details"])}
+    # Replay-sensitive writes compare omitted details with the original payload.
+    if auto_headline and is_activity_headline(note) and not ACTIVITY_TECHNICAL.search(note):
+        return {"note": note, "details": ""}
+    return {"note": note}
 
 
 def status_arg(data):
