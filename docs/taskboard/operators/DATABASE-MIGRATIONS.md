@@ -25,6 +25,19 @@ startup rejects this destination. The SQLite source must still have a valid
 
 ## Check the merge queue before startup
 
+Fresh server setup installs the queue after the ticket and event tables in
+the migration transaction. The offline initializer uses the same definitions.
+The numbered chain still ends at 0019.
+
+For an earlier ledger, check the queue before upgrading. A missing table,
+incompatible columns or constraints, or a conflicting index stops the upgrade.
+If the table is intact and only the index is missing, automatic startup stops.
+Run an explicit upgrade on a disposable copy first. The upgrade creates the
+index and verifies it in the same transaction as the revision change.
+A dry run leaves the older revision and the missing index untouched.
+SQLite snapshot import requires the source queue and exact index before it
+opens the destination. Repair the source copy first if either is missing.
+
 On a ledger stamped `0019_attention_wait_links` or `0020_goal_relationships`,
 startup and migration checks require `merge_candidates` and its nonunique
 `merge_candidates_latest` index on `(task_id, submission_event_id DESC)`.

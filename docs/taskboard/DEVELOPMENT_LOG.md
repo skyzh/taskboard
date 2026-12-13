@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 06:00–12:00 UTC · Ledger upgrades.** A direct upgrade could record 0019 with an invalid merge queue. The [transactional installer](operators/DATABASE-MIGRATIONS.md#check-the-merge-queue-before-startup) now verifies the queue before commit. On earlier ledgers, rehearse an explicit upgrade for a missing index. Preserve the backup and verify the latest submission after restart.
+
 - **December 13, 06:00–12:00 UTC · Merge queue.** Check the [merge queue table and descending index](operators/DATABASE-MIGRATIONS.md#check-the-merge-queue-before-startup) before rollout. SQLite and PostgreSQL now reject missing or malformed indexes on stamped 0019 and 0020 ledgers before preparation. Recover a missing table from a verified backup. The migration suite passed 29 SQLite and nine PostgreSQL checks. The revision stays unchanged.
 
 - **December 13, 06:00–12:00 UTC · Reports Summary.** SQLite now reads Last activity in one query when exactly ten owners in a project need it. After rollout, compare active Summary timing and owner activity for Project T and All. No migration or client changes are needed.

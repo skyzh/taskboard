@@ -7,24 +7,6 @@ from taskboard_client.merge_details import STATUS_AFTER_ACTION, merge_details
 import tasks_projects as projects
 
 
-SCHEMA = (
-    """
-    CREATE TABLE IF NOT EXISTS merge_candidates (
-        submission_event_id INTEGER PRIMARY KEY REFERENCES events (id),
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        candidate TEXT NOT NULL,
-        target TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'submitted',
-        review_event_id INTEGER REFERENCES events (id),
-        status_event_id INTEGER NOT NULL REFERENCES events (id),
-        squash TEXT,
-        UNIQUE (task_id, candidate, target)
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS merge_candidates_latest ON merge_candidates (task_id, submission_event_id DESC)",
-)
-
-
 # Aliases and retries of a landed squash share the first accepted receipt.
 ACCEPTED_SQUASHES = """
     accepted_squashes AS (
