@@ -5,6 +5,7 @@ from contextlib import closing
 import sqlite3
 import unittest
 
+from taskboard_server.migrations.settings import CREATE_SETTINGS
 import tasks_core as ledger
 import tasks_peer_asks as peer_asks
 import tasks_projects as projects
@@ -18,6 +19,7 @@ class WaitCycleTest(unittest.TestCase):
         self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
         self.db.row_factory = sqlite3.Row
         with self.db:
+            self.db.execute(CREATE_SETTINGS)
             prepare_ledger(self.db, "https://example.test/tasks", None, initial_project=("T", "Fixture tasks"))
 
     def add(self, *, state="in_progress", owner="Avery", project="T"):

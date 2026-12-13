@@ -280,7 +280,7 @@ class TasksServiceTest(BackendTestCase):
     def seed_historical_ticket(self, title, step, links=()):
         from signal_ledger import fixture_ledger
 
-        db = fixture_ledger(self, self.database)
+        db = fixture_ledger(self, self.database, historical=True)
         args = Namespace(command="add", title=title, dri="Avery", by="Avery", brief="", project="T", step=step)
         save_task(db, args, links)
         return db
@@ -6708,7 +6708,10 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([row["project"] for row in result["items"]], ["OPS", "T"])
 
     def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
+        from taskboard_server.migrations.settings import CREATE_SETTINGS
+
         with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(CREATE_SETTINGS)
             for statement in SCHEMA:
                 db.execute(statement)
             db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Original task', 'Avery', '')")
@@ -16692,6 +16695,8 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(fetch.call_count, 2)
 
     def test_existing_profile_rows_keep_board_edits_during_upgrade(self):
+        from signal_ledger import fixture_ledger
+
         name = "Sam"
         person = self.provider.people[name]
         key = f"raft:human:{person['sub']}"
@@ -16700,7 +16705,8 @@ class TasksServiceTest(BackendTestCase):
         photo = BytesIO()
         Image.new("RGB", (3, 3), "blue").save(photo, format="PNG")
         digest = sha256(photo.getvalue()).hexdigest()
-        with closing(sqlite3.connect(self.database)) as db, db:
+        db = fixture_ledger(self, self.database, historical=True)
+        with db:
             db.execute("""
                 CREATE TABLE board_principals (
                     server_id TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,

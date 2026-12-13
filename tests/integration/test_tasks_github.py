@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import tasks_core
+from signal_ledger import fixture_ledger
 from tasks_github import GitHubReader, _source, ingest_linked_github, linked_source, service_settings
 import watches
 
@@ -44,13 +45,9 @@ class GitHubIntakeTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.path = self.root / "fixture.sqlite3"
-        self.db = sqlite3.connect(self.path)
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db = fixture_ledger(self, self.path, historical=True)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            tasks_core.ensure_schema(self.db)
             for index, state in ((1, "waiting"), (2, "in_progress"), (3, "ready")):
                 self.db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (?, ?, ?, '')",
                                 (index, f"Task {index}", "Owner"))

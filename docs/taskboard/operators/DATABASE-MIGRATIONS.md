@@ -6,6 +6,23 @@ operator upgrade. Fresh setup runs the revisions and records the target
 revision before accepting requests. Use `taskboard-migrate` from the target
 release to check or apply those revisions ahead of startup.
 
+## Before the first project lookup
+
+The migration coordinator installs `board_settings` on an empty database under
+the writer lock, in the same transaction as preparation and upgrade. This step
+precedes project lookup and does not change the Alembic revision chain.
+Existing ledgers must already have a text primary key and a required text value.
+If settings are missing, stop and restore a verified backup. A pre-service
+ticket alone cannot prove that the database was never bound. Preserve the
+original for operator review and confirm provenance before any explicit
+adoption. Do not recreate the table or infer a server from the current configuration.
+
+Only explicit PostgreSQL snapshot import accepts the predecessor destination
+containing just the placeholder projects table. The import checks for an empty
+table or the recognized default row and rolls back other contents. Normal
+startup rejects this destination. The SQLite source must still have a valid
+`board_settings` table. Import verifies it before opening the destination.
+
 ## When the managed Pi release migrates
 
 The deployment timer selects an eligible protected `main` revision with passing

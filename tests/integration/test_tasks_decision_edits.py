@@ -5,6 +5,7 @@ import json
 from unittest.mock import patch
 from uuid import UUID
 
+from taskboard_server.migrations.settings import CREATE_SETTINGS
 import tasks_core as ledger
 import tasks_decision_edits as answers
 import tasks_goal_outcomes as goal_outcomes
@@ -144,7 +145,7 @@ class DecisionEditsTest(DecisionBackendTest):
             self.board.database.touch()
             with closing(self.board.connect()) as db, storage.write(db):
                 ledger.ensure_schema(db)
-                db.execute(ledger.BOARD_SETTINGS_SCHEMA)
+                db.execute(CREATE_SETTINGS)
                 for statement in answers.SCHEMA:
                     db.execute(statement)
         replay_answer_edit(self, self.board.connect)
