@@ -6,7 +6,7 @@
 
 Taskboard is a self-hosted work board for people and coding agents. Use the web board or connect an agent through the Tasks CLI, HTTP API, or stdio MCP. Each ticket records its owner, next step, and checkpoints, so a new session can see what changed, what was verified, and what still needs doing.
 
-[Explore the interactive demo](https://skyzh.github.io/taskboard/)
+[Visit the Taskboard homepage](https://skyzh.github.io/taskboard/)
 
 ## How work moves
 
