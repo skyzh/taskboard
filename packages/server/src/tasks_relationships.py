@@ -1,18 +1,13 @@
 """Store author-created relationships independently of workflow edges."""
 
 from dataclasses import dataclass
+import json
 from urllib.parse import urlencode
 
 
 KINDS = ("related_to", "supported_by", "originated_from", "part_of", "depends_on")
 # Goal owners manage contributions through the Goal work endpoint only.
 CONTRIBUTION = "contributes_to"
-GOAL_WORK_SQL = """
-    SELECT goal.goal_id, edge.source, CAST(substr(edge.source, 6) AS BIGINT) AS task_id
-    FROM goal_outcomes AS goal JOIN task_relationships AS edge
-      ON edge.target = COALESCE('task:' || goal.legacy_task_id, 'goal:' || goal.goal_id)
-    WHERE edge.kind = 'contributes_to'
-"""
 FIELDS = {"target_id", "relationship_id", "kind"}
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS task_relationships (
@@ -62,10 +57,52 @@ def ensure_schema(db):
         db.execute(statement)
 
 
+def contributions(db, numbers, goal_id=None):
+    """Project the one Goal work set, including ticket-only Goals before first materialization."""
+    marks = ", ".join("?" for _ in numbers)
+    where = f"work.task_id IN ({marks}) OR goal.legacy_task_id IN ({marks})" if numbers else "goal.goal_id = ?"
+    args = (*numbers, *numbers) if numbers else (goal_id,)
+    for work, anchor, goal in db.execute(f"""
+        SELECT work.task_id, goal.legacy_task_id, goal.goal_id
+        FROM goal_outcome_work AS work JOIN goal_outcomes AS goal ON goal.goal_id = work.goal_id
+        LEFT JOIN tasks AS anchor ON anchor.id = goal.legacy_task_id
+        WHERE ({where}) AND (goal.legacy_task_id IS NULL OR anchor.project_prefix = goal.project)
+        ORDER BY work.task_id, goal.goal_id
+    """, args):
+        yield work, anchor if anchor is not None else goal
+    if not numbers:
+        return
+    # A materialized Goal with no rows is empty, even after an older server unlinked its last ticket.
+    for anchor, saved in db.execute("""
+        SELECT legacy.task_id, legacy.ticket_ids FROM task_goals AS legacy
+        WHERE legacy.retired = 0 AND legacy.ticket_ids <> '[]'
+          AND NOT EXISTS (SELECT 1 FROM goal_outcomes WHERE legacy_task_id = legacy.task_id)
+        ORDER BY legacy.task_id
+    """):
+        try:
+            ids = json.loads(saved)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(ids, list) or any(type(i) is not int or i <= 0 for i in ids):
+            continue
+        for work in dict.fromkeys(ids):
+            if work != anchor and (work in numbers or anchor in numbers) and db.execute("""
+                SELECT 1 FROM tasks AS t JOIN tasks AS a ON a.id = ? AND a.project_prefix = t.project_prefix
+                WHERE t.id = ? AND (t.record_kind IS NULL OR t.record_kind = 'work')
+            """, (anchor, work)).fetchone():
+                yield work, anchor
+
+
 def rows(db, identity):
-    return db.execute(
+    yield from db.execute(
         "SELECT * FROM task_relationships WHERE source = ? OR target = ? ORDER BY id", (identity, identity),
-    ).fetchall()
+    )
+    kind, key = identity.split(":", 1)
+    numbers = (int(key),) if kind == "task" else ()
+    for work, goal in contributions(db, numbers, key):
+        source = f"task:{work}"
+        target = f"task:{goal}" if isinstance(goal, int) else f"goal:{goal}"
+        yield {"id": f"contribution:{source}:{target}", "kind": CONTRIBUTION, "source": source, "target": target}
 
 
 def by_id(db, relationship_id, source):

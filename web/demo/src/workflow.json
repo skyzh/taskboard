@@ -1707,7 +1707,7 @@
       {
         "can_edit": false,
         "direction": "incoming",
-        "id": 1,
+        "id": "contribution:task:15:task:21",
         "kind": "contributes_to",
         "target": {
           "id": 15,
@@ -2642,7 +2642,7 @@
           {
             "can_edit": false,
             "direction": "outgoing",
-            "id": 1,
+            "id": "contribution:task:15:task:21",
             "kind": "contributes_to",
             "target": {
               "id": 21,
@@ -3947,7 +3947,7 @@
           {
             "can_edit": false,
             "direction": "incoming",
-            "id": 1,
+            "id": "contribution:task:15:task:21",
             "kind": "contributes_to",
             "target": {
               "id": 15,

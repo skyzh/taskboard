@@ -529,14 +529,20 @@ def write_goal(db, project, owner, kind, row, goal):
     encoded = json.dumps(ids)
     if row is None:
         return create_goal_ticket(db, project, owner, kind, summary, deadline, encoded)
-    if (summary, deadline, encoded) == (row["summary"], row["deadline"], row["ticket_ids"]):
+    previous = row["ticket_ids"]
+    if deadline is not None:
+        # An older writer can unlink without clearing the saved editor selection.
+        # Compare explicit edits with what the editor actually shows.
+        selected = tickets(db, project, owner, json.loads(previous), goal_ticket=row["id"])
+        previous = json.dumps([item["id"] for item in selected])
+    if (summary, deadline, encoded) == (row["summary"], row["deadline"], previous):
         return
     db.execute("UPDATE tasks SET title = ? WHERE id = ?", (summary, row["id"]))
     db.execute("UPDATE task_goals SET deadline = ?, ticket_ids = ? WHERE task_id = ?",
                (deadline, encoded, row["id"]))
     from tasks_goal_outcomes import sync_legacy_settings
 
-    dated = (deadline, row["ticket_ids"], ids) if deadline is not None else None
+    dated = (deadline, previous, ids) if deadline is not None else None
     sync_legacy_settings(db, row["id"], summary, dated=dated)
     current = ledger.get_task(db, row["id"])
     ledger.record(db, row["id"], "log", owner, current["state"], "Updated this goal.", None, [])
@@ -704,11 +710,12 @@ def tickets(db, project, owner, ids, *, goal_ticket=None, include_all=False, pri
                            else ("tasks.project_prefix = ?", (project,)))
         rows = db.execute(f"""
             SELECT tasks.id, tasks.title, tasks.project_prefix, tasks.project_number
-            FROM task_relationships AS link
-            JOIN tasks ON tasks.id = CAST(substr(link.source, 6) AS BIGINT)
-            WHERE link.kind = 'contributes_to' AND link.target = ? AND {scope}
+            FROM goal_outcome_work AS link
+            JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
+            JOIN tasks ON tasks.id = link.task_id
+            WHERE goal.legacy_task_id = ? AND {scope}
             ORDER BY tasks.project_prefix, tasks.project_number, tasks.id
-        """, (f"task:{goal_ticket}", *bindings)).fetchall()
+        """, (goal_ticket, *bindings)).fetchall()
         if include_all:
             ids = [row["id"] for row in rows]
     elif ids:

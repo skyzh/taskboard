@@ -80,8 +80,8 @@ class GoalContributionTest(BackendTestCase):
         self.assertEqual(len(rows), 1)
         self.assertFalse(rows[0]["can_edit"])
         ref = {"id": work, "relationship_id": rows[0]["id"]}
-        self.board.action(self.peer, "save-relationship", {**ref, "kind": "related_to"}, status=403)
-        self.board.action(self.peer, "remove-relationship", ref, status=403)
+        self.board.action(self.peer, "save-relationship", {**ref, "kind": "related_to"}, status=400)
+        self.board.action(self.peer, "remove-relationship", ref, status=400)
         self.board.action(self.peer, "change-goal-work", {**data, "change": "unlink"}, status=403)
         self.assertEqual(listed(), (schedule, [work]))
         for changed in (True, False):
@@ -142,3 +142,33 @@ class GoalContributionTest(BackendTestCase):
         reverse = self.board.call(self.peer, f"/api/v1/tasks/{peer}").json
         self.assertEqual(reverse["linked_goals"][0]["legacy_ticket"], goal)
         self.assertEqual(reverse["relationships"][0]["target"]["key"], goal)
+
+    @patch("tasks_core.timestamp", return_value="2030-04-01T17:00:00Z")
+    def test_legacy_selection_yields_to_materialized_work_even_when_empty(self, _clock):
+        work = self.work(self.owner)
+        data = {"kind": "dated", "summary": "Review load", "deadline": "2030-04-02", "tickets": json.dumps([work])}
+        with patch.object(outcomes, "materialize_created_goal"):
+            goal = self.board.action(self.owner, "save-goal", data)["ticket"]
+
+        def check(expected):
+            for key in (work, goal, goal + "/goal"):
+                result = self.board.call(self.peer, "/api/v1/tasks/" + key).json
+                self.assertEqual([row["id"] for row in result["relationships"]], expected)
+                if key == goal:
+                    self.assertEqual([row["key"] for row in result["goal"]["tickets"]], [work] if expected else [])
+                if key.endswith("/goal"):
+                    self.assertEqual([row["ticket"] for row in result["linked_work"]], [work] if expected else [])
+
+        pair = ["contribution:task:1:task:2"]
+        check(pair)
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            outcomes.materialize_created_goal(db, "T", 2)
+        check(pair)
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            # The previous server unlinks without updating the saved editor selection.
+            db.execute("DELETE FROM goal_outcome_work WHERE goal_id = 'G-2' AND task_id = 1")
+        check([])
+        self.board.action(self.owner, "save-goal", data)
+        check([])
+        self.board.action(self.owner, "save-goal", {**data, "milestone": data["summary"]})
+        check(pair)

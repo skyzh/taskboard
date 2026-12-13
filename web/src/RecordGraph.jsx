@@ -26,7 +26,7 @@ function RecordLink({ node }) {
 }
 
 // Older responses can have only the Goal projection. Prefer its local
-// navigation and progress when the same ticket also has a stored edge.
+// navigation and progress when the same ticket also has a relationship row.
 export function recordRelationshipRows(record, projections = []) {
   const pending = new Map(projections.map(row => [row.ticketKey || row.node.key, row]))
   const rows = [...(record?.relationships || []), ...(record?.peer_relationships || [])].map(relationship => {

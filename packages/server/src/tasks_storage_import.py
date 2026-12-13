@@ -5,7 +5,6 @@ from functools import partial
 import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, personal_agents, wake_reports
-from taskboard_server.migrations.goal_relationships import migrate_legacy, migrate_links
 from tasks_attachments import BYTE_SCHEMA, METADATA_SCHEMA
 from tasks_goal_review_receipts import upgrade as upgrade_goal_review_receipts
 from tasks_goals import migrate_goal_tickets
@@ -30,7 +29,7 @@ TABLES = (
     "board_assignee_imports", "board_project_goals", "board_standing_goals", "board_goal_milestones", "task_goals",
     "github_wait_watcher_scopes", "github_wait_watcher_receipts",
     "goal_review_times", "cue_pauses", "stalled_cue_acknowledgments",
-    "goal_outcomes", "goal_outcome_schedules", "goal_outcome_runs", "goal_review_receipts",
+    "goal_outcomes", "goal_outcome_work", "goal_outcome_schedules", "goal_outcome_runs", "goal_review_receipts",
     "goal_recurring_review_imports", "review_clock_handoffs",
     "oidc_members", "audit_events",
     "github_source_status", "github_pull_conflicts", "github_ci_evidence", "extension_deliveries", "extension_notifications",
@@ -89,7 +88,7 @@ def import_snapshot(path, dsn):
         tables = {row[0] for row in source.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         )}
-        if not {"tasks", "events"} <= tables or tables - set(TABLES) - NON_PORTABLE_TABLES - {"goal_outcome_work"}:
+        if not {"tasks", "events"} <= tables or tables - set(TABLES) - NON_PORTABLE_TABLES:
             raise ValueError("This snapshot does not have a supported Taskboard schema.")
         if tables & ATTACHMENT_TABLES and not ATTACHMENT_TABLES <= tables:
             raise ValueError("The source snapshot has incomplete attachment tables.")
@@ -138,10 +137,6 @@ def copy_snapshot(source, tables, settings, connection):
     for table, column in IDENTITIES.items():
         reset_identity(destination, table, column)
     migrate_goal_tickets(destination)
-    if "goal_outcome_work" in tables:
-        migrate_links(source, destination)
-        counts["goal_outcome_work"] = source.execute("SELECT COUNT(*) FROM goal_outcome_work").fetchone()[0]
-    migrate_legacy(destination)
     migrate_records(destination)
     upgrade_goal_review_receipts(destination)
     return counts

@@ -18,7 +18,6 @@ import tasks_goal_review_import as review_import
 from tasks_goal_outcome_inventory import created_item, inventory
 import tasks_goals as goals
 import tasks_projects as projects
-import tasks_relationships as relationships
 import tasks_ring1 as ring1
 import tasks_storage
 from tasks_recurring import utc, utc_text
@@ -26,7 +25,6 @@ from tasks_recurring import utc, utc_text
 
 FINAL_DECISION_CHOICES = ("Continue", "Stop")
 REVIEW_PAGE_SIZE = 20
-WORK_IDS = f"SELECT task_id FROM ({relationships.GOAL_WORK_SQL}) AS links WHERE goal_id = ?"
 
 
 SCHEMA = (
@@ -44,6 +42,11 @@ SCHEMA = (
         idle_criterion TEXT,
         legacy_disposition_event_id BIGINT REFERENCES events (id),
         work_conversion_event_id BIGINT REFERENCES events (id)
+    )""",
+    """CREATE TABLE IF NOT EXISTS goal_outcome_work (
+        goal_id TEXT NOT NULL REFERENCES goal_outcomes (goal_id),
+        task_id BIGINT NOT NULL REFERENCES tasks (id),
+        PRIMARY KEY (goal_id, task_id)
     )""",
     """CREATE TABLE IF NOT EXISTS goal_outcome_schedules (
         schedule_id TEXT PRIMARY KEY,
@@ -63,6 +66,7 @@ SCHEMA = (
             OR (cadence = 'interval' AND local_time IS NULL AND cadence_hours > 0 AND anchor_at IS NOT NULL))
     )""",
     "CREATE INDEX IF NOT EXISTS goal_outcomes_project ON goal_outcomes (project, goal_id)",
+    "CREATE INDEX IF NOT EXISTS goal_outcome_work_ticket ON goal_outcome_work (task_id, goal_id)",
     """CREATE TABLE IF NOT EXISTS goal_outcome_runs (
         goal_id TEXT NOT NULL REFERENCES goal_outcomes (goal_id),
         key TEXT NOT NULL,
@@ -199,7 +203,7 @@ def _migrate_item(db, item):
     work_ids = {link["task_id"] for link in item["linked_work"]}
     if inserted.rowcount:
         for task_id in sorted(work_ids):
-            change_contribution(db, f"task:{item['legacy_task_id']}", task_id, "link")
+            db.execute("INSERT INTO goal_outcome_work (goal_id, task_id) VALUES (?, ?)", (goal_id, task_id))
     else:
         saved = db.execute("SELECT * FROM goal_outcomes WHERE goal_id = ?", (goal_id,)).fetchone()
         require_migration_match(goal_id, "details", tuple(saved[field] for field in fields), values)
@@ -207,7 +211,7 @@ def _migrate_item(db, item):
         if saved["legacy_disposition_event_id"] is not None:
             require_migration_match(goal_id, "legacy disposition", saved["legacy_disposition_event_id"],
                                     disposition_event)
-        saved_work = db.execute(WORK_IDS, (goal_id,))
+        saved_work = db.execute("SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal_id,))
         require_migration_match(goal_id, "contributing work", {row["task_id"] for row in saved_work}, work_ids)
     schedule_id = migrate_schedule(db, goal_id, item["review_schedule"])
     for occurrence in item["history"]["occurrences"]:
@@ -499,7 +503,7 @@ def transfer_owner(db, goal, actor, recipient, *, expected_owner, note, at):
 
 def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=None, progress_targets=None):
     if legacy_work_ids is None:
-        selection, parameters = WORK_IDS, (goal_id,)
+        selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal_id,)
     elif legacy_work_ids:
         selection = ", ".join("?" for _ in legacy_work_ids)
         parameters = tuple(legacy_work_ids)
@@ -549,30 +553,27 @@ def linked_goals(db, task_id, principal):
                (goal.work_conversion_event_id IS NULL OR EXISTS (
                     SELECT 1 FROM task_goals WHERE task_id = anchor.id AND retired = 0
                )) AS active_anchor
-        FROM ({relationships.GOAL_WORK_SQL}) AS link JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
+        FROM goal_outcome_work AS link JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
         LEFT JOIN tasks AS anchor ON anchor.id = goal.legacy_task_id AND anchor.project_prefix = goal.project
                                 AND anchor.record_kind = 'work'
-        WHERE link.source = ? AND {scope}
+        WHERE link.task_id = ? AND {scope}
         ORDER BY goal.project, goal.goal_id
-    """, (f"task:{task_id}", *bindings))]
-
-
-def change_contribution(db, target, task_id, change):
-    source = f"task:{task_id}"
-    if change == "link":
-        return relationships.add(db, source, target, relationships.CONTRIBUTION) is not None
-    return bool(db.execute("""
-        DELETE FROM task_relationships WHERE source = ? AND target = ? AND kind = ?
-    """, (source, target, relationships.CONTRIBUTION)).rowcount)
+    """, (task_id, *bindings))]
 
 
 def change_link(db, goal_id, task_id, change):
-    anchor = db.execute("SELECT legacy_task_id FROM goal_outcomes WHERE goal_id = ?", (goal_id,)).fetchone()[0]
-    target = f"task:{anchor}" if anchor is not None else f"goal:{goal_id}"
-    changed = change_contribution(db, target, task_id, change)
-    if changed and change == "unlink" and anchor is not None:
+    if change == "link":
+        result = db.execute("""
+            INSERT INTO goal_outcome_work (goal_id, task_id) VALUES (?, ?)
+            ON CONFLICT (goal_id, task_id) DO NOTHING
+        """, (goal_id, task_id))
+    else:
+        result = db.execute(
+            "DELETE FROM goal_outcome_work WHERE goal_id = ? AND task_id = ?", (goal_id, task_id),
+        )
+    if change == "unlink" and result.rowcount:
         goals.remove_legacy_ticket(db, goal_id, task_id)
-    return changed
+    return bool(result.rowcount)
 
 
 def sync_legacy_settings(db, task_id, title, *, dated=None):
@@ -585,22 +586,21 @@ def sync_legacy_settings(db, task_id, title, *, dated=None):
             AND anchor.project_prefix = goal.project AND anchor.dri = goal.owner
         WHERE anchor.id = ?
     """, (task_id,)).fetchone()
+    if goal is None:
+        return
+    goal_id = goal["goal_id"]
     if dated is None:
-        if goal is not None:
-            db.execute("UPDATE goal_outcomes SET title = ? WHERE goal_id = ?", (title, goal["goal_id"]))
+        db.execute("UPDATE goal_outcomes SET title = ? WHERE goal_id = ?", (title, goal_id))
         return
     deadline, saved_ids, current_ids = dated
-    if goal is not None:
-        db.execute("UPDATE goal_outcomes SET title = ?, deadline = ? WHERE goal_id = ?",
-                   (title, deadline, goal["goal_id"]))
-    target = f"task:{task_id}"
+    db.execute("UPDATE goal_outcomes SET title = ?, deadline = ? WHERE goal_id = ?", (title, deadline, goal_id))
     try:
         previous_ids = {number for number in json.loads(saved_ids) if type(number) is int}
     except (TypeError, ValueError):
         previous_ids = set()
     current_ids = set(current_ids)
     for removed in previous_ids - current_ids:
-        change_contribution(db, target, removed, "unlink")
+        change_link(db, goal_id, removed, "unlink")
     added = sorted(current_ids - previous_ids)
     if added:
         placeholders = ", ".join("?" for _ in added)
@@ -608,7 +608,7 @@ def sync_legacy_settings(db, task_id, title, *, dated=None):
             SELECT id FROM tasks WHERE id IN ({placeholders}) AND id <> ?
                 AND (record_kind = 'work' OR record_kind IS NULL)
         """, (*added, task_id)).fetchall():
-            change_contribution(db, target, row["id"], "link")
+            change_link(db, goal_id, row["id"], "link")
 
 
 def next_at(schedule, now):
@@ -1172,12 +1172,12 @@ def review_progress(db, goal, principal, due_at):
     start_text = previous or start.astimezone(timezone.utc).isoformat().removesuffix("+00:00")
     legacy_work = goal["legacy_work_ids"] if "legacy_work_ids" in goal.keys() else None
     if legacy_work is None:
-        selection, parameters = WORK_IDS, (goal["goal_id"],)
+        selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE goal_id = ?", (goal["goal_id"],)
     elif legacy_work:
         selection = ", ".join("?" for _ in legacy_work)
         parameters = tuple(legacy_work)
     else:
-        selection, parameters = "SELECT id FROM tasks WHERE 1=0", ()
+        selection, parameters = "SELECT task_id FROM goal_outcome_work WHERE 1=0", ()
     scope, bindings = ring1.visibility(db, "task.project_prefix", principal)
     event_at = ledger.event_time_sql("activity.at")
     rows = db.execute(f"""

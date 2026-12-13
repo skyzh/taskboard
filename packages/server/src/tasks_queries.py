@@ -30,7 +30,6 @@ import tasks_knowledge as knowledge
 import tasks_maintenance as maintenance
 import tasks_profiles as profiles
 import tasks_projects as projects
-import tasks_relationships as relationships
 import tasks_ring1 as ring1
 import tasks_peer_asks as peer_asks
 import tasks_recurring as recurring
@@ -581,7 +580,7 @@ class BoardQueries:
         if self.principal is None:
             scope += " AND state <> 'human_review'"
         if goal_id is not None:
-            scope += f" AND id IN (SELECT task_id FROM ({relationships.GOAL_WORK_SQL}) AS work WHERE goal_id = ?)"
+            scope += " AND id IN (SELECT task_id FROM goal_outcome_work WHERE goal_id = ?)"
             bindings = (*bindings, goal_id)
         if focal is not None:
             focal_id = focal["id"]
@@ -1366,9 +1365,9 @@ class BoardQueries:
             if tasks_storage.has_table(self.db, "goal_outcomes"):
                 scope, work_args = ring1.visibility(self.db, "contributor.project_prefix", self.principal)
                 has_work = f"""(SELECT EXISTS (
-                    SELECT 1 FROM task_relationships AS link
-                    JOIN tasks AS contributor ON contributor.id = CAST(substr(link.source, 6) AS BIGINT)
-                    WHERE link.kind = 'contributes_to' AND link.target = 'task:' || CAST(task_goals.task_id AS TEXT)
+                    SELECT 1 FROM goal_outcome_work AS link
+                    JOIN tasks AS contributor ON contributor.id = link.task_id
+                    WHERE link.goal_id = goal_outcomes.goal_id
                         AND {scope}
                 ) FROM goal_outcomes WHERE legacy_task_id = task_goals.task_id)"""
             goal_rows = {row["task_id"]: row for row in self.db.execute(
