@@ -280,3 +280,23 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
                               ({"selected_agents": [self.key]}, 404), ({"selected_agents": ["missing"]}, 404)):
             self.f.call(self.owner, self.path, method="PUT",
                         json={**self.options, "agent_scope": "selected", **changes}, status=code)
+
+    def test_diagnostic_exclusion_does_not_rescan_creations_per_ticket(self):
+        if self.postgres_dsn:
+            self.skipTest("SQLite query plan")
+        self.create()
+        with closing(self.f.connect()) as db:
+            statements = []
+            db.set_trace_callback(statements.append)
+            at = self.time(15)
+            list(diagnostics.candidates(db, "T", self.options, datetime.fromisoformat(at), at))
+            db.set_trace_callback(None)
+            query, = (sql for sql in statements if "$.diagnostic_project" in sql)
+            plan = db.execute("EXPLAIN QUERY PLAN " + query).fetchall()
+            parents = {row[0]: row[3] for row in plan}
+            # The installed planner chose events_action before checking current state.
+            # No diagnostic creation lookup should depend on the outer ticket.
+            lookups = [row for row in plan if row[3].startswith(("SEARCH e ", "SCAN e "))]
+            self.assertTrue(lookups)
+            for row in lookups:
+                self.assertNotIn("CORRELATED", parents.get(row[1], ""))
