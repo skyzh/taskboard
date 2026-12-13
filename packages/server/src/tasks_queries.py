@@ -141,12 +141,11 @@ def title_suggestion_rank(needle, words, title):
         return 3
     return None
 
-ACTIVITY_SELECT = (
-    "SELECT events.*, tasks.title AS task_title, " + TASK_REFERENCE
-    + " AS task_key FROM events JOIN tasks ON tasks.id = events.task_id"
-)
+ACTIVITY_FIELDS = f"events.*, tasks.title AS task_title, {TASK_REFERENCE} AS task_key"
+ACTIVITY_SELECT = f"SELECT {ACTIVITY_FIELDS} FROM events JOIN tasks ON tasks.id = events.task_id"
 # Peer acknowledgments record a Done event. Withdrawals and cancellations record updates.
 OUTCOME_ACTIONS = "events.action IN ('done', 'decide')"
+EXCLUDE_PEER_TASKS = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)"
 REMAINING_COUNT_CAP = 10
 WORK_STATES = ("human_review", "waiting", "in_progress", "ready")
 ACTIVE_STATES = ", ".join(f"'{state}'" for state in WORK_STATES[:-1])
@@ -3404,6 +3403,38 @@ class BoardQueries:
             if len(rows) > limit else None,
         }
 
+    def combined_active_outcomes(self, rows_by_project, hide_requests):
+        # Only page-selected owners and visible projects reach this point.
+        outcomes = {(project, row["dri"]): [] for project, rows in rows_by_project.items() for row in rows}
+        pairs = list(outcomes)
+        exclude_requests = ""
+        if hide_requests and watches.has_table(self.db, "peer_asks"):
+            exclude_requests = EXCLUDE_PEER_TASKS
+        # The final merge takes three per owner. A fourth event in any batch cannot qualify.
+        for start in range(0, len(pairs), 64):
+            batch = pairs[start:start + 64]
+            rows = self.db.execute(
+                f"""
+                WITH selected_owners(prefix, owner) AS (VALUES {", ".join("(?, ?)" for _ in batch)}),
+                ranked AS (
+                    SELECT events.id, ROW_NUMBER() OVER (PARTITION BY tasks.dri ORDER BY events.id DESC) AS rank
+                    FROM tasks JOIN events ON events.task_id = tasks.id
+                    JOIN selected_owners ON tasks.project_prefix = selected_owners.prefix
+                        AND tasks.dri = selected_owners.owner
+                    WHERE {OUTCOME_ACTIONS} AND {ledger.work_records_sql(self.db)} {exclude_requests}
+                        AND {activity_deletions.visible_sql(self.db)}
+                )
+                SELECT tasks.project_prefix AS outcome_project, tasks.dri AS outcome_owner, {ACTIVITY_FIELDS}
+                FROM events JOIN tasks ON tasks.id = events.task_id
+                WHERE events.id IN (SELECT id FROM ranked WHERE rank <= 3)
+                ORDER BY events.id DESC
+                """, tuple(value for pair in batch for value in pair),
+            ).fetchall()
+            for row in rows:
+                event = dict(row)
+                outcomes[event.pop("outcome_project"), event.pop("outcome_owner")].append(event)
+        return outcomes
+
     def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None, combined_active=False):
         exclude_watched = f"AND NOT {self.ticket_watch_sql('tasks')}" if watcher else ""
         watch_args = (watcher,) if watcher else ()
@@ -3724,8 +3755,11 @@ class BoardQueries:
         for owner in selected:
             for project, row in owners[owner].items():
                 rows_by_project.setdefault(project, []).append(row)
+        outcomes = None
+        if summary_view == "active" and isinstance(self.db, tasks_storage.Postgres):
+            outcomes = self.combined_active_outcomes(rows_by_project, hide_requests)
         by_project = {
-            project: {entry["owner"]: entry for entry in scopes[project](rows, combining=True)}
+            project: {entry["owner"]: entry for entry in scopes[project](rows, combining=True, outcomes_by_pair=outcomes)}
             for project, rows in rows_by_project.items()
         }
         items = []
@@ -3792,7 +3826,7 @@ class BoardQueries:
         peer_work = watches.has_table(self.db, "peer_asks")
         exclude_requests = ""
         if hide_requests and peer_work:
-            exclude_requests = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)"
+            exclude_requests = EXCLUDE_PEER_TASKS
             current += " " + exclude_requests
         active_state = f"state IN ({ACTIVE_STATES})"
         unlinked_reports = ""
@@ -4054,7 +4088,7 @@ class BoardQueries:
                   before or "", *filter_args, *owner_filter_args, *roster_args, *paging_args),
         ).fetchall()
 
-        def render(visible, *, combining=False, local_watchers=None):
+        def render(visible, *, combining=False, local_watchers=None, outcomes_by_pair=None):
             people = [row["dri"] for row in visible]
             directory = profiles.visible_by_keys(self.db, people, self.base)
             if not summary_view and local_watchers is None:
@@ -4131,10 +4165,13 @@ class BoardQueries:
                 else:
                     last_activity = self.last_activity(owner=person, project=project)
                 tasks = self.summary_preview(ranked, summary_view) if summary_view and not combining else owned
-                outcomes = self.recent_report_outcomes(
-                    person, project, exclude_requests=exclude_requests, watcher=watcher,
-                    combined_active=combining and summary_view == "active",
-                )
+                if outcomes_by_pair is None:
+                    outcomes = self.recent_report_outcomes(
+                        person, project, exclude_requests=exclude_requests, watcher=watcher,
+                        combined_active=combining and summary_view == "active",
+                    )
+                else:
+                    outcomes = outcomes_by_pair[project, person]
                 if not (summary_view and combining):
                     outcomes = self.event_rows(outcomes, answer_projection=answer_projection, disclose_answers=False)
                 if answer_projection is not None and not combining:

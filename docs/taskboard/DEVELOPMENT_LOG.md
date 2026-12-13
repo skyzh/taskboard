@@ -333,6 +333,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 13 · Reports.** On PostgreSQL, the All projects Active summary loads recent outcomes in batches for the owners on the current page. Check that a new completion appears first across projects and that hiding peer requests brings the next visible outcome into the list. Live timing is pending.
+
 - **December 13 · Reports.** Active owner totals reuse eight current-task fields on SQLite and in single-project PostgreSQL reports. PostgreSQL keeps its existing All projects query. All projects still runs one query per visible project. Compare counts and Ready peer requests after a state change. Live timing is pending.
 
 - **December 13 · Reports.** The public Active preview skips waiting and review rows before ranking. Ready peer requests remain eligible. Signed-in viewers keep their reserved slot. SQLite and PostgreSQL replay checks cover both paths. Live timing remains open.
