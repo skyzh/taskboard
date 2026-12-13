@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 00:00–06:00 UTC · Wait-link migration.** Revision 0019 moves the wait table and event index into migrations. Check [rollback compatibility](operators/DATABASE-MIGRATIONS.md) on a disposable copy and verify unresolved waits after reopening.
+
 - **December 13, 00:00–06:00 UTC · Summary questions.** Needs you shows the first three active questions in Inbox order and the full count. Select View all in Inbox for the remaining questions in the same project scope.
 
 - **December 13, 00:00–06:00 UTC · Wait links.** Run the [schema check](operators/DATABASE-MIGRATIONS.md) before rollback. On revision 0018, automatic startup restores a missing event index. Verify existing request and event IDs after retry. The migration target remains 0018.
