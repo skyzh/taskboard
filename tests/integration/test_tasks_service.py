@@ -17590,6 +17590,27 @@ class TasksServiceTest(BackendTestCase):
                     self.assertEqual(result["remaining_count"], expected)
                     self.assertEqual(any(row["task_key"] == restricted for row in result["items"]), viewer is owner)
 
+        # Decisions made on another owner's ticket count for the actor, while waits do not.
+        with closing(open_board()) as db, write(db):
+            other_ticket = resolve(db, actor_noise)
+            record(db, other_ticket, "decide", owner_id, "done", "Accepted.", None, [], at=at)
+            record(db, other_ticket, "wait", owner_id, "waiting", "Pending.", None, [], at=at)
+        for viewer, expected in ((portal, 14), (other, 14), (owner, 15)):
+            filters = {"scope": "all", "actor": owner_id}
+            page = self.call(viewer, "/api/v1/outcomes", query_string={**filters, "order": "newest"}).json
+            history = self.call(viewer, "/api/v1/activity", query_string={
+                **filters, "action": "outcome", "detail": "outcomes",
+            }).json
+            self.assertEqual({row["id"] for row in page["items"]}, {row["id"] for row in history["items"]})
+            self.assertEqual(len(page["items"]), expected + 1)
+            self.assertEqual({row["task_key"] for row in page["items"] if row["action"] == "decide"}, {actor_noise})
+            days = self.call(viewer, "/api/v1/outcomes/days", query_string={
+                **filters, "week_ending": "2026-11-21",
+            }).json
+            self.assertEqual(days["week"][-2:], [
+                {"day": "2026-11-20", "count": 1}, {"day": "2026-11-21", "count": expected},
+            ])
+
         item = self.call(portal, "/api/v1/activity", query_string={"limit": 1}).json["items"][0]
         for path in (f"/api/v1/activity/{item['id']}", f"/api/v1/tasks/{shared}/activity", "/api/v1/outcomes/days"):
             plain = self.call(portal, path).json
@@ -17834,6 +17855,8 @@ class TasksServiceTest(BackendTestCase):
 
         public = read(scope="all")
         self.assertEqual([row["task_key"] for row in public["items"]], [request, decision, ordinary])
+        self.assertEqual(read(actor=owner_id)["items"], [outcome, public["items"][-1]])
+        self.assertEqual(read(actor=responder_id)["items"], [])
         restricted, = read(owner, project="LAB")["items"]
         self.assertEqual(restricted["peer_request_outcome"]["result"]["note"], "Restricted result marker.")
         self.call(human, f"/api/v1/activity/{restricted['peer_request_outcome']['result']['id']}", status=404)
@@ -18437,7 +18460,7 @@ class TasksServiceTest(BackendTestCase):
             "human_review": 0, "waiting": 0, "in_progress": 1, "ready": 0,
         })
         profile = self.call(avery, "/api/v1/assignee", query_string={"owner": avery_id}).get_json()
-        self.assertEqual(profile["task_counts"], {**owners[avery_id]["task_counts"], "done": 0, "closed": 0})
+        self.assertEqual(profile["task_counts"], {**owners[avery_id]["task_counts"], "parked": 0, "done": 0, "closed": 0})
         self.assertFalse(profile["has_outcomes"])
         pending = owners[avery_id]["pending_reports"][0]
         self.assertEqual(pending["links"][0]["url"], "https://example.test/review/11")
@@ -18468,6 +18491,9 @@ class TasksServiceTest(BackendTestCase):
         with closing(self.connect()) as db, write(db):
             mark_private(db, "LAB", [owner])
         for project, dri in (("T", owner), ("LAB", owner), ("T", other)):
+            parked = self.seed_ticket("Parked report", project=project, dri=dri, step="Check later.")
+            with closing(self.connect()) as db, write(db):
+                record(db, resolve(db, parked), "park", dri, "parked", "Check later.", None, [], {})
             for context in ({}, {"closure": {}}):
                 key = self.seed_ticket("Example report", project=project, dri=dri, step="Check the sample.")
                 with closing(self.connect()) as db, write(db):
@@ -18476,9 +18502,11 @@ class TasksServiceTest(BackendTestCase):
             (agent, {"scope": "all"}, 2), (agent, {"project": "T"}, 1), (app.test_client(), {"scope": "all"}, 1),
         ):
             counts = self.call(reader, "/api/v1/assignee", query_string={"owner": owner, **scope}).json["task_counts"]
-            for state in ("done", "closed"):
+            overview = self.call(reader, "/api/v1/overview", query_string={**scope, "limit": 1}).json
+            for state in ("done", "closed", "parked"):
+                self.assertEqual(overview["counts"][state], expected + 1)
                 self.assertEqual(counts[state], expected)
-                filters = {"dri": owner, "state": state, "limit": 1, **scope}
+                filters = {"dri": owner, "state": state, "limit": 1, "include_last_activity": "true", **scope}
                 if state == "done":
                     filters["order"] = "completed"
                 rows = []

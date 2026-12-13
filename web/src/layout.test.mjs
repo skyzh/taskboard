@@ -32,7 +32,11 @@ before(async () => {
       load(id) {
         if (id !== '\0layout-resource-fixture') return
         return `
-          import { useResource as useLiveResource } from '/src/data.js'
+          import { useResource as useLiveResource, useLoadedPages as useLivePages } from '/src/data.js'
+          export function useLoadedPages(...args) {
+            const read = globalThis[Symbol.for('tasks.layout.pages')]
+            return read ? read(...args) : useLivePages(...args)
+          }
           export * from '/src/data.js'
           export function useResource(path, ...args) {
             const read = globalThis[Symbol.for('tasks.layout.resources')]
@@ -57,7 +61,7 @@ after(() => vite?.close())
 const teamSections = ['in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
   'recent-done-title', 'closed-title', 'outcomes-title']
 
-function render(fragment, { welcomeHidden, briefing, tabOrder, readResource, ...props } = {}) {
+function render(fragment, { welcomeHidden, briefing, tabOrder, readResource, readPages, ...props } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document }
   try {
     globalThis.window = {
@@ -66,9 +70,11 @@ function render(fragment, { welcomeHidden, briefing, tabOrder, readResource, ...
     }
     globalThis.document = { documentElement: { dataset: {} } }
     globalThis[resourceFixture] = readResource
+    globalThis[Symbol.for('tasks.layout.pages')] = readPages
     return renderToStaticMarkup(React.createElement(App, props))
   } finally {
     delete globalThis[resourceFixture]
+    delete globalThis[Symbol.for('tasks.layout.pages')]
     Object.assign(globalThis, previous)
   }
 }
@@ -133,6 +139,59 @@ test('Reports links to Team overview without embedding the board-wide feed', () 
     assert.deepEqual(Array.from(index.matchAll(/href="#([^"]+)"/g), ([, id]) => id), teamSections)
     assert.doesNotMatch(overview, /id="now-title"|href="#now-title"/)
     assert.doesNotMatch(overview, /Dependency map|Workstreams|href="#workstreams-title"/)
+  }
+})
+
+test('Team overview counts every visible ticket and links capped sections to filtered Tasks', () => {
+  const reads = {}
+  const counts = { in_progress: 3, ready: 5, waiting: 202, parked: 0, human_review: 1, done: 145, closed: 105 }
+  const html = render('#team-overview?project=T', {
+    readResource(path) {
+      if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+      if (path?.startsWith('/overview?')) {
+        assert.match(path, /project=T/)
+        return { data: { counts } }
+      }
+      return {}
+    },
+    readPages(path, filters, revision, options) {
+      if (path !== '/tasks') return {}
+      assert.equal(filters.project, 'T')
+      reads[filters.state] = options
+      return { data: { items: [], next_cursor: ['done', 'closed'].includes(filters.state) ? 'next' : null } }
+    },
+  })
+  assert.deepEqual(Array.from(html.matchAll(/class="index-count">(\d+)</g), match => Number(match[1])), Object.values(counts))
+  for (const state of Object.keys(counts)) {
+    assert.equal(reads[state].loadAll, ['waiting', 'parked'].includes(state))
+    assert.equal(reads[state].limit, 100)
+  }
+  assert.match(html, /href="#board\?project=T&amp;section=queue-heading&amp;state=done&amp;order=completed"[^>]*>View all Done tasks/)
+  assert.match(html, /href="#board\?project=T&amp;section=queue-heading&amp;state=closed"[^>]*>View all Closed tasks/)
+  assert.doesNotMatch(html, /View all Waiting tasks|Load more completed tasks|Load more closed tasks/)
+})
+
+test('history links load the matching Tasks list with the same scope, owner and order', () => {
+  for (const state of ['done', 'closed']) {
+    const query = new URLSearchParams({ scope: 'all', section: 'queue-heading', owner: 'Avery', state })
+    if (state === 'done') query.set('order', 'completed')
+    let tasks
+    render(`#board?${query}`, {
+      readResource(path) {
+        if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+        if (path === '/projects') return { data: { items: [{ prefix: 'T' }, { prefix: 'LAB' }] } }
+        return {}
+      },
+      readPages(path, filters) {
+        if (path === '/tasks') tasks = filters
+        return {}
+      },
+    })
+    assert.equal(tasks.scope, 'all')
+    assert.equal(tasks.dri, 'Avery')
+    assert.deepEqual(tasks.state, [state])
+    assert.equal(tasks.order, state === 'done' ? 'completed' : undefined)
   }
 })
 

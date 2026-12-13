@@ -6389,6 +6389,7 @@ def create_app(
         args = request.args
         return compatible_answer_read(lambda projection: query().events(
             outcomes=True, dri=text(args, "dri", optional=True, maximum=160), day=day_arg(args, "day"),
+            actor=text(args, "actor", optional=True, maximum=160),
             project=project_scope(args), time_zone=time_zone_arg(args), newest_first=args.get("order") == "newest",
             answer_projection=projection, include_remaining_count=args.get("remaining_count") == "true",
             **page_args(args),
@@ -6403,7 +6404,7 @@ def create_app(
         if week_ending is not None and week_ending.toordinal() < week_days:
             raise RequestError(f"Provide a week_ending date with {week_days - 1} preceding days.")
         return query().outcome_days(
-            dri=text(args, "dri", optional=True, maximum=160),
+            actor=text(args, "actor", optional=True, maximum=160), dri=text(args, "dri", optional=True, maximum=160),
             before=day_arg(args, "before_day"), limit=integer(args.get("limit", 2), "limit", maximum=2),
             project=project_scope(args), time_zone=time_zone_arg(args), week_ending=week_ending, week_days=week_days,
         )

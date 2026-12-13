@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { projectHref } from './projectScope.js'
 import { BoardLink } from './BoardNavigation.jsx'
 import DateCountStrip from './DateCountStrip.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
@@ -135,67 +136,67 @@ function useOutcomeContinuation(page) {
   }
 }
 
-export function Outcomes({ revision, owner, project, allProjects, showWeek = false, enabled = true }) {
+export function Outcomes({ revision, owner, project, allProjects, agentReport = false, enabled = true }) {
   const { timeZone, formatDay } = useTimeZone()
   const today = useReportDay()
   const [selection, setSelection] = useState(null)
-  const filters = { dri: owner, ...(allProjects ? { scope: 'all' } : { project }), time_zone: timeZone }
-  const countRemaining = !owner && !showWeek
-  const page = useLoadedPages('/outcomes', { ...filters, order: 'newest',
-    ...(countRemaining && { remaining_count: true }) }, revision, {
-    enabled, ...(countRemaining && { limit: 100, moreLimit: 20 }),
-  })
-  const weekPath = showWeek ? queryPath('/outcomes/days', { ...filters, week_ending: today, week_days: 31 }) : null
+  const filters = {
+    ...(agentReport ? { actor: owner } : { dri: owner }),
+    ...(allProjects ? { scope: 'all' } : { project }),
+    time_zone: timeZone,
+  }
+  const weekPath = agentReport ? queryPath('/outcomes/days', { ...filters, week_ending: today, week_days: 31 }) : null
   const weekResource = useResource(weekPath, revision)
   const week = weekResource.data?.week
-  const selected = selection?.path === weekPath && week?.find(item => item.day === selection.day)
-  const selectedDay = selected?.day
+  const selectedDay = selection?.path === weekPath ? selection.day : null
+  const countRemaining = !owner && !agentReport
+  const page = useLoadedPages('/outcomes', { ...filters, order: 'newest',
+    ...(selectedDay && { day: selectedDay }), ...(countRemaining && { remaining_count: true }) }, revision, {
+    enabled, ...(agentReport && { limit: 100 }), ...(countRemaining && { limit: 100, moreLimit: 20 }),
+  })
   const groups = new Map()
   for (const event of page.data?.items || []) {
     const day = formatDay(event.at)
     if (!groups.has(day)) groups.set(day, [])
     groups.get(day).push(event)
   }
-  if (selected && (selected.count === 0 || (page.data && page.data.next_cursor == null)) && !groups.has(selectedDay)) {
-    groups.set(selectedDay, [])
-  }
   const onContinue = useOutcomeContinuation(page)
-  const Row = owner ? OutcomeSummary : OutcomeRow
-  const selectedDayLoaded = groups.has(selectedDay)
-  const jumpToDay = selectedDay && selection.focus
+  const Row = owner && !agentReport ? OutcomeSummary : OutcomeRow
+  const history = agentReport && projectHref(`#activity?${new URLSearchParams({ actor: owner, action: 'outcome', detail: 'outcomes' })}`,
+    allProjects ? 'all' : project)
+  const dayHeading = useRef(null)
   useEffect(() => {
-    if (!jumpToDay) return
-    if (selectedDayLoaded) {
-      document.getElementById(`outcomes-${selectedDay}`)?.focus()
+    if (selectedDay && selection.focus && !page.pending) {
+      dayHeading.current?.focus()
       setSelection(current => ({ ...current, focus: false }))
-    } else {
-      page.loadMore?.()
     }
-  }, [jumpToDay, selectedDay, selectedDayLoaded, page.loadMore])
-  function openDay(day) {
-    setSelection({ day, path: weekPath, focus: true })
-  }
+  }, [selectedDay, selection, page.pending])
 
   return (
     <section className="feed-section outcomes" aria-labelledby="outcomes-title">
-      <h2 id="outcomes-title" tabIndex={-1}>{owner ? 'Recent outcomes' : 'Outcomes'}</h2>
+      {agentReport && <span id="assignee-activity-title" tabIndex={-1} className="visually-hidden">Outcomes</span>}
+      <h2 id="outcomes-title" tabIndex={-1}>{owner && !agentReport ? 'Recent outcomes' : 'Outcomes'}</h2>
       {weekResource.pending && !week && <span hidden data-section-loading="" />}
-      {week && <DateCountStrip days={week} label="Daily outcome counts" countName="outcome" onSelect={openDay} />}
+      {week && <DateCountStrip days={week} label="Daily outcome counts" countName="outcome"
+        onSelect={day => setSelection({ day, path: weekPath, focus: true })} />}
+      {selectedDay && <button type="button" onClick={() => setSelection(null)}>Show recent outcomes</button>}
       <ResourceStatus resource={page} label="outcomes" />
-      {!groups.size && page.data && <p className="section-message">No outcomes yet.</p>}
+      {!groups.size && page.data && <p ref={dayHeading} tabIndex={-1} className="section-message">
+        {selectedDay ? <>No outcomes for <ActivityDate day={selectedDay} />.</> : 'No outcomes yet.'}
+      </p>}
       {groups.size > 0 && <ol className="outcome-list" role="list">
         {[...groups].sort(([left], [right]) => right.localeCompare(left)).map(([day, events]) => (
           <React.Fragment key={day}>
             <li className="outcome-day" role="presentation">
-              <h3 id={`outcomes-${day}`} tabIndex={-1}><ActivityDate day={day} /></h3>
-              {!events.length && <p className="section-message">No outcomes for this day.</p>}
+              <h3 ref={day === selectedDay ? dayHeading : null} id={`outcomes-${day}`} tabIndex={-1}><ActivityDate day={day} /></h3>
             </li>
             {events.map(event => <Row key={event.id} events={[event]} />)}
           </React.Fragment>
         ))}
       </ol>}
-      <LoadMore page={page} label="outcomes" onActivate={onContinue}
-        remainingCount={countRemaining ? page.data?.remaining_count : undefined} />
+      {agentReport ? page.data?.next_cursor != null && <BoardLink href={history}>View all outcomes in Activity</BoardLink>
+        : <LoadMore page={page} label="outcomes" onActivate={onContinue}
+          remainingCount={countRemaining ? page.data?.remaining_count : undefined} />}
     </section>
   )
 }

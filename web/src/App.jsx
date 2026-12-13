@@ -203,9 +203,10 @@ function useFragment(preview) {
 const legacySections = [...teamTicketSections, { id: 'outcomes-title', title: 'Outcomes' }]
 const briefingKey = 'tasks-board.team-briefing'
 
-function TeamSectionIndex({ scope, headingsReady }) {
+function TeamSectionIndex({ scope, headingsReady, counts }) {
+  const sections = legacySections.map(item => ({ ...item, count: counts?.[item.state] }))
   return (
-    <SectionIndex sections={legacySections} hrefFor={id => projectHref(`#${id}`, scope)}
+    <SectionIndex sections={sections} hrefFor={id => projectHref(`#${id}`, scope)}
       label="Board sections" headingsReady={headingsReady} revealActive />
   )
 }
@@ -560,7 +561,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       ? { ...previous, tag: undefined }
       : previous)
   }, [project])
-  const linkedOwner = view === 'board' && params.get('section') === 'queue-heading' && params.get('owner')
+  const queueHeading = view === 'board' && params.get('section') === 'queue-heading'
+  const linkedOwner = queueHeading && params.get('owner')
   const hideQueueRequests = view === 'board' && params.get('hide_requests') === 'true'
   const queueStates = useMemo(() => {
     const selected = new Set(new URLSearchParams(view === 'board' ? taskContext : '').getAll('state'))
@@ -573,12 +575,12 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   queueLinkParams.delete('state')
   queueLinkParams.delete('tag')
   queueLinkParams.delete('open_for_feedback')
-  const linkedQueue = linkedOwner ? queueLinkParams.toString() : null
+  const linkedQueue = queueHeading && (linkedOwner || queueStates.length) ? queueLinkParams.toString() : null
   const fromQueue = view === 'task' && queueReturn.current?.ticket === `#${taskAnchor}`
   // Apply a new queue link before the work list loads with the previous filters.
   if (appliedQueueLink !== linkedQueue) {
     setAppliedQueueLink(linkedQueue)
-    if (linkedOwner && queueReturn.current?.board !== `#${fragment}`) {
+    if (linkedQueue && queueReturn.current?.board !== `#${fragment}`) {
       const currentWork = params.get('current_work') === 'all'
       const unfinished = !currentWork && params.get('unfinished') === 'true'
       setQueueFilters({
@@ -587,7 +589,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
         unfinished: unfinished || undefined,
         watching: ((currentWork || unfinished) && params.get('watching') === 'true') || undefined,
       })
-      if (currentWork || unfinished) setQueueLayout('list')
+      if (currentWork || unfinished || queueStates.length) setQueueLayout('list')
       setWaitingLabel('')
     }
   }
@@ -629,8 +631,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     writeFilterFragment(query.size ? `${taskAnchor}?${query}` : taskAnchor, false)
   }
   const overview = useResource(
-    !needsMemberSignIn && !projectUnavailable && !scopePending && (!projectsPending || view === 'activity') && ['board', 'activity'].includes(view)
-      ? queryPath('/overview', projectFilters(projectRead))
+    !needsMemberSignIn && !projectUnavailable && !scopePending && (!projectsPending || view === 'activity') && ['board', 'activity', 'team-overview'].includes(view)
+      ? queryPath('/overview', { ...projectFilters(projectRead), ...(view === 'team-overview' && { limit: 1 }) })
       : null,
     revision,
   )
@@ -825,7 +827,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {connectionStatus(connection)}
         </div>}
         {demoTour.panel}
-        {showTeamSections && <TeamSectionIndex key={teamOverviewScope}
+        {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
           scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
         {showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
           label={`${profileName(owner, assignee.profile)}’s work sections`}

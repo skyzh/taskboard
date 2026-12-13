@@ -169,6 +169,13 @@ test('Summary places one current status first and the requester and source after
   }
 })
 
+test('the agent report expands update and evidence by default', () => {
+  const row = renderToStaticMarkup(React.createElement(TaskRow, {
+    task: { ...task, event_id: 42 }, owner: false, report: 'agent',
+  }))
+  assert.match(row, /<details class="report-details" open=""><summary[^>]*>Update and evidence/)
+})
+
 test('checklist counts remain visible and the report checklist remains an accessible disclosure', () => {
   const row = renderToStaticMarkup(React.createElement(TaskRow, { task, owner: false, report: true }))
   assert.match(row, /<button[^>]+aria-expanded="false"[^>]+aria-controls="row-checklist-43"[^>]+aria-label="Checklist for COURSE-4, 2 of 5 complete"/)
