@@ -112,6 +112,7 @@ from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDA
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server import done_evidence, startup_schema
+from taskboard_server.migrations.attention import ATTENTION_SCHEMA
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
     ACTION_ERROR_CODES,
@@ -188,26 +189,6 @@ RESOURCE_FIELDS = {
     "cancel": {"queue_id"},
 }
 
-
-ATTENTION_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS attention_requests (
-        id INTEGER PRIMARY KEY,
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        sender TEXT NOT NULL,
-        recipient TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        links TEXT NOT NULL,
-        raised_at TEXT NOT NULL,
-        handled_at TEXT,
-        answer TEXT,
-        question TEXT,
-        canceled_at TEXT,
-        remind_on TEXT,
-        unblocks_task_id INTEGER REFERENCES tasks (id),
-        request_key TEXT,
-        intent TEXT CHECK (intent IN ('ask', 'fyi'))
-    )
-"""
 
 DECISION_REMINDER_SCHEMA = """
     CREATE TABLE IF NOT EXISTS decision_reminders (
@@ -327,6 +308,7 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
 
     def finish_sqlite(db):
         # SQLite receipt inventory explicitly uses the index installed by revision 0011.
+        prepare_attention_dependents(db)
         goal_review_receipts.upgrade(db)
         if finish is not None:
             return finish(db)
@@ -337,25 +319,15 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
     ), timing=timing, finish=finish_sqlite, verify=verify)
 
 
-def ensure_attention_requests(db):
-    db.execute(ATTENTION_SCHEMA)
-    columns = tasks_storage.table_columns(db, "attention_requests")
-    for name, declaration in (
-        ("remind_on", "TEXT"),
-        ("unblocks_task_id", "INTEGER REFERENCES tasks (id)"),
-        ("request_key", "TEXT"),
-        ("intent", "TEXT CHECK (intent IN ('ask', 'fyi'))"),
-        ("canceled_at", "TEXT"),
-        ("answer", "TEXT"),
-        ("question", "TEXT"),
-        ("resolved_by", "TEXT"),
-    ):
-        if name not in columns:
-            db.execute(f"ALTER TABLE attention_requests ADD COLUMN {name} {declaration}")
-    db.execute("CREATE INDEX IF NOT EXISTS attention_recipient ON attention_requests (recipient, id)")
-    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS attention_request_key ON attention_requests (task_id, sender, request_key)")
+def prepare_attention_dependents(db):
+    # These foreign keys need the table installed by revision 0018.
     db.execute(tasks_fyi.SCHEMA)
     db.execute(rollouts.SCHEMA)
+    db.execute(ATTENTION_WAIT_SCHEMA)
+    wait_columns = tasks_storage.table_columns(db, "attention_wait_links")
+    if "started_event_id" not in wait_columns:
+        db.execute("ALTER TABLE attention_wait_links ADD COLUMN started_event_id INTEGER REFERENCES events (id)")
+    db.execute("CREATE INDEX IF NOT EXISTS attention_wait_event ON attention_wait_links (event_id)")
 
 
 def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
@@ -404,7 +376,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     knowledge_records.ensure_schema(db)
     with startup_phase(timing, "knowledge_migration"):
         knowledge_records.migrate_records(db)
-    ensure_attention_requests(db)
     db.execute(DECISION_REMINDER_SCHEMA)
     db.execute(unified_inbox.WATCHED_DEFERRALS)
     if not (marketplace or legacy_preview):
@@ -417,11 +388,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     notification_log.ensure_schema(db)
     wake_members.ensure_schema(db)
     wake_plan_receipts.ensure_schema(db)
-    db.execute(ATTENTION_WAIT_SCHEMA)
-    wait_columns = tasks_storage.table_columns(db, "attention_wait_links")
-    if "started_event_id" not in wait_columns:
-        db.execute("ALTER TABLE attention_wait_links ADD COLUMN started_event_id INTEGER REFERENCES events (id)")
-    db.execute("CREATE INDEX IF NOT EXISTS attention_wait_event ON attention_wait_links (event_id)")
     db.execute("CREATE INDEX IF NOT EXISTS task_watches_watcher ON task_watches (watcher, task_id)")
     pinned = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
     if pinned and server_id and pinned["value"] != server_id:
@@ -440,10 +406,15 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
 
 def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
                      require_initial=False, finish=None, verify=None):
+    def finish_postgres(connection):
+        prepare_attention_dependents(tasks_storage.Postgres(connection=connection))
+        if finish is not None:
+            return finish(connection)
+
     return prepare_and_upgrade(postgres_engine(dsn), partial(
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
-    ), finish=finish, verify=verify)
+    ), finish=finish_postgres, verify=verify)
 
 
 def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_project, require_initial):
@@ -469,7 +440,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
             db.execute(statement)
         resources.ensure_schema(db)
         agent_delivery.ensure_schema(db)
-        ensure_attention_requests(db)
         db.execute(DECISION_REMINDER_SCHEMA)
         db.execute(unified_inbox.WATCHED_DEFERRALS)
         decision_edits.ensure_schema(db)
@@ -989,6 +959,8 @@ def create_app(
 
     def reference_schema(connection):
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
+        connection.execute(ATTENTION_SCHEMA)
+        prepare_attention_dependents(connection)
         prepare_features(connection)
 
     def prepare_board(dsn):
