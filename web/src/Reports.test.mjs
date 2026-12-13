@@ -7,6 +7,7 @@ import { createServer } from 'vite'
 
 let vite
 let AssigneeReport
+let AssigneeReportList
 let QueuedAsksContent
 let relativeAge
 let watchReportTime
@@ -21,6 +22,7 @@ before(async () => {
   })
   const reportModule = await vite.ssrLoadModule('/src/Reports.jsx')
   AssigneeReport = reportModule.AssigneeReport
+  AssigneeReportList = reportModule.AssigneeReportList
   QueuedAsksContent = (await vite.ssrLoadModule('/src/QueuedAsks.jsx')).QueuedAsksContent
   const reportTime = await vite.ssrLoadModule('/src/ReportTime.jsx')
   relativeAge = reportTime.relativeAge
@@ -407,4 +409,16 @@ test('one visible clock updates ages and resumes with the current time after hid
     Object.assign(globalThis, globals)
   }
   assert.equal(tick, undefined)
+})
+
+test('Team leads with active work and keeps secondary work behind the owner disclosure', () => {
+  const entries = [
+    { owner: 'Avery', tasks: [{ id: 1, title: 'Check the files', state: 'waiting' }] },
+    { owner: 'Blake', tasks: [{ id: 2, title: 'Export the data', state: 'ready' },
+      { id: 3, title: 'Verify totals', state: 'in_progress' }] },
+  ]
+  const html = renderToStaticMarkup(React.createElement(AssigneeReportList, { compact: true, entries, project: 'T' }))
+  assert.match(html, /Blake.*Verify totals.*<details class="team-details"><summary>More about Blake.*Export the data.*Avery.*Check the files/)
+  assert.equal(html.match(/href="#task-3"/g)?.length, 1)
+  assert.equal(entries[0].owner, 'Avery')
 })

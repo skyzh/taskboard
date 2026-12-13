@@ -30,7 +30,8 @@ import { TeamTicketSections, teamTicketSections } from './TicketStateSection.jsx
 import PersonalCodex from './PersonalCodex.jsx'
 import Profile from './Profile.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
-import Reports, { ReportsHeading } from './Reports.jsx'
+import ReportTasks from './ReportTasks.jsx'
+import Reports, { ReportsHeading, ReportRequests, useNeedsYou } from './Reports.jsx'
 import Schedules from './Schedules.jsx'
 import SectionIndex from './SectionIndex.jsx'
 import Resources from './Resources.jsx'
@@ -376,7 +377,9 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const showAgentManagement = requestedAssigneeView === 'agent-management'
   const showWaitDependencies = requestedAssigneeView === 'dependencies'
   const home = briefing && (!fragment || requestedAssigneeView === 'home')
-  const namedReports = home || showAgentManagement || showWaitDependencies || showGoals
+  const reportTasks = briefing && requestedAssigneeView === 'tasks'
+  const historyNavigation = useRef({})
+  const namedReports = home || reportTasks || showAgentManagement || showWaitDependencies || showGoals
   const goalAgent = reportsParams?.get('agent')
   const goalKey = legacyGoalActivity ? null : reportsParams?.get('goal')
   const legacyGoal = reportsParams?.get(legacyGoalActivity ? 'goal' : 'legacy')
@@ -466,7 +469,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   else if (scheduleTicket) view = 'schedules'
   const ticketDetail = view === 'task' || Boolean(goalTicket)
   const detailView = ticketDetail || (showGoals && Boolean(goalKey || legacyGoal))
-  useContentTitle(view === 'reports' && (home ? 'Home' : showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
+  useContentTitle(view === 'reports' && (home ? 'Progress' : reportTasks ? 'All tasks' : showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
     : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const globalSearch = !preview && view === 'search'
   const resultType = globalSearch ? searchType(params.get('type')) : ''
@@ -612,7 +615,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     writeFilterFragment(query.size ? `${taskAnchor}?${query}` : taskAnchor, false)
   }
   const overview = useResource(
-    !needsMemberSignIn && !projectUnavailable && !scopePending && (!projectsPending || view === 'activity') && ['board', 'activity'].includes(view)
+    !needsMemberSignIn && !projectUnavailable && !scopePending && (!projectsPending || view === 'activity') && (reportTasks || ['board', 'activity'].includes(view))
       ? queryPath('/overview', projectFilters(projectRead))
       : null,
     revision,
@@ -678,11 +681,14 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (goalTicket || view === 'board' || view === 'task' ? 'queue' : view === 'reports' ? 'dependencies' : view)
-    : activeTab === 'reports' ? (home ? 'home' : view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
+    : activeTab === 'reports' ? (home ? 'home' : reportTasks ? 'tasks' : view === 'team-overview' ? view : showGoals ? 'goals' : 'summary')
       : view === 'my-activity' ? view : undefined
   const unavailableProjectView = !sharedProjectViewsAvailable && {
     dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: !goalsAvailable && 'Goals',
   }[activeChild]
+  const fourTabs = briefing && view === 'reports' && activeTab === 'reports' && !detailView
+  const showRequests = fourTabs && verified && !projectsPending && !projectUnavailable && !scopePending && !unavailableProjectView
+  const sharedRequests = useNeedsYou(projectRead, revision, showRequests, session.data?.actor?.id)
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
@@ -783,7 +789,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
         {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} />}
         <div className="masthead">
           <BoardBrand href={briefing ? scopedRoute('#reports?view=home') : reportsHref} branding={branding} />
-          <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
+          <BoardViews current={activeTab} child={activeChild} reportsHref={briefing ? scopedRoute('#reports?view=home') : reportsHref} projectScope={navigationScope}
             showNotifications={verified || session.data?.sign_in_available} />
           <TaskSearch query={search} fragment={fragment} typed={!preview}
             type={resultType} project={globalSearch || view === 'knowledge' ? scope : undefined} {...activitySearch} />
@@ -828,10 +834,12 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {projectPicker && !unavailableProjectView && (
             <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
           )}
+          {showRequests && <ReportRequests key={teamOverviewScope + ':' + session.data.actor.id}
+            page={sharedRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
           {!detailView && <BoardSectionViews briefing={briefing} current={activeTab} child={activeChild} reportsHref={reportsHref}
             projectScope={navigationScope} project={project} defaultProject={defaultProject}
             sharedProjectViewsAvailable={sharedProjectViewsAvailable} goalsAvailable={goalsAvailable} />}
-          {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
+          {view === 'reports' && !namedReports && !briefing && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
                 <h2 id="reports-welcome-title">
@@ -905,9 +913,11 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
             : home ? <>
-              <div className="page-heading"><h1 id="reports">Home</h1></div>
+              <div className="page-heading"><h1 id="reports">Progress</h1></div>
               <TeamBriefing key={teamOverviewScope} mode="home" revision={revision} project={projectRead} projects={visibleProjects} />
             </>
+            : reportTasks ? <ReportTasks overview={overview.data} project={projectRead} revision={revision} params={reportsParams}
+              navigation={historyNavigation} onFilter={next => writeFilterFragment(next, false)} />
             : showWaitDependencies
               ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
               : showAgentManagement
@@ -915,13 +925,12 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 sharedRead={sharedProjectViewsAvailable}
                 selectedAgent={reportsParams.get('agent')}
                 canViewInbox={sessionResource.data?.actor?.kind === 'human'} />
-              : showGoals ? <Goals key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
+              : showGoals ? <Goals allLabel={fourTabs} key={session.data?.actor?.id} project={projectRead} projects={visibleProjects}
                 goalId={goalKey} legacy={legacyGoal} ticket={goalTicket} agent={goalAgent} from={goalSummaryView} watchingOnly={reportsParams.get('watching') !== 'false'} revision={revision}
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
-                {briefing && <Outcomes key={teamOverviewScope} revision={revision} project={project} allProjects={allProjectRead} showWeek enabled={!projectsPending} />}
-                <Reports revision={revision} project={projectsPending ? undefined : project}
+                <Reports team={fourTabs} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
                   reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),

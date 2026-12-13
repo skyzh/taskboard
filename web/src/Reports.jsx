@@ -233,7 +233,24 @@ function compareSummaryGoals(left, right) {
   return left.deadline.localeCompare(right.deadline)
 }
 
-export function AssigneeReport({ entry, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
+function teamRank(task) {
+  if (task.state === 'in_progress') return 0
+  if (task.summary_needs_decision || ['waiting', 'human_review'].includes(task.state)) return 1
+  return 2
+}
+
+function ownerRank(entry) {
+  return Math.min(3, ...(entry.tasks || []).map(teamRank))
+}
+
+function OwnerDetails({ compact, name, children }) {
+  return compact ? <details className="team-details">
+    <summary>More about {name}</summary>
+    {children}
+  </details> : children
+}
+
+export function AssigneeReport({ entry, compact, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
   projectNames, reportFilters, onWatchChanged }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
     watched_tickets: watchedTickets } = entry
@@ -247,7 +264,8 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
     progressCount > 0 && `${progressCount} in progress`,
     waitingCount > 0 && `${waitingCount} waiting`,
   ].filter(Boolean).join(' · ')
-  const previewTasks = tasks.slice(0, 3)
+  const previewTasks = (compact ? [...tasks].sort((a, b) => teamRank(a) - teamRank(b)) : tasks).slice(0, 3)
+  const secondary = compact ? previewTasks.slice(1) : previewTasks
   const moreTasks = (taskCount ?? tasks.length) - previewTasks.length
   const WorkSections = watchingPerson == null ? React.Fragment : 'div'
   const workSectionProps = watchingPerson == null ? {} : {
@@ -315,57 +333,64 @@ export function AssigneeReport({ entry, revision, project, projectTitle, publicP
           )}
         </div>
       </div>
-      <WorkSections {...workSectionProps}>
-        {watchedTickets?.items.length > 0 && (
-          <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
-            revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onWatchChanged={onWatchChanged} />
-        )}
-        {previewTasks.length > 0 && (
-          <div className="report-owner-section report-owner-current" id={tourTargets.current}
-            data-tour-current={tourTargets.current === activeTarget && activeTarget ? true : undefined}>
-            <TaskRows items={previewTasks} owner={false} label={`Current work for ${name}`} report="summary" revision={revision}
-              publicPreview={publicPreview} projectNames={projectNames} />
+      {compact && (previewTasks.length ? <div className="report-owner-section report-owner-current">
+        <TaskRows items={previewTasks.slice(0, 1)} owner={false} label={`Current work for ${name}`}
+          report="summary" revision={revision} projectNames={projectNames} />
+      </div> : <p className="last-activity">No current task shown</p>)}
+      <OwnerDetails compact={compact} name={name}>
+        <WorkSections {...workSectionProps}>
+          {watchedTickets?.items.length > 0 && (
+            <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
+              revision={revision} projectNames={projectNames} hideRequests={reportFilters?.hide_requests} onWatchChanged={onWatchChanged} />
+          )}
+          {secondary.length > 0 && (
+            <div className="report-owner-section report-owner-current" id={tourTargets.current}
+              data-tour-current={tourTargets.current === activeTarget && activeTarget ? true : undefined}>
+              <TaskRows items={secondary} owner={false} label={`${compact ? 'Other' : 'Current'} work for ${name}`} report="summary" revision={revision}
+                publicPreview={publicPreview} projectNames={projectNames} />
+            </div>
+          )}
+        </WorkSections>
+        {!publicPreview && entry.legacy_peer_waits?.length > 0 && (
+          <div className="report-owner-section">
+            <WorkHeading>Waiting on {name}</WorkHeading>
+            <ul className="report-outcomes" aria-label={`Requests for ${name}`} role="list">
+              {entry.legacy_peer_waits.map(wait => (
+                <li className="ask-row" key={wait.id}>
+                  <span>Request from {wait.requester}</span>
+                  <ReportTime at={wait.at} />
+                  <TaskLink reference={wait.task_key} id={wait.task_id} title={wait.task_title} />
+                </li>
+              ))}
+            </ul>
           </div>
         )}
-      </WorkSections>
-      {!publicPreview && entry.legacy_peer_waits?.length > 0 && (
-        <div className="report-owner-section">
-          <WorkHeading>Waiting on {name}</WorkHeading>
-          <ul className="report-outcomes" aria-label={`Requests for ${name}`} role="list">
-            {entry.legacy_peer_waits.map(wait => (
-              <li className="ask-row" key={wait.id}>
-                <span>Request from {wait.requester}</span>
-                <ReportTime at={wait.at} />
-                <TaskLink reference={wait.task_key} id={wait.task_id} title={wait.task_title} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
-        goalsLink={goalsLink} publicPreview={publicPreview}
-        goalScope={project} from={reportFilters?.view}
-        target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}
-      {outcomes.size > 0 && (
-        <div className="report-owner-section" id={tourTargets.outcomes} data-tour-current={tourTargets.outcomes === activeTarget && activeTarget ? true : undefined}>
-          <WorkHeading>Recent outcomes</WorkHeading>
-          <ol className="report-outcomes" aria-label={`Recent outcomes for ${name}`} role="list">
-            {[...outcomes].map(([id, events]) => <ReportOutcome key={id} event={events[0]} publicPreview={publicPreview} />)}
-          </ol>
-        </div>
-      )}
-      {ownerLinks}
+        {previewGoals.length > 0 && <ReportGoals goals={previewGoals} owner={owner}
+          goalsLink={goalsLink} publicPreview={publicPreview}
+          goalScope={project} from={reportFilters?.view}
+          target={tourTargets.goals} heading={WorkHeading} highlighted={tourTargets.goals === activeTarget && Boolean(activeTarget)} />}
+        {outcomes.size > 0 && (
+          <div className="report-owner-section" id={tourTargets.outcomes} data-tour-current={tourTargets.outcomes === activeTarget && activeTarget ? true : undefined}>
+            <WorkHeading>Recent outcomes</WorkHeading>
+            <ol className="report-outcomes" aria-label={`Recent outcomes for ${name}`} role="list">
+              {[...outcomes].map(([id, events]) => <ReportOutcome key={id} event={events[0]} publicPreview={publicPreview} />)}
+            </ol>
+          </div>
+        )}
+        {ownerLinks}
+      </OwnerDetails>
     </li>
   )
 }
 
-export function AssigneeReportList({ entries, label, revision, project, projectTitle, publicPreview,
+export function AssigneeReportList({ entries, compact, label, revision, project, projectTitle, publicPreview,
   tourOwner, tourTargets, activeTarget, projectNames, reportFilters, onWatchChanged }) {
   if (!entries?.length) return null
+  const ordered = compact ? [...entries].sort((a, b) => ownerRank(a) - ownerRank(b)) : entries
   return (
     <ol className="report-list" aria-label={label} role="list">
-      {entries.map(entry => (
-        <AssigneeReport key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
+      {ordered.map(entry => (
+        <AssigneeReport compact={compact} key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
           projectNames={projectNames} reportFilters={reportFilters} onWatchChanged={onWatchChanged}
           publicPreview={publicPreview} tourTargets={entry.owner === tourOwner ? tourTargets : undefined} activeTarget={activeTarget} />
       ))}
@@ -373,9 +398,9 @@ export function AssigneeReportList({ entries, label, revision, project, projectT
   )
 }
 
-export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside, headingRef }) {
+export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside, headingRef, titleText }) {
   const Heading = projectTitle ? 'h2' : 'h1'
-  const title = <Heading id={headingId} ref={headingRef} tabIndex={focusable ? -1 : undefined}>{projectTitle || 'Reports'}</Heading>
+  const title = <Heading id={headingId} ref={headingRef} tabIndex={focusable ? -1 : undefined}>{projectTitle || titleText || 'Reports'}</Heading>
   return (
     <div className="reports-heading">
       <div className="page-heading">
@@ -412,9 +437,17 @@ function needsYouHref(item, project) {
     : attentionTicketHref(null, item.ticket, id, project || 'all')
 }
 
-function useNeedsYou(project, revision, enabled = true, cacheScope) {
+export function useNeedsYou(project, revision, enabled = true, cacheScope) {
   return useLoadedPages(enabled ? '/notifications/needs-you' : null,
     project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true, cacheScope })
+}
+
+export function ReportRequests({ page, project, revision, teamAsks }) {
+  const focus = useRef(null)
+  return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
+    <NeedsYouSection page={page} project={project} showQuestionsLink teamAsks={teamAsks} returnFocus={focus} showDetail />
+    {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={focus} />}
+  </div>
 }
 
 export function NeedsYou({ project, revision }) {
@@ -422,7 +455,7 @@ export function NeedsYou({ project, revision }) {
   return <NeedsYouSection page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus, teamAsks }) {
+function NeedsYouSection({ page, project, showDetail, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus, teamAsks }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
   const visible = Boolean(items?.length || error || otherProjectRequestCount > 0)
@@ -466,6 +499,8 @@ function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjec
               <BoardLink href={needsYouHref(item, project)}>
                 <span className="needs-you-task">
                   <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
+                  {showDetail && item.detail && item.detail !== item.title &&
+                    <span className="ask-detail"><MarkdownInline text={item.detail} links={false} /></span>}
                 </span>
                 <span className="needs-you-action">
                   <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
@@ -562,12 +597,13 @@ function TeamAsksSection({ project, revision, returnFocus }) {
   </TeamAsksPanel>
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks }) {
+function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
   const [accessFailure, setAccessFailure] = useState(null)
-  const needsYou = useNeedsYou(project, revision, showNeedsYou, accessAttempt)
+  const localRequests = useNeedsYou(project, revision, showNeedsYou && !team, accessAttempt)
+  const needsYou = sharedRequests || localRequests
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
@@ -640,6 +676,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
 
   function retryAccess() {
     retryFocus.current = document.activeElement
+    sharedRequests?.retry()
     checkAccess(attempt => attempt + 1)
   }
   const blocked = accessFailure || (showNeedsYou && accessError)
@@ -651,18 +688,19 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
-      <div className={teamAsks && !watching ? 'report-request-panels' : undefined}>
+      {!team && <div className={teamAsks && !watching ? 'report-request-panels' : undefined}>
         {(showNeedsYou || otherProjectRequestCount > 0) &&
           <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
             otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} teamAsks={teamAsks} />}
         {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl} />}
-      </div>
+      </div>}
+      {team && <OtherProjectRequests count={otherProjectRequestCount} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
         <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
-        <AssigneeReportList entries={page.data?.items} label={label} revision={revision} project={project}
+        <AssigneeReportList compact={team && !watching} entries={page.data?.items} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>
@@ -680,16 +718,16 @@ const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watc
 
 export default function Reports({
   revision, viewer, project, projects, assigneeView = 'active',
-  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks,
+  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
-  const reportProps = { revision, viewer, view, hideRequests, teamAsks }
+  const reportProps = { revision, viewer, view, hideRequests, teamAsks, team, sharedRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports reports-summary" aria-labelledby="reports">
-      <ReportsHeading headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
+      <ReportsHeading titleText={team ? 'Team' : undefined} headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
