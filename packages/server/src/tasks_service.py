@@ -11995,6 +11995,8 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
         stage_probe = runtime_stage_sample.configuration(
             os.environ, port, lambda: release_info(CHECKOUT or PACKAGE)["commit"],
         )
+        if isinstance(stage_probe, report_stage_sample.ReportAggregate):
+            stage_probe.bind_incoming(CHECKOUT or PACKAGE, port)
     if stage_probe is not None and (not websocket_revisions or witness is not None):
         raise ValueError("Use stage sampling on the revision-socket server in its own sample window.")
     if witness is not None and (local_readonly or marketplace or urlsplit(url).path.rstrip("/") != "/tasks"):

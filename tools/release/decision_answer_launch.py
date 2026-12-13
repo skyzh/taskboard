@@ -1,7 +1,7 @@
 """Consume an attended Edit answer grant for one checked candidate startup."""
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 import json
 import os
@@ -39,8 +39,8 @@ class DecisionAnswerLaunch:
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError("The attended Edit answer grant must be private and owned by the operator.")
             value = json.load(source)
-        if not isinstance(value, dict) or value.keys() != cls.__annotations__.keys():
-            raise ValueError("Provide the exact attended Edit answer grant fields.")
+        if not isinstance(value, dict) or value.keys() != {field.name for field in fields(cls)}:
+            raise ValueError("Provide the exact attended launch grant fields.")
         grant = cls(**value)
         if (type(grant.decision_event) is not int or grant.decision_event < 1
                 or type(grant.port) is not int or not 1024 <= grant.port <= 65535
@@ -48,7 +48,7 @@ class DecisionAnswerLaunch:
                 or not all(isinstance(item, str) and re.fullmatch(r"[0-9a-f]{40}", item)
                            for item in (grant.commit, grant.tree, grant.parent))
                 or not isinstance(grant.base, str) or not re.fullmatch(r"[0-9a-f]{64}", grant.base)):
-            raise ValueError("Provide the exact Edit answer decision, Git IDs, manifest and configured slot.")
+            raise ValueError("Provide the exact attended decision, Git IDs, manifest and configured slot.")
         grant.require_open()
         return grant
 

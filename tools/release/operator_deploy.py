@@ -20,7 +20,7 @@ from notification_worker import checked_worker, exec_notification_worker
 from publish_receipt import publish_outcome, release_event, signed_in_service
 from queue_provenance import GIT_COMMIT, ticket_number
 from release_plan import (
-    MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, run_release, verify_manifest,
+    attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, run_release, verify_manifest,
 )
 from release_slots import ReleaseSlots
 from stage_transfer import extract_transfer
@@ -146,7 +146,7 @@ def require_reconciled_retries(original_receipt, current_receipt=None):
 
 
 def attended_activation(journal):
-    return journal.is_file() and json.loads(journal.read_text(encoding="utf-8")).get("decision_answer_launch")
+    return journal.is_file() and attended_event(json.loads(journal.read_text(encoding="utf-8")))
 
 
 def incomplete_attended_recovery(outcome):
@@ -170,7 +170,7 @@ def attended_recovery_required(journal):
 
 def require_reconciled_attended_receipt(receipt, outcome):
     journal = receipt.with_suffix(".activation")
-    if incomplete_attended_recovery(outcome) and (outcome.get("decision_answer_launch") or attended_activation(journal)):
+    if incomplete_attended_recovery(outcome) and (attended_event(outcome) or attended_activation(journal)):
         raise attended_recovery_required(journal)
 
 
@@ -187,7 +187,7 @@ def require_reconciled_attended_launches(receipt):
         if result == receipt or not CHECKED_RESULT_NAME.fullmatch(result.name):
             continue
         outcome = json.loads(result.read_text(encoding="utf-8"))
-        if outcome.get("decision_answer_launch") and incomplete_attended_recovery(outcome):
+        if attended_event(outcome) and incomplete_attended_recovery(outcome):
             raise attended_recovery_required(result.with_suffix(".activation"))
 
 
@@ -240,7 +240,7 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
             if attempt is not None:
                 require_reconciled_retries(checked_main_receipt(config, commit), current_receipt=receipt)
             activation = json.loads(journal.read_text(encoding="utf-8")) if journal.is_file() else None
-            if (activation is not None and activation.get("decision_answer_launch")
+            if (activation is not None and attended_event(activation)
                     and (activation["candidate"], activation["base"]) != (candidate, base)):
                 raise ReleaseRejected("Reconcile the attended Pi activation with its original candidate and base.",
                                       "activation_unreconciled")
@@ -287,7 +287,7 @@ def project_checked_main(config, layout, commit, activity_url, python, run, *, a
 
 def run_config(config, record, run=subprocess.run, *, checked_main=None, candidate=None, base=None,
                activity_url=None, read_state=False, source=None, restore_selected_slot=False,
-               attempt=None, preflight=None, decision_answer=None):
+               attempt=None, preflight=None, decision_answer=None, report=None):
     require_operator(config)
     layout = deployment_layout(config)
     python = config.get("python", sys.executable)
@@ -300,6 +300,11 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
     if activity_url is not None:
         return project_checked_main(config, layout, checked_main, activity_url, python, run, attempt=attempt)
     slot_options = {}
+    if report is not None:
+        if (decision_answer or attempt or "slots" not in config or preflight is None
+                or (checked_main, candidate, base) != (report.commit, report.candidate, report.base)):
+            raise ValueError("Reports requires a fresh checked two-slot release and matching staged bytes.")
+        slot_options = {"report": report, "claim_records": Path(config["ci_state"]) / "hosted-deployments"}
     if decision_answer is not None:
         if (checked_main, base) != (decision_answer.commit, decision_answer.base) or attempt is not None or "slots" not in config:
             raise ValueError("An attended Edit answer grant requires the exact fresh two-slot release.")
