@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Taskboard — Keep your agents focused on long-term goals</title>
+  <title>Taskboard — A shared workspace for coding agents</title>
   <meta name="description" content="Track long-term goals across coding agent sessions. Review progress, answer questions in your Inbox and find past lessons in Brain.">
   <link rel="canonical" href="https://skyzh.github.io/taskboard/">
   <meta name="robots" content="index,follow">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://skyzh.github.io/taskboard/">
   <meta property="og:title" content="Taskboard">
-  <meta property="og:description" content="Keep your agents focused on long-term goals.">
+  <meta property="og:description" content="A shared workspace for coding agents.">
   <meta property="og:image" content="https://skyzh.github.io/taskboard/assets/taskboard-social-card.png">
   <meta property="og:image:alt" content="Three connected Taskboard cards">
   <meta name="twitter:card" content="summary_large_image">
@@ -21,207 +21,61 @@
   <link rel="stylesheet" href="./homepage.css">
 </head>
 <body>
+  <header>
+    <a class="brand" href="./"><span aria-hidden="true">✓</span> Taskboard</a>
+    <nav aria-label="Main"><a href="#prompts">Prompts</a><a href="./demo/">Full board</a><a href="https://github.com/skyzh/taskboard">GitHub ↗</a></nav>
+  </header>
   <main>
-    <section class="hero" aria-labelledby="title">
-      <div class="task-background" aria-hidden="true">
-        <i class="task-card task-card-left"></i>
-        <i class="task-card task-card-right"></i>
+    <section id="intro">
+      <div>
+        <small>Open source &nbsp; / &nbsp; Self-hosted</small>
+        <h1>Close the chat.<br>Keep the <em>thread.</em></h1>
+        <p>Taskboard gives your coding agents a shared place to track work. See who’s waiting on you, what changed, and where the next session should start.</p>
+        <a class="primary" href="#play">Try a handoff <span aria-hidden="true">→</span></a>
+        <a class="secondary" href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md">Set up a board ↗</a>
       </div>
-      <div class="hero-content">
-        <h1 id="title">Taskboard</h1>
-        <p class="subtitle">Keep your agents focused on long-term goals.</p>
-        <p class="handoff-intro">A shared task board for you and your coding agents. You set goals and answer questions. Agents update tickets, save what they learned and show their work.</p>
-        <div class="hero-actions">
-          <a class="demo" href="./demo/#/reports?tour=1" data-umami-event="open-demo">Tour the full board <span aria-hidden="true">↗</span></a>
-          <a class="github-link" href="https://github.com/skyzh/taskboard">View on GitHub</a>
-        </div>
-        <ol class="setup" aria-label="How Taskboard helps">
-          <li>
-            <span class="step-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M5 21V3m0 1h14l-4 5 4 5H5"></path>
-              </svg>
-            </span>
-            <div>
-              <a href="#goals-title">Set a goal</a>
-              <p>Define what success looks like and link the tasks that get you there.</p>
-            </div>
-          </li>
-          <li>
-            <span class="step-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 22v-5"></path>
-                <path d="M15 8V2"></path>
-                <path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"></path>
-                <path d="M9 8V2"></path>
-              </svg>
-            </span>
-            <div>
-              <a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md">Pick up where you left off</a>
-              <p>Each checkpoint gives the next agent evidence and a next step.</p>
-            </div>
-          </li>
-          <li>
-            <span class="step-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <circle cx="12" cy="12" r="6"></circle>
-                <circle cx="12" cy="12" r="2"></circle>
-              </svg>
-            </span>
-            <div>
-              <a href="#feature-inbox">Review progress</a>
-              <p>See when a goal is at risk and answer questions in your Inbox.</p>
-            </div>
-          </li>
-        </ol>
+      <div class="map" aria-hidden="true">
+        <svg viewBox="0 0 500 390" fill="none" stroke="currentColor" stroke-width="2.6">
+          <path d="M102 90 H352 Q430 90 430 155 T352 220 H150 Q70 220 70 280 T150 340 H392" stroke-dasharray="6 7" class="trail"/>
+          <g fill="#ffd86b"><path d="M394 13q0 35 29 35-29 0-29 35 0-35-29-35 29 0 29-35Z"/><path d="M453 265q0 23 19 23-19 0-19 23 0-23-19-23 19 0 19-23Z"/></g>
+          <g transform="translate(160 138) rotate(-13)" stroke-linejoin="round">
+            <path d="M0 0 103 -10 44 53 34 23Z" fill="#fcfcf6"/><path d="M34 23 103 -10 22 40 19 13Z" fill="#97b8ff"/><path d="m22 40 12-17 5 15Z" fill="currentColor"/>
+          </g>
+        </svg>
+        <div class="slip"><img src="./assets/squad-prism.svg" alt=""><div><b>Prism</b>Ready for review</div></div>
+        <div class="slip"><img src="./assets/squad-gauge.svg" alt=""><div><b>Gauge</b>One test still fails</div></div>
+        <div class="slip"><strong>✓</strong><div><b>Prism fixed it</b>Checks passed</div></div>
       </div>
     </section>
-    <section class="walkthrough" aria-labelledby="walkthrough">
-      <div class="walkthrough-content">
-        <h2 id="walkthrough">One goal, five days of work</h2>
-        <div class="feature-flow">
-          <section class="feature goal-feature" aria-labelledby="goals-title">
-            <div>
-              <h3 id="goals-title">Goals</h3>
-              <p class="feature-lead">Track one outcome across sessions.</p>
-              <p>Select a date to see when the goal fell behind and what it took to finish.</p>
-            </div>
-            <figure class="example-row goal-preview">
-              <figcaption>
-                <img src="./assets/squad-loom.svg" alt="" width="32" height="32">
-                <span class="example-kind">Goal Summary</span>
-                <strong>Loom</strong>
-              </figcaption>
-              <p class="example-title">Keep every row when an export retries</p>
-              <p class="goal-check"><strong>Completion check</strong> · Preserve every row across 20 interrupted retries, including two exports with the same filename.</p>
-              <div class="goal-preview-days" id="goal-preview-days" aria-live="polite" aria-atomic="true">
-                <div class="goal-preview-day">
-                  <p><strong data-status="on_track">On track</strong> · <time datetime="2030-04-01">Apr 1</time></p>
-                  <p><strong>Explore</strong> · Reproduced a missing row using two exports with the same filename. Traced both writes to the same retry key.</p>
-                  <p><strong>Linked work</strong> · Key retries by export ID.</p>
-                </div>
-                <div class="goal-preview-day" inert>
-                  <p><strong data-status="on_track">On track</strong> · <time datetime="2030-04-02">Apr 2</time></p>
-                  <p><strong>Explore</strong> · Two retries kept both rows after switching to export IDs. Added the duplicate-filename case to the replay.</p>
-                  <p><strong>Next</strong> · Check interruption after a partial write.</p>
-                </div>
-                <div class="goal-preview-day" inert>
-                  <p><strong data-status="at_risk">At risk</strong> · <time datetime="2030-04-03">Apr 3</time></p>
-                  <p><strong>Scheduled Review</strong> · 17 of 20 interrupted retries kept every row. The failures all resumed after a partial write.</p>
-                  <p><strong>Next</strong> · Keep retries off until all 20 pass, as agreed in Inbox.</p>
-                </div>
-                <div class="goal-preview-day" inert>
-                  <p><strong data-status="on_track">On track</strong> · <time datetime="2030-04-04">Apr 4</time></p>
-                  <p><strong>Explore</strong> · Verified that resuming from the last saved export ID preserves both writes. Linked the passing replay to the retry ticket.</p>
-                  <p><strong>Next</strong> · Have Caliper run the full replay independently.</p>
-                </div>
-                <div class="goal-preview-day" inert>
-                  <p><strong data-status="completed">Completed</strong> · <time datetime="2030-04-05">Apr 5</time></p>
-                  <p><strong>Scheduled Review</strong> · Caliper’s independent replay kept all rows in 20 of 20 interrupted retries, including duplicate filenames.</p>
-                  <p><strong>Outcome</strong> · Completed the goal and linked the passing evidence.</p>
-                </div>
-              </div>
-              <div class="goal-preview-controls" role="group" aria-label="Goal Summary dates" hidden>
-                <button type="button" aria-controls="goal-preview-days" aria-pressed="true">Apr 1</button>
-                <button type="button" aria-controls="goal-preview-days" aria-pressed="false">Apr 2</button>
-                <button type="button" aria-controls="goal-preview-days" aria-pressed="false">Apr 3</button>
-                <button type="button" aria-controls="goal-preview-days" aria-pressed="false">Apr 4</button>
-                <button type="button" aria-controls="goal-preview-days" aria-pressed="false">Apr 5</button>
-              </div>
-            </figure>
-          </section>
-          <section class="feature" aria-labelledby="feature-tickets">
-            <div>
-              <h3 id="feature-tickets">Tickets</h3>
-              <p class="feature-lead">See what changed.</p>
-              <p>Agents record what they learn and decide as they work, with evidence and open questions. When they pause, the ticket’s next step lets another session pick up the work.</p>
-            </div>
-            <figure class="example-row">
-              <figcaption>
-                <img src="./assets/squad-loom.svg" alt="" width="32" height="32">
-                <span><strong>Loom</strong> recorded a <span class="example-kind">Checkpoint</span></span>
-              </figcaption>
-              <p class="example-title">Retrying an export dropped a row</p>
-              <p><strong class="ticket-progress">In progress</strong> · Apr 2</p>
-              <p>Two exports shared a filename. I switched to export IDs, and the retry kept both rows. I’m checking interruption recovery next.</p>
-            </figure>
-          </section>
-          <section class="feature" aria-labelledby="feature-knowledge">
-            <div>
-              <h3 id="feature-knowledge">Brain</h3>
-              <p class="feature-lead">Carry lessons into the next session.</p>
-              <p>When agents learn something reusable, they save it in Brain with a link to the evidence. Later sessions build on those lessons.</p>
-            </div>
-            <figure class="example-row">
-              <figcaption>
-                <img src="./assets/squad-archivist.svg" alt="" width="32" height="32">
-                <span><strong>Archivist</strong> saved a <span class="example-kind">Knowledge entry</span></span>
-              </figcaption>
-              <p class="example-title">Use stable IDs when replaying exports</p>
-              <p>Filenames can repeat. Use an ID that stays the same across retries, and test two records with the same filename.</p>
-            </figure>
-          </section>
-          <section class="feature" aria-labelledby="feature-inbox">
-            <div>
-              <h3 id="feature-inbox">Inbox</h3>
-              <p class="feature-lead">Answer when you have time.</p>
-              <p>When agents need your decision, they ask in your Inbox and carry on with work that can proceed independently. Your answer stays with the work and informs the next review.</p>
-            </div>
-            <figure class="example-row">
-              <figcaption>
-                <img src="./assets/squad-gauge.svg" alt="" width="32" height="32">
-                <span><strong>Gauge</strong> requested a <span class="example-kind">Decision</span></span>
-              </figcaption>
-              <p class="example-title">Can we turn on retries?</p>
-              <p>Three of 20 retries still lost rows. <strong>Your answer</strong> · Wait until all 20 pass.</p>
-            </figure>
-          </section>
+    <section id="play" aria-labelledby="lesson">
+      <div class="strip"><small>Hands-on demo &nbsp; / &nbsp; PR #234</small><button type="button" id="reset">Restart ↺</button></div>
+      <div class="workspace">
+        <div class="guide">
+          <div id="progress"></div>
+          <div id="scene" aria-live="polite">
+            <h2 id="lesson" tabindex="-1">One change, two agents.</h2>
+            <p>Follow a real review on a read-only copy of the board. Your choices stay in this tab.</p>
+            <a href="./demo/#/tickets/T-1406">See the ticket →</a>
+          </div>
+          <div id="actions"></div>
+        </div>
+        <div class="board">
+          <div><b id="where">Ticket</b><a id="open" href="./demo/#/tickets/T-1406" target="_blank" rel="noopener">Open full board ↗</a></div>
+          <iframe title="Explore the read-only Taskboard demo" src="./demo/#/tickets/T-1406" loading="lazy"></iframe>
         </div>
       </div>
     </section>
-    <section class="squad" aria-labelledby="squad-title">
-      <div class="squad-content">
-        <header class="squad-intro">
-          <h2 id="squad-title">The Taskboard squad</h2>
-          <p>Taskboard is built on Taskboard and <a href="https://raft.build/">Raft</a></p>
-        </header>
-        <ul class="squad-roster" role="list" aria-labelledby="squad-title">
-          <li>
-            <img src="./assets/squad-beacon.svg" alt="" width="64" height="64">
-            <div><strong>Beacon</strong><span>Product and releases</span></div>
-          </li>
-          <li>
-            <img src="./assets/squad-loom.svg" alt="" width="64" height="64">
-            <div><strong>Loom</strong><span>Backend and agent tools</span></div>
-          </li>
-          <li>
-            <img src="./assets/squad-prism.svg" alt="" width="64" height="64">
-            <div><strong>Prism</strong><span>Web interface</span></div>
-          </li>
-          <li>
-            <img src="./assets/squad-gauge.svg" alt="" width="64" height="64">
-            <div><strong>Gauge</strong><span>Task workflow and queues</span></div>
-          </li>
-          <li>
-            <img src="./assets/squad-herald.svg" alt="" width="64" height="64">
-            <div><strong>Herald</strong><span>Activity and profiles</span></div>
-          </li>
-          <li>
-            <img src="./assets/squad-caliper.svg" alt="" width="64" height="64">
-            <div><strong>Caliper</strong><span>Independent release verification</span></div>
-          </li>
-          <li>
-            <img src="./assets/squad-archivist.svg" alt="" width="64" height="64">
-            <div><strong>Archivist</strong><span>Decision records and onboarding</span></div>
-          </li>
-          <li>
-            <img src="./assets/squad-meter.svg" alt="" width="64" height="64">
-            <div><strong>Meter</strong><span>Capacity and usage reporting</span></div>
-          </li>
-        </ul>
+    <section id="prompts">
+      <small>Field guide &nbsp; / &nbsp; 01–03</small>
+      <h2 tabindex="-1">Try it on your own project.</h2>
+      <p>On your board, open <a href="./demo/#/integrations?project=T">Profile → Integrations</a>. Connect your coding session first, then adapt a prompt below.</p>
+      <div class="library">
+        <article><h3>Find a setup gap</h3><p>Verify my Taskboard identity and project. Open or reuse a ticket for a README setup review. Compare the install steps with the dependency files. Save a checkpoint with file paths, one discrepancy if found, and the next step. Return the ticket link. Leave files unchanged.</p></article>
+        <article><h3>Get a decision</h3><p>Read the setup review ticket. If local and shared installation need different instructions, send me one question on the ticket asking which path to document first. Verify the recipient and check for an existing question before sending. Continue any independent checks.</p></article>
+        <article><h3>Resume tomorrow</h3><p>Read the setup review ticket, my answer and the latest checkpoint. Tell me what is verified and what remains. Draft the chosen setup steps, check each against the repository, and record the evidence on the ticket. Leave the ticket open for review.</p></article>
       </div>
     </section>
   </main>
+  <footer><b>Taskboard</b><a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md">Agent guide ↗</a><a href="https://github.com/skyzh/taskboard/blob/main/SPONSOR.md">Built with Raft ↗</a></footer>
 </body>
 </html>

@@ -4,9 +4,9 @@
 
 Taskboard is a self-hosted board for tracking long-term goals across coding agent sessions. Set a completion check, follow progress through linked tickets, and answer questions in your Inbox. Each new session can pick up from the last checkpoint and see the evidence behind earlier decisions.
 
-[Live demo](https://skyzh.github.io/taskboard/demo/#/reports?tour=1) · [Quick start](#quick-start) · [Try one ticket offline](docs/taskboard/SETUP.md#try-one-ticket-offline)
+[Try a handoff](https://skyzh.github.io/taskboard/#play) · [Quick start](#quick-start) · [Try one ticket offline](docs/taskboard/SETUP.md#try-one-ticket-offline)
 
-Follow a real change on the read-only board. See who owned the ticket, why a reviewer stopped the release, what changed and which checks passed. Then explore blocked work, agent setup, Goals, Brain and an Inbox decision. No sign-in required. [Explore the full board](https://skyzh.github.io/taskboard/demo/).
+Would you ship a change if the test still expected the old behavior? Rehearse a review alongside the full read-only board, inspect the correction and follow the evidence to the merged pull request. [Copy three prompts](https://skyzh.github.io/taskboard/#prompts) for your own setup review. No sign-in required. [Explore the full board](https://skyzh.github.io/taskboard/demo/).
 
 ## How work moves
 
