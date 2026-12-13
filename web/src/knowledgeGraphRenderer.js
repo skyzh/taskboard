@@ -11,28 +11,37 @@ function numberColor(style, name) {
   return Number.parseInt(style.getPropertyValue(`--graph-${name}`).trim().slice(1), 16)
 }
 
-export async function mountKnowledgeGraph(host, data, { signal, links, reduceMotion, fit }) {
-  const records = data.center ? [data.center, ...data.nodes] : data.nodes
-  const nodes = records.map(record => ({
-    ...record, degree: 0, element: links.get(record.id),
-    ...(record.id === data.center?.id && { fx: 0, fy: 0 }),
-  }))
-  const byId = new Map(nodes.map(node => [node.id, node]))
+export async function mountKnowledgeGraph(host, data, { signal, links, reduceMotion, fit, globalView }) {
+  const nodes = []
+  const edges = []
+  const byId = new Map()
   const labelRows = new Map()
-  const edges = data.edges.map(({ from, to, type, label, incoming, directed }) => {
-    if (relationshipLabels[type]) {
-      label = relationshipLabels[type][0]
-      directed = type !== 'related_to'
+  function include(graph) {
+    const records = graph.center ? [graph.center, ...graph.nodes] : graph.nodes
+    for (const record of records.slice(nodes.length)) {
+      const node = {
+        ...record, degree: 0, element: links.get(record.id),
+        ...(record.id === graph.center?.id && { fx: 0, fy: 0 }),
+      }
+      nodes.push(node)
+      byId.set(node.id, node)
     }
-    const source = byId.get(from)
-    const target = byId.get(to)
-    source.degree += 1
-    target.degree += 1
-    const labelRow = labelRows.get(to) ?? 0
-    if (label) labelRows.set(to, labelRow + 1)
-    return { source, target, label, incoming, directed, labelRow }
-  })
-  const radius = node => 2 + Math.sqrt(node.degree)
+    for (let { from, to, type, label, incoming, directed } of graph.edges.slice(edges.length)) {
+      if (relationshipLabels[type]) {
+        label = relationshipLabels[type][0]
+        directed = type !== 'related_to'
+      }
+      const source = byId.get(from)
+      const target = byId.get(to)
+      source.degree += 1
+      target.degree += 1
+      const labelRow = labelRows.get(to) ?? 0
+      if (label) labelRows.set(to, labelRow + 1)
+      edges.push({ source, target, label, incoming, directed, labelRow })
+    }
+  }
+  include(data)
+  const radius = node => (globalView ? 3 : 2) + Math.sqrt(node.degree)
   const style = getComputedStyle(host)
   const color = name => numberColor(style, name)
   const size = () => [host.clientWidth, host.clientHeight]
@@ -49,6 +58,12 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   }
   const canvas = app.canvas
   host.append(canvas)
+  const title = document.createElement('div')
+  if (globalView) {
+    title.className = 'global-node-title'
+    title.setAttribute('aria-hidden', 'true')
+    host.append(title)
+  }
   canvas.setAttribute('aria-hidden', 'true')
   const stage = new Container()
   const regularEdges = new Graphics()
@@ -59,13 +74,16 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   stage.addChild(regularEdges, activeEdges, circles, keyboardRing, labels)
   app.stage.addChild(stage)
 
-  for (const node of nodes) {
-    node.circle = new Graphics().circle(0, 0, radius(node))
-    if (node.id === data.center?.id) node.circle.fill(color('current'))
-    else if (node.type === 'ticket') node.circle.fill(color('background')).stroke({ color: color('ring'), width: 2 })
-    else node.circle.fill(color('neighbor'))
-    circles.addChild(node.circle)
+  function drawNodes() {
+    for (const node of nodes) {
+      node.circle ??= circles.addChild(new Graphics())
+      node.circle.clear().circle(0, 0, radius(node))
+      if (node.id === data.center?.id) node.circle.fill(color('current'))
+      else if (node.type === 'ticket') node.circle.fill(color('background')).stroke({ color: color('ring'), width: 2 })
+      else node.circle.fill(color('neighbor'))
+    }
   }
+  drawNodes()
 
   const simulation = forceSimulation(nodes)
     .force('charge', forceManyBody().strength(-50))
@@ -73,7 +91,9 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     .force('collide', forceCollide().radius(node => Math.max(radius(node), 16)).iterations(3))
   if (!data.center) simulation.force('center', forceCenter().strength(0.3))
     .force('radial', forceRadial(Math.min(width, height) * 0.4).strength(0.2))
+  let userZoom = false
   let transform = zoomIdentity
+  let tapped = null
   let hovered = null
   let focused = null
   let dragging = false
@@ -83,7 +103,10 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   function makeLabel(text) {
     const label = new Text({
       text,
-      style: { fontSize: fit ? 12 : 10, fill: color('text'), fontFamily: 'system-ui' },
+      style: {
+        fontSize: fit ? 12 : 10, fill: color('text'), fontFamily: 'system-ui',
+        ...(globalView && { stroke: { color: color('background'), width: 3 } }),
+      },
       resolution: Math.min(4, (window.devicePixelRatio || 1) * 2),
     })
     label.anchor.set(0.5, 1.2)
@@ -94,7 +117,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   function render() {
     frame = 0
     if (signal.aborted || !host.isConnected) return
-    const active = hovered ?? focused
+    const active = hovered ?? focused ?? tapped
     const middleX = width / 2
     const middleY = height / 2
     regularEdges.clear()
@@ -120,6 +143,17 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     }
     regularEdges.stroke({ width: 1, color: color('line'), alpha: active ? 0.2 : 1 })
     activeEdges.stroke({ width: 1, color: color('neighbor') })
+    // Reserve visible node positions first, then draw only labels that fit
+    // between them. Zooming in naturally reveals more names.
+    const occupied = new Set()
+    if (globalView) {
+      for (const node of nodes) {
+        occupied.add(Math.floor(transform.applyX(node.x + middleX) / 8) + ':' +
+          Math.floor(transform.applyY(node.y + middleY) / 8))
+      }
+      title.hidden = !active
+      if (active) title.textContent = active.element?.querySelector('[data-graph-title]').textContent || `${active.id} ${active.title}`
+    }
     for (const node of nodes) {
       const x = node.x + middleX
       const y = node.y + middleY
@@ -129,12 +163,31 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
         node.element.style.top = `${transform.applyY(y)}px`
       }
       if (node === focused) keyboardRing.circle(x, y, radius(node) + 3).stroke({ width: 1, color: color('current') })
-      const text = node === active ? (node.fullLabel ??=
+      const text = !globalView && node === active ? (node.fullLabel ??=
         node.element?.querySelector('[data-graph-title]').textContent || `${node.id} ${node.title}`) : node.id
       const label = node.label ??= makeLabel(text)
       if (label.text !== text) label.text = text
-      label.position.set(x, y)
-      label.scale.set(Math.max(1, Math.min(transform.k, 1.5)) / transform.k)
+      if (globalView) {
+        const screenX = transform.applyX(x)
+        const top = transform.applyY(y) - Math.max(radius(node) * transform.k, 4) - 23
+        label.scale.set(1 / transform.k)
+        const half = label.width * transform.k / 2 + 3
+        label.visible = screenX > half && screenX < width - half && top > 0 && top < height
+        const cells = []
+        for (let i = Math.floor((screenX - half) / 8); label.visible && i <= (screenX + half) / 8; i++) {
+          for (let j = Math.floor(top / 8); j <= (top + 20) / 8; j++) {
+            const cell = i + ':' + j
+            if (node.id !== data.center?.id && occupied.has(cell)) label.visible = false
+            cells.push(cell)
+          }
+        }
+        if (label.visible) for (const cell of cells) occupied.add(cell)
+        label.position.set(x, transform.invertY(top))
+        label.anchor.set(0.5, 0)
+      } else {
+        label.position.set(x, y)
+        label.scale.set(Math.max(1, Math.min(transform.k, 1.5)) / transform.k)
+      }
     }
     app.render()
   }
@@ -162,6 +215,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
 
   const selection = select(canvas)
   const zoomBehavior = zoom().extent(() => [[0, 0], size()]).scaleExtent([0.25, 4]).on('zoom', event => {
+    if (event.sourceEvent) userZoom = true
     transform = event.transform
     stage.scale.set(transform.k)
     stage.position.set(transform.x, transform.y)
@@ -169,6 +223,9 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   })
 
   function resetZoom() {
+    userZoom = false
+    tapped = null
+    hovered = null
     let next = zoomIdentity
     if (fit) {
       const horizontal = Math.max(1, ...nodes.map(node => Math.abs(node.x)))
@@ -178,6 +235,24 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
     }
     selection.call(zoomBehavior.transform, next)
   }
+  function append(graph) {
+    // Keep the old layout fixed while D3 positions just the incoming records.
+    const fixed = nodes.filter(node => node.fx == null)
+    for (const node of fixed) {
+      node.fx = node.x
+      node.fy = node.y
+    }
+    include(graph)
+    drawNodes()
+    simulation.nodes(nodes).alpha(0.5).stop().tick(90)
+    for (const node of fixed) {
+      node.fx = null
+      node.fy = null
+    }
+    if (!userZoom) resetZoom()
+    redraw()
+  }
+
   const dragBehavior = drag().container(canvas).subject(event => hit(event.x, event.y))
     .clickDistance(4)
     .on('start', event => {
@@ -185,6 +260,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
       gestureStart = [event.x, event.y, performance.now()]
       node.fx = node.x
       node.fy = node.y
+      userZoom = true
       dragging = true
       hovered = node
       if (!reduceMotion) simulation.alphaTarget(0.3).restart()
@@ -205,7 +281,8 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
       dragging = false
       if (!event.active) simulation.alphaTarget(0)
       if (Math.hypot(event.x - gestureStart[0], event.y - gestureStart[1]) < 4 && performance.now() - gestureStart[2] < 500) {
-        node.element?.click()
+        if (globalView && event.sourceEvent.type === 'touchend' && tapped !== node) tapped = node
+        else node.element?.click()
       }
       redraw()
     })
@@ -228,10 +305,12 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   redraw()
 
   return {
-    focus(id) { focused = byId.get(id) ?? null; redraw() },
-    zoomBy(factor) { selection.call(zoomBehavior.scaleBy, factor) },
+    focus(id) { tapped = null; focused = byId.get(id) ?? null; redraw() },
+    append,
+    zoomBy(factor) { userZoom = true; selection.call(zoomBehavior.scaleBy, factor) },
     resetZoom,
     destroy() {
+      title.remove()
       resize.disconnect()
       simulation.stop()
       cancelAnimationFrame(frame)

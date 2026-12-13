@@ -81,6 +81,9 @@
   .knowledge-graph-stage[data-show-list] .knowledge-graph-links {
     max-block-size: min(60dvh, 38rem);
     overflow-y: auto;
+    padding-block-end: 1.5rem;
+    scroll-padding-block-end: 1.5rem;
+    mask-image: linear-gradient(black calc(100% - 1.25rem), transparent);
   }
 }
 .knowledge-graph-expand {
@@ -135,3 +138,56 @@
     text-overflow: ellipsis;
   }
 }
+
+#knowledge-graph { inline-size: fit-content; margin-block: .5rem; }
+#knowledge-graph:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: -.4rem 0 var(--paper), -.55rem 0 var(--green);
+}
+.knowledge-graph-stage[data-show-list] {
+  --graph-line: #bec8d6;
+  --graph-neighbor: #37547b;
+  --graph-ring: #217769;
+}
+:root[data-color-scheme="dark"] .knowledge-graph-stage[data-show-list] {
+  --graph-line: #525c69;
+  --graph-neighbor: #a5c6fa;
+  --graph-ring: #7fd8c6;
+}
+.global-node-title {
+  position: absolute;
+  inset: auto .5rem .5rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: .375rem;
+  font-size: .875rem;
+  padding: .5rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.global-graph-status { min-block-size: 2.25rem; }
+.global-graph-tools span span:first-child { color: var(--graph-neighbor); }
+.global-graph-tools span span:last-child { color: var(--graph-ring); }
+@media (max-width: 55.99rem) {
+  .knowledge-graph-stage[data-show-list] .knowledge-graph-surface { block-size: min(48dvh, 26rem); }
+}
+.global-graph-status,
+.global-graph-tools,
+.global-graph-zoom {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .375rem;
+}
+.global-graph-status,
+.global-graph-tools {
+  color: var(--muted);
+  font-size: .875rem;
+}
+.global-graph-tools {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  margin-block: .375rem;
+}
+.global-graph-zoom button { min-inline-size: 2.25rem; }

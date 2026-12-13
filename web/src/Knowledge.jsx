@@ -516,13 +516,12 @@ function KnowledgeFullView({ item, project, projects, revision, onClose, childre
     dialog.current.scrollTop = 0
   }
 
-  const rememberGraphLink = useCallback((event, cursors, selection) => {
+  const rememberGraphLink = useCallback((event, selection) => {
     if (event.defaultPrevented || event.button !== 0
       || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const link = event.currentTarget
     saveKnowledgeView({ link: {
       node: link.dataset.graphNode,
-      cursors,
       ...selection,
       dialogScroll: dialog.current.scrollTop,
       listScroll: link.closest('ul').scrollTop,

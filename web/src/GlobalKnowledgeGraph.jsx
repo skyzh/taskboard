@@ -18,12 +18,12 @@ export function GlobalKnowledgeGraphPage({ project, projects, entry, revision, r
   const board = useBoardLocation()
   const { state } = board.location
   const returnHref = state?.knowledgeOrigin ?? projectHref('#knowledge', project || 'all')
-  const rememberLink = useCallback((event, cursors, selection) => {
+  const rememberLink = useCallback((event, selection) => {
     if (event.defaultPrevented || event.button !== 0
       || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const link = event.currentTarget
     window.history.replaceState({ ...window.history.state, globalGraphLink: {
-      node: link.dataset.graphNode, cursors, ...selection,
+      node: link.dataset.graphNode, ...selection,
       pageScroll: window.scrollY, listScroll: link.closest('ul').scrollTop,
     } }, '')
   }, [])

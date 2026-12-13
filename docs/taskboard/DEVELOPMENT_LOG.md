@@ -319,7 +319,7 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 13, 00:00–06:00 UTC · Navigation and outcomes.** Hovering over navigation links keeps the text weight steady. Keyboard focus and the current page remain emphasized. In Outcomes, “Peer request for” links to the ticket that requested the work.
 
-- **December 13, 00:00–06:00 UTC · Brain graphs.** Open **Global graph** from Brain or **Graph view** on an entry without changing Settings. These views use the same project access as before. The browser preference has been removed.
+- **December 13, 00:00–06:00 UTC · Brain graphs.** Open **Global graph** from Brain or **Graph view** on an entry without changing Settings. These views use the same project access as before. The browser preference has been removed. Global graph draws the first 60 nodes and loads the rest into the same graph and list. Zoom in for more labels, or use Fit to see the whole graph. If loading stops, choose Retry to continue.
 
 - **December 12, 18:00–24:00 UTC · Team handoffs.** Give each open Goal one tag from `team-rank-1` through `team-rank-5` and link its work in the Goal. The briefing follows open links, keeps equal ranks tied and advances when work closes. Needs you is specific to the signed viewer. A recent worker reading and a recent ticket event provide separate evidence.
 
