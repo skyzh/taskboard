@@ -41,6 +41,7 @@ GOAL_EVIDENCE = "0015_goal_evidence"
 CORE_INDEXES = "0016_core_indexes"
 TASKNOTE_SNAPSHOTS = "0017_tasknote_snapshots"
 ATTENTION_INDEXES = "0018_attention_indexes"
+ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
 IDENTITY = ["server_id", "kind", "subject"]
 REQUIRED_TEXT = frozenset({*IDENTITY, "ledger_key", "username", "name"})
 OPTIONAL_TEXT = frozenset("""
@@ -507,6 +508,43 @@ def require_attention_indexes(connection):
         raise ValueError(f"Taskboard revision 0018 requires attention_requests.{min(missing)}.")
 
 
+def require_wait_index(connection):
+    definition = index_definition(connection, "attention_wait_links", "attention_wait_event")
+    expected = ("CREATE INDEX attention_wait_event ON attention_wait_links (event_id)"
+                if connection.dialect.name == "sqlite" else "btree (event_id)")
+    if " ".join((definition or "").split()) != expected:
+        raise ValueError("Taskboard requires the exact attention_wait_event index.")
+
+
+def require_wait_links(connection):
+    table = "attention_wait_links"
+    catalog = inspect(connection)
+    if catalog.has_table(table):
+        columns = catalog.get_columns(table)
+        names = ["request_id", "event_id", "ready_event_id", "started_event_id"]
+        id_type = "BIGINT" if connection.dialect.name == "postgresql" else "INTEGER"
+        keys = catalog.get_foreign_keys(table)
+        references = {(tuple(k["constrained_columns"]), k["referred_table"], tuple(k["referred_columns"]))
+                      for k in keys if k["referred_schema"] in (None, catalog.default_schema_name)}
+        if ([c["name"] for c in columns] == names and all(str(c["type"]) == id_type for c in columns)
+                and [c["nullable"] for c in columns[1:]] == [False, True, True]
+                and catalog.get_pk_constraint(table)["constrained_columns"] == ["request_id"]
+                and len(keys) == 4 and references == {
+                    ((name,), "attention_requests" if name == "request_id" else "events", ("id",))
+                    for name in names
+                }):
+            if columns[2]["default"] is not None:
+                raise ValueError("Taskboard revision 0019 requires ready_event_id without a default.")
+            require_wait_index(connection)
+            return
+    raise ValueError("Taskboard revision 0019 requires attention_wait_links with request and event references.")
+
+
+def compatible_wait_links(report):
+    return (report["target_revision"] == ATTENTION_INDEXES
+            and report["recorded_revision"] == report["recognized_revision"] == ATTENTION_WAIT_LINKS)
+
+
 def recognize_through_snapshots(connection, recorded):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == WATCHED_FYI:
@@ -549,11 +587,15 @@ def recognize_through_snapshots(connection, recorded):
 
 
 def schema_report(connection, config, recorded):
-    predecessor = TASKNOTE_SNAPSHOTS if recorded == ATTENTION_INDEXES else recorded
+    has_attention = recorded in (ATTENTION_INDEXES, ATTENTION_WAIT_LINKS)
+    predecessor = TASKNOTE_SNAPSHOTS if has_attention else recorded
     recognized = recognize_through_snapshots(connection, predecessor)
-    if recorded == ATTENTION_INDEXES and recognized == TASKNOTE_SNAPSHOTS:
+    if has_attention and recognized == TASKNOTE_SNAPSHOTS:
         require_attention_indexes(connection)
         recognized = ATTENTION_INDEXES
+        if recorded == ATTENTION_WAIT_LINKS:
+            require_wait_links(connection)
+            recognized = ATTENTION_WAIT_LINKS
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
@@ -576,7 +618,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
         config, current = migration_receipt(connection)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
-            if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES):
+            if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS):
                 require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
@@ -591,13 +633,14 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
+        applied = current if compatible_wait_links(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != target:
-                command.upgrade(config, target)
-        yield connection, {**report, "applied_revision": target}
+            if (current or baseline) != applied:
+                command.upgrade(config, applied)
+        yield connection, {**report, "applied_revision": applied}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:
