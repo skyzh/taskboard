@@ -142,7 +142,9 @@ function useFragment(preview) {
       if (!target) return false
       const pageControls = alignReport ? document.querySelector('.board-section-views') : !explicitAnchor && id === base &&
         document.querySelector('.project-scope-bar, .board-section-views')
-      const scrollTarget = welcome || pageControls || target
+      // Keep keyboard focus on Back to detail while revealing the record it belongs to.
+      const graphTitle = id === 'record-graph' && target.closest('.record-detail-frame')?.querySelector('.record-ticket-title')
+      const scrollTarget = welcome || pageControls || graphTitle || target
       if (waitForSections) {
         const targetSection = target.closest('section[aria-labelledby]')
         const loadingSections = [...document.querySelectorAll('main [data-section-loading]')]
