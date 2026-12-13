@@ -4596,26 +4596,28 @@ class BoardQueries:
         limit = 1 if exact or due_only else 100
         if due_only and all_due and not exact:
             limit = projects.MAX_ID
+        # Start with requests, then check visibility and current state by task ID.
+        # A left join on current_tasks can materialize the whole board per recipient.
         rows = self.db.execute(
             f"""
             WITH current_tasks AS ({current}),
-            visible_tasks AS (
+            visible_tasks AS NOT MATERIALIZED (
                 SELECT id, project_prefix, project_number, dri FROM tasks
                 WHERE (? IS NULL OR project_prefix = ?) AND {visible}
             ), asks AS (
                 SELECT 'decision' AS kind, original.id AS request_id, task.id, task.project_prefix, task.project_number,
                        original.note AS question, reminder.remind_on,
-                       COALESCE(current_tasks.state = 'human_review' AND current_tasks.event_id = original.id, FALSE)
+                       EXISTS (SELECT 1 FROM current_tasks WHERE current_tasks.id = task.id
+                               AND current_tasks.state = 'human_review' AND current_tasks.event_id = original.id)
                            AS pending, answer.note AS outcome, answer.id AS answer_id
-                FROM visible_tasks AS task
-                JOIN events AS original ON original.task_id = task.id
-                LEFT JOIN current_tasks ON current_tasks.id = task.id
+                FROM events AS original CROSS JOIN visible_tasks AS task
                 LEFT JOIN decision_reminders AS reminder ON reminder.request_event_id = original.id
                 LEFT JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
                      AND (answer.actor = original.waiting_on
                           OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
                      AND json_extract(answer.context, '$.request_event_id') = original.id
-                WHERE original.actor = ? AND original.action IN ('assign-human', 'redirect-decision')
+                WHERE original.task_id = task.id AND original.actor = ?
+                  AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
                 SELECT 'attention', original.id, task.id, task.project_prefix, task.project_number, original.reason,
                        CASE WHEN original.recipient = ''
@@ -4623,8 +4625,8 @@ class BoardQueries:
                             ELSE original.remind_on END,
                        original.handled_at IS NULL AND original.canceled_at IS NULL,
                        CASE WHEN original.handled_at IS NULL THEN NULL ELSE 'Handled' END, NULL
-                FROM visible_tasks AS task JOIN attention_requests AS original ON original.task_id = task.id
-                WHERE original.sender = ?
+                FROM attention_requests AS original CROSS JOIN visible_tasks AS task
+                WHERE original.task_id = task.id AND original.sender = ?
                   AND (original.recipient <> '' OR ({team_ask_scope("original", "task.project_prefix")}))
                 {recheck_source}
             )
@@ -4971,7 +4973,7 @@ class BoardQueries:
         visible, bindings = self.current_visible_tasks()
         priority = ledger.PRIORITY_ORDER_SQL.replace("tasks.priority", "owned.priority")
         rows = self.db.execute(
-            f"""WITH current AS ({visible}),
+            f"""WITH current AS NOT MATERIALIZED ({visible}),
                 owned AS (
                     SELECT task.* FROM current AS task
                     WHERE task.dri = ? AND (? IS NULL OR task.project_prefix = ?)
