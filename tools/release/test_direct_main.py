@@ -1115,6 +1115,12 @@ class MainCIWatcherTest(unittest.TestCase):
             poll(unavailable, self.invoke, self.state, since=SINCE, board=BOARD, owner="Beacon", dry_run=False)
         self.assertEqual(self.writes, [])
 
+    def test_mac_rollback_recognizes_server_creation(self):
+        self.add_activity("T-7", "add", "Taskboard CI run 42. Attempt 1. Check.", f"{ACTIONS}/42/attempts/1",
+                          "watcher:T:github-events")
+        self.assertEqual(self.poll()[0]["action"], "already-recorded")
+        self.assertEqual(self.writes, [])
+
     def test_ordinary_mentions_do_not_claim_a_run(self):
         self.add_activity("T-7", "log", "Taskboard CI run 42. Attempt 1. Look here.", f"{ACTIONS}/42/attempts/1")
         self.add_activity("T-8", "add", "Taskboard CI run 42. Attempt 1. Mention.", f"{ACTIONS}/42/attempts/1", "Other")

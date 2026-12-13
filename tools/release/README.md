@@ -622,6 +622,37 @@ watcher reconciles uncertain writes against the original signed creation event
 and exact GitHub attempt link before trying again. A failure whose job records
 are missing is reported as deferred. The watcher continues with later runs.
 
+### Optional protected-main intake in the extension job
+
+The ordinary scheduler stays unchanged. The operator wrapper
+`tools/release/main_ci_extension.py` runs the same extension tick and shares
+its GitHub read budget. Without `TASKS_MAIN_CI_STATE` it performs no main CI
+intake. Only use a private directory with the transferred `main-ci.json` and
+an operator-approved `grant.json` containing exactly these fields.
+
+```json
+{"project":"T","repository":"skyzh/taskboard","workflow":426408905,"actor":"watcher:T:github-events","owner":"Beacon","board":"https://example.invalid/tasks"}
+```
+
+Match the actual board and ledger owner to the transferred cursor. The
+project must enable GitHub events and CI jobs for this repository. Check
+the owner's profile and the watcher's project access. Removing the grant
+stops intake, including writes that have yet to pass their transaction check.
+The server uses its local ledger identity. It has no personal Raft session.
+
+Require separate operator review before switching. The wrapper supplies its
+own Context response. Independently verify the deployed revision and board,
+the watcher identity and effective project access, the eligible owner, and the
+repository and workflow grant against the ledger and installed configuration.
+Confirm a scoped Activity read and protected check read. Record UTC and the
+results in a signed operator checkpoint without payloads or credentials.
+Verify the rollback watcher recognizes server receipts. Set a rollback deadline.
+Fence automatic restarts and drain the current writer before transferring
+its last committed cursor. Check the first natural cycle against the prior
+run, pending attempts and existing tickets. For rollback stop and drain the
+server writer first and return the latest cursor to a Mac watcher that
+recognizes the project watcher’s original creation events.
+
 Review the window before it reaches 750 runs, leaving room below GitHub’s
 1,000-result limit for filtered run queries. Check the count with the Mac’s
 existing GitHub login, substituting the configured start date.

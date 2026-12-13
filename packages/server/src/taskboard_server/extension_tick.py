@@ -16,7 +16,7 @@ from tasks_stamp import StampReader, refresh_approvals
 from tasks_storage import Postgres, open_sqlite
 
 
-def main():
+def main(*, after_refresh=None):
     parser = argparse.ArgumentParser(description=__doc__)
     ledger = parser.add_mutually_exclusive_group(required=True)
     ledger.add_argument("--db", type=Path, help="Path to the existing shared SQLite ledger.")
@@ -50,6 +50,8 @@ def main():
                 budget = ScheduledReadBudget(db, token=token)
                 report = refresh(db, GitHubReader(transport=budget.send, token=token), configured,
                                  release_source=args.active_release, board_url=url, require_reads=budget.require)
+                if after_refresh and not report["errors"] and not report.get("deferred"):
+                    report["main_ci"] = after_refresh(db, configured, budget, url)
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Refresh Taskboard extensions: {error}\n")
     print(json.dumps(report, sort_keys=True))
