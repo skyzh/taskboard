@@ -99,9 +99,8 @@ export function OutcomeRow({ events }) {
         </span>
       </div>
       {details.length === 1 ? (
-        <OutcomeNote event={latest} headline={result} disclosure="outcome-details" withEvidence={false} choiceShown />
-      ) : <details className="outcome-details">
-        <summary aria-label={`Full details for T-${latest.task_id}`}>Full details</summary>
+        <OutcomeNote event={latest} headline={result} withEvidence={false} choiceShown />
+      ) : <div className="outcome-details">
         <ol className="expanded-outcomes" role="list">
           {details.map(({ event, label }) => (
             <li key={event.id}>
@@ -115,7 +114,7 @@ export function OutcomeRow({ events }) {
             </li>
           ))}
         </ol>
-      </details>}
+      </div>}
     </li>
   )
 }

@@ -898,6 +898,8 @@ test('Reports previews unified Inbox questions in server order and links to the 
     { key: 'request:12', id: 12, kind: 'request', item: { task_key: 'T-2', sender: 'Blake', reason: 'Send the agenda?' } },
   ] } }
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
+  assert.doesNotMatch(html, /<details|<summary|aria-expanded=/)
+  assert.equal(html.split('Move the meeting').length, 2)
   assert.match(html, /Needs you · 12.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*T-1.*Send the agenda.*Blake.*T-2/)
   assert.match(html, /#inbox\?type=question&amp;project=T.*View all in Inbox/)
   assert.equal(html.match(/Needs you/g).length, 1)
@@ -3230,7 +3232,8 @@ test('Activity and task history show only new sentences from a legacy receipt', 
     renderToStaticMarkup(React.createElement(OutcomeRow, { events: [event] })),
   ]) {
     assert.equal(markup.split(headline).length - 1, 1)
-    assert.match(markup, /<summary>Details<\/summary>/)
+    if (markup.includes('class="outcome-row"')) assert.doesNotMatch(markup, /<details/)
+    else assert.match(markup, /<summary>Details<\/summary>/)
     assert.ok(markup.includes(details))
     assert.match(markup, /href="#event-18-log"/)
   }
@@ -3277,7 +3280,8 @@ test('Team Outcomes credits the peer result and preserves its acknowledgment in 
   }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(OutcomeRow, { events: [completed] }))
-  const [compact, details] = markup.split('<details class="outcome-details">')
+  assert.doesNotMatch(markup, /<details/)
+  const [compact, details] = markup.split('<div class="outcome-details">')
   assert.equal(markup.split('class="outcome-row"').length, 2)
   assert.match(compact, /The sample checks passed\./)
   assert.match(compact, /Avery/)
@@ -3500,8 +3504,7 @@ test('Reports shows linked and unlinked asks in one request log without recipien
     }]),
   }
 
-  const render = (viewer, mode = 'compact') => {
-    fixture.state = [mode]
+  const render = viewer => {
     return renderToStaticMarkup(React.createElement(QueuedAsks, { project: 'COURSE', viewer }))
   }
   const reader = render(null)
@@ -3527,44 +3530,37 @@ test('Reports shows linked and unlinked asks in one request log without recipien
   const requester = render({ id: 'Morgan' })
   assert.equal((requester.match(/class="request-action"/g) || []).length, 1)
   assert.match(requester, /class="request-action" href="#event-11-log">Review response<\/a>/)
-  const verbose = render({ id: 'Morgan' }, 'verbose')
-  assert.match(verbose, /href="#task-COURSE-4"[^>]*><span class="ticket-id">COURSE-4<\/span> Verify the export on a phone<\/a>/)
-  assert.equal((verbose.match(/href="#task-COURSE-4"/g) || []).length, 1)
-  assert.match(verbose, /href="#task-COURSE-3"><span class="ticket-id">COURSE-3<\/span> Review the changes<\/a>/)
-  assert.equal((verbose.match(/href="#event-11-log"/g) || []).length, 1)
-  assert.match(verbose, /href="#event-11-log">Review response<\/a>/)
-  assert.match(verbose, /href="#task-COURSE-7"[^>]*><span class="ticket-id">COURSE-7<\/span><\/a>/)
+  assert.doesNotMatch(requester, /Peer Asks display|Verbose|<details/)
+  assert.equal((requester.match(/href="#task-COURSE-4"/g) || []).length, 1)
+  assert.match(requester, /href="#task-COURSE-7"[^>]*><span class="ticket-id">COURSE-7<\/span><\/a>/)
 })
 
-test('both request modes keep participants in place when the same ask receives a response', () => {
+test('compact requests keep participants in place when the same ask receives a response', () => {
   const requester = 'raft:agent:12345678-1234-1234-1234-123456789abc'
   const ask = { id: 'peer:1', source_key: 'T-1', request_key: 'T-2', request_title: 'Check the exported totals',
     requester, requester_profile: { name: 'Avery' }, recipient: 'Blake', phase: 'asked' }
-  const render = (item, mode) => {
-    fixture.state = [mode]
+  const render = item => {
     fixture.pages = { '/reports/request-log': { data: { items: [item] } } }
     return renderToStaticMarkup(React.createElement(QueuedAsks, { project: 'T' }))
   }
 
-  for (const mode of ['compact', 'verbose']) {
-    const asked = render(ask, mode)
-    assert.match(asked, /Request from Avery to Blake/)
-    assert.match(asked, /request-participant-pair[^>]*>[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-right[\s\S]*Blake<\/span>/)
-    assert.doesNotMatch(asked, /lucide-arrow-left|123456789abc/)
+  const asked = render(ask)
+  assert.match(asked, /Request from Avery to Blake/)
+  assert.match(asked, /request-participant-pair[^>]*>[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-right[\s\S]*Blake<\/span>/)
+  assert.doesNotMatch(asked, /lucide-arrow-left|123456789abc/)
 
-    const responded = render({ ...ask, phase: 'acknowledgment', response: { id: 42 } }, mode)
-    assert.match(responded, /Response from Blake to Avery/)
-    assert.match(responded, /request-participant-pair[^>]*>[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-left[\s\S]*Blake<\/span>/)
-    assert.doesNotMatch(responded, /lucide-arrow-right|123456789abc/)
+  const responded = render({ ...ask, phase: 'acknowledgment', response: { id: 42 } })
+  assert.match(responded, /Response from Blake to Avery/)
+  assert.match(responded, /request-participant-pair[^>]*>[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-left[\s\S]*Blake<\/span>/)
+  assert.doesNotMatch(responded, /lucide-arrow-right|123456789abc/)
 
-    const legacy = render({ ...ask, phase: 'done', requester_profile: null, recipient: null, resolution: { id: 43 } }, mode)
-    assert.match(legacy, /Request from Raft agent to Responder unavailable/)
-    assert.match(legacy, /lucide-arrow-right/)
-    assert.doesNotMatch(legacy, /lucide-arrow-left|123456789abc/)
-  }
+  const legacy = render({ ...ask, phase: 'done', requester_profile: null, recipient: null, resolution: { id: 43 } })
+  assert.match(legacy, /Request from Raft agent to Responder unavailable/)
+  assert.match(legacy, /lucide-arrow-right/)
+  assert.doesNotMatch(legacy, /lucide-arrow-left|123456789abc/)
 })
 
-test('both request modes show one participant only for matching signed identities', () => {
+test('compact requests show one participant only for matching signed identities', () => {
   const requester = 'raft:agent:12345678-1234-1234-1234-123456789abc'
   const other = 'raft:agent:12345678-1234-1234-1234-123456789abd'
   const profile = { name: 'Avery', avatar_url: '/avatar/avery' }
@@ -3573,28 +3569,25 @@ test('both request modes show one participant only for matching signed identitie
     requester, recipient: requester, requester_profile: profile, recipient_profile: profile,
     next_owner: requester, next_owner_profile: profile, phase: 'asked',
   }
-  const render = (item, mode) => {
-    fixture.state = [mode]
+  const render = item => {
     fixture.pages = { '/reports/request-log': { data: { items: [item] } } }
     return renderToStaticMarkup(React.createElement(QueuedAsks, { project: 'T', viewer: { id: requester } }))
   }
 
-  for (const mode of ['compact', 'verbose']) {
-    const opened = render(ask, mode)
-    assert.match(opened, /Self-request by Avery/)
-    assert.equal((opened.match(/class="inline-profile request-person"/g) || []).length, 1)
-    assert.doesNotMatch(opened, /lucide-arrow-(left|right)|Next for Avery/)
+  const opened = render(ask)
+  assert.match(opened, /Self-request by Avery/)
+  assert.equal((opened.match(/class="inline-profile request-person"/g) || []).length, 1)
+  assert.doesNotMatch(opened, /lucide-arrow-(left|right)|Next for Avery/)
 
-    const returned = render({ ...ask, phase: 'acknowledgment', response: { id: 42 } }, mode)
-    assert.match(returned, /Response to self-request by Avery/)
-    assert.equal((returned.match(/class="inline-profile request-person"/g) || []).length, 1)
-    assert.match(returned, /href="#event-42-log">Review response<\/a>/)
+  const returned = render({ ...ask, phase: 'acknowledgment', response: { id: 42 } })
+  assert.match(returned, /Response to self-request by Avery/)
+  assert.equal((returned.match(/class="inline-profile request-person"/g) || []).length, 1)
+  assert.match(returned, /href="#event-42-log">Review response<\/a>/)
 
-    const namesakes = render({ ...ask, recipient: other, next_owner: other }, mode)
-    assert.match(namesakes, /Request from Avery to Avery/)
-    assert.equal((namesakes.match(/class="inline-profile request-person"/g) || []).length, 2)
-    assert.match(namesakes, /lucide-arrow-right/)
-  }
+  const namesakes = render({ ...ask, recipient: other, next_owner: other })
+  assert.match(namesakes, /Request from Avery to Avery/)
+  assert.equal((namesakes.match(/class="inline-profile request-person"/g) || []).length, 2)
+  assert.match(namesakes, /lucide-arrow-right/)
 })
 
 test('a legacy hold, decision context, and evidence remain accessible', () => {
@@ -5520,7 +5513,8 @@ test('Team briefing separates delivery evidence from work dependencies', () => {
     ]
     assert.match(render({ status: 'unknown', exceptions }), /Unknown · 2 exceptions.*Acceptance unconfirmed/)
     const html = render({ status: 'exceptions', observed_at, exceptions })
-    assert.match(html, /<summary>Delivery · 2 exceptions.*<\/summary>/)
+    assert.match(html, /Delivery · 2 exceptions/)
+    assert.doesNotMatch(html, /<details|<summary/)
     assert.match(html, /Acceptance unconfirmed.*#task-T-2\?project=T.*#event-42-log.*Next retry.*21:05:00Z/)
     assert.match(html, /Accepted, awaiting start.*#task-T-3\?project=T/)
     assert.doesNotMatch(html, /event-null|Invalid Date|1970-/)

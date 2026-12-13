@@ -672,7 +672,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   color: var(--muted);
 }
 .task-checklist .task-progress { min-width: 0; min-height: 0; }
-.task-checklist::after {
+.task-checklist[aria-expanded]::after {
   content: "";
   flex: none;
   width: .32rem;

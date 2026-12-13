@@ -211,7 +211,7 @@ test('Reports lead with progress and link to goals, outcomes and exact activity 
   const exact = zone.formatTimestamp(activityAt)
   assert.ok(primary.includes(`href="#event-35-log" aria-label="Last activity, ${exact}"><time dateTime="${activityAt}" title="${exact}">1m ago<span class="relative-time-accessible"> (${exact})</span></time>`))
   assert.ok(!primary.includes(stepAt))
-  assert.match(primary, /<button[^>]+class="task-checklist"[^>]+aria-label="Checklist for T-12, 1 of 2 complete"/)
+  assert.match(primary, /<a[^>]+class="task-checklist"[^>]+aria-label="Checklist for T-12, 1 of 2 complete"/)
   assert.doesNotMatch(primary, /aria-label="Display current work for Avery"/)
   assert.match(primary, /aria-label="Decision recorded"/)
   assert.match(primary, /Choose the export format<\/a> · CSV/)
@@ -361,8 +361,7 @@ test('the public Summary renders captured asks and ages without a live service',
     public_url: 'https://example.test/sample', at }]
   const responses = [{ id: 'response-1', task_id: 2, task_key: 'T-2', task_title: 'Review the result', responder: 'Blake', recipient: 'Avery', at: later }]
   const html = renderToStaticMarkup(React.createElement(QueuedAsksContent, { snapshot: { reviews: [], waits, responses } }))
-  assert.match(html, /role="radiogroup"[^>]*aria-label="Peer Asks display"/)
-  assert.match(html, /role="radio" aria-checked="true"[^>]*>Compact<\/button>[\s\S]*role="radio" aria-checked="false"[^>]*>Verbose<\/button>/)
+  assert.doesNotMatch(html, /Peer Asks display|Verbose|<details/)
   assert.match(html, /href="https:\/\/example.test\/sample"[^>]*>Check the sample<\/a>[\s\S]*Waiting[\s\S]*Blake/)
   assert.match(html, /request-terminal[\s\S]*Review the result[\s\S]*Done/)
   assert.match(html, /Response from Blake to Avery[\s\S]*Avery<\/span>[\s\S]*lucide-arrow-left[\s\S]*Blake<\/span>/)
@@ -411,14 +410,15 @@ test('one visible clock updates ages and resumes with the current time after hid
   assert.equal(tick, undefined)
 })
 
-test('Team leads with active work and keeps secondary work behind the owner disclosure', () => {
+test('Team leads with active work and shows secondary work without a disclosure', () => {
   const entries = [
     { owner: 'Avery', tasks: [{ id: 1, title: 'Check the files', state: 'waiting' }] },
     { owner: 'Blake', tasks: [{ id: 2, title: 'Export the data', state: 'ready' },
       { id: 3, title: 'Verify totals', state: 'in_progress' }] },
   ]
   const html = renderToStaticMarkup(React.createElement(AssigneeReportList, { compact: true, entries, project: 'T' }))
-  assert.match(html, /Blake.*Verify totals.*<details class="team-details"><summary>More about Blake.*Export the data.*Avery.*Check the files/)
+  assert.match(html, /Blake.*Verify totals.*<div class="team-details">.*Export the data.*Avery.*Check the files/)
   assert.equal(html.match(/href="#task-3"/g)?.length, 1)
+  assert.doesNotMatch(html, /<details|aria-expanded=/)
   assert.equal(entries[0].owner, 'Avery')
 })
