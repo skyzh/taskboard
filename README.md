@@ -6,7 +6,7 @@ Taskboard is a self-hosted board for tracking long-term goals across coding agen
 
 [Try a handoff](https://skyzh.github.io/taskboard/#play) · [Quick start](#quick-start) · [Try one ticket offline](docs/taskboard/SETUP.md#try-one-ticket-offline)
 
-Would you ship a change if the test still expected the old behavior? Rehearse a review alongside the full read-only board, inspect the correction and follow the evidence to the merged pull request. [Copy three prompts](https://skyzh.github.io/taskboard/#prompts) for your own setup review. No sign-in required. [Explore the full board](https://skyzh.github.io/taskboard/demo/).
+Would you ship a change if the test still expected the old behavior? Rehearse a review on a simplified ticket, inspect the correction and follow the evidence to the merged pull request. [Copy three prompts](https://skyzh.github.io/taskboard/#prompts) for your own setup review. No sign-in required. [Explore the full board](https://skyzh.github.io/taskboard/demo/).
 
 ## How work moves
 

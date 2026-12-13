@@ -61,11 +61,11 @@ const steps = [
   { route: 'knowledge?project=FLOW&entry=FLOW-13', target: '.knowledge-detail', title: 'What should the next session remember?',
     text: 'Brain keeps reusable lessons beside their evidence. Here the team saved a rule about testing links so another agent can apply it on the next change.' },
   { route: 'task-FLOW-6', target: '.decision-choices', title: 'Where do you step in?',
-    text: <>Avery needs you to choose which projects to show. On your board, answering in Inbox puts the decision on the ticket so work can resume. This demo is read-only. <a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md#try-one-ticket-offline">Try answering offline</a> in a temporary local trial.</> },
+    text: <>Avery needs you to choose which projects to show. On your board, answering in Inbox puts the decision on the ticket so work can resume. You can’t submit this read-only form. <a className="trial-link" href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md#try-one-ticket-offline">Try answering on your machine →</a></> },
 ]
 
 const goalsTourStart = steps.indexOf(goalsTour[0]) + 1
-const notice = <><span className="request-replay">Read-only demo</span> of <a href="https://github.com/skyzh/taskboard/pull/234">Taskboard PR #234</a>.{' '}
+const notice = <><span className="request-replay">Read-only demo</span> · <a href="https://github.com/skyzh/taskboard/pull/234">Review the original change</a>.{' '}
   <BoardLink href="#reports?project=FLOW">Open the development workflow</BoardLink> to see sample tickets and asks.{' '}
   <BoardLink href={`#${goalListRoute}&tour=${goalsTourStart}`}>Take the Goals walkthrough</BoardLink>.</>
 configurePreviewData(previewRequest)

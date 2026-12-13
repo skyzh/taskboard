@@ -154,7 +154,6 @@ function useFragment(preview) {
         target.focus({ preventScroll: true })
       }
       if (welcome || (['knowledge', 'knowledge-graph'].includes(base) && !explicitAnchor)) window.scrollTo(0, 0)
-      else if (preview && window.self !== window.top) window.scrollTo(0, window.scrollY + scrollTarget.getBoundingClientRect().top)
       else scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }

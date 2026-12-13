@@ -27,3 +27,4 @@
 
 /* Avoid offering another tour while the visitor is following the request. */
 body:has(.request-replay):has(.demo-tour) .reports-welcome { display: none; }
+.demo-tour .trial-link { display: block; font-weight: 650; margin-top: .5rem; }
