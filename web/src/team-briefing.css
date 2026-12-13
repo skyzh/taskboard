@@ -21,18 +21,21 @@
 }
 .team-briefing .working-now { border: 0; }
 .working-now summary { width: fit-content; background: #14816316; color: var(--text); padding: .4rem .8rem; border-radius: 2rem; }
-.handoff { padding: 1rem; margin-block: .75rem; border: 1px solid var(--line); border-radius: 1rem; }
-.handoff h3 { margin-block: .35rem; font-size: 1.15rem; }
-.handoff p { margin: .4rem 0 0; }
-.handoff .handoff-track { margin-block: 1rem; display: flex; flex-wrap: wrap; gap: .75rem; list-style: none; padding: 0; }
-.handoff-track li { flex: 1 1 6rem; min-width: 0; border-top: 2px solid var(--line); }
-.handoff-track li > * { display: grid; justify-items: center; gap: .25rem; padding-block: .65rem; text-align: center; font-size: .85rem; }
-.handoff-track li > a { text-decoration: none; }
+.viewer-actions { padding: .8rem 1rem; background: var(--wash); border-inline-start: 3px solid var(--green); }
+.viewer-actions p, .handoff p { margin: .4rem 0 0; }
+.ranked-work { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: .8rem; margin-block: .8rem; }
+.handoff { padding: 1rem; min-width: 0; border: 1px solid var(--line); border-radius: .8rem; }
+.team-briefing .handoff h3 { margin-block: .35rem; font-size: 1.1rem; }
+.handoff .handoff-track { margin-block: .8rem; display: grid; gap: .35rem; list-style: none; padding: 0; }
+.handoff-track li > * { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .1rem .5rem; padding: .4rem; font-size: .85rem; text-decoration: none; }
+.handoff-track .assignee-avatar { grid-row: span 2; }
 .handoff-track li > a:hover strong { text-decoration: underline; }
-.handoff-track time { color: var(--muted); font-size: .75rem; }
-.handoff-track [aria-current] { border-color: #3777d6; background: #3777d60d; }
-.handoff-nav { display: flex; align-items: center; justify-content: center; gap: 1rem; margin-bottom: .75rem; }
-.handoff-nav button { min-width: 44px; min-height: 44px; font-size: 1.35rem; }
+.handoff-track time, .handoff-track small { grid-column: 2 / -1; color: var(--muted); font-size: .8rem; }
+.handoff-track [aria-current] { background: var(--wash); border-radius: .5rem; }
+.recent-handoffs a { display: flex; flex-wrap: wrap; gap: .3rem 1rem; padding-block: .6rem; border-top: 1px solid var(--line); text-decoration: none; }
+.recent-handoffs a:hover span:first-child { text-decoration: underline; }
+.recent-handoffs span:first-child { flex: 1 1 18rem; }
+.recent-handoffs time { color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
   .handoff-track .live .assignee-avatar { animation: handoff-pulse 2s ease-out infinite; }
 }
