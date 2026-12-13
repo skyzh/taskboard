@@ -22,36 +22,21 @@
   .briefing-row { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
 }
 
-.main-content:has(> [data-report-tabs]) { max-inline-size: 52rem; }
 .main-content > .board-section-views[data-report-tabs] {
   position: sticky;
   top: var(--app-header-height, 0px);
   z-index: 2;
+  margin-block-start: .4rem;
   background: var(--paper);
-  gap: 0 1.5rem;
-  border-bottom: 1px solid var(--line);
-  margin-block: .4rem 1.1rem;
 }
-[data-report-tabs].board-section-views a.navigation-link {
-  padding: .7rem 0;
-  font-weight: var(--weight-emphasis);
-  color: var(--muted);
-  border: 0;
-  box-shadow: none;
-  border-bottom: 3px solid transparent;
-  border-radius: 0;
+@media (max-width: 22rem) {
+  .board-section-views[data-report-tabs] { column-gap: 0; }
+  .board-section-views[data-report-tabs] a { padding-inline: .45rem; }
 }
-[data-report-tabs].board-section-views a.navigation-link[aria-current] {
-  background: transparent;
-  color: var(--green);
-  border-color: currentColor;
-}
-[data-report-tabs] + .reports h1 { font-size: 1.375rem; }
 [data-report-tabs] + .reports { padding-top: .85rem; }
 [data-report-tabs] + .reports .reports-layout { grid-template-columns: minmax(0, 1fr); }
 [data-report-tabs] + .reports :focus { scroll-margin-top: 4rem; }
 .request-brief { min-width: 0; }
-.main-content:has(> [data-report-tabs]) > .board-section-views { margin-block-end: 1.1rem; }
 .report-recent summary { cursor: pointer; color: var(--green); padding-block: .75rem; }
 .request-brief summary {
   display: flex;
@@ -99,7 +84,7 @@
   text-decoration-color: var(--line);
   text-underline-offset: .2em;
 }
-.handoff p, .handoff .briefing-note { margin: .25rem 0 0; color: var(--muted); font-size: .875rem; }
+.handoff p, .handoff .briefing-note { max-inline-size: 72ch; margin: .25rem 0 0; color: var(--muted); font-size: .875rem; }
 .completed-link { display: inline-flex; align-items: center; gap: .5rem; margin-top: 1rem; text-decoration: none; }
 [data-team-row] .report-owner-heading { align-items: flex-start; flex-wrap: nowrap; }
 [data-team-row] h2 .status { margin-inline-start: .6rem; }
@@ -107,8 +92,6 @@
 .team-details { margin-inline-start: 3rem; }
 .team-details summary { padding-block: .35rem; color: var(--muted); cursor: pointer; font-size: .8125rem; }
 @media (max-width: 40rem) {
-  .main-content > .board-section-views[data-report-tabs] { gap: 0; justify-content: space-between; font-size: .875rem; }
-  [data-report-tabs] + .reports h1 { font-size: 1.25rem; }
   .request-brief summary { gap: .5rem; padding-inline: .55rem; font-size: .8125rem; }
   .request-action { display: none; }
   .handoff { gap: .55rem; }
