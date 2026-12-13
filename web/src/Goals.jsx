@@ -21,10 +21,9 @@ import ReportSearch from './ReportSearch.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { goalHealthLabels, EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, LastReported, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
+import { goalHealthLabels, EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, ResourceStatus, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
 import { useTimeZone } from './timeZone.js'
-import { DependencyGraph } from './WaitDependencies.jsx'
 
 const goalStates = { open: 'Open', completed: 'Completed', stopped: 'Stopped' }
 const goalStateOrder = Object.keys(goalStates)
@@ -224,7 +223,7 @@ function FinalReportDecision({ decision, path, runKey, onChanged }) {
 function GoalRunTiming({ run, includeDue = false, omitCompletion = false }) {
   const fields = runEvidence.filter(([, field]) => run[field + '_at'] && !(omitCompletion && field === 'completed'))
   if (!fields.length && !(includeDue && run.due_at)) return null
-  return <dl className="schedule-summary">
+  return <dl className="schedule-summary goal-run-timing">
     {includeDue && run.due_at && <div><dt>Due</dt><dd><Timestamp at={run.due_at} /></dd></div>}
     {fields.map(([label, field]) => {
       const at = run[field + '_at']
@@ -265,31 +264,20 @@ export function GoalRuns({ runs, path, onChanged, hasReviewHistory, finished, ta
   return <section className="goal-section schedule-panel" aria-label="Goal run history">
     <h2>Run history</h2>
     <GoalRunWeek runs={runs} finished={finished} />
-    <details className="goal-run-details" open={targetRun ? true : undefined}>
-      <summary>Run details</summary>
-      <ol className="event-list" role="list">
-        {runs.map(run => <li className="event-row" key={run.key}
-          id={run === targetRun ? activityAnchor : undefined} tabIndex={run === targetRun ? -1 : undefined}>
-          <h3>{run.includes_advance ? 'Advance with Review' : scheduleActions[run.action]}
-            {run.due_at && <> due <Timestamp at={run.due_at} /></>}</h3>
-          <GoalRunTiming run={run} />
-          {(!hasReviewHistory || run.action !== 'review') &&
-            <FinalReportDecision decision={run.final_report_decision} path={path} runKey={run.key} onChanged={onChanged} />}
-        </li>)}
-      </ol>
-    </details>
+    <ol className="event-list" role="list">
+      {runs.map(run => <li className="event-row" key={run.key}
+        id={run === targetRun ? activityAnchor : undefined} tabIndex={run === targetRun ? -1 : undefined}>
+        <h3>{run.includes_advance ? 'Advance with Review' : scheduleActions[run.action]}
+          {run.due_at && <> due <Timestamp at={run.due_at} /></>}</h3>
+        <GoalRunTiming run={run} />
+        {(!hasReviewHistory || run.action !== 'review') &&
+          <FinalReportDecision decision={run.final_report_decision} path={path} runKey={run.key} onChanged={onChanged} />}
+      </li>)}
+    </ol>
   </section>
 }
 
 const reviewStates = { pending: 'Pending', missed: 'Missed', completed: 'Completed' }
-
-function GoalReviewReceipts({ review }) {
-  const hasDeliveryTiming = review.due_at || runEvidence.some(([, field]) => field !== 'completed' && review[field + '_at'])
-  return hasDeliveryTiming ? <details className="goal-run-details">
-    <summary>Review timing</summary>
-    <GoalRunTiming run={review} includeDue omitCompletion />
-  </details> : null
-}
 
 function GoalReviews({ reviews, path, mutationPath, revision, onChanged, runs, linkedReview, activityAnchor }) {
   const page = useLoadedPages(path + '/reviews', {}, revision, { firstPage: reviews })
@@ -315,7 +303,7 @@ function GoalReviews({ reviews, path, mutationPath, revision, onChanged, runs, l
           : <GoalRunTiming run={review} includeDue omitCompletion={Boolean(review.result?.at && review.result.event_id)} />}
         {review.result ? <GoalEvidence evidence={review.result} linkLabel="Review activity" />
           : review.state === 'completed' && <p className="schedule-muted">No signed result is available.</p>}
-        {review.state === 'completed' && <GoalReviewReceipts review={review} />}
+        {review.state === 'completed' && <GoalRunTiming run={review} includeDue omitCompletion />}
         <FinalReportDecision decision={review.final_report_decision ?? decisions.get(review.key)}
           path={mutationPath} runKey={review.key} onChanged={onChanged} />
       </li>)}
@@ -324,57 +312,10 @@ function GoalReviews({ reviews, path, mutationPath, revision, onChanged, runs, l
   </section>
 }
 
-function WorkPrerequisite({ dependency }) {
-  const { kind, target, wait, source } = dependency
-  let prerequisite
-  if (kind === 'question') {
-    prerequisite = <>Waiting for <BoardLink href={target.url}>a decision{target.owner?.name && ` from ${target.owner.name}`}</BoardLink></>
-  } else if (kind === 'timed') {
-    prerequisite = <>Waiting until <Timestamp at={target.at} /></>
-  } else if (kind === 'external') {
-    prerequisite = <>Waiting for {target?.name || 'an external condition'}
-      {dependency.needs_verification && <> · Verify prerequisite</>}
-    </>
-  } else if (target) {
-    prerequisite = <>Waiting for <TaskLink reference={target.key} title={target.title} />
-      {target.step && <> · Step {target.step.position}. {target.step.label}</>}
-      {' '}<Status state={target.state} /> <LastReported task={target} />
-      {dependency.needs_verification && <> · Verify prerequisite</>}
-    </>
-  } else {
-    prerequisite = kind === 'unavailable' ? 'Prerequisite unavailable' : 'No verified prerequisite'
-  }
-  return <p className="event-meta">
-    <span>{prerequisite}</span>
-    <BoardLink href={eventHref(wait.event_id)} aria-label={`Wait activity for ${source.key}`}>Wait activity</BoardLink>
-  </p>
-}
-
-function LinkedWorkDetails({ work, dependency }) {
-  const signedDetails = Object.hasOwn(work, 'brief') || Object.hasOwn(work, 'outcome')
-  const status = <>
-    <p className="event-meta"><GoalPerson person={work.owner} profile={work.owner_profile} /><Status state={work.state} /><LastReported task={work} /></p>
-    {dependency && <WorkPrerequisite dependency={dependency} />}
-  </>
-  if (!signedDetails) return status
-  return <details className="goal-linked-details">
-    <summary>Details for {work.ticket}</summary>
-    <div>
-      {status}
-      <h3>Ticket description</h3>
-      {work.brief ? <Markdown text={work.brief} /> : <p className="schedule-muted">No description is available.</p>}
-      <h3>Latest signed outcome</h3>
-      {work.outcome ? <GoalEvidence evidence={work.outcome} linkLabel="Outcome activity" />
-        : <p className="schedule-muted">No signed outcome is available.</p>}
-    </div>
-  </details>
-}
-
 function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, activity, evidence,
   signedIn, backLink, activityEvent, graph, graphHref, detailHref }) {
   useContentTitle(goal.title)
   const mutationPath = '/goals/' + encodeURIComponent(goal.goal_id)
-  const dependencies = new Map(goal.linked_work_dependencies?.map(item => [item.source.key, item]))
   const finalReport = goal.outcome?.report
   const showMissingOutcome = goal.state !== 'open' || Object.hasOwn(goal, 'outcome')
   const runs = goal.runs || []
@@ -397,23 +338,18 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
     <WatchDeliveryButtons key={watchPath} path={watchPath} reference={`Goal ${goal.ticket}`}
       mode={ticketWatchMode(goal)} pending={refreshing} onChanged={() => onChanged()} />
   </div>
-  const work = (goal.linked_work || []).map(item => ({
-    key: item.ticket, title: item.title, state: item.state, url: taskHref(item.ticket),
-    reported_progress: item.reported_progress,
-  }))
-  const linkedWork = (goal.linked_work || []).map((item, index) => ({
-    label: 'Linked work', reverseLabel: 'Contributes to', node: work[index],
-    details: <LinkedWorkDetails work={item} dependency={dependencies.get(item.ticket)} />,
+  const linkedWork = (goal.linked_work || []).map(item => ({
+    label: 'Linked work', reverseLabel: 'Contributes to',
+    node: {
+      key: item.ticket, title: item.title, state: item.state, url: taskHref(item.ticket),
+      reported_progress: item.reported_progress,
+    },
   }))
   const relationships = [...recordRelationshipRows(goal), ...linkedWork]
-  const workDependencies = linkedWork.length > 0 && <details>
-    <summary>Linked work dependencies</summary>
-    <DependencyGraph items={goal.linked_work_dependencies || []} contributors={work} />
-  </details>
   const body = graph ? <>
     {!goal.ticket && <h1 id="reports">{title}</h1>}
     <RecordGraph focal={{ key: goal.ticket || goal.goal_id, title: goal.title, url: detailHref, type: 'goal' }}
-      relationships={relationships}>{workDependencies}</RecordGraph>
+      relationships={relationships} />
   </> : <div className="goal-detail">
     <div className="goal-detail-primary">
       <section className="goal-section schedule-panel" aria-label="Goal outcome"
@@ -432,10 +368,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
         </ReportGoalHealth>
         {goal.description && <div className="goal-description"><Markdown text={goal.description} /></div>}
         <RecordFeedback recordKey={goal.ticket} feedback={goal.feedback} signedIn={signedIn} onChanged={onChanged} />
-        <DetailRelationships relationships={relationships}
-          graphHref={graphHref}>
-          {workDependencies}
-        </DetailRelationships>
+        <DetailRelationships relationships={relationships} graphHref={graphHref} />
         {goal.state === 'open' && goal.routine_explore_paused && <p className="schedule-muted">
           Routine Explore is paused for {projectName || goal.project}. Scheduled Reviews and Advances follow their saved schedules.
         </p>}

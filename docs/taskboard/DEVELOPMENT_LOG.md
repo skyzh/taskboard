@@ -347,6 +347,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 13, 00:00–06:00 UTC · Goal reviews.** Goals show full review notes, completed checks and run timing inline. Linked tickets keep compact links and the existing graph. Phone and desktop comparisons preserved event and evidence destinations. Verify the deployed build after review.
+
 - **December 13 · Reports.** On PostgreSQL, the All projects Active summary loads recent outcomes in batches for the owners on the current page. Check that a new completion appears first across projects and that hiding peer requests brings the next visible outcome into the list. Live timing is pending.
 
 - **December 13 · Reports.** Active owner totals reuse eight current-task fields on SQLite and in single-project PostgreSQL reports. PostgreSQL keeps its existing All projects query. All projects still runs one query per visible project. Compare counts and Ready peer requests after a state change. Live timing is pending.

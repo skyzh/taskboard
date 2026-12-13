@@ -52,7 +52,7 @@ export async function checkGoalAlignment(page, base) {
     },
   }
   const assessmentOnly = { ...goal, goal_id: 'G-assessment', title: 'Verify Goal assessment' }
-  const reviewNote = 'Shared Review note.'
+  const reviewNote = 'Shared Review note. '.repeat(20).trim()
   const listFragment = '#reports?view=goals&project=T&status=all'
   const publicUrl = `${url.origin}${mount}/${listFragment}`
   let signedIn = false
@@ -66,6 +66,7 @@ export async function checkGoalAlignment(page, base) {
   await page.route(goalRoute, route => route.fulfill({ json: {
     ...goal,
     outcome: { at, actor: 'Avery', actor_profile: owner, note: 'Goal checked.' },
+    relationships: [],
     linked_work: [{ ticket: 'T-1', title: 'Example work', owner: 'Sam', state: 'done', brief: 'Confirm the linked work.' }],
   } }))
   await page.route(imageRoute, route => route.fulfill({ contentType: 'image/png', body: avatar }))
@@ -84,6 +85,7 @@ export async function checkGoalAlignment(page, base) {
     }
     const publicPresentation = await presentation()
     await outcomeRow.getByText(reviewNote, { exact: true }).waitFor()
+    assert.ok(await outcomeRow.locator('.goal-row-evidence').evaluate(el => el.scrollHeight <= el.clientHeight + 1))
     await assessmentRow.getByText('Assessment rationale.', { exact: true }).waitFor()
     await outcomeRow.getByRole('link', { name: /Assessed/ }).waitFor()
     assert.equal(await outcomeRow.getByText('Keep exploring').count(), 0)
@@ -102,8 +104,10 @@ export async function checkGoalAlignment(page, base) {
     await checkByline(page.locator('.goal-section[aria-label="Goal outcome"] > .event-meta'), 'strong')
     await checkByline(page.locator('.goal-final-outcome .event-meta'), 'time')
     const relationships = page.getByRole('region', { name: 'Relationships' })
-    await relationships.getByText('Details for T-1', { exact: true }).click()
-    await checkByline(relationships.locator('.goal-linked-details .event-meta'), '.status')
+    await relationships.getByRole('link', { name: /T-1 Example work/ }).waitFor()
+    await relationships.getByRole('link', { name: 'Open graph' }).waitFor()
+    assert.equal(await relationships.locator('details').count(), 0)
+    assert.equal(await relationships.getByText('Confirm the linked work.').count(), 0)
   } finally {
     await page.unroute(sessionRoute)
     await page.unroute(listRoute)
