@@ -105,12 +105,6 @@ TASKNOTE_SCHEMA = """
         digest TEXT NOT NULL
     )
 """
-BOARD_SETTINGS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS board_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-    )
-"""
 CURRENT_STATE_EVENT = "action NOT IN ('source-event', 'log')"
 WORKER_START_RECEIPT = (
     "CASE WHEN {event}action = 'log' THEN "

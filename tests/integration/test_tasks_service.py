@@ -280,7 +280,7 @@ class TasksServiceTest(BackendTestCase):
     def seed_historical_ticket(self, title, step, links=()):
         from signal_ledger import fixture_ledger
 
-        db = fixture_ledger(self, self.database)
+        db = fixture_ledger(self, self.database, historical=True)
         args = Namespace(command="add", title=title, dri="Avery", by="Avery", brief="", project="T", step=step)
         save_task(db, args, links)
         return db

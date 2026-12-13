@@ -97,7 +97,8 @@ def import_snapshot(path, dsn):
         settings = dict(source.execute("SELECT key, value FROM board_settings")) if "board_settings" in tables else {}
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
-        return prepare_postgres(dsn, None, None, finish=partial(copy_snapshot, source, tables, settings))
+        return prepare_postgres(dsn, None, None, snapshot_import=True,
+                                finish=partial(copy_snapshot, source, tables, settings))
 
 
 def copy_snapshot(source, tables, settings, connection):

@@ -19,6 +19,7 @@ from tools.checkout import add_packages, add_tests
 add_packages("client", "cli", "server")
 add_tests()
 
+import tasks_service
 import test_tasks_service as fixture
 from test_tasks_ask_policy import (
     replay_ask_advisory, replay_ask_concurrency, replay_ask_policy, replay_concurrent_ask_advisory,
@@ -46,7 +47,7 @@ from test_tasks_knowledge_sweeps import (
 from test_tasks_migrations import (
     reject_incompatible_profile_definition, replay_additive_rollback, replay_events_action_migration,
     replay_events_index_migration, replay_events_task_migration, replay_extension_migration, replay_review_recipient_migration,
-    replay_attention_migration,
+    replay_attention_migration, replay_settings_bootstrap,
     replay_wait_link_compatibility,
     replay_snapshot_migration, replay_core_index_migration, replay_goal_evidence_migration, replay_worker_start_migration, replay_backfill_migration, replay_report_index_migration, replay_relationship_successor, replay_tasks_dri_migration,
     replay_validate_only_startup, replay_versioned_profiles,
@@ -890,6 +891,16 @@ class StorageReplayTest(unittest.TestCase):
 
         replay_report_index_migration(self, self.board, restart, engine)
 
+    def test_postgres_settings_bootstrap(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+
+        def prepare(server="fixture", **options):
+            tasks_service.prepare_postgres(dsn, None, server, initial_project=("Z", "Sample"), **options)
+
+        replay_settings_bootstrap(self, engine, prepare)
+
     def test_postgres_preserves_wait_links(self):
         dsn = self.postgres_fixture()
         engine = postgres_engine(dsn)
@@ -1397,6 +1408,18 @@ class StorageReplayTest(unittest.TestCase):
         with closing(Postgres(dsn)) as db:
             db.execute("CREATE TABLE projects (prefix TEXT PRIMARY KEY, title TEXT NOT NULL, dri TEXT)")
             db.execute("INSERT INTO projects VALUES (?, ?, NULL)", (projects.DEFAULT, projects.LEGACY_TITLE))
+
+        with self.assertRaisesRegex(ValueError, "board_settings"):
+            tasks_service.prepare_postgres(dsn, None, None)
+        with closing(Postgres(dsn)) as db:
+            self.assertFalse(db.has_table("board_settings"))
+            db.execute("UPDATE projects SET title = 'Existing work'")
+        with self.assertRaisesRegex(ValueError, "empty PostgreSQL"):
+            import_snapshot(self.board.database, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertFalse(db.has_table("board_settings"))
+            self.assertEqual(db.execute("SELECT title FROM projects").fetchone()[0], "Existing work")
+            db.execute("UPDATE projects SET title = ?", (projects.LEGACY_TITLE,))
 
         import_snapshot(self.board.database, dsn)
         with closing(Postgres(dsn)) as db:
