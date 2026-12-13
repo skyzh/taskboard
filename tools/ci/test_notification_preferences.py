@@ -1417,7 +1417,11 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_import_moves_predecessor_goal_links(self):
         owner, _ = self.board.login(self.board.app(portal_reader=True), "Avery")
         self.board.action(owner, "create-task", {"title": "Work", "step": "Check the migration."})
+        self.board.action(owner, "save-goal", {
+            "kind": "dated", "summary": "Removed link", "deadline": "2030-04-01", "tickets": '["T-1"]',
+        })
         with closing(sqlite3.connect(self.board.database)) as source, source:
+            source.execute("DELETE FROM task_relationships WHERE kind = 'contributes_to'")
             source.execute("""INSERT INTO goal_outcomes (goal_id, project, owner, author, title, state)
                               VALUES ('native', 'T', 'Avery', 'Avery', 'Native', 'open')""")
             source.execute("CREATE TABLE goal_outcome_work (goal_id TEXT, task_id BIGINT, PRIMARY KEY (goal_id, task_id))")
@@ -1427,6 +1431,7 @@ class StorageReplayTest(unittest.TestCase):
         self.assertEqual(imported["goal_outcome_work"], 1)
         with closing(Postgres(dsn)) as db:
             self.assertFalse(db.has_table("goal_outcome_work"))
+            self.assertEqual(db.execute("SELECT ticket_ids FROM task_goals WHERE task_id = 2").fetchone()[0], "[]")
             links = db.execute("SELECT source, target, kind FROM task_relationships").fetchall()
             self.assertEqual([tuple(row) for row in links], [("task:1", "goal:native", "contributes_to")])
 

@@ -1150,6 +1150,8 @@ def replay_goal_relationship_migration(test, board, restart, engine):
         restart(schema_startup=policy)
         with engine.connect() as connection:
             test.assertFalse(inspect(connection).has_table("goal_outcome_work"))
+            saved = connection.exec_driver_sql("SELECT ticket_ids FROM task_goals WHERE task_id = 2").scalar()
+            test.assertEqual(json.loads(saved), [1])
             rows = connection.exec_driver_sql("SELECT id, source, target, kind FROM task_relationships ORDER BY id").all()
             test.assertEqual(rows[0], (manual, "task:2", "task:1", "depends_on"))
             test.assertGreater(rows[1].id, deleted)

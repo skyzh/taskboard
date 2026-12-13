@@ -165,8 +165,15 @@ unchanged and that removing a contribution leaves the manual relationship
 intact. Existing materialized links take precedence over earlier ticket
 selections. Unmaterialized Goals retain valid selections by ticket ID.
 
-The upgrade removes `goal_outcome_work`. Restore the pre-upgrade backup
-before running a previous build. The current PostgreSQL importer accepts
+The upgrade removes `goal_outcome_work` and clears obsolete editor
+selections for previously unlinked tickets. Check that an explicit reselect
+adds the ticket again. Before allowing writes, verify that a separate build
+supporting 0020 can reopen a disposable upgraded copy. Before the first new
+write, restoring the pre-upgrade backup permits a return to 0019. After a
+write, preserve the updated ledger and recover with the checked 0020 build.
+Restoring the earlier backup would discard later work.
+
+The current PostgreSQL importer accepts
 earlier closed SQLite snapshots and migrates the links during import.
 
 Revision `0019_attention_wait_links` installs or adopts the wait-link table,

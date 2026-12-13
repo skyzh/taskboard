@@ -16,9 +16,9 @@ def migrate_links(source, destination):
 
 def migrate_legacy(destination):
     # A stale ticket_ids array must never resurrect a link removed through the Goal API.
-    for anchor, saved in destination.execute("""
-        SELECT legacy.task_id, legacy.ticket_ids FROM task_goals AS legacy
-        WHERE NOT EXISTS (SELECT 1 FROM goal_outcomes WHERE legacy_task_id = legacy.task_id)
+    for anchor, saved, bound in destination.execute("""
+        SELECT legacy.task_id, legacy.ticket_ids, goal.goal_id
+        FROM task_goals AS legacy LEFT JOIN goal_outcomes AS goal ON goal.legacy_task_id = legacy.task_id
         ORDER BY legacy.task_id
     """):
         try:
@@ -28,6 +28,18 @@ def migrate_legacy(destination):
         # As in the legacy inventory, keep moved tickets by ID and leave malformed
         # settings for the inventory diagnostic, without creating dangling edges.
         if not isinstance(ids, list) or any(type(i) is not int or i <= 0 for i in ids):
+            continue
+        if bound is not None:
+            # The earlier unlink API removed the edge but left the editor selection.
+            # Otherwise explicitly reselecting the same ticket looks like a no-op.
+            if ids:
+                sources = {row[0] for row in destination.execute("""
+                    SELECT source FROM task_relationships WHERE kind = 'contributes_to' AND target = :target
+                """, {"target": f"task:{anchor}"})}
+                current = [i for i in dict.fromkeys(ids) if f"task:{i}" in sources]
+                if current != ids:
+                    destination.execute("UPDATE task_goals SET ticket_ids = :ids WHERE task_id = :anchor",
+                                        {"ids": json.dumps(current), "anchor": anchor})
             continue
         for task_id in dict.fromkeys(ids):
             if task_id != anchor and destination.execute("""
