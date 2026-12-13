@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
-import { Assignee, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
+import Dropdown from './Dropdown.jsx'
+import { Assignee, InlineProfile, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { useTimeZone } from './timeZone.js'
 import { timeline, timelinePair, visibleTimeline } from './reportStatus.js'
@@ -117,7 +118,11 @@ function TimelineFilters({ rows, filters, setFilters }) {
   const people = new Map()
   for (const { owner, item, kind } of rows) {
     const profile = kind === 'task' ? item.dri_profile : kind === 'history' ? item.actor_profile : item.owner_profile
-    if (owner) people.set(owner, profileName(owner, profile))
+    if (!owner) continue
+    const previous = people.get(owner)
+    if (!previous || (profile && !previous.profile?.avatar_url)) {
+      people.set(owner, { name: profileName(owner, profile), profile })
+    }
   }
   const { owners } = filters
   function select(owners) {
@@ -128,15 +133,15 @@ function TimelineFilters({ rows, filters, setFilters }) {
       onChange={event => setFilters({ ...filters, history: event.target.checked })} /> Show history</label>
     <label><input type="checkbox" checked={filters.stale}
       onChange={event => setFilters({ ...filters, stale: event.target.checked })} /> Show stale</label>
-    <details>
-      <summary>People and agents · {owners.length || 'All'}</summary>
-      <div className="timeline-people">
-        <button type="button" onClick={() => select([])}>All</button>
-        {[...people].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) =>
-          <label key={id}><input type="checkbox" checked={owners.includes(id)}
-            onChange={event => select(event.target.checked ? [...owners, id] : owners.filter(value => value !== id))} /> {name}</label>)}
-      </div>
-    </details>
+    <Dropdown label="People and agents" summary={owners.length || 'All'}>
+      <button type="button" aria-pressed={!owners.length} onClick={() => select([])}>All</button>
+      {[...people].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, { name, profile }]) =>
+        <label key={id}>
+          <input type="checkbox" checked={owners.includes(id)}
+            onChange={event => select(event.target.checked ? [...owners, id] : owners.filter(value => value !== id))} />
+          <InlineProfile name={name} kind={profile?.kind} avatarUrl={profile?.avatar_url} />
+        </label>)}
+    </Dropdown>
   </div>
 }
 

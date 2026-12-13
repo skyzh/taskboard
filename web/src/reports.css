@@ -856,7 +856,7 @@
 }
 .timeline-row[data-state="in_progress"]::after { background: #205695; }
 .timeline-row[data-state="ready"]::after, .timeline-row[data-state="goal"]::after { background: var(--green); }
-.timeline-filters, .timeline-people {
+.timeline-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -864,9 +864,7 @@
   font-size: .875rem;
   overflow-wrap: anywhere;
 }
-.timeline-filters label { display: flex; gap: .4rem; align-items: center; min-height: 2.75rem; }
-.timeline-filters summary { cursor: pointer; padding-block: .75rem; color: var(--green); }
-.timeline-filters details[open] { width: 100%; }
+.timeline-filters > label { display: flex; gap: .4rem; align-items: center; min-height: 2.75rem; }
 .jump-to-now { margin-inline-start: auto; min-height: 2.75rem; font-size: .85rem; }
 .main-content:not(:has(#timeline-now)) .jump-to-now { display: none; }
 .timeline-now { color: var(--green); font-weight: var(--weight-emphasis); text-align: end; padding-block: .25rem; }
