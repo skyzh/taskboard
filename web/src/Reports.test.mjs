@@ -442,12 +442,12 @@ test('the trimmed Team keeps work and history links without repeating outcome ro
   assert.doesNotMatch(html, /Recent outcomes|Finished export/)
 })
 
-test('Reports footer keeps the Board scope and shows configured destinations only', () => {
+test('Reports footer shows configured destinations only', () => {
   const render = props => renderToStaticMarkup(React.createElement(ProjectLinks, props))
   const links = ['github', 'raft', 'stamp', 'unknown'].map(kind => ({ kind, url: 'https://example.org/' + kind }))
-  const scoped = render({ project: 'T', links })
-  assert.match(scoped, /#board\?project=T/)
+  const scoped = render({ links })
+  assert.doesNotMatch(scoped, /#board/)
   for (const link of links.slice(0, 3)) assert.ok(scoped.includes(link.url))
   assert.doesNotMatch(scoped, /unknown/)
-  assert.match(render({}), /#board\?scope=all/)
+  assert.equal(render({}), '')
 })

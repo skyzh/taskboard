@@ -3,7 +3,7 @@ import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.js
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
-  ActivityMark, AssigneeAvatar, BoardMark, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
+  ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
   RetainedReadStatus, useSectionRetry, Status, taskState, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
@@ -411,19 +411,24 @@ export function ReportsHeading({ headingId, projectTitle, children, focusable, h
 
 const projectLinkLabels = { raft: 'Raft', github: 'GitHub', stamp: 'Stamp' }
 
-export function ReportFooter({ project, revision }) {
-  const { data } = useResource(project ? `/projects/${encodeURIComponent(project)}/links` : null, revision)
-  return <ProjectLinks project={project} links={data?.links} />
+export function ReportFooter({ project, projects, revision }) {
+  if (project) return <ProjectDestinations key={project} project={project} revision={revision} />
+  return projects?.map(({ prefix, title }) =>
+    <ProjectDestinations key={prefix} project={prefix} title={title || prefix} revision={revision} />)
 }
 
-export function ProjectLinks({ project, links }) {
+function ProjectDestinations({ project, title, revision }) {
+  const { data } = useResource(`/projects/${encodeURIComponent(project)}/links`, revision)
+  return <ProjectLinks title={title} links={data?.links} />
+}
+
+export function ProjectLinks({ title, links }) {
   const supported = (links || []).filter(link => Object.hasOwn(projectLinkLabels, link.kind))
+  if (!supported.length) return null
 
   return (
-    <nav className="report-project-links" aria-label="Project links">
-      <NavigationLink href={projectHref('#board', project || 'all')}>
-        <BoardMark /><NavigationLabel>Board</NavigationLabel>
-      </NavigationLink>
+    <nav className="report-project-links" aria-label={title ? `Project links for ${title}` : 'Project links'}>
+      {title && <strong>{title}</strong>}
       {supported.map(({ kind, url, name }) => (
         <NavigationLink key={kind} href={url} rel="noreferrer">
           <span className="report-project-mark" data-kind={kind} aria-hidden="true" />
