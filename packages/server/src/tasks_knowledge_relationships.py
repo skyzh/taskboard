@@ -336,18 +336,27 @@ def incoming_sources(db, targets, base, principal, *, sources=None):
             yield source, target
 
 
+def record_batches(records):
+    numbers = list(records)
+    for offset in range(0, len(numbers), QUERY_BATCH):
+        yield {number: records[number] for number in numbers[offset:offset + QUERY_BATCH]}
+
+
 def selected_edges(db, records, base, principal, stages):
+    edges = set()
     if len(records) < 2:
-        return set()
-    marks = ", ".join("?" for _ in records)
-    edges = {(source, target, "source") for source, target in incoming_sources(
-        db, records, base, principal, sources=records,
-    )}
-    edges.update((source, target, "stage") for source, target in db.execute(f"""
-        SELECT source_id, entry_id FROM ({stages}) AS stage
-        WHERE source_id IN ({marks}) AND entry_id IN ({marks}) AND source_id <> entry_id
-    """, (*records, *records)))
-    return edges | saved_edges(db, records)
+        return edges
+    for batch in record_batches(records):
+        marks = ", ".join("?" for _ in batch)
+        edges.update((source, target, "source") for source, target in incoming_sources(
+            db, batch, base, principal, sources=records,
+        ))
+        edges.update((source, target, "stage") for source, target in db.execute(f"""
+            SELECT source_id, entry_id FROM ({stages}) AS stage
+            WHERE source_id IN ({marks}) AND source_id <> entry_id
+        """, tuple(batch)) if target in records)
+        edges.update(saved_edges(db, batch))
+    return edges
 
 
 def resolve_source_keys(db, keys, principal):
@@ -391,19 +400,20 @@ def resolve_source_keys(db, keys, principal):
     return targets
 
 
-def linked_tickets(db, entries, base, principal, project, stages, authored):
-    marks = ", ".join("?" for _ in entries)
-    candidates = {source for source, _ in incoming_sources(db, entries, base, principal)}
-    urls = db.execute(f"SELECT DISTINCT url FROM task_references WHERE task_id IN ({marks})", tuple(entries))
-    candidates.update(resolve_source_keys(db, {source_key(url, base) for url, in urls} - {None}, principal).values())
-    candidates.update(target for _, target, _ in authored)
-    for source, target, _ in saved_edges(db, entries):
-        candidates.update((source, target))
-    for source, target in db.execute(f"""
-        SELECT source_id, entry_id FROM ({stages}) AS stage
-        WHERE source_id IN ({marks}) OR entry_id IN ({marks})
-    """, (*entries, *entries)):
-        candidates.update((source, target))
+def linked_tickets(db, entries, base, principal, project, stages, authored, limit):
+    candidates = {target for _, target, _ in authored}
+    for batch in record_batches(entries):
+        marks = ", ".join("?" for _ in batch)
+        candidates.update(source for source, _ in incoming_sources(db, batch, base, principal))
+        urls = db.execute(f"SELECT DISTINCT url FROM task_references WHERE task_id IN ({marks})", tuple(batch))
+        candidates.update(resolve_source_keys(db, {source_key(url, base) for url, in urls} - {None}, principal).values())
+        for source, target, _ in saved_edges(db, batch):
+            candidates.update((source, target))
+        for source, target in db.execute(f"""
+            SELECT source_id, entry_id FROM ({stages}) AS stage
+            WHERE source_id IN ({marks}) OR entry_id IN ({marks})
+        """, (*batch, *batch)):
+            candidates.update((source, target))
 
     scope, bindings = visible_scope(db, "tasks.project_prefix", principal, project)
     numbers = sorted(candidates - entries.keys())
@@ -419,9 +429,9 @@ def linked_tickets(db, entries, base, principal, project, stages, authored):
             {current}
             WHERE tasks.id IN ({marks}) AND NOT {maintained} AND {scope}
             ORDER BY tasks.id LIMIT ?
-        """, (*batch, knowledge.DECISION_TAG, *bindings, GLOBAL_TICKET_LIMIT + 1 - len(tickets))):
+        """, (*batch, knowledge.DECISION_TAG, *bindings, limit + 1 - len(tickets))):
             tickets[row["id"]] = row
-        if len(tickets) > GLOBAL_TICKET_LIMIT:
+        if len(tickets) > limit:
             break
     return tickets
 
@@ -432,7 +442,7 @@ def global_relationships(db, maintained, base, principal, *, project=None, publi
         return {"nodes": [], "edges": [], "truncated": False}
     stages = knowledge.stage_rows(db)
     authored = content_edges(db, entries.values(), base, principal, public_reader=public_reader)
-    tickets = linked_tickets(db, entries, base, principal, project, stages, authored)
+    tickets = linked_tickets(db, entries, base, principal, project, stages, authored, GLOBAL_TICKET_LIMIT)
     records = {**entries, **dict(list(tickets.items())[:GLOBAL_TICKET_LIMIT])}
     visible = {number: node(row, base, maintained=number in entries) for number, row in records.items()}
     more_entries = len(maintained) > GLOBAL_KNOWLEDGE_LIMIT
@@ -441,4 +451,29 @@ def global_relationships(db, maintained, base, principal, *, project=None, publi
         "edges": render_edges(visible, selected_edges(db, records, base, principal, stages) | authored),
         "truncated": more_entries or len(tickets) > GLOBAL_TICKET_LIMIT,
         **({"next_before": str(maintained[GLOBAL_KNOWLEDGE_LIMIT - 1]["event_id"])} if more_entries else {}),
+    }
+
+
+def progressive_graph(db, maintained, base, principal, *, project, public_reader, offset):
+    """Send Knowledge first, then tickets by ID. Emit each edge with its later endpoint."""
+    end = offset + GLOBAL_KNOWLEDGE_LIMIT
+    records = {row["id"]: row for row in maintained[:end]}
+    stages = knowledge.stage_rows(db)
+    authored = content_edges(db, records.values(), base, principal, public_reader=public_reader)
+    more = len(maintained) > end
+    entry_count = len(records)
+    if records and not more:
+        room = end - entry_count
+        tickets = linked_tickets(db, records, base, principal, project, stages, authored, room)
+        more = len(tickets) > room
+        records.update(list(tickets.items())[:room])
+    fresh = set(list(records)[offset:])
+    visible = {number: node(row, base, maintained=index < entry_count)
+               for index, (number, row) in enumerate(records.items())}
+    edges = selected_edges(db, records, base, principal, stages) | authored
+    return {
+        "nodes": [item for number, item in visible.items() if number in fresh],
+        "edges": render_edges(visible, (edge for edge in edges if edge[0] in fresh or edge[1] in fresh)),
+        "truncated": more,
+        **({"next_cursor": str(end)} if more else {}),
     }
