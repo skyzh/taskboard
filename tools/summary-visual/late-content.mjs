@@ -146,14 +146,43 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await denied.waitFor()
     assert.equal(await personalRow.count(), 0)
     // Tab navigation moves focus to the destination heading after the route settles.
-    await page.locator("h1#reports:focus").waitFor()
-    await checkFocusAndOverflow(page.getByRole("heading", { name: "Watching", exact: true }))
+    await page.locator('h1#reports:focus').waitFor()
+    await checkFocusAndOverflow(page.getByRole('heading', { name: 'Watching', exact: true }))
     watchingSummary.release()
     await page.locator('.reports-summary').getByRole('button', { name: 'Retry', exact: true }).waitFor()
     assert.equal(await personalRow.count(), 0)
   } finally {
     await teamSummary.clear()
     await watchingSummary.clear()
+    await page.unroute(needsRoute)
+  }
+
+  // Direct entry has no previous Team denial to carry across the tab change.
+  const direct = await holdResponse(page, '/reports', noAccess, { view: 'watching' })
+  const directFyi = { ...needsResponse.json.items[0], intent: 'fyi', detail: 'A personal update' }
+  await page.route(needsRoute, route => route.fulfill({ json: { items: [directFyi], next_cursor: null } }))
+  try {
+    const personal = page.getByRole('link', { name: /A personal update/ })
+    await visit(reports + '&view=watching')
+    await direct.received
+    await personal.waitFor()
+    direct.release()
+    const retry = page.locator('.reports-summary').getByRole('button', { name: 'Retry', exact: true })
+    await retry.waitFor()
+    assert.equal(await personal.count(), 0)
+    const restored = await holdResponse(page, '/reports', { json: { items: [], next_cursor: null } }, { view: 'watching' })
+    try {
+      await retry.click()
+      await restored.received
+      assert.equal(await personal.count(), 0)
+      restored.release()
+      await personal.waitFor()
+      await page.getByText('Watch a person, DRI, ticket, or goal to see updates here.').waitFor()
+    } finally {
+      await restored.clear()
+    }
+  } finally {
+    await direct.clear()
     await page.unroute(needsRoute)
   }
 

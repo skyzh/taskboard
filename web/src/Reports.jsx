@@ -631,7 +631,7 @@ function TeamAsksSection({ project, revision, returnFocus }) {
 
 function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked }) {
   const watching = view === 'watching'
-  const showNeedsYou = Boolean(viewer && !watching)
+  const showNeedsYou = Boolean(viewer && (!watching || sharedRequests))
   const [accessAttempt, checkAccess] = useState(0)
   const [accessFailure, setAccessFailure] = useState(null)
   const localRequests = useReportPreview(project, revision, showNeedsYou && !team, JSON.stringify([viewer?.id, accessAttempt]))
