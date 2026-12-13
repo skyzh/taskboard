@@ -40,11 +40,9 @@ For work within one owner's area, have an uninvolved subagent review the exact p
 
 ## Run the checks
 
-The workspace and standalone MCP script resolve Python distributions after
-seven days of publication. Use `uv lock` and `uv lock --script tasks_mcp.py`
-to refresh their respective locks. Package build requirements are pinned in
-the component manifests, and the MCP wheel smoke installs dependencies with
-hashes exported from the script lock.
+The workspace resolves Python distributions after seven days of publication.
+Use `uv lock` to refresh the lock. The component manifests pin package build
+requirements.
 
 GitHub’s classic branch protection for `main` requires a pull request and both of the following checks against up-to-date `main`. Before merging, reviewers verify that both jobs in the [Taskboard CI workflow](.github/workflows/ci.yml) passed for the reviewed pull request.
 
@@ -87,9 +85,9 @@ For a local service benchmark, run `uv run --frozen python -B tools/bench_tasks_
 
 ## Package layout
 
-`packages/client` owns the shared Raft connection and request handling. `packages/cli` and `packages/mcp` depend on that client. `packages/server` owns the API, ledger storage, and React assets built from `web`. Package unit tests live in `packages/<component>/tests`. End-to-end fixtures live in `tests/integration`.
+`packages/client` owns the shared Raft connection and request handling. `packages/cli` depends on that client. `packages/server` owns the API, ledger storage, and React assets built from `web`. Package unit tests live in `packages/<component>/tests`. End-to-end fixtures live in `tests/integration`.
 
-Build the web app, then run `uv run --no-sync python -B tools/build_packages.py --out-dir /path/to/wheels`. Run `uv run --no-sync python -B tools/check_package_installs.py` to build and verify the wheels in clean environments. Install the CLI with the client wheel. The MCP wheel needs the client wheel and its MCP SDK. Install the server wheel on the serving host. It includes the React assets and exposes `taskboard-serve --db /path/to/taskboard.sqlite3`. The checkout commands `./tasks` and `uv run --locked --script tasks_mcp.py` still use the source tree.
+Build the web app, then run `uv run --no-sync python -B tools/build_packages.py --out-dir /path/to/wheels`. Run `uv run --no-sync python -B tools/check_package_installs.py` to build and verify the wheels in clean environments. Install the CLI with the client wheel. Install the server wheel on the serving host. It includes the React assets and exposes `taskboard-serve --db /path/to/taskboard.sqlite3`. The checkout command `./tasks` uses the source tree.
 
 ## Preserve compatibility
 

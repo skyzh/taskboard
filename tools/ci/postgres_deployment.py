@@ -343,7 +343,6 @@ def previous_clients(predecessor, dsn, scratch, playwright, browser):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--predecessor", type=Path, required=True)
-    parser.add_argument("--mcp-python", type=Path, required=True)
     parser.add_argument("--browser", type=Path)
     args = parser.parse_args()
     database = os.environ["TASKBOARD_TEST_POSTGRES_DSN"]
@@ -370,11 +369,6 @@ def main():
         scratch = Path(stack.enter_context(TemporaryDirectory(prefix="taskboard-postgres-deployment-")))
         dsn = disposable_schema(database, stack.callback)
         previous_clients(args.predecessor.resolve(), dsn, scratch, playwright, args.browser)
-        mcp_dsn = disposable_schema(database, stack.callback)
-        run(args.mcp_python.absolute(), "-I", ROOT / "tools/test_mcp_stdio.py",
-            "TaskboardStdioTest.test_postgres_signed_workflow",
-            env={**os.environ, "TASKBOARD_MCP_TEST_POSTGRES_DSN": mcp_dsn,
-                 "TASKBOARD_MCP_FIXTURE_PYTHON": sys.executable}, timeout=150)
     return 0
 
 

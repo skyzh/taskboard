@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 06:00–12:00 UTC · Goal contributions.** Both server versions use revision 0019 and the same Goal work rows. Use the Goal work action to link or unlink. Match read-only contributions by ticket pair across relationship and Goal views. A materialized Goal with no work stays empty even when older editor settings still list a ticket. No migration or schedule changes are needed.
 
+- **December 13, 06:00–12:00 UTC · MCP retirement.** Before upgrading, remove the Taskboard stdio launcher from your agent configuration. Switch to the [CLI or signed HTTP API](SETUP.md#migrate-from-the-stdio-adapter). Verify the expected account and board with `tasks context` and read a known ticket with `tasks show T-1` using your own ticket ID. Refresh the Taskboard skills. Existing ledgers and permissions are unchanged.
+
 - **December 13, 00:00–06:00 UTC · Ticket CLI.** Use the [web interface](SETUP.md) to explore Taskboard. After upgrading, ticket commands require a running server. Verify your connection with `tasks context`. Existing server databases and historical exports are preserved. [Update SQLite operator commands](../../tools/release/README.md#sqlite-operator-commands) before switching versions.
 
 - **December 13, 00:00–06:00 UTC · SQLite operators.** Before upgrading the CLI, [update the installed commands](../../tools/release/README.md#sqlite-operator-commands) for both timers, the release runner and the compatibility fixture. Verify both scheduled ticks and the next release receipt.
@@ -502,7 +504,7 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **Needs You sends across interfaces.** Use `assign-human` for a blocking Decision or `raise-attention` for a nonblocking request. MCP exposes both actions. Upgrade the board and clients together, and reconnect MCP to discover the tools. [Sending guide](INTERFACE-PARITY.md#send-a-needs-you-ask)
 
-- **Project coordination channel in MCP.** Update and reconnect the adapter to use `taskboard_raft_channel`. Project managers can read the same channel setting as in the signed CLI. [MCP tool guide](MCP.md#available-tools)
+- **Project coordination channel in MCP.** Update and reconnect the adapter to use `taskboard_raft_channel`. Project managers can read the same channel setting as in the signed CLI. [Migration steps](SETUP.md#migrate-from-the-stdio-adapter)
 
 - **Seven-day human sign-in.** New human sessions in fixed-server durable mode last up to seven days. Existing sessions keep their expiry and continue to use live checks and sign-out. [Session policy](SHARED-BOARD.md#enable-durable-human-browser-sessions)
 
@@ -524,11 +526,11 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **Dependency publication age.** Refresh Python and npm locks with the seven-day resolver cutoff. The checked-in locks include the standalone MCP client and visual CI tooling. Use uv 0.13.9 or later for Python and npm 11 with `min-release-age` for npm lock refreshes. [Build from source](SETUP.md#build-from-source)
 
-- **Project writing guidance in MCP.** Update and reconnect the MCP adapter to call `taskboard_field_guidance`. It reads the same effective project wording, field locations, and examples as the signed CLI. [MCP tool guide](MCP.md#available-tools)
+- **Project writing guidance in MCP.** Update and reconnect the MCP adapter to call `taskboard_field_guidance`. It reads the same effective project wording, field locations, and examples as the signed CLI. [Migration steps](SETUP.md#migrate-from-the-stdio-adapter)
 
 - **Project discovery.** The shared CLI and MCP can list the projects and default already shown by the HTTP API. Upgrade the board, then update your CLI or MCP adapter to use `tasks projects` or `taskboard_projects`. [Interface inventory](INTERFACE-PARITY.md)
 
-- **Ticket tools in MCP.** Update the adapter and reconnect it to create tickets, correct details, record Activity with evidence, and page through a ticket's Activity. Existing CLI and HTTP clients keep their current permissions and behavior. [MCP tool guide](MCP.md#available-tools)
+- **Ticket tools in MCP.** Update the adapter and reconnect it to create tickets, correct details, record Activity with evidence, and page through a ticket's Activity. Existing CLI and HTTP clients keep their current permissions and behavior. [Migration steps](SETUP.md#migrate-from-the-stdio-adapter)
 
 - **Signed agent usage.** A fixed Raft board can read a daily opt-in aggregate with measured tokens, an optional publisher-supplied cost estimate, and elapsed Taskboard worker time with coverage. [Configure the snapshot](SHARED-BOARD.md#show-approved-daily-agent-usage)
 

@@ -222,20 +222,13 @@ jobs:
           python3 -B tools/release/web_dependencies.py "$predecessor/web" build
           web/node_modules/.bin/playwright install --with-deps --only-shell chromium
 
-      - name: Install the locked MCP client SDK
-        if: matrix.suite == 'deployment'
-        run: |
-          uv export --locked --script tasks_mcp.py --output-file "$RUNNER_TEMP/taskboard-mcp-requirements.txt"
-          uv venv --python .venv/bin/python "$RUNNER_TEMP/taskboard-mcp"
-          uv pip sync --require-hashes --python "$RUNNER_TEMP/taskboard-mcp/bin/python" "$RUNNER_TEMP/taskboard-mcp-requirements.txt"
-
       - name: Replay PostgreSQL OIDC, attachments and mounted clients
         if: matrix.suite == 'deployment'
         env:
           TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
         run: |
           env PYTHONPATH=. uv run --no-sync python -B -W error::ResourceWarning tools/ci/postgres_deployment.py \
-            --predecessor "$RUNNER_TEMP/taskboard-predecessor" --mcp-python "$RUNNER_TEMP/taskboard-mcp/bin/python"
+            --predecessor "$RUNNER_TEMP/taskboard-predecessor"
 
       - name: Replay the PostgreSQL server command through a database restart
         if: matrix.suite == 'deployment'

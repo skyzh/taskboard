@@ -1,12 +1,10 @@
-"""Verify clean client, CLI, MCP and server wheel installs with synthetic inputs."""
+"""Verify clean client, CLI and server wheel installs with synthetic inputs."""
 
-from collections import defaultdict
-from contextlib import closing, suppress
+from contextlib import closing
 import json
 import os
 import re
 from pathlib import Path
-import signal
 import socket
 import sqlite3
 import subprocess
@@ -28,44 +26,6 @@ def wheel(directory, component):
     return next(directory.glob(f"taskboard_{component}-*.whl"))
 
 
-def stop_installed_stdio(process_id):
-    def stop_group(group):
-        with suppress(ProcessLookupError):
-            os.killpg(group, signal.SIGKILL)
-
-    try:
-        # Freeze the workers before finding the sessions opened by the MCP SDK.
-        with suppress(ProcessLookupError):
-            os.killpg(process_id, signal.SIGSTOP)
-        snapshot = subprocess.check_output(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="],
-                                           text=True, timeout=2)
-        children = defaultdict(list)
-        for row in snapshot.splitlines():
-            pid, parent, group = map(int, row.split())
-            children[parent].append((pid, group))
-        descendants = list(children[process_id])
-        for pid, group in descendants:
-            descendants.extend(children[pid])
-            if pid == group:
-                stop_group(group)
-    finally:
-        stop_group(process_id)
-
-
-def check_installed_stdio(command, *, cwd, environment, timeout=300):
-    started = monotonic()
-    # Give the wrapper, test groups and their fixture processes one deadline.
-    with subprocess.Popen(command, cwd=cwd, env=environment, start_new_session=True) as process:
-        try:
-            status = process.wait(timeout=timeout)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
-            stop_installed_stdio(process.pid)
-            raise
-    if status:
-        raise subprocess.CalledProcessError(status, command)
-    print(f"Installed MCP replay finished in {monotonic() - started:.3f}s.", flush=True)
-
-
 def check(directory):
     wheels = directory / "wheels"
     build(wheels)
@@ -85,7 +45,7 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
     fixture_env = {**environment, "PATH": os.pathsep.join((str(shim), environment["PATH"])),
                    "TASKS_RAFT_SERVICE": "fixture-board"}
 
-    def install(name, components, *, locked_server=False, locked_mcp=False):
+    def install(name, components, *, locked_server=False):
         venv = directory / name
         if locked_server:
             run(["uv", "sync", "--locked", "--no-dev", "--python", sys.executable],
@@ -93,16 +53,8 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
         else:
             run(["uv", "venv", "--python", sys.executable, venv], cwd=directory, environment=environment)
         executable = venv / "bin" / "python"
-        if locked_mcp:
-            requirements = directory / "mcp-requirements.txt"
-            run(["uv", "export", "--locked", "--script", ROOT / "tasks_mcp.py", "--output-file", requirements],
-                cwd=ROOT, environment=environment)
-            run(["uv", "pip", "sync", "--require-hashes", "--python", executable, requirements],
-                cwd=directory, environment=environment)
         run(["uv", "pip", "install", "--python", executable, "--no-deps", "--no-index",
              *(wheel(wheels, component) for component in components)], cwd=directory, environment=environment)
-        if locked_mcp:
-            run(["uv", "pip", "check", "--python", executable], cwd=directory, environment=environment)
         return venv / "bin"
 
     client = install("client", ("client",))
@@ -121,20 +73,7 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
     assert not (directory / "unused.sqlite3").exists()
     run([cli / "python", "-I", "-c", "import importlib.util; assert importlib.util.find_spec('tasks_core') is None"],
         cwd=directory, environment=environment)
-    mcp = install("mcp", ("client", "mcp"), locked_mcp=True)
-    run([mcp / "taskboard-mcp"], cwd=directory, environment=fixture_env, input="", text=True, capture_output=True)
-    run([mcp / "python", "-I", ROOT / "packages/mcp/tests/test_installed_mcp.py"],
-        cwd=directory, environment=fixture_env)
-    run([mcp / "python", "-I", "-c", "import importlib.util; assert importlib.util.find_spec('taskboard_cli') is None"],
-        cwd=directory, environment=environment)
-
     server = install("server", ("client", "server"), locked_server=True)
-    run([mcp / "python", "-I", ROOT / "tools/test_mcp_stdio_timeout.py"], cwd=directory, environment=environment)
-    check_installed_stdio(
-        [mcp / "python", "-I", ROOT / "tools/test_mcp_stdio.py", "--two-workers"], cwd=directory,
-        environment={**environment, "TASKBOARD_MCP_FIXTURE_PYTHON": str(server / "python"),
-                     "TASKBOARD_MCP_FIXTURE_ENTRYPOINT": str(mcp / "taskboard-mcp")},
-    )
     database = directory / "preview.sqlite3"
     # Seed a pre-service ledger using only modules from the installed server wheel.
     run([server / "python", "-I", "-c", """
@@ -201,4 +140,4 @@ with sqlite3.connect(sys.argv[1]) as ledger:
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="taskboard-package-proof-") as temporary:
         check(Path(temporary))
-    print("Four clean installs passed. The installed server served React and the preserved SQLite ticket.")
+    print("Three clean installs passed. The installed server served React and the preserved SQLite ticket.")

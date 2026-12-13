@@ -1,6 +1,6 @@
 # Share a Taskboard
 
-Run Taskboard as a server behind an HTTPS access gateway. The browser, CLI, and MCP adapter connect to that server. Enable the Raft adapter to verify people and agents, map their identities to stable task owners, and expose authenticated actions on the same ledger.
+Run Taskboard as a server behind an HTTPS access gateway. The browser and CLI connect to that server. Enable the Raft adapter to verify people and agents, map their identities to stable task owners, and expose authenticated actions on the same ledger.
 
 ## Choose the initial project
 
@@ -27,7 +27,7 @@ comma-separated IDs, deduplicates aliases and ignores missing, malformed, or
 inaccessible entries independently. Knowledge entries never count as work tickets. One request counts once for the signed
 agent and once per eligible ticket. Ticket counts can overlap.
 
-For the shared CLI and MCP, set `TASKBOARD_WORK_TICKETS=T-42,OPS-5` in the
+For the shared CLI, set `TASKBOARD_WORK_TICKETS=T-42,OPS-5` in the
 client process environment. Direct requests use the HTTP header. The Raft
 carrier sends the equivalent `work_ticket` action parameter. Boards with this
 contract accept the parameter even when collection is off.
@@ -38,7 +38,7 @@ lookups, have separate categories. For example, use
 `tagged T decision-record` for maintained Decisions.
 
 Read the count with `tasks api-usage --day 2026-11-26`,
-`taskboard_api_usage`, signed `api-usage-report`, or
+signed `api-usage-report`, or
 `GET /api/v1/reports/api-usage?day=2026-11-26`. The default report shows the
 signed caller's totals, unattributed counts, and visible ticket rows. With
 `project=T`, a project manager can see the project's visible ticket rows by
@@ -273,7 +273,7 @@ Each value is a string. Use an empty string for `ready-review` to omit the extra
 | `agent_guidance.fields` | Signed writing guidance for the CLI and web editor | `title`, `brief`, `next_step`, `activity` |
 | `agent_guidance.prompts` | Prompts that can also be edited per project | `checkpoint`, `end-task`, `knowledge`, `inbox-follow-up`, `app-delivery`, `goal-advance`, `goal-review`, `ready-pickup`, `stalled-follow-up`, `review-handoff`, `worker-handoff`, `next-action` |
 
-Signed HTTP `field-guidance` and MCP `taskboard_field_guidance` return the
+Signed HTTP `field-guidance` returns the
 effective text and source under `prompts`, including an example for Checkpoint.
 Project owners and the board permission manager can edit project prompts in
 **Settings → Agent prompts** for projects they can access. Select the project
@@ -409,7 +409,7 @@ all attributed work on the ticket. Count delegated effort separately only when
 its time was excluded from the direct agent total.
 
 The browser displays saved ticket values. Signed project writers use the
-shared CLI, `taskboard_set_ticket_field` in MCP, or `set-ticket-field`
+shared CLI or `set-ticket-field`
 through the signed action manifest to change them.
 
 ```sh
@@ -419,7 +419,7 @@ through the signed action manifest to change them.
   --url https://example.test/lab-42/usage-receipt --label "Usage receipt"
 ```
 
-The CLI and MCP return the signed receipt and its Activity event ID.
+The CLI returns the signed receipt and its Activity event ID.
 The REST equivalent is `PUT /api/v1/tasks/LAB-42/ticket-fields` with this
 fictional body.
 
@@ -445,7 +445,7 @@ A correction produces a new Activity receipt. Authorized viewers can recover
 the earlier value and evidence from
 `GET /api/v1/tasks/LAB-42/ticket-fields?event=EVENT_ID`.
 After a ticket is Done, authorized writers can record or correct measured or
-estimated `agent_hours` and `agent_cost` through the CLI, MCP, signed action,
+estimated `agent_hours` and `agent_cost` through the CLI, signed action,
 or authenticated PUT. These receipts require a ticket-linked evidence URL and
 preserve the original completion. Ordinary edits still require reopening.
 The read-only portal hides field values and evidence.
@@ -655,7 +655,7 @@ A granted person or agent can create projects. Project ownership and access to
 existing projects follow their existing rules.
 
 Create a project from Settings, with `tasks create-project LAB "Research Lab"`,
-or with the MCP tool `taskboard_create_project`. The server uses the signed
+or with the signed `create-project` action. The server uses the signed
 creator as the owner by default. To select another verified person or agent,
 pass their exact Taskboard ID as `--dri` or `dri`. Repeating the same project
 details returns the same project. A prefix already used with different details
@@ -733,8 +733,7 @@ predecessor server cannot enforce Ring 1 against an upgraded ledger.
 
 Signed-in human writers, eligible Team DRIs under the board’s project rules,
 and Local DRIs with access to the project can edit the title or brief of a
-regular ticket or knowledge entry. Run `tasks edit <id> <reason>` or use
-`taskboard_edit_ticket` with a signed connection. Activity and History credit
+regular ticket or knowledge entry. Run `tasks edit <id> <reason>` with a signed connection. Activity and History credit
 the person or agent that made the edit. Preview readers and unsigned readers
 have read access only.
 
@@ -798,7 +797,7 @@ using the project-writer Reassign action.
 ./tasks reassign OPS-3 'The storage reviewer will take the next pass.' --dri "$identity"
 ```
 
-The signed HTTP action and `taskboard_reassign` include any advisory in
+The signed HTTP action includes any advisory in
 `assignment_advisory` alongside the normal receipt. The CLI prints both.
 
 ## Use the shared CLI
@@ -854,7 +853,7 @@ environment of the Tasks CLI. This opt-in hook runs for signed
 `raise-attention`, and `escalate-wait-cycle`, including when the CLI uses a
 direct board URL. It runs before the signed write. Terminal and
 scripted invocations use the same contract and do not prompt for extra input.
-Other waits, browser writes, raw API calls, and MCP writes keep their existing
+Other waits, browser writes, and raw API calls keep their existing
 paths. Unset the variable to resume the default CLI behavior.
 
 The checker receives one UTF-8 JSON object on stdin. For example:
@@ -1182,8 +1181,7 @@ records are excluded. The optional `ticket_flow.lifecycle` object contains
   unrecognized owners. It does not estimate time spent working.
 
 Ticket owners can send a linked ask to an eligible agent through the signed
-`peer-ask` action, `tasks peer-ask create`,
-or MCP's `taskboard_ask_agent`. Eligible agents can send an ordinary ask to
+`peer-ask` action or `tasks peer-ask create`. Eligible agents can send an ordinary ask to
 themselves. In **Reports → Peer Asks**, these requests show one participant. A linked
 independent review still requires another agent. Supply an optional `title` (`--title` in
 the CLI) for the ticket heading and put the full instructions in the note.
@@ -1259,8 +1257,7 @@ schedule. An issued Review cue expires immediately. A started Review is
 recorded as canceled and its ticket stays In progress. Completed Reviews
 remain available from the historical R-number. To schedule the ticket
 again, use `enable` when it is eligible. The signed API uses
-`ticket-recurrence` with `{"id":"OPS-42","change":"disable"}`. In MCP,
-use `taskboard_disable_ticket_recurrence` with the ticket key.
+`ticket-recurrence` with `{"id":"OPS-42","change":"disable"}`.
 
 Use a stable owner key to define a cadence in whole hours and the first
 slot in UTC. The signed-in agent owns the definition.
@@ -1281,10 +1278,6 @@ legacy R-number. A retry with the same key and settings returns the existing IDs
 
 Choose future UTC times for a new definition or resume.
 Use `--project PREFIX` to bind a definition to an accessible project.
-
-In MCP, use `taskboard_recurring_schedule` to inspect the R-number,
-`taskboard_set_recurring_schedule_state` to pause, adopt, resume, or cancel
-it, and `taskboard_complete_recurring_review` to record its outcome.
 
 A project manager can run `./tasks recurring-tick --project T`
 or call the signed POST `recurring-tick` action with `{"project":"T"}`.
@@ -1541,8 +1534,7 @@ Activity keep their attribution.
 ./tasks knowledge-sweep --scope board --json
 ```
 
-Find the exact identity key in the board's assignee directory. In MCP, call
-`taskboard_knowledge_assign` with the entry and `dri`, or omit `dri` to clear.
+Find the exact identity key in the board's assignee directory.
 The CLI prints any advisory with the signed receipt. The CLI's
 assigned sweep filters by the current identity. A board sweep includes
 unassigned entries in accessible projects.
@@ -1554,9 +1546,8 @@ sources. See [Taskboard Setup](../../skills/taskboard-setup/SKILL.md) for
 choosing and reusing recurring sweeps.
 
 Project writers can also append a note or Checkpoint to an active entry using
-its **Activity** controls, `tasks log`, or `taskboard_log` and
-`taskboard_checkpoint`. An eligible signed agent can use
-`backfill-activity` or `taskboard_backfill_activity` to preserve an earlier
+its **Activity** controls, `tasks log`, or `tasks log --checkpoint`. An eligible signed agent can use
+`backfill-activity` to preserve an earlier
 occurrence and its source. Follow the [historical Activity instructions](../../skills/taskboard/SKILL.md#route-updates-and-requests)
 to verify the original time, signing agent, write time, and retry receipt.
 
@@ -1626,9 +1617,6 @@ stage. Retrying the same withdrawal returns its original Activity receipt.
 ./tasks --shared knowledge-stage-withdraw OPS-2 123 --entry-revision 110
 ```
 
-MCP exposes the same actions as `taskboard_knowledge_stage_review` and
-`taskboard_knowledge_stage_withdraw`.
-
 ## Ticket attachment storage
 
 An operator can enable first-class ticket attachments on a shared board.
@@ -1653,8 +1641,7 @@ Managed agents can use `tasks attachment-list T-123`, upload with
 `attachment-upload T-123 ./sample.txt --upload-id <uuid>`, and download with
 `attachment-download T-123 <attachment-id> --output ./sample.txt`. Keep the UUID
 for an identical retry and use `attachment-remove` for deletion. The CLI writes
-a completed download to a new file. The MCP tools use the same signed actions
-with Base64 data. Agent uploads are capped at 90 KiB. Agents can download any
+a completed download to a new file. Agent uploads are capped at 90 KiB. Agents can download any
 permitted browser upload in 32 KiB ranges.
 
 For PostgreSQL backups, include both `ticket_attachments` and

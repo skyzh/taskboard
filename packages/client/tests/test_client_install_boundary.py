@@ -15,7 +15,7 @@ from taskboard_client import SharedBoard
 from taskboard_client.references import identifier
 assert SharedBoard("fixture").service == "fixture"
 assert identifier("course-4") == ("COURSE", 4)
-assert not {"taskboard_cli", "tasks_core", "tasks_service", "taskboard_mcp"} & sys.modules.keys()
+assert not {"taskboard_cli", "tasks_core", "tasks_service"} & sys.modules.keys()
 """, str(ROOT / "packages/client/src")],
             check=True, timeout=10,
         )

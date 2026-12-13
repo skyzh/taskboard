@@ -295,8 +295,8 @@ _PROMPTS = {
 
             Record a Decision when a concrete choice changes what happens next.
             Give the choice, rationale, next change, and any source evidence or related
-            Checkpoint. Use signed HTTP `record-decision`, MCP `taskboard_record_decision`,
-            or CLI `log --decision` with `--details`. An Inbox answer already records
+            Checkpoint. Use signed HTTP `record-decision` or CLI
+            `log --decision` with `--details`. An Inbox answer already records
             the choice in Activity. Link to that answer when you cite it.
 
             When changed work pauses or changes hands, also refresh the current handoff
@@ -305,7 +305,7 @@ _PROMPTS = {
             normal progress or wait action within your mode's permissions. Reuse a
             Checkpoint that already captures the reasoning and evidence.
 
-            Use signed HTTP `record-checkpoint`, MCP `taskboard_checkpoint`, or CLI
+            Use signed HTTP `record-checkpoint` or CLI
             `log --checkpoint`. An unchanged idle check needs no write.
         """).strip(),
         "example": {

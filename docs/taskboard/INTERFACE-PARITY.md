@@ -1,63 +1,63 @@
 # Taskboard interface inventory
 
-Taskboard has a browser HTTP API, signed Raft HTTP actions, a shared CLI, and an
-MCP adapter. The shared CLI and MCP use signed actions from a Raft agent or a
+Taskboard has a browser HTTP API, signed Raft HTTP actions, and a shared CLI.
+The shared CLI uses signed actions from a Raft agent or a
 browser-approved CLI connection. The CLI also has a direct HTTP command for
 supported API paths. The server checks the actor’s permission on each request.
 
-| Operation family | HTTP and signed actions | Shared CLI | MCP |
-| --- | --- | --- | --- |
-| Identity, queue, reviews, ticket detail | Session, task and queue endpoints, and signed context, owned and unassigned queue, reviews, detail, and next work | Context, list, reviews, `show` or `show --json`, next | Context, queues, reviews, ticket detail, `taskboard_next` |
-| Actionable Inbox guidance | Normal signed `my-next` can include `inbox_batch_guidance` when it offers actionable work. Selection and exact wake responses use the existing contract | `next` shows the primary item, optional batch guidance, and other actionable items when available | `taskboard_next` returns the signed response, including any batch guidance |
-| Project creation | `POST /api/v1/projects` and signed `create-project` | `create-project` | `taskboard_create_project` |
-| Project directory and project settings | Project list via `GET /api/v1/projects` and signed `list-projects`. Signed actions cover the coordination channel, Agent prompts and ticket field configuration. Summary links and Stamp status or retry use project Settings | `projects`, `raft-channel-show`, `raft-channel-set`, `field-guidance`, and `set-agent-prompt`. Project managers can use signed `configure-ticket-fields` for ticket field configuration | `taskboard_projects`, `taskboard_field_guidance`, and the manager-only coordination channel tools `taskboard_raft_channel` and `taskboard_set_raft_channel` |
-| Project access | Signed `project-owners` lists owners of visible projects. Candidate choices and `set-project-owner` edits require a project owner or the board permission manager. The same authorization applies to `ring1-members` and `set-ring1-member` on a visible Ring 1 project | `project-access` | `taskboard_project_access` and `taskboard_set_project_access` |
-| Project maintenance schedule | Signed `maintenance-show` and `maintenance-update`. The project manager can also update through `POST /api/v1/schedules/maintenance` | `maintenance-show` and `maintenance-update` | `taskboard_maintenance_schedule` and `taskboard_update_maintenance_schedule` |
-| Project watcher delivery settings | Browser `GET` and `PUT /api/v1/projects/PROJECT/watcher-config` and signed `project-watcher-config` read. Visible projects support reads and project managers can save through HTTP | `project-watcher-config PROJECT` returns the saved settings, revision and editability as JSON | `taskboard_project_watcher_config` |
-| Project extension health | Browser `GET /api/v1/projects/PROJECT/extension-health` and signed `project-extension-health` read the recorded state, last report time and accepted event count. The caller must be a manager of the visible project | `project-extension-health PROJECT` | `taskboard_project_extension_health` |
-| Ticket changes, lifecycle, and Activity | Create, edit, checklist, priority, ownership, close, tag, Activity, Start, progress, completion, wait, reminder, parking, blocker, and evidence links | Dedicated shared commands for these actions. `show` includes recent Activity. Browser ticket history has an HTTP read path | Create, edit, log Activity, page through Activity, Start, progress, and completion. Use the operation-specific tools below for ownership, priority, tags, waiting and other transitions |
-| Ticket priority | Signed `set-priority` sets `high`, `normal`, or `low` for an owned ticket | `priority <key> high\|normal\|low` | `taskboard_set_priority` |
-| Ticket ownership | Signed `change-ownership` supports reassignment with project write access and unassignment by project managers. Signed `handoff` transfers work with a next step | `reassign` prints any assignment advisory alongside the receipt. `unassign` and `transfer` keep their usual behavior | `taskboard_reassign` returns any `assignment_advisory` with its receipt. `taskboard_unassign` and `taskboard_transfer` remain separate actions |
-| Ticket tags | Signed `task-tag` adds or removes ordinary tags. Signed `tagged-tasks` lists visible matches within an explicit project | `tag <key> add\|remove <tag>` and `tagged <project> <tag>` | `taskboard_set_ticket_tag` and `taskboard_tagged_tickets`, with `limit` and `before` for paging |
-| Close work | Signed `close-task` closes unfinished work with a reason and optional related ticket | `close <key> <reason>` with optional `--related` | `taskboard_close` preserves the signed authorization, reason, and related ticket |
-| Ordinary ticket reminders | `PUT /api/v1/tasks/<key>/reminder` or signed `advance-task` with `transition: "remind"` | `remind --on`, `remind --until`, or `remind --clear` | `taskboard_set_ticket_reminder` with `change: "set"` and a date or exact timestamp, or `change: "clear"` |
-| Ticket Wait and Resume | Signed `advance-task` saves `wait` and `resume`, including exact reviewed commits and owner preparation. `confirm-blocker` verifies the current blocker | `wait` with `--blocked-by`, `--on`, or `--wait-attempt`. `resume` accepts `--review-wait`. `confirm-blocker` returns a verified wait to Ready | `taskboard_wait`, `taskboard_resume`, and `taskboard_confirm_blocker`. Supply the exact wait event and linked completion event when offered, or a verified result URL for an external or automation wait |
-| Independent wait verification | Signed `propose-wait`, `wait-verification`, `record-wait-verdict`, and `confirm-external-wait` preserve the exact attempt and evidence. The manager-only `set-wait-review-policy` is a separate signed action | `propose-wait`, `wait-verification`, `record-wait-verdict`, and `confirm-external-wait` return the signed JSON. Use `wait --wait-attempt` to commit | `taskboard_propose_wait`, `taskboard_wait_verification`, `taskboard_record_wait_verdict`, and `taskboard_confirm_external_wait`. Use `taskboard_wait` to commit |
-| Ordinary ticket parking | Signed `advance-task` with `transition: "park"` or `"unpark"`. Park accepts a time or dependency criteria and can acknowledge a pending dependency event | `park` and `unpark` | `taskboard_park` and `taskboard_unpark` |
-| Dependency readiness queue | Signed `my-readiness` pages through dependency changes for the signed owner. Team omission reads all visible projects. Local DRI omission uses its bound project | `readiness --project PROJECT` narrows the query | `taskboard_readiness` accepts an explicit project or All projects and supports cursor paging |
-| Project dependency graph | Browser `GET /api/v1/projects/PROJECT/dependency-edges` and signed `dependency-edges` read the current waiting dependencies of one visible project. The server applies source and target visibility | `dependency-edges PROJECT` | `taskboard_dependency_edges` with an explicit project |
-| Ticket dependency graph | Browser `GET /api/v1/tasks/TICKET/dependency-edges` reads current ticket and checklist edges involving that ticket. On a portal-enabled board, signed-out readers see public endpoints and edges. An edge points from the waiting ticket to its prerequisite and may cross visible projects | — | — |
-| Project resources and claim history | Browser Resources and signed `project-resources` and `resource-history` use the existing project and resource access rules | `project-resources PROJECT` and `resource-history PROJECT KEY` with optional `--limit` and `--before` | `taskboard_project_resources` and `taskboard_resource_history` |
-| Checklist edits and progress | Signed `edit-checklist` edits stable positions, including `skip` and `cancel`. `advance-task` accepts `steps`, `started`, and `checked` with the supported transitions | `checklist` edits steps, including `skip` and `cancel`. `start` and `update` accept `--checklist-step`, `--start-check`, and `--check`. `done` accepts `--check` | `taskboard_edit_checklist` edits steps, including `skip` and `cancel`. `taskboard_start` and `taskboard_update` accept `steps`, `started`, and `checked`. `taskboard_done` accepts `checked`. Read stable positions with `taskboard_ticket` |
-| Move a work ticket | `POST /api/v1/tasks/<key>/project` and signed `move-task` | `move-task <key> <project>` returns the signed JSON | `taskboard_move_ticket` |
-| Send a Needs You ask | `POST /api/v1/tasks/<key>/needs-you`, signed `advance-task` with `assign-human`, and `raise-attention` | `assign-human` and `raise-attention` | `taskboard_assign_human` and `taskboard_raise_attention` |
-| Cancel a Question or FYI you sent | Signed `cancel-attention` with the ticket and exact request ID | `cancel-attention` | `taskboard_cancel_attention` |
-| Peer requests, reviews, workers, and notifications | Linked peer asks, handoff, review queues, delegation, worker transitions and checkpoints, Inbox and notification logs/preferences | Peer asks, transfer, review queues, worker commands, and next work. Recipients use HTTP to answer or handle asks and edit notification preferences | Assigned review queue, delegation, worker transitions and checkpoint read/write |
-| Worker run handoff | Signed `worker-handoff` records Start, Report, Collect and Stop for an exact run | `worker-start`, `worker-report`, `worker-collect`, and `worker-stop` | `taskboard_start_worker`, `taskboard_report_worker`, `taskboard_collect_worker`, and `taskboard_stop_worker`. Read the saved run on the ticket before retrying an uncertain write |
-| Ticket follows and watched Activity | Signed `watch-task` and `my-watches` use the caller's own watches and current ticket visibility | `watch`, `unwatch`, and `watched`. Team `watched` reads all accessible projects. A Local DRI reads its registered project | `taskboard_set_ticket_watch` and `taskboard_watched_activity`. Omit `project` and `scope` for the Team board's default project or the Local DRI's registered project. Use `scope="all"` to match Team CLI scope, or pass an explicit `project` |
-| My activity | Browser `GET /api/v1/my-activity` and signed `my-activity` read the caller's owned and followed tickets and related source errors | `my-activity` returns one JSON page. Use `--project` or `--scope all` to select scope and `--before` to continue | `taskboard_my_activity` uses the same project scope and cursor. Both clients preserve the signed default project when scope is omitted |
-| Search, Knowledge, and sources | Ticket and Activity search, task suggestions, sources, Knowledge search/areas, creation, placement, staging and reconciliation | Search, tags, Knowledge areas and writes, and source/reference linking. Suggestions, standalone provider fetch, and some separate read shapes use HTTP | Explicit project ticket search via `taskboard_search_tickets`. Use `taskboard_search_results` with `type="activity"` and `taskboard_search_result` for historical Activity. MCP also supports source references, ticket detail, Knowledge areas and sweep, `taskboard_knowledge_stage` and `taskboard_knowledge_reconcile` |
-| Maintain Knowledge as a project writer | Signed `record-activity`, `record-checkpoint`, `knowledge-assign`, `knowledge-place`, `knowledge-stage-reconcile`, and `knowledge-reconcile`. Historical `backfill-activity` also requires an eligible signed agent session | `log`, `log --checkpoint`, `knowledge-assign`, `knowledge-place`, `knowledge-reconcile`, and `backfill-activity`. Assignment and placement print any advisory with the receipt. Use signed `api` for exact `knowledge-stage-reconcile` | `taskboard_log`, `taskboard_checkpoint`, `taskboard_backfill_activity`, `taskboard_knowledge_assign`, and `taskboard_knowledge_reconcile`. Use signed HTTP for placement and exact stage application |
-| Withdraw a Knowledge proposal | Signed `knowledge-stage-review` and `knowledge-stage-withdraw` | `knowledge-stage-review` and `knowledge-stage-withdraw` | `taskboard_knowledge_stage_review` and `taskboard_knowledge_stage_withdraw` |
-| Goals, schedules, and wake | Goal activity and current goals, review times and eligible cues, idle offers, recurring definitions, and wake subscriptions | Goals, goal review time, recurring and wake subscription commands. Runner cue actions use signed HTTP | Goals, `taskboard_goal_occurrences`, owned recurring definitions, managed maintenance schedules, and wake subscriptions |
-| Own wake subscriptions | Signed `my-wake-subscriptions` and `set-wake-subscription` read and update your subscription to one project wake event | `wake-subscriptions`, `wake-subscribe`, and `wake-unsubscribe` | `taskboard_wake_subscriptions` and `taskboard_set_wake_subscription` with an explicit event type and enabled value. Omit the project for the signed default |
-| Typed Goal runs | Signed `goal-outcome` accepts `ticket` and returns the exact run key. Send that `ticket` and `key` to `start-goal-run` or `complete-goal-run` as the Goal owner | `start-goal-run --ticket T-ID RUN` and `complete-goal-run --ticket T-ID RUN NOTE` return signed JSON. Historical G-ID arguments also work | `taskboard_start_goal_run` and `taskboard_complete_goal_run` accept `ticket` and `key`. Ticket-based Explore and Review occurrences keep their own action |
-| Goal owner transfer | Signed `transfer-goal-owner` takes one of `ticket` and `goal_id` plus `owner`, `expected_owner`, and `note`. Browser POST uses `/api/v1/tasks/<ticket>/goal/ownership` or `/api/v1/goals/<goal_id>/ownership` | `transfer-goal-owner --ticket T-ID --owner NEW_ID --expected-owner CURRENT_ID NOTE` returns signed JSON. Historical G-ID arguments also work | `taskboard_transfer_goal_owner` accepts the same fields. Read the current `owner` with `taskboard_goal_outcome`. |
-| Goal work links | Signed `change-goal-work` takes `goal_ticket` for the Goal and `ticket` for the contributing work. The Goal owner or project manager can `link` or `unlink` work in the same project | `change-goal-work --goal-ticket T-ID link WORK-TICKET` or `unlink WORK-TICKET`. Historical G-ID arguments also work | `taskboard_change_goal_work` accepts `goal_ticket`, `ticket`, and `change` |
-| Goal work setup | Goal detail shows the saved schedule and stop condition. Use the signed CLI or MCP to change them. | `save-goal-work-setup --ticket T-ID` accepts `--stopping-criterion` or `--clear-stopping-criterion`. Read back with `goal-outcome --ticket T-ID`. | `taskboard_save_goal_work_setup` accepts `stopping_criterion` or `clear_stopping_criterion=true`. Read back with `taskboard_goal_outcome`. [Idle Advance setup](AGENT-STARTUP.md#configure-idle-advance) |
-| Initial Goal schedule mode | Fresh browser Goal forms default to **Advance and Review**. Signed `save-goal` accepts `initial_advance=with_review` or `initial_advance=review_only` when creating a Goal. Requests that omit it keep their legacy behavior. | `save-goal` selects Advance with Review for new Goals. Use `--review-only` to choose Review only. | `taskboard_save_standing_goal` selects Advance with Review for a new standing Goal unless `review_only=true` or explicit idle exploration is supplied. |
-| Typed Goal schedules | Browser POST and PATCH under `/api/v1/tasks/<ticket>/goal/schedules` and signed `save-goal-schedule` with `ticket` use the same Goal owner or project-manager rules | `save-goal-schedule --ticket T-ID` takes the full schedule. Omit `--schedule-id` to create, or supply the exact ID to replace, pause, or cancel. Read `goal-outcome --ticket T-ID` before retrying an uncertain create. Historical G-ID arguments also work | `taskboard_save_goal_schedule` and `taskboard_goal_outcome` accept `ticket` |
-| Final Goal report and review clock handoff | Signed `request-goal-final-decision` takes the Goal `ticket`, exact Review `key`, completed event ID, and human recipient. Signed `handoff-review-clock` accepts `ticket` for the destination Goal and preserves the same review digest | Use signed `api` with the action path, `--method POST`, and `--data-file` | Use the corresponding signed HTTP action |
-| Create ordinary recurrence | Signed `recurring-add` creates a standalone definition. Signed `ticket-recurrence` or `POST /api/v1/tasks/<key>/recurrence` with `change: "enable"` reuses an owned ticket | `recurring-add` or `ticket-recurrence <key> enable` | `taskboard_create_recurring_schedule` or `taskboard_enable_ticket_recurrence` |
-| Resume an ordinary ticket recurrence | Signed `ticket-recurrence` with `change="resume"` accepts the next UTC slot and optional replacement cadence | `ticket-recurrence <key> resume` with `--next-at` and optional `--cadence-hours` | `taskboard_resume_ticket_recurrence` |
-| Return a recurring ticket to ordinary work | Signed `ticket-recurrence` with `change="disable"` retires the exact schedule while keeping its history | `ticket-recurrence <key> disable` | `taskboard_disable_ticket_recurrence` |
-| List your due date-only ticket reminders | Browser `/api/v1/notifications/task-reminders` and signed `my-task-reminders` use the same owned rows, Pacific date and pagination | `reminder-list` returns one JSON page with `next_cursor` | `taskboard_due_ticket_reminders` uses the signed project default or explicit project scope |
-| Discover your recurring definitions | Signed `my-recurring-schedules` pages through the current actor's recurring definitions. The browser has its separately scoped Schedules view | `recurring-list` returns one JSON page with `next_cursor` | `taskboard_recurring_schedules` uses the signed project default or explicit project scope |
-| Reports Summary and Stats runtime coverage | Signed `reports-summary` and `stats-runtime-coverage` preserve the caller's project scope and visibility | `reports-summary` and `stats-runtime-coverage` | `taskboard_reports_summary` and `taskboard_stats_runtime_coverage` |
-| Ticket worker runs and sent requests | Signed `task` includes scoped worker records. Signed `my-sent-requests` reads the sender's requests on one ticket | `workers T-42` shows reports and dispositions. `sent-requests T-42` reads your sent requests | `taskboard_ticket` includes worker records. `taskboard_sent_requests` reads your sent requests |
-| Other progress views | Full Reports, outcomes and days, overview, project and assignee activity, and release state use the corresponding browser or operator read | Use the documented HTTP or operator read path for these views | Use the documented HTTP or operator read path for these views |
-| Account and project creation grants | Signed profile writes, avatar uploads, publishing instructions, Local DRI registration and watcher state, and private account usage have scoped HTTP routes. Board-level project-creation grants use browser Settings | Browser approval and logout, private instructions read, Local DRI selection, and direct HTTP for supported selected actions | Context and project creation. Use browser Settings for connection approval and board-level project-creation grants |
-| Deployment and maintenance execution | Health, build and revision readback, deployment/merge queue reads, and configured signed snapshot intake | Server startup, backup and import, recurring ticks, release and notification receipt imports, legacy profile/ownership setup, and OpenID Connect admission run on the operator’s machine | Host operations stay with the operator |
+| Operation family | HTTP and signed actions | Shared CLI |
+| --- | --- | --- |
+| Identity, queue, reviews, ticket detail | Session, task and queue endpoints, and signed context, owned and unassigned queue, reviews, detail, and next work | Context, list, reviews, `show` or `show --json`, next |
+| Actionable Inbox guidance | Normal signed `my-next` can include `inbox_batch_guidance` when it offers actionable work. Selection and exact wake responses use the existing contract | `next` shows the primary item, optional batch guidance, and other actionable items when available |
+| Project creation | `POST /api/v1/projects` and signed `create-project` | `create-project` |
+| Project directory and project settings | Project list via `GET /api/v1/projects` and signed `list-projects`. Signed actions cover the coordination channel, Agent prompts and ticket field configuration. Summary links and Stamp status or retry use project Settings | `projects`, `raft-channel-show`, `raft-channel-set`, `field-guidance`, and `set-agent-prompt`. Project managers can use signed `configure-ticket-fields` for ticket field configuration |
+| Project access | Signed `project-owners` lists owners of visible projects. Candidate choices and `set-project-owner` edits require a project owner or the board permission manager. The same authorization applies to `ring1-members` and `set-ring1-member` on a visible Ring 1 project | `project-access` |
+| Project maintenance schedule | Signed `maintenance-show` and `maintenance-update`. The project manager can also update through `POST /api/v1/schedules/maintenance` | `maintenance-show` and `maintenance-update` |
+| Project watcher delivery settings | Browser `GET` and `PUT /api/v1/projects/PROJECT/watcher-config` and signed `project-watcher-config` read. Visible projects support reads and project managers can save through HTTP | `project-watcher-config PROJECT` returns the saved settings, revision and editability as JSON |
+| Project extension health | Browser `GET /api/v1/projects/PROJECT/extension-health` and signed `project-extension-health` read the recorded state, last report time and accepted event count. The caller must be a manager of the visible project | `project-extension-health PROJECT` |
+| Ticket changes, lifecycle, and Activity | Create, edit, checklist, priority, ownership, close, tag, Activity, Start, progress, completion, wait, reminder, parking, blocker, and evidence links | Dedicated shared commands for these actions. `show` includes recent Activity. Browser ticket history has an HTTP read path |
+| Ticket priority | Signed `set-priority` sets `high`, `normal`, or `low` for an owned ticket | `priority <key> high\|normal\|low` |
+| Ticket ownership | Signed `change-ownership` supports reassignment with project write access and unassignment by project managers. Signed `handoff` transfers work with a next step | `reassign` prints any assignment advisory alongside the receipt. `unassign` and `transfer` keep their usual behavior |
+| Ticket tags | Signed `task-tag` adds or removes ordinary tags. Signed `tagged-tasks` lists visible matches within an explicit project | `tag <key> add\|remove <tag>` and `tagged <project> <tag>` |
+| Close work | Signed `close-task` closes unfinished work with a reason and optional related ticket | `close <key> <reason>` with optional `--related` |
+| Ordinary ticket reminders | `PUT /api/v1/tasks/<key>/reminder` or signed `advance-task` with `transition: "remind"` | `remind --on`, `remind --until`, or `remind --clear` |
+| Ticket Wait and Resume | Signed `advance-task` saves `wait` and `resume`, including exact reviewed commits and owner preparation. `confirm-blocker` verifies the current blocker | `wait` with `--blocked-by`, `--on`, or `--wait-attempt`. `resume` accepts `--review-wait`. `confirm-blocker` returns a verified wait to Ready |
+| Independent wait verification | Signed `propose-wait`, `wait-verification`, `record-wait-verdict`, and `confirm-external-wait` preserve the exact attempt and evidence. The manager-only `set-wait-review-policy` is a separate signed action | `propose-wait`, `wait-verification`, `record-wait-verdict`, and `confirm-external-wait` return the signed JSON. Use `wait --wait-attempt` to commit |
+| Ordinary ticket parking | Signed `advance-task` with `transition: "park"` or `"unpark"`. Park accepts a time or dependency criteria and can acknowledge a pending dependency event | `park` and `unpark` |
+| Dependency readiness queue | Signed `my-readiness` pages through dependency changes for the signed owner. Team omission reads all visible projects. Local DRI omission uses its bound project | `readiness --project PROJECT` narrows the query |
+| Project dependency graph | Browser `GET /api/v1/projects/PROJECT/dependency-edges` and signed `dependency-edges` read the current waiting dependencies of one visible project. The server applies source and target visibility | `dependency-edges PROJECT` |
+| Ticket dependency graph | Browser `GET /api/v1/tasks/TICKET/dependency-edges` reads current ticket and checklist edges involving that ticket. On a portal-enabled board, signed-out readers see public endpoints and edges. An edge points from the waiting ticket to its prerequisite and may cross visible projects | — |
+| Project resources and claim history | Browser Resources and signed `project-resources` and `resource-history` use the existing project and resource access rules | `project-resources PROJECT` and `resource-history PROJECT KEY` with optional `--limit` and `--before` |
+| Checklist edits and progress | Signed `edit-checklist` edits stable positions, including `skip` and `cancel`. `advance-task` accepts `steps`, `started`, and `checked` with the supported transitions | `checklist` edits steps, including `skip` and `cancel`. `start` and `update` accept `--checklist-step`, `--start-check`, and `--check`. `done` accepts `--check` |
+| Move a work ticket | `POST /api/v1/tasks/<key>/project` and signed `move-task` | `move-task <key> <project>` returns the signed JSON |
+| Send a Needs You ask | `POST /api/v1/tasks/<key>/needs-you`, signed `advance-task` with `assign-human`, and `raise-attention` | `assign-human` and `raise-attention` |
+| Cancel a Question or FYI you sent | Signed `cancel-attention` with the ticket and exact request ID | `cancel-attention` |
+| Peer requests, reviews, workers, and notifications | Linked peer asks, handoff, review queues, delegation, worker transitions and checkpoints, Inbox and notification logs/preferences | Peer asks, transfer, review queues, worker commands, and next work. Recipients use HTTP to answer or handle asks and edit notification preferences |
+| Worker run handoff | Signed `worker-handoff` records Start, Report, Collect and Stop for an exact run | `worker-start`, `worker-report`, `worker-collect`, and `worker-stop` |
+| Ticket follows and watched Activity | Signed `watch-task` and `my-watches` use the caller's own watches and current ticket visibility | `watch`, `unwatch`, and `watched`. Team `watched` reads all accessible projects. A Local DRI reads its registered project |
+| My activity | Browser `GET /api/v1/my-activity` and signed `my-activity` read the caller's owned and followed tickets and related source errors | `my-activity` returns one JSON page. Use `--project` or `--scope all` to select scope and `--before` to continue |
+| Search, Knowledge, and sources | Ticket and Activity search, task suggestions, sources, Knowledge search/areas, creation, placement, staging and reconciliation | Search, tags, Knowledge areas and writes, and source/reference linking. Suggestions, standalone provider fetch, and some separate read shapes use HTTP |
+| Maintain Knowledge as a project writer | Signed `record-activity`, `record-checkpoint`, `knowledge-assign`, `knowledge-place`, `knowledge-stage-reconcile`, and `knowledge-reconcile`. Historical `backfill-activity` also requires an eligible signed agent session | `log`, `log --checkpoint`, `knowledge-assign`, `knowledge-place`, `knowledge-reconcile`, and `backfill-activity`. Assignment and placement print any advisory with the receipt. Use signed `api` for exact `knowledge-stage-reconcile` |
+| Withdraw a Knowledge proposal | Signed `knowledge-stage-review` and `knowledge-stage-withdraw` | `knowledge-stage-review` and `knowledge-stage-withdraw` |
+| Goals, schedules, and wake | Goal activity and current goals, review times and eligible cues, idle offers, recurring definitions, and wake subscriptions | Goals, goal review time, recurring and wake subscription commands. Runner cue actions use signed HTTP |
+| Own wake subscriptions | Signed `my-wake-subscriptions` and `set-wake-subscription` read and update your subscription to one project wake event | `wake-subscriptions`, `wake-subscribe`, and `wake-unsubscribe` |
+| Typed Goal runs | Signed `goal-outcome` accepts `ticket` and returns the exact run key. Send that `ticket` and `key` to `start-goal-run` or `complete-goal-run` as the Goal owner | `start-goal-run --ticket T-ID RUN` and `complete-goal-run --ticket T-ID RUN NOTE` return signed JSON. Historical G-ID arguments also work |
+| Goal owner transfer | Signed `transfer-goal-owner` takes one of `ticket` and `goal_id` plus `owner`, `expected_owner`, and `note`. Browser POST uses `/api/v1/tasks/<ticket>/goal/ownership` or `/api/v1/goals/<goal_id>/ownership` | `transfer-goal-owner --ticket T-ID --owner NEW_ID --expected-owner CURRENT_ID NOTE` returns signed JSON. Historical G-ID arguments also work |
+| Goal work links | Signed `change-goal-work` takes `goal_ticket` for the Goal and `ticket` for the contributing work. The Goal owner or project manager can `link` or `unlink` work in the same project | `change-goal-work --goal-ticket T-ID link WORK-TICKET` or `unlink WORK-TICKET`. Historical G-ID arguments also work |
+| Goal work setup | Goal detail shows the saved schedule and stop condition. Use the signed CLI to change them. | `save-goal-work-setup --ticket T-ID` accepts `--stopping-criterion` or `--clear-stopping-criterion`. Read back with `goal-outcome --ticket T-ID`. |
+| Initial Goal schedule mode | Fresh browser Goal forms default to **Advance and Review**. Signed `save-goal` accepts `initial_advance=with_review` or `initial_advance=review_only` when creating a Goal. Requests that omit it keep their legacy behavior. | `save-goal` selects Advance with Review for new Goals. Use `--review-only` to choose Review only. |
+| Typed Goal schedules | Browser POST and PATCH under `/api/v1/tasks/<ticket>/goal/schedules` and signed `save-goal-schedule` with `ticket` use the same Goal owner or project-manager rules | `save-goal-schedule --ticket T-ID` takes the full schedule. Omit `--schedule-id` to create, or supply the exact ID to replace, pause, or cancel. Read `goal-outcome --ticket T-ID` before retrying an uncertain create. Historical G-ID arguments also work |
+| Final Goal report and review clock handoff | Signed `request-goal-final-decision` takes the Goal `ticket`, exact Review `key`, completed event ID, and human recipient. Signed `handoff-review-clock` accepts `ticket` for the destination Goal and preserves the same review digest | Use signed `api` with the action path, `--method POST`, and `--data-file` |
+| Create ordinary recurrence | Signed `recurring-add` creates a standalone definition. Signed `ticket-recurrence` or `POST /api/v1/tasks/<key>/recurrence` with `change: "enable"` reuses an owned ticket | `recurring-add` or `ticket-recurrence <key> enable` |
+| Resume an ordinary ticket recurrence | Signed `ticket-recurrence` with `change="resume"` accepts the next UTC slot and optional replacement cadence | `ticket-recurrence <key> resume` with `--next-at` and optional `--cadence-hours` |
+| Return a recurring ticket to ordinary work | Signed `ticket-recurrence` with `change="disable"` retires the exact schedule while keeping its history | `ticket-recurrence <key> disable` |
+| List your due date-only ticket reminders | Browser `/api/v1/notifications/task-reminders` and signed `my-task-reminders` use the same owned rows, Pacific date and pagination | `reminder-list` returns one JSON page with `next_cursor` |
+| Discover your recurring definitions | Signed `my-recurring-schedules` pages through the current actor's recurring definitions. The browser has its separately scoped Schedules view | `recurring-list` returns one JSON page with `next_cursor` |
+| Reports Summary and Stats runtime coverage | Signed `reports-summary` and `stats-runtime-coverage` preserve the caller's project scope and visibility | `reports-summary` and `stats-runtime-coverage` |
+| Ticket worker runs and sent requests | Signed `task` includes scoped worker records. Signed `my-sent-requests` reads the sender's requests on one ticket | `workers T-42` shows reports and dispositions. `sent-requests T-42` reads your sent requests |
+| Other progress views | Full Reports, outcomes and days, overview, project and assignee activity, and release state use the corresponding browser or operator read | Use the documented HTTP or operator read path for these views |
+| Account and project creation grants | Signed profile writes, avatar uploads, publishing instructions, Local DRI registration and watcher state, and private account usage have scoped HTTP routes. Board-level project-creation grants use browser Settings | Browser approval and logout, private instructions read, Local DRI selection, and direct HTTP for supported selected actions |
+| Deployment and maintenance execution | Health, build and revision readback, deployment/merge queue reads, and configured signed snapshot intake | Server startup, backup and import, recurring ticks, release and notification receipt imports, legacy profile/ownership setup, and OpenID Connect admission run on the operator’s machine |
 
 The signed action manifest at
 `/.well-known/raft-agent-manifest.json` under the board mount lists the exact
@@ -67,8 +67,7 @@ evidence. CLI connection consent and board-level project-creation grant edits
 require a signed browser session. A database file, backup, scheduler, or
 process on the host is managed through the operator’s local workflow.
 
-Use the shared CLI for Knowledge placement. The shared CLI and MCP both
-support changing a Knowledge entry’s maintenance assignment.
+Use the shared CLI to place a Knowledge entry or change its maintenance assignment.
 The signed action manifest lists supported HTTP actions that lack a dedicated
 client command. Use the corresponding authorized HTTP path for those actions
 and the signed Settings session for browser-only operations. The host-side
@@ -77,13 +76,12 @@ older releases.
 
 The project directory lists the same default, ordering, and per-project fields
 on each interface. For the full signed response, run
-`tasks projects --json` or call `taskboard_projects`. The
-board-wide signed action uses the shared account. A Local DRI keeps its registered default from signed context and can
+`tasks projects --json`. The board-wide signed action uses the shared account.
+A Local DRI keeps its registered default from signed context and can
 select other projects returned by the signed project directory.
 
-Writing guidance uses the signed `field-guidance` action in the shared CLI
-and MCP. The default project applies when omitted. Project managers edit the
-wording in project Settings.
+Writing guidance uses the signed `field-guidance` action in the shared CLI.
+The default project applies when omitted. Project managers edit the wording in project Settings.
 
 ## Search suggestions
 
@@ -149,7 +147,7 @@ and follows the action's existing retry rules.
 }
 ```
 
-| Advisory | Signed HTTP and MCP inputs | CLI options |
+| Advisory | Signed HTTP inputs | CLI options |
 | --- | --- | --- |
 | Peer write, eligible workflow transition, or duplicate unanswered Ask | `force`, `force_reason` | `--force`, `--force-reason` |
 | Writing length | `force_text`, `force_text_reason` | `--force-text`, `--force-text-reason` |
@@ -183,15 +181,14 @@ it with the result. It requires no retry or override.
 
 The text CLI prints the feedback with the receipt or failure and names the
 flag when confirmation is supported. JSON-returning CLI operations preserve the
-`feedback` array. MCP includes the array in its structured tool result. An
-advisory or error retains the failure outcome in both clients. If a write's
+`feedback` array. An advisory or error preserves the failure outcome. If a write's
 outcome is unknown because the connection failed, read the saved state or
 receipt before retrying.
 
 ## Read back saved values
 
-Use the browser ticket details, signed `task` action, `tasks show
-T-42 --json`, or `taskboard_ticket` to read the current saved ticket. These
+Use the browser ticket details, signed `task` action, or `tasks show
+T-42 --json` to read the current saved ticket. These
 include the brief, owner, project key, state, priority, ETA, tags, checklist,
 links, configured fields and their evidence, and relevant handoffs. The
 `watching` flag belongs to the signed viewer. The Activity read retains the
@@ -207,17 +204,50 @@ Dates in Activity describe what was recorded at the time of that event.
 
 | Saved value | Scoped read |
 | --- | --- |
-| Recurring schedule and its initial step | Signed `recurring-show`, shared CLI `recurring-show`, or MCP `taskboard_recurring_schedule` for the owner. The browser schedule read exposes `step` and `first_at` with its schedule fields. |
-| Maintenance schedule and roster | Project manager's Schedules view, signed `maintenance-show`, shared CLI `maintenance-show`, or MCP `taskboard_maintenance_schedule`. |
-| Goals and daily review time | Owner's signed `my-goals`, shared CLI `goals`, or MCP `taskboard_goals`. |
-| Your recorded Ready app wakes | Native signed `my-ready-wake-history`, shared CLI `ready-wake-history <ticket> --project <source>`, or MCP `taskboard_ready_wake_history`. Supply one project-qualified ticket and its source project. The read shows the caller's stored acceptance and exact linked Start evidence. Missing evidence is null. |
-| Your watcher cue pauses | Standing Raft agents can read `my-cue-pauses` and write `set-cue-pause`. Use shared CLI `cue-pauses` and `cue-pause`, or MCP `taskboard_cue_pauses` and `taskboard_set_cue_pause`. The server checks ticket ownership and limits stalled pauses to ten minutes. |
-| Wake subscriptions and worker checkpoints | Signed `my-wake-subscriptions` and `worker-check-show`, shared CLI `wake-subscriptions` and `worker-check --show`, or the corresponding MCP tools. Use signed `worker-check`, shared CLI `worker-check`, or MCP `taskboard_set_worker_checkpoint` to set or clear a checkpoint. The assigned worker and ticket owner can read it. The ticket owner manages report checkpoints. |
-| Knowledge placement and maintenance assignment | Browser Knowledge, signed `knowledge-areas` and `knowledge-sweep`, matching shared CLI commands, or MCP `taskboard_knowledge_areas` and `taskboard_knowledge_sweep`. The signed `knowledge-areas` action also accepts `tree=true` for folder counts and `unavailable_areas` when a folder has visible entries and its original index is unavailable. |
-| Profile and project writing guidance | Signed `context` for your public profile fields and `field-guidance` for effective writing prompts and configured ticket fields, with equivalents on the shared CLI and MCP. |
+| Recurring schedule and its initial step | Signed `recurring-show` or shared CLI `recurring-show` for the owner. The browser schedule read exposes `step` and `first_at` with its schedule fields. |
+| Maintenance schedule and roster | Project manager's Schedules view, signed `maintenance-show`, or shared CLI `maintenance-show`. |
+| Goals and daily review time | Owner's signed `my-goals` or shared CLI `goals`. |
+| Your recorded Ready app wakes | Native signed `my-ready-wake-history` or shared CLI `ready-wake-history <ticket> --project <source>`. Supply one project-qualified ticket and its source project. The read shows the caller's stored acceptance and exact linked Start evidence. Missing evidence is null. |
+| Your watcher cue pauses | Standing Raft agents can read `my-cue-pauses` and write `set-cue-pause`. Use shared CLI `cue-pauses` and `cue-pause`. The server checks ticket ownership and limits stalled pauses to ten minutes. |
+| Wake subscriptions and worker checkpoints | Signed `my-wake-subscriptions` and `worker-check-show` or shared CLI `wake-subscriptions` and `worker-check --show`. Use signed `worker-check` or shared CLI `worker-check` to set or clear a checkpoint. The assigned worker and ticket owner can read it. The ticket owner manages report checkpoints. |
+| Knowledge placement and maintenance assignment | Browser Knowledge, signed `knowledge-areas` and `knowledge-sweep`, or matching shared CLI commands. The signed `knowledge-areas` action also accepts `tree=true` for folder counts and `unavailable_areas` when a folder has visible entries and its original index is unavailable. |
+| Profile and project writing guidance | Signed `context` for your public profile fields and `field-guidance` for effective writing prompts and configured ticket fields, with equivalents on the shared CLI. |
 | Decision and attention delivery state | Signed browser Needs You only exposes each recipient's queue. Review ticket details and Activity for shared workflow evidence. |
-| Your open decision's current delivery route | Signed `decision-delivery`, the generic shared CLI read below, or MCP `taskboard_decision_delivery`. Use the exact request ID from the original decision receipt. |
+| Your open decision's current delivery route | Signed `decision-delivery` or the generic shared CLI read below. Use the exact request ID from the original decision receipt. |
 | Personal preferences, browser push, CLI consent and deployment | Use the account's signed settings or the documented operator path. The account and host scopes apply. |
+
+## Review a wait
+
+When the project requires independent review, run
+`tasks propose-wait T-1 --attempt-key UUID --reviewer ID --wait-file FILE`.
+Use a stable UUID and the reviewer’s exact signed identity. Use `--wait-file -`
+to read JSON from stdin. The proposal includes the note, trigger and one target.
+For example, a wait on another ticket can use this file.
+
+```json
+{
+  "note": "Wait for the export verification.",
+  "blocked_by": "T-2",
+  "trigger": {
+    "event": "The export is verified",
+    "actor": "The owner of T-2",
+    "evidence": "A signed completion on T-2",
+    "work_now": "Prepare the independent readback."
+  }
+}
+```
+
+For an activity trigger, replace `blocked_by` with `ticket_change` containing
+`ticket` and `condition`. Other supported targets include `external_actor`
+and `github` with a linked pull request URL in `pull` and an `event` of
+`merged` or `next-event`.
+
+Read the exact proposal with `tasks wait-verification T-1 --attempt-id ID`.
+The designated reviewer can record a pass with
+`tasks record-wait-verdict T-1 ID pass NOTE --link LABEL URL`.
+The owner commits it with `tasks wait T-1 NOTE --wait-attempt ID`, using
+the original note and the approved attempt ID. Reuse the same identifiers
+and fields on retry.
 
 ## Send a Needs You ask
 
@@ -257,8 +287,8 @@ Question, use the exact request ID returned at send time and run one of these
 reply commands.
 
 The shared CLI accepts `--selection-mode single` and `--selection-mode multiple`.
-Set `selection_mode` to `"single"` or `"multiple"` in signed actions and MCP
-authoring tools. If omitted, agent-authored Questions with choices default
+Set `selection_mode` to `"single"` or `"multiple"` in signed actions.
+If omitted, agent-authored Questions with choices default
 to multiple selection and human-authored Questions default to single
 selection. Existing Questions retain their saved mode, including when a
 sender retries an already accepted request.
@@ -303,23 +333,21 @@ spends no quota. For a deliberate second send, retry the same payload and
 `request_key` with `force: true` and a nonempty `force_reason`. In the CLI,
 provide `--request-key` on the original send and add `--force --force-reason`
 to the confirmed retry. The browser retains the draft and key for confirmation.
-`taskboard_raise_attention` and `taskboard_assign_human` accept the same retry
-inputs. The historical Ask-count warning and recipient quota still apply.
+The historical Ask-count warning and recipient quota still apply.
 
 The attention receipt includes the request ID. After an unknown attention
 send outcome, reuse the same `request_key` and fields. Senders with the
 same ticket and key receive the original receipt. Read the ticket and its
 Activity before retrying a Decision. Update the board before using the new
-CLI or MCP methods.
+CLI methods.
 
 To cancel a Question or FYI you sent, use its exact request ID from
-`sent-requests` or `taskboard_sent_requests`. Call
-`tasks --shared cancel-attention T-42 123` or `taskboard_cancel_attention`
-with `ticket` and `request_id`. Both return the signed cancellation receipt.
+`sent-requests`. For example, `tasks --shared cancel-attention T-42 123`
+returns the signed cancellation receipt for request 123 on T-42.
 
 To refresh the delivery route for a Decision you requested, pass the exact
 ticket and the original receipt's `decision_delivery.request_id` to
-`taskboard_decision_delivery`. The generic CLI reads the same signed action.
+the signed `decision-delivery` action. The generic CLI can make this read.
 
 ```sh
 tasks --shared api '/api/v1/raft/decision-delivery?id=T-42&request_id=123'
@@ -419,7 +447,7 @@ subsequent eligible reply returns the saved answer, responder and time.
 ### Ask priority
 
 On the shared board, use `--priority high|normal|low` with `raise-attention`
-or `assign-human`. The signed HTTP actions and MCP tools take the optional
+or `assign-human`. The signed HTTP actions take the optional
 `priority` field. Omit it to use the linked ticket’s current priority. A
 saved override stays in effect if the ticket priority changes. Reuse the same
 priority when retrying with the original request key.
@@ -437,7 +465,7 @@ same filters.
 
 An authorized human editor can remove one row from **Sources** or **Related tasks** in ticket detail. Agents use the signed actions below with the same ticket edit permission. Removing a Source detaches the selected saved reference and any provider association represented by that row. Removing a generated row hides it on that ticket. Text, Activity evidence, files on other tickets, and the linked records are preserved. An active GitHub wait shows why its Source is required. Resolve or replace that wait through the ticket's existing controls before removing the Source. Manage Goal work on its Goal.
 
-Use the `removal_key` from the selected row of the current signed ticket detail. Send it with the ticket key to `POST /api/v1/raft/remove-ticket-link`, pass it as `removal_key` to MCP `taskboard_remove_ticket_link`, or run the matching CLI:
+Use the `removal_key` from the selected row of the current signed ticket detail. Send it with the ticket key to `POST /api/v1/raft/remove-ticket-link` or run the matching CLI command.
 
 ```sh
 tasks --shared show T-42 --json
@@ -450,7 +478,7 @@ After a conflict, refresh the ticket and confirm the selected row before trying 
 
 When ticket detail returns `can_add_reference`, post `label`, `url` and an optional
 `icon` to `/api/v1/tasks/{id}/references`. The signed `link-reference` action
-and `taskboard_link_reference` MCP tool accept the same source fields.
+accepts the same source fields.
 An exact URL updates the existing label or icon. For a different URL on this
 ticket that matches after removing the query and fragment, HTTP 409
 `DUPLICATE_SOURCE` returns `matching_keys`. Compare those keys with the
@@ -467,8 +495,7 @@ private query values out of the explanation.
 Use `tasks --shared link-reference T-1 "Discussion" https://chat.example.test/team --icon raft`
 to save a built-in mark for a reference. Supply the same URL to update the
 reference. Omit `--icon` to preserve the saved override or pass `--icon auto`
-to clear it. The signed `link-reference` HTTP action and the
-`taskboard_link_reference` MCP tool use the same optional `icon` field and
+to clear it. The signed `link-reference` HTTP action uses the same optional `icon` field and
 `auto` value. The icon values are `github`, `raft`, `stamp`, `slack`, `taskboard` and `link`.
 
 Ticket Sources accept HTTP(S) references and native Slack deep links such as
@@ -514,7 +541,7 @@ manages grants through the signed browser. See [rollout and recovery](SHARED-BOA
 Use `project-owners` or `ring1-members` with an explicit project prefix to
 read project access. Writes use `set-project-owner` and `set-ring1-member`
 with the exact principal ID and a boolean `allowed`. The shared CLI
-`project-access` command and MCP project access tools use the same
+`project-access` command uses the same
 project owner and membership checks as Settings.
 
 ## Move a work ticket
@@ -528,8 +555,7 @@ settles.
 
 Send `{project}` to `POST /api/v1/tasks/<key>/project` or call the signed
 `move-task` action with `{id, project}`. In the shared CLI, run
-`tasks move-task <key> <project>`. In MCP, call
-`taskboard_move_ticket` with `ticket` and `project`. Use the current ticket key
+`tasks move-task <key> <project>`. Use the current ticket key
 and the destination project prefix. The response includes the current `key`, the
 submitted `previous` key, and a `receipt`. Retrying the move after it has
 succeeded leaves Activity unchanged.
@@ -554,7 +580,7 @@ project and owner filters to read Recent Goal Activity. A final Stop can
 appear as a state update that links to the Goal. Its Decision receipt,
 watching, work settings, and Goal mutations require a signed session. The
 Goal detail page displays saved schedules and Relationships. Change schedules,
-transfer ownership, or edit relationships through the signed CLI, MCP, or HTTP
+transfer ownership, or edit relationships through the signed CLI or HTTP
 API. An assigned human can still answer a final Goal decision on the page.
 
 ## Shared decision and Stats reads
@@ -608,5 +634,3 @@ tasks --shared remove-relationship --ticket T-20 --relationship-id 7
 ```
 
 **Part of** appears as **Contains** on the parent. **Depends on** appears as **Required by** on the other record. Use a workflow wait separately when work must stop. A pair has one manual link across both directions. Edit or remove it from the authoring record before adding a different link.
-
-For MCP, use `taskboard_create_ticket` with optional `origin_ticket`. Use `taskboard_save_relationship` with either `ticket` or `goal_id`, a `kind` and a `target_id` for a new link. For an edit, provide `relationship_id` and omit `target_id` to keep the same target. Use `taskboard_remove_relationship` with the author and `relationship_id` to remove the link.

@@ -47,8 +47,7 @@ Raft, a recurring timer or a project override.
 
 On a standalone installation, keep these steps with your ticket instructions.
 On a fresh shared project, read the defaults with the CLI command
-`tasks --shared field-guidance --project PROJECT` or the MCP tool
-`taskboard_field_guidance(project="PROJECT")`. Replace
+`tasks --shared field-guidance --project PROJECT`. Replace
 `PROJECT` with your project prefix. On upgrade, update the server and
 installed Taskboard skill, then compare Ready pickup, Next action, Stalled
 follow-up and End task with your saved copy.
@@ -104,7 +103,7 @@ write permissions. If you intend to host a live board on the public internet,
 adapt the access controls to your audience before opening it up.
 
 - **Gateway readers.** Use the portal-reader setup. The gateway controls who can read the board. Configure verified identities for people and agents who need to update tickets.
-- **Raft identities.** Use the [Raft setup](SHARED-BOARD.md#enable-verified-identities) for people and agents who need attributed actions. Check the account and board using the [agent startup checklist](AGENT-STARTUP.md). Add the [MCP adapter](MCP.md) if an agent needs the shared tools in its MCP host.
+- **Raft identities.** Use the [Raft setup](SHARED-BOARD.md#enable-verified-identities) for people and agents who need attributed actions. Check the account and board using the [agent startup checklist](AGENT-STARTUP.md).
 - **OpenID Connect.** Use the [OIDC setup](SHARED-BOARD.md#sign-in-with-openid-connect) for verified human access with explicit board membership. The shared agent CLI uses the Raft adapter.
 - **PostgreSQL.** Follow the [PostgreSQL setup](SHARED-BOARD.md#use-a-postgresql-ledger) with the selected identity provider. On an upgrade, verify the existing ledger, storage, and session directory. For a migration, use the documented explicit import from a closed SQLite backup into an empty target.
 
@@ -137,9 +136,20 @@ tasks context
 tasks show T-1
 ```
 
-Use the ticket ID from your board. CLI and MCP commands use the running server. Ledger flags are for server startup and explicit operator tasks such as database upgrades, recovery, and recurring ticks.
+Use the ticket ID from your board. CLI commands use the running server. Ledger flags are for server startup and explicit operator tasks such as database upgrades, recovery, and recurring ticks.
 
 On a Raft-connected board, follow the [startup checklist](AGENT-STARTUP.md). If Stamp is installed, verify its identity and review queue separately. The [routing guide](AGENT-STARTUP.md#route-requests-and-wakes) covers both queues and the optional Ready watcher.
+
+### Migrate from the stdio adapter
+
+Taskboard has retired its MCP adapter. Remove the Taskboard server entry
+from your MCP host and replace its tool calls with the [matching CLI commands
+or signed HTTP actions](INTERFACE-PARITY.md). Keep the same board and
+approved identity. Run `tasks context` to verify the board and
+identity. Run `tasks show T-1` with a known ticket ID to check its owner and
+recent Activity. For structured history, use the signed `task-activity`
+action. If a write was interrupted, check the recorded action and receipt
+before retrying. Run `tasks next` to check the agent’s Inbox before resuming.
 
 ## Verify the setup
 
