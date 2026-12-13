@@ -3,7 +3,7 @@
 from argparse import Namespace
 from contextlib import closing
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
@@ -11,7 +11,7 @@ import tasks_goals as goals
 import tasks_projects as projects
 from tasks_queries import BoardQueries
 from tasks_ring1 import mark_private
-from tasks_storage import write
+from tasks_storage import Postgres, write
 import test_tasks_service as fixtures
 
 
@@ -261,6 +261,32 @@ class ReportsSummaryTest(unittest.TestCase):
 
     def ids(self, items):
         return [item["id"] for item in items]
+
+    def test_active_owner_rollup_reuses_only_the_required_current_fields(self):
+        with closing(self.board.connect()) as db:
+            traced = Mock(spec=type(db), wraps=db)
+            queries = BoardQueries(traced, "https://board.example/", public_reader=True)
+            postgres = isinstance(db, Postgres)
+            for view in ("active", "all"):
+                with self.subTest(view=view):
+                    traced.execute.reset_mock()
+                    rows, _, _ = queries.project_reports(view, None, None, "OPS", False, None, summary_view="active")
+                    owner = next(row for row in rows if row["dri"] == self.owner)
+                    self.assertEqual(owner["unfinished_count"], 5)
+                    sql, args = next(call.args for call in traced.execute.call_args_list
+                                     if "legacy_waits AS" in call.args[0])
+                    if postgres and view == "all":
+                        self.assertNotIn("current AS MATERIALIZED", sql)
+                        continue
+                    explain = "EXPLAIN " if postgres else "EXPLAIN QUERY PLAN "
+                    plan = db.execute(explain + sql, args).fetchall()
+                    steps = [row["QUERY PLAN"].strip() if postgres else row[3] for row in plan]
+                    self.assertIn("CTE current" if postgres else "MATERIALIZE current", steps)
+                    self.assertIn(
+                        "current AS MATERIALIZED ( SELECT id, dri, state, display_state, at, context, "
+                        "waiting_on, project_prefix",
+                        " ".join(sql.split()),
+                    )
 
     def test_compact_cross_project_priority_page_and_overflow_agree(self):
         active = self.rows("reports", summary="true", view="active", scope="all")
