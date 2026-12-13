@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 06:00–12:00 UTC · Protected main CI.** Keep the current writer running alone. The [optional extension job](../../tools/release/README.md#optional-protected-main-intake-in-the-extension-job) requires an explicit grant and a separately reviewed cursor handover. No migration or timer change.
+
 - **December 13, 06:00–12:00 UTC · Search.** After deployment, paste a GitHub pull request or issue URL into global search. Check **Current source** for tickets tracking it. **Source added** in Activity records the earlier attachment even if the link has since been removed.
 
 - **December 13, 06:00–12:00 UTC · Goal contributions.** Keep revision 0019 active. The [compatible fallback](operators/DATABASE-MIGRATIONS.md#goal-work-compatibility) also recognizes the separately prepared relationship layout. No storage upgrade runs. Use the Goal work action to link or unlink. Match read-only contributions by ticket pair across relationship and Goal views. A materialized Goal with no work stays empty even when older editor settings still list a ticket. No migration or schedule changes are needed.

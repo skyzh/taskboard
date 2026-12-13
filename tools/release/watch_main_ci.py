@@ -18,6 +18,7 @@ API = f"/repos/{REPO}"
 ACTIONS = f"https://github.com/{REPO}/actions/runs"
 WORKFLOW = 426408905
 PROJECT = "T"
+WATCHER = f"watcher:{PROJECT}:github-events"
 
 # These failures were resolved while intake was stopped. Only their first two
 # attempts are covered by the linked signed completion receipts.
@@ -130,7 +131,7 @@ def activity_matches(invoke, marker, owner, run, *, attempt=None):
         events = invoke("task-activity", {"id": key, "before": candidate["id"] + 1, "limit": 1})["items"]
         if events:
             event = events[0]
-            if (event["id"] == candidate["id"] and event["actor"] == owner
+            if (event["id"] == candidate["id"] and event["actor"] in (owner, WATCHER)
                     and event["action"] in (("add", "log") if attempt else ("add",))
                     and event["note"].startswith(marker + " ")
                     and any(link["label"] == "GitHub Actions attempt" and re.fullmatch(url_pattern, link["url"])
@@ -206,11 +207,11 @@ def reconcile(invoke, event, *, owner, dry_run, planned):
     return result
 
 
-def poll(read, invoke, state, *, since, board, owner, dry_run):
+def poll(read, invoke, state, *, since, board, owner, dry_run, server_job=False):
     context = invoke("context", {})
     if not board.startswith("https://") or context["board"].rstrip("/") != board.rstrip("/"):
         raise ValueError("Use the signed session for the configured HTTPS Taskboard.")
-    if context["actor"]["id"] != owner:
+    if context["actor"]["id"] != (WATCHER if server_job else owner):
         raise ValueError("Use the signed session for the configured ticket owner.")
     binding = {"board": board.rstrip("/"), "owner": owner}
     saved = json.loads(state.read_text()) if state.is_file() else {**binding, "since": since, "attempts": {}, "pending": []}
