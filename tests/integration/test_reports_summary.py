@@ -288,6 +288,48 @@ class ReportsSummaryTest(unittest.TestCase):
                         " ".join(sql.split()),
                     )
 
+    def test_active_outcomes_batch_only_the_combined_postgres_page(self):
+        with closing(self.board.connect()) as db:
+            traced = Mock(spec=type(db), wraps=db)
+            queries = BoardQueries(traced, "https://board.example/", public_reader=True)
+            for project, view in (("OPS", "active"), (None, "all"), (None, "active")):
+                with self.subTest(project=project, view=view):
+                    traced.execute.reset_mock()
+                    result = queries.reports(view=view, before=None, limit=1, project=project, summary=True)
+                    owner, = result["items"]
+                    batches = [call.args[1] for call in traced.execute.call_args_list
+                               if "WITH selected_owners(" in call.args[0]]
+                    if project is None and view == "active" and isinstance(db, Postgres):
+                        bindings, = batches
+                        self.assertEqual(set(bindings[::2]), {"OPS", "T"})
+                        self.assertEqual(set(bindings[1::2]), {owner["owner"]})
+                        self.assertFalse(any("WITH completions AS" in call.args[0]
+                                             for call in traced.execute.call_args_list))
+                    else:
+                        self.assertEqual(batches, [])
+
+    def test_combined_outcomes_filter_before_ranking_by_event_id(self):
+        def recent(**params):
+            return self.ids(self.summary(view="active", scope="all", **params)["recent_outcomes"])
+
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "LAB", "Restricted project", self.owner)
+            mark_private(db, "LAB", [self.owner])
+            hidden = self.create(db, "Hidden task", "in_progress", project="LAB")
+            ids = [
+                ledger.record(db, task, action, self.owner, "done", "Result", None, [],
+                              at=f"202{6 - index}-01-01T00:00:00Z")
+                for index, (task, action) in enumerate([
+                    (self.ready, "done"), (self.waits[0], "decide"), (self.parked, "done"),
+                    (self.peer, "done"), (hidden, "done"),
+                ])
+            ]
+        self.assertEqual(recent(), [ids[3], ids[2], ids[1]])
+        self.assertEqual(recent(hide_requests="true"), [ids[2], ids[1], ids[0]])
+        with closing(self.board.connect()) as db, write(db):
+            fresh = ledger.record(db, self.waits[1], "done", self.owner, "done", "New result", None, [])
+        self.assertEqual(recent(), [fresh, ids[3], ids[2]])
+
     def test_compact_cross_project_priority_page_and_overflow_agree(self):
         active = self.rows("reports", summary="true", view="active", scope="all")
         row, = active
