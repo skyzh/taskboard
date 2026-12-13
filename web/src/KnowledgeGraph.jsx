@@ -27,27 +27,31 @@ function connectionsByNode(nodes, edges) {
   return connections
 }
 
-export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, showList, restoreLink, fit }) {
+export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, restoreLink, fit, stream }) {
   const descriptionPrefix = useId()
   const records = data.center ? [data.center, ...data.nodes] : data.nodes
   const connections = connectionsByNode(records, data.edges)
   const surface = useRef(null)
   const links = useRef(new Map())
   const renderer = useRef(null)
+  // A global graph grows in place. Other graph views replace their data as a unit.
+  const mountKey = stream ?? data
+  const latest = useRef(data)
+  const restored = useRef(null)
   const [failed, setFailed] = useState(false)
 
   useLayoutEffect(() => {
     const link = restoreLink && links.current.get(restoreLink.node)
-    if (!link) return
+    if (!link || restored.current === link) return
     const frame = window.requestAnimationFrame(() => {
+      restored.current = link
       const dialog = link.closest('dialog')
       if (dialog) dialog.scrollTop = restoreLink.dialogScroll
       else window.scrollTo(0, restoreLink.pageScroll)
-      link.closest('ul').scrollTop = restoreLink.listScroll
       link.focus({ preventScroll: true })
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [restoreLink])
+  }, [restoreLink, data])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -55,11 +59,12 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
       signal: controller.signal,
       links: links.current,
       reduceMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-      fit,
+      fit, globalView: stream != null,
     }).then(graph => {
       if (!controller.signal.aborted) {
         renderer.current = graph
-        renderer.current?.focus(document.activeElement?.dataset.graphNode)
+        if (latest.current !== data) graph.append(latest.current)
+        graph.focus(document.activeElement?.dataset.graphNode)
       }
     }).catch(() => {
       if (!controller.signal.aborted) setFailed(true)
@@ -69,7 +74,12 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
       renderer.current?.destroy()
       renderer.current = null
     }
-  }, [data, fit])
+  }, [mountKey, fit])
+
+  useEffect(() => {
+    latest.current = data
+    renderer.current?.append(data)
+  }, [data])
 
   function keyDown(event) {
     if (event.key !== '+' && event.key !== '=' && event.key !== '-') return
@@ -78,8 +88,19 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
     renderer.current.zoomBy(event.key === '-' ? 0.8 : 1.25)
   }
 
+  const globalView = stream != null
+  const zoom = controls && !failed && <div className={globalView ? 'global-graph-zoom' : 'record-graph-controls'}
+    role="group" aria-label="Graph zoom">
+    <button type="button" aria-label="Zoom out" onClick={() => renderer.current?.zoomBy(0.8)}>−</button>
+    <button type="button" onClick={() => renderer.current?.resetZoom()}>{globalView ? 'Fit' : 'Reset'}</button>
+    <button type="button" aria-label="Zoom in" onClick={() => renderer.current?.zoomBy(1.25)}>+</button>
+  </div>
   return <div className="knowledge-graph-stage" data-expanded={expanded} data-failed={failed}
-    data-show-list={showList || undefined} onKeyDown={keyDown}>
+    data-global={globalView || undefined} onKeyDown={keyDown}>
+    {globalView && !failed && <div className="global-graph-tools">
+      <span><span aria-hidden="true">●</span> Entry　<span aria-hidden="true">○</span> Ticket</span>
+      {zoom}
+    </div>}
     <div className="knowledge-graph-surface" ref={surface} />
     {failed && <p role="status">The graph could not be drawn. Use the relationship links below.</p>}
     <ul className="knowledge-graph-links" aria-label="Graph nodes">
@@ -102,21 +123,17 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
               <React.Fragment key={label + key}>
                 {label} {record.id}{' '}<MarkdownInline text={record.title} links={false} />.{' '}
               </React.Fragment>
-            )) : 'No visible connections.'}
+            )) : globalView && data.truncated ? 'Connections still loading.' : 'No visible connections.'}
           </span>
         </li>
       })}
     </ul>
-    {controls && !failed && <div className="record-graph-controls" role="group" aria-label="Graph zoom">
-      <button type="button" aria-label="Zoom out" onClick={() => renderer.current?.zoomBy(0.8)}>−</button>
-      <button type="button" onClick={() => renderer.current?.resetZoom()}>Reset</button>
-      <button type="button" aria-label="Zoom in" onClick={() => renderer.current?.zoomBy(1.25)}>+</button>
-    </div>}
+    {!globalView && zoom}
   </div>
 }, (previous, next) => previous.expanded === next.expanded
   && previous.controls === next.controls
   && previous.fit === next.fit
-  && previous.showList === next.showList
+  && previous.stream === next.stream
   && previous.restoreLink === next.restoreLink
   && previous.onNavigate === next.onNavigate
   && JSON.stringify(previous.data) === JSON.stringify(next.data))
