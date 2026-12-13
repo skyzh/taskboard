@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { timeline } from './reportStatus.js'
+import { timeline, timelinePair } from './reportStatus.js'
 
 const now = Date.parse('2026-12-13T07:00:00Z')
 const at = minutes => new Date(now + minutes * 60000).toISOString()
@@ -41,4 +41,19 @@ test('only the ten newest outcomes join the timeline in chronological order', ()
   assert.deepEqual(rows.map(r => r.item.id), [9, 8, 7, 6, 5, 4, 42, 3, 2, 1, 0])
   assert.equal(rows[0].label, 'Done')
   assert.equal(rows.at(-1).label, 'Decided')
+})
+
+test('a ticket retains its identity through updates and completion without merging repeated outcomes', () => {
+  const task = { id: 5, key: 'T-5', state: 'ready' }
+  const done = { id: 42, action: 'done', task_key: task.key, at: at(-1) }
+  const history = [done, { ...done, id: 40, at: at(-4) }, { ...done, id: 39, action: 'decide', at: at(-5) }]
+  const active = timelinePair({ items: [task] }, { items: history.slice(1) })
+  const completed = timelinePair({ items: [] }, { items: history }, active)
+  assert.equal(completed.events.get(42), active.tasks.get(task.key))
+  assert.equal(completed.events.get(40), active.events.get(40))
+  const reopened = timelinePair({ items: [task] }, { items: history }, completed)
+  assert.deepEqual(reopened.events, completed.events)
+  assert.equal(new Set([...reopened.tasks.values(), ...reopened.events.values()]).size, 4)
+  const reported = timelinePair({ items: [{ ...task, state: 'in_progress' }] }, { items: history }, reopened)
+  assert.equal(reported.tasks.get(task.key), reopened.tasks.get(task.key))
 })

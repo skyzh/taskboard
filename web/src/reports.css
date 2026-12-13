@@ -822,7 +822,7 @@
   .reports-heading .report-assignee-views > button { padding-inline: .25rem; }
 }
 
-.timeline { --clock: 8.4rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
+.timeline { container-type: inline-size; --clock: 8.4rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
 .timeline-row, .timeline-now {
   position: relative;
   display: grid;
@@ -867,9 +867,20 @@
   .timeline-row { grid-template-areas: "time rail info" "time rail heading"; row-gap: .16rem; }
 }
 
+@container (width < 16rem) {
+  .timeline-row, .timeline-now { --rail: .35rem; grid-template-columns: 1rem minmax(0, 1fr); }
+  .timeline-row { grid-template-areas: "rail time" "rail info" "rail heading"; }
+  .timeline-time { text-align: start; }
+  .timeline-now { display: block; text-align: start; padding-inline-start: 1rem; }
+}
+
 .board-section-views [data-report-tab] { touch-action: pan-y; user-select: none; }
 .board-section-views [data-drop-target] { box-shadow: inset 0 -3px var(--green); }
 
+@media (prefers-reduced-motion: no-preference) {
+  .timeline-row[data-state="history"],
+  .timeline-row[data-state="history"] :is(a, .ticket-id) { transition: color 240ms ease-out; }
+}
 .timeline-row[hidden] { display: none; }
 .timeline-row[data-state="history"],
 .timeline-row[data-state="history"] :is(a, .timeline-action, .ticket-id) { color: var(--muted); }
