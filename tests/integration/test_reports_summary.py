@@ -9,6 +9,7 @@ import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
 import tasks_goals as goals
 import tasks_projects as projects
+from tasks_queries import BoardQueries
 from tasks_ring1 import mark_private
 from tasks_storage import write
 import test_tasks_service as fixtures
@@ -284,6 +285,32 @@ class ReportsSummaryTest(unittest.TestCase):
         self.board.action(self.client, "reports-summary", query_string={"scope": "all", "project": "T"}, status=400)
         self.board.action(self.client, "reports-summary", query_string={"limit": 21}, status=400)
         self.board.action(self.client.application.test_client(), "reports-summary", status=401)
+
+    def test_public_active_ranks_only_displayable_work_and_preserves_signed_reservations(self):
+        public = self.board.app(portal_reader=True).test_client()
+        ranked = BoardQueries.summary_ranked_rows
+        states = set()
+
+        def capture(rows, tasks):
+            states.update(row["state"] for row in rows)
+            return ranked(rows, tasks)
+
+        with patch.object(BoardQueries, "summary_ranked_rows", staticmethod(capture)):
+            def public_row(project):
+                response = self.board.call(public, "/api/v1/reports", query_string={
+                    "summary": "true", "view": "active", "project": project,
+                })
+                return next(row for row in response.json["items"] if row["owner"] == self.owner)
+
+            scoped = public_row("T")
+            self.assertEqual(self.ids(scoped["tasks"]), [self.recent_progress])
+            self.assertEqual(scoped["task_count"], 16)
+            self.assertEqual(self.ids(public_row("OPS")["tasks"]), [self.high, self.old_progress, self.peer])
+            self.assertEqual(states, {"in_progress", "ready"})
+
+        signed = self.summary(view="active", project="T")
+        self.assertEqual(self.ids(signed["tasks"]), [self.question, self.recent_progress])
+        self.assertTrue(signed["tasks"][0]["summary_needs_decision"])
 
     def test_active_scoped_and_peer_filter(self):
         self.assertEqual(self.ids(self.summary(view="active", project="OPS")["tasks"]),
