@@ -238,28 +238,19 @@ async function capture(pageURL, directory) {
           await page.locator('.report-owner').first().waitFor()
         }
 
-        step = 'first visit and keyboard answer'
-        await go('?handoff=1')
-        const visitHeading = async title => {
-          await page.getByRole('heading', { name: title, exact: true }).waitFor()
-          await page.waitForFunction(() => document.activeElement?.tagName === 'H1')
+        step = 'full board request to release'
+        await go('?handoff=1#/tickets/T-1406?tour=1')
+        const replayTargets = ['.detail-brief', '.request-log', '#event-2-log', '#event-3-log', '#event-5-log']
+        for (const [index, target] of replayTargets.entries()) {
+          await page.locator('#tour-title').filter({ hasText: `${index + 1} of 5` }).waitFor()
+          await page.locator(`${target}[data-tour-target]`).waitFor()
+          await page.getByRole('navigation', { name: 'Taskboard views' }).waitFor()
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+          const name = index === replayTargets.length - 1 ? 'Finish' : 'Next'
+          await page.locator('.demo-tour').getByRole('button', { name, exact: true }).press('Enter')
         }
-        await visitHeading('Team overview')
-        for (const [choice, time] of [['One day before', 'May 7 at 10 AM'], ['One hour before', 'May 8 at 9 AM']]) {
-          await page.getByRole('button', { name: 'Open one question' }).press('Enter')
-          await visitHeading('Your Inbox')
-          const answer = page.getByRole('button', { name: 'Answer and see the result' })
-          assert.ok(await answer.isDisabled())
-          await page.getByRole('radio', { name: new RegExp(choice) }).press('Space')
-          await answer.press('Enter')
-          await visitHeading('Verified outcome')
-          assert.equal(await page.getByText(new RegExp(time)).count(), 2)
-          await page.getByRole('button', { name: 'Restart' }).press('Enter')
-          await visitHeading('Team overview')
-        }
-        await page.getByRole('link', { name: 'Skip to the full board' }).press('Enter')
-        await reports.waitFor()
+        await page.getByRole('link', { name: 'Restart', exact: true }).click()
+        await page.locator('#tour-title').filter({ hasText: '1 of 5' }).waitFor()
 
         step = 'static demo requests'
         assert.deepEqual(unexpected, [], 'The demo requested a write, API, or external resource')

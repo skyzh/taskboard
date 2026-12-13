@@ -6,7 +6,7 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
-- **December 12, 18:00–24:00 UTC · First visit.** After Pages publishes, try the workshop example and check both reminder times. Existing full tour links still work. After the board update, new users can open Integrations → Task sessions and follow the [first checkpoint](PERSONAL-AGENTS.md#first-checkpoint) on an empty project. Existing connections and schedules stay unchanged.
+- **December 12, 18:00–24:00 UTC · First visit.** After Pages publishes, follow the ticket through review, correction and release on the full demo board. Existing full tour links still work. After the board update, new users can open Integrations → Task sessions and follow the [first checkpoint](PERSONAL-AGENTS.md#first-checkpoint) on an empty project. Existing connections and schedules stay unchanged.
 
 - **December 12, 18:00–24:00 UTC · Private trial.** From an updated checkout, [try one ticket offline](SETUP.md#try-one-ticket-offline). Choose an answer and verify that the agent receives a Ready ticket. Existing boards and clients need no changes.
 

@@ -4,7 +4,7 @@ Start with an empty project and a coding session you already use. A task session
 
 ## First checkpoint
 
-[Try the live demo](https://skyzh.github.io/taskboard/demo/?handoff=1) to answer a sample question without signing in. For real work, use your own HTTPS board, a project where you can create tickets and a repository you’re allowed to review. If you don’t have a board, [set one up](SETUP.md) or ask your team for access.
+[Try the live demo](https://skyzh.github.io/taskboard/demo/?handoff=1#/tickets/T-1406?tour=1) to follow one change from request to release without signing in. For real work, use your own HTTPS board, a project where you can create tickets and a repository you’re allowed to review. If you don’t have a board, [set one up](SETUP.md) or ask your team for access.
 
 1. On your board, open **Profile → Integrations → Task sessions**. Choose the project and copy the agent prompt into your coding session. Use [signed CLI access](#signed-cli) or your board’s [trusted tailnet](#trusted-tailnet). Confirm the URL, identity, project and publishing rules before writing.
 2. If a setup review is real work you want done, paste the example below. Otherwise adapt it to your own task and question. The prompt authorizes a ticket, a checkpoint and one question.

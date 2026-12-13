@@ -9,9 +9,7 @@ python3 tools/check_summary_demo.py web/dist-demo
 python3 -m http.server 8765 --bind 127.0.0.1 --directory web/dist-demo
 ```
 
-Open `?handoff=1` for a three-step workshop example. The choice lives in React state and disappears on restart or refresh. The example does not call the board or send reminders. Choose **Take the full tour** to enter the numbered replay.
-
-The full demo uses the same React app as the live board and replays [Taskboard PR #234](https://github.com/skyzh/taskboard/pull/234) from the original change through review, fix, and release. The sample records in `src/fixture.js` are reconstructed from public project evidence. Review steps use the linked revision boundaries for display. Writes are unavailable in the static preview.
+The demo uses the same React app as the live board and replays [Taskboard PR #234](https://github.com/skyzh/taskboard/pull/234) from the original change through review, fix, and release. The sample records in `src/fixture.js` are reconstructed from public project evidence. Review steps use the linked revision boundaries for display. Writes are unavailable in the static preview.
 
 Before publishing, check the tour and direct links on phone and desktop, including keyboard focus after closing the tour. The static build should make no requests to a live board.
 

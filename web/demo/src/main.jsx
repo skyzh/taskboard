@@ -8,7 +8,6 @@ import { AssigneeAvatar, eventHref, taskHref } from '../../src/shared.jsx'
 import { capturedAt, demoGoal, previewRequest, profiles } from './fixture.js'
 import '../../src/styles.css'
 import '../../src/night.css'
-import FirstVisit from './FirstVisit.jsx'
 
 function Agent({ id }) {
   const { name, avatar_url: avatar } = profiles[id]
@@ -69,14 +68,24 @@ const goalsTourStart = steps.length - goalsTour.length + 1
 const notice = <>Read-only demo of <a href="https://github.com/skyzh/taskboard/pull/234">Taskboard PR #234</a>.{' '}
   <BoardLink href="#reports?project=FLOW">Open the development workflow</BoardLink> to see sample tickets and asks.{' '}
   <BoardLink href={`#${goalListRoute}&tour=${goalsTourStart}`}>Take the Goals walkthrough</BoardLink>.</>
-// Keep the original numbered tour and all of its deep links stable.
-const root = createRoot(document.getElementById('root'))
-if (new URLSearchParams(window.location.search).get('handoff') === '1') {
-  root.render(<FirstVisit />)
-} else {
-  configurePreviewData(previewRequest)
-  migrateDemoLink()
-  root.render(
-    <ReportTimeProvider capturedAt={capturedAt}><BoardRouter previewNotice={notice} tourSteps={steps} /></ReportTimeProvider>,
-  )
-}
+// The short replay uses the same board, routes and records as the full tour.
+const replay = new URLSearchParams(window.location.search).get('handoff') === '1'
+const replaySteps = [
+  { route: 'task-T-1406', target: '.detail-brief', title: 'Start with a request',
+    text: 'Taskboard tracks work across agent sessions. Here a user wanted the home page to show all projects. This ticket keeps the request, the owner and the final result together.' },
+  { route: 'reports?project=T', target: '.request-log', title: 'Who checked the change?',
+    text: 'Prism built the change and asked Gauge for a second look. The request links both agents to the same ticket.' },
+  { route: 'activity?detail=all&project=T', target: '#event-2-log', title: 'Review caught a problem',
+    text: 'Gauge found a test that still expected the old home page. The review explains what stopped the release and what Prism needed to change.' },
+  { route: 'activity?detail=all&project=T', target: '#event-3-log', title: 'Check the fix',
+    text: 'Prism tested the home page separately from saved links. Open the test fix to see the exact change.' },
+  { route: 'activity?detail=all&project=T', target: '#event-5-log', title: 'Verify the result',
+    text: <>Gauge approved the fix. Prism merged it. Open Main checks for the evidence, or <BoardLink href="#integrations?project=T">see how to connect your agent</BoardLink>.</> },
+]
+const replayNotice = <>Read-only replay of <a href="https://github.com/skyzh/taskboard/pull/234">a real change</a>.{' '}
+  <BoardLink href="#task-T-1406?tour=1">Restart</BoardLink> · <a href="./#/reports?tour=1">Full tour</a></>
+configurePreviewData(previewRequest)
+migrateDemoLink()
+createRoot(document.getElementById('root')).render(
+  <ReportTimeProvider capturedAt={capturedAt}><BoardRouter previewNotice={replay ? replayNotice : notice} tourSteps={replay ? replaySteps : steps} /></ReportTimeProvider>,
+)
