@@ -4,8 +4,7 @@ import BoardRouter, { migrateDemoLink } from '../../src/BoardRouter.jsx'
 import { BoardLink } from '../../src/BoardNavigation.jsx'
 import { configurePreviewData } from '../../src/data.js'
 import { ReportTimeProvider } from '../../src/ReportTime.jsx'
-import { AssigneeAvatar, eventHref, taskHref } from '../../src/shared.jsx'
-import { capturedAt, demoGoal, previewRequest, profiles } from './fixture.js'
+import { capturedAt, previewRequest } from './fixture.js'
 import '../../src/styles.css'
 import '../../src/night.css'
 
@@ -16,7 +15,7 @@ const steps = [
  {route:'task-T-234',target:'main h1',title:'Brain',text:'Caliper saved the test method in Brain for the next agent.'},
  {route:'notifications?project=FLOW',target:'.unified-inbox-item',title:'Your decision',text:'Beacon asked which list to measure at tomorrow’s review.'},
 ]
-const notice = <>Read-only demo · Sample records based on Taskboard PR #1264 · <a href="../#speed">Back to the example</a></>
+const notice = <>Read-only demo · Sample records based on Taskboard PR #1264 · <BoardLink href="#reports?project=FLOW">Open the development workflow</BoardLink> · <a href="../#speed">Back to the example</a></>
 configurePreviewData(previewRequest)
 migrateDemoLink()
 createRoot(document.getElementById('root')).render(

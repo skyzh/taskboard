@@ -19,18 +19,11 @@ const views = [
   { name: 'desktop', engine: chromium, viewport: { width: 1280, height: 900 } },
 ]
 const tourTargets = [
-  ['/reports', '.report-owner-heading'],
-  ['/reports', '.request-log'],
-  ['/tickets/T-1406', '.detail-brief'],
-  ...[2, 3, 4, 5].map(number => ['/activity?detail=all', `#event-${number}-log`]),
-  ['/reports?project=FLOW', '.task-row:has(.task-row-heading a[href="#/tickets/FLOW-4"])'],
-  ['/reports?project=FLOW', '[aria-label="Current work for Blake"]'],
-  ['/integrations?project=T', '.integration-identity'],
-  ['/integrations?project=T', '.integration-paths li:nth-child(4) button'],
-  ['/reports?view=goals&project=FLOW', '[aria-label="Goal outcomes"]'],
-  ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal outcome"]'],
-  ['/tickets/FLOW-16?view=goal&project=FLOW', '.record-relationship-list > li:has(> a[href="#/tickets/FLOW-10"])'],
   ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal review history"]'],
+  ['/tickets/T-4779', '#ticket-outcome'],
+  ['/activity?detail=all&project=T', '#event-4-log'],
+  ['/tickets/T-234', 'main h1'],
+  ['/notifications?project=FLOW', '.unified-inbox-item'],
 ]
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -115,10 +108,10 @@ async function capture(pageURL, directory) {
 
         step = 'ticket bookmark and reload'
         await page.goto('about:blank')
-        await go('#task-T-1406')
-        const ticket = page.getByRole('heading', { name: 'Open All projects from the Reports home URL' })
+        await go('#task-T-4779')
+        const ticket = page.getByRole('heading', { name: 'Filter visible tasks before ranking' })
         await ticket.waitFor()
-        assert.equal(new URL(page.url()).hash, '#/tickets/T-1406')
+        assert.equal(new URL(page.url()).hash, '#/tickets/T-4779')
         await page.reload()
         await ticket.waitFor()
         await screenshot('ticket')
@@ -155,7 +148,7 @@ async function capture(pageURL, directory) {
 
         step = 'Activity link, Back and Forward'
         await go('#/reports')
-        await page.getByRole('link', { name: 'Activity by Gauge', exact: true }).click()
+        await page.getByRole('link', { name: 'Activity by Caliper', exact: true }).click()
         await page.locator('li#event-4-log').waitFor()
         await page.goBack()
         await reports.waitFor()
@@ -212,12 +205,11 @@ async function capture(pageURL, directory) {
           await go('#/reports')
           await reports.waitFor()
           await launcher.press('Enter')
-          for (let index = 1; index <= 2; index++) {
-            await panel.getByRole('heading', { name: new RegExp(` ${index} of ${count}$`) }).waitFor()
-            await panel.getByRole('button', { name: 'Next', exact: true }).press('Enter')
-          }
-          await page.waitForURL(url => url.hash.startsWith('#/tickets/T-1406'))
-          await panel.getByRole('heading', { name: new RegExp(` 3 of ${count}$`) }).waitFor()
+          await panel.getByRole('button', { name: 'Start tour' }).press('Enter')
+          await panel.getByRole('heading', { name: new RegExp(` 1 of ${count}$`) }).waitFor()
+          await panel.getByRole('button', { name: 'Next', exact: true }).press('Enter')
+          await page.waitForURL(url => url.hash.startsWith('#/tickets/T-4779'))
+          await panel.getByRole('heading', { name: new RegExp(` 2 of ${count}$`) }).waitFor()
           if (exit === 'Escape') await panel.press('Escape')
           else await panel.getByRole('button', { name: exit, exact: true }).press('Enter')
           await returnedFocus()

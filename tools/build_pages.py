@@ -6,7 +6,7 @@ from pathlib import Path
 from check_summary_demo import check, read_public_file
 
 HOMEPAGE_FILES = ("homepage.css", "sitemap.xml")
-SQUAD_AVATARS = ("prism", "gauge")
+SQUAD_AVATARS = ("beacon", "loom", "caliper")
 
 
 def page_with_tracking(source, tracking):
@@ -17,7 +17,7 @@ def page_with_tracking(source, tracking):
 
 
 def build(demo, homepage, output):
-    check(demo)
+    assets = check(demo)
     home_files = {name: read_public_file(homepage / name, name) for name in HOMEPAGE_FILES}
     portrait_source = Path(__file__).resolve().parents[1] / "docs/sponsor/avatars"
     portraits = {name: read_public_file(portrait_source / f"{name}.svg", f"portrait for {name}") for name in SQUAD_AVATARS}
@@ -25,7 +25,11 @@ def build(demo, homepage, output):
     home_index = page_with_tracking(homepage / "index.html", tracking)
     output.mkdir(parents=True)
     (output / "demo").mkdir()
-    # Preserve old bookmarks while the interactive example is retired.
+    for relative in assets:
+        target = output / "board" / relative
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_bytes(read_public_file(demo / relative, relative))
+    # Preserve old bookmarks to the landing page.
     (output / "demo" / "index.html").write_text(
         '<!doctype html><html lang="en"><meta charset="utf-8">'
         '<meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=../">'
@@ -34,7 +38,7 @@ def build(demo, homepage, output):
     )
     (output / "assets").mkdir()
     for name, data in portraits.items():
-        (output / "assets" / f"squad-{name}.svg").write_bytes(data)
+        (output / "assets" / f"{name}.svg").write_bytes(data)
     (output / "index.html").write_bytes(home_index)
     for name, data in home_files.items():
         (output / name).write_bytes(data)

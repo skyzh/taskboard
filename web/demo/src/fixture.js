@@ -45,6 +45,18 @@ const corrected = event(3,'loom','update','Checkpoint','2026-11-24T06:36:00Z','F
 const asked = event(56,'loom','log','Peer ask','2026-11-24T06:37:00Z','Loom asked Caliper to check visibility and order on both databases.',pull,'Peer review')
 const approved = event(4,'caliper','update','Review approved','2026-11-24T06:40:00Z','The same tasks appeared in the same order on SQLite and PostgreSQL.',pull,'Review')
 const released = event(5,'loom','done','Done','2026-11-24T06:45:00Z','Merged #1264. Check live p95 again at the next review.',pull,'Merged change')
+// The public PR lives in T. Connect it to the generated FLOW review in this replay.
+const review = demoGoal.reviews.items[0].result
+review.details = '### What happened\nLive p95 was 506 ms across 30 requests.\n\n### Analysis\nMost of the wait was on the server.\n\n### Next steps\nBeacon created follow-up T-4779 from this goal and assigned it to Loom.'
+workflow.activity.find(item => item.id === review.event_id).details = review.details
+demoGoal.linked_work.unshift({
+  ticket: task.key, title: task.title, state: task.state, owner: task.dri, owner_profile: profiles.loom,
+  outcome: { ...released, event_id: released.id }, brief: opened.note,
+})
+demoGoal.relationships.unshift({
+  id: 'demo-follow-up', direction: 'incoming', kind: 'originated_from', can_edit: false,
+  target: { id: task.id, key: task.key, title: task.title, record_kind: 'ticket', url: 'tickets/' + task.key },
+})
 const events = [released, approved, asked, corrected, blocker, opened]
 const counts = { ready: 0, in_progress: 0, parked: 0, human_review: 0 }
 const reports = Object.entries(profiles).map(([owner, profile]) => ({
@@ -64,6 +76,10 @@ const reportNote = {
   sources: [{ task_key: task.key, event_id: released.id, at: released.at, label: 'Verified release' }],
 }
 const detail = {
+  relationships: [{
+    id: 'demo-follow-up', direction: 'outgoing', kind: 'originated_from', can_edit: false,
+    target: { id: 21, key: demoGoal.ticket, title: demoGoal.summary, record_kind: 'goal', url: 'tickets/FLOW-16?view=goal' },
+  }],
   task, brief: 'Beacon created this follow-up from goal FLOW-16. Speed up the query without changing which tasks people see or their order.',
   checklist: [], sources, related_tasks: [], workers: [], last_activity: released,
 }
