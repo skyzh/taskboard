@@ -2536,3 +2536,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .attachment-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; }
 .attachment-actions label { display: grid; gap: .25rem; width: min(100%, 20rem); min-width: 0; }
 .attachment-actions input { width: 100%; min-width: 0; }
+
+@media (max-width: 22rem) {
+  .board-views { gap: 0; justify-content: space-between; }
+  .board-views :is(a, .offline-view) { padding-inline: .1rem; font-size: .8125rem; }
+}

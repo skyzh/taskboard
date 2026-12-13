@@ -31,7 +31,7 @@ import PersonalCodex from './PersonalCodex.jsx'
 import Profile from './Profile.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import ReportTasks from './ReportTasks.jsx'
-import Reports, { ReportsHeading, ReportRequests, useNeedsYou } from './Reports.jsx'
+import Reports, { ReportsHeading, ReportRequests, useReportQuestions } from './Reports.jsx'
 import Schedules from './Schedules.jsx'
 import SectionIndex from './SectionIndex.jsx'
 import Resources from './Resources.jsx'
@@ -157,7 +157,13 @@ function useFragment(preview) {
         target.focus({ preventScroll: true })
       }
       if (welcome || (['knowledge', 'knowledge-graph'].includes(base) && !explicitAnchor)) window.scrollTo(0, 0)
-      else scrollTarget.scrollIntoView({ block: 'start' })
+      else if (alignReport && pageControls?.matches('[data-report-tabs]')) {
+        // A sticky tab row is already visible even when its content is far above the viewport.
+        const content = target.closest('.reports')
+        const header = document.querySelector('.app-header')
+        if (content) window.scrollBy(0, content.getBoundingClientRect().top - (header?.getBoundingClientRect().bottom || 0)
+          - pageControls.offsetHeight - parseFloat(getComputedStyle(pageControls).marginBottom))
+      } else scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
     if (!waitForSections && revealAnchor()) return
@@ -690,7 +696,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   }[activeChild]
   const fourTabs = briefing && view === 'reports' && activeTab === 'reports' && !detailView
   const showRequests = fourTabs && verified && !projectsPending && !projectUnavailable && !scopePending && !unavailableProjectView
-  const sharedRequests = useNeedsYou(projectRead, revision, showRequests, session.data?.actor?.id)
+  const sharedRequests = useReportQuestions(projectRead, revision, showRequests, session.data?.actor?.id)
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
@@ -915,7 +921,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
             : home ? <section className="reports" aria-labelledby="reports">
-              <div className="page-heading"><h1 id="reports">What changed</h1></div>
+              <div className="page-heading"><h1 id="reports" tabIndex={-1}>What changed</h1></div>
               <TeamBriefing key={teamOverviewScope} mode="home" revision={revision} project={projectRead} projects={visibleProjects} />
             </section>
             : reportTasks ? <ReportTasks overview={overview.data} project={projectRead} revision={revision} params={reportsParams}

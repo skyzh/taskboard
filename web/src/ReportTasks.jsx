@@ -6,7 +6,7 @@ import { ReportTime } from './ReportTime.jsx'
 import ReportSearch from './ReportSearch.jsx'
 
 const states = new Map([['', 'All states'], ['ready', 'Ready'], ['in_progress', 'In progress'],
-  ['human_review', 'Needs a decision'], ['waiting', 'Waiting'], ['parked', 'Parked'], ['done', 'Done'], ['closed', 'Closed']])
+  ['human_review', 'Assigned to human'], ['waiting', 'Waiting'], ['parked', 'Parked'], ['done', 'Done'], ['closed', 'Closed']])
 
 export default function ReportTasks({ overview, project, revision, params, onFilter, navigation }) {
   const state = states.has(params.get('state')) ? params.get('state') : ''
@@ -30,11 +30,11 @@ export default function ReportTasks({ overview, project, revision, params, onFil
     }
     onFilter((project ? 'reports?' : 'reports-all?') + next, !field)
   }
-  const page = useLoadedPages('/tasks', { ...projectFilters(project), q: query || undefined,
+  const page = useLoadedPages('/tasks', { ...projectFilters(project), exclude_goals: 'true', q: query || undefined,
     dri: owner || undefined, state: state || undefined, order: state === 'done' ? 'completed' : undefined },
   revision, { rememberedNavigation: navigation })
   return <section className="reports task-history" aria-labelledby="reports">
-    <div className="page-heading"><h1 id="reports">Find a task</h1></div>
+    <div className="page-heading"><h1 id="reports" tabIndex={-1}>Find a task</h1></div>
     <form role="search" onSubmit={event => { event.preventDefault(); update(text) }}>
       <ReportSearch label="Search tasks by title or ID" query={text} count={[owner, state].filter(Boolean).length}
         change={value => {

@@ -107,3 +107,13 @@
   padding-top: 1rem;
   border-top: 1px solid var(--line);
 }
+
+@media (max-width: 40rem) {
+  .request-brief .needs-you-task {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

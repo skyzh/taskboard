@@ -5484,6 +5484,7 @@ def create_app(
             search=search, project=project, tag=tag, hide_requests=args.get("hide_requests") == "true",
             include_last_activity=args.get("include_last_activity") == "true",
             open_for_feedback=args.get("open_for_feedback") == "true",
+            exclude_goals=args.get("exclude_goals") == "true",
             current_work=work == "all", unfinished=unfinished == "true",
             summary_personal_owner=actor["ledger_key"] if actor and actor["kind"] == "human" else None,
             watching_viewer=watcher, answer_projection=projection, **queue_page_args(args, state),

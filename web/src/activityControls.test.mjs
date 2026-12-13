@@ -892,16 +892,15 @@ test('the scoped profile offers a new standing Goal alongside existing editable 
   assert.match(markup, /Add standing goal/)
 })
 
-test('Reports tabs keep the decision title and link without the full question', () => {
-  const page = { data: { items: [{ id: 'decision:1', ticket: 'T-1', title: 'Choose a date',
-    kind: 'decision', detail: 'Should we move the meeting to Friday?' }] } }
+test('Reports previews unified Inbox questions in server order and links to the scoped list', () => {
+  const page = { data: { actionable_count: 12, items: [
+    { key: 'decision:9', id: 9, kind: 'decision', item: { key: 'T-1', requester: 'Avery', note: 'Move the meeting to Friday?' } },
+    { key: 'request:12', id: 12, kind: 'request', item: { task_key: 'T-2', sender: 'Blake', reason: 'Send the agenda?' } },
+  ] } }
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
-  assert.match(html, /decision-scope=T&amp;decision-request=1".*Choose a date/)
-  assert.doesNotMatch(html, /move the meeting/)
-  assert.match(html, /<details class="request-brief"><summary>.*Needs you · 1</)
-  page.data.next_cursor = 'more'
-  const partial = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
-  assert.match(partial, /Needs you · 1\+/)
+  assert.match(html, /Needs you · 12.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*Send the agenda.*Blake/)
+  assert.match(html, /#inbox\?type=question&amp;project=T.*View all in Inbox/)
+  assert.equal(html.match(/Needs you/g).length, 1)
 })
 
 test('Needs you reads only the selected project on the signed-in human’s own report', () => {
@@ -5411,18 +5410,23 @@ test('Progress pairs scoped completions with next steps and omits viewer asks', 
     decisions: [], questions: [], actions: [], owners: [], timed: [], conditional: [] } }
   try {
     const html = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(html, /Partial coverage.*No priorities.*See completed tasks/)
+    assert.match(html, /Partial coverage.*No linked completions.*See completed tasks/)
     assert.doesNotMatch(html, /Ship now|Any suggestions|Needs you/)
     data.handoffs = [{ ...next, rank: 1, goal_ticket: 'T-10', goal_title: 'Release', tied: true,
       stage: 'review', next_step: 'Verify the build',
       completed: { ticket: 'T-1', title: 'Build candidate', event_id: 42, at: data.observed_at } }]
     data.needs_you = { status: 'available', items: [{ ...data.decisions[0], kind: 'decision' }] }
     const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(card, /Rank 1.*Tied.*#event-42-log.*Build candidate.*Avery · Review.*T-2.*Verify the build.*T-10/)
+    assert.match(card, /Rank 1.*Tied.*T-10.*view=goal.*Release.*#event-42-log.*Build candidate.*Avery · Review.*T-2.*Verify the build/)
     assert.doesNotMatch(card, /Ship now|Needs you|Latest activity/)
     assert.match(card, /view=tasks&amp;state=done&amp;project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
-    assert.match(empty, /No ranked goals.*reports-all/)
+    assert.match(empty, /No linked completions.*reports-all/)
+    data.handoffs.push({ goal_ticket: 'T-99', goal_title: 'Unchanged goal' })
+    Object.assign(data.handoffs[0], { ticket: 'T-90', next_step: 'Waiting on you', stage: 'waiting' })
+    const waiting = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
+    assert.match(waiting, /Avery · Assigned to human.*decision-request=3.*Ship now/)
+    assert.doesNotMatch(waiting, /Unchanged goal|Your decision/)
   } finally {
     delete fixture.resources[path]
     delete fixture.resources[all]

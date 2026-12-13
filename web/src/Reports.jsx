@@ -1,13 +1,13 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
-import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
+import { attentionTicketHref, decisionTicketHref, inboxItemHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
   RetainedReadStatus, useSectionRetry, Status, taskState, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
-import { goalsHref, goalTicketHref, projectHref } from './projectScope.js'
+import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
 
 import { TaskRows } from './WorkRow.jsx'
 import { groupOutcomes } from './Overview.jsx'
@@ -447,19 +447,41 @@ export function useNeedsYou(project, revision, enabled = true, cacheScope) {
     project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true, cacheScope })
 }
 
+export function useReportQuestions(project, revision, enabled, cacheScope) {
+  return useLoadedPages(enabled ? '/notifications/inbox' : null, {
+    ...projectFilters(project), view: 'unified', type: 'question', state: 'active', count: 'true',
+  }, revision, { limit: 3, keepErrorWhilePending: true, cacheScope })
+}
+
+function questionText({ kind, item }) {
+  return kind === 'decision' ? item.note : item.reason
+}
+
 export function ReportRequests({ page, project, revision, teamAsks }) {
   const focus = useRef(null)
   const items = page.data?.items
-  const requests = <NeedsYouSection page={page} project={project} showQuestionsLink teamAsks={teamAsks} returnFocus={focus} />
+  const inbox = teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'
   return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
     {items?.length && !page.error ? <details className="request-brief">
       <summary>
-        <strong>Needs you · {items.length}{page.data.next_cursor != null && '+'}</strong>
-        <span><MarkdownInline text={items[0].title} links={false} /></span>
+        <strong>Needs you · {page.data.actionable_count ?? items.length}</strong>
+        <span><MarkdownInline text={questionText(items[0])} links={false} /></span>
         <span className="request-action">View {items.length === 1 ? 'request' : 'requests'}</span>
       </summary>
-      {requests}
-    </details> : requests}
+      <div className="reports-needs-you">
+        <ul role="list">{items.map(row => {
+          const { item, kind } = row
+          return <li key={row.key}>
+            <BoardLink href={inboxItemHref(row, project)}>
+              <span className="needs-you-task"><MarkdownInline text={questionText(row)} links={false} /></span>
+              <RequestParticipant identity={kind === 'decision' ? item.requester || item.dri : item.sender}
+                profile={kind === 'decision' ? item.requester_profile || item.dri_profile : item.sender_profile} />
+            </BoardLink>
+          </li>
+        })}</ul>
+        <BoardLink href={projectHref(inbox, project || 'all')}>View all in Inbox</BoardLink>
+      </div>
+    </details> : <ResourceStatus resource={page} label="work that needs you" />}
     {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={focus} />}
   </div>
 }
@@ -741,7 +763,7 @@ export default function Reports({
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports reports-summary" aria-labelledby="reports">
-      <ReportsHeading titleText={team ? 'Who’s working on what' : undefined} headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
+      <ReportsHeading titleText={team ? 'Who’s working on what' : undefined} headingId="reports" headingRef={heading} focusable={team || Boolean(viewer)}
         headingAside={!team && presence}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
           options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} selectedRef={assigneeControl} />
