@@ -24,3 +24,6 @@
 
 .demo-tour-agent { white-space: nowrap; }
 .demo-tour-agent > .inline-media { margin-inline-end: .2rem; }
+
+/* Avoid offering another tour while the visitor is following the request. */
+body:has(.request-replay):has(.demo-tour) .reports-welcome { display: none; }
