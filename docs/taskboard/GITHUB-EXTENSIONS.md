@@ -125,6 +125,16 @@ rate-limited, saved first-page receipts remain available and the webhook cue
 stays pending for retry. An upgraded watcher continues individual delivery until
 the app initializes the new evidence table.
 
+A [reviewed CI wait](INTERFACE-PARITY.md#review-a-wait) uses the current
+snapshot even after the one Activity summary has been sent. Up to two routine
+source slots prioritize open CI waits within the existing read budget. The
+watcher returns the ticket to Ready once when all required checks on the
+pinned open PR head finish and the latest completion follows the wait.
+Failures and non-success conclusions need inspection. Partial pages, changed
+heads, ambiguous reruns, missing timestamps and changed check lists leave the
+wait in place. The scheduled recheck returns the ticket for manual inspection
+if no result arrives. Neither path grants review approval or merge authority.
+
 For CI Work Log entries only, set `"merge": false` and `"ci_jobs": {}` alongside `repository` in `github-events`. Leaving `merge` out still records merge observations by default. An explicit deployment or activity rule retains its behavior, as does a manual GitHub refresh.
 
 ### Read-only coverage in Stats

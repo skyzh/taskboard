@@ -155,6 +155,115 @@ class GitHubCIJobsTest(fixtures.BackendTestCase):
         self.addCleanup(fixture.doCleanups)
         replay_ci_reporting_modes(self, fixture, fixture.app(portal_reader=True), fixture.connect)
 
+    def test_ci_result_wait_uses_the_reviewed_head_even_after_a_timeout(self):
+        self._ci_wait("success", "passed")
+
+    def test_ci_result_wait_returns_failure_once(self):
+        self._ci_wait("failure", "failed")
+
+    def test_ci_result_wait_has_a_timed_fallback_without_success_evidence(self):
+        self._ci_wait(None, None)
+
+    def _ci_wait(self, conclusion, outcome):
+        from tasks_github_extensions import _metadata_sources
+
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        checks = [{"name": name, "app_id": 17} for name in ("Portable checks", "Database replay")]
+        config = configuration(json.dumps({"T": {"github-events": {
+            "repository": "example/board", "ci_jobs": {"tracked_checks": checks},
+        }}}))
+        app = fixture.app(portal_reader=True, project_extensions=config)
+        owner, owner_id = fixture.login(app, "Avery")
+        reviewer, reviewer_id = fixture.login(app, "Blake")
+        with closing(fixture.connect()) as db, write(db):
+            register(db, "T", "Taskboard", owner_id)
+        pull = "https://github.com/example/board/pull/4"
+        head = "a" * 40
+        start, finish, fallback = ("2030-01-01T10:" + minute + ":00Z" for minute in ("00", "03", "20"))
+        target = {"pull": pull, "event": "ci-result", "head_sha": head, "required_checks": checks}
+        proposal = {
+            "id": "T-1", "attempt_key": "00000000-0000-0000-0000-000000000001", "reviewer": reviewer_id,
+            "wait": {"github": target, "note": "Check all required runs.", "recheck_at": fallback,
+                     "trigger": {"event": "CI result", "actor": "GitHub", "evidence": "Pinned check runs",
+                                 "work_now": "Check other work."}},
+        }
+        with patch("tasks_core.timestamp", return_value=start):
+            fixture.action(owner, "create-task", {"title": "Check CI", "step": "Review checks."})
+            fixture.action(owner, "link-reference", {"id": "T-1", "label": "GitHub PR", "url": pull})
+            fixture.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Check CI."})
+            fixture.action(owner, "propose-wait", proposal, status=409)
+            url = "/api/v1/projects/T/watcher-config"
+            settings = fixture.call(owner, url).json
+            fixture.call(owner, url, method="PUT", json={
+                "expected_revision": settings["revision"],
+                "settings": {**settings["settings"], "ci_mode": "summary", "pending_threshold_seconds": 60},
+            })
+            for invalid, status in (({"head_sha": "short"}, 400), ({"required_checks": checks[:1]}, 409)):
+                fixture.action(owner, "propose-wait", {
+                    **proposal, "wait": {**proposal["wait"], "github": {**target, **invalid}},
+                }, status=status)
+            attempt = fixture.action(owner, "propose-wait", proposal)["attempt_id"]
+            fixture.action(reviewer, "record-wait-verdict", {
+                "id": "T-1", "attempt_id": attempt, "verdict": "pass", "note": "Verified.", "url": pull,
+            })
+            fixture.action(owner, "advance-task", {
+                "id": "T-1", "transition": "wait", "wait_attempt_id": attempt, "note": proposal["wait"]["note"],
+            })
+
+        def current():
+            return fixture.action(owner, "task", query_string={"id": "T-1"})["task"]
+
+        def poll(jobs, *, sha=head, total=None, state="open", rules=config):
+            def read(request):
+                if request.full_url.endswith("/pulls/4"):
+                    return 200, {}, {"state": state, "head": {"sha": sha}, "merged": False}
+                return 200, {}, {"total_count": total or len(jobs), "check_runs": [dict(j, head_sha=sha) for j in jobs]}
+            with patch("tasks_core.timestamp", return_value=finish), closing(fixture.connect()) as db:
+                refresh(db, GitHubReader(transport=read), rules, board_url=fixtures.ORIGIN + fixtures.BASE)
+            return current()
+
+        first = {"id": 1, "name": checks[0]["name"], "app": {"id": 17, "slug": "github-actions"},
+                 "status": "completed", "conclusion": "success", "started_at": start, "completed_at": finish}
+        second = dict(first, id=2, name=checks[1]["name"])
+        both = [first, second]
+        changed = configuration(json.dumps({"T": {"github-events": {
+            "repository": "example/board", "ci_jobs": {"tracked_checks": checks[:1]},
+        }}}))
+        waiting = current()
+        self.assertEqual(waiting["reminder"]["at"], fallback)
+        for jobs, options in [
+            ([first, dict(second, status="in_progress", conclusion=None)], {}),
+            (both, {"sha": "b" * 40}), (both, {"total": 3}), (both, {"state": "closed"}),
+            ([first], {}), (both, {"rules": changed}), ([first, dict(second, app={"id": 18})], {}),
+            ([*both, dict(second, id=3, conclusion="failure")], {}),
+            ([dict(job, completed_at=start) for job in both], {}),
+        ]:
+            self.assertEqual(poll(jobs, **options)["event_id"], waiting["event_id"])
+        activity = fixture.call(owner, "/api/v1/tasks/T-1/activity").json["items"]
+        self.assertEqual([event["context"]["conclusion"] for event in activity
+                          if event["context"].get("github_event") == "ci-summary"
+                          and event["context"]["head_sha"] == head], ["pending_overdue"])
+        fixture.action(owner, "create-task", {"title": "Other PR", "step": "Check the next source."})
+        fixture.action(owner, "link-reference", {"id": "T-2", "label": "Other", "url": pull[:-1] + "5"})
+        with closing(fixture.connect()) as db:
+            self.assertEqual(_metadata_sources(db, config, limit=1)[0]["target"], pull)
+        if outcome:
+            # The current attempt is unambiguous now. A prior timeout report must not suppress it.
+            result = poll([first, dict(second, id=3, conclusion=conclusion)])
+            self.assertEqual((result["state"], result["dri"]), ("ready", owner_id))
+            proof = result["context"]["verified_github_wait"]
+            self.assertEqual(proof["conclusion"], outcome)
+            self.assertEqual({run["run_id"] for run in proof["runs"]}, {1, 3})
+            self.assertEqual(poll(both)["event_id"], result["event_id"])
+        else:
+            fixture.cli("recurring-tick", "--as-of", fallback)
+            result = current()
+            self.assertEqual(result["state"], "ready")
+            self.assertTrue(result["context"]["wait_recheck"])
+            self.assertEqual(poll(both)["event_id"], result["event_id"])
+
     def test_summary_preserves_the_reviewed_next_event_wake_before_reporting(self):
         fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()

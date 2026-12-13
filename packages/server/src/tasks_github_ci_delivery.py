@@ -6,6 +6,8 @@ import json
 import tasks_core as ledger
 import tasks_extensions as extensions
 import tasks_wait_verifier as wait_verifier
+import tasks_ring1 as ring1
+from taskboard_server import watcher_identity
 from tasks_github_ci import CIReceipt, CIScope, LEGACY_SUMMARY_STATES, due_ci_batches, summarize_ci
 
 
@@ -105,7 +107,47 @@ def _summarize(db, project, task_id, source_id, item, rule, checked_at, snapshot
     return int(saved)
 
 
-def deliver_ci(db, project, task_id, source_id, item, rule, config, checked_at, checks, snapshot):
+def _resume_ci_wait(db, project, task_id, source_id, item, rule, checked_at, snapshot):
+    task = ledger.get_task(db, task_id)
+    if task["state"] != "waiting" or not task["dri"] or checked_at <= task["at"]:
+        return
+    context = ledger.event_context(task)
+    wait = context.get("external_wait") or {}
+    target = wait.get("github_ci")
+    head, observed = snapshot
+    if (not target or target["source_id"] != source_id or target["project"] != project
+            or target["head_sha"] != head or target["pull"] != item.url or ring1.private(db, project)
+            or not wait_verifier.external_wait_proof(db, task, context)
+            or set(extensions.parse_checks(target["required_checks"])) != set(rule.tracked_checks)):
+        return
+
+    # Activity is reported once per head, possibly at timeout. A reviewed wait
+    # instead needs the current complete snapshot, even after that report.
+    now = datetime.fromisoformat(checked_at)
+    result = summarize_ci(CIScope(project, task_id, source_id, head), tracked=rule.tracked_checks,
+                          attempts=observed.attempts, complete=observed.complete, now=now, deadline=None)
+    if result.state not in ("passed", "failed", "completed"):
+        return
+    times = [attempt.completed_at for attempt in result.attempts]
+    if None in times or max(times) <= datetime.fromisoformat(task["at"]) or max(times) > now:
+        return
+    actor = watcher_identity.resolve(db, project, extensions.EVENTS)
+    if not actor:
+        return
+    note = {
+        "passed": "Required checks passed. Verify the review and merge requirements.",
+        "failed": "Required checks failed. Inspect the result before continuing.",
+        "completed": "Required checks finished without a clean pass. Inspect the result.",
+    }[result.state]
+    runs = [{"name": run.check.name, "app_id": run.check.app_id, "run_id": run.run_id,
+             "conclusion": run.conclusion, "completed_at": run.completed_at.isoformat()} for run in result.attempts]
+    ledger.record_confirmed_blocker(db, task, actor, note, [("GitHub pull request", item.url)], {
+        "verified_github_wait": {**wait, "event": "ci-result", "owner": task["dri"], "conclusion": result.state,
+                                 "provider_at": max(times).isoformat(), "runs": runs},
+    })
+
+
+def deliver_ci(db, project, task_id, source_id, item, rule, config, checked_at, checks, snapshot, *, open_pull):
     summary = config["ci_mode"] == "summary"
     window = config["batch_window_seconds"]
     latest_job = None
@@ -121,6 +163,8 @@ def deliver_ci(db, project, task_id, source_id, item, rule, config, checked_at, 
             wait_verifier.release_github_wait(db, ledger.get_task(db, task_id), source_id, None, latest_job)
         if snapshot is None:
             return 0
+        if open_pull:
+            _resume_ci_wait(db, project, task_id, source_id, item, rule, checked_at, snapshot)
         return _summarize(db, project, task_id, source_id, item, rule, checked_at, snapshot,
                           config["pending_threshold_seconds"])
     count = _deliver_batches(db, project, task_id, source_id, rule.ci_jobs, checked_at, window)

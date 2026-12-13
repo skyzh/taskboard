@@ -241,7 +241,28 @@ For example, a wait on another ticket can use this file.
 For an activity trigger, replace `blocked_by` with `ticket_change` containing
 `ticket` and `condition`. Other supported targets include `external_actor`
 and `github` with a linked pull request URL in `pull` and an `event` of
-`merged` or `next-event`.
+`merged`, `next-event` or `ci-result`.
+
+For a CI result, keep the note and trigger above, remove `blocked_by` and
+include these fields in the wait object. Replace the sample values with the
+reviewed commit, the complete required check list and a future fallback time.
+
+```json
+{
+  "github": {
+    "pull": "https://github.com/example/board/pull/4",
+    "event": "ci-result",
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "required_checks": [{"name": "Portable checks", "app_id": 12345}]
+  },
+  "recheck_at": "2030-01-01T10:20:00Z"
+}
+```
+
+The reviewer verifies the commit and required checks against the PR and branch
+rules. The server compares the names and App IDs with the configured summary
+list. Branch rule changes do not automatically update that list. Use a timed
+Park if the list is unavailable or differs from the required checks.
 
 Read the exact proposal with `tasks wait-verification T-1 --attempt-id ID`.
 The designated reviewer can record a pass with

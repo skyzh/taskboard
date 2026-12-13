@@ -124,6 +124,19 @@ def _actions(config):
     return Actions(**config)
 
 
+def parse_checks(tracked):
+    if not isinstance(tracked, list) or any(
+        not isinstance(check, dict) or check.keys() != {"name", "app_id"}
+        or not isinstance(check["name"], str) or not check["name"].strip() or not check["name"].isprintable()
+        or type(check["app_id"]) is not int or check["app_id"] <= 0 for check in tracked
+    ):
+        raise ValueError("Identify tracked GitHub checks by their exact names and positive App IDs.")
+    tracked_checks = tuple(TrackedCheck(**check) for check in tracked)
+    if len(tracked_checks) != len(set(tracked_checks)):
+        raise ValueError("List each tracked GitHub check once.")
+    return tracked_checks
+
+
 def _events(config):
     fields = {"repository", "merge", "deployment", "activity", "ci_jobs", "report_conflicts"}
     if (not isinstance(config, dict) or config.keys() - fields
@@ -152,15 +165,7 @@ def _events(config):
         if not isinstance(ci_jobs, dict) or ci_jobs.keys() - {"notify_dri", "tracked_checks"}:
             raise ValueError("Set only notify_dri and tracked_checks for GitHub CI jobs.")
         tracked = ci_jobs.get("tracked_checks", [])
-        if not isinstance(tracked, list) or any(
-            not isinstance(check, dict) or check.keys() != {"name", "app_id"}
-            or not isinstance(check["name"], str) or not check["name"].strip() or not check["name"].isprintable()
-            or type(check["app_id"]) is not int or check["app_id"] <= 0 for check in tracked
-        ):
-            raise ValueError("Identify tracked GitHub checks by their exact names and positive App IDs.")
-        tracked_checks = tuple(TrackedCheck(**check) for check in tracked)
-        if len(tracked_checks) != len(set(tracked_checks)):
-            raise ValueError("List each tracked GitHub check once.")
+        tracked_checks = parse_checks(tracked)
         ci_jobs = _actions({key: value for key, value in ci_jobs.items() if key != "tracked_checks"})
     report_conflicts = config.get("report_conflicts", False)
     if type(report_conflicts) is not bool:

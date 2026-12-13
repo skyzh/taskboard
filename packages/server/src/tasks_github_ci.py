@@ -115,7 +115,7 @@ def summarize_ci(scope, *, tracked, attempts, complete, now, deadline):
             matches[attempt.check].add(attempt)
 
     verified, unverified, unfinished = [], [], []
-    timed_out = now >= deadline
+    timed_out = deadline is not None and now >= deadline
     for check in sorted(expected):
         candidates = matches[check]
         if len(candidates) != 1:
