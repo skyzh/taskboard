@@ -6708,11 +6708,13 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([row["project"] for row in result["items"]], ["OPS", "T"])
 
     def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
+        from taskboard_server.migrations.merge_queue import CREATE_INDEX, CREATE_QUEUE
         from taskboard_server.migrations.settings import CREATE_SETTINGS
 
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute(CREATE_SETTINGS)
-            for statement in SCHEMA:
+            # Model a pre-registry ledger with its separate merge queue intact.
+            for statement in (*SCHEMA, CREATE_QUEUE, CREATE_INDEX):
                 db.execute(statement)
             db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Original task', 'Avery', '')")
             db.executemany(
