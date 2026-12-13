@@ -907,7 +907,15 @@ test('Reports keeps due decisions, FYIs and asks in server order with a scoped I
   const loading = data => renderToStaticMarkup(React.createElement(ReportRequests, { page: { pending: true, data }, project: 'T' }))
   assert.doesNotMatch(loading(), /Needs you|View all in Inbox/)
   assert.match(loading(page.data), /Needs you · 4.*Move the meeting/)
-  assert.doesNotMatch(html, /Review the venue/)
+  assert.match(html, /Confirm the venue.*href="#task-T-4".*Review the venue/)
+  assert.match(loading(page.data), /Review the venue/)
+  const combined = renderToStaticMarkup(React.createElement(ReportRequests, {
+    page: { data: { items: [...page.data.items,
+      { id: 'request:13', kind: 'request', intent: 'ask', ticket: 'COURSE-5', requester: 'Avery', detail: 'Check the outline?' },
+    ] } },
+  }))
+  assert.match(combined, /Needs you · 5.*Review the venue.*attention-request=13&amp;decision-scope=all.*Check the outline/)
+  assert.equal(combined.match(/<li>/g).length, 5)
   assert.equal(html.split('Move the meeting').length, 2)
   assert.match(html, /Needs you · 4.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*T-1.*Sent the agenda.*data-request-kind="fyi".*Blake.*T-2.*Confirm the venue/)
   assert.match(html, /#inbox\?project=T.*View all in Inbox/)
