@@ -58,7 +58,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
 
-- **Ticket note snapshots.** The [rollback check](operators/DATABASE-MIGRATIONS.md) preserves saved note digests and stops startup if a database marked as upgraded has lost its snapshot table.
+- **Ticket note snapshots.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations must upgrade to 0017. The migration preserves existing note digests and stops if the table has an incompatible definition.
 
 - **Indexes for tags, worker runs and peer requests.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations must upgrade to 0016. Existing tags, runs and requests need no changes.
 

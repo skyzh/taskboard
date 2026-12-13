@@ -485,11 +485,6 @@ def require_tasknote_snapshots(connection):
     raise ValueError("Taskboard revision 0017 requires the tasknote_snapshots table, digest and task reference.")
 
 
-def compatible_snapshots(report):
-    return (report["target_revision"] == CORE_INDEXES
-            and report["recorded_revision"] == report["recognized_revision"] == TASKNOTE_SNAPSHOTS)
-
-
 def schema_report(connection, config, recorded):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == WATCHED_FYI:
@@ -549,7 +544,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
                 timing.locked_since = perf_counter_ns()
         config, current = migration_receipt(connection)
         if prepare is not None:
-            # Reject a missing table before legacy preparation can recreate it empty.
+            # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
             if current == TASKNOTE_SNAPSHOTS:
                 require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
@@ -565,14 +560,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
-        applied = current if compatible_snapshots(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:
