@@ -283,7 +283,10 @@ qualify for a wake. A regular wake requires 30 seconds in the same eligible
 state and a fresh check at dispatch. Thinking, Working, error, offline,
 unrecognized and failed reads do not qualify. The receipt keeps the actual
 state. Verify it against the signed Start after updating the sender. A
-configured, time-limited Online trial retains its existing restrictions.
+configured Online trial limits Online delivery to tickets until its deadline.
+After expiry, new batches follow ordinary Online and Idle rules even before
+the operator removes the setting. A pending trial batch still requires Idle
+after expiry. Remove expired settings during the next scheduled update.
 Project-only commands retain their explicit Idle requirement.
 
 With multiple board-wide recipients, workers share routing and deadline hints

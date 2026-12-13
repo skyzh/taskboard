@@ -151,11 +151,12 @@ def _config(path):
 
 
 def _delivery_gate(db, identity, enrolled):
-    # Explicit trials retain their signed revision, expiry and ticket-only path.
+    # Active trials use their ticket-only path until the configured deadline.
+    online_after = enrolled.online_ready.expires_at if enrolled.online_ready else 0
     return SampledIdleGate(
         _recipient_status(db, identity, allow_online=enrolled.board_wide),
         clock=monotonic, include_boundary=True,
-        allow_online=enrolled.board_wide and enrolled.online_ready is None,
+        online_after=online_after if enrolled.board_wide else None,
     )
 
 
