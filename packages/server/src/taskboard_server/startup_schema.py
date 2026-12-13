@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from taskboard_client.references import DEFAULT
 from taskboard_server.migrate import (
-    compatible_wait_links, postgres_engine, require_wait_index, revision_report, sqlite_engine,
+    postgres_engine, revision_report, sqlite_engine,
 )
 from tasks_storage import PostgresUnavailable, postgres_disconnected
 
@@ -87,15 +87,11 @@ def validate_connection(connection, required, *, public_url, server_id, issuer):
     _, report = revision_report(connection)
     if report["recorded_revision"] not in (None, report["recognized_revision"]):
         raise ValueError("The recorded Taskboard revision does not match the recognized schema.")
-    compatible = compatible_wait_links(report)
-    required_revision = report["recognized_revision"] if compatible else report["target_revision"]
+    required_revision = report["target_revision"]
     if report["recognized_revision"] != required_revision:
         raise ValueError(f"Taskboard schema has pending migrations. {UPGRADE}")
     if report["recorded_revision"] != required_revision:
         raise ValueError(f"Taskboard schema has no current migration receipt. {UPGRADE}")
-
-    if "attention_wait_links" in required and not compatible:
-        require_wait_index(connection)
 
     settings = dict(connection.exec_driver_sql("SELECT key, value FROM board_settings").all())
     for key, expected in (("live_url", public_url), ("raft_server_id", server_id), ("oidc_issuer", issuer)):
