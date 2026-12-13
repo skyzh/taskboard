@@ -660,6 +660,74 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_retirements(test, board, restart, engine):
+    table = "recurring_review_retirements"
+    index = table + "_task"
+
+    def history():
+        with engine.connect() as connection:
+            return connection.exec_driver_sql("SELECT * FROM recurring_review_retirements").all()
+
+    restart()
+    # Emulate a pre-feature ledger. DDL must roll back with the rest of the upgrade.
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"DROP TABLE {table}")
+        stamp(connection, migrations.WATCHED_FYI)
+    with patch.object(migrations.command, "upgrade", side_effect=RuntimeError("injected failure")):
+        with test.assertRaisesRegex(RuntimeError, "injected failure"):
+            migrate(engine, apply=True)
+    test.assertFalse(inspect(engine).has_table(table))
+    migrate(engine, apply=True)
+    test.assertEqual(history(), [])
+    restart(schema_startup="validate-only")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"DROP TABLE {table}")
+        ddl, create_index = migrations.RETIREMENT_SCHEMA
+        connection.exec_driver_sql(ddl.replace(" REFERENCES events (id)", ""))
+        connection.exec_driver_sql(create_index)
+    with test.assertRaisesRegex(ValueError, "intact recurring_review_retirements"):
+        restart()
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"DROP TABLE {table}")
+        connection.exec_driver_sql(ddl)
+        connection.exec_driver_sql(create_index)
+
+    app = restart()
+    owner, _ = board.login(app, "Avery")
+    with patch("tasks_core.timestamp", return_value="2030-01-01T00:00:00Z"):
+        ticket = board.action(owner, "create-task", {"title": "Review", "step": "Check history."})["receipt"].split()[0]
+        board.action(owner, "ticket-recurrence", {
+            "id": ticket, "change": "enable", "cadence_hours": 4, "next_at": "2030-01-01T04:00:00Z",
+        })
+        board.action(owner, "ticket-recurrence", {"id": ticket, "change": "disable"})
+
+    saved = history()
+    test.assertEqual(len(saved), 1)
+    # Later 0005 ledgers already contain retirement history. Adopt it in place.
+    with engine.begin() as connection:
+        stamp(connection, migrations.WATCHED_FYI)
+    for policy in ("auto", "validate-only", "auto"):
+        restart(schema_startup=policy)
+        test.assertEqual(history(), saved)
+    check_index(test, restart, engine, index, [
+        f"CREATE INDEX {index} ON {table} (task_id, event_id)",
+        f"CREATE UNIQUE INDEX {index} ON {table} (task_id, event_id DESC)",
+    ], table=table)
+    test.assertEqual(history(), saved)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"DROP TABLE {table}")
+    for action in (restart, lambda: migrate(engine, apply=True), lambda: restart(schema_operation="upgrade")):
+        with test.assertRaisesRegex(ValueError, table):
+            action()
+        test.assertFalse(inspect(engine).has_table(table))
+
+    # The retirement feature arrived during 0005. Never erase evidence of prior use.
+    with engine.begin() as connection:
+        stamp(connection, migrations.WATCHED_FYI)
+    with test.assertRaisesRegex(ValueError, table):
+        restart()
+
+
 def replay_merge_queue_index(test, board, restart, engine):
     from taskboard_server.migrations.merge_queue import CREATE_INDEX, CREATE_QUEUE
     from tasks_storage import postgres_ddl
@@ -1696,6 +1764,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             with self.subTest(versioned=versioned), closing(sqlite3.connect(":memory:")) as db:
                 db.row_factory = sqlite3.Row
                 tasks_core.ensure_schema(db, versioned=versioned)
+                self.assertEqual(bool(db.execute("PRAGMA table_info(recurring_review_retirements)").fetchall()), not versioned)
                 names = {row["name"] for row in db.execute("PRAGMA index_list(events)")}
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
@@ -1765,6 +1834,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "merge_candidates.*verified backup"):
             self.board.app()
         self.assertFalse(inspect(self.engine).has_table("merge_candidates"))
+
+    def test_sqlite_retirements(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_retirements(self, self.board, restart, self.engine)
 
     def test_sqlite_merge_queue_index(self):
         def restart(**options):

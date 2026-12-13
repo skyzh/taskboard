@@ -23,6 +23,22 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve recurring review retirement history
+
+The migration transaction installs `recurring_review_retirements` and its
+`(task_id, event_id DESC)` index after the parent tables exist. Existing
+history stays in place. The offline initializer uses the same definitions.
+The numbered revisions and Goal storage selection are unchanged.
+
+Some ledgers at revision 0005 predate retirement tracking. Through 0005,
+an upgrade may create the missing table when there is no evidence of a
+disabled recurrence. A disable event without its table requires backup
+recovery. From 0006 onward, startup and upgrade expect both objects and
+verify the keys, including the occurrence reference and index order.
+If validation fails, preserve the original ledger and check a verified
+backup before restoring. SQLite snapshot import also stops before opening
+the destination if expected retirement history is missing its source table.
+
 ## Check the merge queue before startup
 
 Fresh server setup installs the queue after the ticket and event tables in

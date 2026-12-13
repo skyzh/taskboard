@@ -2160,10 +2160,8 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     projects.ensure_schema(db, seed_legacy=seed_legacy_project)
     tasks_recurring.ensure_project_binding(db)
     if not versioned:
-        for statement in tasks_recurring.REVIEW_SCHEMA:
+        for statement in (*tasks_recurring.REVIEW_SCHEMA, *tasks_recurring.RETIREMENT_SCHEMA):
             db.execute(statement)
-    for statement in tasks_recurring.RETIREMENT_SCHEMA:
-        db.execute(statement)
     db.execute(maintenance.SCHEMA)
     releases.ensure_schema(db)
     if not versioned:
