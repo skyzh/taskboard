@@ -49,6 +49,95 @@ class CanonicalGoalActionsTest(TestCase):
         self.fixture.action(owner, action, fields, status=400)
         self.fixture.action(owner, action, {**fields, **canonical, **legacy}, status=400)
 
+    def test_move_typed_run_preserves_anchor_stop_history_and_single_issue(self):
+        owner, peer, _, ticket, _ = self.seed_goal()
+        for action in ("review", "advance"):
+            saved = self.fixture.action(owner, "save-goal-schedule", {
+                "ticket": ticket, "action": action, "state": "active", "cadence": "interval",
+                "cadence_hours": 1, "anchor_at": DUE, "time_zone": "UTC", "stop_after": "2030-04-03T00:00:00Z",
+            })
+            fields = {"id": ticket, "change": "move", "schedule_id": saved["schedule_id"]}
+            early = "2030-04-01T17:30:00Z"
+            self.fixture.action(peer, "ticket-recurrence", {**fields, "next_at": early}, status=403)
+            for invalid in (NOW, "2030-04-03T00:00:00Z"):
+                self.fixture.action(owner, "ticket-recurrence", {**fields, "next_at": invalid}, status=409)
+            result = self.fixture.action(owner, "ticket-recurrence", {**fields, "next_at": early})
+            self.assertEqual(result["following_at"], "2030-04-01T19:00:00Z")
+        with closing(self.connect()) as db, storage.write(db):
+            self.assertEqual(len(outcomes.record_due(db, early, recorded_at=early)), 2)
+            self.assertFalse(outcomes.record_due(db, DUE, recorded_at=DUE))
+        later = "2030-04-02T18:10:00Z"
+        with patch("tasks_core.timestamp", return_value=DUE):
+            for schedule in self.fixture.action(owner, "goal-outcome", query_string={"ticket": ticket})["schedules"]:
+                self.assertEqual(schedule["next_at"], "2030-04-01T19:00:00Z")
+                for _ in range(2):
+                    self.fixture.action(owner, "ticket-recurrence", {**fields, "schedule_id": schedule["schedule_id"],
+                                                                    "next_at": later})
+        with closing(self.connect()) as db, storage.write(db):
+            self.assertEqual(len(outcomes.record_due(db, later, recorded_at=later)), 2)
+            self.assertFalse(outcomes.record_due(db, later, recorded_at=later))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM goal_outcome_runs").fetchone()[0], 4)
+
+    def test_move_daily_review_restores_local_time_across_dst(self):
+        owner, _, _, ticket, _ = self.seed_goal()
+        saved = self.fixture.action(owner, "save-goal-schedule", {
+            "ticket": ticket, "action": "review", "state": "active", "cadence": "daily",
+            "local_time": "09:00", "time_zone": "America/Los_Angeles",
+        })
+        target = "2030-11-03T03:03:00Z"
+        fields = {"id": ticket, "change": "move", "schedule_id": saved["schedule_id"], "next_at": target}
+        self.fixture.action(owner, "ticket-recurrence", fields)
+        schedule, = self.fixture.action(owner, "goal-outcome", query_string={"ticket": ticket})["schedules"]
+        self.assertEqual(schedule["next_at"], target)
+        with closing(self.connect()) as db, storage.write(db):
+            self.assertFalse(outcomes.record_due(db, DUE, recorded_at=DUE))
+            self.assertEqual(len(outcomes.record_due(db, target, recorded_at=target)), 1)
+        with patch("tasks_core.timestamp", return_value=target):
+            schedule, = self.fixture.action(owner, "goal-outcome", query_string={"ticket": ticket})["schedules"]
+            self.assertEqual(schedule["next_at"], "2030-11-03T17:00:00Z")
+
+    def test_move_daily_legacy_review_suppresses_intervening_cues(self):
+        import tasks_goal_cadence as cadence
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        owner, _, principal, ticket, _ = self.seed_goal()
+        self.fixture.action(owner, "ticket-recurrence", {"id": ticket, "change": "enable", "review_time": "12:00"})
+
+        def read():
+            return self.fixture.action(owner, "goal-outcome", query_string={"ticket": ticket})["schedules"][0]
+
+        target = "2030-04-06T03:03:00Z"
+        code, output, error = self.fixture.shared_cli(owner, "ticket-recurrence", ticket, "move", "--schedule-id",
+                                                       read()["schedule_id"], "--next-at", target)
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertEqual((read()["next_at"], read()["local_time"]), (target, "12:00"))
+        with closing(self.connect()) as db:
+            def reviews(at):
+                now = datetime.fromisoformat(at).astimezone(ZoneInfo("America/Los_Angeles"))
+                return [row["due_at"] for row in cadence.occurrences(db, principal, "T", now) if row["kind"] == "review"]
+            self.assertFalse(reviews("2030-04-04T20:00:00Z"))
+            self.assertEqual(reviews(target), [target])
+            self.assertEqual(reviews("2030-04-06T19:00:00Z"), ["2030-04-06T19:00:00Z"])
+
+    def test_move_recurring_retains_original_phase(self):
+        import tasks_recurring as recurring
+
+        owner, _ = self.fixture.login(self.app, "Avery")
+        saved = self.fixture.action(owner, "recurring-add", {
+            "project": "T", "key": "example", "title": "Check outputs", "step": "Read the report.",
+            "cadence_hours": 4, "next_at": DUE,
+        })
+        target = "2030-04-04T19:30:00Z"
+        for when in ("2030-04-01T17:10:00Z", target, target):
+            self.fixture.action(owner, "ticket-recurrence", {"id": saved["ticket"], "change": "move", "next_at": when})
+        with closing(self.connect()) as db, storage.write(db):
+            row = db.execute("SELECT * FROM recurring_definitions WHERE schedule_key = 'example'").fetchone()
+            self.assertEqual(recurring.record_due(db, row, recurring.utc(target))["expected"], 1)
+            row = db.execute("SELECT * FROM recurring_definitions WHERE schedule_key = 'example'").fetchone()
+            self.assertEqual(row["next_at"], "2030-04-04T22:00:00Z")
+            self.assertEqual(recurring.record_due(db, row, recurring.utc(target))["expected"], 0)
+
     def test_link_work_distinguishes_destination_goal_from_contributing_ticket(self):
         owner, peer, owner_id, ticket, goal_id = self.seed_goal()
         with closing(self.connect()) as db, storage.write(db):

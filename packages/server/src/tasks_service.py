@@ -2916,14 +2916,14 @@ def create_app(
 
     def change_recurring(actor, data, identifier, *, ticket=None):
         change = text(data, "change", maximum=10)
-        if change not in ("pause", "resume", "cancel", "adopt"):
-            raise RequestError("Choose pause, resume, cancel, or adopt.")
+        if change not in ("pause", "resume", "cancel", "adopt", "move"):
+            raise RequestError("Choose pause, resume, move, cancel, or adopt.")
         reject_recurrence_note(change, data)
         if "note" in data:
             raise RequestError("Remove note from this recurrence action.")
         next_at = text(data, "next_at", optional=True, maximum=40)
-        if (change == "resume") != (next_at is not None):
-            raise RequestError("Supply next_at only when resuming a definition.")
+        if (change in ("resume", "move")) != (next_at is not None):
+            raise RequestError("Supply next_at only when resuming or moving a definition.")
         if ticket is not None:
             if change == "adopt":
                 raise RequestError("Adopt an unbound definition by its historical ID.")
@@ -2933,10 +2933,30 @@ def create_app(
 
     def change_ticket_recurrence(actor, number, data):
         change = text(data, "change", maximum=10)
-        if change not in ("enable", "pause", "resume", "cancel", "disable", "complete"):
-            raise RequestError("Choose enable, pause, resume, cancel, disable, or complete.")
+        if change not in ("enable", "pause", "resume", "cancel", "disable", "complete", "move"):
+            raise RequestError("Choose enable, pause, resume, move, cancel, disable, or complete.")
         reject_recurrence_note(change, data)
         if ledger.task_goal_kind(db(), number) is not None:
+            if change == "move":
+                if "id" not in data or data.keys() - {"id", "change", "schedule_id", "next_at"}:
+                    raise RequestError("Supply only the schedule ID and next time for a Goal move.")
+                principal = actor["ledger_key"]
+                schedule_id = text(data, "schedule_id", maximum=80)
+                target = goal_schedule_instant(data, "next_at")
+                with tasks_storage.write(db()) as connection:
+                    goal = visible_outcome_goal(connection, principal, None, ticket=data["id"], writing=True)
+                    if goal["owner"] != principal:
+                        raise RequestError("Only the Goal owner can move its next run.", 403)
+                    now = goal_outcomes.outcome_timestamp()
+                    try:
+                        following = goal_outcomes.move_next(connection, goal, principal, schedule_id, target, now)
+                    except (ValueError, OverflowError) as error:
+                        raise RequestError(str(error), 409) from error
+                    audit.record(connection, scope="private", actor=principal, operation="move-goal-run",
+                                 record_type="goal_schedule", record_id=schedule_id, at=ledger.timestamp())
+                    ledger.bump_revision(connection, goal["project"])
+                    return {"receipt": f"{data['id']} · Next run {target}", "next_at": target,
+                            "schedule_id": schedule_id, "following_at": following}
             if change == "disable":
                 raise RequestError("Only recurring work tickets can use this conversion.")
             if change == "complete":
@@ -2951,12 +2971,12 @@ def create_app(
             )
             state = {"active": "active", "paused": "paused", None: "unset"}[saved["state"]]
             return {**saved, "receipt": f"{saved['ticket']} · Goal reminder {state}"}
-        optional = {"enable": {"cadence_hours", "next_at"}, "resume": {"cadence_hours", "next_at"},
+        optional = {"move": {"next_at"}, "enable": {"cadence_hours", "next_at"}, "resume": {"cadence_hours", "next_at"},
                     "complete": {"note", "details", "url", "label", "force_text", "review_ready_event_id"}}
         if data.keys() - {"id", "change"} - optional.get(change, set()):
             raise RequestError("Remove fields that do not apply to this recurrence action.")
         fields = {}
-        if change in ("enable", "resume"):
+        if change in ("enable", "resume", "move"):
             fields["next_at"] = text(data, "next_at", maximum=40)
             if change == "enable" or "cadence_hours" in data:
                 fields["cadence_hours"] = integer(data.get("cadence_hours"), "Cadence hours")

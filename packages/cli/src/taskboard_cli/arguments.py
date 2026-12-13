@@ -560,7 +560,7 @@ def arguments(argv=None):
     recurring_scope.add_argument("--scope", choices=("all",), help="Read across accessible projects.")
     recurring_list.add_argument("--limit", type=int, help="Page size from 1 to 100.")
     recurring_list.add_argument("--before", type=int, help="next_cursor from the previous page.")
-    for change in ("pause", "resume", "cancel", "adopt", "show"):
+    for change in ("pause", "resume", "cancel", "adopt", "move", "show"):
         command = commands.add_parser(f"recurring-{change}", help=f"{change.capitalize()} an owned recurring definition.")
         if change == "show":
             reference = command.add_mutually_exclusive_group(required=True)
@@ -569,11 +569,12 @@ def arguments(argv=None):
         else:
             command.add_argument("id", type=recurrence_id)
         command.add_argument("--by", type=nonblank)
-        if change == "resume":
+        if change in ("resume", "move"):
             command.add_argument("--next-at", required=True, metavar="UTC")
     ticket_recurrence = commands.add_parser("ticket-recurrence", help="Manage recurrence on a ticket you own.")
     ticket_recurrence.add_argument("id", type=task_id)
-    ticket_recurrence.add_argument("change", choices=("enable", "pause", "resume", "cancel", "disable", "complete"))
+    ticket_recurrence.add_argument("change", choices=("enable", "pause", "resume", "cancel", "disable", "complete", "move"))
+    ticket_recurrence.add_argument("--schedule-id", help="Exact Goal schedule from goal-outcome for move.")
     ticket_recurrence.add_argument("--by", type=nonblank)
     ticket_recurrence.add_argument("--cadence-hours", type=int, help="Recurring interval in whole hours.")
     ticket_recurrence.add_argument("--next-at", metavar="UTC", help="First scheduled occurrence in UTC.")

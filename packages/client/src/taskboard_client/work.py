@@ -192,7 +192,7 @@ READ = "maintenance-show"
 WRITE = "maintenance-update"
 
 
-EDITS = {"recurring-add", "recurring-pause", "recurring-resume", "recurring-cancel", "recurring-adopt"}
+EDITS = {"recurring-add", "recurring-pause", "recurring-resume", "recurring-cancel", "recurring-adopt", "recurring-move"}
 
 
 def recurrence_id(value):

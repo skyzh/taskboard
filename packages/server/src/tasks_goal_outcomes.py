@@ -20,7 +20,7 @@ import tasks_goals as goals
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
-from tasks_recurring import utc, utc_text
+from tasks_recurring import clear_move, moved_slot, moved_slots, save_move, utc, utc_text
 
 
 FINAL_DECISION_CHOICES = ("Continue", "Stop")
@@ -616,6 +616,28 @@ def next_at(schedule, now):
     return utc_text(slot)
 
 
+def move_next(db, goal, principal, schedule_id, target, now):
+    schedule = presented_schedule(db, goal, principal, schedule_id, now)
+    if not schedule or not schedule["next_at"] or schedule["state"] != "active":
+        raise ValueError("Choose an active schedule with a next run.")
+    legacy = "legacy_ticket" in schedule
+    key = f"legacy:{goal['legacy_task_id']}" if legacy else schedule_id
+    move = moved_slot(db, key)
+    if legacy and move and utc(move["following"]) <= now:
+        move = None
+    original = move["original"] if move else schedule["next_at"]
+    if utc(target) <= now or utc(schedule["next_at"]) <= now:
+        raise ValueError("Move a future run to a future time.")
+    if schedule["stop_after"] and max(target, original) >= schedule["stop_after"]:
+        raise ValueError("Keep the next run before the final Review.")
+    if (legacy and schedule["cadence"] == "daily"
+            and utc(target).astimezone(goals.PACIFIC).date() < utc(original).astimezone(goals.PACIFIC).date()):
+        raise ValueError("The earlier daily Review was already completed. Choose a later day.")
+    following = next_at(schedule, max(utc(original), utc(target))) or schedule["stop_after"]
+    save_move(db, key, original, target, following)
+    return following
+
+
 def review_start_boundary(schedule, due):
     successor = next_at(schedule, utc(due))
     stop = schedule["stop_after"]
@@ -642,6 +664,7 @@ def save_schedule(db, goal_id, schedule_id, config, now):
         return schedule_id, False
     if previous["legacy"]:
         raise ValueError("The saved review still runs on the legacy schedule. Its cutover must be verified before editing here.")
+    clear_move(db, schedule_id)
     resumed_at = previous["resumed_at"]
     schedule_timing = ("action", "cadence", "time_zone", "local_time", "cadence_hours", "anchor_at")
     if config["state"] == "active" and (previous["state"] != "active" or any(
@@ -695,17 +718,30 @@ def record_due(db, as_of, *, recorded_at, project=None):
             schedule["action"] == "review"
             and setup.get("advance_mode") == "with_review"
         )
-        due = None if schedule["combined_pending"] else next_at(schedule, start)
+        move = moved_slot(db, schedule_id)
+        due = move["target"] if move else next_at(schedule, start)
+        if schedule["combined_pending"]:
+            due = None
         while due is not None and utc(due) <= as_of and (stop_after is None or utc(due) < stop_after):
             if includes_advance and stop_after is not None and stop_after <= as_of:
                 break
             action = schedule["action"]
             key = f"{action}:{goal_id}:{schedule_id}:{due}"
-            issue_run(db, schedule, key, action, due, recorded_at, includes_advance=includes_advance)
+            if move:
+                # An earlier replacement consumes the original slot as well, including on later ticks.
+                start = max(utc(move["original"]), utc(due))
+                db.execute("UPDATE goal_outcome_schedules SET resumed_at = ? WHERE schedule_id = ?",
+                           (utc_text(start), schedule_id))
+                clear_move(db, schedule_id)
+                move = None
+            else:
+                start = utc(due)
+            issue_run(db, schedule, key, action, due, recorded_at, includes_advance=includes_advance,
+                      replaced_through=start)
             issued.append({"project": schedule["project"], "goal_id": goal_id, "key": key})
             if includes_advance:
                 break
-            due = next_at(schedule, utc(due))
+            due = next_at(schedule, start)
         if stop_after is not None and stop_after <= as_of:
             due = utc_text(stop_after)
             key = f"final-review:{goal_id}:{schedule_id}:{due}"
@@ -715,7 +751,7 @@ def record_due(db, as_of, *, recorded_at, project=None):
     return issued
 
 
-def issue_run(db, schedule, key, action, due, recorded_at, *, includes_advance=False):
+def issue_run(db, schedule, key, action, due, recorded_at, *, includes_advance=False, replaced_through=None):
     db.execute("""
         UPDATE goal_outcome_runs SET missed_at = ?
         WHERE schedule_id = ? AND due_at < ? AND completed_at IS NULL AND missed_at IS NULL
@@ -724,7 +760,7 @@ def issue_run(db, schedule, key, action, due, recorded_at, *, includes_advance=F
     if includes_advance:
         start_before = utc_text(utc(schedule["stop_after"])) if schedule["stop_after"] is not None else None
     elif action == "review" and not key.startswith("final-review:"):
-        boundary = review_start_boundary(schedule, due)
+        boundary = review_start_boundary(schedule, replaced_through or due)
         start_before = utc_text(boundary) if boundary is not None else None
     db.execute("""
         INSERT INTO goal_outcome_runs (goal_id, key, schedule_id, action, due_at, start_before, includes_advance)
@@ -1202,7 +1238,7 @@ def _review_history(db, goal, principal):
     current_key = ""
     setup = goals.read_work_setup(db, goal["goal_id"])
     if interval is not None and goal["state"] == "open" and not (setup or {}).get("review_schedule_id"):
-        slot = intervals.current_slot(interval, outcome_timestamp())
+        slot = cadence.review_slot(db, task_id, outcome_timestamp(), interval=interval)
         if slot is not None:
             current_key = intervals.occurrence_key(legacy_ticket, slot)
 
@@ -1406,6 +1442,7 @@ class SummaryInputs:
     legacy_config: dict | None
     work_setup: dict | None
     can_edit: bool
+    moves: dict
 
 
 def summary_inputs(db, records, principal):
@@ -1433,6 +1470,10 @@ def summary_inputs(db, records, principal):
     for schedule in db.execute(f"SELECT * FROM goal_outcome_schedules WHERE goal_id IN ({marks})", goal_ids):
         schedules[schedule["goal_id"]].append(dict(schedule))
 
+    keys = [f"legacy:{number}" for number in schedule_settings]
+    keys.extend(item["schedule_id"] for group in schedules.values() for item in group)
+    moves = moved_slots(db, keys)
+
     @cache
     def manages(project):
         return principal is not None and projects.manages(db, project, principal)
@@ -1443,7 +1484,7 @@ def summary_inputs(db, records, principal):
         row = settings[goal_id]
         legacy = dict(row) if row["id"] is not None else None
         result[goal_id] = SummaryInputs(
-            legacy=legacy,
+            legacy=legacy, moves=moves,
             archived=goal["work_conversion_event_id"] is not None and row["active_kind"] is None,
             criterion=row["criterion"] if legacy is not None else goal["idle_criterion"],
             schedules=schedules[goal_id],
@@ -1478,6 +1519,7 @@ def presented_schedules(db, goal, now, *, legacy_ticket, legacy_completions=None
                 "stop_after": None, "prompt": None, "legacy": 1, **config,
             })
     schedules.sort(key=lambda schedule: (schedule["action"], schedule["schedule_id"]))
+    moves = summary.moves if summary is not None else None
     native_review = (setup or {}).get("review_schedule_id") is not None
     for schedule in schedules:
         superseded = schedule["legacy"] and native_review
@@ -1493,6 +1535,13 @@ def presented_schedules(db, goal, now, *, legacy_ticket, legacy_completions=None
             schedule["next_at"] = summary["next_at"]
         else:
             schedule["next_at"] = next_at(schedule, now)
+        if schedule["state"] == "active" and goal["state"] == "open" and not superseded:
+            if schedule["legacy"]:
+                cadence.apply_move(db, goal["legacy_task_id"], schedule, now, moves=moves)
+            elif move := moved_slot(db, schedule["schedule_id"], moves):
+                schedule["next_at"] = move["target"]
+            elif schedule.get("resumed_at") and utc(schedule["resumed_at"]) > now:
+                schedule["next_at"] = next_at(schedule, utc(schedule["resumed_at"]))
         if schedule.pop("legacy"):
             schedule["legacy_ticket"] = legacy_ticket
             if superseded:

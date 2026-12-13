@@ -500,15 +500,16 @@ _ACTIONS = {
         "project": "Project prefix whose due recurring work to issue.",
     }),
     "recurring-state": _Action("POST", "Pause, resume, cancel, or adopt a reusable ticket for recurring work you own.", {
-        "change": "Pause, resume, cancel, or adopt.",
+        "change": "Pause, resume, move, cancel, or adopt.",
     }, {"ticket": "Canonical recurring ticket, such as T-1. Use only for pause, resume, or cancel.",
         "id": "Historical definition ID, such as R-1. Provide either id or ticket.",
-        "next_at": "Next UTC slot when resuming."}),
+        "next_at": "Next UTC slot when resuming or moving one run."}),
     "ticket-recurrence": _Action("POST", "Manage recurrence on a ticket you own.", {
-        "id": "Ticket key, such as T-1.", "change": "Enable, pause, resume, cancel, disable, or complete. "
+        "id": "Ticket key, such as T-1.", "change": "Enable, pause, resume, move, cancel, disable, or complete. "
         "Disable returns the same ticket to ordinary work and preserves schedule history.",
     }, {"cadence_hours": "Cadence in whole hours. Required on enable, optional on resume.",
-        "next_at": "Next slot in UTC on enable or resume.", "note": "Outcome on complete.",
+        "schedule_id": "Exact active Goal schedule ID for move only.",
+        "next_at": "UTC on enable, resume or move. Move replaces only the next occurrence.", "note": "Outcome on complete.",
         "review_time": "For a goal only, daily Pacific time as HH:MM on enable.",
         "details": "Optional review details.",
         "review_ready_event_id": "Exact Review Ready event ID for completion or retry.", **_EVIDENCE, **_TEXT_OVERRIDE}),
