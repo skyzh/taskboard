@@ -10485,29 +10485,23 @@ class TasksServiceTest(BackendTestCase):
 
         actions.clear()
         code, output, errors = self.shared_cli(owner, "next", "--project", "course", actions=actions, unavailable=("my-next",))
-        self.assertEqual((code, errors), (0, ""))
-        self.assertEqual(output.splitlines(), [
-            "No ready tasks in your queue (Avery).",
-            "Next: Check shared Ready work with `./tasks --shared list --status ready --unassigned --project COURSE`.",
-        ])
-        self.assertEqual(actions, ["context", "my-next", "my-queue"])
-        for error, expected_actions in (
-            ("Error: manifest does not define action my-next\nCode: INVALID_ARG\n",
-             ["context", "my-next", "my-queue"]),
-            ("Error: manifest does not define action task\nCode: INVALID_ARG\n", ["context", "my-next"]),
-            ("Error: invalid parameter project\nCode: INVALID_ARG\n", ["context", "my-next"]),
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("does not offer my-next", errors)
+        self.assertEqual(actions, ["context", "my-next"])
+        for error, expected in (
+            ("manifest does not define action my-next", "does not offer my-next"),
+            ("manifest does not define action task", "rejected the invocation before dispatch"),
+            ("invalid parameter project", "rejected the invocation before dispatch"),
         ):
             with self.subTest(carrier_error=error):
                 actions.clear()
                 carrier_result = self.shared_cli(
-                    owner, "next", "--project", "course", actions=actions, carrier_errors={"my-next": error},
+                    owner, "next", "--project", "course", actions=actions,
+                    carrier_errors={"my-next": f"Error: {error}\nCode: INVALID_ARG\n"},
                 )
-                self.assertEqual(actions, expected_actions)
-                if "my-queue" in expected_actions:
-                    self.assertEqual(carrier_result, (0, output, ""))
-                else:
-                    self.assertEqual(carrier_result[:2], (1, ""))
-                    self.assertIn("rejected the invocation before dispatch", carrier_result[2])
+                self.assertEqual(actions, ["context", "my-next"])
+                self.assertEqual(carrier_result[:2], (1, ""))
+                self.assertIn(expected, carrier_result[2])
         shared = self.shared_cli(owner, "list", "--status", "ready", "--unassigned", "--project", "COURSE")
         self.assertIn("COURSE-2 · Ready", shared[1])
         self.assertNotIn("T-1", shared[1])
