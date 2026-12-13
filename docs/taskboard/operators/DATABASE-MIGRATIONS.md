@@ -21,6 +21,21 @@ the previous slot stays selected. If a later release check fails after a
 successful migration, the supported predecessor serves the upgraded ledger.
 Use the backup recovery procedure for a predecessor that cannot read that schema.
 
+## Goal work compatibility
+
+New and existing boards stay on revision 0019. There is no Goal storage
+upgrade in this release. The fallback also recognizes an already prepared
+`0020_goal_relationships` fixture with independent manual and contribution
+indexes and no `goal_outcome_work` table. Both startup modes check the schema.
+Snapshot import requires matching contribution stores.
+
+Before any future switch, test every writer and fallback against both layouts
+on isolated copies. Include scheduled jobs and operator commands. Check an
+unlink of the last ticket, a new link and an unrelated manual link on the same
+pair after restarting the fallback. Keep the compatible binary on the current
+ledger if service rolls back. Restoring an earlier snapshot would lose later
+writes. A live switch requires separate release review and operator rehearsal.
+
 ## Validate the schema at startup
 
 Automatic startup remains the default. For a single shared board, set the

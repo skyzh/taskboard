@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
+from taskboard_server import goal_work
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
@@ -710,7 +711,7 @@ def tickets(db, project, owner, ids, *, goal_ticket=None, include_all=False, pri
                            else ("tasks.project_prefix = ?", (project,)))
         rows = db.execute(f"""
             SELECT tasks.id, tasks.title, tasks.project_prefix, tasks.project_number
-            FROM goal_outcome_work AS link
+            FROM {goal_work.source(db)} AS link
             JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
             JOIN tasks ON tasks.id = link.task_id
             WHERE goal.legacy_task_id = ? AND {scope}

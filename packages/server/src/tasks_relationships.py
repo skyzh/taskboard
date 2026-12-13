@@ -4,6 +4,8 @@ from dataclasses import dataclass
 import json
 from urllib.parse import urlencode
 
+from taskboard_server import goal_work
+
 
 KINDS = ("related_to", "supported_by", "originated_from", "part_of", "depends_on")
 # Goal owners manage contributions through the Goal work endpoint only.
@@ -64,7 +66,7 @@ def contributions(db, numbers, goal_id=None):
     args = (*numbers, *numbers) if numbers else (goal_id,)
     for work, anchor, goal in db.execute(f"""
         SELECT work.task_id, goal.legacy_task_id, goal.goal_id
-        FROM goal_outcome_work AS work JOIN goal_outcomes AS goal ON goal.goal_id = work.goal_id
+        FROM {goal_work.source(db)} AS work JOIN goal_outcomes AS goal ON goal.goal_id = work.goal_id
         LEFT JOIN tasks AS anchor ON anchor.id = goal.legacy_task_id
         WHERE ({where}) AND (goal.legacy_task_id IS NULL OR anchor.project_prefix = goal.project)
         ORDER BY work.task_id, goal.goal_id
@@ -95,7 +97,7 @@ def contributions(db, numbers, goal_id=None):
 
 def rows(db, identity):
     yield from db.execute(
-        "SELECT * FROM task_relationships WHERE source = ? OR target = ? ORDER BY id", (identity, identity),
+        "SELECT * FROM task_relationships WHERE (source = ? OR target = ?) AND kind <> 'contributes_to' ORDER BY id", (identity, identity),
     )
     kind, key = identity.split(":", 1)
     numbers = (int(key),) if kind == "task" else ()
@@ -107,7 +109,7 @@ def rows(db, identity):
 
 def by_id(db, relationship_id, source):
     return db.execute(
-        "SELECT * FROM task_relationships WHERE id = ? AND source = ?", (relationship_id, source),
+        "SELECT * FROM task_relationships WHERE id = ? AND source = ? AND kind <> 'contributes_to'", (relationship_id, source),
     ).fetchone()
 
 

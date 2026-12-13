@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import tasks_activity_deletions as deletions
 import tasks_core as ledger
+from taskboard_server import goal_work
 import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_runtime_observations as runtime
@@ -86,7 +87,7 @@ def cards(board, current, args, now, waits, result, limit):
                finished.id AS finished_id, finished.at AS finished_at,
                CASE WHEN finished.action = 'done' THEN finished.note END AS result_note,
                json_extract(opening.context, '$.manual_review.pull') AS manual_review
-        FROM goal_outcome_work AS link
+        FROM {goal_work.source(board.db)} AS link
         JOIN visible AS v ON v.id = link.task_id
         LEFT JOIN events AS finished ON finished.id = CASE WHEN v.display_state = 'done'
             THEN {ledger.done_episode_start_sql('v.id', 'v.event_id')} END
