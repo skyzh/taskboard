@@ -7,6 +7,7 @@ import sqlite3
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import RETIREMENT_EVENT, THROUGH_WATCHED_FYI
 from taskboard_server.migrations import decision_reminders
+from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.milestones import require_sqlite_milestones
 from taskboard_server.migrations.ask_rechecks import require_sqlite_rechecks
 from taskboard_server.migrations.merge_queue import require_snapshot_queue
@@ -103,6 +104,7 @@ def import_snapshot(path, dsn):
         require_sqlite_settings(source)
         require_snapshot_queue(source, tables)
         require_sqlite_milestones(source)
+        require_sqlite_tags(source)
         receipt = (source.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()
                    if SCHEMA_REVISION_TABLE in tables else None)
         modern = receipt and receipt[0] not in THROUGH_WATCHED_FYI

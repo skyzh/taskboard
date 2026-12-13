@@ -660,6 +660,56 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_task_tags(test, board, restart, engine):
+    upgrade = command.upgrade
+
+    def interrupt(config, target):
+        connection = config.attributes["connection"]
+        test.assertTrue(inspect(connection).has_table("task_tags"))
+        test.assertIsNone(migrations.index_definition(connection, "task_tags", "task_tags_by_tag"))
+        upgrade(config, target)
+        migrations.require_core_indexes(connection)
+        raise RuntimeError("Interrupted after 0016")
+
+    with patch.object(command, "upgrade", side_effect=interrupt):
+        with test.assertRaisesRegex(RuntimeError, "Interrupted after 0016"):
+            restart()
+    test.assertFalse(inspect(engine).has_table("task_tags"))
+    owner, _ = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Keep tags", "step": "Read both tags."})
+    with engine.begin() as connection:
+        connection.exec_driver_sql("INSERT INTO task_tags VALUES (1, 'Alpha'), (1, 'alpha')")
+        connection.exec_driver_sql("DROP INDEX task_tags_by_tag")
+        stamp(connection, GOAL_EVIDENCE)
+    test.assertEqual(migrate(engine)["recognized_revision"], GOAL_EVIDENCE)
+    with patch.object(command, "upgrade", side_effect=interrupt):
+        with test.assertRaisesRegex(RuntimeError, "Interrupted after 0016"):
+            migrate(engine, apply=True)
+    test.assertEqual(migrate(engine)["recorded_revision"], GOAL_EVIDENCE)
+    with engine.connect() as connection:
+        test.assertIsNone(migrations.index_definition(connection, "task_tags", "task_tags_by_tag"))
+    for policy in ("auto", "validate-only", "auto"):
+        restart(schema_startup=policy)
+        with engine.connect() as connection:
+            migrations.require_core_indexes(connection)
+            test.assertEqual(set(connection.exec_driver_sql("SELECT * FROM task_tags")), {(1, "Alpha"), (1, "alpha")})
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE task_tags")
+    for action in (restart, lambda: restart(schema_startup="validate-only"), lambda: migrate(engine, apply=True)):
+        with test.assertRaisesRegex(ValueError, "intact task_tags"):
+            action()
+    test.assertFalse(inspect(engine).has_table("task_tags"))
+    with engine.begin() as connection:
+        from taskboard_server.migrations.task_tags import SCHEMA
+        from tasks_storage import postgres_ddl
+
+        ddl = SCHEMA.replace("PRIMARY KEY (task_id, tag)", "PRIMARY KEY (tag)")
+        connection.exec_driver_sql(postgres_ddl(ddl) if engine.dialect.name == "postgresql" else ddl)
+        stamp(connection, GOAL_EVIDENCE)
+    with test.assertRaisesRegex(ValueError, "intact task_tags"):
+        migrate(engine, apply=True)
+
+
 def replay_milestones(test, board, restart, engine):
     from taskboard_server.migrations.milestones import SCHEMA
     from tasks_storage import postgres_ddl
@@ -1938,6 +1988,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 db.row_factory = sqlite3.Row
                 tasks_core.ensure_schema(db, versioned=versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(recurring_review_retirements)").fetchall()), not versioned)
+                self.assertEqual(bool(db.execute("PRAGMA table_info(task_tags)").fetchall()), not versioned)
                 names = {row["name"] for row in db.execute("PRAGMA index_list(events)")}
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
@@ -2041,6 +2092,20 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                             connection.exec_driver_sql(ddl)
                             stamp(connection, migrations.ATTENTION_WAIT_LINKS)
 
+    def test_damaged_tag_snapshot_stops_before_destination_setup(self):
+        import sqlite3
+        import tasks_storage_import
+
+        self.board.app(portal_reader=True)
+        snapshot = self.board.database.with_name("task_tags.sqlite3")
+        with closing(open_sqlite(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db:
+            source.backup(db)
+            db.execute("DROP TABLE task_tags")
+        with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+            with self.assertRaisesRegex(ValueError, "intact task_tags"):
+                tasks_storage_import.import_snapshot(snapshot, "unused")
+            prepare.assert_not_called()
+
     def test_damaged_milestone_snapshot_stops_before_destination_setup(self):
         import sqlite3
         import tasks_storage_import
@@ -2054,6 +2119,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "intact milestones"):
                 tasks_storage_import.import_snapshot(snapshot, "unused")
             prepare.assert_not_called()
+
+    def test_sqlite_task_tags(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_task_tags(self, self.board, restart, self.engine)
 
     def test_sqlite_milestones(self):
         def restart(**options):
