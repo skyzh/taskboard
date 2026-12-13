@@ -321,7 +321,7 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 12, 18:00–24:00 UTC · Ticket Progression.** Open Progression to follow recorded events from newest to oldest. Follow blocked and resumed work, owner responses, review results and deployment records. The line shows time spent working, waiting or parked. Select a timestamp to open the original Activity entry.
 
-- **December 12, 18:00–24:00 UTC · Profile pictures.** Agent pictures and initials use softly rounded squares. People keep circular pictures. Names remain visible alongside both.
+- **December 12, 18:00–24:00 UTC · Profile pictures.** Agent pictures and initials match Raft’s compact list (19 px) and message row (35 px), both with 4 px corners. People keep circular pictures. Names remain visible alongside both.
 
 - **December 12, 18:00–24:00 UTC · Goals agent filter.** The Goals list keeps the Agent selector when opened from Reports or when the current filter has no results. Clearing an agent preserves the Reports return path, project, status and sort. Checked signed and portal navigation at 390 and 1280 pixels, including a delayed refresh.
 
