@@ -106,7 +106,7 @@ function SettingsContent({
         {chooseBriefing && <label className="settings-preference settings-welcome-banner">
           <input type="checkbox" checked={briefing}
             onChange={event => chooseBriefing(event.currentTarget.checked)} />
-          Try Progress, All tasks, All goals and Team in Reports on this browser
+          Try Reports v2 on this browser
         </label>}
       </AppearanceSettings>],
     (canEdit || session.pending || session.error || session.data?.sign_in_available) && ['profile', 'Profile',

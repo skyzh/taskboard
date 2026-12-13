@@ -18,6 +18,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 06:00–12:00 UTC · Activity writes.** Upgrade the server before the CLI. After deployment, CLI and HTTP writers can omit Details for a short ordinary headline. Verify the headline in ticket Activity and check the [field formats](USING.md#field-formats) for plain notes and Checkpoints. Existing clients remain supported. No settings, schedules or stored entries need migration.
 
+- **December 13, 06:00–12:00 UTC · Reports trial.** Enable “Try Reports v2 on this browser” in Settings. Drag a tab or use Alt + Left or Right to choose the first view. Team shows all assignees. Watching uses the same layout when signed in. Ongoing combines recent outcomes, work and schedules. Both layouts show Board and configured project links below each report.
+
 - **December 13, 06:00–12:00 UTC · Search.** After deployment, paste a GitHub pull request or issue URL into global search. Check **Current source** for tickets tracking it. **Source added** in Activity records the earlier attachment even if the link has since been removed.
 
 - **December 13, 06:00–12:00 UTC · Settings bootstrap.** Install settings before project lookup on empty databases. [Check recovery guidance](operators/DATABASE-MIGRATIONS.md#before-the-first-project-lookup) for a populated ledger missing settings. SQLite and PostgreSQL rollback checks preserved bindings and custom settings. Review legacy adoption before release.

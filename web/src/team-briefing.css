@@ -29,9 +29,9 @@
   margin-block-start: .4rem;
   background: var(--paper);
 }
-@media (max-width: 22rem) {
+@media (max-width: 26rem) {
   .board-section-views[data-report-tabs] { column-gap: 0; }
-  .board-section-views[data-report-tabs] a { padding-inline: .45rem; }
+  .board-section-views[data-report-tabs] a { padding-inline: clamp(.2rem, 2.5vw - .3rem, .45rem); }
 }
 [data-report-tabs] + .reports { padding-top: .85rem; }
 [data-report-tabs] + .reports .reports-layout { grid-template-columns: minmax(0, 1fr); }

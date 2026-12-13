@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { timeline } from './reportStatus.js'
+
+const now = Date.parse('2026-12-13T07:00:00Z')
+const at = minutes => new Date(now + minutes * 60000).toISOString()
+
+test('the timeline interleaves reports, Ready work, scheduled actions and untimed waits', () => {
+  const tasks = [
+    { id: 1, state: 'in_progress', at: at(-40), reported_progress: { at: at(-2) } },
+    { id: 2, state: 'ready', at: at(-10) },
+    { id: 3, state: 'waiting', context: { review_after: at(8) }, dri: 'Sam' },
+    { id: 4, state: 'parked', context: { defer_until: at(30) }, dri: 'Sam' },
+    { id: 5, state: 'waiting', at: at(-60) },
+    { id: 6, state: 'in_progress', at: at(-5) },
+    { id: 7, state: 'done' },
+  ]
+  const goals = [{ goal_id: 'G-1', owner: 'Avery', state: 'open', schedules: [
+    { action: 'review', state: 'active', next_at: at(10) },
+    { action: 'advance', state: 'paused', next_at: at(5) },
+  ] }]
+  const schedules = { recurring: [{ id: 'R-1', owner: 'Avery', state: 'active', next_at: at(15) }] }
+  const rows = timeline(tasks, goals, schedules, now)
+  assert.deepEqual(rows.map(r => r.item.id || r.item.goal_id), [6, 1, 2, 3, 'G-1', 'R-1', 4, 5])
+  assert.deepEqual(rows.filter(r => r.next).map(r => r.owner), ['Sam', 'Avery'])
+  assert.equal(rows.at(-1).time, Infinity)
+})
+
+test('all scheduled work remains visible without active tasks or ready work', () => {
+  const tasks = [40, 10, 30, 20].map((minutes, id) => ({
+    id, state: id % 2 ? 'waiting' : 'parked', context: { review_after: at(minutes) },
+  }))
+  assert.deepEqual(timeline(tasks, [], {}, now).map(row => row.item.id), [1, 3, 2, 0])
+})
+
+test('only the ten newest outcomes join the timeline in chronological order', () => {
+  const history = Array.from({ length: 12 }, (_, id) => ({
+    id, at: at(-1 - id), action: id % 2 ? 'done' : 'decide',
+  }))
+  const rows = timeline([{ id: 42, state: 'in_progress', at: at(-4.5) }], [], {}, now, history)
+  assert.deepEqual(rows.map(r => r.item.id), [9, 8, 7, 6, 5, 4, 42, 3, 2, 1, 0])
+  assert.equal(rows[0].label, 'Done')
+  assert.equal(rows.at(-1).label, 'Decided')
+})
