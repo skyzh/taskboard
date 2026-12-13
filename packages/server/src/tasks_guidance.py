@@ -16,6 +16,12 @@ import tasks_peer_asks as peer_asks
 import tasks_projects as projects
 
 
+_URGENT_BLOCKER = (
+    "For urgent work, keep safe independent steps moving. Name who can unblock the rest, "
+    "what evidence will clear it and when to check. Save and verify that check. "
+    "If the same blocker persists at the check, change approach or escalate to someone authorized "
+    "to act before parking again."
+)
 _CONTINUE_WORK = (
     f"{FOLLOW_THROUGH} "
     "Take the next authorized step now. For a real dependency, record the owner, clearing evidence "
@@ -91,6 +97,9 @@ _DEFAULTS = {
     "next-empty": "Check any other project queues and assigned reviews before ending the turn.",
     "ready-review": (
         f"{FOLLOW_THROUGH} "
+        "For urgent requests, even without a High flag, record the observable outcome for the affected user, "
+        "the owner, the first action and the next evidence you will collect. "
+        f"{_URGENT_BLOCKER} "
         "Wait on a prerequisite, use a Decision for a blocking choice or Park for a known return time. "
         "Verify the result and record the checked revision and evidence. You can review ordinary work yourself. "
         f"{EXECUTION_DELEGATION} {SHARED_DRI_BRIEF} {SUBAGENT_REPORT} {_WORKER_CLOSEOUT} "
@@ -198,6 +207,7 @@ _PROMPTS = {
     STALLED_FOLLOW_UP: {
         "prompt": (
             "Read the latest handoff and worker report. Verify the blocker still applies. "
+            f"{_URGENT_BLOCKER} "
             "Resume work you own or route the next action to its owner. Set Waiting for a named prerequisite "
             "and record who can clear it and how. Park for a known revisit. Keep independent work moving. "
             "Use signed controls to acknowledge the exact cue or pause future reminders. Recheck signed Inbox."
@@ -212,7 +222,7 @@ _PROMPTS = {
     },
     NEXT_ACTION: {
         "prompt": (
-            f"Check the current handoff and evidence. {_CONTINUE_WORK}"
+            f"Check the current handoff and evidence. {_CONTINUE_WORK} {_URGENT_BLOCKER}"
         ),
     },
     UNBLOCK_REVIEW: {
@@ -322,6 +332,11 @@ _PROMPTS = {
             unverified or remaining work. Keep the ticket open if work needed to meet
             its acceptance criteria remains. Record the blocker and an actionable next
             step or named wait. Say who can act or when to recheck.
+
+            For urgent work, verify the requested outcome for the affected user.
+            A healthy deployment can still miss a recipient. For delivery, check
+            their receipt and pickup separately. If proof is missing, keep the
+            outcome open and record the owner, next action and check time.
 
             For Feedback on a ticket or Goal, verify each author's identity and access.
             Send the author an FYI on the original record. Explain what changed,

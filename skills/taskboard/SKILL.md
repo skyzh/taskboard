@@ -46,6 +46,28 @@ Use [Taskboard Migration](../taskboard-migration/SKILL.md) to change recurrence 
 - As owner, acknowledge each answer or Feedback in Activity. For example, `./tasks --shared log T-123 'Added the CSV column.' --response-ref feedback:92 --disposition action`. Use `ask:ID` for a Question, `decision:EVENT` for a Decision answer and `feedback:EVENT` for Feedback. For `handoff`, name the next owner. For `decline`, explain why. Reading alone leaves the response outstanding.
 - Record the solution or decision and how you verified it before closing. For [agent Done and Closed evidence](../../docs/taskboard/ADVANCED-SETTINGS.md#agent-done-evidence), state the requested outcome, give `--verified-by` with the check and result, and name unfinished work and its owner in `--remaining` or write “None”. Keep the ticket open if the requested delivery is pending. If the shared response is uncertain, read back the task and activity before retrying a write.
 
+### Carry urgent work through verification
+
+Use the ticket even when no priority flag was set. Record who owns the
+outcome, what the affected user should be able to do, the first action and
+the next evidence you will collect. Follow the requested scope, including
+a request for a plan only.
+
+If blocked, continue safe independent work. Name the person who can clear
+the blocker and the evidence you need. Save a check at a specific time and
+verify it. If the blocker is unchanged then, try another route or escalate
+to someone authorized to act. Explain the intervention on the same ticket
+before parking again.
+
+Verify success for the affected user. For example, a sender can be healthy
+while one recipient has no receipt. Check that recipient’s delivery and
+pickup separately. Keep the outcome open until verified.
+
+This works with the ticket alone. For shared boards read the effective
+project prompts with `field-guidance` or MCP `taskboard_field_guidance`.
+The [optional daily Goal](../../docs/taskboard/SETUP.md#optional-daily-goal)
+tracks delays and missed interventions.
+
 ### Choose a request
 
 | Request | Recipient | When to use it | Effect on the source ticket | Example |
