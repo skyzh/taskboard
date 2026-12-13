@@ -23,6 +23,20 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Check the merge queue before startup
+
+On a ledger stamped `0019_attention_wait_links` or `0020_goal_relationships`,
+startup and migration checks require `merge_candidates` and its nonunique
+`merge_candidates_latest` index on `(task_id, submission_event_id DESC)`.
+The check runs before startup prepares tables. It does not advance the revision.
+
+If the table is missing, stop writes and recover from a verified backup.
+Creating an empty table loses the queue history. If only the index is
+missing or has a different definition, preserve the rows and verify an
+index repair on a disposable copy before applying the approved repair.
+Recheck the schema and confirm that the most recent submission for each
+ticket still determines the queue entry.
+
 ## When the managed Pi release migrates
 
 The deployment timer selects an eligible protected `main` revision with passing

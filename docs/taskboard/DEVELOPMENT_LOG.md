@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 06:00–12:00 UTC · Merge queue.** Check the [merge queue table and descending index](operators/DATABASE-MIGRATIONS.md#check-the-merge-queue-before-startup) before rollout. SQLite and PostgreSQL now reject missing or malformed indexes on stamped 0019 and 0020 ledgers before preparation. Recover a missing table from a verified backup. The migration suite passed 29 SQLite and nine PostgreSQL checks. The revision stays unchanged.
+
 - **December 13, 06:00–12:00 UTC · Reports Summary.** SQLite now reads Last activity in one query when exactly ten owners in a project need it. After rollout, compare active Summary timing and owner activity for Project T and All. No migration or client changes are needed.
 
 - **December 13, 06:00–12:00 UTC · Queue filters.** Deploy the server and refresh the Raft action definitions before upgrading the CLI. Check `tasks list --waiting-on @name` for both owned and unassigned work. Older services reject the new filter.

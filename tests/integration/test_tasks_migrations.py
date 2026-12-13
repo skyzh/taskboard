@@ -660,6 +660,47 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_merge_queue_index(test, board, restart, engine):
+    app = restart()
+    owner, _ = board.login(app, "Avery")
+    reviewer, _ = board.login(app, "Blake")
+    board.action(owner, "create-task", {"title": "Review", "step": "Check the queue."})
+    board.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Review."})
+    for candidate in ("a" * 40, "b" * 40):
+        board.merge_activity(owner, "T-1", "submit", candidate=candidate)
+        board.merge_activity(reviewer, "T-1", "review", candidate=candidate)
+
+    def rows():
+        with engine.connect() as connection:
+            return connection.exec_driver_sql("SELECT * FROM merge_candidates ORDER BY submission_event_id").all()
+
+    before = rows()
+    test.assertEqual(len(before), 2)
+    check_index(test, restart, engine, "merge_candidates_latest", [
+        "CREATE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id)",
+        "CREATE UNIQUE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id DESC)",
+        "CREATE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id DESC) WHERE task_id > 0",
+    ], table="merge_candidates")
+    test.assertEqual(rows(), before)
+    reader, _ = board.login(restart(), "Avery")
+    queue = board.call(reader, "/api/v1/merge-queue").get_json()["items"]
+    test.assertEqual([entry["candidate"] for entry in queue], ["b" * 40])
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE merge_candidates")
+    for receipt in (ATTENTION_WAIT_LINKS, migrations.GOAL_RELATIONSHIPS):
+        with engine.begin() as connection:
+            stamp(connection, receipt)
+        with patch.object(migrations, "bootstrap_settings") as bootstrap:
+            for options in ({"schema_startup": "validate-only"}, {"schema_startup": "auto"},
+                            {"schema_operation": "upgrade"}):
+                with test.assertRaisesRegex(ValueError, "merge_candidates.*verified backup"):
+                    restart(**options)
+            bootstrap.assert_not_called()
+        with engine.connect() as connection:
+            test.assertFalse(inspect(connection).has_table("merge_candidates"))
+
+
 def replay_wait_link_compatibility(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Keep the link", "step": "Check the wait."})
@@ -1617,6 +1658,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             tasks_service.prepare(self.board.database, None, server, initial_project=("Z", "Sample"), **options)
 
         replay_settings_bootstrap(self, self.engine, prepare)
+
+    def test_sqlite_merge_queue_index(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_merge_queue_index(self, self.board, restart, self.engine)
 
     def test_sqlite_preserves_wait_links(self):
         def restart(**options):
