@@ -608,6 +608,60 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_attention_rollback(test, board, restart, engine):
+    owner, _ = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Keep the request", "step": "Check the reply."})
+    revision = "0018_attention_indexes"
+    with engine.begin() as connection:
+        for number in (1, 2):
+            connection.exec_driver_sql(
+                "INSERT INTO attention_requests (id, task_id, sender, recipient, reason, links, raised_at) "
+                f"VALUES ({number}, 1, 'Avery', 'Blake', 'Check', '[]', '2026-12-13T00:00:00Z')"
+            )
+        stamp(connection, revision)
+    report = {"target_revision": TASKNOTE_SNAPSHOTS, "recorded_revision": revision, "recognized_revision": revision}
+    test.assertEqual(migrate(engine), report)
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": revision})
+    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": revision})
+    check_index(test, restart, engine, "attention_recipient", [
+        "CREATE INDEX attention_recipient ON attention_requests (id, recipient)",
+    ], table="attention_requests")
+    check_index(test, restart, engine, "attention_request_key", [
+        "CREATE INDEX attention_request_key ON attention_requests (task_id, sender, request_key)",
+        "CREATE UNIQUE INDEX attention_request_key ON attention_requests (task_id, sender, request_key) "
+        "WHERE request_key IS NOT NULL",
+    ], table="attention_requests")
+    for policy in ("auto", "validate-only"):
+        reader, _ = board.login(restart(schema_startup=policy), "Avery")
+        task = board.action(reader, "task", query_string={"id": "T-1"})["task"]
+        test.assertEqual(task["title"], "Keep the request")
+    with engine.begin() as connection:
+        stamp(connection, "0019_unknown")
+    with test.assertRaisesRegex(ValueError, "recorded Taskboard revision"):
+        migrate(engine, apply=True)
+    with engine.begin() as connection:
+        stamp(connection, revision)
+    with engine.connect() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN")
+        connection.exec_driver_sql("DROP INDEX attention_request_key")
+        connection.exec_driver_sql("ALTER TABLE attention_requests RENAME COLUMN request_key TO old_key")
+        connection.exec_driver_sql("ALTER TABLE attention_requests ADD COLUMN request_key INTEGER")
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX attention_request_key ON attention_requests (task_id, sender, request_key)"
+        )
+        with test.assertRaisesRegex(ValueError, "nullable text request_key"):
+            migrations.require_attention_indexes(connection)
+        connection.rollback()
+    with engine.begin() as connection:
+        test.assertEqual(connection.exec_driver_sql(
+            "SELECT count(*) FROM attention_requests WHERE request_key IS NULL"
+        ).scalar_one(), 2)
+        connection.exec_driver_sql("DROP TABLE tasknote_snapshots")
+    with test.assertRaisesRegex(ValueError, "0017 requires"):
+        restart(schema_startup="auto")
+
+
 def replay_snapshot_migration(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Review the note", "step": "Compare the digest."})
@@ -1285,6 +1339,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(tasknote_snapshots)").fetchall()), not versioned)
+
+    def test_sqlite_preserves_attention_successor(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_attention_rollback(self, self.board, restart, self.engine)
 
     def test_sqlite_installs_or_adopts_tasknote_snapshots(self):
         def restart(**options):
