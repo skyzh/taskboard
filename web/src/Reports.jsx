@@ -373,9 +373,9 @@ export function AssigneeReportList({ entries, label, revision, project, projectT
   )
 }
 
-export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside, headingRef }) {
+export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside, headingRef, titleText }) {
   const Heading = projectTitle ? 'h2' : 'h1'
-  const title = <Heading id={headingId} ref={headingRef} tabIndex={focusable ? -1 : undefined}>{projectTitle || 'Reports'}</Heading>
+  const title = <Heading id={headingId} ref={headingRef} tabIndex={focusable ? -1 : undefined}>{projectTitle || titleText || 'Reports'}</Heading>
   return (
     <div className="reports-heading">
       <div className="page-heading">
@@ -412,9 +412,17 @@ function needsYouHref(item, project) {
     : attentionTicketHref(null, item.ticket, id, project || 'all')
 }
 
-function useNeedsYou(project, revision, enabled = true, cacheScope) {
+export function useNeedsYou(project, revision, enabled = true, cacheScope) {
   return useLoadedPages(enabled ? '/notifications/needs-you' : null,
     project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true, cacheScope })
+}
+
+export function ReportRequests({ page, project, revision, teamAsks }) {
+  const focus = useRef(null)
+  return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
+    <NeedsYouSection page={page} project={project} showQuestionsLink teamAsks={teamAsks} returnFocus={focus} showDetail />
+    {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={focus} />}
+  </div>
 }
 
 export function NeedsYou({ project, revision }) {
@@ -422,7 +430,7 @@ export function NeedsYou({ project, revision }) {
   return <NeedsYouSection page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus, teamAsks }) {
+function NeedsYouSection({ page, project, showDetail, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus, teamAsks }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
   const visible = Boolean(items?.length || error || otherProjectRequestCount > 0)
@@ -466,6 +474,8 @@ function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjec
               <BoardLink href={needsYouHref(item, project)}>
                 <span className="needs-you-task">
                   <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
+                  {showDetail && item.detail && item.detail !== item.title &&
+                    <span className="ask-detail"><MarkdownInline text={item.detail} links={false} /></span>}
                 </span>
                 <span className="needs-you-action">
                   <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
@@ -562,12 +572,13 @@ function TeamAsksSection({ project, revision, returnFocus }) {
   </TeamAsksPanel>
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks }) {
+function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
   const [accessFailure, setAccessFailure] = useState(null)
-  const needsYou = useNeedsYou(project, revision, showNeedsYou, accessAttempt)
+  const localRequests = useNeedsYou(project, revision, showNeedsYou && !team, accessAttempt)
+  const needsYou = sharedRequests || localRequests
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
@@ -640,6 +651,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
 
   function retryAccess() {
     retryFocus.current = document.activeElement
+    sharedRequests?.retry()
     checkAccess(attempt => attempt + 1)
   }
   const blocked = accessFailure || (showNeedsYou && accessError)
@@ -651,12 +663,13 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
-      <div className={teamAsks && !watching ? 'report-request-panels' : undefined}>
+      {!team && <div className={teamAsks && !watching ? 'report-request-panels' : undefined}>
         {(showNeedsYou || otherProjectRequestCount > 0) &&
           <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
             otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} teamAsks={teamAsks} />}
         {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl} />}
-      </div>
+      </div>}
+      {team && <OtherProjectRequests count={otherProjectRequestCount} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
@@ -680,16 +693,16 @@ const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watc
 
 export default function Reports({
   revision, viewer, project, projects, assigneeView = 'active',
-  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks,
+  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
-  const reportProps = { revision, viewer, view, hideRequests, teamAsks }
+  const reportProps = { revision, viewer, view, hideRequests, teamAsks, team, sharedRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports reports-summary" aria-labelledby="reports">
-      <ReportsHeading headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
+      <ReportsHeading titleText={team ? 'Team' : undefined} headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}

@@ -78,21 +78,35 @@ def cards(board, current, args, now, waits, result, limit):
 
     links = defaultdict(list)
     rows = {}
+    results = {}
     ids = ",".join("?" for _ in selected)
     for row in board.db.execute(f"""
         WITH visible AS ({current})
         SELECT v.*, link.goal_id, peer.review_run_id, peer.result_event_id,
+               finished.id AS finished_id, finished.at AS finished_at,
+               CASE WHEN finished.action = 'done' THEN finished.note END AS result_note,
                json_extract(opening.context, '$.manual_review.pull') AS manual_review
         FROM goal_outcome_work AS link
         JOIN visible AS v ON v.id = link.task_id
+        LEFT JOIN events AS finished ON finished.id = CASE WHEN v.display_state = 'done'
+            THEN {ledger.done_episode_start_sql('v.id', 'v.event_id')} END
         LEFT JOIN peer_asks AS peer ON peer.task_id = v.id
         LEFT JOIN events AS opening ON opening.id = (
             SELECT MIN(id) FROM events WHERE task_id = peer.task_id AND action = 'add')
-        WHERE link.goal_id IN ({ids}) AND v.display_state NOT IN ('done', 'closed')
+        WHERE link.goal_id IN ({ids}) AND v.display_state <> 'closed'
         """, (*args, *selected)):
         if row["project_prefix"] != selected[row["goal_id"]]["project_prefix"]:
             continue
         key = projects.row_reference(row)
+        if row["display_state"] == "done":
+            previous = results.get(row["goal_id"])
+            if row["finished_id"] and (not previous or (row["finished_at"], row["finished_id"]) >
+                                       (previous["at"], previous["event_id"])):
+                results[row["goal_id"]] = {"ticket": key, "title": row["title"],
+                                           "event_id": row["finished_id"], "at": row["finished_at"]}
+                if board.principal and row["result_note"]:
+                    results[row["goal_id"]]["note"] = row["result_note"]
+            continue
         links[row["goal_id"]].append(key)
         rows[key] = row
 
@@ -105,6 +119,7 @@ def cards(board, current, args, now, waits, result, limit):
             if child in rows:
                 parent.setdefault(child, key)
     decisions = {ask["ticket"] for ask in result["decisions"]}
+    removed = deletions.deleted_ids(board.db, (item["event_id"] for item in results.values()))
     choices = []
     for goal_id, goal in selected.items():
         keys = links[goal_id]
@@ -112,6 +127,9 @@ def cards(board, current, args, now, waits, result, limit):
                 "goal_ticket": projects.row_reference(goal), "goal_title": goal["title"],
                 "ticket": None, "title": None, "owner": None, "owner_profile": None, "stage": "unknown",
                 "next_step": None, "event_id": None, "at": None, "stages": []}
+        outcome = results.get(goal_id)
+        if outcome and outcome["event_id"] not in removed:
+            card["completed"] = outcome
         chain = []
         if keys:
             # A blocked ancestor cannot displace the linked peer who can
@@ -163,5 +181,5 @@ def cards(board, current, args, now, waits, result, limit):
                     step = "Waiting on you" if key in decisions else "Waiting for a decision"
                 elif row["event_id"] not in deleted:
                     step = ledger.current_summary(row)[1]
-                card.update(item, title=row["title"], next_step=step)
+                card.update(item, title=row["title"], next_step=step, reopened=row["current_action"] == "reopen")
     return [card for card, _ in choices]
