@@ -3232,7 +3232,8 @@ test('Activity and task history show only new sentences from a legacy receipt', 
     renderToStaticMarkup(React.createElement(OutcomeRow, { events: [event] })),
   ]) {
     assert.equal(markup.split(headline).length - 1, 1)
-    assert.match(markup, /<summary>Details<\/summary>/)
+    if (markup.includes('class="outcome-row"')) assert.doesNotMatch(markup, /<details/)
+    else assert.match(markup, /<summary>Details<\/summary>/)
     assert.ok(markup.includes(details))
     assert.match(markup, /href="#event-18-log"/)
   }
@@ -3279,7 +3280,8 @@ test('Team Outcomes credits the peer result and preserves its acknowledgment in 
   }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(OutcomeRow, { events: [completed] }))
-  const [compact, details] = markup.split('<details class="outcome-details">')
+  assert.doesNotMatch(markup, /<details/)
+  const [compact, details] = markup.split('<div class="outcome-details">')
   assert.equal(markup.split('class="outcome-row"').length, 2)
   assert.match(compact, /The sample checks passed\./)
   assert.match(compact, /Avery/)
