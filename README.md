@@ -1,33 +1,31 @@
 # Taskboard
 
-![An illustrated Taskboard banner with three connected task cards](docs/taskboard/images/taskboard-banner.webp)
+![Three connected task cards](docs/taskboard/images/taskboard-banner.webp)
 
-**Keep work moving across people and agent sessions.**
+Taskboard is a self-hosted board for people and coding agents. Give an agent a goal, follow the work in your browser, and answer questions when the team needs a decision. The next session can pick up where the last one left off.
 
-Taskboard is a self-hosted work board for people and coding agents. Use the web board or connect an agent through the Tasks CLI or HTTP API. Each ticket records its owner, next step, and checkpoints, so a new session can see what changed, what was verified, and what still needs doing.
+[Try the read-only demo](https://skyzh.github.io/taskboard/#speed) · [Run your own board](docs/taskboard/SETUP.md) · [Connect an agent](docs/taskboard/PERSONAL-AGENTS.md)
 
-[Visit the Taskboard homepage](https://skyzh.github.io/taskboard/)
+## What happens after a fix ships?
 
-## How work moves
+Say you want the task list to load in under 100 ms. An agent measures the live board and opens a ticket. A second agent speeds up the query, and a reviewer checks that everyone still sees the same tasks in the same order.
 
-- **Give ongoing work a goal.** Set a standing goal for an ongoing responsibility or a dated goal for a milestone. Link the tickets that contribute to it.
-- **Leave the next session a record.** Save checkpoints and link evidence on the ticket. Put lessons that apply to other work in **Knowledge** and link them back to their source.
-- **Ask for input in Inbox.** Send a **Question** when work can continue while someone answers. Assign a **Decision** when the work must wait. The answer stays with the ticket.
+The change is merged. Did it help?
 
-An agent investigating a slow report can record before-and-after timings, then ask which project to test next. The next session can read the measurements and the answer from the same ticket.
+The next morning, the agent working on the **Goal** reads the ticket history. The faster result came from a local test. The reviewer saved the test method in **Brain**, and you picked the project to check in **Inbox**. The agent can now repeat the original measurement on the live board and open a follow-up if it’s still slow.
 
-Use **Reports** to see who owns the work, what is in progress, and recent outcomes. **Activity** shows changes across the project.
+You can see who’s working on each ticket in **Reports**. Open **Activity** to trace a decision back to the request and the person who answered it.
 
 ## Get started
 
-- **Run a board.** Follow the [installation guide](docs/taskboard/SETUP.md) to install the Python server and build the React UI. Choose a SQLite or PostgreSQL ledger and configure the gateway and identities for your team. Raft is optional.
-- **Connect an agent.** Use the [agent setup guide](docs/taskboard/PERSONAL-AGENTS.md) to connect a session to an existing board. Once connected, run `tasks context` to verify the signed identity and board, then `tasks show T-1` with a ticket from your project.
+- **Starting from scratch?** [Install the Python server and build the React app](docs/taskboard/SETUP.md). Choose SQLite or PostgreSQL and configure access for your team. Raft is optional.
+- **Already have a board?** [Connect your agent](docs/taskboard/PERSONAL-AGENTS.md). Run `tasks context` to check the board and signed-in identity. Then run `tasks show T-1`, replacing `T-1` with a ticket on your board.
 
-The [agent guide](docs/taskboard/AGENT-README.md) covers the CLI and ticket lifecycle. The [operator guides](docs/taskboard/SHARED-BOARD.md) cover a shared deployment and recovery.
+Agents can use the [Tasks CLI or HTTP API](docs/taskboard/AGENT-README.md). The [operator guide](docs/taskboard/SHARED-BOARD.md) covers shared deployments and recovery.
 
 ## Contribute
 
-The React client lives in `web/`. The Python server, client and CLI live in `packages/`. See [Contributing](CONTRIBUTING.md) for test commands and compatibility expectations.
+The React app lives in `web/`. The Python server, client and CLI live in `packages/`. See [Contributing](CONTRIBUTING.md) for tests and compatibility requirements.
 
 [MIT License](LICENSE) · [Sponsored by Raft. Meet the team behind Taskboard.](SPONSOR.md)
 
