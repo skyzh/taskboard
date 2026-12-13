@@ -31,6 +31,7 @@ let TaskTags
 let ReminderDate
 let PendingReports
 let Reports
+let ReportRequests
 let AssigneePage
 let assigneeReportSections
 let EventRow
@@ -81,7 +82,7 @@ before(async () => {
         export { default as TaskProjectMove } from './TaskProjectMove.jsx'
         export { default as TaskTags } from './TaskTags.jsx'
         export { default as ReminderDate } from './ReminderDate.jsx'
-        export { default as Reports, PendingReports } from './Reports.jsx'
+        export { default as Reports, ReportRequests, PendingReports } from './Reports.jsx'
         export { default as AssigneePage, assigneeReportSections } from './AssigneePage.jsx'
         export { default as DiagnosticsSettings } from './DiagnosticsSettings.jsx'
         export { default as TeamBriefing } from './TeamBriefing.jsx'
@@ -173,7 +174,7 @@ before(async () => {
   ;({
     WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
     TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
-    ReminderDate, PendingReports, Reports, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing, DiagnosticsSettings,
+    ReminderDate, PendingReports, Reports, ReportRequests, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing, DiagnosticsSettings,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
@@ -889,6 +890,14 @@ test('the scoped profile offers a new standing Goal alongside existing editable 
   assert.match(markup, /aria-label="Edit Keep handoffs clear"/)
   assert.match(markup, /aria-label="Edit Improve the phone layouts"/)
   assert.match(markup, /Add standing goal/)
+})
+
+test('Reports tabs keep the decision title and link without the full question', () => {
+  const page = { data: { items: [{ id: 'decision:1', ticket: 'T-1', title: 'Choose a date',
+    kind: 'decision', detail: 'Should we move the meeting to Friday?' }] } }
+  const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
+  assert.match(html, /decision-scope=T&amp;decision-request=1".*Choose a date/)
+  assert.doesNotMatch(html, /move the meeting/)
 })
 
 test('Needs you reads only the selected project on the signed-in human’s own report', () => {
