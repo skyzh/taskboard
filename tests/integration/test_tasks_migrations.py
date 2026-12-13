@@ -660,6 +660,74 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_decision_reminders(test, board, restart, engine):
+    from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
+
+    def rows():
+        with engine.connect() as connection:
+            return connection.exec_driver_sql(
+                "SELECT request_event_id, remind_on FROM decision_reminders"
+            ).all()
+
+    def save(day):
+        result = board.call(sam, path, method="PUT", json={"date": day}).json
+        test.assertEqual(result, {"id": request, "remind_on": day})
+        test.assertEqual(rows(), [(request, day)] if day else [])
+
+    restart()
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE decision_reminders")
+        stamp(connection, migrations.WATCHED_FYI)
+    with patch.object(migrations.command, "upgrade", side_effect=RuntimeError("injected failure")):
+        with test.assertRaisesRegex(RuntimeError, "injected failure"):
+            migrate(engine, apply=True)
+    test.assertFalse(inspect(engine).has_table("decision_reminders"))
+    migrate(engine, apply=True)
+    test.assertEqual(rows(), [])
+    app = restart(schema_startup="validate-only")
+    owner, _ = board.login(app, "Avery")
+    sam, actor = board.login(app, "Sam")
+    key = board.action(owner, "create-task", {"title": "Export", "step": "Choose."})["receipt"].split()[0]
+    board.action(owner, "advance-task", {"id": key, "transition": "start", "note": "Collect examples."})
+    board.action(owner, "advance-task", {
+        "id": key, "transition": "assign-human", "note": "Which format?", "on": actor,
+        "options": json.dumps(["CSV", "JSON"]), "url": "https://example.test/sample", "selection_mode": "single",
+    })
+    route = "/api/v1/notifications/decisions"
+    request = board.call(sam, route).json["items"][0]["decision_request_id"]
+    path = f"{route}/{key}/{request}/reminder"
+    save("2099-01-01")
+    with engine.begin() as connection:
+        stamp(connection, migrations.WATCHED_FYI)
+    for policy in ("auto", "validate-only", "auto"):
+        app = restart(schema_startup=policy)
+        test.assertEqual(rows(), [(request, "2099-01-01")])
+    sam, _ = board.login(app, "Sam")
+    save("2099-03-04")
+    app = restart()
+    test.assertEqual(rows(), [(request, "2099-03-04")])
+    sam, _ = board.login(app, "Sam")
+    save(None)
+    save("2099-05-06")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE decision_reminders")
+    for action in (restart, lambda: restart(schema_startup="validate-only"), lambda: migrate(engine, apply=True)):
+        with test.assertRaisesRegex(ValueError, "Missing decision_reminders"):
+            action()
+    with engine.begin() as connection:
+        stamp(connection, migrations.WATCHED_FYI)
+    with test.assertRaisesRegex(ValueError, "Missing decision_reminders"):
+        restart()
+    with engine.begin() as connection:
+        ddl = DECISION_REMINDER_SCHEMA.replace("REFERENCES events (id)", "REFERENCES events (id) ON DELETE CASCADE")
+        if engine.dialect.name == "postgresql":
+            from tasks_storage import postgres_ddl
+            ddl = postgres_ddl(ddl)
+        connection.exec_driver_sql(ddl)
+    with test.assertRaisesRegex(ValueError, "intact decision_reminders"):
+        restart()
+
+
 def replay_retirements(test, board, restart, engine):
     table = "recurring_review_retirements"
     index = table + "_task"
@@ -1845,6 +1913,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "merge_candidates.*verified backup"):
             self.board.app()
         self.assertFalse(inspect(self.engine).has_table("merge_candidates"))
+
+    def test_sqlite_decision_reminders(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_decision_reminders(self, self.board, restart, self.engine)
 
     def test_sqlite_retirements(self):
         def restart(**options):
