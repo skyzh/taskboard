@@ -89,7 +89,7 @@ export function OutcomeRow({ events }) {
             <TaskLink reference={latest.task_key} id={latest.task_id} title={latest.task_title} />
           </div>
           {peer?.source_ticket && <p className="outcome-meta">
-            Original ticket <TaskLink reference={peer.source_ticket.key} title={peer.source_ticket.title} />
+            Peer request for <TaskLink reference={peer.source_ticket.key} title={peer.source_ticket.title} />
           </p>}
           <EvidenceLinks links={[...links.values()]} />
         </div>

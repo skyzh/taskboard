@@ -48,7 +48,7 @@ summary { cursor: pointer; color: var(--green); }
   user-select: none;
   font-weight: var(--weight-emphasis);
 }
-.navigation-link:is(:hover, :focus-visible, [aria-current]) .navigation-label { font-weight: var(--weight-emphasis); }
+.navigation-link:is(:focus-visible, [aria-current]) .navigation-label { font-weight: var(--weight-emphasis); }
 :is(.knowledge .navigation-link, .navigation-link.back-link, .back-navigation-link) .navigation-label {
   font-weight: var(--weight-emphasis);
 }
