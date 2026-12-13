@@ -853,6 +853,8 @@
 }
 .timeline-row[data-state="in_progress"]::after { background: #205695; }
 .timeline-row[data-state="ready"]::after, .timeline-row[data-state="goal"]::after { background: var(--green); }
+.jump-to-now { margin-inline-start: auto; min-height: 2.75rem; font-size: .85rem; }
+.main-content:not(:has(#timeline-now)) .jump-to-now { display: none; }
 .timeline-now { color: var(--green); font-weight: var(--weight-emphasis); text-align: end; padding-block: .25rem; }
 .timeline-now::after { content: ""; grid-column: 2 / -1; align-self: center; margin-inline-start: .65rem; border-top: 1px solid currentColor; }
 .timeline-time { grid-area: time; text-align: end; font-variant-numeric: tabular-nums; font-size: .8125rem; }

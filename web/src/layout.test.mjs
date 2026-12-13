@@ -213,6 +213,8 @@ test('the briefing split requires an explicit browser opt-in and leaves the demo
   assert.match(render('', { ...enabled, tabOrder: 'team-overview,goals,summary,home' }), /<h1[^>]*>Tasks<\/h1>/)
   const progress = render('#reports?view=home', enabled)
   assert.match(progress, /<h1[^>]*>Ongoing<\/h1>/)
+  assert.match(progress, /<button[^>]*>Jump to now<\/button>/)
+  assert.doesNotMatch(render('#reports', enabled), /Jump to now/)
   assert.match(progress, />Team<.*>Tasks<.*>Goals<.*>Ongoing</)
   assert.match(render('#reports?view=tasks&state=done', enabled), /<h1[^>]*>Tasks<\/h1>/)
   assert.match(render('#reports?view=goals', enabled), /<h1[^>]*>Goals<\/h1>/)

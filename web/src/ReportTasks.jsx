@@ -130,6 +130,7 @@ export default function ReportTasks({ project, revision }) {
   const rowKey = ({ kind, item, label }) => kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
   const pivot = rows.findIndex(row => row.time >= now)
+  const marker = <li className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>
   return <section className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
     <ResourceStatus resource={open} label="open tasks" />
@@ -139,10 +140,10 @@ export default function ReportTasks({ project, revision }) {
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">No ongoing or scheduled work.</p>}
     {rows.length > 0 && <TimelineList>
       {rows.map((row, index) => <React.Fragment key={rowKey(row)}>
-        {index === pivot && <li className="timeline-now">Now</li>}
+        {index === pivot && marker}
         <TimelineRow row={row} project={project} now={now} />
       </React.Fragment>)}
-      {pivot === -1 && <li className="timeline-now">Now</li>}
+      {pivot === -1 && marker}
     </TimelineList>}
   </section>
 }
