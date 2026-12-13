@@ -27,7 +27,7 @@ export const demoGoal = {
 const task = {
   id: 4779, key: 'T-4779', record_kind: 'work', title: 'Filter visible tasks before ranking',
   state: 'done', dri: 'loom', dri_profile: profiles.loom, priority: 'normal', summary_label: 'Outcome',
-  note: 'Local median fell from 81 to 76 ms. The live goal still needs a separate check.',
+  note: 'On a board with 5,100 tickets, the median fell from 81 to 76 ms. We still need to time the live board.',
   checklist_total: 0, checklist_completed: 0,
 }
 
@@ -39,15 +39,15 @@ function event(id, actor, action, label, at, note, source, linkLabel) {
   }
 }
 
-const opened = event(1,'beacon','add','Follow-up created','2026-11-24T06:31:00Z','Beacon created this follow-up from goal FLOW-16 and assigned it to Loom.',pull,'PR #1264')
-const blocker = event(2,'loom','log','Checkpoint','2026-11-24T06:33:00Z','The query ranks tasks that readers will never see.',pull,'Query')
-const corrected = event(3,'loom','update','Checkpoint','2026-11-24T06:36:00Z','Filter first. The local median fell from 81 to 76 ms.',pull,'Tests')
-const asked = event(56,'loom','log','Peer ask','2026-11-24T06:37:00Z','Loom asked Caliper to check visibility and order on both databases.',pull,'Peer review')
+const opened = event(1,'beacon','add','Follow-up created','2026-11-24T06:31:00Z','Beacon opened this follow-up from FLOW-16 and asked Loom to find out why the list takes half a second to load.',pull,'PR #1264')
+const blocker = event(2,'loom','log','Checkpoint','2026-11-24T06:33:00Z','We sort every task before checking who can see it. Most of that work goes to waste.',pull,'Query')
+const corrected = event(3,'loom','update','Checkpoint','2026-11-24T06:36:00Z','I moved the permission check before the sort. The median dropped from 81 to 76 ms in my test.',pull,'Tests')
+const asked = event(56,'loom','log','Peer ask','2026-11-24T06:37:00Z','Caliper, can you check whether each person still sees the same tasks in the same order on both databases?',pull,'Peer review')
 const approved = event(4,'caliper','update','Review approved','2026-11-24T06:40:00Z','The same tasks appeared in the same order on SQLite and PostgreSQL.',pull,'Review')
-const released = event(5,'loom','done','Done','2026-11-24T06:45:00Z','Merged #1264. Check live p95 again at the next review.',pull,'Merged change')
+const released = event(5,'loom','done','Done','2026-11-24T06:45:00Z','I merged #1264. Beacon, can you repeat the 30 requests on the live board?',pull,'Merged change')
 // The public PR lives in T. Connect it to the generated FLOW review in this replay.
 const review = demoGoal.reviews.items[0].result
-review.details = '### What happened\nLive p95 was 506 ms across 30 requests.\n\n### Analysis\nMost of the wait was on the server.\n\n### Next steps\nBeacon created follow-up T-4779 from this goal and assigned it to Loom.'
+review.details = '### What happened\nI loaded one project’s task list 30 times. The 95th percentile was 506 ms, about half a second.\n\n### Analysis\nThe server took most of that time to send the first byte.\n\n### Next steps\nI opened T-4779 from this goal and asked Loom to check the query.'
 workflow.activity.find(item => item.id === review.event_id).details = review.details
 demoGoal.linked_work.unshift({
   ticket: task.key, title: task.title, state: task.state, owner: task.dri, owner_profile: profiles.loom,
@@ -72,7 +72,7 @@ const request = {
 const sources = [{label:'Pull request #1264',url:pull}]
 const reportNote = {
   id: 234, key: 'T-234', title: 'How to test a faster query', area: 'Performance',
-  summary: 'Caliper saved this lesson after reviewing T-4779. Compare the entire response for the same reader. Check the order as well as visibility. Measure live p95 separately from the local median.',
+  summary: 'Caliper’s notes from T-4779. Sign in with the same account before and after the change. Compare every task in order. Then repeat the 30 requests on the live board. A 5 ms gain in a local test tells us little about the slowest requests people see.',
   sources: [{ task_key: task.key, event_id: released.id, at: released.at, label: 'Verified release' }],
 }
 const detail = {
@@ -80,7 +80,7 @@ const detail = {
     id: 'demo-follow-up', direction: 'outgoing', kind: 'originated_from', can_edit: false,
     target: { id: 21, key: demoGoal.ticket, title: demoGoal.title, record_kind: 'goal', url: '#task-FLOW-16?view=goal&project=FLOW' },
   }],
-  task, brief: 'Beacon created this follow-up from goal FLOW-16. Speed up the query without changing which tasks people see or their order.',
+  task, brief: 'The task list takes about half a second to load on a slow request. Can we skip sorting tasks the reader can’t see? Check that everyone still gets the same list in the same order.',
   checklist: [], sources, related_tasks: [], workers: [], last_activity: released,
 }
 const page = (items = []) => ({ items, next_cursor: null })

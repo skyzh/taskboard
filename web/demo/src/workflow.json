@@ -17,8 +17,8 @@
       "at": "2026-11-24T06:30:00Z",
       "context": {
         "goal_assessment": {
-          "next_action": "Measure live p95 again after the query change.",
-          "reason": "The live p95 is 506 ms. The target is 100 ms.",
+          "next_action": "Repeat the same 30 requests after Loom’s fix goes live.",
+          "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
           "status": "at_risk"
         },
         "goal_run": {
@@ -124,7 +124,7 @@
         "audit": {
           "action": "edit-task-details",
           "current": {
-            "brief": "Check the request that loads the task list every morning."
+            "brief": "Each morning, load the task list 30 times and check how often it takes longer than 100 ms."
           },
           "previous": {
             "brief": ""
@@ -192,7 +192,7 @@
       "id": 50,
       "label": "Started",
       "links": [],
-      "note": "Check the single-project landing route.",
+      "note": "I’ll open Reports with an account that has just one project.",
       "related_tasks": [],
       "state": "in_progress",
       "task_id": 20,
@@ -445,16 +445,16 @@
       "at": "2026-11-24T05:58:40+00:00",
       "context": {},
       "details": null,
-      "headline": "The signed replay steps are verified.",
+      "headline": "We both ran the steps and saw the same tasks.",
       "id": 42,
       "label": "Completed",
       "links": [],
-      "note": "The signed replay steps are verified.",
+      "note": "We both ran the steps and saw the same tasks.",
       "related_tasks": [],
       "state": "done",
       "task_id": 16,
       "task_key": "FLOW-11",
-      "task_title": "Document the signed replay commands",
+      "task_title": "Write down how to repeat the test",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -482,7 +482,7 @@
       "state": "in_progress",
       "task_id": 16,
       "task_key": "FLOW-11",
-      "task_title": "Document the signed replay commands",
+      "task_title": "Write down how to repeat the test",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -512,14 +512,14 @@
         {
           "id": 17,
           "key": "FLOW-12",
-          "title": "Check the commands against the signed fixture",
+          "title": "Can you run these commands with the test account and compare the results?",
           "url": "#task-FLOW-12"
         }
       ],
       "state": "ready",
       "task_id": 16,
       "task_key": "FLOW-11",
-      "task_title": "Document the signed replay commands",
+      "task_title": "Write down how to repeat the test",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -542,12 +542,12 @@
       "id": 39,
       "label": "Completed",
       "links": [],
-      "note": "Use the checked command sequence.",
+      "note": "Thanks. I’ll include those commands in the guide.",
       "related_tasks": [],
       "state": "done",
       "task_id": 17,
       "task_key": "FLOW-12",
-      "task_title": "Check the commands against the signed fixture",
+      "task_title": "Can you run these commands with the test account and compare the results?",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -578,7 +578,7 @@
       "state": "waiting",
       "task_id": 16,
       "task_key": "FLOW-11",
-      "task_title": "Document the signed replay commands",
+      "task_title": "Write down how to repeat the test",
       "waiting_on": "FLOW-12",
       "waiting_profile": null
     },
@@ -601,12 +601,12 @@
       "id": 37,
       "label": "Transferred",
       "links": [],
-      "note": "The commands match the fixture.",
+      "note": "I ran the commands and got the same list of tasks.",
       "related_tasks": [],
       "state": "ready",
       "task_id": 17,
       "task_key": "FLOW-12",
-      "task_title": "Check the commands against the signed fixture",
+      "task_title": "Can you run these commands with the test account and compare the results?",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -634,7 +634,7 @@
       "state": "in_progress",
       "task_id": 17,
       "task_key": "FLOW-12",
-      "task_title": "Check the commands against the signed fixture",
+      "task_title": "Can you run these commands with the test account and compare the results?",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -664,14 +664,14 @@
         {
           "id": 17,
           "key": "FLOW-12",
-          "title": "Check the commands against the signed fixture",
+          "title": "Can you run these commands with the test account and compare the results?",
           "url": "#task-FLOW-12"
         }
       ],
       "state": "waiting",
       "task_id": 16,
       "task_key": "FLOW-11",
-      "task_title": "Document the signed replay commands",
+      "task_title": "Write down how to repeat the test",
       "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
       "waiting_profile": {
         "avatar_url": null,
@@ -704,12 +704,12 @@
       "id": 34,
       "label": "Created",
       "links": [],
-      "note": "Check the commands against the signed fixture.",
+      "note": "Can you run these commands with the test account and compare the results?",
       "related_tasks": [],
       "state": "ready",
       "task_id": 17,
       "task_key": "FLOW-12",
-      "task_title": "Check the commands against the signed fixture",
+      "task_title": "Can you run these commands with the test account and compare the results?",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -732,12 +732,12 @@
       "id": 33,
       "label": "Started",
       "links": [],
-      "note": "Write the steps for the authenticated replay.",
+      "note": "I’ll list the commands I used while signed in.",
       "related_tasks": [],
       "state": "in_progress",
       "task_id": 16,
       "task_key": "FLOW-11",
-      "task_title": "Document the signed replay commands",
+      "task_title": "Write down how to repeat the test",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -760,12 +760,12 @@
       "id": 32,
       "label": "Created",
       "links": [],
-      "note": "Review the commands before they enter Knowledge.",
+      "note": "Try the commands before we share them in Brain.",
       "related_tasks": [],
       "state": "ready",
       "task_id": 16,
       "task_key": "FLOW-11",
-      "task_title": "Document the signed replay commands",
+      "task_title": "Write down how to repeat the test",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -934,7 +934,7 @@
       "id": 26,
       "label": "Parked",
       "links": [],
-      "note": "Revisit after the default scope decision.",
+      "note": "Check these labels once we know which project opens first.",
       "related_tasks": [],
       "state": "parked",
       "task_id": 13,
@@ -1089,7 +1089,7 @@
       "id": 21,
       "label": "Created",
       "links": [],
-      "note": "Collect the project manager’s decision.",
+      "note": "We’ve timed one project. Should we try the combined list next?",
       "related_tasks": [],
       "state": "ready",
       "task_id": 11,
@@ -1203,11 +1203,11 @@
         "blocked_by": 6
       },
       "details": null,
-      "headline": "Need the explicit-project test result.",
+      "headline": "I’m waiting for the bookmark test before I publish the instructions.",
       "id": 17,
       "label": "Wait recorded",
       "links": [],
-      "note": "Need the explicit-project test result.",
+      "note": "I’m waiting for the bookmark test before I publish the instructions.",
       "related_tasks": [],
       "state": "waiting",
       "task_id": 9,
@@ -1305,14 +1305,14 @@
         {
           "id": 8,
           "key": "FLOW-3",
-          "title": "Review the signed fixture for scope drift",
+          "title": "Can you check that this account only sees its own projects?",
           "url": "#task-FLOW-3"
         }
       ],
       "state": "waiting",
       "task_id": 7,
       "task_key": "FLOW-2",
-      "task_title": "Run the signed Reports replay",
+      "task_title": "Check Reports while signed in",
       "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
       "waiting_profile": {
         "avatar_url": null,
@@ -1345,12 +1345,12 @@
       "id": 13,
       "label": "Created",
       "links": [],
-      "note": "Review the signed fixture for scope drift.",
+      "note": "Can you check that this account only sees its own projects?",
       "related_tasks": [],
       "state": "ready",
       "task_id": 8,
       "task_key": "FLOW-3",
-      "task_title": "Review the signed fixture for scope drift",
+      "task_title": "Can you check that this account only sees its own projects?",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -1373,12 +1373,12 @@
       "id": 12,
       "label": "Started",
       "links": [],
-      "note": "Prepare the signed fixture.",
+      "note": "I’ll sign in with a test account and save the results.",
       "related_tasks": [],
       "state": "in_progress",
       "task_id": 7,
       "task_key": "FLOW-2",
-      "task_title": "Run the signed Reports replay",
+      "task_title": "Check Reports while signed in",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -1406,7 +1406,7 @@
       "state": "ready",
       "task_id": 7,
       "task_key": "FLOW-2",
-      "task_title": "Run the signed Reports replay",
+      "task_title": "Check Reports while signed in",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -1429,7 +1429,7 @@
       "id": 10,
       "label": "Progress",
       "links": [],
-      "note": "Verified reload. Check Back from Tasks.",
+      "note": "Refreshing keeps the project selected. Next I’ll open Tasks and go back.",
       "related_tasks": [],
       "state": "in_progress",
       "task_id": 6,
@@ -1526,7 +1526,7 @@
       "id": 7,
       "label": "Started",
       "links": [],
-      "note": "Compare reload and Back on both routes.",
+      "note": "Try refreshing the page and using the Back button.",
       "related_tasks": [],
       "state": "in_progress",
       "task_id": 6,
@@ -1554,7 +1554,7 @@
       "id": 6,
       "label": "Created",
       "links": [],
-      "note": "Compare the default route with an explicit project link.",
+      "note": "Open Reports from the menu and from a bookmark. Do they show the same project?",
       "related_tasks": [],
       "state": "ready",
       "task_id": 6,
@@ -1631,8 +1631,8 @@
     "assessment": {
       "at": "2026-11-24T06:30:00Z",
       "event_id": 55,
-      "next_action": "Measure live p95 again after the query change.",
-      "reason": "The live p95 is 506 ms. The target is 100 ms.",
+      "next_action": "Repeat the same 30 requests after Loom’s fix goes live.",
+      "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
       "status": "at_risk"
     },
     "can_add_relationships": false,
@@ -1643,7 +1643,7 @@
     "completion_check": null,
     "deadline": null,
     "deadline_missed": false,
-    "description": "Check the request that loads the task list every morning.",
+    "description": "Each morning, load the task list 30 times and check how often it takes longer than 100 ms.",
     "feedback": {
       "can_submit": false,
       "enabled": false,
@@ -1653,7 +1653,7 @@
     "goal_id": "G-21",
     "health_status": "at_risk",
     "idle_advance": {
-      "criterion": "The live task list request finishes within 100 ms at p95.",
+      "criterion": "At least 95% of requests for the task list finish within 100 ms.",
       "enabled": true
     },
     "latest_review": {
@@ -1753,8 +1753,8 @@
               "username": "beacon"
             },
             "assessment": {
-              "next_action": "Measure live p95 again after the query change.",
-              "reason": "The live p95 is 506 ms. The target is 100 ms.",
+              "next_action": "Repeat the same 30 requests after Loom’s fix goes live.",
+              "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
               "status": "at_risk"
             },
             "at": "2026-11-24T06:30:00Z",
@@ -1839,7 +1839,7 @@
         "local_time": "22:30",
         "time_zone": "America/Los_Angeles"
       },
-      "stopping_criterion": "The live task list request finishes within 100 ms at p95."
+      "stopping_criterion": "At least 95% of requests for the task list finish within 100 ms."
     }
   },
   "goal_activity": [
@@ -1848,8 +1848,8 @@
       "assessment": {
         "at": "2026-11-24T06:30:00Z",
         "event_id": 55,
-        "next_action": "Measure live p95 again after the query change.",
-        "reason": "The live p95 is 506 ms. The target is 100 ms.",
+        "next_action": "Repeat the same 30 requests after Loom’s fix goes live.",
+        "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
         "status": "at_risk"
       },
       "completed_checks": 0,
@@ -1897,8 +1897,8 @@
       "assessment": {
         "at": "2026-11-24T06:30:00Z",
         "event_id": 55,
-        "next_action": "Measure live p95 again after the query change.",
-        "reason": "The live p95 is 506 ms. The target is 100 ms.",
+        "next_action": "Repeat the same 30 requests after Loom’s fix goes live.",
+        "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
         "status": "at_risk"
       },
       "can_edit": false,
@@ -1910,7 +1910,7 @@
       "goal_id": "G-21",
       "health_status": "at_risk",
       "idle_advance": {
-        "criterion": "The live task list request finishes within 100 ms at p95.",
+        "criterion": "At least 95% of requests for the task list finish within 100 ms.",
         "enabled": true
       },
       "last_activity_at": "2026-11-24T06:30:00Z",
@@ -1928,8 +1928,8 @@
           "username": "beacon"
         },
         "assessment": {
-          "next_action": "Measure live p95 again after the query change.",
-          "reason": "The live p95 is 506 ms. The target is 100 ms.",
+          "next_action": "Repeat the same 30 requests after Loom’s fix goes live.",
+          "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
           "status": "at_risk"
         },
         "at": "2026-11-24T06:30:00Z",
@@ -2021,7 +2021,7 @@
           "staged_event_id": 45
         }
       ],
-      "summary": "Use explicit links when checking project scope.",
+      "summary": "Open a saved project link and check the project name before comparing the task lists.",
       "title": "Reports verification"
     }
   ],
@@ -2141,7 +2141,7 @@
           "id": 20,
           "key": "FLOW-15",
           "links": [],
-          "note": "Check the single-project landing route.",
+          "note": "I’ll open Reports with an account that has just one project.",
           "peer_request": {
             "asked_at": "2026-11-24T06:02:20+00:00",
             "phase": "in_progress",
@@ -2224,7 +2224,7 @@
           "id": 6,
           "key": "FLOW-1",
           "links": [],
-          "note": "Verified reload. Check Back from Tasks.",
+          "note": "Refreshing keeps the project selected. Next I’ll open Tasks and go back.",
           "priority": "normal",
           "reported_progress": {
             "at": "2026-11-24T05:44:00+00:00",
@@ -2275,7 +2275,7 @@
   "records": {
     "FLOW-1": {
       "detail": {
-        "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+        "brief": "When I share a link to one project, the person opening it should land on that project.",
         "can_add_reference": true,
         "can_add_relationships": true,
         "can_assign_on_reopen": false,
@@ -2384,7 +2384,7 @@
           "id": 6,
           "key": "FLOW-1",
           "links": [],
-          "note": "Verified reload. Check Back from Tasks.",
+          "note": "Refreshing keeps the project selected. Next I’ll open Tasks and go back.",
           "priority": "normal",
           "record_kind": "work",
           "reminder": null,
@@ -2416,7 +2416,7 @@
       ],
       "history": {
         "6": {
-          "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+          "brief": "When I share a link to one project, the person opening it should land on that project.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -2439,13 +2439,13 @@
             "at": "2026-11-24T05:43:00+00:00",
             "id": 7
           },
-          "note": "Compare the default route with an explicit project link.",
+          "note": "Open Reports from the menu and from a bookmark. Do they show the same project?",
           "previous": null,
           "state": "ready",
           "title": "Test explicit Reports project links"
         },
         "7": {
-          "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+          "brief": "When I share a link to one project, the person opening it should land on that project.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -2468,7 +2468,7 @@
             "at": "2026-11-24T05:43:20+00:00",
             "id": 8
           },
-          "note": "Compare reload and Back on both routes.",
+          "note": "Try refreshing the page and using the Back button.",
           "previous": {
             "at": "2026-11-24T05:42:20+00:00",
             "id": 6
@@ -2477,7 +2477,7 @@
           "title": "Test explicit Reports project links"
         },
         "8": {
-          "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+          "brief": "When I share a link to one project, the person opening it should land on that project.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -2500,7 +2500,7 @@
             "at": "2026-11-24T05:43:40+00:00",
             "id": 9
           },
-          "note": "Compare reload and Back on both routes.",
+          "note": "Try refreshing the page and using the Back button.",
           "previous": {
             "at": "2026-11-24T05:43:00+00:00",
             "id": 7
@@ -2509,7 +2509,7 @@
           "title": "Test explicit Reports project links"
         },
         "9": {
-          "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+          "brief": "When I share a link to one project, the person opening it should land on that project.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -2532,7 +2532,7 @@
             "at": "2026-11-24T05:44:00+00:00",
             "id": 10
           },
-          "note": "Compare reload and Back on both routes.",
+          "note": "Try refreshing the page and using the Back button.",
           "previous": {
             "at": "2026-11-24T05:43:20+00:00",
             "id": 8
@@ -2541,7 +2541,7 @@
           "title": "Test explicit Reports project links"
         },
         "10": {
-          "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+          "brief": "When I share a link to one project, the person opening it should land on that project.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -2564,7 +2564,7 @@
             "at": "2026-11-24T06:01:00+00:00",
             "id": 45
           },
-          "note": "Verified reload. Check Back from Tasks.",
+          "note": "Refreshing keeps the project selected. Next I’ll open Tasks and go back.",
           "previous": {
             "at": "2026-11-24T05:43:40+00:00",
             "id": 9
@@ -2573,7 +2573,7 @@
           "title": "Test explicit Reports project links"
         },
         "45": {
-          "brief": "Keep the board scope in the URL when a user opens Reports from a saved link.",
+          "brief": "When I share a link to one project, the person opening it should land on that project.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -2593,7 +2593,7 @@
           },
           "key": "FLOW-1",
           "next": null,
-          "note": "Verified reload. Check Back from Tasks.",
+          "note": "Refreshing keeps the project selected. Next I’ll open Tasks and go back.",
           "previous": {
             "at": "2026-11-24T05:44:00+00:00",
             "id": 10
@@ -2841,7 +2841,7 @@
               "id": 17,
               "key": "FLOW-12",
               "record_kind": "ticket",
-              "title": "Check the commands against the signed fixture",
+              "title": "Can you run these commands with the test account and compare the results?",
               "url": "tickets/FLOW-12"
             }
           }
@@ -2850,7 +2850,7 @@
           {
             "id": 17,
             "key": "FLOW-12",
-            "title": "Check the commands against the signed fixture",
+            "title": "Can you run these commands with the test account and compare the results?",
             "url": "#task-FLOW-12"
           }
         ],
@@ -2885,13 +2885,13 @@
           "id": 16,
           "key": "FLOW-11",
           "links": [],
-          "note": "The signed replay steps are verified.",
+          "note": "We both ran the steps and saw the same tasks.",
           "priority": "normal",
           "record_kind": "work",
           "reminder": null,
           "state": "done",
           "summary_label": "Outcome",
-          "title": "Document the signed replay commands",
+          "title": "Write down how to repeat the test",
           "waiting_on": null,
           "waiting_profile": null
         },
@@ -2933,10 +2933,10 @@
             "at": "2026-11-24T05:54:20+00:00",
             "id": 33
           },
-          "note": "Review the commands before they enter Knowledge.",
+          "note": "Try the commands before we share them in Brain.",
           "previous": null,
           "state": "ready",
-          "title": "Document the signed replay commands"
+          "title": "Write down how to repeat the test"
         },
         "33": {
           "brief": "",
@@ -2962,13 +2962,13 @@
             "at": "2026-11-24T05:55:00+00:00",
             "id": 35
           },
-          "note": "Write the steps for the authenticated replay.",
+          "note": "I’ll list the commands I used while signed in.",
           "previous": {
             "at": "2026-11-24T05:53:40+00:00",
             "id": 32
           },
           "state": "in_progress",
-          "title": "Document the signed replay commands"
+          "title": "Write down how to repeat the test"
         },
         "35": {
           "brief": "",
@@ -3000,7 +3000,7 @@
             "id": 33
           },
           "state": "waiting",
-          "title": "Document the signed replay commands"
+          "title": "Write down how to repeat the test"
         },
         "38": {
           "brief": "",
@@ -3032,7 +3032,7 @@
             "id": 35
           },
           "state": "waiting",
-          "title": "Document the signed replay commands"
+          "title": "Write down how to repeat the test"
         },
         "40": {
           "brief": "",
@@ -3064,7 +3064,7 @@
             "id": 38
           },
           "state": "ready",
-          "title": "Document the signed replay commands"
+          "title": "Write down how to repeat the test"
         },
         "41": {
           "brief": "",
@@ -3096,7 +3096,7 @@
             "id": 40
           },
           "state": "in_progress",
-          "title": "Document the signed replay commands"
+          "title": "Write down how to repeat the test"
         },
         "42": {
           "brief": "",
@@ -3119,13 +3119,13 @@
           },
           "key": "FLOW-11",
           "next": null,
-          "note": "The signed replay steps are verified.",
+          "note": "We both ran the steps and saw the same tasks.",
           "previous": {
             "at": "2026-11-24T05:58:20+00:00",
             "id": 41
           },
           "state": "done",
-          "title": "Document the signed replay commands"
+          "title": "Write down how to repeat the test"
         }
       }
     },
@@ -3167,7 +3167,7 @@
               "id": 16,
               "key": "FLOW-11",
               "record_kind": "ticket",
-              "title": "Document the signed replay commands",
+              "title": "Write down how to repeat the test",
               "url": "tickets/FLOW-11"
             }
           }
@@ -3204,7 +3204,7 @@
           "id": 17,
           "key": "FLOW-12",
           "links": [],
-          "note": "Use the checked command sequence.",
+          "note": "Thanks. I’ll include those commands in the guide.",
           "peer_request": {
             "asked_at": "2026-11-24T05:54:40+00:00",
             "phase": "done",
@@ -3217,7 +3217,7 @@
           "reminder": null,
           "state": "done",
           "summary_label": "Outcome",
-          "title": "Check the commands against the signed fixture",
+          "title": "Can you run these commands with the test account and compare the results?",
           "waiting_on": null,
           "waiting_profile": null
         },
@@ -3256,7 +3256,7 @@
             "at": "2026-11-24T05:55:40+00:00",
             "id": 36
           },
-          "note": "Check the commands against the signed fixture.",
+          "note": "Can you run these commands with the test account and compare the results?",
           "previous": null,
           "state": "ready",
           "title": null
@@ -3317,7 +3317,7 @@
             "at": "2026-11-24T05:57:20+00:00",
             "id": 39
           },
-          "note": "The commands match the fixture.",
+          "note": "I ran the commands and got the same list of tasks.",
           "previous": {
             "at": "2026-11-24T05:55:40+00:00",
             "id": 36
@@ -3346,7 +3346,7 @@
           },
           "key": "FLOW-12",
           "next": null,
-          "note": "Use the checked command sequence.",
+          "note": "Thanks. I’ll include those commands in the guide.",
           "previous": {
             "at": "2026-11-24T05:56:00+00:00",
             "id": 37
@@ -3358,7 +3358,7 @@
     },
     "FLOW-13": {
       "detail": {
-        "brief": "Use explicit links when checking project scope.",
+        "brief": "Open a saved project link and check the project name before comparing the task lists.",
         "can_add_reference": true,
         "can_add_relationships": false,
         "can_assign_on_reopen": false,
@@ -3441,7 +3441,7 @@
       ],
       "history": {
         "43": {
-          "brief": "Use explicit links when checking project scope.",
+          "brief": "Open a saved project link and check the project name before comparing the task lists.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -3470,7 +3470,7 @@
           "title": "Reports verification"
         },
         "44": {
-          "brief": "Use explicit links when checking project scope.",
+          "brief": "Open a saved project link and check the project name before comparing the task lists.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -3800,7 +3800,7 @@
           "id": 20,
           "key": "FLOW-15",
           "links": [],
-          "note": "Check the single-project landing route.",
+          "note": "I’ll open Reports with an account that has just one project.",
           "peer_request": {
             "asked_at": "2026-11-24T06:02:20+00:00",
             "phase": "in_progress",
@@ -3880,7 +3880,7 @@
           },
           "key": "FLOW-15",
           "next": null,
-          "note": "Check the single-project landing route.",
+          "note": "I’ll open Reports with an account that has just one project.",
           "previous": {
             "at": "2026-11-24T06:02:20+00:00",
             "id": 48
@@ -3892,7 +3892,7 @@
     },
     "FLOW-16": {
       "detail": {
-        "brief": "Check the request that loads the task list every morning.",
+        "brief": "Each morning, load the task list 30 times and check how often it takes longer than 100 ms.",
         "can_add_reference": false,
         "can_add_relationships": false,
         "can_assign_on_reopen": false,
@@ -3918,7 +3918,7 @@
           "kind": "standing",
           "review_schedule": null,
           "schedule_editable": false,
-          "stopping_criterion": "The live task list request finishes within 100 ms at p95.",
+          "stopping_criterion": "At least 95% of requests for the task list finish within 100 ms.",
           "tickets": [
             {
               "id": 15,
@@ -3931,8 +3931,8 @@
           "assessment": {
             "at": "2026-11-24T06:30:00Z",
             "event_id": 55,
-            "next_action": "Measure live p95 again after the query change.",
-            "reason": "The live p95 is 506 ms. The target is 100 ms.",
+            "next_action": "Repeat the same 30 requests after Loom’s fix goes live.",
+            "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
             "status": "at_risk"
           },
           "health_status": "at_risk",
@@ -4048,7 +4048,7 @@
           "title": "Make Taskboard load faster"
         },
         "52": {
-          "brief": "Check the request that loads the task list every morning.",
+          "brief": "Each morning, load the task list 30 times and check how often it takes longer than 100 ms.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -4080,7 +4080,7 @@
           "title": "Make Taskboard load faster"
         },
         "53": {
-          "brief": "Check the request that loads the task list every morning.",
+          "brief": "Each morning, load the task list 30 times and check how often it takes longer than 100 ms.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -4112,7 +4112,7 @@
           "title": "Make Taskboard load faster"
         },
         "54": {
-          "brief": "Check the request that loads the task list every morning.",
+          "brief": "Each morning, load the task list 30 times and check how often it takes longer than 100 ms.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -4144,7 +4144,7 @@
           "title": "Make Taskboard load faster"
         },
         "55": {
-          "brief": "Check the request that loads the task list every morning.",
+          "brief": "Each morning, load the task list 30 times and check how often it takes longer than 100 ms.",
           "event": {
             "actor": "raft:agent:00000000-0000-0000-0000-000000000028",
             "actor_profile": {
@@ -4211,7 +4211,7 @@
               "id": 8,
               "key": "FLOW-3",
               "record_kind": "ticket",
-              "title": "Review the signed fixture for scope drift",
+              "title": "Can you check that this account only sees its own projects?",
               "url": "tickets/FLOW-3"
             }
           }
@@ -4220,7 +4220,7 @@
           {
             "id": 8,
             "key": "FLOW-3",
-            "title": "Review the signed fixture for scope drift",
+            "title": "Can you check that this account only sees its own projects?",
             "url": "#task-FLOW-3"
           }
         ],
@@ -4278,7 +4278,7 @@
           "reminder": null,
           "state": "waiting",
           "summary_label": "Unblock condition",
-          "title": "Run the signed Reports replay",
+          "title": "Check Reports while signed in",
           "wait_kind": "ticket",
           "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
           "waiting_profile": {
@@ -4331,7 +4331,7 @@
           "note": "Prepare the command and recorded result.",
           "previous": null,
           "state": "ready",
-          "title": "Run the signed Reports replay"
+          "title": "Check Reports while signed in"
         },
         "12": {
           "brief": "",
@@ -4357,13 +4357,13 @@
             "at": "2026-11-24T05:45:40+00:00",
             "id": 14
           },
-          "note": "Prepare the signed fixture.",
+          "note": "I’ll sign in with a test account and save the results.",
           "previous": {
             "at": "2026-11-24T05:44:20+00:00",
             "id": 11
           },
           "state": "in_progress",
-          "title": "Run the signed Reports replay"
+          "title": "Check Reports while signed in"
         },
         "14": {
           "brief": "",
@@ -4392,7 +4392,7 @@
             "id": 12
           },
           "state": "waiting",
-          "title": "Run the signed Reports replay"
+          "title": "Check Reports while signed in"
         }
       }
     },
@@ -4433,7 +4433,7 @@
               "id": 7,
               "key": "FLOW-2",
               "record_kind": "ticket",
-              "title": "Run the signed Reports replay",
+              "title": "Check Reports while signed in",
               "url": "tickets/FLOW-2"
             }
           }
@@ -4470,7 +4470,7 @@
           "id": 8,
           "key": "FLOW-3",
           "links": [],
-          "note": "Review the signed fixture for scope drift.",
+          "note": "Can you check that this account only sees its own projects?",
           "peer_request": {
             "asked_at": "2026-11-24T05:45:20+00:00",
             "phase": "asked",
@@ -4483,7 +4483,7 @@
           "reminder": null,
           "state": "ready",
           "summary_label": "Next step",
-          "title": "Review the signed fixture for scope drift",
+          "title": "Can you check that this account only sees its own projects?",
           "waiting_on": null,
           "waiting_profile": null
         },
@@ -4516,7 +4516,7 @@
           },
           "key": "FLOW-3",
           "next": null,
-          "note": "Review the signed fixture for scope drift.",
+          "note": "Can you check that this account only sees its own projects?",
           "previous": null,
           "state": "ready",
           "title": null
@@ -4608,7 +4608,7 @@
           "id": 9,
           "key": "FLOW-4",
           "links": [],
-          "note": "Need the explicit-project test result.",
+          "note": "I’m waiting for the bookmark test before I publish the instructions.",
           "priority": "normal",
           "record_kind": "work",
           "reminder": null,
@@ -4718,7 +4718,7 @@
           },
           "key": "FLOW-4",
           "next": null,
-          "note": "Need the explicit-project test result.",
+          "note": "I’m waiting for the bookmark test before I publish the instructions.",
           "previous": {
             "at": "2026-11-24T05:46:40+00:00",
             "id": 16
@@ -5060,7 +5060,7 @@
             "at": "2026-11-24T05:49:20+00:00",
             "id": 22
           },
-          "note": "Collect the project manager’s decision.",
+          "note": "We’ve timed one project. Should we try the combined list next?",
           "previous": null,
           "state": "ready",
           "title": "Choose the next speed check"
@@ -5316,7 +5316,7 @@
           "id": 13,
           "key": "FLOW-8",
           "links": [],
-          "note": "Revisit after the default scope decision.",
+          "note": "Check these labels once we know which project opens first.",
           "priority": "normal",
           "record_kind": "work",
           "reminder": {
@@ -5390,7 +5390,7 @@
           },
           "key": "FLOW-8",
           "next": null,
-          "note": "Revisit after the default scope decision.",
+          "note": "Check these labels once we know which project opens first.",
           "previous": {
             "at": "2026-11-24T05:50:00+00:00",
             "id": 25
@@ -5591,8 +5591,8 @@
           "assessment": {
             "at": "2026-11-24T06:30:00Z",
             "event_id": 55,
-            "next_action": "Measure live p95 again after the query change.",
-            "reason": "The live p95 is 506 ms. The target is 100 ms.",
+            "next_action": "Repeat the same 30 requests after Loom’s fix goes live.",
+            "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
             "status": "at_risk"
           },
           "deadline": null,
@@ -5639,16 +5639,16 @@
           "at": "2026-11-24T05:58:40+00:00",
           "context": {},
           "details": null,
-          "headline": "The signed replay steps are verified.",
+          "headline": "We both ran the steps and saw the same tasks.",
           "id": 42,
           "label": "Completed",
           "links": [],
-          "note": "The signed replay steps are verified.",
+          "note": "We both ran the steps and saw the same tasks.",
           "related_tasks": [],
           "state": "done",
           "task_id": 16,
           "task_key": "FLOW-11",
-          "task_title": "Document the signed replay commands",
+          "task_title": "Write down how to repeat the test",
           "waiting_on": null,
           "waiting_profile": null
         },
@@ -5671,12 +5671,12 @@
           "id": 39,
           "label": "Completed",
           "links": [],
-          "note": "Use the checked command sequence.",
+          "note": "Thanks. I’ll include those commands in the guide.",
           "related_tasks": [],
           "state": "done",
           "task_id": 17,
           "task_key": "FLOW-12",
-          "task_title": "Check the commands against the signed fixture",
+          "task_title": "Can you run these commands with the test account and compare the results?",
           "waiting_on": null,
           "waiting_profile": null
         },
@@ -5902,7 +5902,7 @@
           "key": "FLOW-4",
           "last_activity_at": "2026-11-24T05:47:00+00:00",
           "links": [],
-          "note": "Need the explicit-project test result.",
+          "note": "I’m waiting for the bookmark test before I publish the instructions.",
           "priority": "normal",
           "state": "waiting",
           "summary_label": "Unblock condition",
@@ -5958,7 +5958,7 @@
           "priority": "normal",
           "state": "waiting",
           "summary_label": "Unblock condition",
-          "title": "Run the signed Reports replay",
+          "title": "Check Reports while signed in",
           "wait_kind": "ticket",
           "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
           "waiting_profile": {
@@ -6001,7 +6001,7 @@
           "key": "FLOW-1",
           "last_activity_at": "2026-11-24T06:01:00+00:00",
           "links": [],
-          "note": "Verified reload. Check Back from Tasks.",
+          "note": "Refreshing keeps the project selected. Next I’ll open Tasks and go back.",
           "priority": "normal",
           "reported_progress": {
             "at": "2026-11-24T05:44:00+00:00",
@@ -6081,7 +6081,7 @@
           "key": "FLOW-15",
           "last_activity_at": "2026-11-24T06:03:20+00:00",
           "links": [],
-          "note": "Check the single-project landing route.",
+          "note": "I’ll open Reports with an account that has just one project.",
           "peer_request": {
             "asked_at": "2026-11-24T06:02:20+00:00",
             "phase": "in_progress",
@@ -6128,7 +6128,7 @@
           "key": "FLOW-3",
           "last_activity_at": "2026-11-24T05:45:20+00:00",
           "links": [],
-          "note": "Review the signed fixture for scope drift.",
+          "note": "Can you check that this account only sees its own projects?",
           "peer_request": {
             "asked_at": "2026-11-24T05:45:20+00:00",
             "phase": "asked",
@@ -6140,7 +6140,7 @@
           "priority": "normal",
           "state": "ready",
           "summary_label": "Next step",
-          "title": "Review the signed fixture for scope drift",
+          "title": "Can you check that this account only sees its own projects?",
           "waiting_on": null,
           "waiting_profile": null
         }
@@ -6221,7 +6221,7 @@
         "username": "blake"
       },
       "request_key": "FLOW-12",
-      "request_title": "Check the commands against the signed fixture",
+      "request_title": "Can you run these commands with the test account and compare the results?",
       "requester": "raft:agent:00000000-0000-0000-0000-000000000028",
       "requester_profile": {
         "avatar_url": null,
@@ -6245,7 +6245,7 @@
       "review": false,
       "source_id": 16,
       "source_key": "FLOW-11",
-      "source_title": "Document the signed replay commands"
+      "source_title": "Write down how to repeat the test"
     },
     {
       "at": "2026-11-24T05:45:20+00:00",
@@ -6276,7 +6276,7 @@
         "username": "blake"
       },
       "request_key": "FLOW-3",
-      "request_title": "Review the signed fixture for scope drift",
+      "request_title": "Can you check that this account only sees its own projects?",
       "requester": "raft:agent:00000000-0000-0000-0000-000000000028",
       "requester_profile": {
         "avatar_url": null,
@@ -6292,7 +6292,7 @@
       "review": false,
       "source_id": 7,
       "source_key": "FLOW-2",
-      "source_title": "Run the signed Reports replay"
+      "source_title": "Check Reports while signed in"
     }
   ],
   "tasks": [
@@ -6357,7 +6357,7 @@
       "id": 20,
       "key": "FLOW-15",
       "links": [],
-      "note": "Check the single-project landing route.",
+      "note": "I’ll open Reports with an account that has just one project.",
       "peer_request": {
         "asked_at": "2026-11-24T06:02:20+00:00",
         "phase": "in_progress",
@@ -6464,11 +6464,11 @@
       "id": 16,
       "key": "FLOW-11",
       "links": [],
-      "note": "The signed replay steps are verified.",
+      "note": "We both ran the steps and saw the same tasks.",
       "priority": "normal",
       "state": "done",
       "summary_label": "Outcome",
-      "title": "Document the signed replay commands",
+      "title": "Write down how to repeat the test",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -6498,7 +6498,7 @@
       "id": 17,
       "key": "FLOW-12",
       "links": [],
-      "note": "Use the checked command sequence.",
+      "note": "Thanks. I’ll include those commands in the guide.",
       "peer_request": {
         "asked_at": "2026-11-24T05:54:40+00:00",
         "phase": "done",
@@ -6509,7 +6509,7 @@
       "priority": "normal",
       "state": "done",
       "summary_label": "Outcome",
-      "title": "Check the commands against the signed fixture",
+      "title": "Can you run these commands with the test account and compare the results?",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -6612,7 +6612,7 @@
       "id": 13,
       "key": "FLOW-8",
       "links": [],
-      "note": "Revisit after the default scope decision.",
+      "note": "Check these labels once we know which project opens first.",
       "priority": "normal",
       "state": "parked",
       "summary_label": "Reason for parking",
@@ -6784,7 +6784,7 @@
       "id": 9,
       "key": "FLOW-4",
       "links": [],
-      "note": "Need the explicit-project test result.",
+      "note": "I’m waiting for the bookmark test before I publish the instructions.",
       "priority": "normal",
       "state": "waiting",
       "summary_label": "Unblock condition",
@@ -6839,7 +6839,7 @@
       "priority": "normal",
       "state": "waiting",
       "summary_label": "Unblock condition",
-      "title": "Run the signed Reports replay",
+      "title": "Check Reports while signed in",
       "wait_kind": "ticket",
       "waiting_on": "raft:agent:00000000-0000-0000-0000-000000000029",
       "waiting_profile": {
@@ -6881,7 +6881,7 @@
       "id": 8,
       "key": "FLOW-3",
       "links": [],
-      "note": "Review the signed fixture for scope drift.",
+      "note": "Can you check that this account only sees its own projects?",
       "peer_request": {
         "asked_at": "2026-11-24T05:45:20+00:00",
         "phase": "asked",
@@ -6892,7 +6892,7 @@
       "priority": "normal",
       "state": "ready",
       "summary_label": "Next step",
-      "title": "Review the signed fixture for scope drift",
+      "title": "Can you check that this account only sees its own projects?",
       "waiting_on": null,
       "waiting_profile": null
     },
@@ -6922,7 +6922,7 @@
       "id": 6,
       "key": "FLOW-1",
       "links": [],
-      "note": "Verified reload. Check Back from Tasks.",
+      "note": "Refreshing keeps the project selected. Next I’ll open Tasks and go back.",
       "priority": "normal",
       "reported_progress": {
         "at": "2026-11-24T05:44:00+00:00",
