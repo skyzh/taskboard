@@ -2,11 +2,10 @@
 
 ## Try one ticket offline
 
-From a source checkout with Python 3.11 or later and SQLite, run this
-command in the repository root. No package installation or sign-in is needed.
+You need Git and Python 3.11 or later with SQLite. Run these commands in a directory without an existing `taskboard` folder. The checkout stays on disk. If you already have the source, run just the Python command from the repository root. No package installation or sign-in is needed.
 
 ```sh
-python3 -I -B -S tools/try_taskboard.py
+git clone --depth 1 https://github.com/skyzh/taskboard && cd taskboard && python3 -I -B -S tools/try_taskboard.py
 ```
 
 A scripted agent starts a ticket about an empty list and records a checkpoint.
