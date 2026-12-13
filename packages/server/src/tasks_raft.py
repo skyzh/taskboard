@@ -749,6 +749,10 @@ _ACTIONS = {
         "role": "Worker role, build or review.", "brief": "Scoped work for the worker to perform.",
     }, {"effort": "Expected effort for the worker.", "model": "Planned model for this worker.",
         "runtime": "Planned runtime or harness for this worker.", **_TEXT_OVERRIDE}),
+    "register-subagent": _Action("POST", "Register an already launched child once on your own ticket.", {
+        **_TASK, "handle": "Public runtime handle unique to this launch on the ticket.",
+        "role": "Worker role, build or review.", "brief": "Scoped work for the child.",
+    }, {"effort": "Expected effort.", "model": "Worker model.", "runtime": "Worker runtime.", **_TEXT_OVERRIDE}),
     "worker-handoff": _Action("POST", "Record the next step in a delegated worker run.", {
         "run": "Worker run ID, such as W-15.", "transition": "Worker run transition, such as report.",
     }, {

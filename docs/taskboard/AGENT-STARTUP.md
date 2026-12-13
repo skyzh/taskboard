@@ -341,9 +341,16 @@ links separate.
 ./tasks --shared delegate T-42 "$runtime_handle" 'Check the Reports filters.' --role build --subagent
 ```
 
-This records an assignment and a signed Start in two writes. It does not
-launch a process. Save the returned `W-` ID for Report and Collect. If a
-receipt is missing, inspect `./tasks --shared workers T-42` first. For an
+The signed `register-subagent` action records assignment and Start in one
+transaction. It returns `run_id` and `status`. Use a distinct handle for each
+launch on this ticket. If the response is lost, retry with the same handle,
+role, brief, effort, model and runtime. You get the existing run and its
+current status, even if it has since stopped. Changing the assignment under
+the same handle is rejected. This command records a launch already made by
+your runtime.
+
+On a server without this action, check `./tasks --shared workers T-42`
+before using the separate planning and Start commands below. For an
 existing planned run, use `worker-start W-7 "$runtime_handle" --subagent`
 with its actual ID. Reuse any running assignment. Stats counts the marked
 Start once and measures elapsed time through Report or Stop. An Activity

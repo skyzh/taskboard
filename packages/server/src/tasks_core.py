@@ -1809,6 +1809,38 @@ def change_subscription(db, args, links):
     return f"Recorded update from {watches.source_label(source)}."
 
 
+def register_subagent(db, args, links):
+    """The ledger write lock covers the retry lookup, assignment and Start."""
+    task = get_work_task(db, args.id)
+    if args.by != task["dri"] or args.worker != args.by:
+        raise ValueError("Register a runtime child only on your own ticket.")
+    handle = args.registration_handle
+    previous = db.execute(
+        "SELECT * FROM worker_runs WHERE task_id = ? AND worker = ? AND handle = ? ORDER BY id DESC LIMIT 1",
+        (args.id, args.by, handle),
+    ).fetchone()
+    if previous is not None:
+        expected = (args.role, args.brief, args.effort, args.model, args.runtime)
+        saved = tuple(previous[key] for key in ("role", "brief", "effort", "planned_model", "planned_runtime"))
+        starts = db.execute(
+            "SELECT context FROM events WHERE task_id = ? AND actor = ? AND " + WORKER_START_RECEIPT.format(event=""),
+            (args.id, args.by),
+        )
+        if saved != expected or not any(
+            audit.get("subagent") and audit["run_id"] == previous["id"]
+            for audit in (event_context(row)["audit"] for row in starts)
+        ):
+            raise ValueError("This handle already belongs to another assignment. Check the ticket’s workers.")
+        args.run, args.run_status = previous["id"], previous["status"]
+        return f"W-{args.run} · {args.run_status.capitalize()} · {projects.row_reference(task)}"
+
+    change_worker_run(db, args, links)
+    start = argparse.Namespace(command="worker-start", by=args.by, run=args.run, subagent=True,
+                               handle=handle, model=args.model, runtime=args.runtime)
+    args.run_status = "running"
+    return change_worker_run(db, start, [])
+
+
 def change_worker_run(db, args, links):
     operation = args.command.removeprefix("worker-")
     subagent = operation == "start" and getattr(args, "subagent", False)
@@ -1820,6 +1852,7 @@ def change_worker_run(db, args, links):
             db, task, args.worker, args.role, args.brief, args.effort, args.by,
             model=getattr(args, "model", None), runtime=getattr(args, "runtime", None),
         )
+        args.run = run["id"]
     else:
         previous = workers.get_run(db, args.run)
         task = get_work_task(db, previous["task_id"])
@@ -2729,6 +2762,8 @@ def save_task(db, args, links, *, committed_events=None):
             if merge_activity:
                 merges.apply_activity(db, task, args.by, event_id, details)
             output = f"{projects.row_reference(task)} · {event_label('log', context)}"
+        elif getattr(args, "registration_handle", None):
+            output = register_subagent(db, args, links)
         elif args.command in WORKER_WRITES:
             output = change_worker_run(db, args, links)
         elif args.command in WATCH_COMMANDS:
@@ -2736,7 +2771,8 @@ def save_task(db, args, links, *, committed_events=None):
         else:
             output = change_task(db, args, links)
         unchanged_allowed = (
-            args.command in tasks_recurring.EDITS
+            getattr(args, "registration_handle", None) is not None
+            or args.command in tasks_recurring.EDITS
             or (args.command == "ticket-recurrence" and args.change == "disable")
             or args.command in ("recurring-tick", maintenance.WRITE, peer_asks.COMMAND, "tag", "remind", "edit", "checklist")
             or (args.command == "wait" and getattr(args, "peer_recipient", None) is not None)
