@@ -474,8 +474,11 @@ export function ReportRequests({ page, project, revision, teamAsks }) {
           return <li key={row.key}>
             <BoardLink href={inboxItemHref(row, project)}>
               <span className="needs-you-task"><MarkdownInline text={questionText(row)} links={false} /></span>
-              <RequestParticipant identity={kind === 'decision' ? item.requester || item.dri : item.sender}
-                profile={kind === 'decision' ? item.requester_profile || item.dri_profile : item.sender_profile} />
+              <span className="needs-you-action">
+                <RequestParticipant identity={kind === 'decision' ? item.requester || item.dri : item.sender}
+                  profile={kind === 'decision' ? item.requester_profile || item.dri_profile : item.sender_profile} />
+                <span className="ticket-id">{item.task_key || item.key}</span>
+              </span>
             </BoardLink>
           </li>
         })}</ul>

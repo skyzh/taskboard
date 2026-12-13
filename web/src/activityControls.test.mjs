@@ -898,7 +898,7 @@ test('Reports previews unified Inbox questions in server order and links to the 
     { key: 'request:12', id: 12, kind: 'request', item: { task_key: 'T-2', sender: 'Blake', reason: 'Send the agenda?' } },
   ] } }
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
-  assert.match(html, /Needs you · 12.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*Send the agenda.*Blake/)
+  assert.match(html, /Needs you · 12.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*T-1.*Send the agenda.*Blake.*T-2/)
   assert.match(html, /#inbox\?type=question&amp;project=T.*View all in Inbox/)
   assert.equal(html.match(/Needs you/g).length, 1)
 })
