@@ -17,10 +17,11 @@ import { useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
 import { recordRelationshipRows, RecordGraph, DetailRelationships, recordGraphHref } from './RecordGraph.jsx'
 import RecordFeedback from './RecordFeedback.jsx'
+import ReportSearch from './ReportSearch.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { ReportTime, useReportDay } from './ReportTime.jsx'
 import SegmentedControl from './SegmentedControl.jsx'
-import { EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, LastReported, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
+import { goalHealthLabels, EvidenceLinks, GoalAssessmentDetails, InlineProfile, LoadMore, LastReported, ResourceStatus, Status, TaskLink, Timestamp, eventHref, profileName, taskHref } from './shared.jsx'
 import { markdownHref } from './sourceLinks.js'
 import { useTimeZone } from './timeZone.js'
 import { DependencyGraph } from './WaitDependencies.jsx'
@@ -514,14 +515,17 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
   </section>
 }
 
-export default function Goals({ allLabel, project, projects, goalId, legacy, ticket, agent, from, watchingOnly = true, status, sort, signedIn, revision, onFilter, detailContext }) {
+export default function Goals({ allLabel, query, health, project, projects, goalId, legacy, ticket, agent, from, watchingOnly = true, status, sort, signedIn, revision, onFilter, detailContext }) {
   const board = useBoardLocation()
   const activityEvent = /^#goal-event-([1-9][0-9]{0,18})$/.exec(board?.location.hash || '')?.[1]
   const navigate = useBoardNavigation()
   const requestedStatus = goalFilters.some(option => option.value === status) ? status : undefined
   const filter = requestedStatus || 'open'
-  const order = goalSortOptions.some(([value]) => value === sort) ? sort : ''
-  const route = { agent, from, watchingOnly, status: requestedStatus, sort: order }
+  const sorts = allLabel ? [['', 'At risk first'], ['recent', 'Recent activity'], ...goalSortOptions.slice(1)] : goalSortOptions
+  const order = sorts.some(([value]) => value === sort) ? sort : ''
+  const search = allLabel ? query?.trim().toLowerCase() : ''
+  const risk = allLabel && Object.hasOwn(goalHealthLabels, health) ? health : ''
+  const route = { agent, from, watchingOnly, status: requestedStatus, sort: order, query, health }
   const selected = ticket || goalId || legacy
   const listHref = goalsHref(project, null, route)
   const listElement = useRef(null)
@@ -568,8 +572,31 @@ export default function Goals({ allLabel, project, projects, goalId, legacy, tic
     .map(([id, name]) => ({ id, name }))
   const items = [...goals.filter(goal => !watchedKeys || watchedKeys.has(goal.legacy_ticket)), ...originals]
     .filter(goal => (!agent || goal.owner === agent) && (filter === 'all' || goal.state === filter))
-    .sort((left, right) => compareGoalValues(sortValue(left, order), sortValue(right, order))
+    .filter(goal => (!risk || goal.health_status === risk) && (!search ||
+      [goal.title, goal.summary, goal.ticket, goal.key, goal.goal_id].some(value => String(value ?? '').toLowerCase().includes(search))))
+    .sort((left, right) => (allLabel && !order && Number(right.health_status === 'at_risk') - Number(left.health_status === 'at_risk'))
+      || compareGoalValues(sortValue(left, order), sortValue(right, order))
       || (order ? goalOrder.compare(left.ticket || left.key || left.goal_id, right.ticket || right.key || right.goal_id) : 0))
+  const recentActivity = readRecent && <RecentGoalActivity resource={recent} project={project} route={route}
+    goalTickets={new Map(goals.map(goal => [goal.goal_id, goal.ticket]))} />
+  const filters = <>
+    <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters}
+      onChange={value => onFilter(goalsHref(project, null, { ...route, status: value }))} />
+    <div className="goal-activity-filters">
+      <label>Agent<span className="embedded-picker">
+        <AgentFilter agent={agent} options={owners}
+          onChange={value => onFilter(goalsHref(project, null, { ...route, agent: value, watchingOnly: false }))} />
+        <ChevronDown size={14} aria-hidden="true" focusable="false" />
+      </span></label>
+      <label>Sort by<span className="embedded-picker">
+        <select aria-label="Sort Goals" value={order}
+          onChange={event => onFilter(goalsHref(project, null, { ...route, sort: event.target.value }))}>
+          {sorts.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <ChevronDown size={14} aria-hidden="true" focusable="false" />
+      </span></label>
+    </div>
+  </>
   const projectName = prefix => projectTitle(projects, prefix)
   const unavailable = ((legacyFallback || watching) && activity.data && selected && !evidence)
     || (agent && detail && detail.owner !== agent)
@@ -645,7 +672,7 @@ export default function Goals({ allLabel, project, projects, goalId, legacy, tic
         Back to Reports
       </BackLink>}
     {!showsDetail && !fallbackTicket && <div className={`page-heading${!allLabel && !selected && !from ? ' goal-list-heading' : ''}`}>
-      <h1 id="reports" ref={listHeading} tabIndex={selected ? undefined : -1}>{allLabel ? 'All goals' : 'Goals'}</h1>
+      <h1 id="reports" ref={listHeading} tabIndex={selected ? undefined : -1}>{allLabel && !order ? 'Goals by risk' : 'Goals'}</h1>
     </div>}
     <ResourceStatus resource={list} label="goals" />
     <ResourceStatus resource={detailRead} label="goal" />
@@ -670,24 +697,19 @@ export default function Goals({ allLabel, project, projects, goalId, legacy, tic
       <GoalActivityEvidence goal={evidence} />
     </div>}
     {showsList && (
-      <ReportsLayout sidebar={readRecent && <RecentGoalActivity resource={recent} project={project} route={route}
-        goalTickets={new Map(goals.map(goal => [goal.goal_id, goal.ticket]))} />}>
-        <SegmentedControl className="goal-state-filter" label="Goal status" value={filter} options={goalFilters}
-          onChange={value => onFilter(goalsHref(project, null, { ...route, status: value }))} />
-        <div className="goal-activity-filters">
-          <label>Agent<span className="embedded-picker">
-            <AgentFilter agent={agent} options={owners}
-              onChange={value => onFilter(goalsHref(project, null, { ...route, agent: value, watchingOnly: false }))} />
-            <ChevronDown size={14} aria-hidden="true" focusable="false" />
-          </span></label>
-          <label>Sort by<span className="embedded-picker">
-            <select aria-label="Sort Goals" value={order}
-              onChange={event => onFilter(goalsHref(project, null, { ...route, sort: event.target.value }))}>
-              {goalSortOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <ChevronDown size={14} aria-hidden="true" focusable="false" />
-          </span></label>
-        </div>
+      <ReportsLayout sidebar={allLabel && recentActivity
+        ? <details className="report-recent"><summary>Recent goal activity</summary>{recentActivity}</details>
+        : recentActivity}>
+        {allLabel ? <ReportSearch label="Search goals by title or ID" query={query || ''}
+          change={value => navigate(goalsHref(project, null, { ...route, query: value }), { replace: true, reveal: false })}
+          count={[agent, filter !== 'open', risk, order].filter(Boolean).length}>
+          <select aria-label="Goal health" value={risk}
+            onChange={event => onFilter(goalsHref(project, null, { ...route, health: event.target.value }))}>
+            <option value="">All health states</option>
+            {Object.entries(goalHealthLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+          {filters}
+        </ReportSearch> : filters}
         {items.length > 0 ? <ul ref={listElement} className="goal-activity-list" role="list" aria-label="Goal outcomes">
           {items.map(goal => {
             const source = goal.goal_id ? goal.ticket : goal.key
@@ -698,7 +720,7 @@ export default function Goals({ allLabel, project, projects, goalId, legacy, tic
               href={href} onOpen={event => rememberGoal(event, source || goal.goal_id)} />
           })}
         </ul> : (activity.data || (!activity.pending && !activity.error)) && <p className="section-message" role="status">
-          {filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}
+          {search || risk ? 'No matching goals. Try another title or change filters.' : filter === 'all' ? 'No goals in the selected projects.' : `No ${goalStates[filter].toLowerCase()} goals in the selected projects.`}
         </p>}
       </ReportsLayout>
     )}

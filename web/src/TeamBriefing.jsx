@@ -102,11 +102,11 @@ export default function TeamBriefing({ revision, project, mode, enabled = true }
     </>}
   </section>
   return <section className="feed-section team-briefing" aria-labelledby="briefing-title">
-    <div className="progress-heading">
-      <h2 id="briefing-title" tabIndex={-1}>Priorities</h2>
-      <BoardLink href={projectHref('#reports?view=tasks&state=done', project || 'all')}>Recent completions</BoardLink>
-    </div>
+    <h2 className="visually-hidden" id="briefing-title" tabIndex={-1}>Priorities</h2>
     <ResourceStatus resource={resource} label="priorities" />
     {data && <Handoffs key={project} data={data} project={project} />}
+    <BoardLink className="completed-link" href={projectHref('#reports?view=tasks&state=done', project || 'all')}>
+      See completed tasks <span aria-hidden="true">→</span>
+    </BoardLink>
   </section>
 }

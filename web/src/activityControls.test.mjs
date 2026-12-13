@@ -898,6 +898,10 @@ test('Reports tabs keep the decision title and link without the full question', 
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
   assert.match(html, /decision-scope=T&amp;decision-request=1".*Choose a date/)
   assert.doesNotMatch(html, /move the meeting/)
+  assert.match(html, /<details class="request-brief"><summary>.*Needs you · 1</)
+  page.data.next_cursor = 'more'
+  const partial = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
+  assert.match(partial, /Needs you · 1\+/)
 })
 
 test('Needs you reads only the selected project on the signed-in human’s own report', () => {
@@ -5407,21 +5411,39 @@ test('Progress pairs scoped completions with next steps and omits viewer asks', 
     decisions: [], questions: [], actions: [], owners: [], timed: [], conditional: [] } }
   try {
     const html = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(html, /Recent completions.*Partial coverage.*No priorities/)
+    assert.match(html, /Partial coverage.*No priorities.*See completed tasks/)
     assert.doesNotMatch(html, /Ship now|Any suggestions|Needs you/)
     data.handoffs = [{ ...next, rank: 1, goal_ticket: 'T-10', goal_title: 'Release', tied: true,
       stage: 'review', next_step: 'Verify the build',
       completed: { ticket: 'T-1', title: 'Build candidate', event_id: 42, at: data.observed_at } }]
     data.needs_you = { status: 'available', items: [{ ...data.decisions[0], kind: 'decision' }] }
     const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(card, /Rank 1 · Tied.*T-10.*#event-42-log.*Build candidate.*Avery · Review.*T-2.*Verify the build/)
+    assert.match(card, /Rank 1.*Tied.*#event-42-log.*Build candidate.*Avery · Review.*T-2.*Verify the build.*T-10/)
     assert.doesNotMatch(card, /Ship now|Needs you|Latest activity/)
     assert.match(card, /view=tasks&amp;state=done&amp;project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
-    assert.match(empty, /reports-all.*No ranked goals/)
+    assert.match(empty, /No ranked goals.*reports-all/)
   } finally {
     delete fixture.resources[path]
     delete fixture.resources[all]
+  }
+})
+
+test('Reports searches goals by title and ticket with at-risk results first and preserves filter links', () => {
+  const items = ['on_track', 'at_risk'].map((health_status, i) => ({
+    goal_id: 'G-' + i, ticket: 'T-' + (i + 1), title: i ? 'Fix export' : 'Publish guide', state: 'open', health_status,
+  }))
+  fixture.resources = { '/goals?project=T': { data: { items } } }
+  const render = props => renderToStaticMarkup(React.createElement(Goals, { project: 'T', allLabel: true, ...props }))
+  try {
+    assert.match(render({}), /Goals by risk.*Fix export.*Publish guide/)
+    assert.doesNotMatch(render({ query: 'T-1' }), /Fix export/)
+    const filtered = render({ query: 'EXPORT', health: 'at_risk' })
+    assert.match(filtered, /goal_q=EXPORT&amp;health=at_risk.*Fix export/)
+    assert.doesNotMatch(filtered, /Publish guide/)
+    assert.match(render({ query: 'missing' }), /No matching goals/)
+  } finally {
+    fixture.resources = {}
   }
 })
 

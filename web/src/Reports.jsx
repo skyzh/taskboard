@@ -4,7 +4,7 @@ import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
-  RetainedReadStatus, useSectionRetry, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
+  RetainedReadStatus, useSectionRetry, Status, taskState, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
 } from './shared.jsx'
 import './reports.css'
 import { goalsHref, goalTicketHref, projectHref } from './projectScope.js'
@@ -265,6 +265,7 @@ export function AssigneeReport({ entry, compact, revision, project, projectTitle
     waitingCount > 0 && `${waitingCount} waiting`,
   ].filter(Boolean).join(' · ')
   const previewTasks = (compact ? [...tasks].sort((a, b) => teamRank(a) - teamRank(b)) : tasks).slice(0, 3)
+  const current = compact && previewTasks[0]
   const secondary = compact ? previewTasks.slice(1) : previewTasks
   const moreTasks = (taskCount ?? tasks.length) - previewTasks.length
   const WorkSections = watchingPerson == null ? React.Fragment : 'div'
@@ -304,7 +305,7 @@ export function AssigneeReport({ entry, compact, revision, project, projectTitle
     </div>
   )
   return (
-    <li className="report-owner">
+    <li className="report-owner" data-team-row={compact || undefined}>
       <div className="report-owner-heading" id={tourTargets.owner}
         data-tour-current={tourTargets.owner === activeTarget && activeTarget ? true : undefined}>
         {owner && <AssigneeAvatar name={name} kind={profile?.kind} url={profile?.avatar_url} large />}
@@ -315,14 +316,16 @@ export function AssigneeReport({ entry, compact, revision, project, projectTitle
                 <BoardLink href={publicPreview ? entry.public_url
                   : ownerHref(owner, undefined, scope)}>{name}</BoardLink>
               )}
-              {profile?.short_role && <span className="report-short-role">{' · '}{profile.short_role}</span>}
-              {!canUnwatch && watchingPerson !== false && <DriWorkStatus inProgress={inProgress} compact />}
+              {!compact && profile?.short_role && <span className="report-short-role">{' · '}{profile.short_role}</span>}
+              {current && <Status state={taskState(current)} />}
+              {!compact && !canUnwatch && watchingPerson !== false && <DriWorkStatus inProgress={inProgress} compact />}
             </OwnerHeading>
             {canUnwatch && <ReportUnwatch name={name} inProgress={inProgress} onUnwatched={onWatchChanged}
               path={queryPath('/assignee/watch', { owner, ...(project ? { project } : { scope: 'all' }) })} />}
             {projectTitle && <span className="report-project-label">{projectTitle}</span>}
           </div>
-          {(workCounts || entry.last_activity) && (
+          {current && <div className="team-task"><TaskLink id={current.id} reference={current.key} title={current.title} /></div>}
+          {!compact && (workCounts || entry.last_activity) && (
             <p className="last-activity">
               {workCounts}
               {entry.last_activity && <>
@@ -333,11 +336,13 @@ export function AssigneeReport({ entry, compact, revision, project, projectTitle
           )}
         </div>
       </div>
-      {compact && (previewTasks.length ? <div className="report-owner-section report-owner-current">
-        <TaskRows items={previewTasks.slice(0, 1)} owner={false} label={`Current work for ${name}`}
-          report="summary" revision={revision} projectNames={projectNames} />
-      </div> : <p className="last-activity">No current task shown</p>)}
+      {compact && !current && <p className="last-activity">No current task shown</p>}
       <OwnerDetails compact={compact} name={name}>
+        {compact && <div className="report-line">
+          {profile?.short_role && <span>{profile.short_role}</span>}
+          {workCounts && <span>{workCounts}</span>}
+          {entry.last_activity && <ReportActivityTime event={entry.last_activity} label="Last activity" />}
+        </div>}
         <WorkSections {...workSectionProps}>
           {watchedTickets?.items.length > 0 && (
             <WatchedTickets owner={owner} name={name} project={project} initial={watchedTickets}
@@ -444,8 +449,17 @@ export function useNeedsYou(project, revision, enabled = true, cacheScope) {
 
 export function ReportRequests({ page, project, revision, teamAsks }) {
   const focus = useRef(null)
+  const items = page.data?.items
+  const requests = <NeedsYouSection page={page} project={project} showQuestionsLink teamAsks={teamAsks} returnFocus={focus} />
   return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
-    <NeedsYouSection page={page} project={project} showQuestionsLink teamAsks={teamAsks} returnFocus={focus} />
+    {items?.length && !page.error ? <details className="request-brief">
+      <summary>
+        <strong>Needs you · {items.length}{page.data.next_cursor != null && '+'}</strong>
+        <span><MarkdownInline text={items[0].title} links={false} /></span>
+        <span className="request-action">View {items.length === 1 ? 'request' : 'requests'}</span>
+      </summary>
+      {requests}
+    </details> : requests}
     {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={focus} />}
   </div>
 }
@@ -725,7 +739,7 @@ export default function Reports({
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
   return (
     <section className="reports reports-summary" aria-labelledby="reports">
-      <ReportsHeading titleText={team ? 'Team' : undefined} headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
+      <ReportsHeading titleText={team ? 'Who’s working on what' : undefined} headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
         headingAside={viewer?.kind === 'human' && presenceScope &&
           <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}

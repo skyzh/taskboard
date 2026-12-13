@@ -43,20 +43,22 @@ export default function Handoffs({ data, project }) {
     {handoffs.map(card => {
       const result = card.completed
       return <article key={card.goal_ticket} className="handoff">
-        <h3><span className="briefing-note">Rank {card.rank ?? 'unknown'}{card.tied && ' · Tied'}</span>
-          <Ticket ticket={card.goal_ticket} title={card.goal_title} project={project} /></h3>
-        <div className="progress-pair">
-          <div><strong>Latest completion</strong>
-            {result ? <BoardLink href={eventHref(result.event_id)}>
-              {result.ticket} · <MarkdownInline text={result.note || result.title} links={false} />
-              <time className="briefing-note" dateTime={result.at}>{formatTimestamp(result.at)}</time>
-            </BoardLink> : <span className="briefing-note">No linked completion available</span>}
-          </div>
-          <div>{card.ticket ? <>
-            <strong>{profileName(card.owner, card.owner_profile) || 'Unassigned'} · {card.reopened && 'Reopened · '}{stages[card.stage] || 'Unknown'}</strong>
-            <Ticket {...card} project={project} />
+        <span className="report-rank" aria-label={`Rank ${card.rank ?? 'unknown'}`}>
+          {card.rank == null ? '–' : String(card.rank).padStart(2, '0')}{card.tied && ' · Tied'}
+        </span>
+        <div>
+          <h3>{result ? <BoardLink href={eventHref(result.event_id)}>
+            <MarkdownInline text={result.note || result.title || result.ticket} links={false} />
+          </BoardLink> : <Ticket ticket={card.goal_ticket} title={card.goal_title} project={project} />}</h3>
+          {card.ticket ? <>
+            <p><strong>{profileName(card.owner, card.owner_profile) || 'Unassigned'} · {card.reopened && 'Reopened · '}{stages[card.stage] || 'Unknown'}</strong>
+              {' · '}<Ticket {...card} project={project} /></p>
             <NextAction card={card} wait={waits.get(card.ticket)} />
-          </> : <span className="briefing-note">No open linked task</span>}</div>
+          </> : <p>No open linked task</p>}
+          <div className="briefing-note">{result ? <>
+            <Ticket ticket={card.goal_ticket} title={card.goal_title} project={project} />
+            {' · '}{result.ticket} · <time dateTime={result.at}>{formatTimestamp(result.at)}</time>
+          </> : 'No linked completion available'}</div>
         </div>
       </article>
     })}

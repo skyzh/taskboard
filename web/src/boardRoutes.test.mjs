@@ -5,6 +5,8 @@ import { boardLinkLocation, legacyDocumentLocation, legacyLocation, pageFragment
 test('published page and record links retain their meaning at canonical paths', () => {
   for (const [fragment, path] of [
     ['#board', '/tasks'],
+    ['#reports?view=tasks&project=T&dri=Avery', '/reports?view=tasks&project=T&dri=Avery'],
+    ['#reports-all?view=tasks&dri=Avery', '/reports?view=tasks&dri=Avery&scope=all'],
     ['#section=queue-heading&project=LAB', '/tasks?project=LAB#queue-heading'],
     ['#reports-all?view=watching', '/reports?view=watching&scope=all'],
     ['#dri=agent%3AAvery&section=outcomes-title&project=T', '/reports/agents/agent%3AAvery?project=T#outcomes-title'],
