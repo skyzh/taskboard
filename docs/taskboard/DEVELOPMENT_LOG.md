@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 00:00–06:00 UTC · Reports.** After rollout, use Settings → Appearance to try Progress, All tasks, All goals and Team. Existing preferences carry over. Verify that Recent completions opens Done tasks in the same project and that personal questions stay above the tabs when signed in.
+
 - **December 13 · Homepage.** The public landing page links directly to setup. During the demo redesign, existing demo links return to the homepage. Self-hosted boards are unchanged.
 
 - **December 13, 00:00–06:00 UTC · Urgent work.** After updating the server and refreshing the Taskboard skill, compare Ready pickup, Next action, Stalled follow-up and End task with your saved guidance. Project and board overrides stay in place. Follow the [upgrade checks and optional daily Goal](SETUP.md#carry-urgent-work-through-verification). No new timer or notification is enabled.

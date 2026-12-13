@@ -514,7 +514,7 @@ function RecentGoalActivity({ resource, project, route, goalTickets }) {
   </section>
 }
 
-export default function Goals({ project, projects, goalId, legacy, ticket, agent, from, watchingOnly = true, status, sort, signedIn, revision, onFilter, detailContext }) {
+export default function Goals({ allLabel, project, projects, goalId, legacy, ticket, agent, from, watchingOnly = true, status, sort, signedIn, revision, onFilter, detailContext }) {
   const board = useBoardLocation()
   const activityEvent = /^#goal-event-([1-9][0-9]{0,18})$/.exec(board?.location.hash || '')?.[1]
   const navigate = useBoardNavigation()
@@ -644,8 +644,8 @@ export default function Goals({ project, projects, goalId, legacy, ticket, agent
       : from && <BackLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>
         Back to Reports
       </BackLink>}
-    {!showsDetail && !fallbackTicket && <div className={`page-heading${!selected && !from ? ' goal-list-heading' : ''}`}>
-      <h1 id="reports" ref={listHeading} tabIndex={selected ? undefined : -1}>Goals</h1>
+    {!showsDetail && !fallbackTicket && <div className={`page-heading${!allLabel && !selected && !from ? ' goal-list-heading' : ''}`}>
+      <h1 id="reports" ref={listHeading} tabIndex={selected ? undefined : -1}>{allLabel ? 'All goals' : 'Goals'}</h1>
     </div>}
     <ResourceStatus resource={list} label="goals" />
     <ResourceStatus resource={detailRead} label="goal" />

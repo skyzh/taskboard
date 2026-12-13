@@ -5379,7 +5379,7 @@ test('agent avatars keep a rounded square for pictures and initials, leaving oth
   }
 })
 
-test('Team briefing preserves scoped ordering, answer links, ties and separate waits', () => {
+test('Progress pairs scoped completions with next steps and omits viewer asks', () => {
   const action = { ticket: 'T-90', title: 'Review change', owner: 'Avery', step: 'Check the diff',
     reason: 'Urgent', order_unset: true, releases: ['T-43'], release_count: 2 }
   const next = { ...action, ticket: 'T-2', title: 'Prepare release' }
@@ -5398,44 +5398,18 @@ test('Team briefing preserves scoped ordering, answer links, ties and separate w
     decisions: [], questions: [], actions: [], owners: [], timed: [], conditional: [] } }
   try {
     const html = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    const [preview, more] = html.split('<details class="briefing-more"><summary>More</summary>')
-    assert.match(preview, /Needs you · Unknown.*Next ranked Goal · Unknown/)
-    assert.doesNotMatch(preview, /T-90|T-2|Ship now|Check the diff|Urgent/)
-    assert.match(more, /Partial coverage.*Decisions.*Ship now.*Nonblocking questions.*Any suggestions/)
+    assert.match(html, /Recent completions.*Partial coverage.*No priorities/)
+    assert.doesNotMatch(html, /Ship now|Any suggestions|Needs you/)
     data.handoffs = [{ ...next, rank: 1, goal_ticket: 'T-10', goal_title: 'Release', tied: true,
-      stage: 'review', next_step: 'Verify the build', stages: [{ stage: 'review', owner: 'Avery', event_id: 42 }] }]
+      stage: 'review', next_step: 'Verify the build',
+      completed: { ticket: 'T-1', title: 'Build candidate', event_id: 42, at: data.observed_at } }]
     data.needs_you = { status: 'available', items: [{ ...data.decisions[0], kind: 'decision' }] }
-    data.working = { status: 'available', items: [{ owner: 'Avery', observed_at: data.observed_at }] }
-    const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })).split('briefing-more')[0]
-    assert.match(card, /1 working.*Needs you · 1.*decision-request=3.*Ship now.*Rank 1 · Tied.*T-10.*T-2.*#event-42-log.*Verify the build/)
-    assert.doesNotMatch(card, /Replay|Check the diff/)
-    data.handoffs.push({ ...data.handoffs[0], goal_ticket: 'T-11', rank: 2, title: 'Second assignment',
-      ticket: 'T-23', event_id: 99, at: '2026-12-13T10:00:00Z' })
-    const ranked = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
-    assert.match(ranked, /T-10.*T-11.*Second assignment.*Latest activity.*#event-99-log/)
-    assert.doesNotMatch(ranked, /Previous handoff|Next handoff/)
-    Object.assign(data.handoffs[0], { owner: 'Avery', next_step: 'The peer result is ready for acknowledgment.' })
-    data.handoffs[1].next_step = 'Waiting for a decision'
-    const actions = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })).split('briefing-more')[0]
-    assert.match(actions, /Avery to acknowledge T-55.*Decision needed/)
-    assert.doesNotMatch(actions, /Waiting for|None reported/)
-    data.handoffs[1].next_step = null
-    assert.match(renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })), /Next<\/strong> Unknown/)
-    data.handoffs = []
-    assert.match(html, /#task-T-90\?decision-scope=T&amp;decision-request=3/)
-    assert.match(html, /#task-T-2\?attention-request=4&amp;decision-scope=T/)
-    assert.match(html, /Next across the team.*Order unset.*T-90.*Check the diff.*Urgent.*T-43.*1 more.*T-2/)
-    const team = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T', mode: 'team' }))
-    assert.doesNotMatch(team, /Team briefing|Next ranked Goal/)
-    assert.doesNotMatch(html, /Scheduled returns|Conditional waits/)
-    assert.match(team, /<summary>Avery<\/summary>.*Now.*T-90.*Next.*T-2/)
-    assert.match(team, /Scheduled returns.*2026-12-13T10:00:00Z.*On or after 2026-12-15.*Conditional waits.*#task-T-55\?project=T/)
+    const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
+    assert.match(card, /Rank 1 · Tied.*T-10.*#event-42-log.*Build candidate.*Avery · Review.*T-2.*Verify the build/)
+    assert.doesNotMatch(card, /Ship now|Needs you|Latest activity/)
+    assert.match(card, /view=tasks&amp;state=done&amp;project=T/)
     const empty = renderToStaticMarkup(React.createElement(TeamBriefing))
-    assert.match(empty, /Next ranked Goal · Unknown.*<summary>More<.*All projects.*No actions in this view/)
-    data.actions = []
-    assert.match(renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })),
-      /Next ranked Goal · Unknown.*<summary>More.*Decisions/)
-    assert.doesNotMatch(empty, /Ship now|Avery|Coming up/)
+    assert.match(empty, /reports-all.*No ranked goals/)
   } finally {
     delete fixture.resources[path]
     delete fixture.resources[all]

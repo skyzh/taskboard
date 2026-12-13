@@ -3,7 +3,7 @@ import Handoffs from './Handoffs.jsx'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
-import { projectFilters, projectHref, projectTitle } from './projectScope.js'
+import { projectFilters, projectHref } from './projectScope.js'
 import { eventHref, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
 import { useTimeZone } from './timeZone.js'
 
@@ -84,10 +84,9 @@ function Delivery({ delivery, project }) {
   </details>
 }
 
-export default function TeamBriefing({ revision, project, projects, mode, enabled = true }) {
+export default function TeamBriefing({ revision, project, mode, enabled = true }) {
   const resource = useResource(enabled ? queryPath('/team-briefing', projectFilters(project)) : null, revision)
   const { data } = resource
-  const { formatTimestamp } = useTimeZone()
   if (mode === 'team') return <section className="feed-section team-briefing" aria-label="Work by owner">
     <ResourceStatus resource={resource} label="team briefing" />
     {data && <>
@@ -103,24 +102,11 @@ export default function TeamBriefing({ revision, project, projects, mode, enable
     </>}
   </section>
   return <section className="feed-section team-briefing" aria-labelledby="briefing-title">
-    <h2 id="briefing-title" tabIndex={-1}>Team briefing</h2>
-    <ResourceStatus resource={resource} label="team briefing" />
-    {data && <>
-      <Handoffs key={project} data={data} project={project} />
-      <details className="briefing-more">
-        <summary>More</summary>
-        <div className="briefing-note">
-          {project ? projectTitle(projects, project) : 'All projects'} · Observed{' '}
-          <time dateTime={data.observed_at}>{formatTimestamp(data.observed_at)}</time>
-          {' · '}{data.partial ? 'Partial coverage' : 'Complete coverage'}
-        </div>
-        <Rows title="Decisions" items={data.decisions} project={project} decision />
-        <Rows title="Nonblocking questions" items={data.questions} project={project} />
-        <Rows title="Next across the team" items={data.actions} project={project} />
-        {![data.decisions, data.questions, data.actions].some(rows => rows.length) &&
-          <p>{data.partial ? 'No entries in the available records.' : 'No actions in this view.'}</p>}
-        <BoardLink href={projectHref('#team-overview', project || 'all')}>Workloads and blockers</BoardLink>
-      </details>
-    </>}
+    <div className="progress-heading">
+      <h2 id="briefing-title" tabIndex={-1}>Priorities</h2>
+      <BoardLink href={projectHref('#reports?view=tasks&state=done', project || 'all')}>Recent completions</BoardLink>
+    </div>
+    <ResourceStatus resource={resource} label="priorities" />
+    {data && <Handoffs key={project} data={data} project={project} />}
   </section>
 }

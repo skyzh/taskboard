@@ -116,7 +116,7 @@ test('Reports links to Team overview without embedding the board-wide feed', () 
     if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
     return {}
   } })
-  assert.doesNotMatch(reports, /id="outcomes-title"|>Home<|id="briefing-title"/)
+  assert.doesNotMatch(reports, /id="outcomes-title"|>Progress<|id="briefing-title"/)
   assert.match(reports, /id="reports"[^>]*>Reports/)
   assert.match(reports, /class="board-section-views" aria-label="Reports views">.*href="#team-overview\?project=T"[^>]*>.*?<span>Team overview<\/span>/)
   assert.doesNotMatch(reports, /id="queue-heading"|class="section-index"/)
@@ -137,16 +137,23 @@ test('Reports links to Team overview without embedding the board-wide feed', () 
 })
 
 test('the briefing split requires an explicit browser opt-in and leaves the demo alone', () => {
-  const enabled = { briefing: 'true' }
+  const enabled = { briefing: 'true', readResource(path) {
+    if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+    if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+    return {}
+  } }
   for (const fragment of ['', '#reports?view=home']) {
-    assert.match(render(fragment, enabled), />Home<\/span>/)
-    assert.doesNotMatch(render(fragment, { briefing: 'false' }), />Home<\/span>/)
+    assert.match(render(fragment, enabled), />Progress<\/span>/)
+    assert.doesNotMatch(render(fragment, { briefing: 'false' }), />Progress<\/span>/)
   }
-  assert.match(render('#reports?view=home', enabled), /id="briefing-title"/)
+  const progress = render('#reports?view=home', enabled)
+  assert.match(progress, /id="briefing-title"/)
+  assert.match(progress, />Progress<.*>All tasks<.*>All goals<.*>Team</)
+  assert.match(render('#reports?view=tasks&state=done', enabled), /value="done" selected=""/)
   assert.doesNotMatch(render('#team-overview', enabled), /id="outcomes-title"/)
   assert.match(render('#outcomes-title', enabled), /id="outcomes-title"/)
   assert.match(render('#briefing-title', enabled), /id="briefing-title"/)
-  assert.doesNotMatch(render('#reports', { ...enabled, previewNotice: 'Demo' }), />Home<\/span>/)
+  assert.doesNotMatch(render('#reports', { ...enabled, previewNotice: 'Demo' }), />Progress<\/span>/)
 })
 
 test('the direct Reports tour waits for the configured project', () => {
@@ -187,7 +194,7 @@ test('the signed board keeps its existing onboarding actions', () => {
 test('the home URL and combined Reports link wait for the project list', () => {
   for (const fragment of ['', '#reports-all']) {
     const reports = render(fragment)
-    if (!fragment) assert.doesNotMatch(reports, /aria-current="page"[^>]*>.*?<span>Home<\/span>/)
+    if (!fragment) assert.doesNotMatch(reports, /aria-current="page"[^>]*>.*?<span>Progress<\/span>/)
     else assert.match(reports, /href="#reports-all" aria-current="page"[^>]*>.*?<span>Reports<\/span>/)
     assert.match(reports, /<h1 id="reports">Reports/)
     assert.match(reports, /role="status">.*Loading Reports…/)

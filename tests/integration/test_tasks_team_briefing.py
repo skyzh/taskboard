@@ -208,7 +208,13 @@ class TeamBriefingTest(service.BackendTestCase):
         self.assertEqual(stale["event_id"], card["event_id"])
         self.assertFalse(stale["stages"][-1]["live"])
         self.action(self.second, "advance-task", {"id": child, "transition": "done", "note": "Checks passed."})
-        self.assertEqual(self.read(self.first)["handoffs"][0]["ticket"], other)
+        card, = self.read(self.first)["handoffs"]
+        self.assertEqual(card["ticket"], other)
+        self.assertEqual(card["completed"]["ticket"], child)
+        self.assertEqual(card["completed"]["title"], "Implement the fix")
+        self.assertTrue(card["completed"]["event_id"])
+        self.assertEqual(card["completed"]["note"], "Checks passed.")
+        self.assertNotIn("note", self.read(self.app.test_client())["handoffs"][0]["completed"])
 
     def test_only_recipient_sees_ranked_decision(self):
         ticket = self.create(self.first, "Choose the landing route")

@@ -17,8 +17,12 @@ const sectionChildren = {
   ],
 }
 
-const [summary, team, goals] = sectionChildren.reports
-const briefingLinks = [['home', 'Home', '#reports?view=home'], team, summary, goals]
+const briefingLinks = [
+  ['home', 'Progress', '#reports?view=home'],
+  ['tasks', 'All tasks', '#reports?view=tasks'],
+  ['goals', 'All goals', '#reports?view=goals', 'board-read'],
+  ['summary', 'Team'],
+]
 
 const sectionNames = { board: 'Tasks', reports: 'Reports' }
 const defaultChildren = { board: 'queue', reports: 'summary' }
