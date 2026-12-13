@@ -414,6 +414,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
     </BoardLink>
   )
   if (ticketActivity) {
+    const created = progression && event.action === 'add'
     const { choice, result: visibleResult, details } = ticketActivityCopy(event, result)
     const [firstEvidence, ...additionalEvidence] = scheduledReturn ? [] : event.links || []
     return (
@@ -421,10 +422,10 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
         {progression ? <span className="progression-dot" data-state={event.state} data-interval={intervalState} aria-hidden="true" /> : <ActivityMark event={event} />}
         <div className="ticket-event-content">
           {progression && <div className="event-meta">{timeLink}{states[event.state] && states[event.state] !== milestoneLabel && <span>{states[event.state]}</span>}</div>}
-          <p className="activity-result">
+          {!created && <p className="activity-result">
             {choice && <><MarkdownInline text={choice} relatedTasks={event.related_tasks} />{visibleResult && ' · '}</>}
             {visibleResult && <MarkdownInline text={visibleResult} relatedTasks={event.related_tasks} />}
-          </p>
+          </p>}
           <p className="event-meta">
             {(milestoneLabel || activityType) && <span>{milestoneLabel || activityType}</span>}
             <InlineProfile className="ticket-event-actor" name={actor} kind={event.actor_profile?.kind} avatarUrl={event.actor_profile?.avatar_url} />
@@ -436,7 +437,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
           <ClosureReference context={event.context} />
           <div className="ticket-event-actions">
             {firstEvidence && <EvidenceLinks links={[firstEvidence]} />}
-            <OutcomeNote event={{ ...event, details, links: scheduledReturn ? event.links : additionalEvidence }}
+            <OutcomeNote event={{ ...event, details: created ? '' : details, links: scheduledReturn ? event.links : additionalEvidence }}
               disclosure={progression ? undefined : 'event-disclosure'}
               disclosureLabel={scheduledReturn ? 'Previous handoff' : 'Activity details'}
               disclosureOpen={expanded}
@@ -621,13 +622,14 @@ export function RecordActivity({ id, task, activity, knowledge, children }) {
 }
 
 const milestoneLabels = {
-  wait: 'Blocked', resume: 'Resumed', park: 'Parked', unpark: 'Returned to Ready',
+  add: 'Created', wait: 'Blocked', resume: 'Resumed', park: 'Parked', unpark: 'Returned to Ready',
   'assign-human': 'Question', reopen: 'Reopened', done: 'Completed',
 }
 
 function milestone(event) {
   const context = event.context || {}
   if (event.action === 'deleted') return
+  if (event.action === 'log' && context.goal_occurrence?.startsWith('explore:')) return 'Goal Explore completed'
   if (isCheckpointActivity(event)) return 'Checkpoint'
   if (isDecisionActivity(event)) return 'Decision'
   if (event.goal_review_completed) return 'Goal review'
@@ -643,8 +645,11 @@ function milestone(event) {
 
 export function progressionRows(items, owner) {
   const rows = []
+  const seen = new Set()
   let blocked, feedback
   for (const event of [...items].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id)) {
+    if (seen.has(event.id)) continue
+    seen.add(event.id)
     if (event.action === 'deleted') {
       blocked = feedback = undefined
       continue
@@ -680,6 +685,7 @@ function TicketProgression({ id, record, activity, context }) {
   const { task } = record
   const events = progressionRows(activity.data?.items || [], task.dri)
   const latest = events[0]?.event
+  const nextOwner = task.waiting_on ? { key: task.key, dri: task.waiting_on, dri_profile: task.waiting_profile } : task
   const state = taskState(task)
   return (
     <div className="ticket-progression ticket-detail-layout">
@@ -700,7 +706,7 @@ function TicketProgression({ id, record, activity, context }) {
             <div>Latest update · <ReportTime at={latest.at} /></div>
             {state === 'waiting' ? <Dependency task={task} />
               : ['done', 'closed'].includes(state) ? states[state]
-                : <>Next owner · {profileName(task.waiting_on, task.waiting_profile) || profileName(task.dri, task.dri_profile) || 'Unassigned'}</>}
+                : <>Next owner · <Assignee task={nextOwner} compact /></>}
           </div>}
           <ol className="event-list" role="list">
             {events.map(({ event, label, source, relation }, index) => (

@@ -3130,6 +3130,35 @@ test('an event already in the activity list stays in the linked section with one
   assert.doesNotMatch(renderLog([selected], { pending: true }), /id="event-18-log"/)
 })
 
+test('Progression links the next owner with a shared avatar or fallback', () => {
+  const task = { key: 'T-1', id: 1, title: 'Verify results', state: 'in_progress', dri: 'Morgan',
+    dri_profile: { name: 'Morgan', kind: 'agent', avatar_url: '/photo.png' } }
+  fixture.resources = { '/tasks/1': { data: { task, checklist: [], sources: [], workers: [] } } }
+  fixture.pages = { '/tasks/1/activity': { data: { items: [{ ...selected, action: 'add' }] } } }
+  fixture.state = []
+  const render = () => renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session: {}, progression: true }))
+  assert.match(render(), /Next owner.*assignee-avatar agent-avatar.*src="\/photo.png".*href="[^"]*Morgan[^"]*">Morgan<\/a>/)
+  task.waiting_on = 'Sam'
+  task.waiting_profile = { name: 'Sam', kind: 'human' }
+  assert.match(render(), /Next owner.*assignee-avatar initials.*href="[^"]*Sam[^"]*">Sam<\/a>/)
+  task.waiting_on = task.dri = null
+  assert.match(render(), /Next owner.*Unassigned/)
+})
+
+test('Progression keeps creation and each Explore result once, separate from Review and ordinary logs', () => {
+  const created = { ...selected, id: 1, action: 'add', label: 'Created', note: 'Boilerplate instructions' }
+  const explore = { ...selected, id: 2, action: 'log', context: { goal_occurrence: 'explore:T-1:2030-04-01' } }
+  const review = { ...selected, id: 3, action: 'log', goal_review_completed: true, context: {} }
+  const routine = { ...selected, id: 4, action: 'log', note: 'Goal Explore completed', context: {} }
+  const rows = progressionRows([review, routine, explore, created, created, explore], 'Avery')
+  assert.deepEqual(rows.map(row => row.label), ['Goal review', 'Goal Explore completed', 'Created'])
+  const html = renderToStaticMarkup(React.createElement(EventRow, {
+    event: created, ticketActivity: true, progression: true, milestoneLabel: 'Created',
+  }))
+  assert.match(html, /event-1-log.*<time.*Created.*ticket-event-actor/)
+  assert.doesNotMatch(html, /Boilerplate instructions/)
+})
+
 test('Progression pairs visible blockers and owner follow-ups and separates merges from deployment', () => {
   const events = [
     ['wait', 'waiting'], ['log', 'waiting'], ['resume', 'in_progress'],
