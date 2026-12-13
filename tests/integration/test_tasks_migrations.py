@@ -661,11 +661,35 @@ def replay_report_index_migration(test, board, restart, engine):
 
 
 def replay_merge_queue_index(test, board, restart, engine):
+    from taskboard_server.migrations.merge_queue import CREATE_INDEX, CREATE_QUEUE
+    from tasks_storage import postgres_ddl
+
     app = restart()
+
+    def rebuild_queue(ddl):
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE merge_candidates")
+            connection.exec_driver_sql(postgres_ddl(ddl) if engine.dialect.name == "postgresql" else ddl)
+            connection.exec_driver_sql(CREATE_INDEX)
+
+    # One unique key is insufficient unless it matches the submit conflict target.
+    rebuild_queue(CREATE_QUEUE.replace("UNIQUE (task_id, candidate, target)", "UNIQUE (task_id)"))
+    for receipt in (ATTENTION_WAIT_LINKS, migrations.GOAL_RELATIONSHIPS):
+        with engine.begin() as connection:
+            stamp(connection, receipt)
+        for check in (lambda: migrate(engine), lambda: migrate(engine, apply=True),
+                      lambda: restart(schema_startup="validate-only"), restart):
+            with test.assertRaisesRegex(ValueError, "unexpected unique"):
+                check()
+    rebuild_queue(CREATE_QUEUE)
+    with engine.begin() as connection:
+        stamp(connection, ATTENTION_WAIT_LINKS)
+
     owner, _ = board.login(app, "Avery")
     reviewer, _ = board.login(app, "Blake")
     board.action(owner, "create-task", {"title": "Review", "step": "Check the queue."})
     board.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Review."})
+
     def submit(candidate):
         board.merge_activity(owner, "T-1", "submit", candidate=candidate)
         board.merge_activity(reviewer, "T-1", "review", candidate=candidate)

@@ -25,7 +25,6 @@ CREATE_INDEX = "CREATE INDEX IF NOT EXISTS merge_candidates_latest ON merge_cand
 SQLITE_INDEX = CREATE_INDEX.replace(" IF NOT EXISTS", "")
 
 
-
 def initial_queue(connection):
     """Only after settings bootstrap proves an empty or supported destination."""
     catalog = inspect(connection)
@@ -41,22 +40,42 @@ def initial_queue(connection):
             ])
 
 
+SQLITE_UNIQUE_KEYS = """
+    SELECT idx.name, idx.partial, col.seqno, col.name
+    FROM pragma_index_list('merge_candidates') AS idx
+    JOIN pragma_index_info(idx.name) AS col
+    WHERE idx."unique" AND idx.origin != 'pk'
+    ORDER BY idx.name, col.seqno
+"""
+UNEXPECTED_KEY = "Taskboard merge_candidates has an unexpected unique index layout."
+
+
+def require_sqlite_queue_key(rows):
+    # A partial index cannot satisfy the unqualified ON CONFLICT target.
+    if [(partial, position, column) for _, partial, position, column in rows] != [
+        (0, 0, "task_id"), (0, 1, "candidate"), (0, 2, "target"),
+    ]:
+        raise ValueError(UNEXPECTED_KEY)
+
+
 def require_queue_uniqueness(connection):
-    # Only the submission primary key and the candidate/target constraint
-    # may enforce uniqueness. A unique task_id would block resubmission.
-    query = (
-        """SELECT count(*) FROM pragma_index_list('merge_candidates') WHERE "unique" AND origin != 'pk'"""
-        if connection.dialect.name == "sqlite" else
-        """SELECT count(*) FROM pg_index WHERE indrelid = to_regclass('merge_candidates')
-           AND indisunique AND NOT indisprimary"""
-    )
-    if connection.exec_driver_sql(query).scalar_one() != 1:
-        raise ValueError("Taskboard merge_candidates has an unexpected unique index layout.")
+    if connection.dialect.name == "sqlite":
+        return require_sqlite_queue_key(connection.exec_driver_sql(SQLITE_UNIQUE_KEYS))
+    keys = connection.exec_driver_sql("""
+        SELECT pg_get_indexdef(indexrelid), indisvalid AND indisready AND indimmediate
+        FROM pg_index WHERE indrelid = to_regclass('merge_candidates')
+          AND indisunique AND NOT indisprimary
+    """)
+    if [(ddl.partition(" USING ")[2], valid) for ddl, valid in keys] != [
+        ("btree (task_id, candidate, target)", True),
+    ]:
+        raise ValueError(UNEXPECTED_KEY)
 
 
 def require_snapshot_queue(source, tables):
     if "merge_candidates" not in tables:
         raise ValueError(MISSING_TABLE)
+    require_sqlite_queue_key(source.execute(SQLITE_UNIQUE_KEYS))
     row = source.execute("""
         SELECT sql FROM sqlite_schema WHERE type = 'index'
         AND tbl_name = 'merge_candidates' AND name = 'merge_candidates_latest'
