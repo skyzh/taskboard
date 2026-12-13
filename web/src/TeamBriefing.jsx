@@ -86,6 +86,7 @@ function Delivery({ delivery, project }) {
 
 export default function TeamBriefing({ revision, project, mode, enabled = true }) {
   const resource = useResource(enabled ? queryPath('/team-briefing', projectFilters(project)) : null, revision)
+  const risks = useResource(enabled && mode !== 'team' ? queryPath('/goals', { project }) : null, revision)
   const { data } = resource
   if (mode === 'team') return <section className="feed-section team-briefing" aria-label="Work by owner">
     <ResourceStatus resource={resource} label="team briefing" />
@@ -102,11 +103,12 @@ export default function TeamBriefing({ revision, project, mode, enabled = true }
     </>}
   </section>
   return <section className="feed-section team-briefing" aria-labelledby="briefing-title">
-    <div className="progress-heading">
-      <h2 id="briefing-title" tabIndex={-1}>Priorities</h2>
-      <BoardLink href={projectHref('#reports?view=tasks&state=done', project || 'all')}>Recent completions</BoardLink>
-    </div>
+    <h2 className="visually-hidden" id="briefing-title" tabIndex={-1}>Priorities</h2>
     <ResourceStatus resource={resource} label="priorities" />
-    {data && <Handoffs key={project} data={data} project={project} />}
+    <ResourceStatus resource={risks} label="goal health" />
+    {data && <Handoffs key={project} data={data} project={project} goals={risks.data?.items} />}
+    <BoardLink className="completed-link" href={projectHref('#reports?view=tasks&state=done', project || 'all')}>
+      See completed tasks <span aria-hidden="true">→</span>
+    </BoardLink>
   </section>
 }

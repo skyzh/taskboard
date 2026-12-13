@@ -7076,6 +7076,19 @@ class TasksServiceTest(BackendTestCase):
         with closing(self.connect()) as db:
             self.assertIsNotNone(db.execute("SELECT id FROM sources WHERE id = ?", (file_source,)).fetchone())
 
+    def test_reports_can_exclude_goal_records_before_task_pagination(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        self.action(owner, "create-task", {"title": "Publish figures", "step": "Verify totals."})
+        goal = self.action(owner, "save-goal", {"project": "T", "kind": "standing",
+                                                "summary": "Publish accurate figures"})["ticket"]
+        path = "/api/v1/tasks?project=T&q=Publish"
+        for reader in (owner, app.test_client()):
+            self.assertIn(goal, [row["key"] for row in self.call(reader, path).json["items"]])
+            page = self.call(reader, path + "&exclude_goals=true&limit=1").json
+            self.assertEqual([row["key"] for row in page["items"]], ["T-1"])
+            self.assertIsNone(page["next_cursor"])
+
     def test_task_search_filters_authorized_current_rows_before_pagination(self):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")

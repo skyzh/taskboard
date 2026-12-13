@@ -72,7 +72,8 @@ export function legacyLocation(fragment) {
   const queryOnly = query === undefined && name.includes('=')
   const params = new URLSearchParams(queryOnly ? name : query)
   const owner = params.get('dri')
-  if (owner) {
+  const taskFilter = (name === 'reports' || name === 'reports-all') && params.get('view') === 'tasks'
+  if (owner && !taskFilter) {
     params.delete('dri')
     const section = params.get('section')
     params.delete('section')
