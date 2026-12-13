@@ -158,6 +158,8 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   }
 
   // Direct entry has no previous Team denial to carry across the tab change.
+  const viewport = page.viewportSize()
+  if (viewport.width < 500) await page.setViewportSize({ width: 320, height: 800 })
   const direct = await holdResponse(page, '/reports', noAccess, { view: 'watching' })
   const directFyi = { ...needsResponse.json.items[0], intent: 'fyi', detail: 'A personal update' }
   await page.route(needsRoute, route => route.fulfill({ json: { items: [directFyi], next_cursor: null } }))
@@ -166,22 +168,34 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await visit(reports + '&view=watching')
     await direct.received
     await personal.waitFor()
+    const heading = page.locator('h1#reports')
+    async function checkHeading() {
+      await page.waitForTimeout(300)
+      await checkFocusAndOverflow(heading)
+      const title = await heading.boundingBox()
+      const tabs = await page.locator('[data-report-tabs]').boundingBox()
+      assert.ok(title.y >= tabs.y + tabs.height, JSON.stringify({ title, tabs }))
+    }
+    await checkHeading()
     direct.release()
     const retry = page.locator('.reports-summary').getByRole('button', { name: 'Retry', exact: true })
     await retry.waitFor()
+    await checkHeading()
     assert.equal(await personal.count(), 0)
     const restored = await holdResponse(page, '/reports', { json: { items: [], next_cursor: null } }, { view: 'watching' })
     try {
-      await retry.click()
+      await retry.press('Enter')
       await restored.received
       assert.equal(await personal.count(), 0)
       restored.release()
       await personal.waitFor()
       await page.getByText('Watch a person, DRI, ticket, or goal to see updates here.').waitFor()
+      await checkHeading()
     } finally {
       await restored.clear()
     }
   } finally {
+    await page.setViewportSize(viewport)
     await direct.clear()
     await page.unroute(needsRoute)
   }

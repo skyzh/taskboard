@@ -688,6 +688,17 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const reportPage = !preview && ['reports', 'team-overview'].includes(view) && activeTab === 'reports' && !detailView
   const showRequests = reportPage && verified && !projectsPending && !projectUnavailable && !scopePending && !unavailableProjectView
   const [reportsBlocked, setReportsBlocked] = useState(false)
+  useLayoutEffect(() => {
+    // Removing the personal preview can slide a focused heading under the sticky tabs.
+    if (!reportsBlocked) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement?.id !== 'reports') return
+      const tabs = document.querySelector('[data-report-tabs]')?.getBoundingClientRect()
+      const title = document.activeElement.getBoundingClientRect()
+      if (tabs && title.top < tabs.bottom && title.bottom > tabs.top) window.scrollBy(0, title.top - tabs.bottom - 8)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [reportsBlocked])
   const sharedRequests = useReportPreview(projectRead, revision, showRequests, session.data?.actor?.id)
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
