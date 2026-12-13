@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 06:00–12:00 UTC · Search.** After deployment, paste a GitHub pull request or issue URL into global search. Check **Current source** for tickets tracking it. **Source added** in Activity records the earlier attachment even if the link has since been removed.
+
 - **December 13, 06:00–12:00 UTC · Goal contributions.** Both server versions use revision 0019 and the same Goal work rows. Use the Goal work action to link or unlink. Match read-only contributions by ticket pair across relationship and Goal views. A materialized Goal with no work stays empty even when older editor settings still list a ticket. No migration or schedule changes are needed.
 
 - **December 13, 06:00–12:00 UTC · MCP retirement.** Before upgrading, remove the Taskboard stdio launcher from your agent configuration. Switch to the [CLI or signed HTTP API](SETUP.md#migrate-from-the-stdio-adapter). Verify the expected account and board with `tasks context` and read a known ticket with `tasks show T-1` using your own ticket ID. Refresh the Taskboard skills. Existing ledgers and permissions are unchanged.
