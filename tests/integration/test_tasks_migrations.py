@@ -660,6 +660,36 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_milestones(test, board, restart, engine):
+    from taskboard_server.migrations.milestones import SCHEMA
+    from tasks_storage import postgres_ddl
+
+    with patch.object(migrations.command, "upgrade", side_effect=RuntimeError("injected failure")):
+        with test.assertRaisesRegex(RuntimeError, "injected failure"):
+            restart()
+    test.assertFalse(inspect(engine).has_table("milestones"))
+    owner, _ = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Check deployment", "step": "Review status."})
+    with engine.begin() as connection:
+        connection.exec_driver_sql("INSERT INTO milestones VALUES (1, 'Release', '[]')")
+        stamp(connection, migrations.WATCHED_FYI)
+    for policy in ("auto", "validate-only", "auto"):
+        restart(schema_startup=policy)
+        with engine.connect() as connection:
+            test.assertEqual(connection.exec_driver_sql("SELECT * FROM milestones").all(), [(1, "Release", "[]")])
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE milestones")
+    for action in (restart, lambda: restart(schema_startup="validate-only"), lambda: migrate(engine, apply=True)):
+        with test.assertRaisesRegex(ValueError, "intact milestones"):
+            action()
+    test.assertFalse(inspect(engine).has_table("milestones"))
+    with engine.begin() as connection:
+        ddl = SCHEMA.replace("REFERENCES tasks (id)", "REFERENCES tasks (id) ON DELETE CASCADE")
+        connection.exec_driver_sql(postgres_ddl(ddl) if engine.dialect.name == "postgresql" else ddl)
+    with test.assertRaisesRegex(ValueError, "intact milestones"):
+        restart()
+
+
 def replay_ask_rechecks(test, board, restart, engine):
     from taskboard_server.migrations.ask_rechecks import ACKS, DEFERRALS, RECHECK_TABLES
 
@@ -2010,6 +2040,27 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                             connection.exec_driver_sql(f"DROP TABLE {table}")
                             connection.exec_driver_sql(ddl)
                             stamp(connection, migrations.ATTENTION_WAIT_LINKS)
+
+    def test_damaged_milestone_snapshot_stops_before_destination_setup(self):
+        import sqlite3
+        import tasks_storage_import
+
+        self.board.app(portal_reader=True)
+        snapshot = self.board.database.with_name("milestones.sqlite3")
+        with closing(open_sqlite(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db:
+            source.backup(db)
+            db.execute("DROP TABLE milestones")
+        with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+            with self.assertRaisesRegex(ValueError, "intact milestones"):
+                tasks_storage_import.import_snapshot(snapshot, "unused")
+            prepare.assert_not_called()
+
+    def test_sqlite_milestones(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_milestones(self, self.board, restart, self.engine)
 
     def test_sqlite_ask_rechecks(self):
         def restart(**options):

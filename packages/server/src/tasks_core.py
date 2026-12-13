@@ -30,7 +30,7 @@ import tasks_historical_activity as historical_activity
 from tasks_decision_edits import effective_handoff
 import tasks_maintenance as maintenance
 import tasks_workflow_settings as workflow_settings
-from taskboard_server.migrations import merge_queue
+from taskboard_server.migrations import merge_queue, milestones
 import tasks_merges as merges
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -157,13 +157,6 @@ SCHEMA = (
         resolved_by TEXT,
         removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
         PRIMARY KEY (task_id, position)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS milestones (
-        task_id INTEGER PRIMARY KEY REFERENCES tasks (id),
-        workstream TEXT NOT NULL,
-        prerequisites TEXT NOT NULL
     )
     """,
     """
@@ -2145,6 +2138,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
     historical_activity.ensure_schema(db, versioned=versioned)
     if not versioned:
+        db.execute(milestones.SCHEMA)
         db.execute(TASKNOTE_SCHEMA)
         db.execute(WORKER_START_RECEIPT_INDEX)
     columns = task_columns(db)
