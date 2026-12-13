@@ -184,3 +184,14 @@ test('outcome days and links use the selected time zone', () => {
     ])
   }
 })
+
+test('Summary and Inbox share active workflow questions within scope', () => {
+  const questions = '/notifications/inbox?view=unified&type=question&state=active&'
+  for (const scope of ['project=FLOW', 'scope=all']) {
+    const { items, actionable_count } = get(questions + scope)
+    assert.equal(actionable_count, 1)
+    assert.equal(items[0].key, 'decision:23')
+    assert.equal(items[0].item.note, workflow.decisions[0].note)
+  }
+  assert.deepEqual(get(questions + 'project=T').items, [])
+})

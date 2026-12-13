@@ -962,43 +962,53 @@ test('Needs you reads only the selected project on the signed-in human’s own r
   }
 })
 
-test('Reports ends Needs you with the signed other-project notice', () => {
+test('Reports previews Inbox questions before the signed other-project notice', () => {
   const viewer = { id: 'raft:human:sample', name: 'Sam', kind: 'human' }
-  const request = { id: 'request:2', ticket: 'T-2', title: 'Check the outline', kind: 'request' }
+  const request = { id: 2, key: 'request:2', kind: 'request', item: { task_id: 2, task_key: 'T-2', reason: 'Check the outline', sender: 'Avery' } }
   const notice = /You have (?:1 request in another project|2 requests in other projects)\./
-  const section = /<section class="reports-needs-you"[^>]*>(.*?)<\/section>/
+  const section = /<section class="request-brief reports-needs-you"[^>]*>(.*?)<\/section>/
   const render = ({ items = [], count = 0, error, pending, nextCursor, ...props }) => {
     fixture.pages['/reports'] = { data: { items: [], other_project_request_count: count } }
-    fixture.pages['/notifications/needs-you'] = {
-      data: error || pending ? undefined : { items, next_cursor: nextCursor },
-      error, pending,
+    fixture.pages['/notifications/inbox'] = (filters, options) => {
+      assert.equal(options.limit, 3)
+      assert.deepEqual(filters, { ...(props.projects ? { scope: 'all' } : { project: 'T' }),
+        view: 'unified', type: 'question', state: 'active', count: 'true' })
+      return {
+        data: error || pending ? undefined : { items, actionable_count: items.length ? 12 : 0, next_cursor: nextCursor },
+        error, pending,
+      }
     }
     return renderToStaticMarkup(React.createElement(Reports, { revision: 1, project: 'T', viewer, ...props }))
   }
 
   try {
-    const both = section.exec(render({ items: [request], count: 1, nextCursor: 'next' }))[1]
+    const decision = { id: 14, key: 'decision:14', kind: 'decision', item: { id: 5, key: 'T-5', note: 'Which format?', dri: 'Sam' } }
+    const last = { ...request, id: 3, key: 'request:3', item: { ...request.item, reason: 'Confirm the totals' } }
+    const both = render({ items: [decision, request, last], count: 1, nextCursor: 'next' })
+    assert.match(both, /decision-request=14.*Which format.*Check the outline.*Confirm the totals/)
+    assert.match(both, /Needs you · 12.*href="#inbox\?type=question&amp;project=T">View all in Inbox/)
+    assert.doesNotMatch(both, /Load more items that need you/)
     assert.match(both, /attention-request=2&amp;decision-scope=T/)
-    assert.match(both, /Check the outline.*Load more items that need you.*You have 1 request in another project\./)
-    const elsewhereOnly = section.exec(render({ count: 2 }))[1]
+    assert.match(both, /Check the outline.*You have 1 request in another project\./)
+    const elsewhereOnly = render({ count: 2 })
     assert.match(elsewhereOnly, /You have 2 requests in other projects\./)
     assert.match(elsewhereOnly, /href="#reports-all"[^>]*>All projects/)
     assert.match(elsewhereOnly, /href="#inbox\?scope=all"[^>]*>Inbox/)
-    assert.doesNotMatch(elsewhereOnly, /<ul|Load more/)
+    assert.doesNotMatch(elsewhereOnly, section)
     assert.doesNotMatch(section.exec(render({ items: [request] }))[1], notice)
     assert.doesNotMatch(render({}), section)
     assert.doesNotMatch(render({ count: 2, viewer: null }), notice)
     assert.doesNotMatch(render({ count: 2, projects: [{ prefix: 'T', title: 'Tasks' }] }), notice)
     fixture.pages[null] = { error: { status: 503, message: 'Stale request error' } }
-    const watching = section.exec(render({ count: 2, assigneeView: 'watching' }))[1]
+    const watching = render({ count: 2, assigneeView: 'watching' })
     assert.match(watching, notice)
     assert.doesNotMatch(watching, /Retry|Stale request error/)
     assert.doesNotMatch(render({ count: 2, pending: true }), notice)
-    assert.match(section.exec(render({ count: 2, error: { status: 503, message: 'Offline' } }))[1], /Retry.*You have 2/)
+    assert.match(render({ count: 2, error: { status: 503, message: 'Offline' } }), /Retry.*You have 2/)
     assert.doesNotMatch(render({ error: { status: 404 } }), section)
   } finally {
     delete fixture.pages['/reports']
-    delete fixture.pages['/notifications/needs-you']
+    delete fixture.pages['/notifications/inbox']
     delete fixture.pages[null]
   }
 })
