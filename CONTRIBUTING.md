@@ -24,7 +24,15 @@ For changes to loading or refresh feedback, record the result of each applicable
 - [ ] With content visible, hold a refresh open. Only the fixed global indicator shows loading. Compare content, headings, controls, keyboard focus, and scroll position before, during, and after the refresh. Repeat for background refresh, manual refresh, pagination, and Retry where available, and check at phone and desktop widths.
 - [ ] For shared loading changes, run these checks on each affected component, including Reports, Request log, Queue, Inbox, ticket detail, Activities search, Knowledge, Stats, and Settings.
 
-For a visible UI change, share screenshots from the exact PR build as part of the review request, before deployment. Attach them in the relevant Raft thread or use the PR for publicly shareable images. Link the preview from the Taskboard ticket when there is one. Say what changed and give the viewport widths. Show phone and desktop when both are affected, and refresh the preview if a later PR revision changes the UI.
+### Critique the rendered interface
+
+Before opening **every frontend PR**, run headless Playwright against the candidate build. Use representative fictional records and exercise the affected interactions at phone and desktop widths. Capture the initial view and the states reached, including applicable keyboard and refresh cases.
+
+Open the images side by side with the approved design or, if none exists, the previous UI. What stands out first? Can a reader follow the work and find the next action? Look for missing relationships, repeated labels, clipping and misplaced focus. For example, step through a handoff with two owners and one with a single known stage. Check that the sequence is clear, each owner appears once per stage and no unsupported step appears. Passing assertions alone cannot answer these questions.
+
+Use the [PR template](.github/pull_request_template.md) to record the revision, route, fixture, browser, widths, states, comparison and findings. Fix discrepancies and repeat the inspection with fresh captures after changes. If the result matches, say what you verified. For changes with no intended visual effect, exercise the affected surfaces and explain what stayed the same.
+
+Share the exact build's phone and desktop evidence with reviewers before approval. Link the preview from the work ticket. Keep restricted captures on the authorized board and use only public-safe evidence in the PR or a public thread.
 
 For Summary status and dependency styles, use the [Summary visual workflow](.github/workflows/summary-visual.yml). Pull requests that touch the affected files run desktop Chromium and headless WebKit at both phone widths. The check covers the waiting and in-progress rows, a wrapped title, and the compact status marker. For changes that affect native Safari layout or behavior, run **Summary visual checks** from Actions on the pull request branch. That uses the iPhone simulator. Include measured gaps and screenshots from the applicable runs in the review evidence.
 
