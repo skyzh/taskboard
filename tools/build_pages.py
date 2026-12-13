@@ -6,7 +6,7 @@ from pathlib import Path
 from check_summary_demo import check, read_public_file
 
 HOMEPAGE_FILES = ("homepage.css", "sitemap.xml")
-SQUAD_AVATARS = ("beacon", "loom", "caliper")
+SQUAD_AVATARS = ("beacon", "loom", "caliper", "prism", "gauge", "herald", "archivist", "meter")
 
 
 def page_with_tracking(source, tracking):
