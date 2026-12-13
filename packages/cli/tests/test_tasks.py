@@ -44,6 +44,21 @@ class TasksTest(unittest.TestCase):
                     self.assertEqual([c.args[0] for c in invoke.call_args_list],
                                      ["context", "advance-task"] + (["my-next"] if len(replies) == 2 else []))
 
+    def test_done_keeps_timed_reminder_ahead_of_other_occurrences(self):
+        url = "https://tasks.example.test/tasks/"
+        context = {"actor": {"kind": "agent", "name": "Avery"}, "board": url}
+        timed = {"kind": "goal_timed", "key": "T-1", "title": "Check the release", "occurrence_key": "timed:T-1:42"}
+        review = {"ticket": "T-3", "kind": "review", "key": "review:T-3:2030-04-01"}
+        queue = {"work": timed, "goal_occurrences": [review], "next_step": "Check T-1 first. Then review T-3."}
+        for transport, flags in (("SharedBoard", ["--shared"]), ("DirectBoard", ["--url", url])):
+            with self.subTest(transport=transport), patch.dict("os.environ", {}, clear=True), patch(
+                f"taskboard_cli.shared.{transport}.invoke", side_effect=[context, {"receipt": "T-8 · Completed"}, queue],
+            ), redirect_stdout(StringIO()) as output:
+                self.assertEqual(main([*flags, "done", "T-8", "Checked handoffs."]), 0)
+                text = output.getvalue()
+                self.assertIn(queue["next_step"], text)
+                self.assertLess(text.index(timed["occurrence_key"]), text.index(review["key"]))
+
     def test_unavailable_next_never_selects_local_ready_work(self):
         context = {"actor": {"kind": "agent", "name": "Avery"}, "board": "https://tasks.example.test/tasks/"}
         receipt = {"receipt": "T-8 · Completed"}

@@ -769,6 +769,10 @@ def inbox_selection(board, params):
         ) from error
 
 
+def timed_goal_heading(work):
+    return f"{work['key']} · {NEXT_LABELS['goal_timed']} · {work['title']} · {work['occurrence_key']}"
+
+
 def goal_run_heading(work):
     run = work["goal_run"]
     label = "Advance goal" if run["action"] == "advance" else "Review goal"
@@ -814,18 +818,21 @@ def completion_guidance(board, reference, fallback=None, *, cue=None, timed_ask_
             result = inbox_selection(board, params)
         if result.get("unavailable"):
             return unavailable
+        work = result.get("work")
+        if work and work["kind"] == "goal_timed":
+            return "\n".join((timed_goal_heading(work), *goal_occurrence_lines(result.get("goal_occurrences", ())),
+                              result.get("next_step") or work["instruction"]))
         if occurrences := result.get("goal_occurrences"):
             return "\n".join((*goal_occurrence_lines(occurrences), occurrence_instruction(result)))
         prompt = result.get("goal_review_prompt")
         goal_guidance = f"\nGoal review · {prompt['prompt']}" if prompt else ""
-        if work := result["work"]:
+        if work:
             instruction = result.get("next_step") or work.get("instruction")
             if work.get("goal_run"):
                 return f"{goal_run_heading(work)}\n{instruction}" if instruction else unavailable
             label = NEXT_LABELS.get(work["kind"], "Start Ready work")
             if instruction:
-                exact = f" · {work['occurrence_key']}" if work.get("occurrence_key") else ""
-                return f"{label} on {work['key']} · {work['title']}{exact}. {instruction}"
+                return f"{label} on {work['key']} · {work['title']}. {instruction}"
             return f"{label} on {work['key']} · {work['title']}. Read it with {inbox}.{goal_guidance}"
         if ask := result.get("ask_recheck"):
             if ask.get("kind") == "conflict":
@@ -1004,9 +1011,7 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
     other = other_inbox_lines(result, url)
     work = result.get("work")
     if work and work["kind"] == "goal_timed":
-        ticket = work["key"]
-        lines = (f"{ticket} · {NEXT_LABELS['goal_timed']} · {work['title']} · {work['occurrence_key']}",
-                 task_url(url, work), *batch_guidance, *goal_lines, *other)
+        lines = (timed_goal_heading(work), task_url(url, work), *batch_guidance, *goal_lines, *other)
         return with_guidance("\n".join(lines), result["next_step"])
     if occurrences:
         return with_guidance("\n".join((*batch_guidance, *goal_lines, *other)), occurrence_instruction(result))
