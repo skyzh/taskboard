@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
+from taskboard_server.migrations.ask_rechecks import check_rechecks
 from taskboard_server.migrations.decision_reminders import check_reminders
 from taskboard_server.migrations.merge_queue import (
     MISSING_TABLE, SQLITE_INDEX, initial_queue, install_merge_queue, require_queue_table, require_queue_uniqueness,
@@ -49,7 +50,7 @@ CORE_INDEXES = "0016_core_indexes"
 TASKNOTE_SNAPSHOTS = "0017_tasknote_snapshots"
 ATTENTION_INDEXES = "0018_attention_indexes"
 ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
-# Retirement history and decision reminders both first shipped during 0005.
+# Retirement history, decision reminders and ask rechecks both first shipped during 0005.
 THROUGH_WATCHED_FYI = (
     None, PROFILE_BASELINE, PROFILE_SHORT_ROLE, RECURRING_REVIEW_TICKETS, AGENT_API_USAGE, WATCHED_FYI,
 )
@@ -327,6 +328,7 @@ def migration_receipt(connection):
     if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
         check_reminders(connection)
+        check_rechecks(connection)
     return config, recorded
 
 
@@ -760,6 +762,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             if current in THROUGH_WATCHED_FYI:
                 install_retirements(connection)
                 check_reminders(connection, install=True)
+                check_rechecks(connection, install=True)
             if current is None:
                 command.stamp(config, baseline)
             if (current or baseline) != target:

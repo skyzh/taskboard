@@ -660,6 +660,70 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_ask_rechecks(test, board, restart, engine):
+    from taskboard_server.migrations.ask_rechecks import ACKS, DEFERRALS, RECHECK_TABLES
+
+    def rows(table):
+        with engine.connect() as connection:
+            return connection.exec_driver_sql(f"SELECT * FROM {table} ORDER BY requester, cue_key").all()
+
+    restart()
+    with engine.begin() as connection:
+        for table in RECHECK_TABLES:
+            connection.exec_driver_sql(f"DROP TABLE {table}")
+        stamp(connection, migrations.WATCHED_FYI)
+    with patch.object(migrations.command, "upgrade", side_effect=RuntimeError("injected failure")):
+        with test.assertRaisesRegex(RuntimeError, "injected failure"):
+            migrate(engine, apply=True)
+    for table in RECHECK_TABLES:
+        test.assertFalse(inspect(engine).has_table(table))
+    migrate(engine, apply=True)
+
+    # The first 0005 layout with rechecks had only acknowledgments.
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"DROP TABLE {DEFERRALS}")
+        connection.exec_driver_sql(f"INSERT INTO {ACKS} VALUES ('one', 'same', '2030-01-01T00:00:00Z')")
+        stamp(connection, migrations.WATCHED_FYI)
+    original = rows(ACKS)
+    restart()
+    test.assertEqual(rows(ACKS), original)
+    test.assertEqual(rows(DEFERRALS), [])
+    with engine.begin() as connection:
+        for table in RECHECK_TABLES:
+            if table == DEFERRALS:
+                connection.exec_driver_sql(f"INSERT INTO {table} VALUES ('three', 'same', '2030-01-01T00:00:00Z')")
+            connection.exec_driver_sql(f"INSERT INTO {table} VALUES ('two', 'same', '2030-01-02T00:00:00Z')")
+            connection.exec_driver_sql(f"INSERT INTO {table} VALUES ('two', 'other', '2030-01-03T00:00:00Z')")
+        stamp(connection, migrations.WATCHED_FYI)
+    saved = {table: rows(table) for table in RECHECK_TABLES}
+    for policy in ("auto", "validate-only", "auto"):
+        app = restart(schema_startup=policy)
+        test.assertEqual({table: rows(table) for table in RECHECK_TABLES}, saved)
+    board.replay_cli_ask_recheck_deferral(app)
+    for table in RECHECK_TABLES:
+        test.assertTrue(set(saved[table]).issubset(rows(table)))
+
+    for table in (DEFERRALS, ACKS):
+        with engine.begin() as connection:
+            connection.exec_driver_sql(f"DROP TABLE {table}")
+        for action in (restart, lambda: restart(schema_startup="validate-only"), lambda: migrate(engine, apply=True)):
+            with test.assertRaisesRegex(ValueError, f"Missing {table}"):
+                action()
+        test.assertFalse(inspect(engine).has_table(table))
+        with engine.begin() as connection:
+            connection.exec_driver_sql(RECHECK_TABLES[table])
+            connection.exec_driver_sql(f"CREATE UNIQUE INDEX lost_scope ON {table} (cue_key)")
+        with test.assertRaisesRegex(ValueError, f"intact {table}"):
+            restart()
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP INDEX lost_scope")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"DROP TABLE {ACKS}")
+        stamp(connection, migrations.WATCHED_FYI)
+    with test.assertRaisesRegex(ValueError, f"Missing {ACKS}"):
+        restart()
+
+
 def replay_decision_reminders(test, board, restart, engine):
     from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 
@@ -1913,6 +1977,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "merge_candidates.*verified backup"):
             self.board.app()
         self.assertFalse(inspect(self.engine).has_table("merge_candidates"))
+
+    def test_sqlite_ask_rechecks(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_ask_rechecks(self, self.board, restart, self.engine)
 
     def test_sqlite_decision_reminders(self):
         def restart(**options):
