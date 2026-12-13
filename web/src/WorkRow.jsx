@@ -135,7 +135,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
         <ReminderWhen context={task.context} className="task-dependency" />
       </>}
       {showDetails && (
-        <details className="report-details">
+        <details className="report-details" open={report === 'agent' && !fullNextStep}>
           <summary aria-label={`${detailsLabel} for ${taskLabel(task.id, task.key)}`}>{detailsLabel}</summary>
           {fullNextStep && <Markdown text={fullNextStep} />}
           {detailNote && <Markdown text={detailNote} />}

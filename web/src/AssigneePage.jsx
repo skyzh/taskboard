@@ -6,16 +6,15 @@ import { ActivityDate, Outcomes } from './Overview.jsx'
 import { NeedsYou, PendingReports } from './Reports.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, LoadMore, ResourceStatus, TaskLink, eventHref, ownerHref, profileName,
-  signInHref, taskLabel, useSignInHref,
+  taskLabel, useSignInHref,
 } from './shared.jsx'
 import TicketStateSection, { ownerWorkSections } from './TicketStateSection.jsx'
-import { NotificationLogEntry, wakeReason } from './NotificationLog.jsx'
 import ProjectPostboard from './ProjectPostboard.jsx'
 import DriGoal, { DriMilestones } from './DriGoal.jsx'
 import AssigneeGoals from './AssigneeGoals.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { useTimeZone } from './timeZone.js'
-import { deliveryHistoryHref } from './deliveryRoutes.js'
+import { wakeDiagnosticsHref } from './deliveryRoutes.js'
 import { activityHeadline, briefSourceText } from './workCopy.js'
 import { WatchIconButton } from './TicketWatchControl.jsx'
 
@@ -88,34 +87,6 @@ function PendingReviews({ owner, scope, revision }) {
   )
 }
 
-function WakeHistory({ owner, scope, routeProject, revision, sharedRead }) {
-  const page = useLoadedPages('/activity', {
-    action: 'wake', actor: owner, ...scope, ...(sharedRead && { wake_status: 'all' }),
-  }, revision, { limit: 10 })
-  const items = page.data?.items ?? []
-  return (
-    <section className="feed-section" aria-labelledby="assignee-wake-history">
-      <h2 id="assignee-wake-history" tabIndex={-1}>Wake diagnostics</h2>
-      {sharedRead && <BoardLink href={deliveryHistoryHref(routeProject, owner)}>App delivery history</BoardLink>}
-      {items[0] && <p>Latest wake reason: {wakeReason(items[0])}{' · '}
-        <TaskLink id={items[0].task_id} reference={items[0].task} />
-      </p>}
-      {page.error?.status === 401
-        ? <p className="section-message"><a href={signInHref(ownerHref(owner, 'assignee-wake-history', routeProject))}>
-          Sign in with Raft to view wake diagnostics
-        </a></p>
-        : <ResourceStatus resource={page} label="wake diagnostics" />}
-      {page.data && !page.error && items.length === 0 && (
-        <p className="section-message">No wake diagnostics for the selected projects.</p>
-      )}
-      {items.length > 0 && <ol className="event-list" role="list">
-        {items.map(item => <NotificationLogEntry key={item.id} item={item} />)}
-      </ol>}
-      <LoadMore page={page} label="wake diagnostics" />
-    </section>
-  )
-}
-
 function AssigneeWatch({ owner, name, scope, watching, onChanged }) {
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState(null)
@@ -180,17 +151,16 @@ export function assigneeReportSections(entry, { section, allProjects, canEditGoa
     agent && !allProjects && entry.postboard_available && { id: 'postboard-title', title: 'Postboard' },
     ...goalSections,
     ...work,
-    (agent || entry.has_outcomes !== false || section === 'outcomes-title') && { id: 'outcomes-title', title: 'Recent outcomes' },
-    { id: 'assignee-activity-title', title: 'What was done' },
+    (agent || entry.has_outcomes !== false || section === 'outcomes-title') && { id: 'outcomes-title', title: agent ? 'Outcomes' : 'Recent outcomes' },
+    !agent && { id: 'assignee-activity-title', title: 'What was done' },
     agent && { id: 'assignee-pending-reviews', title: 'Pending reviews' },
-    agent && { id: 'assignee-wake-history', title: 'Wake diagnostics' },
     (entry.pending_reports.length > 0 || section === 'reports-pending-title') &&
       { id: 'reports-pending-title', title: 'Worker reports', count: entry.report_count },
   ].filter(Boolean)
 }
 
 export default function AssigneePage({ owner, section, revision, project, allProjects = false, projects = [], profileResource,
-  reportsHref = '#reports', canEditGoal, viewer, portalReader = false, onWatchChanged, reportSections }) {
+  reportsHref = '#reports', canEditGoal, viewer, onWatchChanged, reportSections }) {
   const scope = allProjects ? { scope: 'all' } : { project }
   const routeProject = allProjects ? 'all' : project
   const localResource = useResource(profileResource ? null : queryPath('/assignee', { owner, ...scope }), revision)
@@ -221,11 +191,9 @@ export default function AssigneePage({ owner, section, revision, project, allPro
     'dri-milestones-title': <DriMilestones milestones={entry.milestones || []} project={project}
       editable={canEditGoal} onChanged={resource.retry} />,
     'profile-project-goals': <ProjectGoals entries={entry.project_goals} owner={owner} names={projectNames} />,
-    'outcomes-title': <Outcomes revision={revision} owner={owner} project={project} allProjects={allProjects} showWeek={agentReport} />,
+    'outcomes-title': <Outcomes revision={revision} owner={owner} project={project} allProjects={allProjects} agentReport={agentReport} />,
     'assignee-activity-title': <AssigneeActivity owner={owner} scope={scope} revision={revision} />,
     'assignee-pending-reviews': <PendingReviews owner={owner} scope={scope} revision={revision} />,
-    'assignee-wake-history': <WakeHistory owner={owner} scope={scope} routeProject={routeProject} revision={revision}
-      sharedRead={Boolean(viewer) || portalReader} />,
     'reports-pending-title': <section className="feed-section" aria-labelledby="reports-pending-title">
       <h2 id="reports-pending-title" tabIndex={-1}>Worker reports to review</h2>
       {reports.length > 0 ? <PendingReports owner={owner} project={project} name={name} initial={reports}
@@ -256,9 +224,14 @@ export default function AssigneePage({ owner, section, revision, project, allPro
           )}
         </div>
       </header>
+      {agentReport && section === 'assignee-wake-history' && (
+        <BoardLink id="assignee-wake-history" href={wakeDiagnosticsHref(routeProject, owner)}>
+          Open this agent’s wake history in Activity
+        </BoardLink>
+      )}
       {viewer?.kind === 'human' && viewer.id === owner && <NeedsYou project={project} revision={revision} />}
       {sections.map(item => <React.Fragment key={item.id}>
-        {item.state ? <TicketStateSection owner={owner} scope={scope} projectNames={allProjects ? projectNames : undefined}
+        {item.state ? <TicketStateSection owner={owner} agentReport={agentReport} scope={scope} projectNames={allProjects ? projectNames : undefined}
           revision={revision} {...item} /> : content[item.id]}
       </React.Fragment>)}
       {!section && !sections.some(item => item.state || item.id === 'outcomes-title' || item.id === 'reports-pending-title') && (

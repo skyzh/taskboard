@@ -40,6 +40,7 @@ export const actions = {
   'withdraw-decision': 'Decision withdrawn',
   decide: 'Decision recorded',
   done: 'Completed',
+  outcome: 'Outcomes',
   park: 'Parked',
   unpark: 'Returned to Ready',
   transfer: 'Transferred',

@@ -123,7 +123,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
   const kanban = layout === 'kanban'
   const closedAvailable = overview?.counts?.closed != null
   const board = useBoardLocation()
-  const routeFilters = new URLSearchParams(board?.location?.search)
+  const routeFilters = new URLSearchParams(board?.location?.search ?? fragment.split('?', 2)[1])
   const { tag: selectedTag, ...otherFilters } = filters
   const projectTag = selectedTag?.project === project ? selectedTag?.name : undefined
   const tag = allProjects ? undefined : board ? routeFilters.get('tag') || undefined : projectTag
@@ -132,13 +132,14 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
     open_for_feedback: openForFeedback || undefined,
     ...(hideRequests && { hide_requests: true }) }
   const readyOnly = kanban ? filters.state === 'ready' : listStates.length === 1 && listStates[0] === 'ready'
+  const completedOnly = !kanban && listStates.length === 1 && listStates[0] === 'done' && routeFilters.get('order') === 'completed'
   const projectTags = useResource(project && !allProjects ? queryPath('/tags', { project }) : null, revision)
   const tagOptions = new Set(projectTags.data?.tags || [])
   if (tag) tagOptions.add(tag)
   const listFilters = {
     ...taskFilters, state: kanban ? filters.state : listStates,
     ...(allProjects ? { scope: 'all' } : { project }),
-    order: readyOnly ? 'priority' : undefined,
+    order: readyOnly ? 'priority' : completedOnly ? 'completed' : undefined,
     include_last_activity: true,
   }
   const listScope = queryPath('/tasks', listFilters)

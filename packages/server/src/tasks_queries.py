@@ -386,6 +386,8 @@ def activity_excerpt(row, needle, *, additions):
 
 
 def activity_action_filter(action):
+    if action == "outcome":
+        return OUTCOME_ACTIONS, ()
     if action == "checkpoint":
         return "events.action = 'log' AND json_extract(events.context, '$.checkpoint') IS NOT NULL", ()
     if action == "decision":
@@ -2189,7 +2191,11 @@ class BoardQueries:
         return rows[:limit + 1]
 
     def overview(self, *, now_before, decisions_before, limit, recipient, project=projects.DEFAULT):
-        project_term, bindings = ("tasks.project_prefix = ?", (project,)) if project is not None else ("1=1", ())
+        visible, bindings = self.project_visibility(active_only=project is None)
+        project_term = visible
+        if project is not None:
+            project_term = f"({visible}) AND tasks.project_prefix = ?"
+            bindings = (*bindings, project)
         counts = dict.fromkeys(ledger.STATES, 0)
         counts.update(self.db.execute(
             "SELECT display_state, COUNT(*) FROM (" + ledger.current_tasks_sql(self.db) +
@@ -2681,11 +2687,7 @@ class BoardQueries:
             completions[row["acknowledgment_id"]]["peer_request_outcome"] = detail
         return outcomes
 
-    def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
-               limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
-               dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
-               newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False,
-               brief_changes=False, public_knowledge=False):
+    def activity_visibility(self, *, public_knowledge=False):
         scope, bindings = self.project_visibility()
         terms, args = [scope], list(bindings)
         if public_knowledge:
@@ -2696,6 +2698,14 @@ class BoardQueries:
             stage_scope, stage_args = knowledge.stage_activity_scope(self.db, self.principal)
             terms.append(stage_scope)
             args.extend(stage_args)
+        return terms, args
+
+    def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
+               limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
+               dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
+               newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False,
+               brief_changes=False, public_knowledge=False):
+        terms, args = self.activity_visibility(public_knowledge=public_knowledge)
         visible_activity = activity_deletions.visible_sql(self.db)
         if omit_deleted or brief_changes or outcomes or feed in ("outcomes", "reports") or actor is not None:
             terms.append(visible_activity)
@@ -3056,10 +3066,16 @@ class BoardQueries:
             "next_cursor": f"{visible[-1][0]}:{visible[-1][1]['type']}" if len(hits) > limit else None,
         }
 
-    def outcome_days(self, *, dri, before, limit, project=None, time_zone=PACIFIC, week_ending=None, week_days=7):
+    def outcome_days(self, *, dri, before, limit, actor=None, project=None, time_zone=PACIFIC, week_ending=None, week_days=7):
         day_sql = self.outcome_day_sql(time_zone)
-        scope, bindings = self.project_visibility()
-        terms, args = [OUTCOME_ACTIONS, scope], list(bindings)
+        if actor is not None:
+            terms, args = self.activity_visibility()
+            terms.extend(("events.actor = ?", "NOT events.backfill", activity_deletions.visible_sql(self.db)))
+            args.append(actor)
+        else:
+            scope, bindings = self.project_visibility()
+            terms, args = [scope], list(bindings)
+        terms.append(OUTCOME_ACTIONS)
         if dri is not None:
             terms.extend(("tasks.dri = ?", ledger.work_records_sql(self.db)))
             args.append(dri)
@@ -4563,6 +4579,7 @@ class BoardQueries:
         task_counts = dict(self.db.execute(
             f"""
             SELECT {WORK_COUNTS},
+                   COUNT(CASE WHEN display_state = 'parked' THEN 1 END) AS parked,
                    COUNT(CASE WHEN display_state = 'done' THEN 1 END) AS done,
                    COUNT(CASE WHEN display_state = 'closed' THEN 1 END) AS closed
             FROM ({current} AND tasks.dri = ?)

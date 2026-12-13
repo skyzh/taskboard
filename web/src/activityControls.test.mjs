@@ -745,14 +745,14 @@ test('agent report headings follow its section links and retain a directly linke
   const data = {
     profile: { kind: 'agent', name: 'Avery' },
     pending_reports: [],
-    task_counts: { ready: 3, in_progress: 1, waiting: 0, human_review: 0, done: 0, closed: 0 },
+    task_counts: { ready: 3, in_progress: 1, waiting: 0, parked: 0, human_review: 0, done: 0, closed: 0 },
   }
   const options = { allProjects: false, canEditGoal: true }
   const section = 'waiting-title'
   const links = assigneeReportSections(data, { ...options, section }).map(({ id }) => id)
   assert.deepEqual(links, [
     'dri-standing-goal-title', 'dri-milestones-title', 'now-title', 'ready-title', 'waiting-title',
-    'outcomes-title', 'assignee-activity-title', 'assignee-pending-reviews', 'assignee-wake-history',
+    'outcomes-title', 'assignee-pending-reviews',
   ])
   assert.ok(assigneeReportSections(data, options).every(({ id }) => id !== section))
 
@@ -762,11 +762,11 @@ test('agent report headings follow its section links and retain a directly linke
   assert.deepEqual(Array.from(markup.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), links)
 })
 
-test('agent detail pages Done and Closed independently for the same assignee and project scope', () => {
+test('agent detail links to Done and Closed independently for the same assignee and project scope', () => {
   const owner = 'Avery'
   const data = {
     profile: { kind: 'agent', name: owner }, pending_reports: [],
-    task_counts: { ready: 0, in_progress: 0, waiting: 0, human_review: 0, done: 23, closed: 21 },
+    task_counts: { ready: 0, in_progress: 0, waiting: 0, parked: 0, human_review: 0, done: 23, closed: 21 },
   }
   const reads = []
   fixture.pages['/tasks'] = filters => {
@@ -786,8 +786,10 @@ test('agent detail pages Done and Closed independently for the same assignee and
         { dri: owner, state: 'done', ...scope, order: 'completed' },
         { dri: owner, state: 'closed', ...scope, order: undefined },
       ])
-      assert.match(markup, /id="done-title" tabindex="-1">Done<\/h2>.*aria-label="Load more completed tasks"/)
-      assert.match(markup, /id="closed-title" tabindex="-1">Closed<\/h2>.*aria-label="Load more closed tasks"/)
+      const base = allProjects ? 'scope=all' : 'project=LAB'
+      const queue = '#board?' + base + '&amp;section=queue-heading&amp;owner=Avery&amp;state='
+      assert.ok(markup.includes('href="' + queue + 'done&amp;order=completed">View all Done tasks</a>'))
+      assert.ok(markup.includes('href="' + queue + 'closed">View all Closed tasks</a>'))
     }
   } finally {
     delete fixture.pages['/tasks']
@@ -2793,33 +2795,39 @@ test('a signed-out Wake activity link returns to the selected scope, agent and w
   }
 })
 
-test('the Wake diagnostics section on an agent report offers a scoped sign-in and retains Retry for other errors', () => {
+test('agent reports show one actor-filtered Outcomes list, with scoped history and no wake reads', () => {
   const owner = 'agent:Avery'
-  const wakeSection = /<section [^>]*aria-labelledby="assignee-wake-history">.*?<\/section>/
-  function render(status, allProjects = false) {
+  for (const [allProjects, scope] of [[false, 'project=T'], [true, 'scope=all']]) {
     fixture.state = []
     fixture.resources = {}
+    fixture.resourceReads = []
     fixture.pages = {
-      '/activity': filters => filters.action === 'wake'
-        ? { error: { status, message: 'Unable to read records.' } }
-        : { data: { items: [] } },
+      '/activity': () => assert.fail('Mounted a second activity or wake feed'),
+      '/outcomes': (filters, options) => {
+        assert.equal(filters.actor, owner)
+        assert.equal(filters.dri, undefined)
+        assert.equal(filters.order, 'newest')
+        assert.equal(options.limit, 100)
+        assert.equal(filters[allProjects ? 'scope' : 'project'], allProjects ? 'all' : 'T')
+        return { data: { items: [{ ...selected, actor: owner, action: 'done', task_key: 'T-1',
+          peer_request_outcome: { result: { ...selected, id: 17, headline: 'Delivered sample.' } },
+        }], next_cursor: 'next' } }
+      },
     }
-    return renderToStaticMarkup(React.createElement(AssigneePage, {
-      owner, project: 'T', allProjects,
-      profileResource: { data: { profile: { id: owner, kind: 'agent', name: 'Avery' }, pending_reports: [] } },
-    })).match(wakeSection)?.[0]
+    const render = section => renderToStaticMarkup(React.createElement(AssigneePage, {
+      owner, project: 'T', allProjects, section,
+      profileResource: { data: { profile: { kind: 'agent', name: 'Avery' }, pending_reports: [] } },
+    }))
+    const markup = render()
+    assert.match(markup, /id="outcomes-title" tabindex="-1">Outcomes<\/h2>/)
+    assert.match(markup, /outcome-compact.*Delivered sample\..*Acknowledged/)
+    assert.doesNotMatch(markup, /What was done|Recent outcomes|Wake diagnostics|assignee-wake-history|Load more outcomes/)
+    assert.ok(markup.includes('href="#activity?actor=agent%3AAvery&amp;action=outcome&amp;detail=outcomes&amp;' + scope + '"'))
+    const path = fixture.resourceReads.find(path => path?.startsWith('/outcomes/days?'))
+    assert.ok(path.includes('actor=agent%3AAvery') && path.includes(scope) && path.includes('week_days=31'))
+    assert.ok(render('assignee-wake-history').includes('href="#activity?action=wake&amp;wake_status=all&amp;actor=agent%3AAvery&amp;' + scope + '"'))
+    delete fixture.resourceReads
   }
-  for (const [allProjects, scope] of [[false, 'project=T'], [true, 'scope=all']]) {
-    const section = render(401, allProjects)
-    const href = section.match(/href="([^"]+)">Sign in with Raft to view wake diagnostics/)?.[1]
-    assert.ok(href)
-    assert.equal(new URL(href, 'https://example.test/tasks/').searchParams.get('return_to'),
-      `/reports/agents/agent%3AAvery?${scope}#assignee-wake-history`)
-    assert.doesNotMatch(section, />Retry<\/button>/)
-  }
-  const failure = render(503)
-  assert.match(failure, />Retry<\/button>/)
-  assert.doesNotMatch(failure, /Sign in/)
 })
 
 test('all wake types use one scoped history with exact stalled evidence', () => {
