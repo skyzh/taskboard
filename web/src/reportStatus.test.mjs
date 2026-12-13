@@ -86,3 +86,15 @@ test('filtering uses report age at the hour boundary and includes selected peopl
   assert.deepEqual(ids(now, { owners: ['Sam', 'Avery'], stale: true }), [4, 1])
   assert.deepEqual(ids(now, { history: false }), [3, 2])
 })
+
+test('Ready age uses the latest transition even though the timeline places Ready at Now', () => {
+  const ticket = { id: 1, state: 'ready', dri: 'Avery', at: at(-180), reported_progress: { at: at(-5) } }
+  const unknown = { id: 2, state: 'ready', dri: 'Sam', at: 'unknown' }
+  const filters = { owners: [], stale: false }
+  const ids = (time, item, options) => visibleTimeline(timeline([item, unknown], [], {}, time),
+    time, { ...filters, ...options }).map(row => row.item.id)
+  assert.deepEqual(ids(now - 1, ticket), [1, 2])
+  assert.deepEqual(ids(now, ticket), [2])
+  assert.deepEqual(ids(now + 1, ticket, { stale: true, owners: ['Avery'] }), [1])
+  assert.deepEqual(ids(now, { ...ticket, at: at(-1) }), [1, 2])
+})

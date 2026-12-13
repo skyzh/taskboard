@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
+import { Info } from 'lucide-react'
+import ButtonTooltip from './ButtonTooltip.jsx'
 import Dropdown from './Dropdown.jsx'
 import { Assignee, InlineProfile, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
 import { relativeAge, useReportNow } from './ReportTime.jsx'
@@ -131,8 +133,13 @@ function TimelineFilters({ rows, filters, setFilters }) {
   return <div className="timeline-filters">
     <label><input type="checkbox" checked={filters.history}
       onChange={event => setFilters({ ...filters, history: event.target.checked })} /> Show history</label>
-    <label><input type="checkbox" checked={filters.stale}
-      onChange={event => setFilters({ ...filters, stale: event.target.checked })} /> Show stale</label>
+    <div className="timeline-stale">
+      <label><input type="checkbox" checked={filters.stale}
+        onChange={event => setFilters({ ...filters, stale: event.target.checked })} /> Show stale</label>
+      <ButtonTooltip content="Stale tickets have been Ready for 3 hours or more, or are In progress with the latest report at least 1 hour old. Unknown times stay visible.">
+        <button type="button" aria-label="What counts as stale?"><Info size={16} aria-hidden="true" /></button>
+      </ButtonTooltip>
+    </div>
     <Dropdown label="People and agents" summary={owners.length || 'All'}>
       <button type="button" aria-pressed={!owners.length} onClick={() => select([])}>All</button>
       {[...people].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, { name, profile }]) =>
