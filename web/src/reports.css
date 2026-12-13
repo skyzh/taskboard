@@ -822,7 +822,7 @@
   .reports-heading .report-assignee-views > button { padding-inline: .25rem; }
 }
 
-.timeline { --clock: 8.4rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
+.timeline { container-type: inline-size; --clock: 8.4rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
 .timeline-row, .timeline-now {
   position: relative;
   display: grid;
@@ -865,6 +865,13 @@
   .timeline { --clock: 5rem; }
   .timeline-row, .timeline-now { grid-template-columns: var(--clock) 1.8rem minmax(0, 1fr); }
   .timeline-row { grid-template-areas: "time rail info" "time rail heading"; row-gap: .16rem; }
+}
+
+@container (width < 16rem) {
+  .timeline-row, .timeline-now { --rail: .35rem; grid-template-columns: 1rem minmax(0, 1fr); }
+  .timeline-row { grid-template-areas: "rail time" "rail info" "rail heading"; }
+  .timeline-time { text-align: start; }
+  .timeline-now { display: block; text-align: start; padding-inline-start: 1rem; }
 }
 
 .board-section-views [data-report-tab] { touch-action: pan-y; user-select: none; }

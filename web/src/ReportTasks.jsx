@@ -1,10 +1,10 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useState } from 'react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
 import { Assignee, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { useTimeZone } from './timeZone.js'
-import { timeline } from './reportStatus.js'
+import { timeline, timelinePair } from './reportStatus.js'
 
 function TimelineRow({ row, project, now }) {
   const { formatCompactTimestamp, formatTimestamp } = useTimeZone()
@@ -54,37 +54,60 @@ function fitHistory(list) {
   }
 }
 
-function useTimelineMotion() {
-  const list = useRef(null)
-  const positions = useRef(new Map())
-  useLayoutEffect(() => {
-    const element = list.current
-    if (!element) {
-      positions.current.clear()
-      return
-    }
-    const layout = animate => {
-      fitHistory(element)
-      const next = new Map()
-      for (const row of element.querySelectorAll('.timeline-row:not([hidden])')) {
-        next.set(row, row.offsetTop)
+function rowPositions(list) {
+  const rows = list.querySelectorAll('.timeline-row:not([hidden])')
+  return new Map(Array.from(rows, row => [row, row.offsetTop]))
+}
+
+function visibleTop() {
+  return document.querySelector('[data-report-tabs]')?.getBoundingClientRect().bottom ?? 0
+}
+
+// Snapshot before React moves nodes: the browser can scroll when it restores
+// focus, so the previous viewport cannot be inferred from the new layout.
+class TimelineList extends React.Component {
+  list = React.createRef()
+  fit = () => fitHistory(this.list.current)
+
+  componentDidMount() {
+    this.fit()
+    window.addEventListener('resize', this.fit)
+  }
+
+  componentWillUnmount() {
+    window.removeEventListener('resize', this.fit)
+  }
+
+  getSnapshotBeforeUpdate() {
+    const list = this.list.current
+    const focus = document.activeElement
+    const rect = list.contains(focus) && focus.getBoundingClientRect()
+    const visible = rect && rect.bottom > visibleTop() && rect.top < window.innerHeight
+    return { positions: rowPositions(list), focus: visible ? focus : null }
+  }
+
+  componentDidUpdate(_props, _state, { positions, focus }) {
+    this.fit()
+    if (focus && focus === document.activeElement) {
+      const { top, bottom } = focus.getBoundingClientRect()
+      const edge = visibleTop()
+      if (bottom <= edge || top >= window.innerHeight) {
+        window.scrollBy(0, (top + bottom - edge - window.innerHeight) / 2)
+        return
       }
-      if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        for (const [row, top] of next) {
-          const before = positions.current.get(row)
-          if (before == null || before === top) continue
-          row.animate([{ transform: `translateY(${before - top}px)` }, { transform: 'none' }],
-            { duration: 240, easing: 'ease-out' })
-        }
-      }
-      positions.current = next
     }
-    layout(true)
-    const resize = () => layout(false)
-    window.addEventListener('resize', resize)
-    return () => window.removeEventListener('resize', resize)
-  })
-  return list
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    for (const [row, top] of rowPositions(this.list.current)) {
+      const before = positions.get(row)
+      if (before == null || before === top) continue
+      row.animate([{ transform: `translateY(${before - top}px)` }, { transform: 'none' }],
+        { duration: 240, easing: 'ease-out' })
+    }
+  }
+
+  render() {
+    return <ol ref={this.list} className="report-list timeline" role="list">{this.props.children}</ol>
+  }
 }
 
 export default function ReportTasks({ project, revision }) {
@@ -96,18 +119,16 @@ export default function ReportTasks({ project, revision }) {
   const schedules = useResource(queryPath('/schedules', { ...scope, view: 'team' }), revision)
   const { timeZone } = useTimeZone()
   const history = useLoadedPages('/outcomes', { ...scope, order: 'newest', time_zone: timeZone }, revision, { limit: 10 })
-  const list = useTimelineMotion()
   // The two responses can arrive in either order. Never unmount a focused
   // ticket between its removal from open work and its appearance in history.
-  const [pair, setPair] = useState(null)
-  const refreshing = open.pending || history.pending
-  const keep = refreshing && open.data && history.data && pair
-  if (!refreshing && (pair?.open !== open.data || pair?.history !== history.data)) {
-    setPair({ open: open.data, history: history.data })
+  const [pair, setPair] = useState(() => timelinePair(open.data, history.data))
+  const refreshing = (open.pending || history.pending) && open.data && history.data && pair.open && pair.history
+  if (!refreshing && (pair.open !== open.data || pair.history !== history.data)) {
+    setPair(timelinePair(open.data, history.data, pair))
   }
-  const tasks = keep ? pair.open : open.data
-  const outcomes = keep ? pair.history : history.data
-  const rows = timeline(tasks?.items || [], goals.data?.items || [], schedules.data || {}, now, outcomes?.items)
+  const rows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data || {}, now, pair.history?.items)
+  const rowKey = ({ kind, item, label }) => kind === 'task' ? pair.tasks.get(item.key)
+    : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
   const pivot = rows.findIndex(row => row.time >= now)
   return <section className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
@@ -116,12 +137,12 @@ export default function ReportTasks({ project, revision }) {
     <ResourceStatus resource={schedules} label="schedules" />
     <ResourceStatus resource={history} label="outcomes" />
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">No ongoing or scheduled work.</p>}
-    {rows.length > 0 && <ol ref={list} className="report-list timeline" role="list">
-      {rows.map((row, index) => <React.Fragment key={row.key}>
+    {rows.length > 0 && <TimelineList>
+      {rows.map((row, index) => <React.Fragment key={rowKey(row)}>
         {index === pivot && <li className="timeline-now">Now</li>}
         <TimelineRow row={row} project={project} now={now} />
       </React.Fragment>)}
       {pivot === -1 && <li className="timeline-now">Now</li>}
-    </ol>}
+    </TimelineList>}
   </section>
 }

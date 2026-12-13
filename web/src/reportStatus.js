@@ -34,17 +34,6 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
       rows.push(timedRow(schedule, 'schedule', 'Scheduled run', schedule.next_at))
     }
   }
-  // Keep the live ticket's link mounted when it becomes the newest completion.
-  // Earlier outcomes (including a reopened ticket's history) remain separate.
-  const claimed = new Set(tasks.map(task => task.key))
-  for (const row of rows) {
-    const { kind, item, label } = row
-    if (kind === 'task') row.key = 'task:' + (item.key || item.id)
-    else if (kind === 'history' && item.action === 'done' && item.task_key && !claimed.has(item.task_key)) {
-      row.key = 'task:' + item.task_key
-      claimed.add(item.task_key)
-    } else row.key = [kind, item.id ?? item.goal_id, label].join(':')
-  }
   rows.sort((a, b) => a.time - b.time)
   const upcoming = new Set()
   for (const row of rows) {
@@ -53,4 +42,26 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
     upcoming.add(row.owner)
   }
   return rows
+}
+
+// Transfer a live row only to a new completion. A reopen must never take
+// focus away from an existing event, even when the task key is identical.
+export function timelinePair(open, history, previous) {
+  const tasks = new Map()
+  const events = new Map()
+  const generation = (previous?.generation ?? 0) + 1
+  for (const task of open?.items || []) {
+    tasks.set(task.key, previous?.tasks.get(task.key) ?? `task:${task.key}:${generation}`)
+  }
+  const claimed = new Set(tasks.keys())
+  for (const event of history?.items || []) {
+    const key = event.task_key
+    let identity = previous?.events.get(event.id)
+    if (!identity && event.action === 'done' && !claimed.has(key)) {
+      identity = previous?.tasks.get(key)
+      claimed.add(key)
+    }
+    events.set(event.id, identity ?? 'event:' + event.id)
+  }
+  return { open, history, tasks, events, generation }
 }
