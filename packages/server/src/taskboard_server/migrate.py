@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
+from taskboard_server.migrations.decision_reminders import check_reminders
 from taskboard_server.migrations.merge_queue import (
     MISSING_TABLE, SQLITE_INDEX, initial_queue, install_merge_queue, require_queue_table, require_queue_uniqueness,
 )
@@ -48,8 +49,8 @@ CORE_INDEXES = "0016_core_indexes"
 TASKNOTE_SNAPSHOTS = "0017_tasknote_snapshots"
 ATTENTION_INDEXES = "0018_attention_indexes"
 ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
-# Retirement history first shipped while 0005 was current.
-PRE_RETIREMENT_REVISIONS = (
+# Retirement history and decision reminders both first shipped during 0005.
+THROUGH_WATCHED_FYI = (
     None, PROFILE_BASELINE, PROFILE_SHORT_ROLE, RECURRING_REVIEW_TICKETS, AGENT_API_USAGE, WATCHED_FYI,
 )
 RETIREMENT_EVENT = """SELECT 1 FROM events WHERE context LIKE '%"recurrence_disabled"%' LIMIT 1"""
@@ -323,8 +324,9 @@ def migration_receipt(connection):
     if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
         require_merge_queue_index(connection)
         require_queue_uniqueness(connection)
-    if recorded not in PRE_RETIREMENT_REVISIONS:
+    if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
+        check_reminders(connection)
     return config, recorded
 
 
@@ -755,8 +757,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if legacy:
                 install_merge_queue(connection, fresh=fresh)
-            if current in PRE_RETIREMENT_REVISIONS:
+            if current in THROUGH_WATCHED_FYI:
                 install_retirements(connection)
+                check_reminders(connection, install=True)
             if current is None:
                 command.stamp(config, baseline)
             if (current or baseline) != target:

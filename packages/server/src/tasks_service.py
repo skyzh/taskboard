@@ -110,6 +110,7 @@ from tasks_ui_routes import BoardPage, board_return_allowed
 from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
+from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
@@ -193,13 +194,6 @@ RESOURCE_FIELDS = {
     "cancel": {"queue_id"},
 }
 
-
-DECISION_REMINDER_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS decision_reminders (
-        request_event_id INTEGER PRIMARY KEY REFERENCES events (id),
-        remind_on TEXT NOT NULL
-    )
-"""
 
 ASK_RECHECK_ACKNOWLEDGMENTS = """
     CREATE TABLE IF NOT EXISTS ask_recheck_acknowledgments (
@@ -364,7 +358,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     knowledge_records.ensure_schema(db)
     with startup_phase(timing, "knowledge_migration"):
         knowledge_records.migrate_records(db)
-    db.execute(DECISION_REMINDER_SCHEMA)
     db.execute(unified_inbox.WATCHED_DEFERRALS)
     if not (marketplace or legacy_preview):
         decision_edits.ensure_schema(db)
@@ -428,7 +421,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
             db.execute(statement)
         resources.ensure_schema(db)
         agent_delivery.ensure_schema(db)
-        db.execute(DECISION_REMINDER_SCHEMA)
         db.execute(unified_inbox.WATCHED_DEFERRALS)
         decision_edits.ensure_schema(db)
         db.execute(ASK_RECHECK_ACKNOWLEDGMENTS)
@@ -950,6 +942,7 @@ def create_app(
         connection.execute(CREATE_SETTINGS)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(CREATE_QUEUE)
+        connection.execute(DECISION_REMINDER_SCHEMA)
         connection.execute(tasks_recurring.RETIREMENT_SCHEMA[0])
         connection.execute(ATTENTION_SCHEMA)
         connection.execute(ATTENTION_WAIT_SCHEMA)
