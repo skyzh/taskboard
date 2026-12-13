@@ -4417,6 +4417,10 @@ class BoardQueries:
         return result
 
     def assignee(self, owner, *, project=projects.DEFAULT, include_projects=False):
+        if owner.startswith("watcher:"):
+            owning_project = owner.split(":", 2)[1]
+            if project not in (None, owning_project) or not ring1.visible(self.db, owning_project, self.principal):
+                return None
         profile = profiles.visible_by_keys(self.db, [owner], self.base).get(owner)
         if profile is None and project in (None, projects.DEFAULT) and self.project_roster:
             name = projects.roster_owners(self.db, self.project_roster).get(owner)

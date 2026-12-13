@@ -282,7 +282,7 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         import tasks_ring1 as ring1
 
         with closing(self.board.connect()) as db, write(db):
-            watcher_identity.register(db, "OPS", extensions.EVENTS)
+            watcher = watcher_identity.register(db, "OPS", extensions.EVENTS)
             ring1.mark_private(db, "OPS", [self.owner_id])
         for client in (self.reviewer, self.anonymous):
             page = self.board.call(client, "/api/v1/assignees", query_string={
@@ -290,6 +290,11 @@ class GitHubWaitWatcherTest(unittest.TestCase):
             }).json
             self.assertEqual(page["items"], [])
             self.assertIsNone(page["next_cursor"])
+            for scope in ({"project": PROJECT}, {"scope": "all"}, {"project": "OPS"}):
+                self.board.call(client, "/api/v1/assignee", query_string={"owner": watcher, **scope}, status=404)
+        for scope in ({"project": "OPS"}, {"scope": "all"}):
+            result = self.board.call(self.owner, "/api/v1/assignee", query_string={"owner": watcher, **scope})
+            self.assertEqual(result.json["profile"]["id"], watcher)
 
     def test_removed_watcher_cannot_acknowledge_an_unrecorded_merge(self):
         submitted = self.wait(38)
