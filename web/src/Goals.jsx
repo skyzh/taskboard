@@ -339,13 +339,14 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
       mode={ticketWatchMode(goal)} pending={refreshing} onChanged={() => onChanged()} />
   </div>
   const linkedWork = (goal.linked_work || []).map(item => ({
+    directed: true, incoming: true,
     label: 'Linked work', reverseLabel: 'Contributes to',
     node: {
       key: item.ticket, title: item.title, state: item.state, url: taskHref(item.ticket),
       reported_progress: item.reported_progress,
     },
   }))
-  const relationships = [...recordRelationshipRows(goal), ...linkedWork]
+  const relationships = recordRelationshipRows(goal, linkedWork)
   const body = graph ? <>
     {!goal.ticket && <h1 id="reports">{title}</h1>}
     <RecordGraph focal={{ key: goal.ticket || goal.goal_id, title: goal.title, url: detailHref, type: 'goal' }}

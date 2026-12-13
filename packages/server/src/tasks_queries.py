@@ -1360,13 +1360,24 @@ class BoardQueries:
         release_results = releases.ticket_results(self.db, release_ids) if include_release_results else {}
         goal_rows = {}
         if tasks_storage.table_columns(self.db, "task_goals"):
+            # Pre-materialization ledgers can still contain only a legacy selection.
+            has_work, work_args = "NULL", ()
+            if tasks_storage.has_table(self.db, "goal_outcomes"):
+                scope, work_args = ring1.visibility(self.db, "contributor.project_prefix", self.principal)
+                has_work = f"""(SELECT EXISTS (
+                    SELECT 1 FROM goal_outcome_work AS link
+                    JOIN tasks AS contributor ON contributor.id = link.task_id
+                    WHERE link.goal_id = goal_outcomes.goal_id
+                        AND {scope}
+                ) FROM goal_outcomes WHERE legacy_task_id = task_goals.task_id)"""
             goal_rows = {row["task_id"]: row for row in self.db.execute(
                 f"""
-                SELECT task_id, kind, deadline, ticket_ids, exploration.value AS stopping_criterion FROM task_goals
+                SELECT task_id, kind, deadline, ticket_ids, {has_work} AS has_work,
+                       exploration.value AS stopping_criterion FROM task_goals
                 LEFT JOIN board_settings AS exploration
                   ON exploration.key = '{goals.EXPLORATION_SETTING}' || CAST(task_goals.task_id AS TEXT)
                 WHERE retired = 0 AND task_id IN ({placeholders})
-                """, ids,
+                """, (*work_args, *ids),
             )}
         if local_watchers is None:
             local_watchers = local_dri.ready_pairs(self.db, {
@@ -2227,7 +2238,7 @@ class BoardQueries:
             "checklist": steps,
             "related_tasks": related,
             "sources": sources,
-            "goal": goals.ticket_details(self.db, row),
+            "goal": goals.ticket_details(self.db, row, principal=self.principal),
             "workers": runs,
             "last_activity": self.last_activity(task_id=number),
         }

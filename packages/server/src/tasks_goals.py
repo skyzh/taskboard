@@ -263,8 +263,9 @@ def parked_guidance(goal, note, standing_exploration):
         return STANDING_EXPLORATION_LABEL, KEEP_EXPLORING if goal["stopping_criterion"] is not None else standing_exploration
     if note not in (LEGACY_GOAL_STEP, DATED_GOAL_STEP):
         return None
+    has_work = goal["has_work"] if goal["has_work"] is not None else json.loads(goal["ticket_ids"])
     action = ("Review the linked tickets and record progress and blockers"
-              if json.loads(goal["ticket_ids"]) else "Check milestone progress and record the outcome")
+              if has_work else "Check milestone progress and record the outcome")
     deadline = f" by {goal['deadline']}" if goal["deadline"] else ""
     return "Review this milestone", f"{action}{deadline}."
 
@@ -528,14 +529,20 @@ def write_goal(db, project, owner, kind, row, goal):
     encoded = json.dumps(ids)
     if row is None:
         return create_goal_ticket(db, project, owner, kind, summary, deadline, encoded)
-    if (summary, deadline, encoded) == (row["summary"], row["deadline"], row["ticket_ids"]):
+    previous = row["ticket_ids"]
+    if deadline is not None:
+        # An older writer can unlink without clearing the saved editor selection.
+        # Compare explicit edits with what the editor actually shows.
+        selected = tickets(db, project, owner, json.loads(previous), goal_ticket=row["id"])
+        previous = json.dumps([item["id"] for item in selected])
+    if (summary, deadline, encoded) == (row["summary"], row["deadline"], previous):
         return
     db.execute("UPDATE tasks SET title = ? WHERE id = ?", (summary, row["id"]))
     db.execute("UPDATE task_goals SET deadline = ?, ticket_ids = ? WHERE task_id = ?",
                (deadline, encoded, row["id"]))
     from tasks_goal_outcomes import sync_legacy_settings
 
-    dated = (deadline, row["ticket_ids"], ids) if deadline is not None else None
+    dated = (deadline, previous, ids) if deadline is not None else None
     sync_legacy_settings(db, row["id"], summary, dated=dated)
     current = ledger.get_task(db, row["id"])
     ledger.record(db, row["id"], "log", owner, current["state"], "Updated this goal.", None, [])
@@ -648,7 +655,7 @@ def report_summaries(db, project, owners, *, exclude_watched_by=None, include_la
     return summaries
 
 
-def ticket_details(db, task):
+def ticket_details(db, task, *, principal=None):
     if not tasks_storage.table_columns(db, "task_goals"):
         return None
     row = db.execute("SELECT kind, deadline, ticket_ids FROM task_goals WHERE task_id=? AND retired=0",
@@ -657,7 +664,7 @@ def ticket_details(db, task):
         return None
     result = {"kind": row["kind"], "deadline": row["deadline"],
               "tickets": tickets(db, projects.row_project(task), task["dri"], json.loads(row["ticket_ids"]),
-                                 goal_ticket=task["id"])}
+                                 goal_ticket=task["id"], include_all=True, principal=principal)}
     criterion_context = None
     if (criterion := active_exploration_criterion(db, task["id"])) is not None:
         result.update(keep_exploring=True, stopping_criterion=criterion)
@@ -680,26 +687,45 @@ def ticket_details(db, task):
     return result
 
 
-def tickets(db, project, owner, ids, *, goal_ticket=None):
-    if not ids:
+def remove_legacy_ticket(db, goal_id, task_id):
+    """Forget an unlinked selection so a subsequent legacy edit can re-add it."""
+    row = db.execute("""
+        SELECT task_id, ticket_ids FROM task_goals JOIN goal_outcomes ON legacy_task_id = task_id
+        WHERE goal_id = ?
+    """, (goal_id,)).fetchone()
+    if row is not None:
+        ids = json.loads(row["ticket_ids"])
+        if task_id in ids:
+            db.execute("UPDATE task_goals SET ticket_ids = ? WHERE task_id = ?",
+                       (json.dumps([i for i in ids if i != task_id]), row["task_id"]))
+
+
+def tickets(db, project, owner, ids, *, goal_ticket=None, include_all=False, principal=None):
+    if not ids and not include_all:
         return []
-    placeholders = ", ".join("?" for _ in ids)
-    assignment, bindings = "dri = ?", (owner,)
-    if goal_ticket is not None and tasks_storage.has_table(db, "goal_outcomes"):
-        assignment += """ OR id IN (
-            SELECT link.task_id FROM goal_outcome_work AS link
+    if (goal_ticket is not None and tasks_storage.has_table(db, "goal_outcomes")
+            and db.execute("SELECT 1 FROM goal_outcomes WHERE legacy_task_id = ?", (goal_ticket,)).fetchone()):
+        # The legacy editor controls only its own selection. Ticket detail displays all contributions.
+        scope, bindings = (ring1.visibility(db, "tasks.project_prefix", principal) if include_all
+                           else ("tasks.project_prefix = ?", (project,)))
+        rows = db.execute(f"""
+            SELECT tasks.id, tasks.title, tasks.project_prefix, tasks.project_number
+            FROM goal_outcome_work AS link
             JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
-            WHERE goal.legacy_task_id = ? AND goal.project = tasks.project_prefix AND goal.owner = ?
-        )"""
-        bindings += (goal_ticket, owner)
-    rows = db.execute(
-        f"""
-        SELECT id, title, project_prefix, project_number
-        FROM tasks
-        WHERE project_prefix = ? AND ({assignment}) AND id IN ({placeholders})
-        """,
-        (project, *bindings, *ids),
-    )
+            JOIN tasks ON tasks.id = link.task_id
+            WHERE goal.legacy_task_id = ? AND {scope}
+            ORDER BY tasks.project_prefix, tasks.project_number, tasks.id
+        """, (goal_ticket, *bindings)).fetchall()
+        if include_all:
+            ids = [row["id"] for row in rows]
+    elif ids:
+        placeholders = ", ".join("?" for _ in ids)
+        rows = db.execute(f"""
+            SELECT id, title, project_prefix, project_number
+            FROM tasks WHERE project_prefix = ? AND dri = ? AND id IN ({placeholders})
+        """, (project, owner, *ids))
+    else:
+        return []
     by_id = {
         row["id"]: {"id": row["id"], "key": projects.row_reference(row), "title": row["title"]}
         for row in rows

@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 13, 06:00–12:00 UTC · Goal contributions.** Both server versions use revision 0019 and the same Goal work rows. Use the Goal work action to link or unlink. Match read-only contributions by ticket pair across relationship and Goal views. A materialized Goal with no work stays empty even when older editor settings still list a ticket. No migration or schedule changes are needed.
+
 - **December 13, 00:00–06:00 UTC · SQLite operators.** Before upgrading the CLI, [update the installed commands](../../tools/release/README.md#sqlite-operator-commands) for both timers, the release runner and the compatibility fixture. Verify both scheduled ticks and the next release receipt.
 
 - **December 13, 00:00–06:00 UTC · Wait-link migration.** Revision 0019 moves the wait table and event index into migrations. Check [rollback compatibility](operators/DATABASE-MIGRATIONS.md) on a disposable copy and verify unresolved waits after reopening.

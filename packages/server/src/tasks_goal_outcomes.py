@@ -513,7 +513,7 @@ def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=
     rows = db.execute(f"""
         WITH current AS ({ledger.current_tasks_sql(db)})
         SELECT current.* FROM current
-        WHERE current.id IN ({selection}) AND {scope} ORDER BY current.project_prefix, current.project_number
+        WHERE current.id IN ({selection}) AND {scope} ORDER BY current.project_prefix, current.project_number, current.id
     """, (*parameters, *bindings)).fetchall()
     outcomes = {}
     if event_evidence is not None and rows:
@@ -546,15 +546,16 @@ def linked_goals(db, task_id, principal):
     scope, bindings = ring1.visibility(db, "goal.project", principal)
     return [{
         "goal_id": row["goal_id"], "project": row["project"], "title": row["title"],
-        "ticket": projects.row_reference(row) if row["id"] is not None else None,
+        "ticket": projects.row_reference(row) if row["id"] is not None and row["active_anchor"] else None,
+        **({"legacy_ticket": projects.row_reference(row)} if row["id"] is not None and not row["active_anchor"] else {}),
     } for row in db.execute(f"""
-        SELECT goal.goal_id, goal.project, goal.title, anchor.id, anchor.project_prefix, anchor.project_number
+        SELECT goal.goal_id, goal.project, goal.title, anchor.id, anchor.project_prefix, anchor.project_number,
+               (goal.work_conversion_event_id IS NULL OR EXISTS (
+                    SELECT 1 FROM task_goals WHERE task_id = anchor.id AND retired = 0
+               )) AS active_anchor
         FROM goal_outcome_work AS link JOIN goal_outcomes AS goal ON goal.goal_id = link.goal_id
         LEFT JOIN tasks AS anchor ON anchor.id = goal.legacy_task_id AND anchor.project_prefix = goal.project
                                 AND anchor.record_kind = 'work'
-                                AND (goal.work_conversion_event_id IS NULL OR EXISTS (
-                                    SELECT 1 FROM task_goals WHERE task_id = anchor.id AND retired = 0
-                                ))
         WHERE link.task_id = ? AND {scope}
         ORDER BY goal.project, goal.goal_id
     """, (task_id, *bindings))]
@@ -570,6 +571,8 @@ def change_link(db, goal_id, task_id, change):
         result = db.execute(
             "DELETE FROM goal_outcome_work WHERE goal_id = ? AND task_id = ?", (goal_id, task_id),
         )
+    if change == "unlink" and result.rowcount:
+        goals.remove_legacy_ticket(db, goal_id, task_id)
     return bool(result.rowcount)
 
 

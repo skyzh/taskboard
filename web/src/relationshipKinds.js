@@ -8,5 +8,6 @@ export const manualKinds = {
 
 export const relationshipLabels = {
   ...manualKinds,
+  contributes_to: ['Contributes to', 'Linked work'],
   peer_request: ['Peer request for', 'Peer requests'],
 }

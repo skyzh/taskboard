@@ -11,6 +11,7 @@ import tasks_knowledge as knowledge
 import tasks_projects as projects
 import tasks_references as references
 import tasks_ring1 as ring1
+from tasks_relationships import contributions, CONTRIBUTION
 from tasks_queries import maintained_record_scope
 
 
@@ -214,6 +215,7 @@ def saved_edges(db, records):
         """, (*keys, *keys))
         if source.startswith("task:") and target.startswith("task:")
     }
+    edges.update((work, goal, CONTRIBUTION) for work, goal in contributions(db, records) if isinstance(goal, int))
     edges.update((child, parent, "peer_request") for child, parent in db.execute(f"""
         SELECT task_id, source_task_id FROM peer_asks
         WHERE task_id IN ({marks}) OR source_task_id IN ({marks})

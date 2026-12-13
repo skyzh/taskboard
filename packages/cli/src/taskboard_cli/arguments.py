@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from taskboard_client import references as projects
-from taskboard_client.relationships import LABELS as RELATIONSHIP_LABELS
+from taskboard_client.relationships import MANUAL_LABELS as RELATIONSHIP_LABELS
 from taskboard_client.work import (
     CHECKLIST_EDITS, PEER_ASK, PEER_ASK_TRANSITIONS, PRIORITIES, PROJECT_WRITER_TRANSITIONS, PROVIDERS, READ, STATES, STRUCTURED_ACTIVITY,
     QUESTION_SELECTION_MODE_HELP, WORKER_WRITES, WRITE, nonblank, recurrence_id,

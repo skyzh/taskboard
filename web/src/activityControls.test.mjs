@@ -5340,6 +5340,38 @@ test('open Goal relationships stay read-only even when the API allows changes', 
   }
 })
 
+test('Goal contributions appear once with either projection-only or paired responses', () => {
+  const task = { id: 1, key: 'T-1', title: 'Contributor', state: 'ready' }
+  const goal = { goal_id: 'G-2', ticket: 'T-2', project: 'T', title: 'Outcome', state: 'open',
+    linked_work: [{ ticket: task.key, title: task.title }] }
+  const record = { task, checklist: [], sources: [], workers: [],
+    linked_goals: [{ ticket: goal.ticket, goal_id: goal.goal_id, title: goal.title, project: 'T' }] }
+  fixture.resources = { '/tasks/T-1': { data: record }, '/tasks/T-2/goal': { data: { goal } } }
+  fixture.pages = {}
+  try {
+    for (const paired of [false, true]) {
+      if (paired) {
+        const edge = { id: 3, kind: 'contributes_to', can_edit: false }
+        record.relationships = [{ ...edge, direction: 'outgoing',
+          target: { key: goal.ticket, title: goal.title, record_kind: 'goal', url: '#task-T-2?view=goal' } }]
+        goal.relationships = [{ ...edge, direction: 'incoming',
+          target: { ...task, record_kind: 'ticket', url: '#task-T-1' } }]
+      }
+      for (const [view, props, label] of [
+        [Goals, { ticket: goal.ticket, project: 'T', signedIn: true }, 'Linked work'],
+        [TaskDetail, { id: task.key, session: { data: { actor: { kind: 'agent' } } } }, 'Contributes to'],
+      ]) {
+        fixture.state = []
+        const html = renderToStaticMarkup(React.createElement(view, props))
+        assert.equal(html.split('>' + label + '<').length, 2)
+        assert.doesNotMatch(html, relationshipActions)
+      }
+    }
+  } finally {
+    fixture.resources = {}
+  }
+})
+
 test('ticket relationships keep origin, hierarchy, dependency, waits and peer requests distinct', () => {
   const task = { id: 7, key: 'T-7', title: 'Current ticket', state: 'waiting' }
   const target = { id: 8, key: 'T-8', title: 'Source', record_kind: 'ticket', url: '#task-T-8' }
