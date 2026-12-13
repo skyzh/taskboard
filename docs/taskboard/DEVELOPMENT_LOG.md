@@ -368,6 +368,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 13, 06:00–12:00 UTC · Operator tests.** The SQLite test now explicitly removes the notification table from its expected location before checking rejection and unchanged ledger bytes. All ten control audit tests passed locally. Verify protected CI before rollout.
+
 - **December 13, 06:00–12:00 UTC · Progression.** Show the next owner with a linked profile and avatar. Include creation and completed Explore events once, keeping scheduled reviews distinct. Phone and desktop checks covered photo fallback, owner links and evidence. Verify the deployed view after review.
 
 - **December 13, 00:00–06:00 UTC · Goal reviews.** Goals show full review notes, completed checks and run timing inline. Linked tickets keep compact links and the existing graph. Phone and desktop comparisons preserved event and evidence destinations. Verify the deployed build after review.
