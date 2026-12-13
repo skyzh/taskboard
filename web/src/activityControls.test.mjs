@@ -347,6 +347,9 @@ test('Brain setup requires project administration while proposal reads remain av
   try {
     const authoring = /Record Checkpoint|Withdraw proposal|Apply proposal|Apply settled proposals|>Archive<\/button>/
     const writer = render([ops, unrelated])
+    assert.match(writer, /Global graph/)
+    assert.match(writer, /aria-label="Graph view"/)
+    assert.doesNotMatch(render([ops], { preview: true }), /Global graph|aria-label="Graph view"/)
     assert.match(writer, /Review proposal from OPS-4/)
     assert.doesNotMatch(writer, /Manage Knowledge|Manage knowledge entry|New knowledge entry|Change maintenance DRI|File in a Knowledge area/)
     assert.doesNotMatch(writer, authoring)
@@ -402,6 +405,7 @@ test('the public Brain detail reuses record links, relationships, activity and v
   try {
     const current = renderToStaticMarkup(React.createElement(Knowledge, props))
     assert.match(current, /Global graph/)
+    assert.match(current, /aria-label="Graph view"/)
     assert.match(current, /Maintenance DRI <strong>River<\/strong>/)
     assert.match(current, /Procedure updated/)
     assert.match(current, /history=all/)
