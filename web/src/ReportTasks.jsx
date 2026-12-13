@@ -20,10 +20,13 @@ function TimelineRow({ row, project, now }) {
     : task ? item : { key: item.ticket, dri: item.owner, dri_profile: item.owner_profile }
   return <li className="timeline-row" data-state={task ? item.state : kind}>
     <div className="timeline-time">
+      {active && Number.isFinite(time) && <span className="timeline-age">
+        <span className="visually-hidden">{label} </span>{relativeAge(at, now)}
+        <span aria-hidden="true"> · </span>
+      </span>}
       {task && item.state === 'ready' ? 'Now' : Number.isFinite(time) && at
-        ? <time dateTime={at} title={formatTimestamp(at)}>{formatCompactTimestamp(at, now)}</time>
+        ? <time dateTime={at} title={active ? label + ' ' + formatTimestamp(at) : formatTimestamp(at)}>{formatCompactTimestamp(at, now)}</time>
         : task && item.state === 'waiting' ? 'No recheck' : 'No time'}
-      {active && Number.isFinite(time) && <small>{label} {relativeAge(at, now)}</small>}
       {time < now && !active && !history && <small>Due</small>}
     </div>
     <div className="timeline-info">

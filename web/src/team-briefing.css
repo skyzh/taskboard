@@ -34,7 +34,7 @@
   .board-section-views[data-report-tabs] a { padding-inline: clamp(.2rem, 2.5vw - .3rem, .45rem); }
 }
 [data-report-tabs] ~ .reports { padding-top: .85rem; }
-[data-report-tabs] ~ .reports .reports-layout { grid-template-columns: minmax(0, 1fr); }
+[data-report-tabs] ~ .reports .reports-owners:only-child { grid-column: 1 / -1; }
 [data-report-tabs] ~ .reports :focus { scroll-margin-top: 4rem; }
 .request-brief { min-width: 0; }
 .request-brief-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
