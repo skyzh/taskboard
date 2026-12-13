@@ -396,29 +396,17 @@ def check_redirect_ask(board, args, data, actor, ask_evidence):
 
 
 def register_subagent(board, args, actor, assignment):
-    """Use the signed owner for both existing writes. Never repeat a partial assignment."""
+    """Register one launch without falling back to a partial two-request write."""
     if actor.get("kind") != "agent":
         raise ValueError("Only a signed agent can register a runtime subagent.")
     if len(args.worker) > 200:
         raise ValueError("Use a public runtime handle of at most 200 characters.")
-    reference = assignment["id"]
-    readback = f"Read `./tasks --shared workers {reference}` before retrying."
-    planned = board.invoke("delegate", {**assignment, "worker": actor["id"]}, write=True)
-    run, _, rest = planned["receipt"].partition(" · ")
-    if not re.fullmatch(r"W-[1-9][0-9]*", run) or rest != f"Planned · {reference}":
-        raise RuntimeError(f"Could not identify the new worker run. {readback}")
-    fields = {name: assignment[name] for name in ("model", "runtime") if name in assignment}
-    try:
-        started = board.invoke("worker-handoff", {
-            "run": run, "transition": "start", "subagent": True, "handle": args.worker, **fields,
-        }, write=True)
-        if started["receipt"] != f"{run} · Running · {reference}":
-            raise RuntimeError("The Start receipt did not match the assignment.")
-    except (ValueError, RuntimeError, OSError) as error:
-        raise RuntimeError(
-            f"{run} was assigned but Start is unconfirmed. {readback} "
-            f"If still planned, use `worker-start {run} HANDLE --subagent`. {error}"
-        ) from error
+    started = board.invoke("register-subagent", {**assignment, "handle": args.worker}, write=True)
+    run = started.get("run_id")
+    if not isinstance(run, str) or not re.fullmatch(r"W-[1-9][0-9]*", run) or not started.get("receipt"):
+        raise RuntimeError(f"Check `workers {assignment['id']}` before retrying the same handle.")
+    if started.get("status") != "running":
+        return {**started, "next_step": f"Check the existing run with `workers {assignment['id']}`."}
     return {**started, "next_step": f"Record the child’s result with `worker-report {run}`, "
                                      f"then verify it and run `worker-collect {run}`."}
 

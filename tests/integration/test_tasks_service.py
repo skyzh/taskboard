@@ -19646,8 +19646,9 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual((status, errors), (0, ""))
         self.assertIn("W-1 · Running", output)
         self.assertNotIn("assignees", actions)
-        self.assertEqual(actions.count("delegate"), 1)
-        self.assertEqual(actions.count("worker-handoff"), 1)
+        self.assertEqual(actions.count("register-subagent"), 1)
+        self.assertNotIn("delegate", actions)
+        self.assertNotIn("worker-handoff", actions)
         path = "/api/v1/stats?period=hour&project=T"
         active = self.call(owner, path).json
         self.assertEqual(active["recorded_subagent_launches"], 1)
@@ -19681,20 +19682,40 @@ class TasksServiceTest(BackendTestCase):
             status, _, _ = self.shared_cli(caller, *launch[:2], handle, *launch[3:], actions=actions)
             self.assertEqual(status, 1)
             self.assertNotIn("delegate", actions)
+            self.assertNotIn("register-subagent", actions)
         actions = []
-        status, _, error = self.shared_cli(owner, *launch, carrier_results={"worker-handoff": {}}, actions=actions)
+        status, _, _ = self.shared_cli(owner, *launch, unavailable=("register-subagent",), actions=actions)
         self.assertEqual(status, 1)
-        self.assertIn("W-1", error)
-        self.assertIn("workers T-1", error)
-        self.assertEqual(actions.count("worker-handoff"), 1)
+        self.assertNotIn("delegate", actions)
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["workers"], [])
+        status, _, _ = self.shared_cli(owner, *launch, lose_receipt=True)
+        self.assertEqual(status, 1)
+        status, output, error = self.shared_cli(owner, *launch)
+        self.assertEqual((status, error), (0, ""))
         run, = self.call(owner, "/api/v1/tasks/T-1").json["workers"]
         self.assertEqual(run["status"], "running")
-        actions = []
-        status, _, error = self.shared_cli(owner, *launch, actions=actions,
-                                            carrier_results={"delegate": {"receipt": "W-1 · Planned · T-2"}})
-        self.assertEqual(status, 1)
-        self.assertIn("workers T-1", error)
-        self.assertNotIn("worker-handoff", actions)
+        self.assertIn("W-1 · Running", output)
+        payload = {"id": "T-1", "handle": "fixture/child", "role": "review", "brief": "Check the example."}
+        replay = self.action(owner, "register-subagent", payload)
+        self.assertEqual((replay["run_id"], replay["status"]), ("W-1", "running"))
+        self.action(owner, "register-subagent", {**payload, "role": "build"}, status=409)
+        other, _ = self.login(app, "Blake")
+        self.action(other, "register-subagent", payload, status=409)
+        self.action(human, "register-subagent", payload, status=403)
+        self.assertEqual(self.call(owner, "/api/v1/stats?period=hour&project=T").json["recorded_subagent_launches"], 1)
+
+    def test_subagent_registration_rolls_back_failed_start(self):
+        owner, _ = self.login(self.app(portal_reader=True), "Avery")
+        self.action(owner, "create-task", {"title": "Recovery", "step": "Check interrupted Start."})
+        payload = {"id": "T-1", "handle": "child", "role": "build", "brief": "Check rollback."}
+        with patch("workers.transition_worker", side_effect=ValueError("Interrupted Start")):
+            self.action(owner, "register-subagent", payload, status=409)
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["workers"], [])
+        run = self.action(owner, "register-subagent", payload)["run_id"]
+        self.action(owner, "worker-handoff", {"run": run, "transition": "stop", "note": "Fixture ended."})
+        retry = self.action(owner, "register-subagent", payload)
+        self.assertEqual((retry["run_id"], retry["status"]), (run, "stopped"))
+        self.assertEqual(len(self.call(owner, "/api/v1/tasks/T-1").json["workers"]), 1)
 
     def test_signed_subagent_start_keeps_launcher_after_ticket_transfer(self):
         app = self.app(portal_reader=True)

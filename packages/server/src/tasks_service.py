@@ -2857,6 +2857,8 @@ def create_app(
         for task_id, event_id in committed_events or ():
             push_delivery.submit("watched", task_id, event_id)
         result = {"receipt": receipt, **pickup_guidance}
+        if getattr(args, "registration_handle", None):
+            result.update(run_id=f"W-{args.run}", status=args.run_status)
         if command == "add":
             result["key"] = args.created_key
         if advisory := getattr(args, "assignment_advisory", None):
@@ -11408,13 +11410,20 @@ def create_app(
             return record_ticket_decision(actor, number, data)
         if name == "record-checkpoint":
             return record_ticket_checkpoint(actor, number, data)
-        if name == "delegate":
+        if name in ("delegate", "register-subagent"):
             role = text(data, "role", maximum=30)
             if role not in ("build", "review"):
                 raise RequestError("Choose build or review.")
-            worker = require_person(text(data, "worker", maximum=160), "agent", task_id=number)
+            handle = None
+            if name == "register-subagent":
+                if actor["kind"] != "agent":
+                    raise RequestError("Only a signed agent can register a runtime subagent.", 403)
+                handle = text(data, "handle", maximum=200)
+                worker = require_person(actor["ledger_key"], "agent", task_id=number)
+            else:
+                worker = require_person(text(data, "worker", maximum=160), "agent", task_id=number)
             return mutate(
-                "delegate", actor, data, id=number, worker=worker,
+                "delegate", actor, data, id=number, worker=worker, registration_handle=handle,
                 role=role, brief=writing_text(data, "brief"), effort=text(data, "effort", optional=True, maximum=30) or "high",
                 model=text(data, "model", optional=True, maximum=ledger.WORKER_RUNTIME_FIELDS["model"]),
                 runtime=text(data, "runtime", optional=True, maximum=ledger.WORKER_RUNTIME_FIELDS["runtime"]),

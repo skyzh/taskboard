@@ -283,7 +283,7 @@ tasks --shared --local-dri "$local_dri_id" worker-report W-15 'The checks passed
   --session-id "$worker_session_id" --session-url "$worker_session_url"
 ```
 
-Signed HTTP uses `delegate` and `worker-handoff`. Read back the exact run with `workers` or `show --json`. Check the signer, state, and planned and recorded values. If a response is uncertain, read the saved run and Activity before retrying the transition.
+For a child you already launched, `delegate --subagent` uses signed `register-subagent` to record assignment and Start together. Use a unique launch handle on the ticket. An exact retry returns the same `run_id` and current status. Separate planning and transitions use `delegate` and `worker-handoff`. Read back the exact run with `workers` or `show --json`. Check the signer, state, and planned and recorded values. If a response is uncertain, read the saved run and Activity before retrying the transition.
 
 ## Route updates and requests
 
