@@ -6710,14 +6710,16 @@ class TasksServiceTest(BackendTestCase):
     def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
         from taskboard_server.migrations.merge_queue import CREATE_INDEX, CREATE_QUEUE
         from taskboard_server.migrations.milestones import SCHEMA as MILESTONES
+        from taskboard_server.migrations.task_tags import SCHEMA as TAGS
         from taskboard_server.migrations.settings import CREATE_SETTINGS
 
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute(CREATE_SETTINGS)
             # Include the original tables now installed separately from core startup.
-            for statement in (*SCHEMA, MILESTONES, CREATE_QUEUE, CREATE_INDEX):
+            for statement in (*SCHEMA, MILESTONES, TAGS, CREATE_QUEUE, CREATE_INDEX):
                 db.execute(statement)
             db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Original task', 'Avery', '')")
+            db.execute("INSERT INTO task_tags VALUES (1, 'legacy')")
             db.execute("INSERT INTO milestones VALUES (1, 'Release', '[]')")
             db.executemany(
                 """
@@ -6748,6 +6750,7 @@ class TasksServiceTest(BackendTestCase):
                 SELECT task_id, watcher, after_event, watch_mode, inbox_after_event FROM task_watches
             """).fetchall(), [(1, "Blake", 1, "summary_and_inbox", None)])
             self.assertEqual(db.execute("SELECT id, title, dri FROM tasks").fetchall(), [(1, "Original task", "Avery")])
+            self.assertEqual(db.execute("SELECT * FROM task_tags").fetchall(), [(1, "legacy")])
             self.assertEqual(db.execute("SELECT * FROM milestones").fetchall(), [(1, "Release", "[]")])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
@@ -17436,6 +17439,7 @@ class TasksServiceTest(BackendTestCase):
                                 checklist_step=["Review samples"], start_check=[], check=[1]),
                   [("Local evidence", evidence.as_uri())])
         with write(db):
+            db.execute("INSERT INTO task_tags VALUES (1, 'legacy')")
             db.execute("INSERT INTO milestones VALUES (1, 'Release', '[]')")
         self.seed_historical_ticket("Choose release time", "Ask the reviewer.")
         self.seed_decision(db, 2, "Prepare the question.", "Release today?", "Sam")

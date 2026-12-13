@@ -339,7 +339,9 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         db.execute(statement)
     knowledge_records.ensure_schema(db)
     with startup_phase(timing, "knowledge_migration"):
-        knowledge_records.migrate_records(db)
+        # Fresh ledgers have no legacy decisions. The migration installs tags before 0016.
+        if watches.has_table(db, "task_tags"):
+            knowledge_records.migrate_records(db)
     db.execute(unified_inbox.WATCHED_DEFERRALS)
     if not (marketplace or legacy_preview):
         decision_edits.ensure_schema(db)
