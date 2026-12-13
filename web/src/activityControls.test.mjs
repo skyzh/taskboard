@@ -3266,7 +3266,7 @@ test('Team Outcomes credits the peer result and preserves its acknowledgment in 
   assert.match(compact, /The sample checks passed\./)
   assert.match(compact, /Avery/)
   assert.match(compact, /href="#event-18-log"/)
-  assert.match(compact, /Original ticket <a href="#task-T-30"/)
+  assert.match(compact, /Peer request for <a href="#task-T-30"/)
   assert.match(compact, /https:\/\/example\.com\/replay/)
   assert.doesNotMatch(compact, /Morgan|Applied the review/)
   assert.match(details, /Delivered result.*?href="#event-17-log"/s)
