@@ -20,7 +20,8 @@ adoption. Do not recreate the table or infer a server from the current configura
 Only explicit PostgreSQL snapshot import accepts the predecessor destination
 containing just the placeholder projects table. The import checks for an empty
 table or the recognized default row and rolls back other contents. Normal
-startup rejects this destination.
+startup rejects this destination. The SQLite source must still have a valid
+`board_settings` table. Import verifies it before opening the destination.
 
 ## When the managed Pi release migrates
 

@@ -189,9 +189,12 @@ def postgres_engine(dsn):
     return create_engine("postgresql+psycopg://", creator=lambda: Postgres.connect(dsn), poolclass=NullPool)
 
 
-def prepare_connection(connection, *, initialize, snapshot_import=False):
+def prepare_connection(connection, *, initialize, snapshot_import=False, timing=None):
     if connection.dialect.name == "sqlite":
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        with startup_phase(timing, "begin_wait"):
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            if timing is not None:
+                timing.locked_since = perf_counter_ns()
         if initialize:
             bootstrap_settings(connection)
         return
@@ -635,10 +638,8 @@ def revision_report(connection):
 @contextmanager
 def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
-        with startup_phase(timing, "begin_wait"):
-            prepare_connection(connection, initialize=prepare is not None, snapshot_import=snapshot_import)
-            if timing is not None:
-                timing.locked_since = perf_counter_ns()
+        prepare_connection(connection, initialize=prepare is not None, snapshot_import=snapshot_import,
+                           timing=timing)
         config, current = migration_receipt(connection)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
