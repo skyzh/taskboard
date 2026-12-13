@@ -67,26 +67,26 @@ class Workflow:
     def populate(self):
         active = self.start(self.add(
             "Test explicit Reports project links",
-            "Compare the default route with an explicit project link.",
-            brief="Keep the board scope in the URL when a user opens Reports from a saved link.",
-        ), "Compare reload and Back on both routes.")
+            "Open Reports from the menu and from a bookmark. Do they show the same project?",
+            brief="When I share a link to one project, the person opening it should land on that project.",
+        ), "Try refreshing the page and using the Back button.")
         self.board.action(self.author, "link-reference", {
             "id": active, "label": "Public example of this workflow", "url": PUBLIC_PULL,
         })
-        self.advance(active, "update", "Verified reload. Check Back from Tasks.", steps='["Verify Back navigation"]')
+        self.advance(active, "update", "Refreshing keeps the project selected. Next I’ll open Tasks and go back.", steps='["Verify Back navigation"]')
 
         awaiting_review = self.start(self.add(
-            "Run the signed Reports replay", "Prepare the command and recorded result.",
-        ), "Prepare the signed fixture.")
+            "Check Reports while signed in", "Prepare the command and recorded result.",
+        ), "I’ll sign in with a test account and save the results.")
         self.board.action(self.author, "peer-ask", {
             "id": awaiting_review, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": self.reviewer_id,
-            "note": "Review the signed fixture for scope drift.",
+            "note": "Can you check that this account only sees its own projects?",
         })
 
         blocked = self.start(self.add(
             "Publish the Reports navigation notes", "Update the notes after the route checks pass.",
         ), "Draft the new navigation behavior.")
-        self.advance(blocked, "wait", "Need the explicit-project test result.", blocked_by=active)
+        self.advance(blocked, "wait", "I’m waiting for the bookmark test before I publish the instructions.", blocked_by=active)
 
         automation = self.start(self.add(
             "Verify the release candidate", "Read the protected check results.",
@@ -99,7 +99,7 @@ class Workflow:
             ), [])
 
         decision = self.start(self.add(
-            "Choose the next speed check", "Collect the project manager’s decision.",
+            "Choose the next speed check", "We’ve timed one project. Should we try the combined list next?",
         ), "Compare one project with the combined list.")
         with patch.object(ledger, "timestamp", return_value="2026-11-24T06:50:00Z"):
             self.advance(decision, "assign-human", "Which task list should we measure next?",
@@ -109,7 +109,7 @@ class Workflow:
         parked = self.add("Revisit Reports copy", "Review the labels after the project default is settled.")
         with closing(open_sqlite(self.board.database)) as connection, connection:
             ledger.record(connection, resolve(connection, parked), "park", self.author_id, "parked",
-                          "Revisit after the default scope decision.", None, [], {"review_after": "2026-11-27"})
+                          "Check these labels once we know which project opens first.", None, [], {"review_after": "2026-11-27"})
         closed = self.add("Replace both project selectors", "Check whether a second control is needed.")
         self.board.action(self.author, "close-task", {
             "id": closed, "reason": "The existing project selector covers both routes.",
@@ -121,24 +121,24 @@ class Workflow:
         self.advance(outcome, "done", "Reports links retain the selected project.")
 
         reviewed = self.start(self.add(
-            "Document the signed replay commands", "Review the commands before they enter Knowledge.",
-        ), "Write the steps for the authenticated replay.")
+            "Write down how to repeat the test", "Try the commands before we share them in Brain.",
+        ), "I’ll list the commands I used while signed in.")
         request = self.board.action(self.author, "peer-ask", {
             "id": reviewed, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": self.reviewer_id,
-            "note": "Check the commands against the signed fixture.",
+            "note": "Can you run these commands with the test account and compare the results?",
         })["receipt"].split()[0]
         self.advance(request, "start", "Run the documented commands.", client=self.reviewer)
         self.board.action(self.reviewer, "peer-ask", {
-            "id": request, "transition": "result", "note": "The commands match the fixture.",
+            "id": request, "transition": "result", "note": "I ran the commands and got the same list of tasks.",
         })
         self.board.action(self.author, "peer-ask", {
-            "id": request, "transition": "acknowledge", "note": "Use the checked command sequence.",
+            "id": request, "transition": "acknowledge", "note": "Thanks. I’ll include those commands in the guide.",
         })
         self.advance(reviewed, "start", "Finish the note after applying the review.")
-        self.advance(reviewed, "done", "The signed replay steps are verified.")
+        self.advance(reviewed, "done", "We both ran the steps and saw the same tasks.")
 
         knowledge = self.board.action(self.author, "create-knowledge", {
-            "project": PREFIX, "title": "Reports verification", "brief": "Use explicit links when checking project scope.",
+            "project": PREFIX, "title": "Reports verification", "brief": "Open a saved project link and check the project name before comparing the task lists.",
         })["id"]
         self.board.action(self.author, "knowledge-place", {"id": knowledge, "area": "Reports testing", "index": "true"})
         self.board.action(self.author, "knowledge-stage", {"id": knowledge, "source": active})
@@ -150,7 +150,7 @@ class Workflow:
             "id": single_project, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": self.reviewer_id,
             "note": "Check whether the single-project layout still opens Reports directly.",
         })["receipt"].split()[0]
-        self.advance(in_review, "start", "Check the single-project landing route.", client=self.reviewer)
+        self.advance(in_review, "start", "I’ll open Reports with an account that has just one project.", client=self.reviewer)
         self.add_goal(outcome)
 
     def add_goal(self, work):
@@ -160,10 +160,10 @@ class Workflow:
         with patch.object(ledger, "timestamp", return_value=planned):
             goal = self.board.action(self.author, "save-goal", {
                 "kind": "standing", "project": PREFIX, "summary": "Make Taskboard load faster",
-                "keep_exploring": True, "stopping_criterion": "The live task list request finishes within 100 ms at p95.",
+                "keep_exploring": True, "stopping_criterion": "At least 95% of requests for the task list finish within 100 ms.",
             })["ticket"]
             self.board.action(self.author, "edit-task-details", {
-                "id": goal, "brief": "Check the request that loads the task list every morning.",
+                "id": goal, "brief": "Each morning, load the task list 30 times and check how often it takes longer than 100 ms.",
                 "reason": "Describe the demo outcome.",
             })
             native, = self.goal_list()["items"]
@@ -188,8 +188,8 @@ class Workflow:
             self.board.action(self.author, "start-goal-run", fields)
             self.board.action(self.author, "complete-goal-run", {
                 **fields, "note": "The task list still takes too long to load.",
-                "assessment": {"status": "at_risk", "reason": "The live p95 is 506 ms. The target is 100 ms.",
-                               "next_action": "Measure live p95 again after the query change."},
+                "assessment": {"status": "at_risk", "reason": "The slowest requests took about half a second. Our target is a tenth of a second.",
+                               "next_action": "Repeat the same 30 requests after Loom’s fix goes live."},
             })
 
     def goal_list(self):

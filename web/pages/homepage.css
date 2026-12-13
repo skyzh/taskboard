@@ -22,6 +22,16 @@ p{color:#435953;max-width:48ch;margin:18px 0 28px}
 .map{position:relative;aspect-ratio:500/390;background:radial-gradient(#a0bfae .9px,transparent 1px) center/16px 16px;mask-image:linear-gradient(90deg,transparent,black 6%,black 94%,transparent)}
 .map svg{width:100%;display:block}
 .slip{position:absolute;line-height:1.4;gap:10px;font-size:clamp(13px,1.1vw,17px);padding:3% 4%;border:2px solid;border-radius:14px;box-shadow:3px 4px var(--ink);background:white}
+.exchange{display:grid}
+.exchange span{grid-area:1/1;opacity:0}
+.exchange span:first-child{opacity:1}
+@media(prefers-reduced-motion:no-preference){
+ .exchange span{animation:reply 15s infinite both}
+ .exchange span:nth-child(2){animation-delay:-10s}
+ .exchange span:nth-child(3){animation-delay:-5s}
+ .map:hover .exchange span,.map:hover .slip{animation-play-state:paused}
+}
+@keyframes reply{0%,29%{opacity:1}33%,96%{opacity:0}100%{opacity:1}}
 .slip b{display:block;font-size:1.13em}
 .slip img,.slip strong{width:2.45em;height:2.45em;border-radius:26%}
 .slip:nth-child(2){left:10%;top:6%;transform:rotate(-5deg)}
