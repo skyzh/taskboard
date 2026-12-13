@@ -450,17 +450,20 @@ function questionText({ kind, item }) {
   return kind === 'decision' ? item.note : item.reason
 }
 
-export function ReportRequests({ page, project, revision, teamAsks }) {
+export function ReportRequests({ page, project, revision, teamAsks, returnFocus, assigneeControl }) {
   const focus = useRef(null)
-  const items = page.data?.items
+  const { heading, retry } = useSectionRetry(page, returnFocus || focus)
+  const items = page.error ? null : page.data?.items
   const inbox = teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'
   return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
-    {items?.length && !page.error ? <section className="request-brief reports-needs-you" aria-labelledby="report-question-title">
+    {(items?.length > 0 || page.error || page.pending) && <section className="request-brief reports-needs-you" aria-labelledby="report-question-title">
       <div className="request-brief-heading">
-        <h2 id="report-question-title">Needs you · {page.data.actionable_count ?? items.length}</h2>
+        <h2 id="report-question-title" ref={heading} tabIndex={-1}>
+          Needs you{items?.length > 0 && ` · ${page.data.actionable_count ?? items.length}`}
+        </h2>
         <BoardLink href={projectHref(inbox, project || 'all')}>View all in Inbox</BoardLink>
       </div>
-      <ul role="list">{items.map(row => {
+      {items?.length > 0 ? <ul role="list">{items.map(row => {
         const { item, kind } = row
         return <li key={row.key}>
           <BoardLink href={inboxItemHref(row, project)}>
@@ -472,9 +475,9 @@ export function ReportRequests({ page, project, revision, teamAsks }) {
             </span>
           </BoardLink>
         </li>
-      })}</ul>
-    </section> : <ResourceStatus resource={page} label="work that needs you" />}
-    {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={focus} />}
+      })}</ul> : <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
+    </section>}
+    {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl || focus} />}
   </div>
 }
 
@@ -483,13 +486,12 @@ export function NeedsYou({ project, revision }) {
   return <NeedsYouSection page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus, teamAsks }) {
+function NeedsYouSection({ page, project }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
-  const visible = Boolean(items?.length || error || otherProjectRequestCount > 0)
+  const visible = Boolean(items?.length || error)
   const loading = page.pending && !page.data
   const list = useRef(null)
-  const { heading, retry } = useSectionRetry(page, returnFocus)
   const keyboardContinuation = useRef(null)
   useLayoutEffect(() => {
     const continuation = keyboardContinuation.current
@@ -506,19 +508,16 @@ function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjec
       nextLink.focus()
     }
   }, [items, project])
-  if (!visible && !(showQuestionsLink && loading)) {
+  if (!visible) {
     return loading ? <span hidden data-section-loading="" /> : null
   }
 
   return (
     <section className="reports-needs-you" aria-labelledby="reports-needs-you-title">
       <div className="needs-you-heading">
-        <h2 id="reports-needs-you-title" ref={heading} tabIndex={-1}>Needs you</h2>
-        {showQuestionsLink && visible && <BoardLink href={teamAsks ? '#inbox?type=question&audience=own' : '#inbox?type=question'}>
-          Your questions
-        </BoardLink>}
+        <h2 id="reports-needs-you-title">Needs you</h2>
       </div>
-      {(loading || error) && <ResourceStatus resource={showQuestionsLink ? { ...page, retry } : page}
+      {(loading || error) && <ResourceStatus resource={page}
         label="work that needs you" />}
       {items?.length > 0 && (
         <ul ref={list} role="list">
@@ -544,7 +543,6 @@ function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjec
           keyboardContinuation.current = { button: event.currentTarget, index: items.length, project }
         }
       }} />
-      <OtherProjectRequests count={otherProjectRequestCount} />
     </section>
   )
 }
@@ -628,7 +626,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   const showNeedsYou = Boolean(viewer && !watching)
   const [accessAttempt, checkAccess] = useState(0)
   const [accessFailure, setAccessFailure] = useState(null)
-  const localRequests = useNeedsYou(project, revision, showNeedsYou && !team, accessAttempt)
+  const localRequests = useReportQuestions(project, revision, showNeedsYou && !team, accessAttempt)
   const needsYou = sharedRequests || localRequests
   const filters = {
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
@@ -714,13 +712,10 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
-      {!team && <div className={teamAsks && !watching ? 'report-request-panels' : undefined}>
-        {(showNeedsYou || otherProjectRequestCount > 0) &&
-          <NeedsYouSection page={showNeedsYou ? needsYou : {}} project={project} showQuestionsLink={showNeedsYou}
-            otherProjectRequestCount={otherProjectRequestCount} returnFocus={heading} teamAsks={teamAsks} />}
-        {teamAsks && !watching && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl} />}
-      </div>}
-      {team && <OtherProjectRequests count={otherProjectRequestCount} />}
+      {!team && !watching && (showNeedsYou || teamAsks) &&
+        <ReportRequests page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
+          teamAsks={teamAsks} returnFocus={heading} assigneeControl={assigneeControl} />}
+      <OtherProjectRequests count={otherProjectRequestCount} />
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
