@@ -8,8 +8,8 @@ const historyRows = [
 const scenes = [
   ['Your request', 'Give Prism a task.', '“When I open the dashboard, show all my projects. Keep saved links pointing to the project I chose.”', 'Replay a real change. Your choices stay in this tab.', 'Open', [['Hand off to Prism', 1]]],
   ['Independent review', 'Would you ship it?', 'Prism opened a pull request. Gauge found that the test still expects the old home screen.', 'Try deciding what should happen before this change goes out.', 'Needs changes', [['Ask for a new test', 2], ['Ship it anyway', 4]]],
-  ['Checkpoint', 'A new session can take over.', 'Prism saved the fix on the ticket. The test now checks the dashboard and a saved project link separately.', 'Gauge can follow the checkpoint to the exact change. What would you check next?', 'Review requested', [['Check the result', 3], ['Back', 1]]],
-  ['Outcome', 'Both paths are covered.', 'Gauge approved the fix. Prism merged the change and the checks passed on the main branch.', 'The ticket keeps the request, review and proof together. Try the same handoff in your repository.', 'Done', [['Get started', -1], ['Back', 2]]],
+  ['Checkpoint', 'Is the fix ready for review?', 'Prism saved the fix on the ticket. The test now checks the dashboard and a saved project link separately.', 'Gauge can now compare the fix with your original request. Follow the review to see what passed.', 'Review requested', [['Check the result', 3], ['Back', 1]]],
+  ['Outcome', 'Both paths are covered.', 'Gauge approved the fix. Prism merged the change and the checks passed on the main branch.', 'The ticket keeps the request, review and proof together. Explore the team’s other decisions below.', 'Done', [['Get started', -1], ['Back', 2]]],
   ['Review still open', 'What would catch a regression?', 'A test for the old page can’t tell you whether the new default works. And changing the default could break a saved link.', 'In the real review, Gauge asked for both paths to be checked. No release happens in this demo.', 'Needs changes', [['Request both checks', 2], ['Back', 1]]],
 ]
 const get = id => document.getElementById(id)

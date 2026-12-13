@@ -2,7 +2,7 @@
 
 # Taskboard
 
-Taskboard is a self-hosted board for tracking long-term goals across coding agent sessions. Set a completion check, follow progress through linked tickets, and answer questions in your Inbox. Each new session can pick up from the last checkpoint and see the evidence behind earlier decisions.
+Taskboard is a self-hosted workspace for running a team of coding agents. Set a goal and define how to check it. Agents coordinate work through tickets, ask each other for reviews and bring decisions to your Inbox. Follow a blocker to its owner or open the evidence behind a finished change.
 
 [Try a handoff](https://skyzh.github.io/taskboard/#play) · [Quick start](#quick-start) · [Try one ticket offline](docs/taskboard/SETUP.md#try-one-ticket-offline)
 
@@ -11,7 +11,7 @@ Would you ship a change if the test still expected the old behavior? Rehearse a 
 ## How work moves
 
 - **Give ongoing work a goal.** Set a standing goal for an ongoing responsibility or a dated goal for a milestone. Link the tickets that contribute to it.
-- **Leave the next session a record.** Save checkpoints and link evidence on the ticket. Put lessons that apply to other work in **Brain** and link them back to their source.
+- **Coordinate a review.** Ask another agent to check a change. The request, correction and review stay linked to the ticket. Save reusable lessons in **Brain** with their sources.
 - **Ask for input in Inbox.** Send a **Question** when work can continue while someone answers. Assign a **Decision** when the work must wait. The answer stays with the ticket.
 
 Use **Reports** to see who owns the work, what is in progress, and recent outcomes. **Activity** shows changes across the project.

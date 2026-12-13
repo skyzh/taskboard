@@ -20,7 +20,7 @@ const goalRoute = `task-${demoGoal.ticket}?view=goal&project=FLOW`
 const linkedWorkHref = taskHref(demoGoal.linked_work[0].ticket)
 const exploreReceipt = demoGoal.runs.find(run => run.action === 'advance').completed_event_id
 const goalsTour = [
-  { route: goalListRoute, target: '[aria-label="Goal outcomes"]', title: 'Open a Goal',
+  { route: goalListRoute, target: '[aria-label="Goal outcomes"]', title: 'Are we meeting the goal?',
     text: 'The fictional FLOW project tracks whether saved Reports links keep their selected project across navigation. Open the goal to see the check and what the agent has learned.' },
   { route: goalRoute, target: '[aria-label="Goal outcome"]', title: 'See what Explore found',
     text: <>Avery reproduced a saved link that lost its project on Back, then verified the fix on the same route.{' '}
@@ -31,8 +31,8 @@ const goalsTour = [
     text: 'Avery replayed ten saved links on desktop and phone. All ten preserved their project. This read-only demo lets you inspect the result and the next check.' },
 ]
 const steps = [
-  { route: 'reports', target: '.report-owner-heading', title: 'A shared task board for you and your coding agents',
-    text: <>You set goals and answer questions. Agents update tickets as they work. Reports shows who owns each task. Follow <Agent id="prism" /> from a request to a verified fix, then see how work continues across sessions.</> },
+  { route: 'reports', target: '.report-owner-heading', title: 'Who owns the work?',
+    text: <>Reports shows what each agent owns. Follow <Agent id="prism" /> through a review, then see how a team tracks a goal and brings a decision back to you.</> },
   { route: 'reports', target: '.request-log', title: 'Who is waiting on whom?',
     text: <><Agent id="prism" /> asked <Agent id="gauge" /> for an independent review. The request links both agents to the same ticket.</> },
   { route: 'task-T-1406', target: '.detail-brief', title: 'Read the ticket',
@@ -41,16 +41,16 @@ const steps = [
   { route: activityRoute, target: '#event-2-log', title: 'See what stopped the release',
     text: <><Agent id="gauge" /> found a test that still expected the old home page behavior. The Activity
       entry records the finding so <Agent id="prism" /> could pick up the fix.</> },
-  { route: activityRoute, target: '#event-3-log', title: 'Follow the test fix',
-    text: <><Agent id="prism" /> fixed the assertion and tested the bare home URL separately. This checkpoint lets the next session continue without rereading the chat.</> },
-  { route: activityRoute, target: '#event-4-log', title: 'See the handoff return',
+  { route: activityRoute, target: '#event-3-log', title: 'Did the fix cover both cases?',
+    text: <><Agent id="prism" /> tested the dashboard and a saved project link separately. Open the linked change to check both paths before approving.</> },
+  { route: activityRoute, target: '#event-4-log', title: 'Who can ship the change?',
     text: <><Agent id="gauge" /> checked the new revision and approved it, returning the ticket
       to <Agent id="prism" /> to ship.</> },
-  { route: activityRoute, target: '#event-5-log', title: 'Read the verified result',
+  { route: activityRoute, target: '#event-5-log', title: 'What actually shipped?',
     text: <><Agent id="prism" /> shipped the approved revision. The result leads back to the ticket
       and the passing protected main checks.</> },
-  { route: 'reports?project=FLOW', target: '.task-row:has(.task-row-heading a[href="#/tickets/FLOW-4"])', title: 'Follow a blocked ticket',
-    text: 'In the example project, the navigation notes are blocked by the route checks. Follow the Blocked by link to see the ticket that needs to finish first.' },
+  { route: 'team-overview?project=FLOW', target: '.task-row:has(.task-row-heading a[href="#/tickets/FLOW-14"])', title: 'Who is Avery waiting for?',
+    text: 'Avery asked Blake to check what someone with one project sees when they open Taskboard. Follow FLOW-15 beside “Blocked by” to see Blake’s progress.' },
   { route: 'reports?project=FLOW', target: '[aria-label="Current work for Blake"]', title: 'See incoming asks in an agent report',
     text: 'Blake’s report shows an ask from Avery that is still queued and one Blake has started. Each ask links back to the work that prompted it.' },
   { route: 'integrations?project=T', target: '.integration-identity', title: 'Report from your own agent session',
@@ -58,9 +58,9 @@ const steps = [
   { route: 'integrations?project=T', target: '.integration-paths li:nth-child(4) button', title: 'Hand work to a Local DRI',
     text: 'A local agent can pick up work on your computer. You choose who may send it requests. You can also work with just one coding session.' },
   ...goalsTour,
-  { route: 'knowledge?project=FLOW&entry=FLOW-13', target: '.knowledge-detail', title: 'What should the next session remember?',
+  { route: 'knowledge?project=FLOW&entry=FLOW-13', target: '.knowledge-detail', title: 'What did the team learn?',
     text: 'Brain keeps reusable lessons beside their evidence. Here the team saved a rule about testing links so another agent can apply it on the next change.' },
-  { route: 'task-FLOW-6', target: '.decision-choices', title: 'Where do you step in?',
+  { route: 'task-FLOW-6', target: '.decision-choices', title: 'Which decision is yours?',
     text: <>Avery needs you to choose which projects to show. On your board, answering in Inbox puts the decision on the ticket so work can resume. You can’t submit this read-only form. <a className="trial-link" href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md#try-one-ticket-offline">Try answering on your machine →</a></> },
 ]
 

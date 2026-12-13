@@ -23,7 +23,7 @@ const tourTargets = [
   ['/reports', '.request-log'],
   ['/tickets/T-1406', '.detail-brief'],
   ...[2, 3, 4, 5].map(number => ['/activity?detail=all', `#event-${number}-log`]),
-  ['/reports?project=FLOW', '.task-row:has(.task-row-heading a[href="#/tickets/FLOW-4"])'],
+  ['/team-overview?project=FLOW', '.task-row:has(.task-row-heading a[href="#/tickets/FLOW-14"])'],
   ['/reports?project=FLOW', '[aria-label="Current work for Blake"]'],
   ['/integrations?project=T', '.integration-identity'],
   ['/integrations?project=T', '.integration-paths li:nth-child(4) button'],
