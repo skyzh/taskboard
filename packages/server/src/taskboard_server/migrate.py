@@ -362,6 +362,13 @@ def require_retirements(connection):
         "event_id": ("BIGINT", False), "due_at": ("TEXT", True),
     }
     keys = catalog.get_foreign_keys(table)
+    if connection.dialect.name == "sqlite":
+        # Reflection can omit the actions of inline SQLite references.
+        rows = connection.exec_driver_sql("PRAGMA foreign_key_list(recurring_review_retirements)").mappings()
+        actions = [(row["on_update"], row["on_delete"]) for row in rows]
+    else:
+        actions = [(key["options"].get("onupdate", "NO ACTION"), key["options"].get("ondelete", "NO ACTION"))
+                   for key in keys]
     targets = {(tuple(key["constrained_columns"]), key["referred_table"], tuple(key["referred_columns"]))
                for key in keys if key["referred_schema"] in (None, catalog.default_schema_name)}
     expected_targets = {
@@ -371,6 +378,7 @@ def require_retirements(connection):
         (("definition_id", "due_at"), "recurring_occurrences", ("definition_id", "due_at")),
     }
     if (columns != expected_columns or len(keys) != len(expected_targets) or targets != expected_targets
+            or any(pair != ("NO ACTION", "NO ACTION") for pair in actions)
             or catalog.get_pk_constraint(table)["constrained_columns"] != ["definition_id"]
             or [key["column_names"] for key in catalog.get_unique_constraints(table)] != [["event_id"]]
             or any(index["unique"] for index in catalog.get_indexes(table) if not index.get("duplicates_constraint"))):

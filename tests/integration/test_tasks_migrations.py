@@ -680,17 +680,28 @@ def replay_retirements(test, board, restart, engine):
     migrate(engine, apply=True)
     test.assertEqual(history(), [])
     restart(schema_startup="validate-only")
-    with engine.begin() as connection:
-        connection.exec_driver_sql(f"DROP TABLE {table}")
-        ddl, create_index = migrations.RETIREMENT_SCHEMA
-        connection.exec_driver_sql(ddl.replace(" REFERENCES events (id)", ""))
-        connection.exec_driver_sql(create_index)
-    with test.assertRaisesRegex(ValueError, "intact recurring_review_retirements"):
-        restart()
-    with engine.begin() as connection:
-        connection.exec_driver_sql(f"DROP TABLE {table}")
-        connection.exec_driver_sql(ddl)
-        connection.exec_driver_sql(create_index)
+    ddl, create_index = migrations.RETIREMENT_SCHEMA
+
+    def replace_table(statement):
+        with engine.begin() as connection:
+            connection.exec_driver_sql(f"DROP TABLE {table}")
+            connection.exec_driver_sql(statement)
+            connection.exec_driver_sql(create_index)
+
+    event = "REFERENCES events (id)"
+    occurrence = "REFERENCES recurring_occurrences (definition_id, due_at)"
+    for damaged in (
+        ddl.replace(event, ""),
+        ddl.replace(event, event + " ON DELETE CASCADE"),
+        ddl.replace(occurrence, occurrence + " ON UPDATE CASCADE"),
+    ):
+        replace_table(damaged)
+        for policy in ("auto", "validate-only"):
+            with test.assertRaisesRegex(ValueError, "intact recurring_review_retirements"):
+                restart(schema_startup=policy)
+        with test.assertRaisesRegex(ValueError, "intact recurring_review_retirements"):
+            migrate(engine, apply=True)
+    replace_table(ddl)
 
     app = restart()
     owner, _ = board.login(app, "Avery")
