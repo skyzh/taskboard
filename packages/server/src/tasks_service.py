@@ -6699,12 +6699,18 @@ def create_app(
         entry = text(args, "entry", optional=True, maximum=28)
         before = integer(args["before"], "before") if "before" in args else None
         after = integer(args["after"], "after") if "after" in args else 0
+        progressive = args.get("progressive") == "true"
+        # Leave room for a full batch and the lookahead row.
+        max_cursor = 2**63 - 2 - knowledge_relationships.GLOBAL_KNOWLEDGE_LIMIT
+        offset = integer(args["cursor"], "cursor", maximum=max_cursor) if "cursor" in args else 0
+        if (progressive and (entry or before or after)) or (offset and not progressive):
+            raise RequestError("Use progressive=true with only the Global graph cursor.")
         if (entry and before) or (after and not entry):
             raise RequestError("Use the cursor for the current graph view.")
         with tasks_storage.read(db()) as connection:
             rows = query(connection).maintained_decision_rows(
                 project=project, entry=task_number(entry) if entry else None, before=before,
-                limit=1 if entry else knowledge_relationships.GLOBAL_KNOWLEDGE_LIMIT, active_only=True,
+                limit=1 if entry else offset + knowledge_relationships.GLOBAL_KNOWLEDGE_LIMIT, active_only=True,
             )
             if entry:
                 if not rows:
@@ -6712,6 +6718,10 @@ def create_app(
                 graph = knowledge_relationships.relationships(
                     connection, rows[0], base, actor_key(), project=project, after=after, active_only=True,
                     public_reader=actor is None,
+                )
+            elif progressive:
+                graph = knowledge_relationships.progressive_graph(
+                    connection, rows, base, actor_key(), project=project, public_reader=actor is None, offset=offset,
                 )
             else:
                 graph = knowledge_relationships.global_relationships(

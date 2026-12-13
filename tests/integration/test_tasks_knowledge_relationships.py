@@ -386,3 +386,60 @@ class KnowledgeRelationshipsTest(BackendTestCase):
         self.assertTrue(capped["truncated"])
         self.assertEqual(capped["nodes"], graph["nodes"])
         self.assertEqual(capped["edges"], [{"from": first, "to": center, "type": "source"}])
+
+    def test_progressive_graph_finishes_ticket_overflow_and_cross_batch_links(self):
+        center = self.entry("First")
+        tickets = [self.ticket(f"Linked work {n}") for n in range(61)]
+        private = self.ticket("Hidden work", "LAB")
+        hidden = self.entry("Restricted Knowledge", "LAB")
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            for key in tickets + [private, hidden]:
+                watches.link_reference(db, projects.resolve(db, key), f"{ORIGIN}{BASE}/knowledge/{center}", "Saved")
+            watches.link_reference(db, projects.resolve(db, tickets[0]), f"{ORIGIN}{BASE}/tickets/{tickets[-1]}", "Work")
+
+        def collect(viewer, project, sizes):
+            params = {"progressive": "true", **({"project": project} if project else {})}
+            nodes, edges = [], []
+            for index, size in enumerate(sizes):
+                graph = self.board.call(viewer, "/api/v1/knowledge/graph", query_string=params).json
+                self.assertEqual(len(graph["nodes"]), size)
+                fresh = {item["id"] for item in graph["nodes"]}
+                self.assertTrue(fresh.isdisjoint(nodes))
+                nodes.extend(item["id"] for item in graph["nodes"])
+                for edge in graph["edges"]:
+                    pair = {edge["from"], edge["to"]}
+                    self.assertTrue(pair.issubset(nodes) and pair & fresh)
+                    edges.append((edge["from"], edge["to"], edge["type"]))
+                self.assertEqual(graph["truncated"], index + 1 < len(sizes))
+                if graph["truncated"]:
+                    params["cursor"] = graph["next_cursor"]
+                else:
+                    self.assertNotIn("next_cursor", graph)
+            self.assertEqual(len(set(edges)), len(edges))
+            self.assertIn((tickets[0], tickets[-1], "source"), edges)
+            self.assertIn((tickets[-1], center, "source"), edges)
+            return nodes, edges
+
+        legacy = self.global_graph(self.viewer, "T").json
+        self.assertTrue(legacy["truncated"])
+        self.assertNotIn("next_before", legacy)
+        nodes, edges = collect(self.viewer, "T", [60, 2])
+        self.assertEqual(nodes, [center, *tickets])
+        self.assertEqual(len(edges), 62)
+        self.board.action(self.owner, "knowledge-stage", {"id": center, "source": tickets[-1]})
+        self.board.action(self.owner, "save-relationship", {
+            "id": tickets[-1], "target_id": center, "kind": "supported_by",
+        })
+        entries = [self.entry(f"Other {n}") for n in range(59)]
+        newest = self.entry("Newest", brief=f"See {center} and {private}.")
+        with patch.object(relationships, "QUERY_BATCH", 23):
+            nodes, edges = collect(self.viewer, None, [60, 60, 2])
+        self.assertEqual(nodes, [newest, *reversed(entries), center, *tickets])
+        self.assertIn((newest, center, "related"), edges)
+        self.assertIn((tickets[-1], center, "stage"), edges)
+        self.assertIn((tickets[-1], center, "supported_by"), edges)
+        self.assertEqual(collect(self.app.test_client(), None, [60, 60, 2]), (nodes, edges))
+        self.assertIn(private, collect(self.owner, None, [60, 60, 4])[0])
+        for query in ("cursor=60", "progressive=true&cursor=-1", "progressive=true&before=2",
+                      f"progressive=true&cursor={2**63 - 61}", f"progressive=true&entry={center}"):
+            self.board.call(self.viewer, "/api/v1/knowledge/graph?" + query, status=400)
