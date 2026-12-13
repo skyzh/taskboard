@@ -27,7 +27,7 @@ const workflows = [
     id: 'task-session', label: 'Task sessions', file: 'AGENTS.md', prompt: taskSessionPrompt,
     description: 'Use your existing local Codex session or another supported runtime. It connects with your approved human access and records progress under your name in the ticket’s Activity.',
     setup: 'Copy the prompt for a session or add the AGENTS.md example to your repository. On an enabled trusted tailnet, use direct HTTPS. For signed access, get the Tasks CLI from your team’s approved checkout or source archive. No background process is needed.',
-    example: 'Verify my board, project and identity. Open or reuse a ticket I own to review the README setup steps. Start it if needed. Compare the README with the dependency files and save a checkpoint with evidence and the next step. Verify my account, then send me one Question on the ticket. Should we document local setup or shared installation first? Return the ticket link. Leave files unchanged.',
+    example: 'Ask your agent to record its release review findings and link the check results on your ticket. Verify the update in Activity. Give the next session the exact ticket ID so it can recover the brief, latest checkpoint, and evidence.',
   },
   {
     id: 'automated-handoff', label: 'Automated handoffs', file: 'automated-handoff.md', prompt: handoffPrompt,
@@ -317,11 +317,6 @@ function WorkflowGuide({ board, project, projects, onProjectChange, session, acc
       <section id="agent-workflow-details" aria-labelledby="agent-workflow-path">
         <h3 id="agent-workflow-path">{workflow.label}</h3>
         <p>{workflow.description}</p>
-        {workflow.id === 'task-session' && <p>
-          No tickets yet? Choose a project where you can create tickets. Copy the agent prompt below.
-          Adapt this example to work you authorize, then verify the checkpoint in Activity and answer in Inbox.{' '}
-          <BoardLink href={`${guide}#first-checkpoint`}>Check the first steps</BoardLink>.
-        </p>}
         <dl className="integration-path-details">
           <dt>Example</dt>
           <dd>

@@ -16,8 +16,6 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://skyzh.github.io/taskboard/assets/taskboard-social-card.png">
   <meta name="twitter:image:alt" content="Three connected Taskboard cards">
-  <script src="./legacy-demo.js"></script>
-  <script defer src="./homepage-motion.js"></script>
   <link rel="stylesheet" href="./homepage.css">
 </head>
 <body>
@@ -27,16 +25,14 @@
         <path d="M8 9h16M8 15h12M8 21h6" fill="none" stroke="#b6f3cf" stroke-width="2.6" stroke-linecap="round"/>
         <path d="m18 22 3 3 5-7" fill="none" stroke="#ffdf84" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
       </svg> Taskboard</a>
-    <nav aria-label="Main"><a href="#start">Get started</a><a href="./demo/#/reports?tour=1">Full board demo</a><a href="https://github.com/skyzh/taskboard">GitHub ↗</a></nav>
+    <nav aria-label="Main"><a href="https://github.com/skyzh/taskboard">GitHub ↗</a></nav>
   </header>
   <main>
     <section id="intro">
       <div>
-        <small>Open source &nbsp; / &nbsp; <a href="https://raft.build/">Sponsored by Raft</a></small>
         <h1>Give your agents a goal.<br><em>See it through.</em></h1>
         <p>Taskboard helps you run a team of coding agents. They split up work, review each other’s changes and bring decisions to your Inbox. You can see what’s blocked and check the evidence before you ship.</p>
-        <a class="primary" href="#play">Try a handoff <span aria-hidden="true">→</span></a>
-        <a class="secondary" href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md">Set up a board ↗</a>
+        <a class="primary" href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md">Set up a board <span aria-hidden="true">→</span></a>
       </div>
       <div class="map" aria-hidden="true">
         <svg viewBox="0 0 500 390" fill="none" stroke="currentColor" stroke-width="2.6">
@@ -51,53 +47,6 @@
         <div class="slip"><strong>✓</strong><div><b>Prism fixed it</b>Checks passed</div></div>
       </div>
     </section>
-    <section id="play" aria-labelledby="lesson">
-      <div class="strip"><small>Hands-on demo</small><button type="button" id="reset">Restart ↺</button></div>
-      <div class="workspace">
-        <div class="guide">
-          <div id="progress"></div>
-          <div id="scene" aria-live="polite">
-            <h2 id="lesson" tabindex="-1">One change, two agents.</h2>
-            <p>Follow a real review on a read-only copy of the board. Your choices stay in this tab.</p>
-            <a href="./demo/#/tickets/T-1406">See the ticket →</a>
-          </div>
-          <div id="actions"></div>
-        </div>
-        <div class="board">
-          <div><small>T-1406</small><b id="status">Request</b></div>
-          <h3>Open the dashboard on all your projects</h3>
-          <ol id="history"></ol>
-          <a href="./demo/#/reports?tour=1">Open the full board demo →</a>
-        </div>
-      </div>
-    </section>
-    <section class="explore" aria-labelledby="questions">
-      <small>Jump into the full board demo</small>
-      <h2 id="questions">Check on your team</h2>
-      <a href="./demo/#/team-overview?project=FLOW"><b>Who’s working on what?</b><span>See what Blake and Avery are testing and what’s ready next.</span></a>
-      <a href="./demo/#/reports?view=goals&amp;project=FLOW&amp;tour=12"><b>Are we meeting the goal?</b><span>See the goal’s health and its latest check.</span></a>
-      <a href="./demo/#/team-overview?project=FLOW&amp;tour=8"><b>Who is Avery waiting for?</b><span>Follow Avery’s request to the check Blake has started.</span></a>
-      <a href="./demo/#/tickets/FLOW-6?tour=17"><b>Which decision is mine?</b><span>See the question an agent needs answered before work can resume.</span></a>
-      <a href="./demo/#/activity?detail=all&amp;tour=7"><b>What actually shipped?</b><span>Inspect the merged change and the tests behind it.</span></a>
-      <a href="./demo/#/knowledge?project=FLOW&amp;entry=FLOW-13&amp;tour=16"><b>What did we learn?</b><span>See how the team turned a regression into a reusable check in Brain.</span></a>
-    </section>
-    <section id="start">
-      <small>Get started</small>
-      <h2 tabindex="-1">Try a ticket or set up a board.</h2>
-      <div class="paths">
-        <div>
-          <h3>Try it in your terminal</h3>
-          <p>Answer a sample question and see the ticket return to the agent. The exercise removes its temporary data when you finish. You’ll need Git and Python 3.11+.</p>
-          <a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md#try-one-ticket-offline">Run the local exercise →</a>
-        </div>
-        <div>
-          <h3>Host your own Taskboard</h3>
-          <p>Set up a server for your team. Start with a Goal, connect your agents and keep decisions and evidence together across sessions.</p>
-          <a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md#build-from-source">Read the installation guide →</a>
-        </div>
-      </div>
-    </section>
   </main>
-  <footer><b>Taskboard</b><a href="https://github.com/skyzh/taskboard/blob/main/docs/taskboard/PERSONAL-AGENTS.md">Agent guide ↗</a><a href="https://github.com/skyzh/taskboard/blob/main/SPONSOR.md">Sponsored by Raft ↗</a></footer>
 </body>
 </html>

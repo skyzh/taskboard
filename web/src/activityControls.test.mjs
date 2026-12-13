@@ -347,6 +347,9 @@ test('Brain setup requires project administration while proposal reads remain av
   try {
     const authoring = /Record Checkpoint|Withdraw proposal|Apply proposal|Apply settled proposals|>Archive<\/button>/
     const writer = render([ops, unrelated])
+    assert.match(writer, /Global graph/)
+    assert.match(writer, /aria-label="Graph view"/)
+    assert.doesNotMatch(render([ops], { preview: true }), /Global graph|aria-label="Graph view"/)
     assert.match(writer, /Review proposal from OPS-4/)
     assert.doesNotMatch(writer, /Manage Knowledge|Manage knowledge entry|New knowledge entry|Change maintenance DRI|File in a Knowledge area/)
     assert.doesNotMatch(writer, authoring)
@@ -402,6 +405,7 @@ test('the public Brain detail reuses record links, relationships, activity and v
   try {
     const current = renderToStaticMarkup(React.createElement(Knowledge, props))
     assert.match(current, /Global graph/)
+    assert.match(current, /aria-label="Graph view"/)
     assert.match(current, /Maintenance DRI <strong>River<\/strong>/)
     assert.match(current, /Procedure updated/)
     assert.match(current, /history=all/)
@@ -5405,6 +5409,18 @@ test('Team briefing preserves scoped ordering, answer links, ties and separate w
     const card = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })).split('briefing-more')[0]
     assert.match(card, /1 working.*Needs you · 1.*decision-request=3.*Ship now.*Rank 1 · Tied.*T-10.*T-2.*#event-42-log.*Verify the build/)
     assert.doesNotMatch(card, /Replay|Check the diff/)
+    data.handoffs.push({ ...data.handoffs[0], goal_ticket: 'T-11', rank: 2, title: 'Second assignment',
+      ticket: 'T-23', event_id: 99, at: '2026-12-13T10:00:00Z' })
+    const ranked = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' }))
+    assert.match(ranked, /T-10.*T-11.*Second assignment.*Latest activity.*#event-99-log/)
+    assert.doesNotMatch(ranked, /Previous handoff|Next handoff/)
+    Object.assign(data.handoffs[0], { owner: 'Avery', next_step: 'The peer result is ready for acknowledgment.' })
+    data.handoffs[1].next_step = 'Waiting for a decision'
+    const actions = renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })).split('briefing-more')[0]
+    assert.match(actions, /Avery to acknowledge T-55.*Decision needed/)
+    assert.doesNotMatch(actions, /Waiting for|None reported/)
+    data.handoffs[1].next_step = null
+    assert.match(renderToStaticMarkup(React.createElement(TeamBriefing, { project: 'T' })), /Next<\/strong> Unknown/)
     data.handoffs = []
     assert.match(html, /#task-T-90\?decision-scope=T&amp;decision-request=3/)
     assert.match(html, /#task-T-2\?attention-request=4&amp;decision-scope=T/)

@@ -6,8 +6,17 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
-- **December 12, 18:00–24:00 UTC · First visit.** After Pages publishes, rehearse a code review on a simplified ticket, then open the full tour. The choices stay in your browser. The homepage offers a temporary terminal trial and a separate installation guide. Existing full tour links still work. After the board update, new users can open Integrations → Task sessions and follow the [first checkpoint](PERSONAL-AGENTS.md#first-checkpoint) on an empty project. Existing connections and schedules stay unchanged.
+- **December 13 · Homepage.** The public landing page links directly to setup. During the demo redesign, existing demo links return to the homepage. Self-hosted boards are unchanged.
+
+- **December 13, 00:00–06:00 UTC · Urgent work.** After updating the server and refreshing the Taskboard skill, compare Ready pickup, Next action, Stalled follow-up and End task with your saved guidance. Project and board overrides stay in place. Follow the [upgrade checks and optional daily Goal](SETUP.md#carry-urgent-work-through-verification). No new timer or notification is enabled.
+
 - **December 13, 00:00–06:00 UTC · Frontend review.** Before opening the next frontend PR, authors and reviewers should refresh any local copy of the [development skill](../../skills/taskboard-development/SKILL.md) and check that it links to the [Playwright critique](../../CONTRIBUTING.md#critique-the-rendered-interface). Authors record phone and desktop findings in the [PR template](../../.github/pull_request_template.md). Reviewers inspect the captures and [verify fixes](AGENT-STARTUP.md#review-an-exact-revision) before approval.
+
+- **December 13, 00:00–06:00 UTC · Delivery diagnostics.** The independent timer now collects diagnostic ticket IDs once per project scan. Before re-enabling a paused project, verify the query plan on the deployed schema and compare tick duration and write availability with diagnostics off.
+
+- **December 13, 00:00–06:00 UTC · Expired Online trials.** After the [managed sender update](NOTIFICATION-LOG.md), confirm an ordinary Online receipt and signed Start. Remove expired trial settings at the next planned update. Preserve pending journals.
+
+- **December 13, 00:00–06:00 UTC · Global Knowledge graph.** Clients can request `GET /api/v1/knowledge/graph?progressive=true` and append each batch of up to 60 nodes and its edges. While `truncated` is true, pass `next_cursor` as `cursor` with the same project and viewer. Restart on scope changes or refresh. Existing graph requests stay compatible.
 
 - **December 12, 18:00–24:00 UTC · Private trial.** From an updated checkout, [try one ticket offline](SETUP.md#try-one-ticket-offline). Choose an answer and verify that the agent receives a Ready ticket. Existing boards and clients need no changes.
 
@@ -55,7 +64,9 @@ Update this log at each development handoff with the verified result, any open i
 
 - **Worker start receipts.** Check the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations need the configured upgrade to 0014. Existing worker launches and receipts require no changes.
 
-- **Ticket note snapshots.** The [rollback check](operators/DATABASE-MIGRATIONS.md) preserves saved note digests and stops startup if a database marked as upgraded has lost its snapshot table.
+- **Attention request rollback.** The [compatible reader](operators/DATABASE-MIGRATIONS.md) still targets 0017. Check that it preserves the 0018 receipt and legacy requests on a disposable copy before rolling out the writer.
+
+- **Ticket note snapshots.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations must upgrade to 0017. The migration preserves existing note digests and stops if the table has an incompatible definition.
 
 - **Indexes for tags, worker runs and peer requests.** Verify the [rollback build](operators/DATABASE-MIGRATIONS.md) before upgrading. Validate-only installations must upgrade to 0016. Existing tags, runs and requests need no changes.
 
@@ -315,6 +326,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 ### Other changes
 
 - **December 13, 00:00–06:00 UTC · Navigation and outcomes.** Hovering over navigation links keeps the text weight steady. Keyboard focus and the current page remain emphasized. In Outcomes, “Peer request for” links to the ticket that requested the work.
+
+- **December 13, 00:00–06:00 UTC · Brain graphs.** Open **Global graph** from Brain or **Graph view** on an entry without changing Settings. These views use the same project access as before. The browser preference has been removed. Global graph draws the first 60 nodes and loads the rest into the same graph. Tab through nodes to see their titles and press Enter to open a record. Zoom in for more labels, or use Fit to see the whole graph. If loading stops, choose Retry to continue.
 
 - **December 12, 18:00–24:00 UTC · Team handoffs.** Give each open Goal one tag from `team-rank-1` through `team-rank-5` and link its work in the Goal. The briefing follows open links, keeps equal ranks tied and advances when work closes. Needs you is specific to the signed viewer. A recent worker reading and a recent ticket event provide separate evidence.
 

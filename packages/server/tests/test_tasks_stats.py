@@ -29,6 +29,7 @@ class StatsTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         for statement in tasks_core.SCHEMA:
             self.db.execute(statement)
+        self.db.execute(tasks_core.TASKNOTE_SCHEMA)
         for statement in tasks_peer_asks.SCHEMA:
             self.db.execute(statement)
         tasks_profiles.ensure_principals(self.db)

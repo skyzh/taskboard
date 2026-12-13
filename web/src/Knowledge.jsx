@@ -516,16 +516,14 @@ function KnowledgeFullView({ item, project, projects, revision, onClose, childre
     dialog.current.scrollTop = 0
   }
 
-  const rememberGraphLink = useCallback((event, cursors, selection) => {
+  const rememberGraphLink = useCallback((event, selection) => {
     if (event.defaultPrevented || event.button !== 0
       || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const link = event.currentTarget
     saveKnowledgeView({ link: {
       node: link.dataset.graphNode,
-      cursors,
       ...selection,
       dialogScroll: dialog.current.scrollTop,
-      listScroll: link.closest('ul').scrollTop,
     } })
   }, [])
 
@@ -649,7 +647,7 @@ export default function Knowledge({ session, verified, publicRead, revision, pro
     <section className={`knowledge${showDetail ? ' has-detail' : ''}`} aria-labelledby="knowledge">
       <div className="page-heading">
         <h1 id="knowledge" tabIndex={-1}>Brain</h1>
-        {browseTree && <GlobalKnowledgeGraph project={project} alwaysAvailable={publicRead} />}
+        {browseTree && <GlobalKnowledgeGraph project={project} />}
       </div>
       {readable ? <div className="knowledge-layout">
         <aside className="knowledge-browser" aria-label="Knowledge navigation">

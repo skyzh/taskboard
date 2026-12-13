@@ -63,6 +63,8 @@ def scan_time(db, owner, status):
 def candidates(db, project, settings, now, at):
     from tasks_queries import INBOX_READY_CLAIM_FILTER, RUNNING
 
+    # Collect diagnostic IDs once. A correlated lookup can scan every add event
+    # for each project ticket before SQLite filters by current state.
     sql = ledger.current_tasks_sql(db) + f"""
         JOIN board_principals p ON p.ledger_key = tasks.dri AND p.kind = 'agent'
         WHERE tasks.project_prefix = ? AND events.state IN ('ready', 'in_progress')
@@ -72,8 +74,11 @@ def candidates(db, project, settings, now, at):
           AND NOT EXISTS (SELECT 1 FROM cue_pauses WHERE task_id = tasks.id AND owner = tasks.dri AND until_at > ?)
           AND NOT EXISTS (SELECT 1 FROM stalled_cue_acknowledgments
                           WHERE task_id = tasks.id AND owner = tasks.dri AND source_event_id = events.id)
-          AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = tasks.id AND e.action = 'add'
-                          AND json_extract(e.context, '$.diagnostic_project') IS NOT NULL)
+          AND tasks.id NOT IN (
+              SELECT e.task_id FROM events e
+              WHERE e.action = 'add' AND e.task_id IS NOT NULL
+                AND json_extract(e.context, '$.diagnostic_project') IS NOT NULL
+          )
           AND {INBOX_READY_CLAIM_FILTER}
         ORDER BY events.id"""
     selected = None if settings.get("agent_scope", "all") == "all" else set(settings.get("selected_agents", []))

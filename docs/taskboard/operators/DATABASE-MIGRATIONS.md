@@ -155,12 +155,30 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
-Before deploying `0017_tasknote_snapshots`, verify the rollback build on
-a disposable copy. This build still targets 0016. Automatic startup,
-validate-only startup and explicit upgrade must preserve the 0017 receipt
-and saved digests. The table requires a primary key on `task_id` referencing
-`tasks(id)` and a non-null text digest. A missing table must stop startup
-before preparation can recreate it empty.
+The rollback build still targets `0017_tasknote_snapshots`. It can also
+read a ledger stamped `0018_attention_indexes` if the 0017 schema is intact,
+`attention_requests.request_key` accepts nullable text and both indexes match.
+The recipient index covers `(recipient, id)`. The unique request index covers
+`(task_id, sender, request_key)`. A missing or incompatible index stops
+startup before legacy preparation can recreate it.
+
+Before deploying an 0018 writer, rehearse automatic startup, validate-only
+startup and explicit upgrade on a disposable copy. Confirm the 0018 receipt
+and existing requests with null keys survive. This build cannot install 0018.
+Retain the pre-upgrade backup for older builds.
+
+Revision `0017_tasknote_snapshots` installs the ticket note snapshot table
+on SQLite and PostgreSQL. It adopts an existing table without rewriting
+digests. The table requires a primary key on `task_id` referencing the
+ledger’s `tasks(id)` and a non-null text `digest`. If the definition differs,
+the upgrade stops. If a ledger already stamped 0017 loses the table,
+startup stops to avoid replacing the saved digests with an empty table.
+Validate-only installations must run the configured upgrade before startup.
+
+Before deploying 0017, verify that the rollback build targeting 0016
+preserves the 0017 receipt and saved digests on a disposable upgraded
+copy through automatic startup, validate-only startup and explicit
+upgrade. Older builds that reject the receipt require the pre-upgrade backup.
 
 Revision `0016_core_indexes` installs or adopts three ordinary indexes on
 SQLite and PostgreSQL, replacing their startup creation. It requires

@@ -23,7 +23,7 @@ const tourTargets = [
   ['/reports', '.request-log'],
   ['/tickets/T-1406', '.detail-brief'],
   ...[2, 3, 4, 5].map(number => ['/activity?detail=all', `#event-${number}-log`]),
-  ['/team-overview?project=FLOW', '.task-row:has(.task-row-heading a[href="#/tickets/FLOW-14"])'],
+  ['/reports?project=FLOW', '.task-row:has(.task-row-heading a[href="#/tickets/FLOW-4"])'],
   ['/reports?project=FLOW', '[aria-label="Current work for Blake"]'],
   ['/integrations?project=T', '.integration-identity'],
   ['/integrations?project=T', '.integration-paths li:nth-child(4) button'],
@@ -31,8 +31,6 @@ const tourTargets = [
   ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal outcome"]'],
   ['/tickets/FLOW-16?view=goal&project=FLOW', '.record-relationship-list > li:has(> a[href="#/tickets/FLOW-10"])'],
   ['/tickets/FLOW-16?view=goal&project=FLOW', '[aria-label="Goal review history"]'],
-  ['/knowledge/FLOW-13?project=FLOW', '.knowledge-detail'],
-  ['/tickets/FLOW-6', '.decision-choices'],
 ]
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',

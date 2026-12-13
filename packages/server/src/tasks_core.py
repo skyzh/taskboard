@@ -189,7 +189,6 @@ SCHEMA = (
         PRIMARY KEY (task_id, tag)
     )
     """,
-    TASKNOTE_SCHEMA,
 ) + watches.SCHEMA + workers.SCHEMA + tasks_recurring.SCHEMA + peer_asks.SCHEMA
 CURRENT_TASKS = """
     SELECT tasks.id, tasks.title, {dri} AS dri, tasks.brief, {priority} AS priority, {eta} AS eta,
@@ -2758,6 +2757,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
     historical_activity.ensure_schema(db, versioned=versioned)
     if not versioned:
+        db.execute(TASKNOTE_SCHEMA)
         db.execute(WORKER_START_RECEIPT_INDEX)
     columns = task_columns(db)
     if "priority" not in columns:

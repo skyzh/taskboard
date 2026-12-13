@@ -2,10 +2,11 @@
 
 ## Try one ticket offline
 
-You need Git and Python 3.11 or later with SQLite. Run these commands in a directory without an existing `taskboard` folder. The checkout stays on disk. If you already have the source, run just the Python command from the repository root. No package installation or sign-in is needed.
+From a source checkout with Python 3.11 or later and SQLite, run this
+command in the repository root. No package installation or sign-in is needed.
 
 ```sh
-git clone --depth 1 https://github.com/skyzh/taskboard && cd taskboard && python3 -I -B -S tools/try_taskboard.py
+python3 -I -B -S tools/try_taskboard.py
 ```
 
 A scripted agent starts a ticket about an empty list and records a checkpoint.
@@ -38,6 +39,46 @@ Include a [daily Waiting and Parked review](AGENT-STARTUP.md#set-up-a-waiting-an
 in owner setup. Reuse a review that already covers the owner's queue. For
 Parked work with 24 hours without substantive progress, identify what can move
 now or record who can clear the current blocker.
+
+## Carry urgent work through verification
+
+Use this procedure on a standalone board or with a team. It works without
+Raft, a recurring timer or a project override.
+
+1. At pickup, name the owner, the result the affected person should see and
+   the evidence you will collect next. Record the request time and first
+   action even if nobody marked the ticket High.
+2. At the first blocker, continue safe independent work. Record who can
+   unblock the rest, what would prove it and when you will check. Save and
+   verify the revisit on the ticket or in your own calendar. If the same
+   blocker remains at that check, try a different route or escalate to
+   someone authorized to act. Explain what changed before parking again.
+3. Verify the result for the affected person. A healthy sender can still
+   miss one recipient. Check their delivery and pickup evidence. If either
+   is missing, keep the outcome open and record the next check.
+
+On a standalone installation, keep these steps with your ticket instructions.
+On a fresh shared project, read the defaults with the CLI command
+`tasks --shared field-guidance --project PROJECT` or the MCP tool
+`taskboard_field_guidance(project="PROJECT")`. Replace
+`PROJECT` with your project prefix. On upgrade, update the server and
+installed Taskboard skill, then compare Ready pickup, Next action, Stalled
+follow-up and End task with your saved copy.
+Keep custom board and project prompts. Have their owner merge any missing
+steps deliberately and verify the result through the same client.
+
+### Optional daily Goal
+
+Reuse an existing review or copy this into a standing Goal. Choose your own
+review time and response targets. For example, aim for pickup within 15
+minutes and intervene after 30 minutes without progress.
+
+> Review urgent requests daily, including those without a High flag. From
+> each request measure time to a named owner, first action, first useful
+> result and verified user outcome. Report the number still open and the
+> oldest unresolved age. Count missed interventions against our targets.
+> For each miss link the source, name the owner and corrective action, and
+> set a check to verify the fix.
 
 ## Choose the setup
 

@@ -2,25 +2,23 @@
 :root{--ink:#102f29;--mint:#b6f3cf;--line:#c8d1c5;--paper:#faf9f1;color:var(--ink);background:var(--paper);font:17px/1.52 system-ui,sans-serif}
 body{max-width:1320px;margin:auto;padding:0 5%}
 a{color:inherit;text-underline-offset:4px}
-header,nav,footer,.brand,.strip,.board>div,.slip{display:flex;align-items:center;gap:1.6rem}
-header,.strip,.board>div{justify-content:space-between}
-header,footer{padding:24px 0;font-size:.91rem;font-weight:560}
+header,nav,.brand,.slip{display:flex;align-items:center;gap:1.6rem}
+header{justify-content:space-between}
+header{padding:24px 0;font-size:.91rem;font-weight:560}
 header{border-bottom:1px solid var(--line)}
 nav a,.brand,.primary{text-decoration:none}
 nav a:hover,.brand:hover{text-decoration:underline}
 .brand{font-size:1.24rem;gap:9px;letter-spacing:-1px;font-weight:800}
 .slip strong{display:grid;place-items:center;border-radius:9px;background:var(--ink);color:var(--mint);width:32px;height:32px}
 #intro{display:grid;grid-template-columns:1.16fr 1fr;gap:4%;padding:6vw 0;align-items:center}
-small,#progress{font:600 .75rem/1.6 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
-h1,h2,h3{margin:18px 0;text-wrap:balance;line-height:1.04;letter-spacing:-.055em}
+h1{margin:18px 0;text-wrap:balance;line-height:1.04;letter-spacing:-.055em}
 h1{font-size:clamp(48px,6.2vw,88px)}
 em{font-family:Georgia,serif;font-weight:400;color:#187353}
 p{color:#435953;max-width:48ch;margin:18px 0 28px}
 #intro p{font-size:1.1rem}
-button,.primary,.secondary{display:inline-flex;align-items:center;justify-content:center;gap:16px;cursor:pointer;color:inherit;background:transparent;border:none;font:650 .92rem/1.35 system-ui;padding:12px 0}
+.primary{display:inline-flex;align-items:center;justify-content:center;gap:16px;cursor:pointer;color:inherit;background:transparent;border:none;font:650 .92rem/1.35 system-ui;padding:12px 0}
 .primary{padding:15px 21px;border-radius:11px;background:var(--ink);color:white}
 .primary:hover{background:#1e6952}
-.secondary{margin-left:20px}
 .map{position:relative;aspect-ratio:500/390;background:radial-gradient(#a0bfae .9px,transparent 1px) center/16px 16px;mask-image:linear-gradient(90deg,transparent,black 6%,black 94%,transparent)}
 .map svg{width:100%;display:block}
 .slip{position:absolute;line-height:1.4;gap:10px;font-size:clamp(13px,1.1vw,17px);padding:3% 4%;border:2px solid;border-radius:14px;box-shadow:3px 4px var(--ink);background:white}
@@ -37,81 +35,14 @@ button,.primary,.secondary{display:inline-flex;align-items:center;justify-conten
 }
 @keyframes route{to{stroke-dashoffset:-52}}
 @keyframes lift{0%,60%,100%{translate:0}30%{translate:0 -9px}}
-#play{background:var(--ink);color:white;padding:0 22px 22px;border-radius:24px;scroll-margin:12px}
-.strip{min-height:63px;color:var(--mint);padding:0 9px}
-.workspace{display:grid;grid-template-columns:45% 55%}
-.guide{padding:40px 8% 24px 3%}
-#progress{color:#ffdf84}
-h2{font-size:clamp(32px,3vw,46px)}
-#lesson:focus{outline:none}
-.guide p{color:#e2eee8}
-.guide .primary{background:var(--mint);color:var(--ink)}
-.guide button:hover,.strip button:hover{text-decoration:underline}
-#actions{display:grid;justify-items:start}
-.board{min-width:0;border-radius:14px;overflow:hidden;background:white;color:var(--ink)}
-.board>div{font-size:.82rem;padding:14px 16px;border-bottom:1px solid var(--line)}
-#start{padding:90px 0}
-h3{font-size:1.35rem;margin:0;letter-spacing:-.03em}
-footer{border-top:1px solid var(--line);flex-wrap:wrap}
-footer b{margin-right:auto}
-@media(max-width:900px){
- .workspace{grid-template-columns:1fr}
- .guide{padding:16px 5px 26px}
- .guide p{max-width:60ch}
- #actions{display:flex;flex-wrap:wrap;gap:12px}
- #intro{grid-template-columns:1fr;padding:45px 0 25px}
- .map{width:min(100%,450px);margin:auto}
- #intro{gap:16px}
-}
-@media(max-width:600px){
- :root{font-size:16px}
- header,nav,footer,.strip,.board>div{gap:12px;font-size:.8rem}
- header{flex-wrap:wrap;padding:14px 0}
- .brand{font-size:1rem;gap:5px}
-
- h1{font-size:10.7vw}
- .secondary{margin-left:8px}
- .primary,.secondary{font-size:.85rem}
- .primary{padding:14px}
- .slip{font-size:11px;gap:6px}
- #play{padding:0 10px 10px;margin:0 -2%;border-radius:15px}
- .strip{padding:0 5px}
- small,.strip button{font-size:.69rem}
- .board>div{padding:11px 8px}
- #start{padding:54px 0}
-}
-.board{padding:0 5% 24px;align-self:start}
-.board>div{padding:16px 0}
-.board h3{margin-top:24px}
-#status{background:#e6f6ec;color:#16573b;padding:4px 10px;border-radius:8px}
-#history{padding:0;margin:24px 0;list-style:none;font-size:.94rem}
-#history li{display:grid;grid-template-columns:36px 1fr;column-gap:12px;margin:16px 0;color:#435953}
-#history img{width:36px;border-radius:9px;grid-row:1/4}
-#history b{color:var(--ink)}
-#history a{grid-column:2}
-.board>a{font-weight:650;font-size:.9rem}
-@media(max-width:900px){
- #history li:not(:last-child){display:none}
- .guide{padding-top:0}
- .guide p{margin:10px 0}
- .board h3,#history{margin:14px 0}
-}
-
-.paths{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:36px}
-.paths>div{border-top:1px solid var(--line);padding-top:26px;display:flex;flex-direction:column}
-.paths a{margin-top:auto;font-weight:650}
-@media(max-width:700px){.paths{grid-template-columns:1fr}}
-@media(max-width:450px){nav{width:100%;justify-content:space-between}header{gap:9px}}
 .brand-mark{display:block;width:1.65rem;height:1.65rem}
-
-.explore{padding-top:70px}
-.explore h2{margin-bottom:34px}
-.explore a{padding:20px 0;display:grid;align-items:center;grid-template-columns:39% 1fr auto;gap:14px;text-decoration:none;border-top:1px solid var(--line)}
-.explore a:hover b,.explore a:focus-visible b{text-decoration:underline}
-.explore a:after{content:"↗";color:#187353}
-.explore span{color:#435953;font-size:.94rem}
-@media(max-width:760px){
- .explore a{grid-template-columns:1fr auto;gap:6px}
- .explore a:after{grid-column:2;grid-row:1}
- .explore span{grid-column:1}
+@media(max-width:800px){
+ #intro{grid-template-columns:1fr;gap:32px;padding:40px 0}
+ .map{width:min(100%,500px);justify-self:center}
+ h1{font-size:clamp(36px,10.7vw,68px)}
+ #intro p{font-size:1rem}
+}
+@media(max-width:450px){
+ .slip{font-size:11px;gap:6px}
+ header{padding:16px 0}
 }
