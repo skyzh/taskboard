@@ -1,6 +1,9 @@
 """One fixed-size aggregate for public Active Summary GETs on a pinned worker."""
 
 from bisect import bisect_left
+from hashlib import sha256
+import json
+import os
 from time import perf_counter_ns
 
 from .runtime_stage_sample import WorkerSample
@@ -52,6 +55,27 @@ class ReportAggregate(WorkerSample):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.scopes = {"T": empty_scope(), "all": empty_scope()}
+
+    def bind_incoming(self, release_root, port):
+        # The ordinary active-release.json is written only after mounted health passes.
+        # The operator already checked this build and sole parent under the release lock.
+        receipt = self.directory / "launch.json"
+        if not receipt.exists():
+            return
+
+        def incoming_commit():
+            try:
+                pin = json.loads(receipt.read_text(encoding="utf-8"))
+                digest = sha256((release_root / "SHA256SUMS").read_bytes()).hexdigest()
+                if (pin["candidate"] == digest == release_root.name and pin["port"] == port
+                        and pin["slot"] == self.slot and pin["invocation"] == os.environ.get("INVOCATION_ID")
+                        and pin["expires_at"] == self.expires_at.strftime("%Y-%m-%dT%H:%M:%SZ")):
+                    return pin["commit"]
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+            return None
+
+        self.read_release = incoming_commit
 
     def start(self, started_ns, scope):
         if self.timer is not None and self.scopes[scope]["count"] < CAP and self.within_window():

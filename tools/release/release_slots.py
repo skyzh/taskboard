@@ -1,5 +1,6 @@
 """Manage two pinned Taskboard user services behind the portal's atomic selector."""
 
+from contextlib import nullcontext
 from functools import partial
 from http.client import HTTPConnection, HTTPException
 import os
@@ -13,6 +14,7 @@ from attended_launch_log import capture_attended_launch
 from decision_answer_launch import SHIM, accept_claim, attended_socket, deadline_open
 from release_compatibility import verify_rollback_ledger
 from release_plan import MountedCheckFailed, ReleaseRejected, SlotCommandFailed, file_hash, verify_manifest
+from report_launch import CONFLICTS, SHIM as REPORT_SHIM
 from taskboard_server import site_branding
 
 
@@ -37,7 +39,8 @@ def read_process_environment(pid):
 
 
 class ReleaseSlots:
-    def __init__(self, settings, ledger, *, run=subprocess.run, pause=time.sleep, decision_answer=None, claim_records=None):
+    def __init__(self, settings, ledger, *, run=subprocess.run, pause=time.sleep, decision_answer=None,
+                 report=None, claim_records=None):
         self.selector = Path(settings["selector"])
         self.environment = Path(settings["environment_file"])
         self.admission = Path(settings["admission_file"])
@@ -55,9 +58,44 @@ class ReleaseSlots:
             raise ValueError("Configure two Taskboard loopback ports, user units, and absolute slot paths.")
         self.run = run
         self.pause = pause
+        if decision_answer and report:
+            raise ValueError("Use only one attended launch.")
+        self.report = report
         self.decision_answer = decision_answer
         self.claim_records = claim_records
-        self.decision_answer_result = None
+        self.launch_result = None
+
+    @property
+    def grant(self):
+        return self.report or self.decision_answer
+
+    @property
+    def launch_key(self):
+        return "report_launch" if self.report else "decision_answer_launch"
+
+    def check_report(self, port, previous):
+        self.report.require_open()
+        if self.report.directory(self.claim_records).exists():
+            raise ReleaseRejected("The Reports decision was already consumed.")
+        self.verify_report_fallback(port, previous)
+
+    def verify_report_fallback(self, port, previous):
+        from tasks_release_info import release_info
+
+        grant = self.report
+        fallback = self.selected()
+        if (fallback == port or (port, self.units[port]) != (grant.port, grant.unit)
+                or self.units[fallback] != ("taskboard-slot-b.service" if grant.slot == "A" else "taskboard-slot-a.service")
+                or file_hash(previous / "SHA256SUMS") != grant.base or release_info(previous)["commit"] != grant.parent):
+            raise ReleaseRejected("Reports slot or fallback changed.")
+        pid = self.pinned_pid(fallback, previous)
+        names = {item.partition(b"=")[0] for item in read_process_environment(pid).split(b"\0")}
+        shared = self.environment.read_bytes()
+        if any(key.encode() in names or key.encode() in shared for key in CONFLICTS):
+            raise ReleaseRejected("Reports needs an unarmed fallback and shared environment.")
+        self.verify(fallback, previous)
+        if self.pinned_pid(fallback, previous) != pid or self.selected() != fallback:
+            raise ReleaseRejected("Reports fallback changed during verification.")
 
     def selected(self):
         text = self.selector.read_text(encoding="ascii")
@@ -67,9 +105,12 @@ class ReleaseSlots:
 
     def plan(self, previous):
         selected = self.selected()
-        self.verify(selected, previous)
-        self._record_release(selected, previous)
         inactive = next(port for port in self.units if port != selected)
+        if self.report:
+            self.check_report(inactive, previous)
+        else:
+            self.verify(selected, previous)
+        self._record_release(selected, previous)
         if self.decision_answer is not None:
             from tasks_release_info import release_info
 
@@ -107,7 +148,10 @@ class ReleaseSlots:
         if self.selected() == port:
             raise ReleaseRejected("The Taskboard candidate port must be inactive.", "slot_selector")
         verify_rollback_ledger(self.python, previous, release)
-        self._launch(port, release, attempts=_CANDIDATE_STARTUP_ATTEMPTS, decision_answer=self.decision_answer)
+        if self.report:
+            self.check_report(port, previous)
+        self._launch(port, release, attempts=_CANDIDATE_STARTUP_ATTEMPTS, decision_answer=self.decision_answer,
+                     report=self.report, previous=previous)
         self._record_release(port, release)
 
     def restore_selected(self, layout):
@@ -146,16 +190,20 @@ class ReleaseSlots:
         except OSError:
             raise SlotCommandFailed(stage, "execution_error") from None
 
-    def _launch(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS, decision_answer=None):
+    def _launch(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS, decision_answer=None, report=None, previous=None):
         unit = self.units[port]
-        if decision_answer is not None:
-            self.decision_answer_result = {"decision_event": decision_answer.decision_event, "status": "not_started"}
-            if not deadline_open(decision_answer.expires_at):
-                self.decision_answer_result["status"] = "expired"
-                raise ReleaseRejected("The attended Edit answer launch deadline has expired.", "decision_answer_launch")
-            if SHIM not in verify_manifest(release, release.name):
-                self.decision_answer_result["status"] = "shim_outside_manifest"
-                raise ReleaseRejected("The reviewed Edit answer launcher must be in the candidate manifest.", "decision_answer_launch")
+        grant = report or decision_answer
+        if grant is not None:
+            self.launch_result = {"decision_event": grant.decision_event, "status": "not_started"}
+            if not deadline_open(grant.expires_at):
+                self.launch_result["status"] = "expired"
+                raise ReleaseRejected("The attended launch deadline has expired.", self.launch_key)
+            files = verify_manifest(release, release.name)
+            if report and (release.name != report.candidate or REPORT_SHIM not in files):
+                raise ReleaseRejected("Use the staged Reports manifest and reviewed launcher.")
+            if SHIM not in files:
+                self.launch_result["status"] = "shim_outside_manifest"
+                raise ReleaseRejected("The reviewed attended launcher must be in the candidate manifest.", self.launch_key)
         if self._systemctl("show", unit, "--property=LoadState", "--value").stdout.strip() != "not-found":
             self._run_slot_command("stop", ["systemctl", "--user", "stop", unit])
         command = [
@@ -168,41 +216,59 @@ class ReleaseSlots:
             release / "tasks", "--db", self.ledger, "serve",
             "--portal-reader", "--websocket-revisions", "--host", "127.0.0.1", "--port", str(port),
         ]
-        if decision_answer is None:
+        if grant is None:
             self._run_slot_command("launch", [*command, *serve])
             self.verify(port, release, attempts=attempts)
             return
-        with capture_attended_launch() as diagnostic:
+        with (nullcontext({}) if report else capture_attended_launch()) as diagnostic:
             with attended_socket() as (listener, address):
                 diagnostic["stage"] = "start_candidate"
-                self._run_slot_command("launch", [*command, release / SHIM, address, decision_answer.expires_at, *serve])
+                shim = release / (REPORT_SHIM if report else SHIM)
+                extra = [report.directory(self.claim_records)] if report else []
+                if report:
+                    report.require_open()
+                self._run_slot_command("launch", [*command, shim, address, grant.expires_at, *extra, *serve])
 
                 def identity():
                     return self._initial_identity(unit, release)
+
+                def recheck_fallback():
+                    try:
+                        self.verify_report_fallback(port, previous)
+                    except (OSError, ValueError, MountedCheckFailed, subprocess.SubprocessError) as error:
+                        self.launch_result["status"] = "fallback_unavailable"
+                        raise ReleaseRejected("Recover the selected Reports fallback before proceeding.",
+                                              "report_fallback_unavailable") from error
 
                 diagnostic["stage"] = "read_initial_identity"
                 first = identity()
                 if first is not None:
                     diagnostic["slot_invocation"] = first[0]
                 diagnostic["stage"] = "claim_handshake"
-                status = accept_claim(listener, first, identity, decision_answer, self.claim_records, release.name,
-                                      diagnostic=diagnostic)
-                self.decision_answer_result["status"] = diagnostic["outcome"] = status
+                status = accept_claim(listener, first, identity, grant, self.claim_records, release.name,
+                                      diagnostic=diagnostic, before_claim=recheck_fallback if report else None)
+                self.launch_result["status"] = diagnostic["outcome"] = status
                 if status != "confirmed":
-                    raise ReleaseRejected("The candidate did not confirm its initial Edit answer claim.", "decision_answer_launch")
+                    raise ReleaseRejected("The candidate did not confirm its initial attended claim.", self.launch_key)
                 invocation, pid = first
-                self.decision_answer_result.update(invocation=invocation, pid=pid)
+                self.launch_result.update(invocation=invocation, pid=pid)
             diagnostic.update(stage="verify_candidate", outcome="candidate_check_failed")
             self.verify(port, release, attempts=attempts)
-            self.verify_decision_answer_process(port, release)
+            if report:
+                recheck_fallback()
+            self.verify_initial_process(port, release)
+            if report:
+                report.require_open()
+                if not (report.directory(self.claim_records) / "runtime-stage-sample.claim").is_file():
+                    raise ReleaseRejected("The incoming worker did not arm the Reports sample.")
             diagnostic["outcome"] = "candidate_verified"
 
-    def verify_decision_answer_process(self, port, release):
-        result = self.decision_answer_result
+    def verify_initial_process(self, port, release):
+        result = self.launch_result
         if result is not None and result["status"] == "confirmed":
             if self._initial_identity(self.units[port], release) != (result["invocation"], result["pid"]):
                 result["status"] = "initial_process_changed"
-                raise ReleaseRejected("The claimed initial Edit answer process changed.", "decision_answer_launch")
+                raise ReleaseRejected("The claimed initial attended process changed.", self.launch_key)
 
     def _initial_identity(self, unit, release):
         try:

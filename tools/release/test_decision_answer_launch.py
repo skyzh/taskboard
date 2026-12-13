@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ import decision_answer_launch as launch
 from decision_answer_launch import DecisionAnswerLaunch, FLAG, SHIM, exec_slot
 from deploy_hosted import deploy_once
 from operator_deploy import checked_main_receipt, read_main_state, receive_checked_main
+import report_launch
 from release_plan import ReleaseRejected, copy_release, file_hash, switch_current, write_json
 from stage_transfer import extract_transfer, stage_transfer
 import test_direct_main as launcher_fixture
@@ -102,16 +104,18 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
             pinned = fixture.candidate
             self.assertIn(f"--property=WorkingDirectory={pinned}", arguments)
             command = arguments[arguments.index(Path(sys.executable)):]
-            gated = pinned / SHIM in command
+            shim = pinned / (report_launch.SHIM if fixture.slots.report else SHIM)
+            gated = shim in command
             env = {**os.environ, "INVOCATION_ID": self.invocation}
             env.pop(FLAG, None)
             if gated:
-                address = Path(command[command.index(pinned / SHIM) + 1])
+                address = Path(command[command.index(shim) + 1])
                 self.assertEqual(address.parent.parent, self.runtime)
                 self.assertEqual(stat.S_IMODE(address.parent.stat().st_mode), 0o700)
                 self.assertTrue(address.is_socket())
                 self.broker_address = address
-                env[FLAG] = "1"  # The wrapper must remove inherited values before checking the grant.
+                if not fixture.slots.report:
+                    env[FLAG] = "1"  # The wrapper must remove inherited values before checking the grant.
             self.command = command
             self.process = subprocess.Popen(command, cwd=pinned, env=env)
             self.pid = self.process.pid
@@ -196,7 +200,7 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
                     self.fixture.slots._launch(CANDIDATE, self.fixture.candidate, decision_answer=self.grant)
                 self.finish_child()
                 status = "peer_identity_mismatch" if restarts else "initial_identity_unavailable"
-                self.assertEqual(self.fixture.slots.decision_answer_result["status"], status)
+                self.assertEqual(self.fixture.slots.launch_result["status"], status)
                 self.assertEqual(self.executed.read_text(), "off")
                 self.assertFalse(self.receipt.exists())
 
@@ -330,7 +334,7 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.assertEqual(self.executed.read_text(), "1")
         self.assertEqual(fixture.slots.selected(), CANDIDATE)
         fixture.slots.decision_answer = None
-        fixture.slots.decision_answer_result = None
+        fixture.slots.launch_result = None
         for cross_tip in (
             lambda: read_main_state(config, fixture.layout, later),
             lambda: submit(later, later_archive, later_digest, fixture.digest),
@@ -622,3 +626,237 @@ class DecisionAnswerHostedTest(unittest.TestCase):
                 fetch.assert_not_called()
             else:
                 fetch.assert_called_once()
+
+
+def report_deadline(seconds=840):
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class ReportsLaunchTest(unittest.TestCase):
+    def setUp(self):
+        harness = self.harness = DecisionAnswerLaunchTest()
+        self.addCleanup(harness.doCleanups)
+        harness.setUp()
+        self.enterContext(harness.authenticate_peer())
+        self.env = self.enterContext(patch("release_slots.read_process_environment", return_value=b"OTHER=fixture"))
+        f = self.f = harness.fixture
+        f.slots.environment.write_text("OTHER=fixture\n")
+        f.units.update({PRIOR: "taskboard-slot-a.service", CANDIDATE: "taskboard-slot-b.service"})
+        f.slots.units = f.units
+        f.processes = {f.units[PRIOR]: f.previous}
+        f.slots.decision_answer = None
+        # Run both the actual transient shim and the worker's pin/claim check before active metadata changes.
+        app = f.artifact / "tasks"
+        app.write_text(f'''import os, sys, logging
+from pathlib import Path
+sys.path.insert(0, {str(Path(__file__).resolve().parents[2] / "packages/server/src")!r})
+from taskboard_server.runtime_stage_sample import configuration
+probe = configuration(os.environ, {CANDIDATE}, lambda: "c" * 40)
+if probe:
+    probe.bind_incoming(Path.cwd(), {CANDIDATE})
+    logging.disable(logging.CRITICAL)
+    probe.arm(logging.getLogger())
+    assert probe.timer is not None
+    probe.stop()
+assert "{FLAG}" not in os.environ
+Path({str(harness.executed)!r}).write_text(probe.release if probe else "off")
+''')
+        (f.artifact / report_launch.SHIM).write_bytes(Path(report_launch.__file__).read_bytes())
+        manifest = f.artifact / "SHA256SUMS"
+        manifest.write_text("".join(f"{file_hash(f.artifact / name)}  {name}\n"
+                                    for name in ("tasks", SHIM, report_launch.SHIM)))
+        f.digest = file_hash(manifest)
+        f.candidate = f.layout.releases / f.digest
+        for item in (f.entry, f.entry["checks"][0], f.entry["review"]):
+            item["candidate"] = f.digest
+        self.grant = f.slots.report = report_launch.ReportLaunch(
+            5297, "a" * 40, "b" * 40, "c" * 40, f.base, CANDIDATE, f.units[CANDIDATE], report_deadline(), f.digest, "B",
+        )
+
+    def test_initial_worker_only_and_private_claim(self):
+        grant = self.harness.records / "approval"
+        grant.write_text(json.dumps(asdict(self.grant)))
+        grant.chmod(0o600)
+        self.assertEqual(report_launch.ReportLaunch.read(grant), self.grant)
+        result = self.f.release()
+        self.assertEqual(result["status"], "released", result)
+        self.assertEqual(result["report_launch"]["status"], "confirmed")
+        self.assertEqual(self.harness.executed.read_text(), self.grant.commit)
+        directory = self.grant.directory(self.harness.records)
+        self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+        self.assertTrue((directory / "runtime-stage-sample.claim").exists())
+        self.assertEqual(self.f.slots.environment.read_text(), "OTHER=fixture\n")
+        self.assertEqual(self.harness.started, [(CANDIDATE, True)])
+        subprocess.run(self.harness.command, cwd=self.f.candidate, check=True,
+                       env={**os.environ, "INVOCATION_ID": "f" * 32})
+        self.assertEqual(self.harness.executed.read_text(), "off")
+        with self.assertRaises(FileExistsError):
+            self.grant.claim(self.harness.records, self.f.digest, ("f" * 32, 42))
+
+    def test_reject_drift_and_conflicts_without_launch(self):
+        f = self.f
+        for changes in (dict(port=PRIOR), dict(unit=f.units[PRIOR]), dict(base="f" * 64),
+                        dict(parent="d" * 40), dict(slot="A"), dict(expires_at=PAST), dict(expires_at=FUTURE)):
+            f.slots.report = replace(self.grant, **changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                f.release()
+        f.slots.report = self.grant
+        for key in report_launch.CONFLICTS:
+            self.env.return_value = f"{key}=fixture".encode()
+            with self.assertRaises(ReleaseRejected):
+                f.release()
+        self.env.return_value = b""
+        f.slots.environment.write_text("TASKS_INSTALLER_WITNESS=fixture\n")
+        with self.assertRaises(ReleaseRejected):
+            f.release()
+        f.slots.environment.write_text("")
+        f.unhealthy_slot = PRIOR
+        with self.assertRaises(slot_fixture.MountedCheckFailed):
+            f.release()
+        f.unhealthy_slot = None
+        f.slots.report = replace(self.grant, candidate="d" * 64)
+        self.assertEqual(f.release()["status"], "rejected")
+        self.assertEqual(self.harness.started, [])
+
+    def test_worker_refuses_a_changed_manifest_before_active_metadata_moves(self):
+        from taskboard_server import runtime_stage_sample
+
+        directory = self.grant.directory(self.harness.records)
+        self.assertTrue(self.grant.claim(self.harness.records, self.f.digest, (INVOCATION, 42)))
+        self.f.artifact.rename(self.f.candidate)
+        config = {report_launch.REPORT: json.dumps(dict(
+            release=self.grant.commit, slot="B", port=CANDIDATE, expires_at=self.grant.expires_at,
+            claim_directory=str(directory),
+        ))}
+        with patch.dict(os.environ, INVOCATION_ID=INVOCATION):
+            probe = runtime_stage_sample.configuration(config, CANDIDATE, lambda: self.grant.parent)
+            probe.bind_incoming(self.f.candidate, CANDIDATE)
+            (self.f.candidate / "SHA256SUMS").write_text("changed")
+            probe.arm(Mock())
+            self.assertIsNone(probe.timer)
+            self.assertFalse((directory / runtime_stage_sample.CLAIM).exists())
+
+    def test_interrupted_activation_recovers_without_rearming(self):
+        self.assertEqual(self.f.release()["status"], "released")
+        result = self.f.release()
+        self.assertEqual(result["status"], "rolled_back")
+        self.assertEqual(result["report_launch"]["status"], "interrupted")
+        self.assertEqual(self.f.slots.selected(), PRIOR)
+        self.assertEqual(self.harness.started, [(CANDIDATE, True)])
+        self.assertEqual(self.harness.stopped, [self.f.units[CANDIDATE]])
+
+    def check_loss(self, *, before_claim, fault):
+        f = self.f
+        original = f.slots.run
+
+        def lose_fallback():
+            if fault == "missing":
+                f.processes.pop(f.units[PRIOR])
+            elif fault == "armed":
+                self.env.return_value = b"TASKS_RUNTIME_STAGE_SAMPLE=fixture"
+            else:
+                f.unhealthy_slot = PRIOR
+
+        def run(command, **options):
+            result = original(command, **options)
+            if before_claim and command[0] == "systemd-run":
+                lose_fallback()
+            return result
+
+        def probe(port, credential):
+            self.harness.probe(port, credential)
+            if not before_claim and port == CANDIDATE:
+                lose_fallback()
+
+        f.slots.run = run
+        f.slots._check_http.side_effect = probe
+        mounted = Mock(return_value=False)
+        result = f.release(mounted)
+        self.assertEqual(result["status"], "rejected", result)
+        self.assertEqual(result["reason_code"], "report_fallback_unavailable")
+        mounted.assert_not_called()
+        self.assertEqual(f.slots.selected(), PRIOR)
+        self.assertEqual(f.layout.current.resolve(), f.previous)
+        self.assertEqual(self.harness.stopped, [f.units[CANDIDATE]])
+        directory = self.grant.directory(self.harness.records)
+        self.assertEqual(directory.exists(), not before_claim)
+        self.assertEqual((directory / "runtime-stage-sample.claim").exists(), not before_claim)
+        self.assertEqual(self.harness.executed.read_text(), "off" if before_claim else self.grant.commit)
+
+    def test_missing_fallback_at_claim(self):
+        self.check_loss(before_claim=True, fault="missing")
+
+    def test_unhealthy_fallback_at_claim(self):
+        self.check_loss(before_claim=True, fault="unhealthy")
+
+    def test_missing_fallback_at_selection(self):
+        self.check_loss(before_claim=False, fault="missing")
+
+    def test_unhealthy_fallback_at_selection(self):
+        self.check_loss(before_claim=False, fault="unhealthy")
+
+    def test_armed_fallback_at_claim(self):
+        self.check_loss(before_claim=True, fault="armed")
+
+    def test_armed_fallback_at_selection(self):
+        self.check_loss(before_claim=False, fault="armed")
+
+    def test_failed_mounted_check_stops_candidate_and_preserves_spent_claim(self):
+        result = self.f.release(lambda digest: digest == self.f.base)
+        self.assertEqual(result["status"], "rolled_back", result)
+        self.assertEqual(self.harness.stopped, [self.f.units[CANDIDATE]])
+        self.assertEqual(self.f.slots.selected(), PRIOR)
+        self.assertEqual(self.f.layout.current.resolve(), self.f.previous)
+        self.assertTrue(self.grant.directory(self.harness.records).is_dir())
+
+
+class ReportStageTest(unittest.TestCase):
+    def test_checked_tip_is_reviewable_before_launch_and_never_rebuilt(self):
+        fixture = launcher_fixture.MainReleaseTest()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        layout, base = fixture.prepare_target()
+        repo = fixture.ci.repo
+        parent = git(repo, "rev-parse", "HEAD").decode().strip()
+        fixture.ci.write("web/src/title.txt", "Reports stage")
+        commit = fixture.ci.commit("Checked Reports fixture")
+        tree = git(repo, "rev-parse", "HEAD^{tree}").decode().strip()
+        fixture.config.update(github={"repo": "fixture/taskboard"}, slots={})
+        gate = {"commit": commit, "check_suite_id": 42}
+        for key, value in (("protected_tip", commit), ("newest_checked_commit", gate),
+                           ("required_check_evidence", gate), ("verify_branch_policy", None),
+                           ("require_protected_tip", None), ("run_matrix", {}), ("verify_policy_receipt", None)):
+            self.enterContext(patch("deploy_hosted." + key, return_value=value))
+        operate = Mock()
+        options = dict(read=Mock(), fetch=Mock(), operate=operate, newest_checked_main=True)
+        staged = deploy_once(fixture.config, **options, stage_report=True)
+        operate.assert_not_called()
+        self.assertEqual(staged["status"], "staged")
+        self.assertEqual(layout.current.resolve().name, base)
+        digest = staged["build"]["candidate"]
+        artifact = fixture.ci.state / "artifacts" / digest
+        self.assertEqual(file_hash(artifact / "SHA256SUMS"), digest)
+        grant = report_launch.ReportLaunch(
+            5297, commit, tree, parent, base, CANDIDATE, "taskboard-slot-b.service", report_deadline(), digest, "B",
+        )
+
+        def handoff(config, record, *, read_state=False, **kwargs):
+            if read_state:
+                return {"active": base, "outcome": None}
+            kwargs["preflight"]()
+            self.assertEqual(kwargs["report"], grant)
+            self.assertEqual(kwargs["candidate"], digest)
+            return {"status": "rejected"}  # Stop at the operator boundary.
+
+        operate.side_effect = handoff
+        with patch("deploy_hosted.build_checked_commit", side_effect=AssertionError):
+            with self.assertRaises(ValueError):
+                deploy_once(fixture.config, **options, stage_report=True, report=grant)
+            for change in (dict(commit="f" * 40), dict(tree="f" * 40), dict(parent="e" * 40),
+                           dict(base="f" * 64), dict(candidate="d" * 64)):
+                with self.subTest(change=change), self.assertRaises(ReleaseRejected):
+                    deploy_once(fixture.config, **options, report=replace(grant, **change))
+            self.assertEqual(deploy_once(fixture.config, **options, report=grant)["status"], "rejected")
+            (artifact / "web/dist/index.html").write_text("drift")
+            with self.assertRaises(ReleaseRejected):
+                deploy_once(fixture.config, **options, report=grant)

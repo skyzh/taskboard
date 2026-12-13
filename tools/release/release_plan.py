@@ -194,14 +194,18 @@ def rollback(layout, previous, base, restart, healthy, *, slots=None, prior_port
     return True, None
 
 
+def attended_event(record):
+    return record.get("decision_answer_launch") or record.get("report_launch")
+
+
 def attended_launch_result(slots):
-    if slots is not None and slots.decision_answer_result is not None:
-        return {"decision_answer_launch": dict(slots.decision_answer_result)}
+    if slots is not None and slots.launch_result is not None:
+        return {slots.launch_key: dict(slots.launch_result)}
     return {}
 
 
 def discard_attended_candidate(slots, port, release, marker):
-    if marker and marker.get("decision_answer_launch"):
+    if marker and attended_event(marker):
         try:
             slots.stop_unselected_candidate(port, release)
         except (OSError, ValueError, SlotCommandFailed, subprocess.SubprocessError) as error:
@@ -242,7 +246,7 @@ def recover_activation(layout, entry, journal, active, restart, healthy, slots):
         selected = slots.selected()
         if prior_port == candidate_port or selected not in (prior_port, candidate_port):
             raise ValueError("Reconcile the journal with the active Taskboard port selector.")
-        if decision_event := marker.get("decision_answer_launch"):
+        if decision_event := attended_event(marker):
             restored, rollback_failure = rollback(
                 layout, previous, base, restart, healthy, slots=slots, prior_port=prior_port, recovering=True,
             )
@@ -250,7 +254,8 @@ def recover_activation(layout, entry, journal, active, restart, healthy, slots):
             status = "rejected" if selected == prior_port and active == previous else "rolled_back"
             return {**result, "status": status if restored else "rollback_failed",
                     "active": base if restored else None, "reason_code": "activation_interrupted",
-                    "decision_answer_launch": {"decision_event": decision_event, "status": "interrupted"},
+                    ("report_launch" if "report_launch" in marker else "decision_answer_launch"): {
+                        "decision_event": decision_event, "status": "interrupted"},
                     "rollback_failure": rollback_failure, **cleanup}
         if active == previous and selected == prior_port:
             slots.ensure_running(prior_port, previous)
@@ -332,8 +337,8 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
                   "backup": backup.name, "execution": entry["execution"], "restarted": False}
         if planned_ports is not None:
             marker["slots"] = planned_ports
-            if slots.decision_answer is not None:
-                marker["decision_answer_launch"] = slots.decision_answer.decision_event
+            if slots.grant is not None:
+                marker[slots.launch_key] = slots.grant.decision_event
         write_json(journal, marker)
 
     prior_port = None
@@ -343,7 +348,11 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
             slots.prepare(candidate_port, directory, previous)
         except Exception as failure:
             cleanup = discard_attended_candidate(slots, candidate_port, directory, marker)
-            reason = failure.code if isinstance(failure, ReleaseRejected) and failure.code == "decision_answer_launch" else "candidate_slot_unavailable"
+            reason = "candidate_slot_unavailable"
+            if isinstance(failure, ReleaseRejected) and failure.code in (
+                "decision_answer_launch", "report_launch", "report_fallback_unavailable",
+            ):
+                reason = failure.code
             return {"ticket": entry["ticket"], "candidate": digest, "active": entry["base"],
                     "status": "rejected", "reason_code": reason,
                     **failed_check(failure), **attended_launch_result(slots), **cleanup, "backup": backup.name}
@@ -355,8 +364,8 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
             restart_candidate(restart, journal, marker)
         if not healthy(digest):
             raise RuntimeError("The candidate did not pass health checks.")
-        if marker and marker.get("decision_answer_launch"):
-            slots.verify_decision_answer_process(candidate_port, directory)
+        if marker and attended_event(marker):
+            slots.verify_initial_process(candidate_port, directory)
     except Exception as failure:
         restored, rollback_failure = rollback(
             layout, previous, entry["base"], restart, healthy, slots=slots, prior_port=prior_port,

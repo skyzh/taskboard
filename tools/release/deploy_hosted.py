@@ -27,7 +27,8 @@ from operator_deploy import RETRY_ATTEMPT, deployment_layout, read_operator_conf
 from qualify_public_ci import NODE_VERSION
 from queue_provenance import GIT_COMMIT, SHA256
 from release_compatibility import run_matrix, verify_policy_receipt
-from release_plan import ReleaseRejected, file_hash
+from release_plan import ReleaseRejected, file_hash, verify_manifest
+from report_launch import ReportLaunch
 from stage_transfer import stage_transfer
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token
 from tasks_release_info import METADATA_NAME, release_info
@@ -88,7 +89,7 @@ def save_running_release(layout, evidence, outcome):
 
 def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commit, operate=run_config,
                 retry_commit=None, attempt=None, reuse_public_proof=False, trust_protected_merge=False,
-                decision_answer=None, newest_checked_main=False):
+                decision_answer=None, newest_checked_main=False, stage_report=False, report=None):
     require_operator(config)
     if (retry_commit is None) != (attempt is None) or (attempt is not None and (
         GIT_COMMIT.fullmatch(retry_commit) is None or RETRY_ATTEMPT.fullmatch(attempt) is None
@@ -100,6 +101,11 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
         raise ValueError("Use the attended Edit answer grant only with a fresh protected-merge two-slot deployment.")
     if newest_checked_main and (trust_protected_merge or attempt is not None or reuse_public_proof):
         raise ValueError("The checked-main timer uses its own fresh release selection and full local matrix.")
+    if stage_report or report is not None:
+        if not newest_checked_main or "slots" not in config or decision_answer or (stage_report and report):
+            raise ValueError("Use one Reports operation with checked main and two slots.")
+        if report:
+            report.require_open()
     settings = config["github"]
     if read is read_github and not trust_protected_merge:
         token = read_github_token(settings.get("token_file"))
@@ -125,8 +131,16 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
                     return {"commit": active, "main": main, "status": "awaiting-main-ci"}
                 verify_branch_policy(settings, read, strict=False)
                 require_protected_tip(settings, main, read)
+                if stage_report or report:
+                    if gate["commit"] != main or (report and report.commit != main):
+                        raise ReleaseRejected("Reports requires the exact checked protected tip.")
+                    if stage_report:
+                        build = build_checked_commit(config["repo"], state, main, config.get("python", sys.executable))
+                        verify_manifest(state / "artifacts" / build["candidate"], build["candidate"])
+                        write_json(records / f"reports-{main}.json", build)
+                        return {"status": "staged", "build": build, "base": file_hash(layout.current / "SHA256SUMS")}
                 return deploy_changed(config, layout, records, gate["commit"], tip=tip, read=read, fetch=fetch,
-                                      operate=operate, protected_main=main, checked_main_gate=gate)
+                                      operate=operate, protected_main=main, checked_main_gate=gate, report=report)
             except GitHubRateLimited as error:
                 return {"commit": active, "status": "rate-limited", "retry_at": error.retry_at}
             except GitHubRequestBudgetDeferred as error:
@@ -218,7 +232,7 @@ def proof_for_active_release(settings, gate, read, current, base, policy, python
 
 
 def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate, attempt=None,
-                   reuse_public_proof=False, decision_answer=None, protected_main=None, checked_main_gate=None):
+                   reuse_public_proof=False, decision_answer=None, protected_main=None, checked_main_gate=None, report=None):
     settings = config["github"]
     state = records.parent
     python = config.get("python", sys.executable)
@@ -252,7 +266,13 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                 git_ids = git(config["repo"], "show", "-s", "--format=%T%n%P", commit).decode().splitlines()
                 if git_ids != [decision_answer.tree, decision_answer.parent]:
                     raise ReleaseRejected("The candidate tree or sole Git parent differs from the attended Edit answer grant.")
-            build = build_checked_commit(config["repo"], state, commit, python)
+            if report:
+                build = json.loads((records / f"reports-{commit}.json").read_text(encoding="utf-8"))
+                if (build["commit"], build["candidate"], target["active"]) != (report.commit, report.candidate, report.base):
+                    raise ReleaseRejected("The staged Reports release or fallback changed.")
+                verify_manifest(state / "artifacts" / report.candidate, report.candidate)
+            else:
+                build = build_checked_commit(config["repo"], state, commit, python)
             finish_stage("fetch_and_build")
         else:
             original = target["original"]
@@ -290,6 +310,14 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                 require_protected_tip(settings, commit, read)
                 verify_policy_receipt(matrix, candidate, base, policy, predecessor)
 
+            def report_preflight():
+                report.require_open()
+                require_protected_tip(settings, commit, read)
+                if git(config["repo"], "show", "-s", "--format=%T%n%P", commit).decode().splitlines() != [
+                    report.tree, report.parent,
+                ]:
+                    raise ReleaseRejected("Reports requires the approved tree and sole parent.")
+
             stage = "transfer"
             with TemporaryDirectory(prefix=".package-", dir=records) as directory:
                 archive = Path(directory) / "release.tar"
@@ -312,6 +340,7 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                     outcome = operate(config, lambda _: None, checked_main=commit, candidate=candidate,
                                       base=base, source=source, **attempt_args,
                                       **({"preflight": retry_preflight} if attempt is not None else {}),
+                                      **({"report": report, "preflight": report_preflight} if report else {}),
                                       **({"decision_answer": decision_answer} if decision_answer is not None else {}))
         except (GitHubRateLimited, GitHubRequestBudgetDeferred):
             raise
@@ -343,10 +372,16 @@ def main(argv=None):
                         help="Poll authenticated GitHub checks and deploy the newest eligible main-push commit.")
     parser.add_argument("--decision-answer-launch-grant", type=Path,
                         help="Private exact one-use grant for an attended Edit answer startup.")
+    parser.add_argument("--stage-report", action="store_true", help="Build the checked tip for manifest review only.")
+    parser.add_argument("--report-launch-grant", type=Path, help="Private one-use Reports launch approval.")
     args = parser.parse_args(argv)
     try:
         launch = ({"decision_answer": DecisionAnswerLaunch.read(args.decision_answer_launch_grant)}
                   if args.decision_answer_launch_grant is not None else {})
+        if args.stage_report:
+            launch["stage_report"] = True
+        if args.report_launch_grant:
+            launch["report"] = ReportLaunch.read(args.report_launch_grant)
         outcome = deploy_once(read_operator_config(args.config), retry_commit=args.retry_commit,
                               attempt=args.attempt_id, reuse_public_proof=args.reuse_public_proof,
                               trust_protected_merge=args.trust_protected_merge,
@@ -354,7 +389,7 @@ def main(argv=None):
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Deploy protected main: {error}\n")
     print(json.dumps(outcome))
-    return int(outcome["status"] not in {"released", "unchanged", "rate-limited", "awaiting-main-ci"})
+    return int(outcome["status"] not in {"released", "staged", "unchanged", "rate-limited", "awaiting-main-ci"})
 
 
 if __name__ == "__main__":
