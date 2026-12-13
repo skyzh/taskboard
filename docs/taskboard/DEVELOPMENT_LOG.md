@@ -327,6 +327,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 13 · Reports.** The public Active preview skips waiting and review rows before ranking. Ready peer requests remain eligible. Signed-in viewers keep their reserved slot. SQLite and PostgreSQL replay checks cover both paths. Live timing remains open.
+
 - **December 13, 00:00–06:00 UTC · Navigation and outcomes.** Hovering over navigation links keeps the text weight steady. Keyboard focus and the current page remain emphasized. In Outcomes, “Peer request for” links to the ticket that requested the work.
 
 - **December 13, 00:00–06:00 UTC · Brain graphs.** Open **Global graph** from Brain or **Graph view** on an entry without changing Settings. These views use the same project access as before. The browser preference has been removed. Global graph draws the first 60 nodes and loads the rest into the same graph. Tab through nodes to see their titles and press Enter to open a record. Zoom in for more labels, or use Fit to see the whole graph. If loading stops, choose Retry to continue.

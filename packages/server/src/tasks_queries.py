@@ -4073,8 +4073,13 @@ class BoardQueries:
                 )
             summaries = {}
             if summary_view and (active_people := [row["dri"] for row in visible if row["task_count"]]):
+                # Public Active has no viewer reservation. Skip rows summary_preview
+                # would discard, without narrowing the rollup or its counts.
+                preview_work = current_work
+                if self.public_reader and summary_view == "active" and viewer is None and not watcher:
+                    preview_work = f"(state = 'in_progress' OR {ready_peer})"
                 candidates = self.summary_report_candidates(
-                    current, project, active_people, current_work, watch_args, viewer,
+                    current, project, active_people, preview_work, watch_args, viewer,
                 )
                 tasks = self.report_task_rows(candidates, answer_projection=answer_projection, disclose_answers=False,
                                               local_watchers=local_watchers)
