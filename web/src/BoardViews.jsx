@@ -11,17 +11,19 @@ const sectionChildren = {
     ['resources', 'Resources', '#resources', 'project'],
   ],
   reports: [
-    ['home', 'Home', '#reports?view=home'],
-    ['team-overview', 'Team overview', '#team-overview'],
     ['summary', 'Summary'],
+    ['team-overview', 'Team overview', '#team-overview'],
     ['goals', 'Goals', '#reports?view=goals', 'board-read'],
   ],
 }
 
+const [summary, team, goals] = sectionChildren.reports
+const briefingLinks = [['home', 'Home', '#reports?view=home'], team, summary, goals]
+
 const sectionNames = { board: 'Tasks', reports: 'Reports' }
 const defaultChildren = { board: 'queue', reports: 'summary' }
 
-export function BoardSectionViews({ preview, current, child, reportsHref, projectScope, defaultProject, project,
+export function BoardSectionViews({ briefing, current, child, reportsHref, projectScope, defaultProject, project,
   sharedProjectViewsAvailable, goalsAvailable = sharedProjectViewsAvailable }) {
   const navigation = useRef(null)
   const tasks = current === 'board'
@@ -31,7 +33,8 @@ export function BoardSectionViews({ preview, current, child, reportsHref, projec
     const active = row?.querySelector('[aria-current]')
     if (active) revealLink(row, active)
   }, [tasks, child, sharedProjectViewsAvailable])
-  const links = sectionChildren[current]?.filter(([id]) => !preview || id !== 'home').filter(([id, , , access]) => !access || (id === 'goals' ? goalsAvailable : sharedProjectViewsAvailable))
+  const items = briefing && current === 'reports' ? briefingLinks : sectionChildren[current]
+  const links = items?.filter(([id, , , access]) => !access || (id === 'goals' ? goalsAvailable : sharedProjectViewsAvailable))
   if (!links) return null
   return (
     <nav ref={navigation} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}

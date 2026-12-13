@@ -189,9 +189,12 @@ function useFragment(preview) {
   return [fragment, rawFragment]
 }
 
-function TeamSectionIndex({ scope, headingsReady }) {
+const legacySections = [...teamTicketSections, { id: 'outcomes-title', title: 'Outcomes' }]
+const briefingKey = 'tasks-board.team-briefing'
+
+function TeamSectionIndex({ scope, headingsReady, briefing }) {
   return (
-    <SectionIndex sections={teamTicketSections} hrefFor={id => projectHref(`#${id}`, scope)}
+    <SectionIndex sections={briefing ? teamTicketSections : legacySections} hrefFor={id => projectHref(`#${id}`, scope)}
       label="Board sections" headingsReady={headingsReady} revealActive />
   )
 }
@@ -285,6 +288,22 @@ export default function App(props) {
 
 function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const preview = Boolean(previewNotice)
+  const [briefing, setBriefing] = useState(() => {
+    try {
+      return !preview && window.localStorage.getItem(briefingKey) === 'true'
+    } catch {
+      return false
+    }
+  })
+  function chooseBriefing(enabled) {
+    setBriefing(enabled)
+    try {
+      if (enabled) window.localStorage.setItem(briefingKey, 'true')
+      else window.localStorage.removeItem(briefingKey)
+    } catch {
+      // Storage may be disabled. Keep the choice for this page.
+    }
+  }
   const board = useBoardLocation()
   const [fragment, rawFragment] = useFragment(preview)
   const navigate = board?.navigate
@@ -356,7 +375,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const showGoals = Boolean(goalTicket) || requestedAssigneeView === 'goals' || legacyGoalActivity
   const showAgentManagement = requestedAssigneeView === 'agent-management'
   const showWaitDependencies = requestedAssigneeView === 'dependencies'
-  const home = !preview && (!fragment || requestedAssigneeView === 'home')
+  const home = briefing && (!fragment || requestedAssigneeView === 'home')
   const namedReports = home || showAgentManagement || showWaitDependencies || showGoals
   const goalAgent = reportsParams?.get('agent')
   const goalKey = legacyGoalActivity ? null : reportsParams?.get('goal')
@@ -740,7 +759,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
         queueScopeParams?.delete('tag')
         const route = queueScopeParams ? (queueScopeParams.size ? `#board?${queueScopeParams}` : '#board')
           : view === 'knowledge' ? knowledgeListHref(knowledgeFilters.get('q'), { order: knowledgeOrder })
-          : fragment ? `#${fragment}` : '#reports?view=home'
+          : fragment ? `#${fragment}` : briefing ? '#reports?view=home' : '#reports-all'
         navigate(view === 'schedules'
           ? schedulesHref(value === 'all' ? undefined : value, value === 'all')
           : projectHref(route, value, { replace: true }))
@@ -763,7 +782,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
         {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} />}
         <div className="masthead">
-          <BoardBrand href={preview ? reportsHref : scopedRoute('#reports?view=home')} branding={branding} />
+          <BoardBrand href={briefing ? scopedRoute('#reports?view=home') : reportsHref} branding={branding} />
           <BoardViews current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
             showNotifications={verified || session.data?.sign_in_available} />
           <TaskSearch query={search} fragment={fragment} typed={!preview}
@@ -786,7 +805,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {connectionStatus(connection)}
         </div>}
         {demoTour.panel}
-        {showTeamSections && <TeamSectionIndex key={teamOverviewScope} preview={preview}
+        {showTeamSections && <TeamSectionIndex key={teamOverviewScope} briefing={briefing}
           scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
         {showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
           label={`${profileName(owner, assignee.profile)}’s work sections`}
@@ -809,7 +828,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {projectPicker && !unavailableProjectView && (
             <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
           )}
-          {!detailView && <BoardSectionViews preview={preview} current={activeTab} child={activeChild} reportsHref={reportsHref}
+          {!detailView && <BoardSectionViews briefing={briefing} current={activeTab} child={activeChild} reportsHref={reportsHref}
             projectScope={navigationScope} project={project} defaultProject={defaultProject}
             sharedProjectViewsAvailable={sharedProjectViewsAvailable} goalsAvailable={goalsAvailable} />}
           {view === 'reports' && !namedReports && showWelcomeBanner && (hasSession || !boardUnavailable) && (
@@ -901,7 +920,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
-                {!preview && <Outcomes key={teamOverviewScope} revision={revision} project={project} allProjects={allProjectRead} showWeek enabled={!projectsPending} />}
+                {briefing && <Outcomes key={teamOverviewScope} revision={revision} project={project} allProjects={allProjectRead} showWeek enabled={!projectsPending} />}
                 <Reports revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
@@ -916,6 +935,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             statsResource={statsResource} usageViewer={verified && !preview ? session.data.actor.id : null} />}
           {view === 'settings' && <Settings session={session} theme={theme} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
+            briefing={briefing} chooseBriefing={preview ? undefined : chooseBriefing}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
             project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
             projects={visibleProjects} projectDirectory={projectList} historicalPermissions={historicalPermissions}
@@ -1006,10 +1026,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             <>
               <div className="page-heading"><h1 id="team-overview">Team overview</h1></div>
               <React.Fragment key={teamOverviewScope}>
-                {!preview && <TeamBriefing mode={oldBriefing ? 'home' : 'team'} enabled={!projectsPending} revision={revision} project={projectRead} projects={visibleProjects} />}
+                {briefing && <TeamBriefing mode={oldBriefing ? 'home' : 'team'} enabled={!projectsPending} revision={revision} project={projectRead} projects={visibleProjects} />}
                 <TeamTicketSections revision={revision} project={project}
                   allProjects={allProjectRead} projects={visibleProjects} enabled={!projectsPending} />
-                {oldOutcomes && <Outcomes revision={revision} project={project} allProjects={allProjectRead} enabled={!projectsPending} />}
+                {(!briefing || oldOutcomes) && <Outcomes revision={revision} project={project} allProjects={allProjectRead} enabled={!projectsPending} />}
               </React.Fragment>
             </>
           )}
