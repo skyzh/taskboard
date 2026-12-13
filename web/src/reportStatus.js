@@ -1,7 +1,7 @@
 function timedRow(item, kind, label, at) {
   const time = Date.parse(at)
   return { item, kind, label, at, time: Number.isFinite(time) ? time : Infinity,
-    owner: kind === 'task' ? item.dri : item.owner }
+    owner: kind === 'task' ? item.dri : kind === 'history' ? item.actor : item.owner }
 }
 
 export function timeline(tasks, goals, schedules, now, outcomes = []) {
@@ -14,7 +14,9 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
       rows.push(timedRow(task, 'task', useReport ? 'Reported' : 'Updated', useReport ? reported : task.at))
     } else if (task.state === 'ready') {
       rows.push(timedRow(task, 'task', 'Ready', new Date(now).toISOString()))
-    } else if (['waiting', 'parked', 'human_review'].includes(task.state)) {
+    } else if (task.state === 'human_review') {
+      rows.push({ ...timedRow(task, 'task', 'Decision', task.at), time: now })
+    } else if (['waiting', 'parked'].includes(task.state)) {
       rows.push(timedRow(task, 'task', 'Recheck', task.context?.defer_until || task.context?.review_after))
     }
   }
@@ -34,7 +36,8 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
       rows.push(timedRow(schedule, 'schedule', 'Scheduled run', schedule.next_at))
     }
   }
-  rows.sort((a, b) => a.time - b.time)
+  const rank = row => row.kind !== 'task' ? 0 : row.item.state === 'ready' ? 2 : row.item.state === 'human_review' ? 1 : 0
+  rows.sort((a, b) => a.time - b.time || rank(a) - rank(b))
   const upcoming = new Set()
   for (const row of rows) {
     if (row.time <= now || !Number.isFinite(row.time) || !row.owner || upcoming.has(row.owner)) continue
@@ -42,6 +45,16 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
     upcoming.add(row.owner)
   }
   return rows
+}
+
+export function visibleTimeline(rows, now, { history, stale, owners }) {
+  return rows.filter(row => {
+    if (owners.length && !owners.includes(row.owner)) return false
+    if (row.kind === 'history') return history
+    if (row.kind !== 'task' || row.item.state !== 'in_progress' || stale) return true
+    const reported = Date.parse(row.item.reported_progress?.at)
+    return !Number.isFinite(reported) || now - reported < 3_600_000
+  })
 }
 
 // Transfer a live row only to a new completion. A reopen must never take

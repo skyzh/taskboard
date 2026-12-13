@@ -1,17 +1,17 @@
 import React, { useState } from 'react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
-import { Assignee, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
+import { Assignee, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { useTimeZone } from './timeZone.js'
-import { timeline, timelinePair } from './reportStatus.js'
+import { timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 function TimelineRow({ row, project, now }) {
   const { formatCompactTimestamp, formatTimestamp } = useTimeZone()
   const { item, kind, at, time, label, next } = row
   const history = kind === 'history'
   const task = kind === 'task'
-  const active = item.state === 'in_progress'
+  const active = task && item.state === 'in_progress'
   const reference = history ? item.task_key : task ? item.key : item.ticket || item.goal_id || item.id
   const href = history ? eventHref(item.id) : task ? projectHref(taskHref(item.id, item.key), project || 'all')
     : kind === 'schedule' ? scheduleDetailHref(item, item.project || project, !project)
@@ -20,9 +20,9 @@ function TimelineRow({ row, project, now }) {
     : task ? item : { key: item.ticket, dri: item.owner, dri_profile: item.owner_profile }
   return <li className="timeline-row" data-state={task ? item.state : kind}>
     <div className="timeline-time">
-      {item.state === 'ready' ? 'Now' : Number.isFinite(time)
+      {task && item.state === 'ready' ? 'Now' : Number.isFinite(time) && at
         ? <time dateTime={at} title={formatTimestamp(at)}>{formatCompactTimestamp(at, now)}</time>
-        : 'No time'}
+        : task && item.state === 'waiting' ? 'No recheck' : 'No time'}
       {active && Number.isFinite(time) && <small>{label} {relativeAge(at, now)}</small>}
       {time < now && !active && !history && <small>Due</small>}
     </div>
@@ -110,6 +110,33 @@ class TimelineList extends React.Component {
   }
 }
 
+function TimelineFilters({ rows, filters, setFilters }) {
+  const people = new Map()
+  for (const { owner, item, kind } of rows) {
+    const profile = kind === 'task' ? item.dri_profile : kind === 'history' ? item.actor_profile : item.owner_profile
+    if (owner) people.set(owner, profileName(owner, profile))
+  }
+  const { owners } = filters
+  function select(owners) {
+    setFilters({ ...filters, owners })
+  }
+  return <div className="timeline-filters">
+    <label><input type="checkbox" checked={filters.history}
+      onChange={event => setFilters({ ...filters, history: event.target.checked })} /> Show history</label>
+    <label><input type="checkbox" checked={filters.stale}
+      onChange={event => setFilters({ ...filters, stale: event.target.checked })} /> Show stale</label>
+    <details>
+      <summary>People and agents · {owners.length || 'All'}</summary>
+      <div className="timeline-people">
+        <button type="button" onClick={() => select([])}>All</button>
+        {[...people].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) =>
+          <label key={id}><input type="checkbox" checked={owners.includes(id)}
+            onChange={event => select(event.target.checked ? [...owners, id] : owners.filter(value => value !== id))} /> {name}</label>)}
+      </div>
+    </details>
+  </div>
+}
+
 export default function ReportTasks({ project, revision }) {
   const now = useReportNow()
   const scope = projectFilters(project)
@@ -126,23 +153,27 @@ export default function ReportTasks({ project, revision }) {
   if (!refreshing && (pair.open !== open.data || pair.history !== history.data)) {
     setPair(timelinePair(open.data, history.data, pair))
   }
-  const rows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data || {}, now, pair.history?.items)
+  const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
+  const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data || {}, now, pair.history?.items)
+  const rows = visibleTimeline(allRows, now, filters)
   const rowKey = ({ kind, item, label }) => kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
   const pivot = rows.findIndex(row => row.time >= now)
+  const marker = <li className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>
   return <section className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
+    <TimelineFilters rows={allRows} filters={filters} setFilters={setFilters} />
     <ResourceStatus resource={open} label="open tasks" />
     <ResourceStatus resource={goals} label="goals" />
     <ResourceStatus resource={schedules} label="schedules" />
     <ResourceStatus resource={history} label="outcomes" />
-    {open.data && goals.data && schedules.data && !rows.length && <p role="status">No ongoing or scheduled work.</p>}
+    {open.data && goals.data && schedules.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
     {rows.length > 0 && <TimelineList>
       {rows.map((row, index) => <React.Fragment key={rowKey(row)}>
-        {index === pivot && <li className="timeline-now">Now</li>}
+        {index === pivot && marker}
         <TimelineRow row={row} project={project} now={now} />
       </React.Fragment>)}
-      {pivot === -1 && <li className="timeline-now">Now</li>}
+      {pivot === -1 && marker}
     </TimelineList>}
   </section>
 }

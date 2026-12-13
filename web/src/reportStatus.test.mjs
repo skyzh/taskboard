@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { timeline, timelinePair } from './reportStatus.js'
+import { timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 const now = Date.parse('2026-12-13T07:00:00Z')
 const at = minutes => new Date(now + minutes * 60000).toISOString()
@@ -56,4 +56,33 @@ test('a ticket retains its identity through updates and completion without mergi
   assert.equal(new Set([...reopened.tasks.values(), ...reopened.events.values()]).size, 4)
   const reported = timelinePair({ items: [{ ...task, state: 'in_progress' }] }, { items: history }, reopened)
   assert.equal(reported.tasks.get(task.key), reopened.tasks.get(task.key))
+})
+
+test('decisions come before Ready, with timed and event-based waits kept distinct', () => {
+  const rows = timeline([
+    { id: 1, state: 'ready' },
+    { id: 2, state: 'waiting', at: at(-20), context: { wait_kind: 'linked' } },
+    { id: 3, state: 'human_review', at: at(-45) },
+    { id: 4, state: 'in_progress', at: at(-2) },
+    { id: 5, state: 'waiting', context: { defer_until: at(3) } },
+  ], [], {}, now, [{ id: 6, state: 'ready', action: 'decide', at: at(-8), actor: 'Sam' }])
+  assert.deepEqual(rows.map(row => row.item.id), [6, 4, 3, 1, 5, 2])
+  assert.equal(rows[0].at, at(-8))
+  assert.equal(rows[2].at, at(-45))
+  assert.equal(rows[4].at, at(3))
+  assert.equal(rows[5].time, Infinity)
+})
+
+test('filtering uses report age at the hour boundary and includes selected people across work and history', () => {
+  const rows = timeline([
+    { id: 1, state: 'in_progress', dri: 'Avery', at: at(-2), reported_progress: { at: at(-60) } },
+    { id: 2, state: 'ready', dri: 'Blake' },
+    { id: 3, state: 'in_progress', dri: 'Casey', at: at(-90) },
+  ], [], {}, now, [{ id: 4, action: 'decide', at: at(-3), actor: 'Sam' }])
+  const filters = { owners: [], history: true, stale: false }
+  const ids = (time, options) => visibleTimeline(rows, time, { ...filters, ...options }).map(row => row.item.id)
+  assert.deepEqual(ids(now - 1000), [3, 4, 1, 2])
+  assert.deepEqual(ids(now), [3, 4, 2])
+  assert.deepEqual(ids(now, { owners: ['Sam', 'Avery'], stale: true }), [4, 1])
+  assert.deepEqual(ids(now, { history: false }), [3, 2])
 })
