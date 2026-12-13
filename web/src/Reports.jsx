@@ -733,6 +733,8 @@ export default function Reports({
   onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
+  const presence = viewer?.kind === 'human' && presenceScope &&
+    <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />
   const reportProps = { revision, viewer, view, hideRequests, teamAsks, team, sharedRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
@@ -740,14 +742,14 @@ export default function Reports({
   return (
     <section className="reports reports-summary" aria-labelledby="reports">
       <ReportsHeading titleText={team ? 'Who’s working on what' : undefined} headingId="reports" headingRef={heading} focusable={Boolean(viewer)}
-        headingAside={viewer?.kind === 'human' && presenceScope &&
-          <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />}>
+        headingAside={!team && presence}>
         <SegmentedControl className="report-assignee-views" label="Assignees" value={view}
           options={viewer ? signedAssigneeViews : assigneeViews} onChange={onAssigneeViewChange} selectedRef={assigneeControl} />
         {hideRequests && <HiddenPeerRequests onClear={onClearHiddenRequests} />}
       </ReportsHeading>
       <ProjectReports key={`${viewer?.id ?? ''}:${projects ? 'all' : project}`} {...reportProps}
         project={projects ? undefined : project} projectNames={projectNames} heading={heading} assigneeControl={assigneeControl} />
+      {team && presence && <div className="report-live"><strong>Live presence</strong>{presence}</div>}
     </section>
   )
 }

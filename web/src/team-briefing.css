@@ -113,3 +113,14 @@
   .request-action { display: none; }
   .handoff { gap: .55rem; }
 }
+.report-live {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  color: var(--muted);
+  font-size: .82rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
