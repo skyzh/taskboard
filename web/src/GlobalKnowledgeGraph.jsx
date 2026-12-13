@@ -1,7 +1,6 @@
 import React, { lazy, Suspense, useCallback } from 'react'
 import { BackLink, BoardLink, useBoardLocation } from './BoardNavigation.jsx'
 import { knowledgeGraphHref } from './boardRoutes.js'
-import { useKnowledgeGraphPreference } from './knowledgeGraphPreference.js'
 import { projectHref } from './projectScope.js'
 import { ResourceStatus } from './shared.jsx'
 
@@ -48,9 +47,8 @@ export function GlobalKnowledgeGraphPage({ project, projects, entry, revision, r
   </section>
 }
 
-export default function GlobalKnowledgeGraph({ alwaysAvailable, project }) {
+export default function GlobalKnowledgeGraph({ project }) {
   const board = useBoardLocation()
-  const preferred = useKnowledgeGraphPreference()
-  return (alwaysAvailable || preferred) ? <BoardLink href={knowledgeGraphHref(project)}
-    state={board ? { knowledgeOrigin: '#' + board.rawFragment } : undefined}>Global graph</BoardLink> : null
+  return <BoardLink href={knowledgeGraphHref(project)}
+    state={board ? { knowledgeOrigin: '#' + board.rawFragment } : undefined}>Global graph</BoardLink>
 }
