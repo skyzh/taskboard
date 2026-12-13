@@ -86,6 +86,13 @@ for (const engine of [chromium, webkit]) {
         ])
         assert.ok(rendered.ok())
         await page.screenshot({ path: join(evidence, `${layout}.png`) })
+        if (layout === 'desktop') {
+          const team = page.getByRole('navigation', { name: 'Reports views' }).getByRole('link', { name: 'Team overview' })
+          const weight = () => team.locator('.navigation-label').evaluate(node => getComputedStyle(node).fontWeight)
+          const resting = await weight()
+          await team.hover()
+          assert.equal(await weight(), resting, 'Hover should preserve navigation label weight')
+        }
         if (layout === 'compact') await checkTableKeyboard(page)
         await checkGoalAlignment(page, url)
         await checkNavbarSearch(page, layout)
