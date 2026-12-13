@@ -349,6 +349,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 13, 06:00–12:00 UTC · Progression.** Show the next owner with a linked profile and avatar. Include creation and completed Explore events once, keeping scheduled reviews distinct. Phone and desktop checks covered photo fallback, owner links and evidence. Verify the deployed view after review.
+
 - **December 13, 00:00–06:00 UTC · Goal reviews.** Goals show full review notes, completed checks and run timing inline. Linked tickets keep compact links and the existing graph. Phone and desktop comparisons preserved event and evidence destinations. Verify the deployed build after review.
 
 - **December 13 · Reports.** On PostgreSQL, the All projects Active summary loads recent outcomes in batches for the owners on the current page. Check that a new completion appears first across projects and that hiding peer requests brings the next visible outcome into the list. Live timing is pending.
