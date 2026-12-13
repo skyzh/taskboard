@@ -18,6 +18,7 @@ import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_feedback
 import tasks_fyi
+from tasks_github import linked_source
 import tasks_goal_cadence as goal_cadence
 import tasks_goal_list_evidence as goal_list_evidence
 import tasks_goal_offers as goal_offers
@@ -342,11 +343,37 @@ def first_search_match(fields, needle, render=matching_snippet):
     return None
 
 
-def activity_search_fields(row):
-    """Only the projected note and details displayed in Activity are searchable."""
+def github_search_url(query):
+    try:
+        return linked_source(query)[1]
+    except ValueError:
+        return None
+
+
+def source_additions(db, *urls):
+    # A detached source keeps its ID. Match the original audit event, never a
+    # label that could also belong to a different link.
+    additions = {}
+    for url in set(urls):
+        if url:
+            for row in db.execute(
+                "SELECT id FROM sources WHERE kind = 'github' AND LOWER(target) IN (?, ?)",
+                (url, url + "/"),
+            ):
+                additions[row["id"]] = url
+    return additions
+
+
+def activity_search_fields(row, additions, needle):
+    """Search projected text and exact GitHub attachments on visible events."""
     event = ledger.activity_event(row)
     context = ledger.event_context(event)
     fields = [event["note"], context.get("activity_details")]
+    audit = context.get("audit") or {}
+    if (additions and event["action"] == "log" and audit.get("source_kind") == "github"
+            and audit.get("action") in ("source-attach", "reference-add")
+            and needle and additions.get(audit.get("source_id")) == needle):
+        fields.insert(0, f"Source added · {needle}")
     if event["action"] == "decide":
         fields.append(context.get("choice"))
     if event["action"] in ("redirect-decision", "withdraw-decision"):
@@ -354,8 +381,8 @@ def activity_search_fields(row):
     return fields
 
 
-def activity_excerpt(row, needle):
-    return first_search_match(activity_search_fields(row), needle, matching_excerpt)
+def activity_excerpt(row, needle, *, additions):
+    return first_search_match(activity_search_fields(row, additions, needle), needle, matching_excerpt)
 
 
 def activity_action_filter(action):
@@ -367,12 +394,12 @@ def activity_action_filter(action):
     return "events.action = ?", ("decide" if action == "decision_answered" else action,)
 
 
-def activity_search_snippet(row, needle, text_contains):
-    fields = activity_search_fields(row)
+def activity_search_snippet(row, needle, text_contains, additions):
     if text_contains is not None:
-        match = first_search_match(fields, text_contains)
+        match = first_search_match(activity_search_fields(row, additions, text_contains), text_contains)
         if match is None or needle is None:
             return match
+    fields = activity_search_fields(row, additions, needle)
     if needle is not None:
         return first_search_match(fields, needle)
     excerpt = next((field for field in fields if isinstance(field, str) and field.strip()), "")
@@ -398,7 +425,9 @@ def search_hit(kind, number, key, project, title, url, snippet, **extra):
     }
 
 
-def search_relevance(hit, needle):
+def search_relevance(hit, needle, *, github_url=None):
+    if github_url and hit["type"] == "ticket":
+        return 4
     if hit["type"] != "activity":
         if hit["key"].casefold() == needle:
             return 3
@@ -2834,9 +2863,11 @@ class BoardQueries:
 
     def search_activity(self, search, *, project, before, limit, answer_projection=None):
         with tasks_storage.read(self.db):
+            url = github_search_url(search)
             results = self._activity_search_matches(
-                search.casefold(), project=project, through=None if before is None else before - 1,
-                limit=limit, render=activity_excerpt, answer_projection=answer_projection,
+                url or search.casefold(), project=project, through=None if before is None else before - 1,
+                limit=limit, render=partial(activity_excerpt, additions=source_additions(self.db, url)),
+                answer_projection=answer_projection,
             )
             watchers = self.watcher_attribution(results)
             matches = [{
@@ -2847,7 +2878,7 @@ class BoardQueries:
             answer_projection.disclose_loaded(item["id"] for item in matches[:limit])
         return page(matches, limit, "id", list)
 
-    def _ticket_search_hits(self, search, *, project, through, limit, answer_projection):
+    def _ticket_search_hits(self, search, *, github_url, project, through, limit, answer_projection):
         scope, bindings = self.project_visibility()
         terms = [scope, f"NOT {maintained_record_scope(self.db)}"]
         args = [*bindings, DECISION_RECORD_TAG]
@@ -2857,6 +2888,9 @@ class BoardQueries:
         if through is not None:
             terms.append("events.id <= ?")
             args.append(through)
+        if github_url:
+            terms.append(GITHUB_SOURCE_MATCH)
+            args.extend((github_url, github_url + "/"))
         try:
             exact_id = projects.resolve(self.db, search)
         except (ValueError, LookupError):
@@ -2865,6 +2899,8 @@ class BoardQueries:
 
         def snippet(row):
             key = projects.row_reference(row)
+            if github_url:
+                return matching_snippet(f"Current source · {github_url}", github_url), False
             if row["id"] == exact_id:
                 match = matching_snippet(key, needle) or [{"text": key, "match": False}]
                 return match, False
@@ -2920,20 +2956,24 @@ class BoardQueries:
             return event - (source >= prior_source)
 
         hits = []
+        github_url = github_search_url(search)
         with tasks_storage.read(self.db):
             if kind in (None, "ticket"):
                 hits.extend(self._ticket_search_hits(
-                    search, project=project, through=cutoff("ticket"), limit=limit, answer_projection=answer_projection,
+                    search, github_url=github_url, project=project, through=cutoff("ticket"),
+                    limit=limit, answer_projection=answer_projection,
                 ))
             if kind in (None, "knowledge"):
                 hits.extend(self._knowledge_search_hits(search, project=project, through=cutoff("knowledge"), limit=limit))
             if kind in (None, "activity"):
                 filtered = any(value is not None for value in (ticket, activity_type, text_contains))
-                required_text = text_contains.casefold() if text_contains is not None else None
+                filter_url = github_search_url(text_contains)
+                required_text = filter_url or (text_contains and text_contains.casefold())
+                additions = source_additions(self.db, github_url, filter_url)
                 matches = self._activity_search_matches(
-                    search.casefold() if search is not None else None,
+                    github_url or (search and search.casefold()),
                     project=project, through=cutoff("activity"), limit=limit,
-                    render=lambda row, needle: activity_search_snippet(row, needle, required_text),
+                    render=lambda row, needle: activity_search_snippet(row, needle, required_text, additions),
                     answer_projection=answer_projection, ticket=ticket, action=activity_type,
                 )
                 watchers = self.watcher_attribution(matches)
@@ -2951,7 +2991,8 @@ class BoardQueries:
         items = [item for _, item, _ in visible]
         if include_rank:
             needle = (search or text_contains or "").casefold()
-            items = [{**item, "score": search_relevance(item, needle) if needle else 0, "order": str(event)}
+            items = [{**item, "score": search_relevance(item, needle, github_url=github_url) if needle else 0,
+                      "order": str(event)}
                      for event, item, _ in visible]
         return {
             "items": items,
