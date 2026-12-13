@@ -248,7 +248,7 @@ test('the ticket heading puts the Goal label between its ID and Back to Tasks', 
   }
 
   assert.doesNotMatch(ticket(), /ticket-heading-kind/)
-  assert.match(ticket({ recordKind: 'knowledge' }), /<\/h1><p class="ticket-heading-kind detail-meta">Knowledge<\/p>/)
+  assert.match(ticket({ recordKind: 'knowledge' }), /<\/h1><p class="ticket-heading-kind detail-meta">Brain<\/p>/)
 })
 
 test('project views load for shared-board readers and the demo exposes only Goals', () => {

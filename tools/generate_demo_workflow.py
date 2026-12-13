@@ -34,7 +34,7 @@ def public_data(value):
     if isinstance(value, list):
         return [public_data(item) for item in value]
     if isinstance(value, str):
-        return value.removeprefix(fixture.ORIGIN + fixture.BASE + "/")
+        return value.removeprefix(fixture.ORIGIN + fixture.BASE + "/").replace("Avery", "Beacon").replace("avery", "beacon")
     return value
 
 
@@ -99,10 +99,11 @@ class Workflow:
             ), [])
 
         decision = self.start(self.add(
-            "Choose the default reporting scope", "Collect the project manager’s decision.",
-        ), "Compare the route options.")
-        self.advance(decision, "assign-human", "Which scope should the bare URL open?",
-                     on=self.human_id, options='["All projects", "Last project"]', selection_mode="single")
+            "Choose the next speed check", "Collect the project manager’s decision.",
+        ), "Compare one project with the combined list.")
+        with patch.object(ledger, "timestamp", return_value="2026-11-24T06:50:00Z"):
+            self.advance(decision, "assign-human", "Which task list should we measure next?",
+                         on=self.human_id, options='["One project", "All projects"]', selection_mode="single")
 
         self.add("Cover an empty project", "Open Reports with a project that has no open tickets.", client=self.reviewer)
         parked = self.add("Revisit Reports copy", "Review the labels after the project default is settled.")
@@ -158,11 +159,11 @@ class Workflow:
         review_at = "2026-11-24T06:30:00Z"
         with patch.object(ledger, "timestamp", return_value=planned):
             goal = self.board.action(self.author, "save-goal", {
-                "kind": "standing", "project": PREFIX, "summary": "Keep the selected project when following Reports links",
-                "keep_exploring": True, "stopping_criterion": "Stop when all ten saved Reports links preserve scope through Tasks, Back and reload.",
+                "kind": "standing", "project": PREFIX, "summary": "Make Taskboard load faster",
+                "keep_exploring": True, "stopping_criterion": "The live task list request finishes within 100 ms at p95.",
             })["ticket"]
             self.board.action(self.author, "edit-task-details", {
-                "id": goal, "brief": "Replay ten saved Reports links on desktop and phone each week. Record any scope change with the link that produced it.",
+                "id": goal, "brief": "Check the request that loads the task list every morning.",
                 "reason": "Describe the demo outcome.",
             })
             native, = self.goal_list()["items"]
@@ -178,7 +179,7 @@ class Workflow:
         with patch.object(ledger, "timestamp", return_value=explore_at):
             self.board.action(self.author, "complete-goal-occurrence", {
                 "id": goal, "occurrence_key": f"explore:{goal}:2026-11-23",
-                "note": "Explore reproduced the earlier project scope loss on Back, then verified the fix on the same link. The linked ticket records both steps.",
+                "note": "Measured the task list request on the live board.",
             })
         with closing(open_sqlite(self.board.database)) as db, write(db):
             review, = record_due(db, review_at, recorded_at=review_at, project=PREFIX)
@@ -186,9 +187,9 @@ class Workflow:
             fields = {"goal_id": self.goal_id, "key": review["key"]}
             self.board.action(self.author, "start-goal-run", fields)
             self.board.action(self.author, "complete-goal-run", {
-                **fields, "note": "The scheduled Review replayed ten links. All ten kept the project through Tasks, Back and reload.",
-                "assessment": {"status": "on_track", "reason": "The ten-link replay passed on desktop and phone.",
-                               "next_action": "Run the same replay after the next navigation change."},
+                **fields, "note": "The task list still takes too long to load.",
+                "assessment": {"status": "at_risk", "reason": "The live p95 is 506 ms. The target is 100 ms.",
+                               "next_action": "Measure live p95 again after the query change."},
             })
 
     def goal_list(self):
