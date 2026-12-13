@@ -441,7 +441,7 @@ export function ClosureReference({ context }) {
 
 export function AssigneeAvatar({ name, kind, url, large = false, inline = !large }) {
   const [failed, setFailed] = useState(null)
-  const size = large ? 36 : 20
+  const size = kind === 'agent' ? (large ? 35 : 19) : (large ? 36 : 20)
   const className = `assignee-avatar${kind === 'agent' ? ' agent-avatar' : ''}${large ? ' large' : ''}`
   const photo = url && url !== failed
   const initials = photo ? null : name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase()

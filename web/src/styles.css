@@ -48,7 +48,7 @@ summary { cursor: pointer; color: var(--green); }
   user-select: none;
   font-weight: var(--weight-emphasis);
 }
-.navigation-link:is(:hover, :focus-visible, [aria-current]) .navigation-label { font-weight: var(--weight-emphasis); }
+.navigation-link:is(:focus-visible, [aria-current]) .navigation-label { font-weight: var(--weight-emphasis); }
 :is(.knowledge .navigation-link, .navigation-link.back-link, .back-navigation-link) .navigation-label {
   font-weight: var(--weight-emphasis);
 }
@@ -690,8 +690,10 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .inline-profile { min-width: 0; overflow-wrap: anywhere; }
 .inline-avatar { margin-inline-end: .35rem; }
 .assignee-avatar { border-radius: 50%; object-fit: cover; width: 1.25rem; height: 1.25rem; flex: none; }
-.assignee-avatar.agent-avatar { border-radius: 26%; }
 .assignee-avatar.large { width: 2.2rem; height: 2.2rem; }
+/* Match Raft's compact-list and message-row avatar boxes. */
+.assignee-avatar.agent-avatar:not(.large) { width: 19px; height: 19px; border-radius: 4px; }
+.assignee-avatar.agent-avatar.large { width: 35px; height: 35px; border-radius: 4px; }
 .assignee-avatar.initials {
   display: inline-grid;
   place-items: center;

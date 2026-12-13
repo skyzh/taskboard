@@ -1073,7 +1073,7 @@ test('Stats keeps the agent name in the row header beside a photo or initials', 
   }
   fixture.state = []
   const markup = renderToStaticMarkup(React.createElement(Stats))
-  assert.match(markup, /<th scope="row"><span class="inline-profile stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar agent-avatar" src="[^"]+" width="20" height="20" alt=""\/><\/span>Portrait Agent<\/span><\/th><td>4<\/td><td>2<\/td>/)
+  assert.match(markup, /<th scope="row"><span class="inline-profile stats-agent"><span class="inline-media inline-avatar"><img class="assignee-avatar agent-avatar" src="[^"]+" width="19" height="19" alt=""\/><\/span>Portrait Agent<\/span><\/th><td>4<\/td><td>2<\/td>/)
   assert.ok(markup.includes(photo))
   assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar agent-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo<\/span>/)
 
@@ -3266,7 +3266,7 @@ test('Team Outcomes credits the peer result and preserves its acknowledgment in 
   assert.match(compact, /The sample checks passed\./)
   assert.match(compact, /Avery/)
   assert.match(compact, /href="#event-18-log"/)
-  assert.match(compact, /Original ticket <a href="#task-T-30"/)
+  assert.match(compact, /Peer request for <a href="#task-T-30"/)
   assert.match(compact, /https:\/\/example\.com\/replay/)
   assert.doesNotMatch(compact, /Morgan|Applied the review/)
   assert.match(details, /Delivered result.*?href="#event-17-log"/s)
@@ -5362,6 +5362,10 @@ test('Self-diagnostics restricts destinations and reads investigators from the c
 })
 
 test('agent avatars keep a rounded square for pictures and initials, leaving other identities round', () => {
+  for (const large of [true, false]) {
+    const html = renderToStaticMarkup(React.createElement(AssigneeAvatar, { name: 'Avery', kind: 'agent', url: '/photo', large }))
+    assert.match(html, large ? /width="35" height="35"/ : /width="19" height="19"/)
+  }
   for (const kind of ['agent', 'human', undefined]) {
     for (const url of ['https://example.test/photo.png', null]) {
       const html = renderToStaticMarkup(React.createElement(AssigneeAvatar, { name: 'Avery Hill', kind, url }))

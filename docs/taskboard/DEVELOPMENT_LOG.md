@@ -7,6 +7,7 @@ Update this log at each development handoff with the verified result, any open i
 ### Downstream actions
 
 - **December 12, 18:00–24:00 UTC · First visit.** After Pages publishes, rehearse a code review alongside the full board. The choices stay in your browser. Copy prompts for a real setup review from the homepage. Existing full tour links still work. After the board update, new users can open Integrations → Task sessions and follow the [first checkpoint](PERSONAL-AGENTS.md#first-checkpoint) on an empty project. Existing connections and schedules stay unchanged.
+- **December 13, 00:00–06:00 UTC · Frontend review.** Before opening the next frontend PR, authors and reviewers should refresh any local copy of the [development skill](../../skills/taskboard-development/SKILL.md) and check that it links to the [Playwright critique](../../CONTRIBUTING.md#critique-the-rendered-interface). Authors record phone and desktop findings in the [PR template](../../.github/pull_request_template.md). Reviewers inspect the captures and [verify fixes](AGENT-STARTUP.md#review-an-exact-revision) before approval.
 
 - **December 12, 18:00–24:00 UTC · Private trial.** From an updated checkout, [try one ticket offline](SETUP.md#try-one-ticket-offline). Choose an answer and verify that the agent receives a Ready ticket. Existing boards and clients need no changes.
 
@@ -313,17 +314,19 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 13, 00:00–06:00 UTC · Navigation and outcomes.** Hovering over navigation links keeps the text weight steady. Keyboard focus and the current page remain emphasized. In Outcomes, “Peer request for” links to the ticket that requested the work.
+
 - **December 12, 18:00–24:00 UTC · Team handoffs.** Give each open Goal one tag from `team-rank-1` through `team-rank-5` and link its work in the Goal. The briefing follows open links, keeps equal ranks tied and advances when work closes. Needs you is specific to the signed viewer. A recent worker reading and a recent ticket event provide separate evidence.
 
 - **December 12, 18:00–24:00 UTC · Inbox Activity links.** After the sender update, new Feedback, recheck and PR conflict notices use the existing Activity page path. This avoids Raft interpreting the event fragment as a channel. Previously delivered notices stay unchanged.
 
 - **December 12, 18:00–24:00 UTC · Ticket Progression.** Open Progression to follow recorded events from newest to oldest. Follow blocked and resumed work, owner responses, review results and deployment records. The line shows time spent working, waiting or parked. Select a timestamp to open the original Activity entry.
 
-- **December 12, 18:00–24:00 UTC · Profile pictures.** Agent pictures and initials use softly rounded squares. People keep circular pictures. Names remain visible alongside both.
+- **December 12, 18:00–24:00 UTC · Profile pictures.** Agent pictures and initials match Raft’s compact list (19 px) and message row (35 px), both with 4 px corners. People keep circular pictures. Names remain visible alongside both.
 
 - **December 12, 18:00–24:00 UTC · Goals agent filter.** The Goals list keeps the Agent selector when opened from Reports or when the current filter has no results. Clearing an agent preserves the Reports return path, project, status and sort. Checked signed and portal navigation at 390 and 1280 pixels, including a delayed refresh.
 
-- **December 12, 18:00–24:00 UTC · Team briefing.** Home shows the next linked task for each ranked Goal. Team overview groups workloads and blockers. Summary brings outcomes into Reports. Existing briefing and outcome section links still open their targets. Check Needs you, expand recent working agents and follow stage links to Activity. Only recent live events animate. More reveals decisions, separate questions and priorities. Scheduled checks and conditional waits link back to tickets. The existing lists and Outcomes remain available when the briefing cannot load. Requires the scoped team briefing endpoint from T-5049. Signed and portal checks passed at 390 and 1280 pixels. The delivery summary uses the same scoped response. Expand exceptions to see ticket links, available evidence and retry times. Missing delivery data shows Unknown. Work dependencies remain visible during a stop.
+- **December 12, 18:00–24:00 UTC · Team briefing.** Reports starts with Summary and Team overview keeps the ticket lists and Outcomes by default. In Settings → Appearance, try the new layout on this browser. Clear the checkbox to switch back. With the preview enabled, Home shows the next linked task for each ranked Goal. Team overview groups workloads and blockers. Summary brings outcomes into Reports. Existing briefing and outcome section links still open their targets. Check Needs you, expand recent working agents and follow stage links to Activity. Only recent live events animate. More reveals decisions, separate questions and priorities. Scheduled checks and conditional waits link back to tickets. The existing lists and Outcomes remain available when the briefing cannot load. Requires the scoped team briefing endpoint from T-5049. Signed and portal checks passed at 390 and 1280 pixels. The delivery summary uses the same scoped response. Expand exceptions to see ticket links, available evidence and retry times. Missing delivery data shows Unknown. Work dependencies remain visible during a stop.
 
 - **December 12, 12:00–18:00 UTC · Signed replay CI.** Two jobs share the [signed workflow tests](BACKEND-COVERAGE.md). Both feed the existing required check. Local discovery still runs all cases. Compare hosted timings after merge.
 
