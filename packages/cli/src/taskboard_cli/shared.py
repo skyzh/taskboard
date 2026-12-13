@@ -756,12 +756,36 @@ NEXT_LABELS = {
 }
 
 
+def inbox_selection(board, params):
+    try:
+        return board.invoke("my-next", params)
+    except SharedReadError as error:
+        if error.reason != "http-404":
+            raise
+        raise SharedActionUnavailable(f"Could not load my-next. Check the board URL and service version. {error}") from error
+    except SharedActionUnavailable as error:
+        raise SharedActionUnavailable(
+            "The board does not offer my-next. Use the web Inbox or update the Taskboard service and integration."
+        ) from error
+
+
+def timed_goal_heading(work):
+    return f"{work['key']} · {NEXT_LABELS['goal_timed']} · {work['title']} · {work['occurrence_key']}"
+
+
+def goal_run_heading(work):
+    run = work["goal_run"]
+    label = "Advance goal" if run["action"] == "advance" else "Review goal"
+    return f"{work['key']} · {label} · {work['title']} · {run['key']}"
+
+
 def completion_queue(cue, project):
     if not isinstance(cue, dict) or cue.get("project") != project:
         return None
     match cue:
         case {"kind": "work", "work": {"kind": str(), "key": str(), "title": str()} as work}:
-            return {"work": work, "standing_goals": [], "goal_review_prompt": cue.get("goal_review_prompt")}
+            return {"work": work, "standing_goals": [], "next_step": cue.get("instruction"),
+                    "goal_review_prompt": cue.get("goal_review_prompt")}
         case {"kind": "ask_recheck", "ask_recheck": {"ticket": str()} as ask}:
             return {"work": None, "standing_goals": [], "ask_recheck": ask}
         case {"kind": "goal_occurrences", "goal_occurrences": list() as occurrences,
@@ -791,17 +815,24 @@ def completion_guidance(board, reference, fallback=None, *, cue=None, timed_ask_
                 params["feedback_rechecks"] = "true"
                 if timed_ask_rechecks:
                     params["timed_ask_rechecks"] = "true"
-            result = board.invoke("my-next", params)
+            result = inbox_selection(board, params)
         if result.get("unavailable"):
             return unavailable
+        work = result.get("work")
+        if work and work["kind"] == "goal_timed":
+            return "\n".join((timed_goal_heading(work), *goal_occurrence_lines(result.get("goal_occurrences", ())),
+                              result.get("next_step") or work["instruction"]))
         if occurrences := result.get("goal_occurrences"):
             return "\n".join((*goal_occurrence_lines(occurrences), occurrence_instruction(result)))
         prompt = result.get("goal_review_prompt")
         goal_guidance = f"\nGoal review · {prompt['prompt']}" if prompt else ""
-        if work := result["work"]:
+        if work:
+            instruction = result.get("next_step") or work.get("instruction")
+            if work.get("goal_run"):
+                return f"{goal_run_heading(work)}\n{instruction}" if instruction else unavailable
             label = NEXT_LABELS.get(work["kind"], "Start Ready work")
-            if work.get("instruction"):
-                return f"{label} on {work['key']} · {work['title']}. {work['instruction']}"
+            if instruction:
+                return f"{label} on {work['key']} · {work['title']}. {instruction}"
             return f"{label} on {work['key']} · {work['title']}. Read it with {inbox}.{goal_guidance}"
         if ask := result.get("ask_recheck"):
             if ask.get("kind") == "conflict":
@@ -817,7 +848,9 @@ def completion_guidance(board, reference, fallback=None, *, cue=None, timed_ask_
                     f'{result["next_step"]}{goal_guidance}\nWhen eligible, run '
                     f'`./tasks --shared start {ticket} "<what you will check>"`.'
                 )
-    except (SharedActionUnavailable, SharedReadError, KeyError, TypeError):
+    except SharedActionUnavailable as error:
+        return f"The next item could not be loaded. {error}"
+    except (SharedReadError, KeyError, TypeError):
         # A failed or incomplete read cannot invalidate the earlier write receipt.
         return unavailable
     return fallback or f"Check your Inbox with {inbox}."
@@ -915,9 +948,8 @@ def other_inbox_lines(result, url):
         if run := item.get("goal_run"):
             if run["key"] == work.get("occurrence_key"):
                 continue
-            label = "Advance goal" if run["action"] == "advance" else "Review goal"
             action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
-            lines.append(f"  {ticket} · {label} · {item['title']} · {run['key']} · Signed action {action} --ticket {ticket}")
+            lines.append(f"  {goal_run_heading(item)} · Signed action {action} --ticket {ticket}")
             continue
         if (kind, ticket) == (work.get("kind"), work.get("key")) or occurrence in occurrences:
             continue
@@ -940,20 +972,12 @@ def other_inbox_lines(result, url):
 
 
 def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask_rechecks=False, feedback_rechecks=False):
-    try:
-        guidance = {"refresh_guidance": "true"} if refresh_guidance else {}
-        if timed_ask_rechecks:
-            guidance["timed_ask_rechecks"] = "true"
-        if feedback_rechecks:
-            guidance["feedback_rechecks"] = "true"
-        result = board.invoke("my-next", {**filters, **guidance})
-    except SharedActionUnavailable:
-        ready = board.invoke("my-queue", {**filters, "state": "ready", "order": "priority", "limit": 1})["items"]
-        if ready:
-            return task_details(board, url, ready[0].get("key") or ready[0]["id"])
-        project_flag = f" --project {projects.prefix(filters['project'])}" if "project" in filters else ""
-        command_line = "`./tasks --shared list --status ready --unassigned" + project_flag + "`."
-        return f"No ready tasks in your queue ({actor['name']}).\nNext: Check shared Ready work with {command_line}"
+    guidance = {"refresh_guidance": "true"} if refresh_guidance else {}
+    if timed_ask_rechecks:
+        guidance["timed_ask_rechecks"] = "true"
+    if feedback_rechecks:
+        guidance["feedback_rechecks"] = "true"
+    result = inbox_selection(board, {**filters, **guidance})
     goal_lines = queue_goal_lines(result, url)
     batch_guidance = [result["inbox_batch_guidance"]] if result.get("inbox_batch_guidance") else []
     occurrences = result.get("goal_occurrences")
@@ -987,17 +1011,13 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
     other = other_inbox_lines(result, url)
     work = result.get("work")
     if work and work["kind"] == "goal_timed":
-        ticket = work["key"]
-        lines = (f"{ticket} · {NEXT_LABELS['goal_timed']} · {work['title']} · {work['occurrence_key']}",
-                 task_url(url, work), *batch_guidance, *goal_lines, *other)
+        lines = (timed_goal_heading(work), task_url(url, work), *batch_guidance, *goal_lines, *other)
         return with_guidance("\n".join(lines), result["next_step"])
     if occurrences:
         return with_guidance("\n".join((*batch_guidance, *goal_lines, *other)), occurrence_instruction(result))
     if work:
-        if run := work.get("goal_run"):
-            ticket = work["key"]
-            label = "Advance goal" if run["action"] == "advance" else "Review goal"
-            lines = (f"{ticket} · {label} · {work['title']}", f"{url}#task-{ticket}?view=goal", *batch_guidance, *other)
+        if work.get("goal_run"):
+            lines = (goal_run_heading(work), f"{url}#task-{work['key']}?view=goal", *batch_guidance, *other)
             return with_guidance("\n".join(lines), result["next_step"])
         details = task_details(
             board, url, work["key"], guidance=result.get("next_step"),

@@ -654,6 +654,12 @@ def replay_typed_run_before_wait_review(test, board, app, connect):
         with closing(connect()) as db, tasks_storage.write(db):
             run, = outcomes.record_due(db, due, recorded_at=due, project="T")
         assert_typed_selection(run)
+        finished = create(owner, "Finish before advancing the goal")
+        advance(owner, finished, "start")
+        code, output, errors = board.shared_cli(owner, "done", finished, "Finished the check.")
+        test.assertEqual((code, errors), (0, ""))
+        test.assertIn(board.action(owner, "my-next")["next_step"], output)
+        test.assertNotIn("Start Ready work", output)
         code, output, errors = board.shared_cli(owner, "next")
         test.assertEqual((code, errors), (0, ""))
         test.assertIn("T-1 · Advance goal", output)

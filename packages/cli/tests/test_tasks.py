@@ -14,10 +14,72 @@ from unittest.mock import Mock, patch
 
 from taskboard_cli import main
 from taskboard_cli.shared import shared_next, task_lines
-from taskboard_client import SharedReadError
+from taskboard_client import SharedActionUnavailable, SharedReadError
 
 
 class TasksTest(unittest.TestCase):
+    def test_done_uses_the_selected_goal_run_on_both_transports(self):
+        url = "https://tasks.example.test/tasks/"
+        context = {"actor": {"kind": "agent", "name": "Avery"}, "board": url}
+        key = "advance:T-9:2030-04-01T18:00:00Z"
+        instruction = f"Use complete-goal-run for T-9 with {key}. Attach the signed report."
+        work = {"kind": "goal_explore", "key": "T-9", "title": "Check handoffs", "occurrence_key": key,
+                "goal_run": {"action": "advance", "ticket": "T-9", "key": key, "started_at": "2030-04-01T18:01:00Z"}}
+        receipt = {"receipt": "T-8 · Completed"}
+        cue = {"project": "T", "kind": "work", "work": work, "instruction": instruction}
+        queue = {"work": work, "next_step": instruction, "ranked_items": [
+            work, {"kind": "ready", "key": "T-10", "title": "Read notes"},
+            {"kind": "goal_review", "key": "T-11", "title": "Review", "occurrence_key": "review:T-11:2030-04-01"},
+        ]}
+        for transport, flags in (("SharedBoard", ["--shared"]), ("DirectBoard", ["--url", url])):
+            for replies in ([{**receipt, "next_action": cue}], [receipt, queue]):
+                with self.subTest(transport=transport, inline=len(replies) == 1), patch.dict(
+                    "os.environ", {}, clear=True,
+                ), patch(f"taskboard_cli.shared.{transport}.invoke", side_effect=[context, *replies]) as invoke:
+                    with redirect_stdout(StringIO()) as output:
+                        self.assertEqual(main([*flags, "done", "T-8", "Checked handoffs."]), 0)
+                    self.assertIn(receipt["receipt"], output.getvalue())
+                    self.assertIn(instruction, output.getvalue())
+                    self.assertNotIn("Start Ready work on T-9", output.getvalue())
+                    self.assertEqual([c.args[0] for c in invoke.call_args_list],
+                                     ["context", "advance-task"] + (["my-next"] if len(replies) == 2 else []))
+
+    def test_done_keeps_timed_reminder_ahead_of_other_occurrences(self):
+        url = "https://tasks.example.test/tasks/"
+        context = {"actor": {"kind": "agent", "name": "Avery"}, "board": url}
+        timed = {"kind": "goal_timed", "key": "T-1", "title": "Check the release", "occurrence_key": "timed:T-1:42"}
+        review = {"ticket": "T-3", "kind": "review", "key": "review:T-3:2030-04-01"}
+        queue = {"work": timed, "goal_occurrences": [review], "next_step": "Check T-1 first. Then review T-3."}
+        for transport, flags in (("SharedBoard", ["--shared"]), ("DirectBoard", ["--url", url])):
+            with self.subTest(transport=transport), patch.dict("os.environ", {}, clear=True), patch(
+                f"taskboard_cli.shared.{transport}.invoke", side_effect=[context, {"receipt": "T-8 · Completed"}, queue],
+            ), redirect_stdout(StringIO()) as output:
+                self.assertEqual(main([*flags, "done", "T-8", "Checked handoffs."]), 0)
+                text = output.getvalue()
+                self.assertIn(queue["next_step"], text)
+                self.assertLess(text.index(timed["occurrence_key"]), text.index(review["key"]))
+
+    def test_unavailable_next_never_selects_local_ready_work(self):
+        context = {"actor": {"kind": "agent", "name": "Avery"}, "board": "https://tasks.example.test/tasks/"}
+        receipt = {"receipt": "T-8 · Completed"}
+        for transport, flags, missing in (
+            ("SharedBoard", ["--shared"], SharedActionUnavailable("missing")),
+            ("DirectBoard", ["--url", context["board"]], SharedReadError("Missing", reason="http-404")),
+        ):
+            for args, replies, status in ((["next"], [], 1), (["done", "T-8", "Checked handoffs."], [receipt], 0)):
+                with self.subTest(command=args[0]), patch.dict("os.environ", {}, clear=True), patch(
+                    f"taskboard_cli.shared.{transport}.invoke",
+                    side_effect=[context, *replies, missing],
+                ) as invoke, redirect_stderr(StringIO()) as error, redirect_stdout(StringIO()) as output:
+                    self.assertEqual(main([*flags, *args]), status)
+                    if replies:
+                        self.assertIn(receipt["receipt"], output.getvalue())
+                        self.assertIn("my-next", output.getvalue())
+                    else:
+                        self.assertIn("my-next", error.getvalue())
+                    self.assertEqual([c.args[0] for c in invoke.call_args_list],
+                                     ["context", "advance-task", "my-next"] if replies else ["context", "my-next"])
+
     def test_signed_inbox_renders_leading_and_secondary_feedback_rechecks(self):
         url = "https://tasks.example.test/tasks/"
         due = "2026-12-12T04:30:00Z"
