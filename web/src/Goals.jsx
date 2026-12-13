@@ -697,12 +697,9 @@ export default function Goals({ allLabel, query, health, project, projects, goal
       <GoalActivityEvidence goal={evidence} />
     </div>}
     {showsList && (
-      <ReportsLayout sidebar={allLabel && recentActivity
-        ? <details className="report-recent"><summary>Recent goal activity</summary>{recentActivity}</details>
-        : recentActivity}>
+      <ReportsLayout sidebar={recentActivity}>
         {allLabel ? <ReportSearch label="Search goals by title or ID" query={query || ''}
-          change={value => navigate(goalsHref(project, null, { ...route, query: value }), { replace: true, reveal: false })}
-          count={[agent, filter !== 'open', risk, order].filter(Boolean).length}>
+          change={value => navigate(goalsHref(project, null, { ...route, query: value }), { replace: true, reveal: false })}>
           <select aria-label="Goal health" value={risk}
             onChange={event => onFilter(goalsHref(project, null, { ...route, health: event.target.value }))}>
             <option value="">All health states</option>

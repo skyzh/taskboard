@@ -3,15 +3,15 @@
 .team-briefing { overflow-wrap: anywhere; }
 .briefing-more { margin-block-start: .65rem; }
 .team-briefing h3 { margin: 1.25rem 0 .35rem; font-size: 1rem; }
-.team-briefing summary { padding-block: .65rem; cursor: pointer; }
-.team-briefing details, .briefing-row { border-block-start: 1px solid var(--line); }
+.team-briefing .briefing-label { padding-block: .65rem; }
+.team-briefing .briefing-group, .briefing-row { border-block-start: 1px solid var(--line); }
 .briefing-row {
   display: grid;
   grid-template-columns: minmax(7rem, 22%) minmax(0, 1fr);
   gap: 1rem;
   padding-block: .7rem;
 }
-.briefing-owner, .team-briefing summary { font-weight: var(--weight-emphasis); }
+.briefing-owner, .team-briefing .briefing-label { font-weight: var(--weight-emphasis); }
 .briefing-note, .briefing-owner time {
   display: block;
   color: var(--muted);
@@ -37,23 +37,9 @@
 [data-report-tabs] + .reports .reports-layout { grid-template-columns: minmax(0, 1fr); }
 [data-report-tabs] + .reports :focus { scroll-margin-top: 4rem; }
 .request-brief { min-width: 0; }
-.report-recent summary { cursor: pointer; color: var(--green); padding-block: .75rem; }
-.request-brief summary {
-  display: flex;
-  align-items: center;
-  gap: .75rem;
-  padding: .65rem .85rem;
-  background: var(--wash);
-  color: var(--green);
-  border-radius: .45rem;
-  font-size: .875rem;
-  cursor: pointer;
-}
-.request-brief summary::after { content: '⌄'; }
-.request-brief[open] summary::after { transform: rotate(180deg); }
-.request-brief summary span:first-of-type { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.request-brief[open] summary span:first-of-type { visibility: hidden; }
-.request-brief[open] .request-action { display: none; }
+.request-brief-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
+.request-brief-heading h2 { margin: 0; font-size: .95rem; }
+.request-brief-heading a { font-size: .8125rem; }
 .report-line, .report-search, .report-filter-options {
   display: flex;
   align-items: center;
@@ -62,7 +48,7 @@
 .report-line { flex-wrap: wrap; margin-top: .3rem; color: var(--muted); font-size: .875rem; }
 .report-search { margin-top: .85rem; }
 .report-search input { flex: 1; min-width: 0; font-size: 1rem; }
-.report-search :is(input, button), .report-filter-options select, .completed-link {
+.report-search input, .report-filter-options select, .completed-link {
   min-height: 2.75rem;
   border: 1px solid var(--line);
   border-radius: .45rem;
@@ -90,10 +76,8 @@
 [data-team-row] h2 .status { margin-inline-start: .6rem; }
 .team-task { margin-top: .25rem; }
 .team-details { margin-inline-start: 3rem; }
-.team-details summary { padding-block: .35rem; color: var(--muted); cursor: pointer; font-size: .8125rem; }
 @media (max-width: 40rem) {
-  .request-brief summary { gap: .5rem; padding-inline: .55rem; font-size: .8125rem; }
-  .request-action { display: none; }
+  .team-details { margin-inline-start: 0; }
   .handoff { gap: .55rem; }
 }
 .report-live {

@@ -1,18 +1,11 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { ArrowLeft, ArrowRight, Check, CircleX, Clock, MessageSquare, Play, Reply } from 'lucide-react'
 import { useLoadedPages } from './data.js'
-import InlineMedia from './InlineMedia.jsx'
 import { MarkdownInline } from './Markdown.jsx'
-import { eventHref, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref, TaskLink } from './shared.jsx'
+import { eventHref, LoadMore, peerRequestLabels, profileName, ResourceStatus, taskHref } from './shared.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import SegmentedControl from './SegmentedControl.jsx'
-
-const displayModes = [
-  { value: 'compact', label: 'Compact' },
-  { value: 'verbose', label: 'Verbose' },
-]
 
 const phases = {
   asked: ['Asked', MessageSquare],
@@ -27,31 +20,30 @@ const phases = {
   closed: [peerRequestLabels.closed, CircleX, true],
 }
 
-function RequestParticipants({ item, verbose, nextOwner, selfRequest }) {
+function RequestParticipants({ item, nextOwner, selfRequest }) {
   const asker = profileName(item.requester, item.requester_profile) || 'Asker unavailable'
   const responder = profileName(item.recipient, item.recipient_profile) || 'Responder unavailable'
   const responded = Boolean(item.response || item.responded)
   const Arrow = responded ? ArrowLeft : ArrowRight
-  const nameClassName = verbose ? undefined : 'request-person-name'
   let description = responded ? `Response from ${responder} to ${asker}` : `Request from ${asker} to ${responder}`
   if (selfRequest) description = responded ? `Response to self-request by ${asker}` : `Self-request by ${asker}`
   return (
     <div className="request-participants">
       <span className="visually-hidden">{description}</span>
       <span className="request-participant-pair" aria-hidden="true" title={nextOwner}>
-        <RequestParticipant className="request-person" nameClassName={nameClassName} fallback={asker}
-          identity={item.requester} profile={item.requester_profile} showAvatar={!verbose || Boolean(item.requester)} />
+        <RequestParticipant className="request-person" nameClassName="request-person-name" fallback={asker}
+          identity={item.requester} profile={item.requester_profile} showAvatar />
         {!selfRequest && <>
           <Arrow size={13} />
-          <RequestParticipant className="request-person" nameClassName={nameClassName} fallback={responder}
-            identity={item.recipient} profile={item.recipient_profile} showAvatar={!verbose || Boolean(item.recipient)} />
+          <RequestParticipant className="request-person" nameClassName="request-person-name" fallback={responder}
+            identity={item.recipient} profile={item.recipient_profile} showAvatar />
         </>}
       </span>
     </div>
   )
 }
 
-function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
+function RequestRow({ item, viewer, publicPreview, projectLabel }) {
   const [status, Icon, terminal] = phases[item.phase] || ['Status unavailable', MessageSquare]
   const responseHref = item.response ? eventHref(item.response.id) : null
   const canReviewResponse = item.phase === 'acknowledgment' && item.next_owner && viewer?.id === item.next_owner
@@ -59,50 +51,6 @@ function RequestRow({ item, viewer, publicPreview, verbose, projectLabel }) {
   const selfRequest = !publicPreview && Boolean(item.requester && item.requester === item.recipient)
   const nextOwner = item.next_owner && (!selfRequest || item.next_owner !== item.requester)
     ? `Next for ${profileName(item.next_owner, item.next_owner_profile)}` : undefined
-  if (verbose) {
-    const pulls = item.pull_urls || []
-    const canceled = ['canceled', 'closed_without_response'].includes(item.phase)
-    const statusLabel = canceled && !item.response ? 'Canceled without a response' : status
-    return (
-      <li className={rowClass}>
-        <div className="request-details">
-          <div className="request-state">
-            <span className="request-status">
-              <InlineMedia><Icon size={14} aria-hidden="true" focusable="false" /></InlineMedia>{statusLabel}
-            </span>
-            {projectLabel && <span className="report-project-label">{projectLabel}</span>}
-            {item.at && <ReportTime at={item.at} />}
-          </div>
-          <RequestParticipants item={item} verbose selfRequest={selfRequest} />
-          {item.request_key && (
-            <div className="request-row-line request-row-title">
-              <BoardLink href={taskHref(item.request_key, item.request_key)}>
-                <span className="ticket-id">{item.request_key}</span>
-                {item.request_title && <> <MarkdownInline text={item.request_title} links={false} /></>}
-              </BoardLink>
-            </div>
-          )}
-          <div className="request-row-line request-row-title">
-            <TaskLink id={item.source_id} reference={item.source_key} title={item.source_title}
-              publicHref={publicPreview ? item.public_url || null : undefined} />
-          </div>
-          {nextOwner && <span className="request-owner">{nextOwner}</span>}
-          {(pulls.length > 0 || responseHref || item.resolution) && (
-            <div className="request-row-line">
-              {pulls.map(url => (
-                <BoardLink key={url} href={url}>
-                  {pulls.length === 1 ? 'Pull request' : url.replace('https://github.com/', '').replace('/pull/', '#')}
-                </BoardLink>
-              ))}
-              {responseHref && <BoardLink href={responseHref}>{canReviewResponse ? 'Review response' : 'Response'}</BoardLink>}
-              {item.resolution && <BoardLink href={eventHref(item.resolution.id)}>{canceled ? 'Cancellation record' : `${status} record`}</BoardLink>}
-            </div>
-          )}
-        </div>
-      </li>
-    )
-  }
-
   const summary = item.request_title || item.source_title
   const label = summary ? <MarkdownInline text={summary} links={false} />
     : item.request_key ? <span className="ticket-id">{item.request_key}</span> : 'Request'
@@ -162,7 +110,6 @@ function snapshotRows({ reviews, waits, responses }, profiles) {
 }
 
 export function QueuedAsksContent({ project, grouped, page, snapshot, snapshotProfiles, viewer, projectNames }) {
-  const [mode, setMode] = useState('compact')
   const items = snapshot ? snapshotRows(snapshot, snapshotProfiles) : page?.data?.items
   if (items?.length === 0 && (snapshot || (!page.error && !page.retryError))) return null
 
@@ -172,14 +119,12 @@ export function QueuedAsksContent({ project, grouped, page, snapshot, snapshotPr
     <section className="queued-asks" aria-labelledby={headingId}>
       <div className="request-log-heading">
         <Heading id={headingId}>Peer Asks</Heading>
-        <SegmentedControl label="Peer Asks display" value={mode} options={displayModes} onChange={setMode}
-          className={items?.length ? '' : 'request-log-display-placeholder'} />
       </div>
       {page && <ResourceStatus resource={page} label="peer asks" />}
       {items?.length > 0 && (
-        <ul className="report-outcomes request-log" aria-label="Requests" role="list" data-mode={mode}>
+        <ul className="report-outcomes request-log" aria-label="Requests" role="list">
           {items.map(item => <RequestRow key={item.id} item={item} viewer={viewer}
-            publicPreview={Boolean(snapshot)} verbose={mode === 'verbose'}
+            publicPreview={Boolean(snapshot)}
             projectLabel={projectNames?.get(item.source_key?.split('-')[0])} />)}
         </ul>
       )}

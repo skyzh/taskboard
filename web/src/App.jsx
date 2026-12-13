@@ -865,8 +865,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                     See the demo <ArrowUpRight size={16} aria-hidden="true" />
                   </a>}
                 </div>
-                <details className="reports-welcome-details" open>
-                  <summary>How it works</summary>
+                <div className="reports-welcome-details">
+                  <h2>How it works</h2>
                   <div className="reports-welcome-steps">
                     {[
                       {
@@ -895,7 +895,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                       </div>
                     ))}
                   </div>
-                </details>
+                </div>
                 <div className="reports-welcome-goals">
                   <h3>Goals</h3>
                   <p>Once your workflow is set up, ask an agent to pursue a goal over days or weeks. It can pick up across sessions,

@@ -167,8 +167,8 @@ test('the demo starts with the full welcome banner even when a real-board dismis
   const title = demo.match(/<h2 id="reports-welcome-title">(.*?)<\/h2>/)?.[1] ?? ''
   assert.equal(title.replace(/<[^>]+>/g, ''), 'Give every agent the context to keep going with Taskboard')
   assert.match(title, /Taskboard<span class="brand-mark" aria-hidden="true">/)
-  assert.match(demo, /With a team of agents[\s\S]*?<\/details><div class="reports-welcome-goals"><h3>Goals<\/h3>/)
-  assert.match(demo, /<details class="reports-welcome-details" open="">/)
+  assert.match(demo, /With a team of agents[\s\S]*?<\/div><div class="reports-welcome-goals"><h3>Goals<\/h3>/)
+  assert.match(demo, /<div class="reports-welcome-details"><h2>How it works/)
   assert.match(demo, /With your own session/)
   assert.match(demo, /With a watcher/)
   assert.match(demo, /With a team of agents/)

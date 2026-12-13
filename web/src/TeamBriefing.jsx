@@ -68,8 +68,8 @@ function Delivery({ delivery, project }) {
     {(status === 'stopped' || count > 0) && ' · Operator Lens'}
   </>
   if (!count) return <div>{line}</div>
-  return <details>
-    <summary>{line}</summary>
+  return <div className="briefing-group">
+    <div className="briefing-label">{line}</div>
     {exceptions.map(item => <div className="briefing-row" key={item.ticket}>
       <div className="briefing-owner">
         {item.status === 'accepted_awaiting_start' ? 'Accepted, awaiting start' : 'Acceptance unconfirmed'}
@@ -81,7 +81,7 @@ function Delivery({ delivery, project }) {
         {item.retry_at && <div>Next retry <time dateTime={item.retry_at}>{formatTimestamp(item.retry_at)}</time></div>}
       </div>
     </div>)}
-  </details>
+  </div>
 }
 
 export default function TeamBriefing({ revision, project, mode, enabled = true }) {
@@ -92,11 +92,11 @@ export default function TeamBriefing({ revision, project, mode, enabled = true }
     <ResourceStatus resource={resource} label="team briefing" />
     {data && <>
       <Delivery delivery={data.delivery} project={project} />
-      {data.owners.map(row => <details key={row.owner}>
-        <summary>{profileName(row.owner, row.owner_profile) || 'Unassigned'}</summary>
+      {data.owners.map(row => <div className="briefing-group" key={row.owner}>
+        <div className="briefing-label">{profileName(row.owner, row.owner_profile) || 'Unassigned'}</div>
         {row.now && <BriefingRow label="Now" item={row.now} project={project} />}
         {row.next && <BriefingRow label="Next" item={row.next} project={project} />}
-      </details>)}
+      </div>)}
       {data.timed.length > 0 && <p className="briefing-note">Times show when work will be checked again. Completion may come later.</p>}
       <Rows title="Scheduled returns" items={data.timed} project={project} />
       <Rows title="Conditional waits" items={data.conditional} project={project} />

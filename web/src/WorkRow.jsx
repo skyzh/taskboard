@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { Reply } from 'lucide-react'
 import { useResource } from './data.js'
-import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, LastReported, ResourceStatus, Status, TaskLink, checklistProgressText, eventHref, profileName, taskLabel, taskState } from './shared.jsx'
+import { Assignee, ChecklistSteps, ClosureReference, Dependency, EvidenceLinks, PeerRequestContext, ReminderWhen, LastReported, ResourceStatus, Status, TaskLink, checklistProgressText, eventHref, profileName, taskHref, taskLabel, taskState } from './shared.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { reportTaskCue } from './workCopy.js'
 import { Markdown, MarkdownExcerpt, MarkdownInline } from './Markdown.jsx'
@@ -170,7 +170,12 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
         {actions}
       </div>
       <div className="task-row-context">{context}</div>
-      {report && !publicPreview && task.checklist_total > 0 ? (
+      {reportSummary && !publicPreview && task.checklist_total > 0 ? (
+        <BoardLink className="task-checklist" href={taskHref(task.id, task.key)}
+          aria-label={`Checklist for ${taskLabel(task.id, task.key)}, ${checklistProgressText(task)}`}>
+          <ChecklistProgress task={task} />
+        </BoardLink>
+      ) : detailedReport && task.checklist_total > 0 ? (
         <>
           <button type="button" className="task-checklist" aria-expanded={showChecklist} aria-controls={checklistId}
             aria-label={`Checklist for ${taskLabel(task.id, task.key)}, ${checklistProgressText(task)}`}
