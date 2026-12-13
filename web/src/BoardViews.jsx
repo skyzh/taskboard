@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react'
-import { NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
+import { NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
 import { projectHref } from './projectScope.js'
 
@@ -30,6 +30,7 @@ const defaultChildren = { board: 'queue', reports: 'summary' }
 export function BoardSectionViews({ briefing, current, child, reportsHref, projectScope, defaultProject, project,
   sharedProjectViewsAvailable, goalsAvailable = sharedProjectViewsAvailable }) {
   const navigation = useRef(null)
+  const board = useBoardLocation()
   const tasks = current === 'board'
   useEffect(() => {
     if (!tasks) return
@@ -41,7 +42,7 @@ export function BoardSectionViews({ briefing, current, child, reportsHref, proje
   const links = items?.filter(([id, , , access]) => !access || (id === 'goals' ? goalsAvailable : sharedProjectViewsAvailable))
   if (!links) return null
   return (
-    <nav ref={navigation} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}
+    <nav ref={navigation} data-report-tabs={items === briefingLinks || undefined} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}
       onFocus={tasks ? event => {
         const link = event.target.closest('a')
         if (link) revealLink(event.currentTarget, link)
@@ -52,6 +53,7 @@ export function BoardSectionViews({ briefing, current, child, reportsHref, proje
           : projectScope
         return (
           <NavigationLink key={id} href={route ? projectHref(route, scope) : reportsHref}
+            state={board && items === briefingLinks ? { reportTab: true } : undefined}
             aria-current={id === child ? 'page' : undefined}><NavigationLabel>{label}</NavigationLabel></NavigationLink>
         )
       })}

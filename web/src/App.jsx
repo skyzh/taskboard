@@ -100,6 +100,7 @@ function useFragment(preview) {
   const reveal = board?.reveal ?? true
   const explicitAnchor = board?.location.hash.slice(1)
   const navigationKey = board?.location.key
+  const reportTab = board?.location.state?.reportTab
   const previousFragment = useRef(fragment)
   useEffect(() => {
     const previous = previousFragment.current
@@ -131,14 +132,15 @@ function useFragment(preview) {
     const teamOverview = board?.route === 'team-overview' || (!board && !params.has('dri')
       && (base === 'team-overview' || teamOverviewAnchor(base)))
     const id = (teamOverview && teamOverviewAnchor(targetId)) || targetId
-    const waitForSections = (section && params.has('dri')) || teamOverviewAnchor(id)
+    const alignReport = reportTab && !explicitAnchor && id === 'reports'
+    const waitForSections = alignReport || (section && params.has('dri')) || teamOverviewAnchor(id)
 
     function revealAnchor() {
       const welcome = !explicitAnchor && id === 'reports' && ['reports', 'reports-all'].includes(base)
         ? document.querySelector('.reports-welcome') : null
       const target = welcome || document.getElementById(id)
       if (!target) return false
-      const pageControls = !explicitAnchor && id === base &&
+      const pageControls = alignReport ? document.querySelector('.board-section-views') : !explicitAnchor && id === base &&
         document.querySelector('.project-scope-bar, .board-section-views')
       const scrollTarget = welcome || pageControls || target
       if (waitForSections) {
@@ -186,7 +188,7 @@ function useFragment(preview) {
       check()
     }
     return stop
-  }, [fragment, reveal, rawFragment, explicitAnchor, navigationKey])
+  }, [fragment, reveal, rawFragment, explicitAnchor, navigationKey, reportTab])
   return [fragment, rawFragment]
 }
 
@@ -912,10 +914,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
-            : home ? <>
+            : home ? <section className="reports" aria-labelledby="reports">
               <div className="page-heading"><h1 id="reports">Progress</h1></div>
               <TeamBriefing key={teamOverviewScope} mode="home" revision={revision} project={projectRead} projects={visibleProjects} />
-            </>
+            </section>
             : reportTasks ? <ReportTasks overview={overview.data} project={projectRead} revision={revision} params={reportsParams}
               navigation={historyNavigation} onFilter={next => writeFilterFragment(next, false)} />
             : showWaitDependencies

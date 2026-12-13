@@ -445,7 +445,7 @@ export function useNeedsYou(project, revision, enabled = true, cacheScope) {
 export function ReportRequests({ page, project, revision, teamAsks }) {
   const focus = useRef(null)
   return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
-    <NeedsYouSection page={page} project={project} showQuestionsLink teamAsks={teamAsks} returnFocus={focus} showDetail />
+    <NeedsYouSection page={page} project={project} showQuestionsLink teamAsks={teamAsks} returnFocus={focus} />
     {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={focus} />}
   </div>
 }
@@ -455,7 +455,7 @@ export function NeedsYou({ project, revision }) {
   return <NeedsYouSection page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, showDetail, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus, teamAsks }) {
+function NeedsYouSection({ page, project, showQuestionsLink = false, otherProjectRequestCount = 0, returnFocus, teamAsks }) {
   const items = page.data?.items
   const error = page.error && page.error.status !== 404
   const visible = Boolean(items?.length || error || otherProjectRequestCount > 0)
@@ -499,8 +499,6 @@ function NeedsYouSection({ page, project, showDetail, showQuestionsLink = false,
               <BoardLink href={needsYouHref(item, project)}>
                 <span className="needs-you-task">
                   <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
-                  {showDetail && item.detail && item.detail !== item.title &&
-                    <span className="ask-detail"><MarkdownInline text={item.detail} links={false} /></span>}
                 </span>
                 <span className="needs-you-action">
                   <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />

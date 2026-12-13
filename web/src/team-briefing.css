@@ -1,3 +1,5 @@
+/* Leave room to align the tabs below the sticky header even on short reports. */
+[data-report-tabs] + .reports { min-block-size: calc(100dvh - var(--app-header-height, 0px) - 2.75rem - 3rem); }
 .team-briefing { overflow-wrap: anywhere; }
 .briefing-more { margin-block-start: .65rem; }
 .team-briefing h3 { margin: 1.25rem 0 .35rem; font-size: 1rem; }
@@ -31,8 +33,6 @@
 .history-filters label { display: grid; flex: 1 1 10rem; gap: .25rem; min-width: 0; }
 .history-filters :is(input, select, button) { min-height: 2.75rem; min-width: 0; }
 .history-row > a:first-child { flex: 1 1 24rem; }
-.report-prompts :is(.needs-you-task, .team-ask-prompt) { white-space: normal; overflow-wrap: anywhere; }
-.ask-detail { display: block; font-weight: var(--weight-body); margin-block-start: .2rem; }
 @media (max-width: 40rem) {
   .progress-pair { grid-template-columns: minmax(0, 1fr); }
   .history-filters label:first-child { flex-basis: 100%; }
