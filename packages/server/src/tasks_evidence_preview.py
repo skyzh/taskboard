@@ -33,7 +33,7 @@ def read_image(url):
     if path is None:
         return None
     try:
-        # The offline CLI saves the resolved path. Do not follow a replacement symlink.
+        # Historical file links store the resolved path. Do not follow a replacement symlink.
         if not path.is_file() or path.resolve(strict=True) != path:
             return None
         with path.open("rb") as source:

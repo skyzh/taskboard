@@ -136,8 +136,20 @@ print(json.dumps({{"ok": True, "data": {{"result": {{"actor": actor, "board": "h
                      "TASKBOARD_MCP_FIXTURE_ENTRYPOINT": str(mcp / "taskboard-mcp")},
     )
     database = directory / "preview.sqlite3"
-    run([sys.executable, ROOT / "tests/integration/legacy_tasks.py", "--db", database, "add", "Verify the installed board",
-         "--dri", "Avery", "--step", "Read installed assets."], cwd=directory, environment=environment)
+    # Seed a pre-service ledger using only modules from the installed server wheel.
+    run([server / "python", "-I", "-c", """
+from argparse import Namespace
+import sqlite3
+import sys
+import tasks_core
+
+with sqlite3.connect(sys.argv[1]) as ledger:
+    ledger.row_factory = sqlite3.Row
+    tasks_core.ensure_schema(ledger)
+    ticket = Namespace(title="Verify the installed board", dri="Avery", by="Avery",
+                       brief="", step="Read installed assets.")
+    tasks_core.add_task(ledger, ticket, [])
+""", database], cwd=directory, environment=environment)
     with closing(socket.socket()) as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]

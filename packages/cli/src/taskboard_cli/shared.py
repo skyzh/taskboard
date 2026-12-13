@@ -98,7 +98,7 @@ def evidence(args):
     label, url = links[0]
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
-        raise ValueError("Shared evidence needs an HTTP(S) URL. Local file links are available offline.")
+        raise ValueError("Evidence needs an HTTP(S) URL.")
     return {"url": url, "label": label}
 
 
@@ -600,7 +600,7 @@ def shared_write(board, args, *, context):
         action = "fetch-github"
         data.update(id=task_ref(args.id), merge_url=args.pull_url, merge_commit=args.merge_commit)
     elif command == "link-source":
-        from tasks_github import linked_source
+        from taskboard_client.github import linked_source
         if args.kind != "github":
             raise ValueError("Shared source linking supports GitHub.")
         key, url = linked_source(args.target)
@@ -610,7 +610,7 @@ def shared_write(board, args, *, context):
         data.update(id=task_ref(args.id), github_url=url)
     elif command == "delegate":
         if data:
-            raise ValueError("Attach evidence to the task or the worker’s report in shared mode.")
+            raise ValueError("Attach evidence to the task or the worker’s report.")
         action = "delegate"
         reference = task_ref(args.id)
         data.update(id=reference, brief=args.brief, role=args.role, effort=args.effort,
@@ -1824,8 +1824,6 @@ def shared_command(args):
                   if getattr(args, field) is not None}
         return json.dumps(board.invoke(paged_reads[command], params), ensure_ascii=False)
     if command == "recurring-show":
-        if args.as_of is not None:
-            raise ValueError("--as-of is for local fixture reports.")
         data = {"ticket": task_ref(args.ticket)} if args.ticket is not None else {"id": f"R-{args.id}"}
         result = board.invoke(command, data)
         result.setdefault("next_step", "Check the next occurrence and any open tickets.")

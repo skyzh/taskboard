@@ -752,12 +752,12 @@ class ResourceQueueTest(unittest.TestCase):
         args = Namespace(command="recurring-tick", as_of=now, deferrals_only=True, by=None)
         with closing(board.connect()) as db:
             with patch.dict(os.environ, {"TASKS_PROJECT_ROSTER": ""}):
-                self.assertNotIn("resource_grants", json.loads(ledger.save_task(db, None, args, [])))
+                self.assertNotIn("resource_grants", json.loads(ledger.save_task(db, args, [])))
             pending = board.call(member, "/api/v1/projects/T/resources").json["items"][0]
             self.assertEqual((pending["claim"], pending["queue"][0]["id"]), (None, waiting["id"]))
             with patch.dict(os.environ, {"TASKS_PROJECT_ROSTER": json.dumps(roster)}):
-                result = json.loads(ledger.save_task(db, None, args, []))
-                self.assertNotIn("resource_grants", json.loads(ledger.save_task(db, None, args, [])))
+                result = json.loads(ledger.save_task(db, args, []))
+                self.assertNotIn("resource_grants", json.loads(ledger.save_task(db, args, [])))
             grant, = result["resource_grants"]
             wake = db.execute("SELECT recipient, acceptance FROM wake_log WHERE source_event_id = ?",
                               (grant["ready_event_id"],)).fetchone()

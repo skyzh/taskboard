@@ -8,16 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import json
-from pathlib import Path
-import sqlite3
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
-from legacy_tasks import legacy_main, operator_command
 from PIL import Image
 from taskboard_cli import main as tasks_main
 from sqlalchemy import create_engine
@@ -160,7 +156,7 @@ def replay_project_tick(test, fixture, app, open_board):
                 "SELECT scope, actor FROM audit_events WHERE operation = 'recurring-tick' ORDER BY id",
             )], [("private", manager_key), ("private", manager_key)])
             operator = Namespace(command="recurring-tick", as_of=EIGHT, deferrals_only=False)
-            test.assertEqual(json.loads(tasks_core.save_task(db, None, operator, []))["issued"], 3)
+            test.assertEqual(json.loads(tasks_core.save_task(db, operator, []))["issued"], 3)
             test.assertEqual([tuple(row) for row in db.execute(
                 "SELECT project_prefix, COUNT(*) FROM tasks GROUP BY project_prefix ORDER BY project_prefix",
             )], [("LAB", 2), ("OPS", 2), ("T", 1)])
@@ -935,20 +931,11 @@ class RecurringFixtureTest(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
     sqlite_only = {
-        "test_disposable_four_hour_loop_replay_and_late_completion": "Checks legacy offline recurring commands on a local ledger.",
-        "test_pause_resume_cancel_preserve_history_and_owner_boundary": "Checks legacy offline recurring state and history commands.",
-        "test_parallel_local_replay_issues_one_task": "Uses two offline commands writing the same SQLite file.",
-        "test_scheduler_requires_explicit_local_database": "Checks argument guards for an offline database path.",
-        "test_deferral_only_tick_leaves_due_recurring_definitions_untouched": "Seeds a local fixture through legacy offline recurring-add.",
-        "test_project_setup_retry_and_schedule_edits_preserve_occurrence_ids": "Checks offline maintenance and task display commands.",
-        "test_task_detail_shows_recorded_run_timestamps_and_keeps_old_current_run": "Reads through the browser after local legacy Start, Done and Close commands.",
-        "test_browser_schedules_scope_reads_and_share_cli_transitions": "Compares browser schedules with the original offline recurring-show command.",
+        "test_parallel_local_replay_issues_one_task": "Uses two operator processes writing the same SQLite file.",
+        "test_scheduler_requires_explicit_local_database": "Checks argument guards for the SQLite operator.",
+        "test_project_setup_retry_and_schedule_edits_preserve_occurrence_ids": "Checks SQLite maintenance commands.",
+        "test_browser_schedules_scope_reads_and_share_cli_transitions": "Compares SQLite maintenance-show with the browser.",
     }
-
-    def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.db = Path(directory.name) / "fixture.sqlite3"
 
     def signed_board(self):
         fixture = service_fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
@@ -1281,57 +1268,62 @@ class RecurringFixtureTest(unittest.TestCase):
         self.addCleanup(engine.dispose)
         replay_reusable_upgrade(self, fixture, restart, lambda: closing(fixture.connect()), engine)
 
-    def operator(self, fixture, *args):
+    def operator(self, fixture, *args, now=ZERO):
         out, errors = StringIO(), StringIO()
         with (
             fixture.operator_args() as options,
-            patch("tasks_core.timestamp", return_value=ZERO),
+            patch("tasks_core.timestamp", return_value=now),
             redirect_stdout(out),
             redirect_stderr(errors),
         ):
             self.assertEqual(tasks_main([*options, *args]), 0, errors.getvalue())
         return out.getvalue()
 
-    def command(self, *args, now=ZERO, status=0):
-        out, errors = StringIO(), StringIO()
-        argv = ["--offline", "--db", str(self.db), *args]
-        entrypoint = tasks_main if operator_command(args) else legacy_main
-        with patch("tasks_core.timestamp", return_value=now), redirect_stdout(out), redirect_stderr(errors):
-            self.assertEqual(entrypoint(argv), status, errors.getvalue())
-        return out.getvalue() if status == 0 else errors.getvalue()
+    def setup_schedule_board(self):
+        self.fixture = self.signed_board()
+        self.app = self.fixture.app(portal_reader=True)
+        self.avery, self.avery_key = self.fixture.login(self.app, "Avery")
+        self.blake, self.blake_key = self.fixture.login(self.app, "Blake")
+
+    def signed(self, *args, now=ZERO, status=0, client=None):
+        with patch("tasks_core.timestamp", return_value=now):
+            code, output, errors = self.fixture.shared_cli(client or self.avery, *args)
+        self.assertEqual(code, status, errors or output)
+        return output if status == 0 else errors
 
     def define(self):
-        args = ("recurring-add", "four-hour", "Check sample", "--dri", "Avery",
+        self.setup_schedule_board()
+        args = ("recurring-add", "four-hour", "Check sample",
                 "--cadence-hours", "4", "--next-at", ZERO, "--step", "Verify the sample.")
-        self.assertIn("R-1 · Recurrence created", self.command(*args))
-        self.assertIn("R-1 · Existing recurrence", self.command(*args, now=EIGHT))
+        self.assertIn("Recurrence created", self.signed(*args))
+        self.assertIn("Existing recurrence", self.signed(*args, now=EIGHT))
         incompatible = list(args)
         incompatible[incompatible.index("4")] = "5"
-        self.assertIn("different settings", self.command(*incompatible, status=1))
+        self.assertIn("different settings", self.signed(*incompatible, status=1))
 
     def tick(self, when):
-        return json.loads(self.command("recurring-tick", "--as-of", when))
+        return json.loads(self.operator(self.fixture, "recurring-tick", "--as-of", when))
 
     def report(self, when):
-        return json.loads(self.command("recurring-show", "R-1", "--by", "Avery", "--as-of", when))
+        return json.loads(self.signed("recurring-show", "R-1", now=when))
 
     def test_disposable_four_hour_loop_replay_and_late_completion(self):
         with patch("tasks_recurring.enable_reviews"):
             self.define()
         self.assertEqual((self.tick(ZERO)["issued"], self.tick(ZERO)["issued"]), (1, 0))
-        visible = self.command("next", "--dri", "Avery")
+        visible = self.signed("next")
         self.assertIn("T-1 · Ready", visible)
-        self.assertIn("Next step: Verify the sample.", visible)
-        self.command("start", "T-1", "Started checking.", "--by", "Avery", now="2026-11-20T01:00:00Z")
-        self.command("done", "T-1", "Sample passed.", "--by", "Avery", now="2026-11-20T02:00:00Z")
+        self.assertIn("Verify the sample.", visible.split("Recent activity")[0])
+        self.signed("start", "T-1", "Started checking.", now="2026-11-20T01:00:00Z")
+        self.signed("done", "T-1", "Sample passed.", now="2026-11-20T02:00:00Z")
 
         self.assertEqual((self.tick(FOUR)["issued"], self.tick(FOUR)["issued"]), (1, 0))
-        self.command("start", "T-2", "Started checking.", "--by", "Avery", now="2026-11-20T05:00:00Z")
+        self.signed("start", "T-2", "Started checking.", now="2026-11-20T05:00:00Z")
         ongoing = self.report(EIGHT)
         self.assertEqual([ongoing[key] for key in ("expected", "completed", "missed", "pending")], [3, 1, 1, 1])
         self.assertEqual(ongoing["unmaterialized"], 1)
         self.assertEqual(self.tick(EIGHT)["issued"], 1)
-        self.command("done", "T-2", "Late sample passed.", "--by", "Avery", now=EIGHT)
+        self.signed("done", "T-2", "Late sample passed.", now=EIGHT)
         observed = self.report("2026-11-20T08:31:00Z")
         self.assertEqual([observed[key] for key in ("expected", "completed", "completed_on_time", "completed_late",
                                                    "missed", "pending")], [3, 2, 1, 1, 1, 1])
@@ -1346,7 +1338,7 @@ class RecurringFixtureTest(unittest.TestCase):
         self.assertEqual([result[key] for key in ("expected", "completed", "completed_late", "missed", "pending")],
                          [6, 2, 1, 4, 1])
         self.assertEqual([item["task_id"] for item in result["recent_occurrences"]], [4, None, None, 3, 2, 1])
-        with closing(sqlite3.connect(self.db)) as db:
+        with closing(self.fixture.connect()) as db:
             contexts = [json.loads(row[0]) for row in db.execute("SELECT context FROM events WHERE action = 'add' ORDER BY id")]
         self.assertEqual(contexts, [{"recurring": "R-1", "due_at": due} for due in (ZERO, FOUR, EIGHT, TWENTY)])
 
@@ -1354,20 +1346,20 @@ class RecurringFixtureTest(unittest.TestCase):
         with patch("tasks_recurring.enable_reviews"):
             self.define()
         self.tick(ZERO)
-        self.assertIn("No recurring definition", self.command("recurring-pause", "R-1", "--by", "Blake", status=1))
-        self.assertIn("No recurring definition", self.command("recurring-show", "R-1", "--by", "Blake", status=1))
-        self.command("recurring-pause", "R-1", "--by", "Avery", now=FOUR)
+        self.assertIn("No recurring definition", self.signed("recurring-pause", "R-1", client=self.blake, status=1))
+        self.assertIn("No recurring definition", self.signed("recurring-show", "R-1", client=self.blake, status=1))
+        self.signed("recurring-pause", "R-1", now=FOUR)
         self.assertEqual(self.tick(TWELVE)["issued"], 0)
         paused = self.report(TWELVE)
         self.assertEqual([paused.get(key) for key in ("state", "next_at", "expected", "missed")],
                          ["paused", None, 2, 2])
         self.assertIsNone(paused["recent_occurrences"][0]["task_id"])
-        self.command("recurring-resume", "R-1", "--by", "Avery", "--next-at", SIXTEEN, now=TWELVE)
+        self.signed("recurring-resume", "R-1", "--next-at", SIXTEEN, now=TWELVE)
         self.assertEqual(self.tick(SIXTEEN)["issued"], 1)
-        self.command("recurring-cancel", "R-1", "--by", "Avery", now=SIXTEEN)
+        self.signed("recurring-cancel", "R-1", now=SIXTEEN)
         self.assertEqual(self.tick(TWENTY)["issued"], 0)
-        self.assertIn("Resume a paused definition", self.command(
-            "recurring-resume", "R-1", "--by", "Avery", "--next-at", TWENTY, now=SIXTEEN, status=1,
+        self.assertIn("Resume a paused definition", self.signed(
+            "recurring-resume", "R-1", "--next-at", TWENTY, now=SIXTEEN, status=1,
         ))
         finished = self.report(TWENTY)
         self.assertEqual((finished["state"], finished["expected"], finished["missed"]), ("canceled", 3, 3))
@@ -1375,7 +1367,7 @@ class RecurringFixtureTest(unittest.TestCase):
     def test_parallel_local_replay_issues_one_task(self):
         self.define()
         args = [sys.executable, "-B", str((ROOT / "tasks")),
-                "--offline", "--db", str(self.db), "recurring-tick", "--as-of", ZERO]
+                "--db", str(self.fixture.database), "recurring-tick", "--as-of", ZERO]
 
         def run_tick(_):
             result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=15)
@@ -1388,11 +1380,11 @@ class RecurringFixtureTest(unittest.TestCase):
     def test_scheduler_requires_explicit_local_database(self):
         script = str((ROOT / "tasks"))
         for mode, message in (
-            ("--offline", "requires an explicit local --db"),
-            ("--shared", "requires --db or --postgres"),
+            ([], "requires --db or --postgres"),
+            (["--shared"], "requires an operator connection"),
         ):
             result = subprocess.run(
-                [sys.executable, "-B", script, mode, "recurring-tick", "--as-of", ZERO],
+                [sys.executable, "-B", script, *mode, "recurring-tick", "--as-of", ZERO],
                 text=True, capture_output=True, timeout=10,
             )
             self.assertEqual(result.returncode, 2)
@@ -1400,49 +1392,50 @@ class RecurringFixtureTest(unittest.TestCase):
 
     def test_deferral_only_tick_leaves_due_recurring_definitions_untouched(self):
         self.define()
-        self.command("add", "Check the scheduled sample", "--dri", "Avery", "--step", "Verify the result.")
-        self.command("remind", "T-2", "--until", FOUR, "--by", "Avery")
+        self.signed("add", "Check the scheduled sample", "--step", "Verify the result.")
+        self.signed("remind", "T-2", "--until", FOUR)
 
         def deferrals(when):
-            return json.loads(self.command("recurring-tick", "--deferrals-only", "--as-of", when))["released_deferrals"]
+            result = self.operator(self.fixture, "recurring-tick", "--deferrals-only", "--as-of", when)
+            return json.loads(result)["released_deferrals"]
 
         before = self.report(FOUR)
         self.assertEqual(deferrals(ZERO), [])
         self.assertEqual(deferrals(FOUR), ["T-2"])
         self.assertEqual(deferrals(FOUR), [])
         self.assertEqual(self.report(FOUR), before)
-        self.assertIn("T-2 · Ready", self.command("next", "--dri", "Avery"))
+        self.assertIn("T-2 · Ready", self.signed("next"))
         self.assertEqual(self.tick(FOUR)["issued"], 1)
 
     def test_project_setup_retry_and_schedule_edits_preserve_occurrence_ids(self):
-        self.command("add", "Existing backlog", "--dri", "Avery", "--step", "Check the backlog.")
-        self.command("register-project", "T", "Taskboard", "--dri", "Avery")
-        fallback = json.loads(self.command("maintenance-show", "T", "--by", "Avery"))
+        self.setup_schedule_board()
+        self.signed("add", "Existing backlog", "--step", "Check the backlog.")
+        self.operator(self.fixture, "register-project", "T", "Taskboard", "--dri", self.avery_key)
+        fallback = json.loads(self.operator(self.fixture, "maintenance-show", "T", "--by", self.avery_key))
         self.assertIsNone(fallback["schedule"])
         registration = (
-            "register-project", "COURSE", "Course project", "--dri", "Avery",
+            "register-project", "COURSE", "Course project", "--dri", self.avery_key,
             "--maintenance-cadence-hours", "4", "--maintenance-next-at", FOUR,
         )
-        initially = json.loads(self.command(*registration).splitlines()[-1])["schedule"]
-        self.assertEqual((initially["owner"], initially["next_at"]), ("Avery", FOUR))
+        initially = json.loads(self.operator(self.fixture, *registration).splitlines()[-1])["schedule"]
+        self.assertEqual((initially["owner"], initially["next_at"]), (self.avery_key, FOUR))
         self.assertEqual(self.tick(FOUR)["issued"], 1)
         self.assertEqual(self.tick(FOUR)["issued"], 0)
-        occurrence = self.command("show", "COURSE-1")
+        occurrence = self.signed("show", "COURSE-1")
         self.assertIn("COURSE-1 · Ready", occurrence)
         self.assertIn("No maintenance issues found", occurrence)
         self.assertIn("Set a project roster", occurrence)
-        self.assertNotIn("Review project maintenance", self.command("list", "--project", "T"))
-        self.command("maintenance-update", "COURSE", "--by", "Avery", "--state", "paused", now=EIGHT)
+        self.assertNotIn("Review project maintenance", self.signed("list", "--project", "T"))
+        self.operator(self.fixture, "maintenance-update", "COURSE", "--by", self.avery_key, "--state", "paused", now=EIGHT)
         self.assertEqual(self.tick(TWELVE)["issued"], 0)
-        retry = json.loads(self.command(*registration, now=TWELVE).splitlines()[-1])["schedule"]
+        retry = json.loads(self.operator(self.fixture, *registration, now=TWELVE).splitlines()[-1])["schedule"]
         self.assertEqual((retry["id"], retry["state"]), (initially["id"], "paused"))
-        self.command("maintenance-update", "COURSE", "--by", "Avery", "--state", "active",
-                     "--owner", "Blake", "--cadence-hours", "8", "--next-at", SIXTEEN, now=TWELVE)
+        self.operator(self.fixture, "maintenance-update", "COURSE", "--by", self.avery_key, "--state", "active",
+                      "--owner", self.blake_key, "--cadence-hours", "8", "--next-at", SIXTEEN, now=TWELVE)
         self.assertEqual(self.tick(SIXTEEN)["issued"], 1)
-        self.assertIn("COURSE-1 · Ready · Blake", self.command("show", "COURSE-1"))
-        self.command("show", "COURSE-2", status=1)
-        payload = json.loads(self.command("recurring-show", initially["id"], "--by", "Blake",
-                                          "--as-of", SIXTEEN, now=SIXTEEN))
+        self.assertIn("COURSE-1 · Ready · Blake", self.signed("show", "COURSE-1"))
+        self.signed("show", "COURSE-2", status=1)
+        payload = json.loads(self.signed("recurring-show", initially["id"], client=self.blake, now=SIXTEEN))
         self.assertEqual([item.get("task_key") for item in payload["recent_occurrences"]],
                          ["COURSE-1", None, "COURSE-1"])
 
@@ -1508,14 +1501,12 @@ class RecurringFixtureTest(unittest.TestCase):
         self.assertEqual(task["context"]["recurring"], "R-1")
 
     def test_task_detail_shows_recorded_run_timestamps_and_keeps_old_current_run(self):
-        fixture = self.signed_board()
-        self.db = fixture.database
-        app = fixture.app(portal_reader=True)
-        owner, owner_key = fixture.login(app, "Avery")
-        other, _ = fixture.login(app, "Blake")
+        self.setup_schedule_board()
+        fixture, app = self.fixture, self.app
+        owner, other = self.avery, self.blake
         with patch("tasks_recurring.enable_reviews"):
-            self.command(
-                "recurring-add", "recent-runs", "Review samples", "--dri", owner_key,
+            self.signed(
+                "recurring-add", "recent-runs", "Review samples",
                 "--cadence-hours", "4", "--next-at", ZERO, "--step", "Review the samples.",
             )
         issued = "2026-11-20T01:00:00Z"
@@ -1523,12 +1514,12 @@ class RecurringFixtureTest(unittest.TestCase):
         finished = "2026-11-20T03:00:00Z"
         closed = "2026-11-20T05:00:00Z"
         self.tick(issued)
-        self.command("start", "T-1", "Started.", "--by", owner_key, now=started)
-        self.command("done", "T-1", "Finished.", "--by", owner_key, now=finished)
+        self.signed("start", "T-1", "Started.", now=started)
+        self.signed("done", "T-1", "Finished.", now=finished)
         self.tick(FOUR)
-        self.command("close", "T-2", "Skipped this run.", "--by", owner_key, now=closed)
+        self.signed("close", "T-2", "Skipped this run.", now=closed)
         self.tick(EIGHT)
-        self.command("start", "T-3", "Started.", "--by", owner_key, now=EIGHT)
+        self.signed("start", "T-3", "Started.", now=EIGHT)
         self.tick(TWELVE)
         self.tick(TWENTY)
 
@@ -1563,19 +1554,18 @@ class RecurringFixtureTest(unittest.TestCase):
         self.assertEqual(items[-1], view["items"][-1])
 
     def test_browser_schedules_scope_reads_and_share_cli_transitions(self):
-        fixture = self.signed_board()
-        self.db = fixture.database
-        app = fixture.app(portal_reader=True)
-        owner, owner_key = fixture.login(app, "Avery")
+        self.setup_schedule_board()
+        fixture, app = self.fixture, self.app
+        owner, owner_key = self.avery, self.avery_key
         manager, manager_key = fixture.login(app, "Sam")
-        other, _ = fixture.login(app, "Blake")
+        other = self.blake
         portal = app.test_client()
-        self.command(
-            "recurring-add", "private-key", "Review samples", "--dri", owner_key,
+        self.signed(
+            "recurring-add", "private-key", "Review samples",
             "--cadence-hours", "4", "--next-at", ZERO, "--step", "Review the samples.",
         )
-        self.command(
-            "register-project", "COURSE", "Course project", "--dri", manager_key,
+        self.operator(
+            fixture, "register-project", "COURSE", "Course project", "--dri", manager_key,
             "--maintenance-owner", owner_key, "--maintenance-next-at", ZERO,
             "--maintenance-member", owner_key,
         )
@@ -1597,8 +1587,9 @@ class RecurringFixtureTest(unittest.TestCase):
         view = schedules(owner)
         self.assertEqual(view["maintenance"], hidden)
         ordinary, = view["recurring"]
-        cli = json.loads(self.command("recurring-show", "R-1", "--by", owner_key, "--as-of", ZERO))
+        cli = self.report(ZERO)
         self.assertEqual(cli.pop("key"), "private-key")
+        self.assertTrue(cli.pop("next_step"))
         self.assertEqual({key: value for key, value in ordinary.items() if key != "owner_profile"},
                          {**cli, "owner_name": "Avery"})
         self.assertEqual(ordinary["recent_occurrences"][0]["task_id"], 1)
@@ -1632,9 +1623,7 @@ class RecurringFixtureTest(unittest.TestCase):
         change(owner, "/R-1/state", {"change": "pause"})
         self.assertEqual(schedules(owner)["recurring"][0]["state"], "paused")
         change(owner, "/R-1/state", {"change": "resume", "next_at": EIGHT})
-        self.assertEqual(json.loads(self.command(
-            "recurring-show", "R-1", "--by", owner_key, "--as-of", ZERO,
-        ))["next_at"], EIGHT)
+        self.assertEqual(self.report(ZERO)["next_at"], EIGHT)
         change(owner, "/R-1/state", {"change": "cancel"})
         self.assertEqual(schedules(owner)["recurring"][0]["state"], "canceled")
 
@@ -1642,7 +1631,7 @@ class RecurringFixtureTest(unittest.TestCase):
         change(owner, "/maintenance", edit, status=403)
         change(manager, "/maintenance", {**edit, "members": "[\"invalid\"]"}, status=400)
         change(manager, "/maintenance", edit)
-        managed = json.loads(self.command("maintenance-show", "COURSE", "--by", manager_key))["schedule"]
+        managed = json.loads(self.operator(fixture, "maintenance-show", "COURSE", "--by", manager_key))["schedule"]
         current = schedules(manager, "COURSE")["maintenance"]["schedule"]
         self.assertEqual({key: current[key] for key in managed}, managed)
         self.assertEqual(current["state"], "paused")

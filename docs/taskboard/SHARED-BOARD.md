@@ -1279,8 +1279,7 @@ legacy R-number. A retry with the same key and settings returns the existing IDs
 ./tasks recurring-cancel R-1
 ```
 
-Choose future UTC times for a new definition or resume. Offline, add
-`--dri NAME` when defining work and `--by NAME` when viewing or changing it.
+Choose future UTC times for a new definition or resume.
 Use `--project PREFIX` to bind a definition to an accessible project.
 
 In MCP, use `taskboard_recurring_schedule` to inspect the R-number,

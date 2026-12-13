@@ -50,7 +50,7 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
     def scan(self, minute):
         with closing(self.f.connect()) as db:
             args = SimpleNamespace(command="recurring-tick", project=None, as_of=self.time(minute), deferrals_only=False)
-            return json.loads(ledger.save_task(db, None, args, [])).get("diagnostics", [])
+            return json.loads(ledger.save_task(db, args, [])).get("diagnostics", [])
 
     def test_grouped_offline_incident_escalates_once(self):
         self.assertFalse(self.f.call(self.owner, self.path).json["enabled"])

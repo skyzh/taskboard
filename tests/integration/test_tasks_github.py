@@ -1,10 +1,7 @@
 import json
 from pathlib import Path
-from tools.checkout import ROOT
 
 import sqlite3
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -300,12 +297,7 @@ class GitHubIntakeTest(unittest.TestCase):
 
         legacy_key = "Example/Tasks#1"
         legacy_url = f"{GH}/Example/Tasks/pull/1"
-        legacy_link = subprocess.run(
-            [sys.executable, "-B", ROOT / "tests/integration/legacy_tasks.py", "--db", str(self.path),
-             "link-source", "T-1", "github", legacy_key, legacy_url, "--by", "Owner"],
-            capture_output=True, text=True,
-        )
-        self.assertEqual(legacy_link.returncode, 0, legacy_link.stderr)
+        self.link(1, legacy_key, legacy_url)
         original_source = dict(watches.find_source(self.db, "github", legacy_key))
         owner = Identity("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222",
                          "agent", "fixture-owner", "Fixture Owner", None)

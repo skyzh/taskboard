@@ -29,7 +29,6 @@ from uuid import UUID
 
 from PIL import Image
 
-from legacy_tasks import LEGACY_TASKS, legacy_main, operator_command
 from postgres_fixture import disposable_schema
 from raft_auth import Identity
 from taskboard_server import personal_agents, personal_codex, site_branding
@@ -193,13 +192,13 @@ class TasksServiceTest(BackendTestCase):
             "Starts from the historical SQLite BLOB profile table before the board is opened.",
         "test_github_intake_and_activity_follow_owned_and_watched_tasks":
             "Exercises the synchronous SQLite GitHub reader and local TaskNote file references.",
-        "test_legacy_cli_shares_data_without_refreshing_html_on_live_writes":
-            "Exercises the retained direct CLI against its on-disk SQLite ledger.",
+        "test_service_hides_legacy_evidence_and_preserves_existing_export":
+            "Checks a historical SQLite ledger and an existing export.",
         "test_local_evidence_preview_reads_only_recorded_raster_images":
             "Serves recorded files through the SQLite-only local read-only preview.",
         "test_local_page_document_resolves_root_assets":
             "Serves the local read-only board at the root mount.",
-        "test_occupied_port_leaves_the_selected_offline_ledger_untouched":
+        "test_occupied_port_leaves_the_selected_sqlite_ledger_untouched":
             "Checks byte-for-byte preservation of the selected SQLite file after a failed local launch.",
         "test_prepare_preserves_requests_from_the_previous_schema":
             "Constructs a pre-migration SQLite ledger and checks legacy request rows after automatic preparation.",
@@ -258,7 +257,7 @@ class TasksServiceTest(BackendTestCase):
             with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": self.postgres_dsn}):
                 yield ["--postgres"]
         else:
-            yield ["--offline", "--db", str(self.database)]
+            yield ["--db", str(self.database)]
 
     def app(self, github=None, session_dir=None, api_origin=RAFT_API_ORIGIN,
             human_session_installation_id=None, **kwargs):
@@ -276,7 +275,21 @@ class TasksServiceTest(BackendTestCase):
             self.app()
         args = Namespace(command="add", title=title, dri=dri, step=step, project=project, brief=brief, by=None)
         with closing(self.connect()) as db:
-            return save_task(db, None, args, []).split()[0]
+            return save_task(db, args, []).split()[0]
+
+    def seed_historical_ticket(self, title, step, links=()):
+        from signal_ledger import fixture_ledger
+
+        db = fixture_ledger(self, self.database)
+        args = Namespace(command="add", title=title, dri="Avery", by="Avery", brief="", project="T", step=step)
+        save_task(db, args, links)
+        return db
+
+    def seed_decision(self, db, number, note, question, recipient):
+        save_task(db, Namespace(command="start", id=number, by="Avery", note=note,
+                                checklist_step=[], start_check=[], check=[]), [])
+        save_task(db, Namespace(command="assign-human", id=number, by="Avery", on=recipient,
+                                note=question, option=[]), [])
 
     def seed_assignee(self, key, record, image):
         with closing(self.connect()) as db, write(db):
@@ -1014,7 +1027,7 @@ class TasksServiceTest(BackendTestCase):
     def test_operator_collects_directory_stats_after_recurring_tick(self):
         self.replay_operator_directory_stats(
             self.app, self.connect,
-            lambda at, *opts: self.cli_in_process("--offline", "recurring-tick", "--as-of", at, *opts),
+            lambda at, *opts: self.cli_in_process("recurring-tick", "--as-of", at, *opts),
         )
 
     def replay_operator_directory_stats(self, make_app, open_board, operator_tick):
@@ -1302,7 +1315,7 @@ class TasksServiceTest(BackendTestCase):
     def test_operator_timer_expires_runtime_samples_after_reporting_is_disabled(self):
         self.replay_runtime_retention(
             self.app, self.connect,
-            lambda at: self.cli("--offline", "recurring-tick", "--deferrals-only", "--as-of", at),
+            lambda at: self.cli("recurring-tick", "--deferrals-only", "--as-of", at),
         )
 
     def replay_runtime_retention(self, make_app, open_board, operator_tick):
@@ -1881,30 +1894,19 @@ class TasksServiceTest(BackendTestCase):
         return client, actor["id"]
 
     def cli(self, *arguments):
-        if operator_command(arguments):
-            command = [argument for argument in arguments if argument != "--offline"]
-            if self.postgres_dsn and command[0] == "register-project" and not self.ledger_prepared:
-                self.app()
-            with self.operator_args() as operator:
-                return subprocess.run(
-                    [sys.executable, "-B", ROOT / "tasks", *operator, *command],
-                    capture_output=True, text=True, check=True, cwd=self.scratch,
-                ).stdout
-        return subprocess.run(
-            [sys.executable, "-B", LEGACY_TASKS, "--db", str(self.database), *arguments],
-            capture_output=True, text=True, check=True, cwd=self.scratch,
-        ).stdout
+        if not self.ledger_prepared and self.postgres_dsn and arguments[0] == "register-project":
+            self.app()
+        with self.operator_args() as operator:
+            return subprocess.run(
+                [sys.executable, "-B", ROOT / "tasks", *operator, *arguments],
+                capture_output=True, text=True, check=True, cwd=self.scratch,
+            ).stdout
 
     def cli_in_process(self, *arguments):
         output, errors = StringIO(), StringIO()
-        with chdir(self.scratch), redirect_stdout(output), redirect_stderr(errors):
-            if operator_command(arguments):
-                with self.operator_args() as operator:
-                    argv = [*operator, *(argument for argument in arguments if argument != "--offline")]
-                    status = tasks_main(argv)
-            else:
-                argv = ["--db", str(self.database), *arguments]
-                status = legacy_main(argv)
+        with chdir(self.scratch), redirect_stdout(output), redirect_stderr(errors), self.operator_args() as operator:
+            argv = [*operator, *arguments]
+            status = tasks_main(argv)
         result = subprocess.CompletedProcess(argv, status, output.getvalue(), errors.getvalue())
         result.check_returncode()
         return result.stdout
@@ -3762,8 +3764,8 @@ class TasksServiceTest(BackendTestCase):
 
         sender("ready", "init")
         sender("merge", "init")
-        self.cli_in_process("add", "Main and merge fixture", "--dri", avery_key, "--step", "Review.")
-        self.cli_in_process("add", "Course queue fixture", "--dri", avery_key, "--step", "Review.", "--project", "COURSE")
+        self.seed_ticket("Main and merge fixture", dri=avery_key, step="Review.")
+        self.seed_ticket("Course queue fixture", dri=avery_key, step="Review.", project="COURSE")
         self.assertEqual(log(manager), [])
         scanned = sender("ready", "scan")
         self.assertEqual(scanned["project_log"], {"status": "synced", "changed": 2})
@@ -3839,7 +3841,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertIsNone(records[0]["read_at"])
         self.assertNotIn("synthetic-merge-message", json.dumps(records))
 
-        self.cli_in_process("add", "Legacy read-only sender", "--dri", avery_key, "--step", "Review.")
+        self.seed_ticket("Legacy read-only sender", dri=avery_key, step="Review.")
         self.assertNotIn("project_log", sender("ready", "scan", publish=False))
         self.assertEqual(log(avery, state="pending", kind="ready"), [])
         sender("ready", "pending")
@@ -3867,7 +3869,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(conflicting_send["project_log"]["status"], "partial")
         self.assertEqual(conflicting_send["project_log"]["conflicts"][0]["source_event"], int(next_event))
 
-        self.cli_in_process("add", "Independent merge", "--dri", avery_key, "--step", "Review.")
+        self.seed_ticket("Independent merge", dri=avery_key, step="Review.")
         merge("T-4", "e" * 40, "f" * 40)
         mixed = sender("merge", "pending")
         self.assertEqual([item["task_id"] for item in mixed["pending"]], ["T-4"])
@@ -3989,12 +3991,9 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(len(deferred), 2)
         self.action(dependency_owner, "advance-task", {"id": "T-1", "transition": "park",
                     "note": "Clarify the earlier deferral."})
-        if self.postgres_dsn:
-            code, output, errors = self.shared_cli(owner, "remind", "COURSE-1", "--on", "2099-11-25")
-            self.assertEqual((code, errors), (0, ""))
-            self.assertIn("Reminder updated", output)
-        else:
-            self.cli("remind", "COURSE-1", "--on", "2099-11-25", "--by", owner_key)
+        code, output, errors = self.shared_cli(owner, "remind", "COURSE-1", "--on", "2099-11-25")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("Reminder updated", output)
         self.assertEqual(self.action(owner, "my-readiness")["items"], deferred)
 
         self.action(dependency_owner, "advance-task", {"id": "T-1", "transition": "unpark",
@@ -4094,22 +4093,16 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn("COURSE-2", output)
         self.assertNotIn("Legacy task", output)
         self.assertEqual(browse("tasks", {"project": "COURSE", "state": "ready", "order": "priority"}), prior)
-        if self.postgres_dsn:
-            status, output, errors = self.shared_cli(avery, "tag", "COURSE-1", "remove", "reflection")
-            self.assertEqual((status, errors), (0, ""))
-            self.assertIn("Tag removed", output)
-        else:
-            self.cli("tag", "COURSE-1", "remove", "reflection", "--by", avery_key)
+        status, output, errors = self.shared_cli(avery, "tag", "COURSE-1", "remove", "reflection")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("Tag removed", output)
         activity = browse("tasks/COURSE-1/activity")["items"]
         self.assertEqual([event["context"]["audit"] for event in activity[:2]], [
             {"action": "tag-remove", "label": "reflection"},
             {"action": "tag-add", "label": "reflection"},
         ])
-        if self.postgres_dsn:
-            status, tagged, errors = self.shared_cli(avery, "tagged", "COURSE", "reflection")
-            self.assertEqual((status, errors), (0, ""))
-        else:
-            tagged = self.cli("tagged", "COURSE", "reflection")
+        status, tagged, errors = self.shared_cli(avery, "tagged", "COURSE", "reflection")
+        self.assertEqual((status, errors), (0, ""))
         self.assertNotIn("COURSE-1", tagged)
         self.assertIn("COURSE-3", tagged)
 
@@ -9334,9 +9327,6 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([item["id"] for item in old_queue["items"]], [5, 4, 3, 2, 1])
         signed_next = self.shared_cli(avery, "next")[1]
         self.assertTrue(signed_next.startswith("T-5 · Ready"), signed_next)
-        if not self.postgres_dsn:
-            local_next = self.cli("next", "--dri", avery_id)
-            self.assertTrue(local_next.startswith("T-3 · Ready"), local_next)
         ordered = [3, 5, 1, 4, 2]
         _, cli_queue, _ = self.shared_cli(avery, "list", "--status", "ready")
         self.assertEqual([int(line.split()[0].removeprefix("T-")) for line in cli_queue.splitlines()
@@ -9384,9 +9374,6 @@ class TasksServiceTest(BackendTestCase):
         selection = self.shared_cli(avery, "next")
         self.assertEqual(selection[0], 0, selection[2])
         self.assertTrue(selection[1].startswith("T-3 · Ready"))
-        if not self.postgres_dsn:
-            offline_selection = self.cli("next", "--dri", avery_id)
-            self.assertTrue(offline_selection.startswith("T-3 · Ready"))
 
         estimate = "2026-11-25T03:45:00.342117+05:30"
         self.action(viewer, "advance-task", {**update, "eta": estimate}, status=401)
@@ -9421,8 +9408,6 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([event["context"]["eta"] for event in events if "eta" in event["context"]],
                          [None, "2026-11-25T12:30:00Z", "2026-11-24T22:15:00.342117Z"])
         self.assertEqual(self.shared_cli(avery, "next"), selection)
-        if not self.postgres_dsn:
-            self.assertEqual(self.cli("next", "--dri", avery_id), offline_selection)
 
     def test_ticket_writing_confirmation_preserves_the_draft_and_permissions(self):
         app = self.app(portal_reader=True)
@@ -9820,9 +9805,6 @@ class TasksServiceTest(BackendTestCase):
             self.assertIn("Priority: High", output)
         output = self.shared_cli(avery, "next")[1]
         self.assertTrue(output.startswith("T-5 · Ready"), output)
-        if not self.postgres_dsn:
-            local_output = self.cli("next", "--dri", avery_id)
-            self.assertTrue(local_output.startswith("T-5 · Ready"), local_output)
 
         committed(blake, "done", "T-3", "Signature ready.")
         still_blocked = self.call(viewer, "/api/v1/tasks/1").json["task"]
@@ -10403,8 +10385,8 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("Shared write outcome unknown", errors)
         self.assertEqual(self.shared_cli(avery, "list")[1].count("Inspect sample"), 1)
         self.assertIn(
-            "Local file links are available offline.",
-            self.shared_cli(avery, "log", "T-1", "Offline path", "--link", "Note", "/tmp/local-note")[2],
+            "Evidence needs an HTTP(S) URL.",
+            self.shared_cli(avery, "log", "T-1", "File attachment", "--link", "Note", "/tmp/local-note")[2],
         )
 
     def test_shared_cli_reports_definite_rejection_from_current_raft_carrier(self):
@@ -12410,23 +12392,17 @@ class TasksServiceTest(BackendTestCase):
         self.action(blake, "advance-task", {
             "id": "T-1", "transition": "park", "note": "Change another owner's reason.",
         }, status=409)
-        if self.postgres_dsn:
-            self.action(avery, "advance-task", {
-                "id": "T-1", "transition": "park", "note": "Check the dated index.",
-            })
-        else:
-            self.cli("park", "T-1", "Check the dated index.", "--by", owner)
+        self.action(avery, "advance-task", {
+            "id": "T-1", "transition": "park", "note": "Check the dated index.",
+        })
         refreshed = self.call(avery, route).json["task"]
         self.assertEqual((refreshed["dri"], refreshed["state"], refreshed["note"], refreshed["context"]),
                          (owner, "parked", "Check the dated index.", original["context"]))
         self.assertEqual(refreshed["context"]["review_after"], "2099-11-22")
 
-        if self.postgres_dsn:
-            code, output, errors = self.shared_cli(avery, "remind", "T-1", "--until", "2099-11-23T09:00-08:00")
-            self.assertEqual((code, errors), (0, ""))
-            self.assertIn("Reminder updated", output)
-        else:
-            self.cli("remind", "T-1", "--until", "2099-11-23T09:00-08:00", "--by", owner)
+        code, output, errors = self.shared_cli(avery, "remind", "T-1", "--until", "2099-11-23T09:00-08:00")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("Reminder updated", output)
         scheduled = self.call(avery, route).json["task"]
         code, output, errors = self.shared_cli(avery, "park", "T-1", "Use the current export index.")
         self.assertEqual((code, errors), (0, ""))
@@ -13216,7 +13192,7 @@ class TasksServiceTest(BackendTestCase):
             app = self.app(portal_reader=True)
             self.seed_ticket("Legacy task", dri="Avery", step="Keep its recorded request.")
         else:
-            self.cli("add", "Legacy task", "--dri", "Avery", "--step", "Keep its recorded request.")
+            self.seed_historical_ticket("Legacy task", "Keep its recorded request.")
             with closing(sqlite3.connect(self.database)) as db, db:
                 db.executescript("""
                     CREATE TABLE attention_requests (
@@ -13881,7 +13857,7 @@ class TasksServiceTest(BackendTestCase):
         )[0], 1)
 
     def test_prepare_preserves_requests_from_the_previous_schema(self):
-        self.cli("add", "Review the board", "--dri", "Avery", "--step", "Open the board.")
+        self.seed_historical_ticket("Review the board", "Open the board.")
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("""
                 CREATE TABLE attention_requests (
@@ -13922,14 +13898,11 @@ class TasksServiceTest(BackendTestCase):
             "options": '["Proceed with the current result"]',
             "id": "1", "transition": "assign-human", "on": sam_id, "note": "Decide whether to proceed.",
         })
-        if self.postgres_dsn:
-            with closing(self.connect()) as db, write(db):
-                db.execute(
-                    "INSERT INTO milestones (task_id, workstream, prerequisites) VALUES (1, ?, ?)",
-                    ("Named lane", "[]"),
-                )
-        else:
-            self.cli("milestone", "T-1", "Named lane", "--by", avery_id)
+        with closing(self.connect()) as db, write(db):
+            db.execute(
+                "INSERT INTO milestones (task_id, workstream, prerequisites) VALUES (1, ?, ?)",
+                ("Named lane", "[]"),
+            )
 
         task = self.call(viewer, "/api/v1/milestones?project=T").json["items"][0]["task"]
         self.assertEqual((task["dri"], task["dri_profile"]["name"]), (avery_id, "Avery"))
@@ -13937,15 +13910,6 @@ class TasksServiceTest(BackendTestCase):
         request = next(event for event in events if event["action"] == "assign-human")
         self.assertEqual((request["actor"], request["actor_profile"]["name"]), (avery_id, "Avery"))
         self.assertEqual((request["waiting_on"], request["waiting_profile"]["name"]), (sam_id, "Sam"))
-
-        if not self.postgres_dsn:
-            rendered = Path(self.cli("board").strip()).read_text(encoding="utf-8")
-            self.assertIn(f'data-actor="{avery_id}"', rendered)
-            self.assertIn(f'data-owner="{avery_id}"', rendered)
-            self.assertIn(f'data-waiting-on="{sam_id}"', rendered)
-            self.assertIn(f'<option value="{avery_id}">Avery</option>', rendered)
-            self.assertIn(f'<option value="{sam_id}">Sam</option>', rendered)
-            self.assertIn("Assigned to <strong>Sam</strong>", rendered)
 
     def test_notifications_show_task_creators_to_verified_viewers(self):
         app = self.app(portal_reader=True)
@@ -13973,7 +13937,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.call(blake, route).get_json()["items"], newest["items"] + older["items"])
 
     def test_taskboard_release_fields_follow_batch_receipts(self):
-        self.cli("add", "First change", "--dri", "Avery", "--step", "Inspect the fixture.")
+        self.seed_historical_ticket("First change", "Inspect the fixture.")
         self.cli("register-project", "COURSE", "Fictional course", "--dri", "Avery")
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
@@ -16132,9 +16096,8 @@ class TasksServiceTest(BackendTestCase):
 
     def test_decision_receipt_preserves_a_newer_profile_and_the_bound_recipient(self):
         recipient = "Sam's historical ledger key"
-        self.cli("add", "Choose the export", "--dri", "Avery", "--step", "Collect examples.")
-        self.cli("start", "T-1", "Inspect the sample.", "--by", "Avery")
-        self.cli("assign-human", "T-1", "Which format?", "--by", "Avery", "--on", recipient)
+        db = self.seed_historical_ticket("Choose the export", "Collect examples.")
+        self.seed_decision(db, 1, "Inspect the sample.", "Which format?", recipient)
         bind_owner(self.database, SERVER, "human", self.provider.people["Sam"]["sub"], recipient)
         app = self.app(portal_reader=True)
         sam, key = self.login(app, "Sam")
@@ -16844,14 +16807,12 @@ class TasksServiceTest(BackendTestCase):
         handoff = self.action(avery, "my-queue")["items"][0]
         self.assertEqual((handoff["state"], handoff["note"]), ("ready", "JSON · Approved."))
 
-    def test_legacy_cli_shares_data_without_refreshing_html_on_live_writes(self):
+    def test_service_hides_legacy_evidence_and_preserves_existing_export(self):
         evidence = self.scratch / "private path.txt"
         evidence.write_text("Synthetic local evidence", encoding="utf-8")
-        self.cli(
-            "add", "Existing task", "--dri", "Avery", "--step", "Read evidence.",
-            "--link", "Existing evidence", str(evidence),
-        )
-        export = Path(self.cli("board").strip())
+        self.seed_historical_ticket("Existing task", "Read evidence.", [("Existing evidence", evidence.as_uri())])
+        export = self.database.with_name(self.database.name + ".tasks.board.html")
+        export.write_bytes(b"Historical export")
         export_before = export.read_bytes()
         bind_owner(self.database, SERVER, "agent", self.provider.people["Avery"]["sub"], "Avery")
         app = self.app()
@@ -16859,11 +16820,9 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(actor_id, "Avery")
         item = self.action(avery, "task", query_string={"id": "1"})["task"]
         self.assertEqual(item["links"], [{"label": "Existing evidence", "url": None, "unavailable": True}])
-        self.cli("start", "T-1", "Continue from the live ledger.", "--by", "Avery")
+        self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Continue from the live ledger."})
         self.assertEqual(export.read_bytes(), export_before)
         self.assertEqual(self.action(avery, "my-queue")["items"][0]["note"], "Continue from the live ledger.")
-        self.cli("board")
-        self.assertIn(b"Continue from the live ledger.", export.read_bytes())
 
     def test_local_evidence_preview_reads_only_recorded_raster_images(self):
         image = self.scratch / "sample chart.png"
@@ -16874,11 +16833,10 @@ class TasksServiceTest(BackendTestCase):
         fake_image.write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>", encoding="utf-8")
         document = image.with_name("notes.txt")
         document.write_text("Evidence notes.", encoding="utf-8")
-        self.cli(
-            "add", "Review a chart", "--dri", "Avery", "--step", "Look at the sample chart.",
-            "--link", "Chart", str(image), "--link", "Fake image", str(fake_image),
-            "--link", "Notes", str(document), "--link", "External", "https://example.test/chart.png",
-        )
+        db = self.seed_historical_ticket("Review a chart", "Look at the sample chart.", [
+            ("Chart", image.resolve().as_uri()), ("Fake image", fake_image.as_uri()), ("Notes", document.as_uri()),
+            ("External", "https://example.test/chart.png"),
+        ])
 
         local_origin = "http://127.0.0.1:18765"
         local = create_app(self.database, public_url=local_origin, local_readonly=True).test_client()
@@ -16916,10 +16874,11 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(shared_detail["links"][0], {"label": "Chart", "url": None, "unavailable": True})
             self.call(reader, route + "/0", status=404)
 
-        self.cli("delegate", "T-1", "Blake", "Review the chart.", "--by", "Avery", "--role", "review")
-        self.cli("worker-start", "W-1", "fixture-worker", "--by", "Avery")
-        self.cli("worker-report", "W-1", "Chart reviewed.", "--by", "Blake", "--result", "completed",
-                 "--link", "Worker chart", str(image))
+        save_task(db, Namespace(command="delegate", id=1, worker="Blake", by="Avery", role="review",
+                                effort="high", brief="Review the chart."), [])
+        save_task(db, Namespace(command="worker-start", run=1, handle="fixture-worker", by="Avery"), [])
+        save_task(db, Namespace(command="worker-report", run=1, note="Chart reviewed.", by="Blake",
+                                result="completed"), [("Worker chart", image.resolve().as_uri())])
         reports = local.get("/api/v1/reports/pending?owner=Avery", base_url=local_origin).get_json()
         report, = reports["items"]
         self.assertEqual(report["links"][0]["preview_url"], f"./api/v1/local-evidence/{report['event_id']}/0")
@@ -16930,7 +16889,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(local.get(route + "/0", base_url=local_origin).status_code, 404)
 
     def test_retired_file_view_preserves_existing_files_and_ledger_metadata(self):
-        self.cli("add", "Existing ticket", "--dri", "Avery", "--step", "Read the historical evidence.")
+        self.seed_historical_ticket("Existing ticket", "Read the historical evidence.")
         directory = self.scratch / f"{self.database.name}.tasks.tasknotes"
         directory.mkdir()
         note = directory / "2026-11-21-t-1-existing-ticket.md"
@@ -16940,6 +16899,7 @@ class TasksServiceTest(BackendTestCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE events SET at = '2026-11-21T08:00:00Z' WHERE task_id = 1")
             db.execute("INSERT INTO tasknote_snapshots VALUES (1, ?)", (digest,))
+        bind_owner(self.database, SERVER, "agent", self.provider.people["Avery"]["sub"], "Avery")
         shared = self.app()
         avery, _ = self.login(shared, "Avery")
         self.assertNotIn("tasknote", self.call(avery, "/api/v1/tasks/1").json)
@@ -16948,7 +16908,7 @@ class TasksServiceTest(BackendTestCase):
         reader = local.test_client()
         self.assertNotIn("tasknote", reader.get("/api/v1/tasks/1").json)
         self.assertEqual(reader.get("/api/v1/tasks/1/tasknote").status_code, 404)
-        self.cli("start", "T-1", "Update the ticket.", "--by", "Avery")
+        self.action(avery, "advance-task", {"id": "T-1", "transition": "start", "note": "Update the ticket."})
         self.assertEqual(note.read_bytes(), original)
         with closing(sqlite3.connect(self.database)) as db:
             self.assertEqual(db.execute("SELECT digest FROM tasknote_snapshots").fetchall(), [
@@ -17432,16 +17392,14 @@ class TasksServiceTest(BackendTestCase):
     def test_portal_reader_opens_board_views_and_preserves_shared_boundaries(self):
         evidence = self.scratch / "Local evidence.txt"
         evidence.write_text("Host-only fixture.", encoding="utf-8")
-        self.cli("add", "Prepare release", "--dri", "Avery", "--step", "Read the plan.")
-        self.cli(
-            "start", "T-1", "Verify the results.", "--by", "Avery",
-            "--checklist-step", "Review samples", "--check", "1",
-            "--link", "Local evidence", str(evidence),
-        )
-        self.cli("milestone", "T-1", "Release", "--by", "Avery")
-        self.cli("add", "Choose release time", "--dri", "Avery", "--step", "Ask the reviewer.")
-        self.cli("start", "T-2", "Prepare the question.", "--by", "Avery")
-        self.cli("assign-human", "T-2", "Release today?", "--by", "Avery", "--on", "Sam")
+        db = self.seed_historical_ticket("Prepare release", "Read the plan.")
+        save_task(db, Namespace(command="start", id=1, by="Avery", note="Verify the results.",
+                                checklist_step=["Review samples"], start_check=[], check=[1]),
+                  [("Local evidence", evidence.as_uri())])
+        with write(db):
+            db.execute("INSERT INTO milestones VALUES (1, 'Release', '[]')")
+        self.seed_historical_ticket("Choose release time", "Ask the reviewer.")
+        self.seed_decision(db, 2, "Prepare the question.", "Release today?", "Sam")
         dist = self.scratch / "static"
         dist.mkdir()
         (dist / "index.html").write_text("<title>Tasks fixture</title>", encoding="utf-8")
@@ -17486,7 +17444,7 @@ class TasksServiceTest(BackendTestCase):
         ticket = self.seed_ticket("Prepare samples", dri="Avery", step="Read the plan.")
         with closing(self.connect()) as db:
             number = resolve(db, ticket)
-            save_task(db, None, Namespace(
+            save_task(db, Namespace(
                 command="start", id=number, by="Avery", note="Verify samples.",
                 checklist_step=["Read"], start_check=[], check=[],
             ), [])
@@ -17496,7 +17454,7 @@ class TasksServiceTest(BackendTestCase):
                 ("Review returned.", "Proof", "https://example.test/proof"),
                 ("Acknowledged. Found a duplicate header.", "Sample", "https://example.test/sample"),
             ):
-                save_task(db, None, Namespace(command="log", id=number, by="Avery", note=note), [(label, url)])
+                save_task(db, Namespace(command="log", id=number, by="Avery", note=note), [(label, url)])
         app = self.app(portal_reader=True)
         image = BytesIO()
         Image.new("RGBA", (2, 2), "blue").save(image, format="PNG")
@@ -17930,8 +17888,8 @@ class TasksServiceTest(BackendTestCase):
         )
         self.assertEqual(self.action(avery, "my-queue")["items"][0]["note"], "Other · Approved.")
 
-    def test_occupied_port_leaves_the_selected_offline_ledger_untouched(self):
-        self.cli("add", "Offline task", "--dri", "Avery", "--step", "Read the sample.")
+    def test_occupied_port_leaves_the_selected_sqlite_ledger_untouched(self):
+        self.seed_historical_ticket("Offline task", "Read the sample.")
         original = self.database.read_bytes()
         static = self.scratch / "fixture-assets"
         static.mkdir()
@@ -17943,27 +17901,21 @@ class TasksServiceTest(BackendTestCase):
             with patch("tasks_service.DIST", static), self.assertRaises(OSError):
                 serve(self.database, "127.0.0.1", port, local_readonly=True)
         self.assertEqual(self.database.read_bytes(), original)
-        self.cli("start", "T-1", "Still running offline.", "--by", "Avery")
-        board = self.scratch.joinpath(self.database.name + ".tasks.board.html")
-        self.assertIn(b"Still running offline.", board.read_bytes())
 
     def test_verified_browser_sign_in_returns_to_the_task_and_event_fragments(self):
         ticket = self.seed_ticket("Approve the export", dri="Avery", step="Review the sample.")
         with closing(self.connect()) as db:
             number = resolve(db, ticket)
-            save_task(db, None, Namespace(
+            save_task(db, Namespace(
                 command="start", id=number, by="Avery", note="Prepare the decision.",
                 checklist_step=[], start_check=[], check=[],
             ), [])
-            save_task(db, None, Namespace(
+            save_task(db, Namespace(
                 command="assign-human", id=number, by="Avery", on="Sam", note="Approve this sample?", option=[],
             ), [])
             with write(db):
                 bind_legacy(db, SERVER, "human", self.provider.people["Sam"]["sub"], "Sam")
             request_id = find_task(db, number)["event_id"]
-        if not self.postgres_dsn:
-            local_id = int(self.cli("inbox", "Sam").split("Request ID: ", 1)[1].splitlines()[0])
-            self.assertEqual(local_id, request_id)
         app = self.app()
         for name, fragment in (("Sam", "#task-1"), ("Quinn", f"#event-{request_id}-log")):
             client = app.test_client()
@@ -19576,7 +19528,9 @@ class TasksServiceTest(BackendTestCase):
         self.action(blake, "create-task", {"title": "Other work", "step": "Review the sample."})
         github_issue = "https://github.com/Example/Tasks/issues/1"
         github_pull = "https://github.com/example/tasks/pull/2"
-        self.cli("link-source", "T-1", "github", "Example/Tasks#1", github_issue, "--by", avery_id)
+        with closing(self.connect()) as db:
+            save_task(db, Namespace(command="link-source", id=1, by=avery_id, kind="github",
+                                    key="Example/Tasks#1", target=github_issue), [])
         note = self.scratch / "Local summary.md"
         note.write_text("Release notes.", encoding="utf-8")
         source_id = self.seed_legacy_file_source(1, "release-notes", note)
@@ -21732,10 +21686,9 @@ class TasksServiceTest(BackendTestCase):
         blake, _ = self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Primary task", "step": "Read issue 1."})
         self.action(blake, "create-task", {"title": "Other task", "step": "Review sample."})
-        self.cli(
-            "link-source", "T-1", "github", "Example/Tasks#1",
-            "https://github.com/Example/Tasks/issues/1", "--by", avery_id,
-        )
+        with closing(self.connect()) as db:
+            save_task(db, Namespace(command="link-source", id=1, by=avery_id, kind="github",
+                                    key="Example/Tasks#1", target="https://github.com/Example/Tasks/issues/1"), [])
         self.action(avery, "link-github", {"id": "T-1", "github_url": "https://github.com/example/tasks/issues/1"})
         self.action(avery, "link-github", {"id": "T-1", "github_url": "https://github.com/example/tasks/issues/2"})
         self.action(blake, "link-github", {"id": "T-2", "github_url": "https://github.com/example/tasks/issues/3"})

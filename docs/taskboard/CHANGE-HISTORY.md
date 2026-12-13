@@ -1,6 +1,6 @@
 # Taskboard change history
 
-Task history records the operation, actor, and UTC time alongside the state change. Shared writes use the authenticated ledger identity. Offline task commands record the supplied actor. Local operator changes record the operation and UTC time, with the person unknown when no identity was supplied.
+Task history records the operation, actor, and UTC time alongside the state change. The service records the authenticated ledger identity for ticket changes. Local operator changes record the operation and UTC time, with the person unknown when no identity was supplied.
 
 | Operation | Record |
 | --- | --- |

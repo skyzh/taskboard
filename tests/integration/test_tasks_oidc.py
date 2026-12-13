@@ -1,7 +1,5 @@
 """Check a mounted Taskboard against a disposable HTTPS OpenID Connect issuer."""
 
-from tools.checkout import ROOT
-
 from argparse import Namespace
 from contextlib import closing
 from hashlib import sha256
@@ -11,7 +9,6 @@ from pathlib import Path
 import os
 import sqlite3
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import time
@@ -217,15 +214,10 @@ class OIDCTest(unittest.TestCase):
         return self.call(client, "/api/v1/session").json["actor"]
 
     def seed_task(self, owner):
-        if self.dsn:
-            with closing(self.connect()) as db, write(db):
-                create_task_record(db, Namespace(
-                    title="Synthetic work", dri=owner, brief="", project="T", by=owner, step="Review fixture.",
-                ), [])
-            return
-        command = [sys.executable, "-B", ROOT / "tests/integration/legacy_tasks.py", "--offline", "--db", self.database]
-        subprocess.run([*command, "add", "Synthetic work", "--dri", owner, "--step", "Review fixture."],
-                       check=True, timeout=10, capture_output=True)
+        with closing(self.connect()) as db, write(db):
+            create_task_record(db, Namespace(
+                title="Synthetic work", dri=owner, brief="", project="T", by=owner, step="Review fixture.",
+            ), [])
 
     def test_members_are_required_by_all_ledger_apis_and_bind_by_subject(self):
         visitor = self.app.test_client()

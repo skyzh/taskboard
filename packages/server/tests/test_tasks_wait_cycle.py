@@ -30,13 +30,13 @@ class WaitCycleTest(unittest.TestCase):
         args = Namespace(id=task_id, command="wait", by="Avery", on=None, automation=False,
                          note="Wait for the exact prerequisite.", force_delivery=True)
         vars(args).update(options)
-        return ledger.save_task(self.db, None, args, [])
+        return ledger.save_task(self.db, args, [])
 
     def ask(self, task_id, **options):
         args = Namespace(id=task_id, command=peer_asks.COMMAND, change="create", by="Avery", recipient="Blake",
                          note="Check the exact prerequisite.", review_run=None, force_delivery=True)
         vars(args).update(options)
-        return ledger.save_task(self.db, None, args, [])
+        return ledger.save_task(self.db, args, [])
 
     def key(self, task_id):
         return projects.row_reference(ledger.get_task(self.db, task_id))

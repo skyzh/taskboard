@@ -2839,7 +2839,7 @@ def create_app(
         previous = ledger.find_task(db(), args.id) if decision_write else None
         try:
             committed_events = [] if push_delivery else None
-            receipt = ledger.save_task(db(), database_path(), args, links, committed_events=committed_events)
+            receipt = ledger.save_task(db(), args, links, committed_events=committed_events)
         except DecisionAskReplay as replay:
             return replay.response
         except (RequestError, ledger.DuplicateSource, ledger.TransitionConfirmationRequired, ledger.TextLengthConfirmationRequired,

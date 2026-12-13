@@ -78,6 +78,15 @@ LINK_EXCLUSIONS_SCHEMA = """
         PRIMARY KEY (task_id, kind, target)
     )
 """
+REFERENCE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS task_references (
+        task_id INTEGER NOT NULL REFERENCES tasks (id),
+        url TEXT NOT NULL,
+        label TEXT NOT NULL,
+        icon TEXT,
+        PRIMARY KEY (task_id, url)
+    )
+    """
 SCHEMA = (
     ASSIGNEE_SCHEMA,
     """
@@ -97,15 +106,7 @@ SCHEMA = (
         PRIMARY KEY (task_id, source_id)
     )
     """,
-    """
-    CREATE TABLE IF NOT EXISTS task_references (
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        url TEXT NOT NULL,
-        label TEXT NOT NULL,
-        icon TEXT,
-        PRIMARY KEY (task_id, url)
-    )
-    """,
+    REFERENCE_SCHEMA,
     LINK_EXCLUSIONS_SCHEMA,
     """
     CREATE TABLE IF NOT EXISTS source_deliveries (
@@ -177,6 +178,10 @@ def ensure_watch_schema(db):
 
 def link_reference(db, task_id, url, label, *, icon=None):
     """Attach or edit a reference in the caller's ledger write transaction."""
+    # Older SQLite ledgers may have provider links but no reference table.
+    if not has_table(db, "task_references"):
+        db.execute(REFERENCE_SCHEMA)
+        ensure_reference_schema(db)
     previous = db.execute(
         "SELECT label, icon FROM task_references WHERE task_id = ? AND url = ?", (task_id, url),
     ).fetchone()

@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 06:00–12:00 UTC · Goal contributions.** Both server versions use revision 0019 and the same Goal work rows. Use the Goal work action to link or unlink. Match read-only contributions by ticket pair across relationship and Goal views. A materialized Goal with no work stays empty even when older editor settings still list a ticket. No migration or schedule changes are needed.
 
+- **December 13, 00:00–06:00 UTC · Ticket CLI.** Use the [web interface](SETUP.md) to explore Taskboard. After upgrading, ticket commands require a running server. Verify your connection with `tasks context`. Existing server databases and historical exports are preserved. [Update SQLite operator commands](../../tools/release/README.md#sqlite-operator-commands) before switching versions.
+
 - **December 13, 00:00–06:00 UTC · SQLite operators.** Before upgrading the CLI, [update the installed commands](../../tools/release/README.md#sqlite-operator-commands) for both timers, the release runner and the compatibility fixture. Verify both scheduled ticks and the next release receipt.
 
 - **December 13, 00:00–06:00 UTC · Wait-link migration.** Revision 0019 moves the wait table and event index into migrations. Check [rollback compatibility](operators/DATABASE-MIGRATIONS.md) on a disposable copy and verify unresolved waits after reopening.
@@ -43,8 +45,6 @@ Update this log at each development handoff with the verified result, any open i
 - **December 13, 00:00–06:00 UTC · Expired Online trials.** After the [managed sender update](NOTIFICATION-LOG.md), confirm an ordinary Online receipt and signed Start. Remove expired trial settings at the next planned update. Preserve pending journals.
 
 - **December 13, 00:00–06:00 UTC · Global Knowledge graph.** Clients can request `GET /api/v1/knowledge/graph?progressive=true` and append each batch of up to 60 nodes and its edges. While `truncated` is true, pass `next_cursor` as `cursor` with the same project and viewer. Restart on scope changes or refresh. Existing graph requests stay compatible.
-
-- **December 12, 18:00–24:00 UTC · Private trial.** From an updated checkout, [try one ticket offline](SETUP.md#try-one-ticket-offline). Choose an answer and verify that the agent receives a Ready ticket. Existing boards and clients need no changes.
 
 - **December 12, 18:00–24:00 UTC · Managed wakes.** After updating the board-wide sender, operators should [verify the recorded Online or Idle state](NOTIFICATION-LOG.md#check-a-shared-sender-release) against a fresh receipt and Start. Keep the existing journals and settings. No client or schedule change.
 
@@ -204,7 +204,7 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 - **December 10, 06:00–12:00 UTC · Project maintenance tickets.** After updating the server, run two due checks in a disposable project. Verify both use the same ticket and each has its own findings and outcome in Activity. Finish the check through **Recurrence → Complete review**. An owner change applies to the next issued check. [Recurring work](SHARED-BOARD.md#recurring-work)
 
-- **December 10, 06:00–12:00 UTC · Offline checklist protection.** Update the operator CLI before running offline writes on SQLite. If a recurring tick or operator write reports a missing or incompatible checklist schema, preserve the ledger and verify a backup or supported migration before retrying. On a disposable copy, verify the write fails and that the ledger bytes and schedule are unchanged. [Database recovery and upgrades](operators/DATABASE-MIGRATIONS.md)
+- **December 10, 06:00–12:00 UTC · SQLite checklist protection.** Update the operator CLI before running scheduled writes on SQLite. If a recurring tick or operator write reports a missing or incompatible checklist schema, preserve the ledger and verify a backup or supported migration before retrying. On a disposable copy, verify the write fails and that the ledger bytes and schedule are unchanged. [Database recovery and upgrades](operators/DATABASE-MIGRATIONS.md)
 
 - **December 10, 06:00–12:00 UTC · Started recurring Reviews.** Update the board and the signed CLI or MCP adapter. On a disposable recurring ticket, start a Review and confirm ordinary Park is unavailable. If an older build parked the current occurrence, open its **Recurrence** panel and complete the original Review. Check **Last reviewed** and the next scheduled time. Signed clients can use the same Ready event ID to retry the outcome. [Recurring Review instructions](SHARED-BOARD.md#recurring-work)
 

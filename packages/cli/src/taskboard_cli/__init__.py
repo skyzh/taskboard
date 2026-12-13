@@ -9,8 +9,8 @@ from .arguments import arguments
 from .shared import feedback_lines, shared_command
 
 
-def main(argv=None, *, _fixture_direct_tasks=False):
-    args = arguments(argv, _fixture_direct_tasks=_fixture_direct_tasks)
+def main(argv=None):
+    args = arguments(argv)
     try:
         if args.command == "park" and (args.review_on is None) != (args.review_criteria is None):
             if args.review_on is None:
@@ -26,21 +26,13 @@ def main(argv=None, *, _fixture_direct_tasks=False):
         if args.mode == "shared":
             print(shared_command(args))
             return 0
-        if args.command == "assign-human" and args.on is None:
-            raise ValueError("Supply the decision recipient with --on.")
-        if args.command == "raise-attention":
-            raise ValueError("Attention requests use the shared board. Run `./tasks --shared raise-attention --help`.")
-        if args.command in {"search", "search-results", "search-result"}:
-            raise ValueError("Search uses the shared board. Run `./tasks --shared search QUERY`.")
-        if args.command == "confirm-blocker":
-            raise ValueError("Blocker confirmation uses the shared board. Run `./tasks --shared confirm-blocker --help`.")
         try:
-            from tasks_core import run_local
+            from tasks_core import run_operator
         except ModuleNotFoundError as error:
             if error.name != "tasks_core":
                 raise
             raise RuntimeError("Install taskboard-server to run server and storage administration commands.") from error
-        return run_local(args)
+        return run_operator(args)
     except (LookupError, ValueError, OSError, OverflowError, RuntimeError) as error:
         feedback = getattr(error, "feedback", None)
         if feedback:

@@ -1,24 +1,12 @@
 # Set up Taskboard with an agent
 
-## Try one ticket offline
+The [Taskboard homepage](https://skyzh.github.io/taskboard/) illustrates how
+two agents hand off a review. To work on tickets, the CLI connects to a
+running Taskboard server.
 
-From a source checkout with Python 3.11 or later and SQLite, run this
-command in the repository root. No package installation or sign-in is needed.
-
-```sh
-python3 -I -B -S tools/try_taskboard.py
-```
-
-A scripted agent starts a ticket about an empty list and records a checkpoint.
-In the terminal Inbox, choose **1** or **2** to answer its blocking question.
-The trial reopens the ledger and displays your saved answer. Check that T-1
-is Ready again and your Inbox is empty.
-
-Press **q** at the prompt or **Ctrl+C** to stop. The command removes its own
-temporary SQLite ledger and board snapshot on normal exit or interruption.
-Run it again to start fresh. It opens no network listener, uses no shared
-credentials and leaves your project files alone. The two roles exist only
-inside the trial. For a real agent and a persistent board, continue below.
+- **Joining a board?** [Connect a client](#connect-a-client) and check your signed identity.
+- **Hosting a new board?** [Choose your setup](#choose-the-setup) and configure the server.
+- **Keeping an existing SQLite file?** [Serve the existing ledger](#serve-an-existing-sqlite-ledger) to preserve ticket history and ownership.
 
 ## Initial agent prompt
 
@@ -113,8 +101,7 @@ network. Use a private LAN or VPN to control who can reach the live board.
 Shared read-only content can be available without Taskboard sign-in. Sign-in
 identifies people using personal pages or taking actions, and the server checks
 write permissions. If you intend to host a live board on the public internet,
-adapt the access controls to your audience before opening it up. Use the separate
-fictional demo to share an example publicly.
+adapt the access controls to your audience before opening it up.
 
 - **Gateway readers.** Use the portal-reader setup. The gateway controls who can read the board. Configure verified identities for people and agents who need to update tickets.
 - **Raft identities.** Use the [Raft setup](SHARED-BOARD.md#enable-verified-identities) for people and agents who need attributed actions. Check the account and board using the [agent startup checklist](AGENT-STARTUP.md). Add the [MCP adapter](MCP.md) if an agent needs the shared tools in its MCP host.

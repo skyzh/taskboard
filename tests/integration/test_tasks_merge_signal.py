@@ -8,8 +8,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from legacy_tasks import legacy_main
+from signal_ledger import add_ticket, fixture_ledger, transition
 from taskboard_server import merge_signal as tasks_merge_signal
+from tasks_core import get_task
 
 
 BOARD = "https://board.example.test/tasks"
@@ -24,30 +25,24 @@ class MergeSignalTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.ledger = self.root / "ledger.sqlite3"
+        self.db = fixture_ledger(self, self.ledger)
         self.outbox = self.root / "merges.sqlite3"
 
-    def cli(self, entrypoint, prefix, args, status):
-        output, errors = StringIO(), StringIO()
-        with patch("sys.argv", [*prefix, *args]), redirect_stdout(output), redirect_stderr(errors):
-            self.assertEqual(entrypoint(), status, errors.getvalue())
-        return output.getvalue() if status == 0 else errors.getvalue()
-
-    def task(self, *args, status=0):
-        return self.cli(legacy_main, ["tasks", "--offline", "--db", str(self.ledger)], args, status)
-
     def signal(self, *args, status=0, board=BOARD):
-        prefix = ["merge-signal", "--db", str(self.ledger), "--state", str(self.outbox), "--board-url", board]
-        result = self.cli(tasks_merge_signal.main, prefix, args, status)
-        return json.loads(result) if status == 0 else result
+        argv = ["merge-signal", "--db", str(self.ledger), "--state", str(self.outbox), "--board-url", board, *args]
+        output, errors = StringIO(), StringIO()
+        with patch("sys.argv", argv), redirect_stdout(output), redirect_stderr(errors):
+            self.assertEqual(tasks_merge_signal.main(), status, errors.getvalue())
+        return json.loads(output.getvalue()) if status == 0 else errors.getvalue()
 
     def create(self, title):
-        self.task("add", title, "--dri", "Avery", "--step", "Check the result.")
+        add_ticket(self.db, title, "Avery", "Check the result.")
 
     def merge_activity(self, ticket, action, candidate=FIRST, squash=None, actor="Avery"):
         payload = {"schema": "taskboard-merge/v1", "action": action, "candidate": candidate, "target": "main"}
         if squash is not None:
             payload["squash"] = squash
-        self.task("log", ticket, "Record the exact merge activity.", "--by", actor, "--details", json.dumps(payload))
+        transition(self.db, "log", ticket, "Record the exact merge activity.", by=actor, details=json.dumps(payload))
 
     def accept(self, ticket, candidate=FIRST, squash=SQUASH):
         self.merge_activity(ticket, "submit", candidate)
@@ -59,27 +54,28 @@ class MergeSignalTest(unittest.TestCase):
         self.create("Another ticket for the same change")
         self.assertEqual(self.signal("init")["after_event"], 2)
         self.assertEqual(self.outbox.stat().st_mode & 0o777, 0o600)
-        self.merge_activity("T-1", "submit")
-        self.merge_activity("T-1", "review", actor="Casey")
-        self.task("log", "T-1", "CI passed. PR closed without a merge.", "--by", "Avery")
+        self.merge_activity(1, "submit")
+        self.merge_activity(1, "review", actor="Casey")
+        transition(self.db, "log", 1, "CI passed. PR closed without a merge.")
         self.assertEqual(self.signal("pending")["pending"], [])
 
-        self.merge_activity("T-1", "merged", squash=SQUASH)
+        self.merge_activity(1, "merged", squash=SQUASH)
         original = self.signal("pending")["pending"][0]
-        self.merge_activity("T-1", "merged", squash=SQUASH)
-        self.accept("T-1", SECOND)
-        self.accept("T-2")
+        self.merge_activity(1, "merged", squash=SQUASH)
+        self.accept(1, SECOND)
+        self.accept(2)
         offers = self.signal("pending")["pending"]
         self.assertEqual([notice["task_id"] for notice in offers], ["T-1", "T-2"])
         self.assertEqual(offers[0], original)
         self.assertEqual(offers[1]["squash"], SQUASH)
 
-        self.task("transfer", "T-1", "Blake handles the follow-up.", "--dri", "Blake", "--by", "Avery")
+        transition(self.db, "transfer", 1, "Blake handles the follow-up.", dri="Blake")
         event = str(original["event_id"])
         transferred = self.signal("pending", "--event-id", event)["pending"]
         self.assertEqual(transferred, [{**original, "owner": "Blake"}])
         self.assertEqual(transferred[0]["task_url"], f"{BOARD}/#task-1")
-        self.assertIn("T-1 · Ready · Blake", self.task("show", "T-1"))
+        task = get_task(self.db, 1)
+        self.assertEqual((task["state"], task["dri"]), ("ready", "Blake"))
         offered = self.signal("export-log", "--event-id", event)
         self.assertTrue(offered["pending"])
         self.assertEqual(offered["recipient"], "Blake")
@@ -99,18 +95,18 @@ class MergeSignalTest(unittest.TestCase):
         self.assertIn("different delivery receipt", self.signal(
             "ack", "--event-id", event, "--owner", "Blake", "--receipt", "fixture-2", status=1,
         ))
-        self.task("transfer", "T-1", "Avery handles the follow-up.", "--dri", "Avery", "--by", "Blake")
+        transition(self.db, "transfer", 1, "Avery handles the follow-up.", dri="Avery", by="Blake")
         self.assertEqual([notice["task_id"] for notice in self.signal("pending")["pending"]], ["T-2"])
 
     def test_existing_receipts_and_completed_work_do_not_wake_owners(self):
         self.create("Historical merge")
-        self.accept("T-1")
+        self.accept(1)
         self.signal("init")
-        self.accept("T-1", SECOND)
+        self.accept(1, SECOND)
         self.create("Already closed by the owner")
-        self.accept("T-2")
-        self.task("start", "T-2", "Check the result.", "--by", "Avery")
-        self.task("done", "T-2", "The result is verified.", "--by", "Avery")
+        self.accept(2)
+        transition(self.db, "start", 2, "Check the result.")
+        transition(self.db, "done", 2, "The result is verified.")
         self.assertEqual(self.signal("pending")["pending"], [])
         self.assertIn("not an accepted merge receipt", self.signal(
             "ack", "--event-id", "2", "--owner", "Avery", "--receipt", "fixture-1", status=1,
