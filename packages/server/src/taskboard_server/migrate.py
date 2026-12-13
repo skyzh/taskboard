@@ -540,11 +540,6 @@ def require_wait_links(connection):
     raise ValueError("Taskboard revision 0019 requires attention_wait_links with request and event references.")
 
 
-def compatible_wait_links(report):
-    return (report["target_revision"] == ATTENTION_INDEXES
-            and report["recorded_revision"] == report["recognized_revision"] == ATTENTION_WAIT_LINKS)
-
-
 def recognize_through_snapshots(connection, recorded):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == WATCHED_FYI:
@@ -633,14 +628,13 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
             yield connection, report
             return
 
-        applied = current if compatible_wait_links(report) else target
         # Alembic's context and op proxies are shared by concurrent tenant initializations.
         with startup_phase(timing, "alembic"), _ALEMBIC_COMMAND_LOCK:
             if current is None:
                 command.stamp(config, baseline)
-            if (current or baseline) != applied:
-                command.upgrade(config, applied)
-        yield connection, {**report, "applied_revision": applied}
+            if (current or baseline) != target:
+                command.upgrade(config, target)
+        yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
         if timing is not None:

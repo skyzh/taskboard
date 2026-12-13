@@ -155,19 +155,20 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
-The rollback build still targets `0018_attention_indexes`. On 0018,
-validate-only startup and the configured schema check require the full,
-non-unique `attention_wait_event` index on `attention_wait_links (event_id)`.
-Automatic startup can restore a missing index and add a missing nullable
-`started_event_id`. A conflicting definition needs operator review.
-Rehearse the correction on a disposable copy and rerun the schema check.
+Revision `0019_attention_wait_links` installs or adopts the wait-link table,
+adds a missing nullable `started_event_id` and creates the full, non-unique
+`attention_wait_event` index on `attention_wait_links (event_id)`.
+The upgrade verifies the request primary key, all four references and
+the exact index before recording the revision. New waits omit
+`ready_event_id`, so a default could silently resolve a new wait.
+A conflicting definition stops the upgrade. Rehearse any correction
+on a disposable copy and rerun the schema check.
 
-This build can reopen a ledger already stamped `0019_attention_wait_links`
-only after checking the preceding schema, request primary key, event and
-request references, column definitions and exact index. A new wait omits
-`ready_event_id`, so that column must have no default. This prevents new
-waits from inheriting an earlier Ready event. The build preserves the
-receipt and rejects damage before wait-link repair. It cannot install 0019.
+Before rollout, reopen a disposable upgraded ledger with the compatible
+0018 build. Verify that validate-only and automatic startup preserve the
+0019 receipt, existing request and event IDs, and unresolved waits. Both
+builds reject damaged wait links on a stamped 0019 ledger. Keep the
+pre-upgrade backup for older builds that cannot read this revision.
 
 Revision `0018_attention_indexes` installs or adopts `attention_requests`
 on SQLite and PostgreSQL. It adds missing legacy columns without filling

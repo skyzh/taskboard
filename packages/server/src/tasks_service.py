@@ -113,6 +113,7 @@ from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server import done_evidence, startup_schema
 from taskboard_server.migrations.attention import ATTENTION_SCHEMA
+from taskboard_server.migrations.wait_links import ATTENTION_WAIT_SCHEMA
 from taskboard_server.paths import CHECKOUT, DIST, PACKAGE
 from taskboard_server.request_fields import (
     ACTION_ERROR_CODES,
@@ -224,16 +225,6 @@ NOTIFICATION_PREFERENCES = """
 """
 
 
-ATTENTION_WAIT_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS attention_wait_links (
-        request_id INTEGER PRIMARY KEY REFERENCES attention_requests (id),
-        event_id INTEGER NOT NULL REFERENCES events (id),
-        ready_event_id INTEGER REFERENCES events (id),
-        started_event_id INTEGER REFERENCES events (id)
-    )
-"""
-
-
 class WaitCycleConflict(RequestError):
     def __init__(self, labels, escalation):
         super().__init__("That would create a dependency cycle: " + " → ".join(labels) + ".", 409)
@@ -323,11 +314,6 @@ def prepare_attention_dependents(db):
     # These foreign keys need the table installed by revision 0018.
     db.execute(tasks_fyi.SCHEMA)
     db.execute(rollouts.SCHEMA)
-    db.execute(ATTENTION_WAIT_SCHEMA)
-    wait_columns = tasks_storage.table_columns(db, "attention_wait_links")
-    if "started_event_id" not in wait_columns:
-        db.execute("ALTER TABLE attention_wait_links ADD COLUMN started_event_id INTEGER REFERENCES events (id)")
-    db.execute("CREATE INDEX IF NOT EXISTS attention_wait_event ON attention_wait_links (event_id)")
 
 
 def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
@@ -960,6 +946,7 @@ def create_app(
     def reference_schema(connection):
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(ATTENTION_SCHEMA)
+        connection.execute(ATTENTION_WAIT_SCHEMA)
         prepare_attention_dependents(connection)
         prepare_features(connection)
 
