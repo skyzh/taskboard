@@ -73,6 +73,7 @@ class ControlAuditTest(unittest.TestCase):
     def test_sqlite_receipt_and_registration_schema_checks(self):
         with self.db:
             self.db.execute("ALTER TABLE task_steps RENAME TO saved_steps")
+            self.db.execute("ALTER TABLE notification_log RENAME TO saved_notifications")
         before = self.database.read_bytes()
         source = self.database.with_name("receipt.json")
         source.write_text("{}", encoding="utf-8")
