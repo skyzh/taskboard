@@ -8,6 +8,8 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from taskboard_client.github import SOURCE as _SOURCE, linked_source
+
 import tasks_core
 import tasks_extensions as extensions
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token, shared_github_rest_budget
@@ -21,8 +23,6 @@ _API_ORIGIN = "https://api.github.com"
 _API_VERSION = "2026-03-10"
 # The newer PR metadata response omits the landed merge commit SHA.
 _PULL_METADATA_API_VERSION = "2022-11-28"
-_SOURCE = re.compile(r"https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})"
-                     r"/(issues|pull)/([1-9][0-9]{0,18})/?")
 _STAMP_PULL = re.compile(r"https://stamp\.build/(?:s/[A-Za-z0-9][A-Za-z0-9_-]*/)?github/(.+)")
 _PAGE_SIZE = 20
 _MAX_RECENT_PAGE_READS = 3
@@ -127,16 +127,6 @@ def _source(url):
     if match is None or match[2] in (".", ".."):
         raise _ReadError("invalid_github_source_url")
     return _Item(*match.groups())
-
-
-def linked_source(target):
-    """Return the stable owner/repo#number key and canonical GitHub URL."""
-    try:
-        item = _source(target)
-    except _ReadError:
-        raise ValueError("Use a GitHub HTTPS issue or pull request URL.") from None
-    canonical = _Item(item.owner.lower(), item.repo.lower(), item.kind, item.number)
-    return f"{canonical.owner}/{canonical.repo}#{canonical.number}", canonical.url
 
 
 def link_github_source(db, task_id, target):

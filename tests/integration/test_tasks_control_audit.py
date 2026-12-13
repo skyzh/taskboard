@@ -1,5 +1,6 @@
 """Exercise metadata-only history in historical ledgers and operator actions."""
 
+from argparse import Namespace
 from contextlib import closing, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -8,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from legacy_tasks import legacy_main, operator_command
+from signal_ledger import add_ticket, fixture_ledger
 from taskboard_cli import main as tasks_main
 import tasks_core
 import tasks_service
@@ -23,13 +24,20 @@ class ControlAuditTest(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.database = Path(directory.name) / "fixture.sqlite3"
+        self.db = fixture_ledger(self, self.database)
+
+    def seed(self):
+        add_ticket(self.db, "Check a sample", "Avery", "Check sample.")
+
+    def save(self, command, *, clock=EARLIER, **fields):
+        with patch("tasks_core.timestamp", return_value=clock):
+            tasks_core.save_task(self.db, Namespace(command=command, **fields), [])
 
     def command(self, *args, clock=EARLIER, status=0):
-        argv = ["--offline", "--db", str(self.database), *args]
-        entrypoint = tasks_main if operator_command(args) else legacy_main
+        argv = ["--db", str(self.database), *args]
         errors = StringIO()
         with patch("tasks_core.timestamp", return_value=clock), redirect_stdout(StringIO()), redirect_stderr(errors):
-            self.assertEqual(entrypoint(argv), status, errors.getvalue())
+            self.assertEqual(tasks_main(argv), status, errors.getvalue())
 
     def events(self):
         with closing(sqlite3.connect(self.database)) as db:
@@ -37,12 +45,59 @@ class ControlAuditTest(unittest.TestCase):
                 "SELECT scope, actor, operation, record_type, record_id, at FROM audit_events ORDER BY id"
             ).fetchall()
 
+    def test_scheduler_rejects_a_missing_or_incompatible_checklist_without_writes(self):
+        self.seed()
+        with self.db:
+            self.db.execute("ALTER TABLE task_steps RENAME TO saved_steps")
+        for definition in (None, "task_id, position, label", "task_id, position, label, checked, version, "
+                           "PRIMARY KEY(task_id, position, version)"):
+            with self.subTest(definition=definition):
+                with self.db:
+                    self.db.execute("DROP TABLE IF EXISTS task_steps")
+                    if definition:
+                        self.db.execute(f"CREATE TABLE task_steps ({definition})")
+                before = self.database.read_bytes()
+                errors = StringIO()
+                with redirect_stderr(errors):
+                    status = tasks_main(["--db", str(self.database), "recurring-tick", "--as-of", EARLIER])
+                self.assertEqual(status, 1)
+                self.assertIn("missing or incompatible checklist schema", errors.getvalue())
+                self.assertEqual(self.database.read_bytes(), before)
+
+    def test_reference_audit_failure_rolls_back_the_reference_and_source(self):
+        self.seed()
+        self.db.execute("""
+            CREATE TRIGGER fail_reference_audit BEFORE INSERT ON events
+            WHEN json_extract(NEW.context, '$.audit.action') = 'reference-add'
+            BEGIN SELECT RAISE(ABORT, 'Fixture audit failure'); END
+        """)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "Fixture audit failure"):
+            self.save("link-reference", id=1, by="Avery", label="Fixture source",
+                      url="https://github.com/example/tasks/pull/2")
+        for table in ("task_references", "task_sources", "sources"):
+            self.assertEqual(self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+        self.assertEqual([row[0] for row in self.db.execute("SELECT action FROM events")], ["add"])
+
+    def test_operator_source_delivery_is_idempotent_per_linked_source(self):
+        self.seed()
+        add_ticket(self.db, "Second ticket", "Morgan", "Verify.")
+        for number, owner, kind, key in ((1, "Avery", "github", "example/release#12"), (2, "Morgan", "jira", "DEMO-4")):
+            self.save("link-source", id=number, by=owner, kind=kind, key=key, target=f"https://example.org/{number}")
+            self.save("watch", id=number, by=owner)
+            for _ in range(2):
+                self.command("source-event", kind, key, "delivery-4", f"{key} changed.")
+        rows = self.db.execute("""
+            SELECT watcher, note FROM events JOIN task_watches USING (task_id)
+            WHERE action = 'source-event' ORDER BY task_id
+        """)
+        self.assertEqual([tuple(row) for row in rows], [("Avery", "example/release#12 changed."), ("Morgan", "DEMO-4 changed.")])
+
     def test_watches_record_actual_private_changes_only(self):
-        self.command("add", "Check a sample", "--dri", "Avery", "--step", "Check sample.")
-        self.command("watch", "T-1", "--by", "Blake")
-        self.command("watch", "T-1", "--by", "Blake", clock=LATER)
-        self.command("unwatch", "T-1", "--by", "Blake", clock=LATER)
-        self.command("unwatch", "T-1", "--by", "Blake", clock=LATER)
+        self.seed()
+        self.save("watch", id=1, by="Blake")
+        self.save("watch", id=1, by="Blake", clock=LATER)
+        self.save("unwatch", id=1, by="Blake", clock=LATER)
+        self.save("unwatch", id=1, by="Blake", clock=LATER)
 
         self.assertEqual(self.events(), [
             ("private", "Blake", "watch", "task_watch", "T-1", EARLIER),
@@ -52,7 +107,7 @@ class ControlAuditTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT actor, action FROM events").fetchall(), [("Avery", "add")])
 
     def test_project_records_operator_change_without_attributing_it_to_dri(self):
-        self.command("add", "Check a sample", "--dri", "Avery", "--step", "Check sample.")
+        self.seed()
         args = ("register-project", "COURSE", "Fictional course", "--dri", "Blake")
         self.command(*args)
         self.command(*args, clock=LATER)
@@ -62,17 +117,18 @@ class ControlAuditTest(unittest.TestCase):
         ])
 
     def test_recurring_edit_and_scheduler_replay_keep_separate_provenance(self):
-        args = ("recurring-add", "fixture-key", "Check a sample", "--dri", "Avery",
-                "--step", "Check sample.", "--cadence-hours", "1", "--next-at", EARLIER)
-        self.command(*args)
-        self.command(*args, clock=LATER)
+        fields = dict(key="fixture-key", title="Check a sample", dri="Avery", step="Check sample.",
+                      cadence_hours=1, next_at=EARLIER)
+        self.save("recurring-add", **fields)
+        self.save("recurring-add", clock=LATER, **fields)
         self.command("recurring-tick", "--as-of", EARLIER, clock=LATER)
         self.command("recurring-tick", "--as-of", EARLIER, clock=LATER)
-        self.command("recurring-pause", "R-1", "--by", "Blake", clock=LATER, status=1)
-        self.command("recurring-pause", "R-1", "--by", "Avery", clock=LATER)
-        self.command("recurring-pause", "R-1", "--by", "Avery", clock=LATER)
-        self.command("recurring-resume", "R-1", "--by", "Avery", "--next-at", "2026-11-21T11:00:00Z", clock=LATER)
-        self.command("recurring-cancel", "R-1", "--by", "Avery", clock=LATER)
+        with self.assertRaisesRegex(ValueError, "for this owner"):
+            self.save("recurring-pause", id=1, by="Blake", clock=LATER)
+        self.save("recurring-pause", id=1, by="Avery", clock=LATER)
+        self.save("recurring-pause", id=1, by="Avery", clock=LATER)
+        self.save("recurring-resume", id=1, by="Avery", next_at="2026-11-21T11:00:00Z", clock=LATER)
+        self.save("recurring-cancel", id=1, by="Avery", clock=LATER)
         self.assertEqual(self.events(), [
             ("private", "Avery", "recurring-add", "recurrence", "R-1", EARLIER),
             ("operator", None, "recurring-tick", "recurrence", "R-1", LATER),
@@ -85,7 +141,7 @@ class ControlAuditTest(unittest.TestCase):
                              [("Avery", "add"), ("Taskboard", "unpark")])
 
     def test_operator_settings_and_profile_import_record_no_sensitive_values(self):
-        self.command("add", "Check a sample", "--dri", "Avery", "--step", "Check sample.")
+        self.seed()
         server = "00000000-0000-0000-0000-000000000001"
         subject = "00000000-0000-0000-0000-000000000002"
         profile = {"ok": True, "data": {"kind": "agent", "name": "Avery", "id": subject,

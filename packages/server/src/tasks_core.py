@@ -1,30 +1,25 @@
 #!/usr/bin/env python3
-"""Local task ownership, status, and activity."""
+"""Server ledger operations and administration."""
 
 import argparse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import cache
 from hashlib import sha256
-from html import escape
 import json
 import os
 from pathlib import Path
 import re
-from shlex import quote as shell_quote
 import sqlite3
-from string import Template
 import sys
-from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from taskboard_client.work import (
     CHECKLIST_EDITS, STATES, PRIORITIES, DEFAULT_PRIORITY, WORKER_WRITES, OWNERSHIP_ACTIONS, STRUCTURED_ACTIVITY,
-    PROJECT_WRITER_TRANSITIONS, WORKER_RUNTIME_FIELDS, worker_runtime_lines,
+    PROJECT_WRITER_TRANSITIONS, WORKER_RUNTIME_FIELDS,
     TEXT_CONFIRMATION_CODE, TEXT_RECOMMENDATION, TextLengthConfirmationRequired, check_text_length,
-    parse_eta, local_eta, activity_details, task_title, checklist_mark,
-    review_after_text, tag_name, blocker_key, blocker_lines, related_task_lines, readiness_line,
+    parse_eta, activity_details, task_title, tag_name,
 )
 
 import tasks_app_wake_activity as app_wake_activity
@@ -51,7 +46,7 @@ import workers
 import tasks_storage
 
 from taskboard_server import local_dri
-from taskboard_server.paths import CHECKOUT, DATA, PACKAGE
+from taskboard_server.paths import DATA
 
 DEFAULT_DB = DATA / "tasks.sqlite3"
 WATCH_COMMANDS = {"watch", "unwatch", "link-source", "link-reference", "source-event"}
@@ -80,12 +75,6 @@ TRANSITIONS = {
 }
 PARKED_REMINDER_FIELDS = ("review_after", "defer_until", "defer_at")
 PARKING_PROTOCOL_VERSION = 2
-ACTIVITY_ICONS = {
-    "add": "+", "start": "▶", "update": "•", "wait": "◷", "resume": "↻",
-    "done": "✓", "assign-human": "?", "decide": "◆",
-    "redirect-decision": "↪", "withdraw-decision": "↻",
-    "park": "‖", "unpark": "↻", "transfer": "↪", "source-event": "↗", "log": "•",
-}
 ROUTINE_AUDIT_ACTIONS = (
     "checklist-add", "checklist-start", "checklist-complete", "checklist-skip", "checklist-cancel",
     "milestone-save", "source-attach",
@@ -1116,7 +1105,7 @@ def wait_details(db, task, args):
     if linked is not None:
         require_acyclic_wait(db, task["id"], linked)
     elif ticket_id_from_label(waiting_on) is not None:
-        # Keep the offline command's exact legacy --on T-N input.
+        # Legacy waits may still identify the blocker by its ticket label.
         try:
             target = projects.resolve(db, waiting_on)
         except LookupError:
@@ -1749,31 +1738,6 @@ def complete_from_extension(db, task, actor, note, links, context):
     change_task(db, args, links, automation=(actor, context))
 
 
-def save_milestone(db, args):
-    task = get_work_task(db, args.id)
-    if task["dri"] != args.by:
-        raise ValueError(f"{projects.row_reference(task)} is owned by {task['dri']}.")
-    prerequisites = list(dict.fromkeys(args.after))
-    if args.id in prerequisites:
-        raise ValueError("A milestone cannot depend on itself.")
-    references = [projects.row_reference(get_task(db, prerequisite)) for prerequisite in prerequisites]
-    saved = db.execute(
-        """
-        INSERT INTO milestones (task_id, workstream, prerequisites) VALUES (?, ?, ?)
-        ON CONFLICT(task_id) DO UPDATE SET
-            workstream = excluded.workstream, prerequisites = excluded.prerequisites
-        WHERE milestones.workstream <> excluded.workstream
-            OR json(milestones.prerequisites) <> json(excluded.prerequisites)
-        """,
-        (args.id, args.workstream, json.dumps(prerequisites)),
-    )
-    if saved.rowcount:
-        record(db, args.id, "log", args.by, task["state"], "Milestone saved.", None, [], {
-            "audit": {"action": "milestone-save", "workstream": args.workstream, "prerequisites": references},
-        })
-    return f"{projects.row_reference(task)} · Milestone in {args.workstream}"
-
-
 def change_subscription(db, args, links):
     if args.command in ("watch", "unwatch"):
         get_task(db, args.id)
@@ -1891,38 +1855,6 @@ def change_worker_run(db, args, links):
         peer_asks.sync_worker(db, run, operation, args.by, links, getattr(args, "related", None),
                               peer_outcome=getattr(args, "peer_outcome", "canceled"))
     return f"W-{run['id']} · {run['status'].capitalize()} · {projects.row_reference(task)}"
-
-
-def list_tasks(db, status=None, dri=None, waiting_on=None, *, project=None, tag=None):
-    if project is not None:
-        project = projects.prefix(project)
-        if watches.has_table(db, "projects"):
-            projects.require(db, project)
-        elif project != projects.DEFAULT:
-            raise ValueError(f"Project {project} does not exist.")
-    where, params = "", ()
-    if tag is not None:
-        if not watches.has_table(db, "task_tags"):
-            return []
-        where = " WHERE tasks.id IN (SELECT task_id FROM task_tags WHERE tag = ?)"
-        params = (tag_name(tag),)
-    tasks = db.execute(current_tasks_sql(db) + where + " ORDER BY events.id DESC", params)
-    matching = [
-        task for task in tasks
-        if (status is None or task["display_state"] == status)
-        and (dri is None or task["dri"] == dri)
-        and (waiting_on is None or task["waiting_on"] == waiting_on)
-        and (project is None or projects.row_project(task) == project)
-    ]
-    order = {state: index for index, state in enumerate(STATES)}
-
-    def queue_order(task):
-        state = task["display_state"]
-        if state == "ready":
-            return (order[state], PRIORITIES.index(task["priority"]), task["event_id"])
-        return (order[state], 0, -task["event_id"])
-
-    return sorted(matching, key=queue_order)
 
 
 def activity(db, number):
@@ -2117,12 +2049,6 @@ def remove_ticket_link(db, task, kind, selected, actor):
     record(db, number, "log", actor, task["state"], note, None, [], {"audit": {"action": audit_action}})
 
 
-def headline(task):
-    owner = task["dri"] or "Unassigned"
-    state = task["display_state"] if "display_state" in task.keys() else task["state"]
-    return f"{projects.row_reference(task)} · {STATES[state]} · {owner} · {task['title']}"
-
-
 def current_summary(task):
     if task["state"] == "done" and "closure" in event_context(task):
         return "Closure reason", task["note"]
@@ -2181,573 +2107,6 @@ def event_label(action, context=None):
     return "Created" if action == "add" else TRANSITIONS[action][2]
 
 
-def worker_headline(run):
-    return f"W-{run['id']} · {run['role'].capitalize()} · {run['worker']} · {run['status'].capitalize()}"
-
-
-def worker_activity_lines(label, event, board_url):
-    if event is not None:
-        yield f"  {label} activity · {board_url}#event-{event['id']}-log"
-        yield from (f"  {label} · {url}" for label, url in json.loads(event["links"]))
-
-
-def show_workers(db, path, number):
-    task = get_task(db, number)
-    events = list(activity(db, number))
-    board_url = live_board_url(db) or snapshot_path(path, ".board.html").as_uri()
-    lines = []
-    for run in workers.task_runs(db, number):
-        lines.extend((worker_headline(run), f"  Brief: {run['brief']}", f"  Effort: {run['effort']}"))
-        if run["handle"]:
-            lines.append(f"  Runtime handle: {run['handle']}")
-        lines.extend(worker_runtime_lines(run))
-        if run["report"]:
-            lines.append(f"  Report · {run['result']}: {run['report']}")
-            event = workers.report_activity(run, events)
-            lines.extend(worker_activity_lines("Report", event, board_url))
-        if run["disposition"]:
-            lines.append(f"  Disposition: {run['disposition']}")
-            event = workers.disposition_activity(run, events, task["dri"])
-            lines.extend(worker_activity_lines("Disposition", event, board_url))
-    return "\n".join(lines) if lines else "No worker runs."
-
-
-def decision_activity_lines(context, board_url):
-    for choice in context.get("choices", ()):
-        yield f"• {choice}"
-    if "choice" in context:
-        yield f"Selected: {context['choice']}"
-    reason = context.get("decision_reason")
-    if reason:
-        yield from f"Reason · {reason}".splitlines()
-    if "request_event_id" in context:
-        yield f"Decision request · {board_url}#event-{context['request_event_id']}-log"
-
-
-def show_task(db, path, number):
-    task = get_task(db, number)
-    board_url = live_board_url(db) or snapshot_path(path, ".board.html").as_uri()
-    lines = [headline(task), f"Priority: {task['priority'].capitalize()}"]
-    if tags := task_tags(db, number):
-        lines.append(f"Tags: {', '.join(tags)}")
-    if task["eta"]:
-        lines.append(f"Estimated: {local_eta(task['eta'])}")
-    if task["brief"]:
-        lines.extend(("", task["brief"]))
-    focus, summary = current_summary(task)
-    lines.extend(("", f"{focus}: {summary}"))
-    blockers = blocker_chain(db, number, ticket_blocker(task), lambda target: find_task(db, target))
-    if blockers:
-        lines.extend(blocker_lines(blockers, board_url))
-    elif task["waiting_on"]:
-        lines.append(f"{wait_label(task)}: {task['waiting_on']}")
-    if task["state"] == "human_review":
-        lines.append(f"Request ID: {task['event_id']}")
-    context = event_context(task)
-    review = review_after_text(context)
-    if review:
-        lines.append(review)
-    if check := context.get("readiness"):
-        lines.append(f"Review after a change on {check['source_key']}: {check['criteria']}")
-    lines.extend(f"  • {choice}" for choice in context.get("choices", ()))
-    steps = list(checklist_rows(db, number))
-    if steps:
-        lines.extend(("", f"Checklist · {checklist_progress(steps)}"))
-        for step in steps:
-            lines.append(f"  {checklist_mark(step)} {step['position']}. {step['label']}")
-    history = list(activity(db, number))
-    excluded = link_exclusions(db, number)
-    related, sources = task_links(db, task, steps, board_url, history, excluded=excluded)
-    related = listed_related(related, excluded)
-    if related:
-        lines.extend(("", "Related tasks", *related_task_lines(related)))
-    if sources:
-        lines.extend(("", "Sources"))
-        lines.extend(f"  {source.label} · {source.url}" for source in sources)
-    runs = list(workers.task_runs(db, number))
-    if runs:
-        lines.extend(("", "Workers"))
-        lines.extend(f"  {worker_headline(run)}" for run in runs)
-    lines.extend(("", "Activity (newest first)"))
-    for event in history:
-        context = event_context(event)
-        lines.append(f"  {event['at']} · {event['actor']} · {event_label(event['action'], context)}")
-        if event["waiting_on"]:
-            lines.append(f"    {wait_label(event)}: {event['waiting_on']}")
-        lines.extend(f"    {line}" for line in event["note"].splitlines())
-        if details := context.get("activity_details"):
-            lines.append("    Details")
-            lines.extend(f"      {line}" for line in details.splitlines())
-        review = review_after_text(context)
-        if review:
-            lines.append(f"    {review}")
-        lines.extend(f"    {line}" for line in decision_activity_lines(context, board_url))
-        lines.extend(f"    {name}: {target}" for name, target in json.loads(event["links"]))
-    return "\n".join(lines)
-
-
-def time_html(value, *, compact=False):
-    time = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    full = f"{time:%b %d, %H:%M:%S UTC}"
-    label = f"{time:%H:%M}" if compact else full
-    return f'<time datetime="{value}" title="{full}">{label}</time>'
-
-
-def status_html(state):
-    return f'<span class="status {state}">{STATES[state]}</span>'
-
-
-def display_name(key, names):
-    key = key or ""
-    identity = re.fullmatch(r"raft:(agent|human):[a-f0-9-]{36}", key, re.IGNORECASE)
-    name = names.get(key)
-    if name and (not identity or name != key):
-        return name
-    return f"Raft {identity.group(1).lower()}" if identity else key
-
-
-def board_display_names(db):
-    names = {}
-    for table in ("board_assignee_imports", "board_principals"):
-        if watches.has_table(db, table):
-            names.update(db.execute(
-                f"SELECT ledger_key, COALESCE(NULLIF(name, ''), NULLIF(username, '')) FROM {table} "
-                "WHERE name <> '' OR username <> ''"
-            ))
-    return names
-
-
-def queue_item(task, names):
-    owner = escape(display_name(task["dri"], names))
-    waiting = escape(task["waiting_on"] or "")
-    if waiting:
-        context_line = f"{wait_label(task)} {escape(display_name(task['waiting_on'], names))}"
-    else:
-        context_line = escape(review_after_text(event_context(task)))
-    context_html = f"<span>{context_line}</span>" if context_line else ""
-    focus, summary = current_summary(task)
-    step = f"{focus} · {summary}" if focus == "Decision" else summary
-    return f"""
-      <li data-state="{task['state']}" data-waiting-on="{waiting}" data-owner="{escape(task['dri'])}">
-        <a href="#task-{projects.anchor(task)}">
-          <span class="item-meta"><span>{projects.row_reference(task)}</span>{status_html(task['state'])}</span>
-          <strong>{escape(task['title'])}</strong>
-          <span class="item-people"><span>Owner {owner or 'Unassigned'}</span><span>Priority {task['priority'].capitalize()}</span>{context_html}</span>
-          <span class="item-step">{escape(step)}</span>
-        </a>
-      </li>"""
-
-
-def choices_html(context):
-    choices = context.get("choices")
-    if not choices:
-        return ""
-    options = "".join(f"<li>{escape(choice)}</li>" for choice in choices)
-    return f'<ul class="decision-choices" aria-label="Decision options">{options}</ul>'
-
-
-def event_html(event, names, target=None, *, section="", counts=""):
-    links = [
-        f'<a href="{escape(url)}">{escape(label)}</a>'
-        for label, url in json.loads(event["links"])
-    ]
-    evidence = ""
-    expanded_evidence = ""
-    if links:
-        evidence = f'<span class="activity-links">{"".join(links)}</span>'
-        evidence_items = "".join(f"<li>{link}</li>" for link in links)
-        expanded_evidence = f'<ul class="activity-evidence" aria-label="Evidence">{evidence_items}</ul>'
-    task_link = ""
-    if target is not None:
-        task_link = (
-            f'<a class="activity-target" href="#task-{projects.anchor(target)}" title="{escape(target["title"])}">'
-            f'{projects.row_reference(target)} {escape(target["title"])}</a>'
-        )
-    note = " ".join(event["note"].split())
-    if event["waiting_on"]:
-        note = f'{wait_label(event)} {display_name(event["waiting_on"], names)} · {note}'
-    anchor = f"event-{event['id']}{section}"
-    actor_name = display_name(event["actor"], names)
-    actor = escape(actor_name)
-    context = event_context(event)
-    action = event_label(event["action"], context)
-    posted = time_html(event["at"], compact=True)
-    details = context.get("activity_details") or event["note"]
-    review = review_after_text(context)
-    review_line = f'<p class="prose">{escape(review)}</p>' if review else ""
-    receipt = ""
-    if "request_event_id" in context:
-        request = int(context["request_event_id"])
-        request_link = f'<a href="#event-{request}-log">Decision request</a>'
-        choice = context.get("choice")
-        reason = context.get("decision_reason")
-        if reason:
-            receipt = f'<p class="prose">Reason · {escape(reason)} · {request_link}</p>'
-        else:
-            selection = f" · {escape(choice)}" if choice else ""
-            receipt = f'<p class="prose">Answered by {actor}{selection} · {request_link}</p>'
-        if choice:
-            note = f"{choice} · {note}"
-    attributes = ""
-    if section == "-log":
-        attributes = f' data-actor="{escape(event["actor"])}" data-action="{event["action"]}" tabindex="-1"'
-        accessible_label = escape(f"Link to {action.lower()} by {actor_name} at {event['at']}")
-        posted = f'<a href="#{anchor}" aria-label="{accessible_label}">{posted}</a>'
-    return f"""
-      <li class="activity-row" id="{anchor}"{attributes}>
-        <span class="activity-icon" aria-hidden="true">{ACTIVITY_ICONS[event['action']]}</span>
-        <span class="activity-meta">{posted} · {actor} · {escape(counts or action)}</span>
-        {task_link}
-        <details class="activity-note">
-          <summary title="{escape(note)}">{escape(note)}</summary>
-          <p class="prose">{escape(details)}</p>
-          {review_line}
-          {choices_html(context)}
-          {receipt}
-          {expanded_evidence}
-        </details>
-        {evidence}
-      </li>"""
-
-
-def checklist_html(steps):
-    if not steps:
-        return ""
-    items = []
-    for step in steps:
-        mark, label = {
-            "skipped": ("–", "Skipped"), "canceled": ("×", "Canceled"),
-        }.get(step["outcome"], ("✓", "Complete") if step["checked"] else ("○", "Open"))
-        items.append(
-            f'<li><span role="img" aria-label="{label}">{mark}</span> {escape(step["label"])}</li>'
-        )
-    return f"""
-        <details class="checklist">
-          <summary>Checklist · {checklist_progress(steps)}</summary>
-          <ol>{''.join(items)}</ol>
-        </details>"""
-
-
-def sources_html(sources):
-    if not sources:
-        return ""
-    links = "".join(
-        f'<li><a href="{escape(url)}">{escape(label)}</a></li>'
-        for label, url in sources
-    )
-    return f'<details class="sources"><summary>Sources · {len(sources)}</summary><ul>{links}</ul></details>'
-
-
-def task_html(task, events, steps, sources, blockers, names):
-    number = task["id"]
-    state = task["display_state"]
-    brief = f'<p class="brief prose">{escape(task["brief"])}</p>' if task["brief"] else ""
-    waiting = task["waiting_on"]
-    waiting_line = f"<p>{wait_label(task)} <strong>{escape(display_name(waiting, names))}</strong></p>" if waiting else ""
-    if blockers:
-        links = " → ".join(
-            f'<a href="#task-{item.get("key", item["id"])}">{blocker_key(item)}</a> ({STATES[item["state"]]})'
-            for item in blockers["tickets"]
-        )
-        cycle = " · Existing dependency cycle" if blockers["cycle"] is not None else ""
-        waiting_line = f"<p>Blocked by {links}{cycle}</p>"
-    context = event_context(task)
-    related = context.get("closure", {}).get("related")
-    related_link = ""
-    if related:
-        prefix, related_number = projects.identifier(related)
-        anchor = related_number if prefix == projects.DEFAULT else related
-        related_link = f'<p>Related ticket <a href="#task-{escape(str(anchor))}">{escape(related)}</a></p>'
-    review = review_after_text(context)
-    review_line = f"<p>{escape(review)}</p>" if review else ""
-    focus, summary = current_summary(task)
-    return f"""
-      <article id="task-{projects.anchor(task)}" class="detail" data-task tabindex="-1" aria-labelledby="title-{number}">
-        <header>
-          <div class="task-meta"><span>{projects.row_reference(task)}</span>{status_html(state)}<span>Priority {task['priority'].capitalize()}</span></div>
-          <h2 id="title-{number}">{escape(task['title'])}</h2>
-          <p class="owner">Owner <strong>{escape(display_name(task['dri'], names) or 'Unassigned')}</strong></p>
-          {brief}
-        </header>
-        <section class="focus {state}" aria-labelledby="summary-{number}">
-          <h3 id="summary-{number}">{focus}</h3>
-          {waiting_line}
-          <p class="prose">{escape(summary)}</p>
-          {related_link}
-          {review_line}
-          {choices_html(context)}
-          {checklist_html(steps)}
-          {sources_html(sources)}
-        </section>
-        <section aria-labelledby="activity-{number}">
-          <h3 id="activity-{number}">Activity</h3>
-          <ol class="timeline">{''.join(event_html(event, names) for event in events)}</ol>
-        </section>
-      </article>"""
-
-
-def overview_rows(tasks, state, names, checklists=None):
-    rows = []
-    for task in tasks:
-        automation = state == "in_progress" and is_automation_wait(task)
-        if task["display_state"] != state and not automation:
-            continue
-        note = " ".join(task["note"].split())
-        if automation:
-            note = f"Automation {display_name(task['waiting_on'], names)} · {note}"
-        actor = task["waiting_on"] if state == "human_review" else task["dri"]
-        steps = checklists.get(task["id"], ()) if checklists else ()
-        progress = f'<small class="overview-progress">{checklist_progress(steps)}</small>' if steps else ""
-        rows.append(
-            f'<li class="activity-row"><a class="activity-target" href="#task-{projects.anchor(task)}">'
-            f'{escape(task["title"])}</a><span class="activity-meta">{escape(display_name(actor, names))}</span>'
-            f'<span class="activity-note" title="{escape(note)}">'
-            f'<span class="overview-step">{escape(note)}</span>{progress}</span></li>'
-        )
-    return "".join(rows) or "<li>None</li>"
-
-
-def outcomes_html(events, names):
-    groups = {}
-    pacific = ZoneInfo("America/Los_Angeles")
-    for event, task in events:
-        if event["action"] not in ("done", "decide"):
-            continue
-        date = datetime.fromisoformat(event["at"].replace("Z", "+00:00")).astimezone(pacific).date()
-        groups.setdefault(date, {}).setdefault(task["id"], []).append((event, task))
-    days = []
-    for date, tickets in groups.items():
-        rows = []
-        for records in tickets.values():
-            latest, task = records[0]
-            counts = {}
-            for event, _ in records:
-                label = event_label(event["action"])
-                counts[label] = counts.get(label, 0) + 1
-            summary = " · ".join(
-                f"{label} ×{count}" if count > 1 else label for label, count in counts.items()
-            )
-            rows.append(event_html(latest, names, task, section="-outcome", counts=summary))
-        days.append(f'<h3>{date:%b %d}</h3><ol class="timeline">{"".join(rows)}</ol>')
-    return "".join(days) or "<p>No outcomes yet.</p>"
-
-
-def workstreams_html(db, tasks):
-    if not watches.has_table(db, "milestones"):
-        return ""
-    indexed = {task["id"]: task for task in tasks}
-    groups = {}
-    for milestone in db.execute("SELECT * FROM milestones ORDER BY workstream COLLATE NOCASE, task_id"):
-        task = indexed[milestone["task_id"]]
-        prerequisites = json.loads(milestone["prerequisites"])
-        links = ", ".join(
-            f'<a href="#task-{projects.anchor(indexed[number])}">{projects.row_reference(indexed[number])} {escape(indexed[number]["title"])}</a>'
-            for number in prerequisites
-        )
-        after = f'<p class="milestone-prerequisites">After {links}</p>' if links else ""
-        groups.setdefault(milestone["workstream"], []).append(
-            f"""
-              <li><div class="milestone-title">
-                <a href="#task-{projects.anchor(task)}">{projects.row_reference(task)} {escape(task["title"])}</a>
-                {status_html(task["state"])}
-              </div>{after}</li>"""
-        )
-    if not groups:
-        return ""
-    sections = "".join(
-        f'<h3>{escape(name)}</h3><ol class="milestones">{"".join(milestones)}</ol>'
-        for name, milestones in groups.items()
-    )
-    return f"""
-      <section class="rail work-log" aria-labelledby="workstreams-title">
-        <h2 id="workstreams-title">Workstreams</h2>
-        {sections}
-      </section>"""
-
-
-def render_board(db, path):
-    tasks = [task for task in list_tasks(db) if ring1.visible(db, projects.row_project(task), None)]
-    names = board_display_names(db)
-    tasks_by_id = {task["id"]: task for task in tasks}
-    people = sorted({task["waiting_on"] for task in tasks if task["waiting_on"]}, key=str.casefold)
-    counts = {state: 0 for state in STATES}
-    for task in tasks:
-        counts[task["state"]] += 1
-    history = {task["id"]: list(activity(db, task["id"])) for task in tasks}
-    checklists = {}
-    for step in checklist_rows(db):
-        checklists.setdefault(step["task_id"], []).append(step)
-    source_links = {}
-    for number, label, url, _, _ in watches.task_source_links(db):
-        source_links.setdefault(number, []).append((label, url))
-    material_events = [
-        (event, task) for task in tasks for event in history[task["id"]]
-        if event["action"] not in ("add", "start") and (
-            event["action"] != "log"
-            or event_context(event).get("audit", {}).get("action") not in ROUTINE_AUDIT_ACTIONS
-        )
-    ]
-    material_events.sort(key=lambda item: item[0]["id"], reverse=True)
-    log_actors = sorted({event["actor"] for event, _ in material_events}, key=str.casefold)
-    log_actions = sorted({event["action"] for event, _ in material_events}, key=event_label)
-    owners = sorted({task["dri"] for task in tasks if task["dri"]}, key=str.casefold)
-    workstreams = workstreams_html(db, tasks)
-    template = Template((PACKAGE / "board.html.in").read_text(encoding="utf-8"))
-    return template.substitute(
-        snapshot=time_html(timestamp()),
-        summary="".join(
-            f"<div><dt>{status_html(state)}</dt><dd>{counts[state]}</dd></div>" for state in STATES
-        ),
-        states="".join(f'<option value="{state}">{label}</option>' for state, label in STATES.items()),
-        people="".join(f'<option value="{escape(person)}">{escape(display_name(person, names))}</option>' for person in people),
-        queue="".join(queue_item(task, names) for task in tasks),
-        owners="".join(f'<option value="{escape(owner)}">{escape(display_name(owner, names))}</option>' for owner in owners),
-        details="".join(
-            task_html(
-                task, history[task["id"]], checklists.get(task["id"], ()),
-                source_links.get(task["id"], ()),
-                blocker_chain(db, task["id"], ticket_blocker(task), tasks_by_id.get),
-                names,
-            )
-            for task in tasks
-        ),
-        now=overview_rows(tasks, "in_progress", names, checklists),
-        decisions=overview_rows(tasks, "human_review", names),
-        outcomes=outcomes_html(material_events, names),
-        workstreams=workstreams,
-        workstreams_link='<a href="#workstreams-title">Workstreams</a>' if workstreams else "",
-        log_actors="".join(
-            f'<option value="{escape(actor)}">{escape(display_name(actor, names))}</option>' for actor in log_actors
-        ),
-        log_actions="".join(
-            f'<option value="{action}">{event_label(action)}</option>' for action in log_actions
-        ),
-        work_log="".join(event_html(event, names, task, section="-log") for event, task in material_events)
-        or "<li>No work activity recorded yet.</li>",
-    )
-
-
-def snapshot_path(path, suffix):
-    if path == DEFAULT_DB.resolve():
-        return path.with_suffix(suffix)
-    return path.with_name(f"{path.name}.tasks{suffix}")
-
-
-def write_snapshot(destination, content):
-    with TemporaryDirectory(dir=destination.parent, prefix=".tasks-snapshot-") as scratch:
-        pending = Path(scratch) / destination.name
-        pending.write_text(content, encoding="utf-8")
-        pending.replace(destination)
-    return str(destination)
-
-
-def display_tasks(db, path, items, *, include_evidence=False):
-    lines = []
-    board_url = live_board_url(db) or snapshot_path(path, ".board.html").as_uri()
-    for task in items:
-        lines.append(headline(task))
-        lines.append(f"  Priority: {task['priority'].capitalize()}")
-        blockers = blocker_chain(db, task["id"], ticket_blocker(task), lambda number: find_task(db, number))
-        wait = f"{wait_label(task)} {task['waiting_on']} · " if task["waiting_on"] and not blockers else ""
-        focus, summary = current_summary(task)
-        label = f"{focus} · " if focus == "Decision" else ""
-        lines.append(f"  {wait}{label}{summary}")
-        if blockers:
-            lines.extend(f"  {line}" for line in blocker_lines(blockers, board_url))
-        context = event_context(task)
-        review = review_after_text(context)
-        if review:
-            lines.append(f"  {review}")
-        lines.extend(f"    • {choice}" for choice in context.get("choices", ()))
-        if include_evidence:
-            lines.append(f"    Request ID: {task['event_id']}")
-            lines.extend(f"    {name} · {url}" for name, url in json.loads(task["current_links"]))
-    return "\n".join(lines) if lines else "No matching tasks."
-
-
-def display_watched(db, path, person):
-    lines = []
-    board_url = live_board_url(db) or snapshot_path(path, ".board.html").as_uri()
-    for row in watches.updates(db, person):
-        event = activity_event(row)
-        context = event_context(event)
-        lines.append(
-            f"{event['at']} · {projects.for_task(db, event['task_id'])} {event['title']} · "
-            f"{event['actor']} · {event_label(event['action'], context)}"
-        )
-        if event["waiting_on"]:
-            lines.append(f"  {wait_label(event)} · {event['waiting_on']}")
-        lines.extend(f"  {line}" for line in event["note"].splitlines())
-        if details := context.get("activity_details"):
-            lines.append("  Details")
-            lines.extend(f"    {line}" for line in details.splitlines())
-        review = review_after_text(context)
-        if review:
-            lines.append(f"  {review}")
-        lines.extend(f"  {line}" for line in decision_activity_lines(context, board_url))
-        lines.extend(f"  {label} · {url}" for label, url in json.loads(event["links"]))
-    return "\n".join(lines) if lines else "No new activity on watched tasks."
-
-
-def read_tasks(db, path, args):
-    with db:
-        db.execute("BEGIN")
-
-        if args.command == maintenance.READ:
-            project, schedule = maintenance.managed_schedule(db, args.project, args.by)
-            return json.dumps(maintenance.describe(schedule, project))
-        if args.command == "recurring-show":
-            if args.ticket is not None:
-                raise ValueError("Use --shared to read a recurring definition by its ticket.")
-            return json.dumps(tasks_recurring.report(db, args.id, args.by, args.as_of or timestamp()))
-        if args.command == "show":
-            return show_task(db, path, args.id)
-        if args.command == "workers":
-            return show_workers(db, path, args.id)
-        if args.command == "next":
-            ready = list_tasks(db, "ready", args.dri, project=args.project)
-            return show_task(db, path, ready[0]["id"]) if ready else "No ready tasks."
-        if args.command == "inbox":
-            return display_tasks(
-                db, path, list_tasks(db, "human_review", waiting_on=args.person), include_evidence=True,
-            )
-        if args.command == "watched":
-            return display_watched(db, path, args.person)
-        if args.command == "tagged":
-            return display_tasks(db, path, list_tasks(db, project=args.project, tag=args.tag))
-        if args.command == "readiness":
-            if not has_event_context(db) or not watches.has_table(db, "merge_candidates"):
-                return "No readiness prompts."
-            project = projects.require(db, args.project) if args.project is not None else None
-            rows = db.execute(readiness.query(current_tasks_sql(db)) + " ORDER BY event_id DESC",
-                              (args.by, project, project))
-            lines = [readiness_line(readiness.item(row)) for row in rows]
-            return "\n".join(lines) or "No readiness prompts."
-        owner = "" if args.unassigned else args.dri
-        return display_tasks(db, path, list_tasks(db, args.status, owner, args.waiting_on, project=args.project))
-
-
-def refresh_board(db, path):
-    # Serialize snapshot writers with task writers so an older render cannot overwrite a newer one.
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        return write_snapshot(snapshot_path(path, ".board.html"), render_board(db, path))
-
-
-def refresh_board_after_save(db, path, receipt):
-    try:
-        refresh_board(db, path)
-    except (KeyError, OSError, ValueError, sqlite3.Error) as error:
-        retry = ledger_command(path, "board")
-        print(f"tasks: {receipt}. Dashboard refresh failed ({error}). Run {retry} to retry.", file=sys.stderr)
-
-
-def ledger_command(path, command):
-    flags = "" if path == DEFAULT_DB else f" --db {shell_quote(str(path))}"
-    entry = shell_quote(str(CHECKOUT / "tasks")) if CHECKOUT else "tasks"
-    return f"{entry}{flags} {command}"
-
-
 def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     for sql in SCHEMA:
         db.execute(sql)
@@ -2783,30 +2142,6 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         db.execute(sql)
 
 
-def ensure_offline_schema(db):
-    # Fresh ledgers may bootstrap. An existing ledger must keep its checklist rows.
-    tables = {
-        row[0] for row in db.execute("""
-            SELECT lower(name) FROM main.sqlite_master
-            WHERE type = 'table' AND name COLLATE NOCASE IN ('tasks', 'task_steps')
-        """)
-    }
-    if "tasks" in tables:
-        columns = dict(db.execute("SELECT lower(name), pk FROM pragma_table_info('task_steps', 'main')"))
-        primary_key = sorted((position, name) for name, position in columns.items() if position)
-        if (
-            "task_steps" not in tables
-            or not {"task_id", "position", "label", "checked"} <= columns.keys()
-            or primary_key != [(1, "task_id"), (2, "position")]
-        ):
-            raise ValueError(
-                "The initialized ledger has a missing or incompatible checklist schema (task_steps). "
-                "Restore a verified ledger backup or have the operator review a supported migration "
-                "before retrying."
-            )
-    ensure_schema(db)
-
-
 def ensure_record_kind(db, columns=None):
     if "record_kind" not in (task_columns(db) if columns is None else columns):
         db.execute(
@@ -2825,10 +2160,22 @@ def ensure_checklist_schema(db):
         db.execute("ALTER TABLE task_steps ADD COLUMN removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1))")
 
 
+def check_operator_schema(db):
+    """Refuse SQLite operator writes if an existing checklist cannot be read safely."""
+    columns = dict(db.execute("SELECT lower(name), pk FROM pragma_table_info('task_steps', 'main')"))
+    key = sorted((position, name) for name, position in columns.items() if position)
+    if not {"task_id", "position", "label", "checked"} <= columns.keys() or key != [(1, "task_id"), (2, "position")]:
+        raise ValueError(
+            "The initialized ledger has a missing or incompatible checklist schema (task_steps). "
+            "Restore a verified ledger backup or review a supported migration before retrying."
+        )
+
+
 def register_project(database, project, title, dri, args):
     if not database.is_file():
         raise ValueError("Select an initialized task ledger.")
     with closing(tasks_storage.open_sqlite(database)) as db:
+        check_operator_schema(db)
         return register_project_on(db, project, title, dri, args)
 
 
@@ -2840,8 +2187,6 @@ def register_project_on(db, project, title, dri, args):
             or not db.execute("SELECT 1 FROM board_principals WHERE ledger_key = ?", (dri,)).fetchone()
         ):
             raise ValueError("Choose a DRI who has already signed in to this board.")
-        if not isinstance(db, tasks_storage.Postgres):
-            ensure_offline_schema(db)
         project = projects.prefix(project)
         new_project = db.execute("SELECT 1 FROM projects WHERE prefix = ?", (project,)).fetchone() is None
         before = db.total_changes
@@ -2861,6 +2206,7 @@ def import_release_event(database, data):
     if not database.is_file():
         raise ValueError("Select an initialized task ledger.")
     with closing(tasks_storage.open_sqlite(database)) as db:
+        check_operator_schema(db)
         return import_release_on(db, data)
 
 
@@ -2868,8 +2214,6 @@ def import_release_on(db, data):
     with tasks_storage.write(db):
         if not watches.has_table(db, "tasks"):
             raise ValueError("Select an initialized task ledger.")
-        if not isinstance(db, tasks_storage.Postgres):
-            ensure_offline_schema(db)
         changes = db.total_changes
         result = releases.record_receipt(db, data)
         if db.total_changes != changes and live_board_url(db):
@@ -3256,19 +2600,16 @@ def release_due_deferrals(db, as_of):
     return released
 
 
-def save_task(db, path, args, links, *, committed_events=None):
+def save_task(db, args, links, *, committed_events=None):
     with tasks_storage.write(db):
-        if path is not None:
-            ensure_offline_schema(db)
         authorize = getattr(args, "authorize", None)
         revision_project = authorize(db) if authorize else getattr(args, "project", None)
-        live = path is None or live_board_url(db) is not None
         before_change = db.total_changes
         event_floor = (db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
                        if committed_events is not None else None)
         touched_projects = set()
         if args.command == maintenance.WRITE:
-            output = json.dumps(maintenance.update(db, args, timestamp(), live=live))
+            output = json.dumps(maintenance.update(db, args, timestamp(), live=True))
         elif args.command == "ticket-recurrence":
             output = edit_ticket_recurrence(db, args, links)
         elif args.command == "complete-recurring-review":
@@ -3388,8 +2729,6 @@ def save_task(db, path, args, links, *, committed_events=None):
             if merge_activity:
                 merges.apply_activity(db, task, args.by, event_id, details)
             output = f"{projects.row_reference(task)} · {event_label('log', context)}"
-        elif args.command == "milestone":
-            output = save_milestone(db, args)
         elif args.command in WORKER_WRITES:
             output = change_worker_run(db, args, links)
         elif args.command in WATCH_COMMANDS:
@@ -3403,7 +2742,7 @@ def save_task(db, path, args, links, *, committed_events=None):
             or (args.command == "wait" and getattr(args, "peer_recipient", None) is not None)
             or (args.command == "done" and getattr(args, "verification_attempt", None) is not None)
         )
-        if live and (not unchanged_allowed or db.total_changes != before_change):
+        if not unchanged_allowed or db.total_changes != before_change:
             if args.command == "recurring-tick" and revision_project is None:
                 for project in sorted(touched_projects):
                     bump_revision(db, project)
@@ -3419,8 +2758,6 @@ def save_task(db, path, args, links, *, committed_events=None):
             """, (event_floor,))]
     if committed_events is not None:
         committed_events.extend(recorded)
-    if not live:
-        refresh_board_after_save(db, path, "Record saved")
     return output
 
 
@@ -3437,23 +2774,9 @@ def _collect_operator_stats(args, path):
     print("Taskboard Stats directory: " + json.dumps(receipt, sort_keys=True), file=sys.stderr, flush=True)
 
 
-def run_local(args):
-    writing = (
-        args.command in TRANSITIONS or args.command in OWNERSHIP_ACTIONS
-        or args.command in ("close", "edit")
-        or args.command in ("add", "log", "milestone", "priority", "tag")
-        or args.command in WATCH_COMMANDS or args.command in WORKER_WRITES
-        or args.command in tasks_recurring.EDITS or args.command in ("recurring-tick", maintenance.WRITE)
-    )
+def run_operator(args):
+    """Run server and operator commands. Ticket commands use the service."""
     try:
-        if getattr(args, "review_wait", None) is not None:
-            raise ValueError("Use --shared to resume from a signed Inbox wait review.")
-        if getattr(args, "wake_member", None) is not None:
-            raise ValueError("Use --shared to pick up an exact signed Ready wake.")
-        if getattr(args, "force", False) or getattr(args, "force_reason", None) is not None:
-            raise ValueError("Use --shared for a project-writer override.")
-        if args.command in ("goals", "save-goal"):
-            raise ValueError("Use --shared and sign in to set or read your project goals.")
         if args.mode == "postgres":
             dsn = os.environ.get("TASKS_POSTGRES_DSN")
             if not dsn:
@@ -3474,7 +2797,7 @@ def run_local(args):
                         print(f"Registered project {project} · {args.dri} · {args.title}")
                         print(json.dumps(settings))
                     elif args.command == "recurring-tick":
-                        output = save_task(db, None, args, [])
+                        output = save_task(db, args, [])
                         _collect_operator_stats(args, None)
                         print(output)
                     elif args.command == "release-event":
@@ -3493,16 +2816,16 @@ def run_local(args):
                         print(json.dumps(migration_receipt(db, args.project, args.apply, ticket=args.ticket,
                                                            recurring_review=args.recurring_review, goal=args.goal),
                                          sort_keys=True))
-                    else:
+                    elif args.command == "oidc-member":
                         from tasks_service import set_oidc_member_on
 
                         member = set_oidc_member_on(db, args.issuer, args.subject,
                                                     admitted=args.operation == "admit",
                                                     ledger_key=args.ledger_key, name=args.name)
                         print(f"OpenID Connect membership updated for {member}.")
+                    else:
+                        raise ValueError("Unsupported PostgreSQL operator command.")
             return 0
-        if getattr(args, "attention_request_id", None) is not None:
-            raise ValueError("Use --shared to link a wait to a Needs me request.")
         path = (args.db if args.db is not None else DEFAULT_DB).expanduser().resolve()
         if args.command == "migrate-goals":
             from tasks_goal_outcomes import migration_receipt
@@ -3568,36 +2891,19 @@ def run_local(args):
             import_assignee(path, args.owner, json.load(sys.stdin), image)
             print(f"Imported read-only Raft profile for {args.owner}.")
             return 0
-        links = evidence_links(getattr(args, "link", ()))
-        if args.command in ("add", "recurring-add"):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            mode = "rwc"
-        else:
-            if not path.is_file():
-                raise ValueError(f"No task database yet. Use {ledger_command(path, 'add')} to create the first task.")
-            mode = "rw" if writing or args.command == "board" else "ro"
-        with closing(sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys = ON")
-            if mode != "rwc" and not watches.has_table(db, "tasks"):
-                initializer = ledger_command(path, "add")
-                raise ValueError(f"No tasks initialized. Use {initializer} to create the first task.")
-            if (args.command not in tasks_recurring.EDITS | {"recurring-show"}
-                    and isinstance(getattr(args, "id", None), (int, str))):
-                args.id = projects.resolve(db, args.id)
-            if args.command == "milestone":
-                args.after = [projects.resolve(db, value) for value in args.after]
-            if writing:
-                try:
-                    output = save_task(db, path, args, links)
-                    _collect_operator_stats(args, path)
-                except DependencyCycle as error:
-                    chain = " → ".join(projects.row_reference(get_task(db, number)) for number in error.path)
-                    raise ValueError(f"That would create a dependency cycle: {chain}.") from error
-            elif args.command == "board":
-                output = refresh_board(db, path)
+        if args.command not in ("recurring-tick", "source-event", maintenance.READ, maintenance.WRITE):
+            raise ValueError("Ticket commands require a running Taskboard server.")
+        if not path.is_file():
+            raise ValueError("Select an initialized task ledger.")
+        with closing(tasks_storage.open_sqlite(path, write_existing=args.command != maintenance.READ)) as db:
+            if args.command == maintenance.READ:
+                with tasks_storage.read(db):
+                    project, schedule = maintenance.managed_schedule(db, args.project, args.by)
+                    output = json.dumps(maintenance.describe(schedule, project))
             else:
-                output = read_tasks(db, path, args)
+                check_operator_schema(db)
+                output = save_task(db, args, evidence_links(getattr(args, "link", ())))
+                _collect_operator_stats(args, path)
         print(output)
     except (LookupError, ValueError, OSError, OverflowError, RuntimeError, sqlite3.Error) as error:
         print(f"tasks: {error}", file=sys.stderr)

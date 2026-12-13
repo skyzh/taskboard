@@ -84,7 +84,7 @@ def routine_explore_paused_sql(project):
 
 def writing_recommendation(db, project, *, knowledge=False):
     field = KNOWLEDGE_WRITING_RECOMMENDATION if knowledge else "writing_recommendation"
-    # Offline ledgers can edit work before the shared board settings exist.
+    # Historical ledgers may predate board settings.
     if not has_table(db, "board_settings"):
         return DEFAULTS[field]
     return effective(db, project)[field]

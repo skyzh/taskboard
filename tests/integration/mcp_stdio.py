@@ -893,8 +893,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     capture_output=True, text=True, timeout=15,
                 )
 
-            legacy = run(ROOT / "tests/integration/legacy_tasks.py", "--db", database,
-                         "add", old_title, "--dri", "Avery", "--step", first_step)
+            legacy = run(ROOT / "tests/integration/mcp_existing_ticket.py", database, old_title, first_step)
             self.assertEqual(legacy.returncode, 0, legacy.stderr)
             tasks = ROOT / "tasks"
             # The mounted Raft provider uses these deterministic synthetic identities.
@@ -1356,7 +1355,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 local_args = ("--local-dri", local_env["TASKBOARD_LOCAL_DRI"])
                 for project, manager in (("LAB", avery), ("OTHER", blake_id)):
                     subprocess.run(
-                        [python, ROOT / "tasks", "--offline", "--db", database,
+                        [python, ROOT / "tasks", "--db", database,
                          "register-project", project, project, "--dri", manager],
                         check=True, capture_output=True, text=True, timeout=15,
                     )
@@ -1723,13 +1722,17 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                 due, future = "2001-01-01", "2099-01-01"
 
                 def park_date(ticket, owner, day):
-                    # Seed dates already in the past without moving the fixture server's clock.
-                    result = subprocess.run(
-                        [python, "-B", ROOT / "tests/integration/legacy_tasks.py", "--offline", "--db", database, "park", ticket,
-                         "Read the dated fixture.", "--by", owner, "--review-after", day],
-                        cwd=ROOT, capture_output=True, text=True, timeout=10,
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr)
+                    # Preserve the historical date-only event without scheduling an exact release.
+                    project, number = ticket.split("-")
+                    with closing(sqlite3.connect(database)) as db, db:
+                        inserted = db.execute("""
+                            INSERT INTO events (task_id, action, actor, at, state, note, waiting_on, links, context)
+                            SELECT id, 'park', dri, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'parked',
+                                   'Read the dated fixture.', NULL, '[]', ?
+                            FROM tasks WHERE project_prefix = ? AND dri = ?
+                                AND CASE WHEN project_prefix = 'T' THEN id ELSE project_number END = ?
+                        """, (json.dumps({"review_after": day}), project, owner, int(number)))
+                        self.assertEqual(inserted.rowcount, 1)
 
                 park_date("T-1", actor, due)
                 park_date("T-2", actor, due)
@@ -2190,7 +2193,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     return io_action(origin, "task", cookie=owner, query={"id": ticket})["task"]
 
                 def tick(at):
-                    result = subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                    result = subprocess.run([python, "-B", ROOT / "tasks", "--db", database,
                                              "recurring-tick", "--as-of", at], cwd=ROOT,
                                             check=True, capture_output=True, text=True, timeout=15)
                     return json.loads(result.stdout).get("released_deferrals", [])
@@ -2612,7 +2615,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     slot = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                     with closing(sqlite3.connect(database)) as connection, connection:
                         connection.execute("UPDATE recurring_definitions SET next_at = ? WHERE id = ?", (slot, row[0]))
-                    subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                    subprocess.run([python, "-B", ROOT / "tasks", "--db", database,
                                     "recurring-tick", "--as-of", slot], check=True, capture_output=True, timeout=15)
                     started = await owner.call_tool("taskboard_start", {"ticket": ticket, "note": "Read the sample."})
                     self.assertFalse(started.is_error, started.content)
@@ -2639,7 +2642,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((event["actor"], event["details"]), (actor, params["details"]))
                     self.assertIn((params["label"], params["url"]),
                                   [(link["label"], link["url"]) for link in event["links"]])
-                    subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                    subprocess.run([python, "-B", ROOT / "tasks", "--db", database,
                                     "register-project", "T", "Taskboard", "--dri", actor],
                                    check=True, capture_output=True, timeout=15)
                     entry = io_action(origin, "create-knowledge", cookie=cookie, data={
@@ -3146,7 +3149,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
 
                 def migrate(project, *options):
                     result = subprocess.run(
-                        [python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                        [python, "-B", ROOT / "tasks", "--db", database,
                          "migrate-goals", "--project", project, *options],
                         check=True, capture_output=True, text=True, timeout=15,
                     )
@@ -3215,7 +3218,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
             with fixture_server(python, ROOT, folder / "service", *certificate(folder)) as mounted:
                 origin, cookie, database, environment = mounted
                 actor = seed(python, ROOT, origin, cookie, database)
-                subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                subprocess.run([python, "-B", ROOT / "tasks", "--db", database,
                                 "register-project", "T", "Taskboard", "--dri", actor],
                                check=True, capture_output=True, timeout=15)
                 with request(origin, MOUNT + "/auth/callback", query={"code": "Blake"}) as response:
@@ -3238,7 +3241,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
 
                 def migrate(*options):
                     result = subprocess.run(
-                        [python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                        [python, "-B", ROOT / "tasks", "--db", database,
                          "migrate-goals", "--project", "T", *options],
                         check=True, capture_output=True, text=True, timeout=15,
                     )
@@ -3284,7 +3287,7 @@ class TaskboardStdioTest(unittest.IsolatedAsyncioTestCase):
                             UPDATE goal_outcome_schedules SET resumed_at = ?
                             WHERE goal_id = ? AND legacy = 0
                         """, ((now - timedelta(hours=1)).isoformat(), goal))
-                    subprocess.run([python, "-B", ROOT / "tasks", "--offline", "--db", database,
+                    subprocess.run([python, "-B", ROOT / "tasks", "--db", database,
                                     "recurring-tick", "--as-of", now.isoformat()],
                                    check=True, capture_output=True, timeout=15)
                     run, = [row for row in action("goal-outcome", goal_id=goal)["runs"] if row["due_at"] == due]

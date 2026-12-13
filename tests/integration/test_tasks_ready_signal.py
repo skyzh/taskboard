@@ -13,6 +13,9 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from signal_ledger import add_ticket, fixture_ledger, transition
+from tasks_core import event_context, get_task
+
 
 BOARD = "https://tasks.example.test/tasks"
 OWNER = "Avery"
@@ -21,18 +24,19 @@ OWNER = "Avery"
 class ReadySignalTest(unittest.TestCase):
     backend_matrix = True
     sqlite_only = {
-        "test_unchanged_queue_quiet_and_receipt_is_idempotent": "Checks the offline signal CLI and byte-for-byte preservation of its SQLite ledger.",
-        "test_waiting_review_parked_and_done_tasks_only_signal_on_fresh_ready": "Drives the offline signal CLI with legacy local ledger transitions.",
-        "test_reassignment_invalidates_pending_signal_for_old_owner": "Checks locally scoped signal files after an offline ownership transfer.",
-        "test_exact_deferral_returns_once_to_the_existing_ready_signal": "Releases deferrals on the same SQLite file read by the offline signal CLI.",
+        "test_unchanged_queue_quiet_and_receipt_is_idempotent": "Checks that the signal CLI preserves the SQLite ledger byte for byte.",
+        "test_waiting_review_parked_and_done_tasks_only_signal_on_fresh_ready": "Checks the signal CLI against transitions in a SQLite ledger.",
+        "test_reassignment_invalidates_pending_signal_for_old_owner": "Checks locally scoped signal files after an ownership transfer.",
+        "test_exact_deferral_returns_once_to_the_existing_ready_signal": "Releases deferrals on the same SQLite file read by the signal CLI.",
         "test_wrong_scope_and_ledger_alias_do_not_write": "Checks hard-linked path alias rejection and preservation of both SQLite files.",
     }
 
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.ledger = self.folder / "tasks.sqlite"
+        self.db = fixture_ledger(self, self.ledger)
         self.outbox = self.folder / "signals.sqlite"
-        self.tasks("add", "Existing backlog", "--dri", OWNER, "--step", "Continue.")
+        self.add("Existing backlog")
         self.read_signal("init")
 
     def run_cli(self, entry, *args, expected=0):
@@ -43,8 +47,8 @@ class ReadySignalTest(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stderr)
         return result
 
-    def tasks(self, *args):
-        return self.run_cli("tests/integration/legacy_tasks.py", "--offline", "--db", str(self.ledger), *args)
+    def tick(self, at):
+        self.run_cli("tasks", "--db", str(self.ledger), "recurring-tick", "--as-of", at)
 
     def read_signal(self, *args, owner=OWNER, outbox=None, expected=0):
         result = self.run_cli(
@@ -61,7 +65,7 @@ class ReadySignalTest(unittest.TestCase):
             ).fetchone()[0]
 
     def add(self, title):
-        self.tasks("add", title, "--dri", OWNER, "--step", "Continue.")
+        add_ticket(self.db, title, OWNER, "Continue.")
 
     def test_unchanged_queue_quiet_and_receipt_is_idempotent(self):
         self.assertEqual(self.outbox.stat().st_mode & 0o777, 0o600)
@@ -94,25 +98,25 @@ class ReadySignalTest(unittest.TestCase):
             "ack", "--event-id", str(event), "--receipt", "fixture-message-456", expected=1,
         ))
         self.assertEqual(sha256(self.ledger.read_bytes()).digest(), ledger_bytes)
-        self.tasks("log", "T-2", "Routine chatter.", "--by", OWNER)
+        transition(self.db, "log", 2, "Routine chatter.")
         self.assertEqual(self.read_signal("scan")["queued"], [])
 
     def test_waiting_review_parked_and_done_tasks_only_signal_on_fresh_ready(self):
         self.add("Needs decision")
-        self.tasks("start", "T-2", "Start.", "--by", OWNER)
-        self.tasks("wait", "T-2", "Wait.", "--by", OWNER, "--on", "Dependencies")
+        transition(self.db, "start", 2, "Start.")
+        transition(self.db, "wait", 2, "Wait.", automation=False, on="Dependencies")
         self.add("Parked")
-        self.tasks("park", "T-3", "Revisit.", "--by", OWNER, "--review-after", "2099-01-01")
+        transition(self.db, "park", 3, "Revisit.", review_after="2099-01-01")
         self.add("Already completed")
-        self.tasks("start", "T-4", "Start.", "--by", OWNER)
-        self.tasks("done", "T-4", "Done.", "--by", OWNER)
+        transition(self.db, "start", 4, "Start.")
+        transition(self.db, "done", 4, "Done.")
         self.assertEqual(self.read_signal("scan")["queued"], [])
-        self.tasks("resume", "T-2", "Dependency cleared.", "--by", OWNER)
+        transition(self.db, "resume", 2, "Dependency cleared.")
         self.assertEqual(self.read_signal("scan")["queued"], [])
-        self.tasks("assign-human", "T-2", "Choose.", "--by", OWNER, "--on", "Human")
+        transition(self.db, "assign-human", 2, "Choose.", on="Human", option=[])
         self.assertEqual(self.read_signal("scan")["queued"], [])
-        self.tasks("decide", "T-2", "Approved.", "--by", "Human")
-        self.tasks("unpark", "T-3", "Work now.", "--by", OWNER)
+        transition(self.db, "decide", 2, "Approved.", request_id=None, choice=None, by="Human")
+        transition(self.db, "unpark", 3, "Work now.")
         result = self.read_signal("scan")["queued"]
         self.assertEqual([item["event_id"] for item in result], [
             self.current_event(2, "decide"), self.current_event(3, "unpark"),
@@ -123,7 +127,7 @@ class ReadySignalTest(unittest.TestCase):
         self.read_signal("init", owner="Blake", outbox=other)
         self.add("Moving work")
         event = self.read_signal("scan")["queued"][0]["event_id"]
-        self.tasks("transfer", "T-2", "Take this.", "--by", OWNER, "--dri", "Blake")
+        transition(self.db, "transfer", 2, "Take this.", dri="Blake")
         self.assertEqual(self.read_signal("pending", "--event-id", str(event))["pending"], [])
         historical = self.read_signal("export-log", "--event-id", str(event))
         self.assertFalse(historical["pending"])
@@ -133,29 +137,29 @@ class ReadySignalTest(unittest.TestCase):
         queued = self.read_signal("scan", owner="Blake", outbox=other)["queued"]
         self.assertEqual([item["event_id"] for item in queued], [self.current_event(2, "transfer")])
         self.assertEqual(queued[0]["owner"], "Blake")
-        self.tasks("start", "T-2", "Start.", "--by", "Blake")
+        transition(self.db, "start", 2, "Start.", by="Blake")
         self.assertEqual(self.read_signal("pending", owner="Blake", outbox=other)["pending"], [])
 
     def test_exact_deferral_returns_once_to_the_existing_ready_signal(self):
         for title in ("Timed", "Date only", "Cleared"):
             self.add(title)
-        self.tasks("remind", "T-2", "--until", "2098-12-31T15:00:00-08:00", "--by", OWNER)
-        self.tasks("remind", "T-2", "--until", "2098-12-31T16:00:00-08:00", "--by", OWNER)
-        self.tasks("park", "T-3", "Revisit.", "--review-after", "2098-12-31", "--by", OWNER)
-        self.tasks("park", "T-4", "Wait for a sample.", "--until", "2099-01-01T00:00Z", "--by", OWNER,
-                   "--review-on", "T-1", "--review-criteria", "Check the sample against the backlog.")
-        self.tasks("remind", "T-4", "--clear", "--by", OWNER)
-        self.assertIn("Deferred until 2098-12-31 16:00:00-08:00", self.tasks("show", "T-2").stdout)
+        transition(self.db, "remind", 2, "Defer.", defer_until="2098-12-31T15:00:00-08:00")
+        transition(self.db, "remind", 2, "Defer.", defer_until="2098-12-31T16:00:00-08:00")
+        transition(self.db, "park", 3, "Revisit.", review_after="2098-12-31")
+        transition(self.db, "park", 4, "Wait for a sample.", defer_until="2099-01-01T00:00Z",
+                   review_on="T-1", review_criteria="Check the sample against the backlog.")
+        transition(self.db, "remind", 4, "Clear.")
+        self.assertEqual(event_context(get_task(self.db, 2))["defer_at"], "2098-12-31T16:00:00-08:00")
         self.assertEqual(self.read_signal("scan")["queued"], [])
-        self.tasks("recurring-tick", "--as-of", "2098-12-31T23:59:59Z")
+        self.tick("2098-12-31T23:59:59Z")
         self.assertEqual(self.read_signal("scan")["queued"], [])
-        self.tasks("recurring-tick", "--as-of", "2099-01-01T00:00:00Z")
+        self.tick("2099-01-01T00:00:00Z")
         event = self.current_event(2, "unpark")
         queued = self.read_signal("scan")["queued"]
         self.assertEqual([(item["task_id"], item["event_id"], item["owner"]) for item in queued], [("T-2", event, OWNER)])
-        self.assertIn("Parked", self.tasks("show", "T-3").stdout)
-        self.assertIn("Parked", self.tasks("show", "T-4").stdout)
-        self.tasks("recurring-tick", "--as-of", "2099-01-01T00:00:00Z")
+        self.assertEqual(get_task(self.db, 3)["state"], "parked")
+        self.assertEqual(get_task(self.db, 4)["state"], "parked")
+        self.tick("2099-01-01T00:00:00Z")
         self.assertEqual(self.read_signal("scan")["queued"], [])
         self.read_signal("ack", "--event-id", str(event), "--receipt", "fixture-wake")
         self.assertEqual(self.read_signal("pending")["pending"], [])

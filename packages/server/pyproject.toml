@@ -45,4 +45,4 @@ taskboard-extensions = "taskboard_server.extension_tick:main"
 taskboard-codex-snapshot = "taskboard_server.codex_snapshot:main"
 
 [tool.setuptools.package-data]
-taskboard_server = ["board.html.in", "web/*", "web/assets/*", "web/assets/licenses/*"]
+taskboard_server = ["web/*", "web/assets/*", "web/assets/licenses/*"]

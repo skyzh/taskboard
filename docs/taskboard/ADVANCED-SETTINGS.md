@@ -23,7 +23,7 @@ On upgrade, the original `writing_recommendation` remains the ticket setting. Th
 
 ## Agent Done evidence
 
-The API setting `done_evidence_advisory` defaults to false in existing and new projects. It applies to agent Done and Closed submissions through the signed service. Human completion and offline commands are unchanged.
+The API setting `done_evidence_advisory` defaults to false in existing and new projects. It applies to agent Done and Closed submissions through the signed service. Human completion is unchanged.
 
 After deploying the server, update agent clients. To opt in only Project T, a project manager reads `project-advanced-settings` with `project=T`, copies the returned settings and changes only `done_evidence_advisory` to true. Send the complete settings with the same project and revision to `set-project-advanced-settings`. Read the project again and verify the flag and revision. Check a second project's unchanged value. Roll back by repeating this procedure with false at the latest revision. If the revision changed, reload before editing. No schedule or database migration is needed.
 

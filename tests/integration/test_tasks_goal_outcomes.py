@@ -2817,7 +2817,7 @@ class GoalOutcomeTest(TestCase):
         ):
             error = StringIO()
             with redirect_stderr(error), self.assertRaises(SystemExit) as failure:
-                service_fixtures.tasks_main(["--offline", "--db", str(offline), *arguments])
+                service_fixtures.tasks_main(["--db", str(offline), *arguments])
             self.assertEqual(failure.exception.code, 2)
             self.assertIn("require a running Taskboard server", error.getvalue())
         self.assertFalse(offline.exists())

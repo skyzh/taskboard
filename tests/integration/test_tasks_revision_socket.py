@@ -1,6 +1,8 @@
 """Exercise the optional server's actual mounted WebSocket transport."""
 
 from tools.checkout import ROOT
+from signal_ledger import add_ticket
+from tasks_storage import open_sqlite
 
 from contextlib import closing
 import http.client
@@ -95,11 +97,8 @@ class RevisionWebSocketTest(unittest.TestCase):
         base = next(events)
         self.assertIsInstance(base, TextMessage)
         self.assertEqual(json.loads(base.data), self.get("api/v1/revision"))
-        subprocess.run(
-            [sys.executable, "-B", ROOT / "tests/integration/legacy_tasks.py", "--db", str(self.database),
-             "add", "Check the sample", "--dri", "Fixture", "--step", "Verify it."],
-            cwd=ROOT, capture_output=True, check=True,
-        )
+        with closing(open_sqlite(self.database)) as db:
+            add_ticket(db, "Check the sample", "Fixture", "Verify it.")
         changed = next(events)
         self.assertIsInstance(changed, TextMessage)
         self.assertEqual(set(json.loads(changed.data)), {"revision"})

@@ -24,7 +24,6 @@ from release_plan import MountedCheckFailed, ReleaseRejected, run_fixture_releas
 from test_queue_provenance import COMMIT, review, row, submission
 
 
-LEGACY_TASKS = Path(__file__).resolve().parents[2] / "tests/integration/legacy_tasks.py"
 REPLAY_SETTINGS = (
     "TASKS_RELEASE_FIXTURE_APP",
     "TASKS_RELEASE_FIXTURE_APP_SHA256",
@@ -32,6 +31,22 @@ REPLAY_SETTINGS = (
     "TASKS_RELEASE_FIXTURE_CHECKS_SHA256",
 )
 PORTAL_HEADER = {"X-Portal-Upstream-Token": "disposable-release-fixture"}
+
+
+def release_board(case, database):
+    """Exercise signed actions against the same disposable ledger as the operator."""
+    case.enterContext(patch.object(sys, "path", [str(Path(__file__).resolve().parents[2]), *sys.path]))
+    from tools.checkout import add_packages, add_tests
+
+    add_packages("client", "cli", "server")
+    add_tests()
+    from test_tasks_service import TasksServiceTest
+
+    board = TasksServiceTest()
+    case.addCleanup(board.doCleanups)
+    board.setUp()
+    board.database = database
+    return board, board.app(portal_reader=True)
 
 
 @unittest.skipUnless(any(os.environ.get(name) for name in REPLAY_SETTINGS), "Set the optional release replay inputs.")
@@ -60,10 +75,11 @@ class ReleasePlanTest(unittest.TestCase):
         self.old = self.root / "releases" / self.old_digest
         old.rename(self.old)
         (self.root / "current").symlink_to(self.old)
-        subprocess.run([
-            sys.executable, "-B", LEGACY_TASKS, "--db", self.database,
-            "add", "Preserve this fixture task", "--dri", "Avery", "--step", "Review the smoke result.",
-        ], check=True, stdout=subprocess.DEVNULL, timeout=5)
+        self.board, self.app = release_board(self, self.database)
+        self.owner, self.owner_id = self.board.login(self.app, "Avery")
+        self.board.action(self.owner, "create-task", {
+            "title": "Preserve this fixture task", "step": "Review the smoke result.",
+        })
         with socket.socket() as reserve:
             reserve.bind(("127.0.0.1", 0))
             self.port = reserve.getsockname()[1]
@@ -150,7 +166,7 @@ class ReleasePlanTest(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db:
             self.assertEqual(
                 db.execute("SELECT id, title, dri FROM tasks").fetchall(),
-                [(1, "Preserve this fixture task", "Avery")],
+                [(1, "Preserve this fixture task", self.owner_id)],
             )
             self.assertEqual(db.execute("SELECT action FROM events").fetchall(), [("add",)])
 
@@ -184,10 +200,9 @@ class ReleasePlanTest(unittest.TestCase):
         artifact, digest = self.artifact("bad", broken=True)
         def check(active_digest):
             if active_digest == digest:
-                subprocess.run([
-                    sys.executable, "-B", LEGACY_TASKS, "--db", self.database,
-                    "start", "T-1", "This update committed after the backup.", "--by", "Avery",
-                ], check=True, stdout=subprocess.DEVNULL, timeout=5)
+                self.board.action(self.owner, "advance-task", {
+                    "id": "T-1", "transition": "start", "note": "This update committed after the backup.",
+                })
             return self.healthy(active_digest)
 
         result = run_fixture_release(self.root, artifact, self.entry(digest), self.restart, check)
@@ -286,13 +301,14 @@ class ReleasePlanTest(unittest.TestCase):
             (spool / filename).write_text(json.dumps(job), encoding="utf-8")
         verify = fixture_verifier(self.checks, self.checks_digest, sys.executable, ["priority"])
 
+        runner, _ = self.board.login(self.app, "Blake")
+
         def record(outcome):
             self.assertEqual(outcome["status"], "released", outcome)
-            subprocess.run([
-                sys.executable, "-B", LEGACY_TASKS, "--db", self.database,
-                "log", outcome["ticket"], "Fixture release " + outcome["status"] + " " + outcome["active"],
-                "--by", "Fixture runner",
-            ], check=True, stdout=subprocess.DEVNULL, timeout=5)
+            self.board.action(runner, "record-activity", {
+                "id": outcome["ticket"], "note": "Fixture release " + outcome["status"] + " " + outcome["active"],
+                "force": True, "force_reason": "Record the release while Avery retains ownership.",
+            })
 
         results = drain_queue(spool, self.root, artifacts, verify, self.restart, self.healthy, record)
         self.assertEqual([(row["candidate"], row["status"]) for row in results],

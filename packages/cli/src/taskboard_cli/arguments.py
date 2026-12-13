@@ -120,13 +120,12 @@ def add_review_assessment_flags(command):
                               "Confirm completing a Review when its assessment is missing fields.")
 
 
-SQLITE_OPERATORS = {
-    "serve", "register-project", "bind-owner", "oidc-member", "import-assignee", "release-event", "notification-event",
-    "restore-legacy-goals", "migrate-goals", "source-event",
-}
+EXPLICIT_LEDGER = {"oidc-member", "release-event", "notification-event", "restore-legacy-goals", "migrate-goals"}
+SERVER_COMMANDS = EXPLICIT_LEDGER | {"serve", "register-project", "bind-owner", "import-assignee", "source-event"}
+POSTGRES_OPERATORS = EXPLICIT_LEDGER | {"serve", "postgres-import", "register-project", "recurring-tick"}
 
 
-def arguments(argv=None, *, _fixture_direct_tasks=False):
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, help="Select the SQLite ledger for serving or explicit administration.")
     parser.add_argument("--url", dest="board_url", help="Connect to the Taskboard HTTPS URL directly.")
@@ -136,7 +135,6 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                                  help="Select a Team DRI token enrollment by UUID.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--shared", dest="mode", action="store_const", const="shared", help=argparse.SUPPRESS)
-    mode.add_argument("--offline", dest="mode", action="store_const", const="offline", help=argparse.SUPPRESS)
     mode.add_argument("--postgres", dest="mode", action="store_const", const="postgres",
                       help="Use the configured PostgreSQL board for service and operator commands.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -144,8 +142,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     add = commands.add_parser("add", help="Create a ready task with one named owner.", epilog=FIELD_GUIDANCE_HELP)
     add.add_argument("title", type=nonblank)
     add.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
-    add.add_argument("--dri", type=nonblank, help="Accountable owner. Shared tasks are created under your own identity.")
-    add.add_argument("--by", type=nonblank, help="Creator. Defaults to the owner.")
+    add.add_argument("--dri", type=nonblank, help="Verify the signed-in owner.")
+    add.add_argument("--by", type=nonblank, help="Verify the signed-in creator.")
     add.add_argument("--brief", type=nonblank)
     add.add_argument("--step", required=True, type=nonblank, help="First step for the owner.")
     add.add_argument("--origin-ticket", type=task_id, help="Explicit source ticket for a follow-up. Creates no wait.")
@@ -296,7 +294,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "assign-human": "Route a decision to a named human.",
         "redirect-decision": "Send an open decision to a new recipient and record the reason.",
         "withdraw-decision": "Withdraw an open decision and return the task to Ready with its next step.",
-        "decide": "Record the assigned person's decision and return the task to Ready.",
+        "decide": "Use resolve-question for an assigned decision.",
         "park": "Park a task with a reason, or refresh the reason on a parked task.",
         "unpark": "Return a parked task to Ready with its next step.",
         "transfer": "Hand off a ready or running task to a new owner.",
@@ -424,10 +422,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
                 "--check", action="append", type=int, default=[], metavar="NUMBER",
                 help="Complete a numbered checklist step. Repeatable.",
             )
-        if action == "decide":
-            add_link_flag(command)
-        else:
-            add_link_flag(command)
+        add_link_flag(command)
 
     for action, description in (
         ("unassign", "Clear the owner of an open task as its project manager."),
@@ -570,14 +565,12 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         if change == "show":
             reference = command.add_mutually_exclusive_group(required=True)
             reference.add_argument("id", nargs="?", type=recurrence_id, help="Historical recurring definition ID.")
-            reference.add_argument("--ticket", type=task_id, help="Canonical recurrence ticket in shared mode.")
+            reference.add_argument("--ticket", type=task_id, help="Canonical recurrence ticket.")
         else:
             command.add_argument("id", type=recurrence_id)
         command.add_argument("--by", type=nonblank)
         if change == "resume":
             command.add_argument("--next-at", required=True, metavar="UTC")
-        if change == "show":
-            command.add_argument("--as-of", metavar="UTC", help="Set a local fixture observation time.")
     ticket_recurrence = commands.add_parser("ticket-recurrence", help="Manage recurrence on a ticket you own.")
     ticket_recurrence.add_argument("id", type=task_id)
     ticket_recurrence.add_argument("change", choices=("enable", "pause", "resume", "cancel", "disable", "complete"))
@@ -738,10 +731,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         "next",
         help="Read actionable Inbox work.",
         description=(
-            "On a shared board, read the primary item and other actionable Inbox work. "
+            "Read the primary item and other actionable Inbox work. "
             "Work a manageable batch in priority order and recheck Inbox after each outcome. "
-            "When the queue is clear, follow the offered standing Goal. "
-            "Offline mode returns one Ready ticket."
+            "When the queue is clear, follow the offered standing Goal."
         ),
     )
     next_item.add_argument("--dri", type=nonblank)
@@ -765,7 +757,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         scope.add_argument("--scope", choices=("all",), help="Read across accessible projects.")
         listing.add_argument("--limit", type=int, help="Page size from 1 to 100.")
         listing.add_argument("--before", type=int, help="next_cursor from the previous page.")
-    goal = commands.add_parser("goals", help="Read your standing and dated goals in shared mode.")
+    goal = commands.add_parser("goals", help="Read your standing and dated goals.")
     goal.add_argument("--project", type=nonblank, help="Read goals in this project. Defaults to the board’s default project.")
     goal_outcome = commands.add_parser("goal-outcome", help="Read a visible Goal outcome and its signed evidence as JSON.")
     goal_reviews = commands.add_parser("goal-reviews", help="Read a page of signed Goal Reviews as JSON.")
@@ -776,7 +768,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     for command in (goal_outcome, goal_reviews, goal_assess, goal_transfer):
         reference = command.add_mutually_exclusive_group(required=True)
         reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
-        reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
+        reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket.")
     goal_transfer.add_argument("--owner", type=nonblank, required=True, help="New owner's Taskboard ID.")
     goal_transfer.add_argument("--expected-owner", type=nonblank, required=True,
                                help="Exact current owner ID from goal-outcome.")
@@ -792,7 +784,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_work = commands.add_parser("change-goal-work", help="Link or unlink a work ticket in a Goal's project.")
     work_reference = goal_work.add_mutually_exclusive_group(required=True)
     work_reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
-    work_reference.add_argument("--goal-ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
+    work_reference.add_argument("--goal-ticket", type=task_id, help="Canonical Goal ticket.")
     goal_work.add_argument("change", choices=("link", "unlink"))
     goal_work.add_argument("ticket", type=nonblank, metavar="TICKET")
     goal_conversion = commands.add_parser("change-ticket-goal", help="Convert a ticket to a Goal or ordinary work.")
@@ -803,7 +795,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_setup = commands.add_parser("save-goal-work-setup", help="Save Review and optional Advance for the Goal owner.")
     setup_reference = goal_setup.add_mutually_exclusive_group(required=True)
     setup_reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
-    setup_reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
+    setup_reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket.")
     goal_setup.add_argument("--advance-owner", choices=("others", "agent", "unset"), help=argparse.SUPPRESS)
     goal_setup.add_argument("--advance-mode", choices=("with_review", "daily", "interval", "idle"),
                             help="Advance cadence for the Goal owner. Omit for Review only.")
@@ -825,7 +817,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     for command in (goal_run_start, goal_run_complete, goal_schedule):
         reference = command.add_mutually_exclusive_group(required=True)
         reference.add_argument("goal_id", nargs="?", type=nonblank, metavar="GOAL", help="Historical Goal ID.")
-        reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket in shared mode.")
+        reference.add_argument("--ticket", type=task_id, help="Canonical Goal ticket.")
     for goal_run in (goal_run_start, goal_run_complete):
         goal_run.add_argument("key", metavar="RUN", help="Exact run key from goal-outcome.")
     goal_run_complete.add_argument("note", type=nonblank)
@@ -842,7 +834,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     goal_schedule.add_argument("--anchor-at", help="Interval anchor with a UTC offset and whole seconds.")
     goal_schedule.add_argument("--stop-after", help="Optional end time with a UTC offset and whole seconds.")
     goal_schedule.add_argument("--prompt", help="Optional prompt for scheduled runs.")
-    goal_save = commands.add_parser("save-goal", help="Save or clear one of your goals in shared mode.")
+    goal_save = commands.add_parser("save-goal", help="Save or clear one of your goals.")
     goal_save.add_argument("kind", choices=("standing", "dated", "legacy"))
     goal_save.add_argument("summary", help="One-line goal summary. Pass an empty string to clear it.")
     goal_save.add_argument("--project", type=nonblank, help="Save the goal in this project. Defaults to the board’s default project.")
@@ -858,7 +850,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     exploration.add_argument("--keep-exploring", action="store_true", help="Allow distinct passes while the Inbox is clear.")
     exploration.add_argument("--one-pass", action="store_true", help="Use one idle Explore pass at a time.")
     goal_save.add_argument("--criterion", help="One-line stopping criterion for --keep-exploring. Omit to continue while free.")
-    goal_review = commands.add_parser("goal-review-time", help="Set or clear an owned goal’s daily review in shared mode.")
+    goal_review = commands.add_parser("goal-review-time", help="Set or clear an owned goal’s daily review.")
     goal_review.add_argument("id", type=task_id, metavar="GOAL")
     review_time = goal_review.add_mutually_exclusive_group(required=True)
     review_time.add_argument("--at", type=nonblank, metavar="HH:MM", help="Daily review time in Pacific time.")
@@ -881,9 +873,9 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     mode.add_argument("--keep-exploring", metavar="CRITERION", type=nonblank,
                       help="Offer more passes until the written stopping criterion is met.")
     for action, description in (
-        ("wake-subscriptions", "Read your saved wake subscriptions in shared mode."),
-        ("wake-subscribe", "Subscribe to a project wake event in shared mode."),
-        ("wake-unsubscribe", "Remove a project wake subscription in shared mode."),
+        ("wake-subscriptions", "Read your saved wake subscriptions."),
+        ("wake-subscribe", "Subscribe to a project wake event."),
+        ("wake-unsubscribe", "Remove a project wake subscription."),
     ):
         subscription = commands.add_parser(action, help=description)
         subscription.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
@@ -906,11 +898,11 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     attachment_remove.add_argument("ticket")
     attachment_remove.add_argument("attachment_id")
 
-    commands.add_parser("cue-pauses", help="Read your active watcher cue pauses in shared mode.")
+    commands.add_parser("cue-pauses", help="Read your active watcher cue pauses.")
     cue_ack = commands.add_parser("cue-ack", help="Acknowledge the exact stalled cue on your ticket.")
     cue_ack.add_argument("id", type=task_id)
     cue_ack.add_argument("event", type=nonblank)
-    cue_pause = commands.add_parser("cue-pause", help="Pause or clear a watcher cue on your ticket in shared mode.")
+    cue_pause = commands.add_parser("cue-pause", help="Pause or clear a watcher cue on your ticket.")
     cue_pause.add_argument("id", type=task_id)
     cue_pause.add_argument("kind", choices=("stalled", "goal"))
     cue_expiry = cue_pause.add_mutually_exclusive_group(required=True)
@@ -987,7 +979,7 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     create_project.add_argument("title", type=nonblank)
     create_project.add_argument("--dri", type=nonblank, help="Exact verified owner ID. Defaults to your signed identity.")
     create_project.add_argument("--visibility", choices=("shared", "ring1"), help="Project access. Defaults to shared.")
-    register_project = commands.add_parser("register-project", help="Register a project in an operator's local ledger.")
+    register_project = commands.add_parser("register-project", help="Register a project in an operator's ledger.")
     register_project.add_argument("prefix", type=nonblank)
     register_project.add_argument("title", type=nonblank)
     register_project.add_argument("--dri", type=nonblank, required=True)
@@ -1001,13 +993,13 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
         project_maintenance.add_argument("--by", type=nonblank)
         if action == WRITE:
             add_maintenance_options(project_maintenance)
-    release = commands.add_parser("release-event", help="Import an operator receipt into the selected local ledger.")
+    release = commands.add_parser("release-event", help="Import an operator receipt into the selected ledger.")
     release.add_argument("receipt", type=Path)
     receipt = commands.add_parser("notification-event", help="Import a project notification observation as an operator.")
     receipt.add_argument("receipt", type=Path)
     show = commands.add_parser("show", help="Read the current record and activity for one task.")
     show.add_argument("id", type=task_id)
-    show.add_argument("--json", action="store_true", help="Print the complete signed ticket detail as JSON in shared mode.")
+    show.add_argument("--json", action="store_true", help="Print the complete signed ticket detail as JSON.")
     worker_list = commands.add_parser("workers", help="Read the reports and disposition of a task's worker runs.")
     worker_list.add_argument("id", type=task_id)
     commands.add_parser("context", help="Show your verified actor and shared board.")
@@ -1057,14 +1049,6 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     imported = commands.add_parser("import-assignee", help="Import visible Raft profile metadata for an exact ledger owner.")
     imported.add_argument("owner", type=nonblank)
     imported.add_argument("--avatar", type=Path, help="Official Raft pixel SVG or PNG, JPEG, or WebP avatar.")
-    milestone = commands.add_parser("milestone", help="Place a ticket in a workstream on the board.")
-    milestone.add_argument("id", type=task_id)
-    milestone.add_argument("workstream", type=nonblank)
-    milestone.add_argument("--by", required=True, type=nonblank)
-    milestone.add_argument(
-        "--after", action="append", type=task_id, default=[], metavar="T-ID",
-        help="Link a prerequisite ticket. Repeatable.",
-    )
 
     for action, description in WORKER_WRITES.items():
         command = commands.add_parser(action, help=description)
@@ -1202,34 +1186,40 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Use --recurring-review and --goal together to import Review history.")
         if args.recurring_review is not None and args.ticket is not None:
             parser.error("Use either --ticket or the explicit Review history mapping.")
+    if args.command == "oidc-member" and args.operation == "revoke" and (args.ledger_key or args.name):
+        parser.error("Revoke a member by issuer and subject.")
     if args.mode == "postgres":
         if args.db is not None:
             parser.error("--postgres selects the configured connection. Pass the SQLite snapshot to postgres-import.")
-        if args.command not in {
-            "serve", "postgres-import", "register-project", "oidc-member", "release-event",
-            "notification-event", "restore-legacy-goals", "recurring-tick", "migrate-goals",
-        }:
+        if args.command not in POSTGRES_OPERATORS:
             parser.error("Use --postgres for serving, snapshot import, project setup, membership, or operator actions.")
-        if args.command == "recurring-tick" and (args.as_of is None or args.project is not None):
-            parser.error("A PostgreSQL operator recurring-tick requires --as-of and runs across the ledger.")
-        if args.command == "oidc-member" and args.operation == "revoke" and (args.ledger_key or args.name):
-            parser.error("Revoke a member by issuer and subject.")
         if args.command == "serve" and (args.local_readonly or args.marketplace_root or args.websocket_revisions):
             parser.error("Use PostgreSQL for one shared board with polling.")
-        return args
-    if args.command == "postgres-import":
+    elif args.command == "postgres-import":
         parser.error("postgres-import requires --postgres and a closed SQLite snapshot.")
-    if _fixture_direct_tasks:
-        args.mode = args.mode or ("offline" if args.db is not None else os.environ.get("TASKS_MODE", "offline"))
+    elif args.command in SERVER_COMMANDS or (
+        args.command == "recurring-tick" and args.as_of is not None
+    ) or (args.command in (READ, WRITE) and args.db is not None):
+        if args.mode == "shared":
+            parser.error(f"{args.command} requires an operator connection.")
+        if args.command in EXPLICIT_LEDGER | {"recurring-tick"} and args.db is None:
+            parser.error(f"{args.command} requires --db or --postgres.")
+        if args.command in (READ, WRITE) and args.by is None:
+            parser.error(f"{args.command} requires --by when using --db.")
+        args.mode = "sqlite"
+    elif args.db is not None:
+        parser.error("Ticket commands require a running Taskboard server. Use TASKBOARD_URL or the registered Raft app.")
     else:
-        operator_tick = args.command == "recurring-tick" and args.as_of is not None
-        operator_maintenance = args.command in {"maintenance-show", "maintenance-update"} and args.db is not None
-        operator = args.command in SQLITE_OPERATORS or operator_tick or operator_maintenance
-        if (args.db is not None or args.mode == "offline") and not operator:
-            parser.error("Ticket commands require a running Taskboard server. Use TASKBOARD_URL or the registered Raft app.")
-        if args.mode is None:
-            args.mode = "offline" if operator else "shared"
-    if args.command == "wait" and args.mode == "shared" and (args.prerequisite_ticket is not None or args.force_delivery):
+        args.mode = "shared"
+    if args.command == "recurring-tick":
+        if args.mode == "shared":
+            if args.deferrals_only:
+                parser.error("An operator recurring-tick requires --db or --postgres.")
+            if args.project is None:
+                parser.error("A shared recurring-tick requires --project and uses server time.")
+        elif args.as_of is None or args.project is not None:
+            parser.error("An operator recurring-tick requires --as-of and runs across the ledger.")
+    if args.command == "wait" and (args.prerequisite_ticket is not None or args.force_delivery):
         parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
     if args.command == "set-feedback" and not args.enabled and args.question is not None:
         parser.error("Use --question with --enable.")
@@ -1238,40 +1228,21 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
     if args.command == "submit-feedback" and not args.choice and not args.answer:
         parser.error("Provide a written answer or choose a listed option with --choice.")
     if args.command == "wait" and args.wait_attempt is not None:
-        if args.mode != "shared" or args.wait_attempt < 1:
-            parser.error("Use --wait-attempt with --shared and a positive event ID.")
-    if args.command in ("done", "close") and (args.verified_by or args.remaining) and args.mode != "shared":
-        parser.error(f"Use shared {args.command.title()} for --verified-by and --remaining.")
+        if args.wait_attempt < 1:
+            parser.error("Use --wait-attempt with a positive event ID.")
     if args.command == "log" and (args.response_ref or args.disposition):
-        if args.mode != "shared" or not (args.response_ref and args.disposition):
-            parser.error("Use --response-ref and --disposition together with --shared log.")
+        if not (args.response_ref and args.disposition):
+            parser.error("Use --response-ref and --disposition together with log.")
         if not re.fullmatch(r"(ask|decision|feedback):[1-9][0-9]*", args.response_ref):
             parser.error("Use ask:ID, decision:EVENT or feedback:EVENT with a positive integer.")
     if args.command == "done" and (args.verification_attempt is not None or args.verification_revision is not None):
-        if args.mode != "shared":
-            parser.error("Completion verification requires --shared.")
         if args.verification_attempt is None or args.verification_revision is None:
             parser.error("Use --verification-attempt and --verification-revision together.")
         if args.verification_attempt < 1:
             parser.error("--verification-attempt must be a positive event ID.")
-    if args.command in ("projects", "create-project", "move-task", "set-ticket-field") and args.mode != "shared":
-        parser.error(f"{args.command} requires the signed shared board.")
-    if args.mode not in ("offline", "shared"):
-        parser.error("TASKS_MODE must be offline or shared.")
-    if args.mode == "offline" and args.command in ("assign-human", "redirect-decision") and args.request_key is not None:
-        parser.error("Use --shared to retry a Decision with --request-key.")
     if args.command == "raise-attention" and args.audience == "team" and args.request_key is None:
         parser.error("Provide --request-key so the Team ask can be retried.")
-    if args.mode == "offline" and args.command in ("assign-human", "raise-attention") and args.priority is not None:
-        parser.error("Ask priority requires the signed shared board.")
-    if args.command == "complete-recurring-review" and args.mode != "shared":
-        parser.error("complete-recurring-review requires --shared. "
-                     "For example, use ./tasks --shared complete-recurring-review R-1 'The sample passed.'")
-    if args.command == "show" and args.json and args.mode != "shared":
-        parser.error("Use --shared show --json for the signed ticket detail.")
     if args.command == PEER_ASK:
-        if args.mode != "shared":
-            parser.error("Use --shared peer-ask with a verified board actor.")
         if (args.change == "create") != bool(args.recipient):
             parser.error("Provide --to only when creating a peer request.")
         if args.title is not None and args.change != "create":
@@ -1284,14 +1255,8 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Use --stamp-review when creating or refreshing a peer request.")
         if args.manual_review is not None and args.change not in ("create", "result"):
             parser.error("Use --manual-review when opening, refreshing, or returning a manual PR review.")
-    if args.command in ("delegate", "worker-start") and args.subagent and args.mode != "shared":
-        parser.error(f"Use --shared {args.command} --subagent to verify the launcher.")
-    if args.command == "log" and args.wait_review_key is not None and (args.mode != "shared" or not args.checkpoint):
+    if args.command == "log" and args.wait_review_key is not None and not args.checkpoint:
         parser.error("Use --shared log --checkpoint to record a signed wait review.")
-    if args.command == "capabilities" and args.mode != "shared":
-        parser.error("Use --shared capabilities for shared agent commands.")
-    if (getattr(args, "standing_pass", False) or getattr(args, "criterion_met", False)) and args.mode != "shared":
-        parser.error("Record a standing-goal pass with --shared.")
     if args.command == "cue-pause" and bool(args.reason) != bool(args.until or args.minutes):
         parser.error("Provide --reason with --minutes or --until.")
     if args.command in ("goal-complete", "complete-goal-run"):
@@ -1324,60 +1289,4 @@ def arguments(argv=None, *, _fixture_direct_tasks=False):
             parser.error("Use --advance-interval with --advance-mode interval.")
         if (args.stopping_criterion is not None or args.clear_stopping_criterion) and args.advance_mode != "idle":
             parser.error("Use stopping criterion options with --advance-mode idle.")
-    if args.command in {
-        "raft-channel-show", "raft-channel-set", "project-watcher-config", "project-extension-health", "reports-summary",
-        "dependency-edges", "project-resources", "resource-history", "stats-runtime-coverage",
-        "dri-postboard", "dri-postboard-history", "save-dri-postboard",
-        "wake-subscriptions", "wake-subscribe", "wake-unsubscribe",
-        "propose-wait", "wait-verification", "record-wait-verdict", "confirm-external-wait",
-        "cue-pauses", "cue-pause", "cue-ack", "attachment-list", "attachment-upload", "attachment-download", "attachment-remove",
-        "save-relationship", "remove-relationship", "remove-ticket-link", "delete-activity", "knowledge-archive",
-        "knowledge-add", "knowledge-areas", "knowledge-assign", "knowledge-sweep", "knowledge-place",
-        "knowledge-stage", "knowledge-stage-review", "knowledge-stage-withdraw", "knowledge-reconcile",
-        "record-merge", "agent-usage", "api-usage", "project-access", "ticket-recurrence",
-        "goal-occurrences", "goal-complete", "goal-exploration", "goal-outcome", "goal-reviews", "save-goal-assessment", "change-goal-work",
-        "start-goal-run", "complete-goal-run", "save-goal-schedule", "save-goal-work-setup", "change-ticket-goal", "transfer-goal-owner",
-        "ready-wake-history", "recurring-list", "reminder-list",
-        "resolve-ask", "resolve-question", "requested-asks", "shared-asks", "team-asks", "ask-recheck-ack", "ask-recheck-defer",
-        "sent-requests", "cancel-attention", "edit-fyi", "set-feedback", "submit-feedback",
-        "decision-delivery", "fyi-revisions",
-        "my-activity",
-    } and args.mode != "shared":
-        parser.error(f"{args.command} requires --shared.")
-
-    if args.command == "add" and args.origin_ticket is not None and args.mode != "shared":
-        parser.error("--origin-ticket requires --shared.")
-
-    if args.command == "oidc-member":
-        if args.mode != "offline" or args.db is None:
-            parser.error("oidc-member requires a specific offline database selected with --db.")
-        if args.operation == "revoke" and (args.ledger_key or args.name):
-            parser.error("Revoke a member by issuer and subject.")
-    if args.command == "recurring-tick":
-        if args.mode == "shared":
-            if args.as_of is not None or args.deferrals_only:
-                parser.error("An operator recurring-tick requires --db or --postgres.")
-            if args.project is None:
-                parser.error("A shared recurring-tick requires --project and uses server time.")
-        elif args.mode != "offline" or args.db is None:
-            parser.error("recurring-tick requires an explicit local --db.")
-        elif args.as_of is None or args.project is not None:
-            parser.error("An offline recurring-tick requires --as-of and runs across the ledger.")
-    if args.command in (READ, WRITE) and args.mode == "offline" and args.db is None:
-        parser.error(f"{args.command} requires an explicit local --db in offline mode.")
-    if args.command in ("release-event", "notification-event") and (args.mode != "offline" or args.db is None):
-        parser.error(f"{args.command} requires a specific offline database selected with --db.")
-    if args.command == "restore-legacy-goals" and (args.mode != "offline" or args.db is None):
-        parser.error("restore-legacy-goals requires a specific offline database selected with --db.")
-    if args.command == "migrate-goals" and (args.mode != "offline" or args.db is None):
-        parser.error("migrate-goals requires an explicit local --db or the configured --postgres ledger.")
-    if args.mode == "offline":
-        if args.command == "reviews":
-            parser.error("reviews requires shared mode.")
-        if args.command in ("add", "next", "recurring-add") and args.dri is None:
-            parser.error(f"{args.command} requires --dri in offline mode.")
-        if args.command != "add" and getattr(args, "by", "") is None:
-            parser.error(f"{args.command} requires --by in offline mode.")
-        if args.command == "context":
-            parser.error("context requires shared mode.")
     return args

@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 
 import operator_deploy
 import test_ci_watch
+from test_release_plan import release_board
 from deploy_hosted import deploy_once, git_main_tip, main as deploy_hosted_main, matching_public_runtime
 from deploy_main import run_main
 from github_main import GitHubRateLimited, read_github, respect_rate_limit
@@ -778,11 +779,9 @@ class MainReleaseTest(unittest.TestCase):
     def test_projection_imports_the_saved_outcome_into_the_existing_ledger(self):
         root = Path(__file__).resolve().parents[2]
         database = self.root / "projection.sqlite3"
-        subprocess.run(
-            [sys.executable, "-B", root / "tests/integration/legacy_tasks.py", "--offline", "--db", database,
-             "add", "Rollout", "--dri", "Avery", "--step", "Check the active version."],
-            capture_output=True, check=True, timeout=10,
-        )
+        board, app = release_board(self, database)
+        owner, _ = board.login(app, "Avery")
+        board.action(owner, "create-task", {"title": "Rollout", "step": "Check the active version."})
         layout = ReleaseLayout(root, self.root, database, self.root, self.root / "lock")
         self.config["queue_ticket"] = "T-1"
         commit, candidate = "1" * 40, "2" * 64

@@ -8,10 +8,6 @@ import test_tasks_service
 
 
 class ClosureTest(test_tasks_service.BackendTestCase):
-    sqlite_only = {
-        "test_offline_cli_closes_with_a_related_ticket": "The offline CLI writes a local SQLite ledger.",
-    }
-
     def setUp(self):
         fixture = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
@@ -213,10 +209,15 @@ class ClosureTest(test_tasks_service.BackendTestCase):
         })
         self.assertEqual(f.call(self.quinn, task).json["task"]["state"], "done")
 
-    def test_offline_cli_closes_with_a_related_ticket(self):
-        result = self.fixture.cli("close", "T-1", "Keep the original.", "--by", self.owner, "--related", "COURSE-1")
-        self.assertIn("T-1 · Closed", result)
-        self.assertIn("T-1 · Closed", self.fixture.cli("list", "--status", "closed"))
+    def test_owner_closes_with_a_related_ticket_through_the_shared_cli(self):
+        result, output, error = self.fixture.shared_cli(
+            self.avery, "close", "T-1", "Keep the original.", "--related", "COURSE-1",
+        )
+        self.assertEqual((result, error), (0, ""))
+        self.assertIn("T-1 · Closed", output)
+        closed = self.fixture.call(self.avery, "/api/v1/tasks/T-1").json["task"]
+        self.assertEqual(closed["context"]["closure"], {"related": "COURSE-1"})
+        self.assertEqual(closed["note"], "Keep the original.")
 
 
 if __name__ == "__main__":
