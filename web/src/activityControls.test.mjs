@@ -894,20 +894,23 @@ test('the scoped profile offers a new standing Goal alongside existing editable 
   assert.match(markup, /Add standing goal/)
 })
 
-test('Reports previews unified Inbox questions in server order and links to the scoped list', () => {
-  const page = { data: { actionable_count: 12, items: [
-    { key: 'decision:9', id: 9, at: selected.at, effective_priority: 'high', kind: 'decision', item: { key: 'T-1', requester: 'Avery', note: 'Move the meeting to Friday?' } },
-    { key: 'request:12', id: 12, kind: 'request', item: { task_key: 'T-2', sender: 'Blake', reason: 'Send the agenda?' } },
+test('Reports keeps due decisions, FYIs and asks in server order with a scoped Inbox link', () => {
+  const page = { data: { items: [
+    { id: 'decision:9', asked_at: selected.at, effective_priority: 'high', kind: 'decision', ticket: 'T-1', requester: 'Avery', detail: 'Move the meeting to Friday?' },
+    { id: 'request:12', kind: 'request', intent: 'fyi', ticket: 'T-2', requester: 'Blake', detail: 'Sent the agenda.' },
+    { id: 'request:11', kind: 'request', intent: 'ask', ticket: 'T-3', requester: 'Sam', detail: 'Confirm the venue?' },
+    { id: 'review:4', kind: 'review', ticket: 'T-4', requester: 'Sam', title: 'Review the venue' },
   ] } }
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
   assert.doesNotMatch(html, /<details|<summary|aria-expanded=/)
   assert.match(html, /data-request-kind="decision".*data-priority="high".*needs-you-age.*<time.*data-request-kind="ask"/)
   const loading = data => renderToStaticMarkup(React.createElement(ReportRequests, { page: { pending: true, data }, project: 'T' }))
   assert.doesNotMatch(loading(), /Needs you|View all in Inbox/)
-  assert.match(loading(page.data), /Needs you · 12.*Move the meeting/)
+  assert.match(loading(page.data), /Needs you · 4.*Move the meeting/)
+  assert.doesNotMatch(html, /Review the venue/)
   assert.equal(html.split('Move the meeting').length, 2)
-  assert.match(html, /Needs you · 12.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*T-1.*Send the agenda.*Blake.*T-2/)
-  assert.match(html, /#inbox\?type=question&amp;project=T.*View all in Inbox/)
+  assert.match(html, /Needs you · 4.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*T-1.*Sent the agenda.*data-request-kind="fyi".*Blake.*T-2.*Confirm the venue/)
+  assert.match(html, /#inbox\?project=T.*View all in Inbox/)
   assert.equal(html.match(/Needs you/g).length, 1)
 })
 
@@ -968,31 +971,27 @@ test('Needs you reads only the selected project on the signed-in human’s own r
   }
 })
 
-test('Reports previews Inbox questions before the signed other-project notice', () => {
+test('Reports previews Needs you before the signed other-project notice', () => {
   const viewer = { id: 'raft:human:sample', name: 'Sam', kind: 'human' }
-  const request = { id: 2, key: 'request:2', kind: 'request', item: { task_id: 2, task_key: 'T-2', reason: 'Check the outline', sender: 'Avery' } }
+  const request = { id: 'request:2', kind: 'request', intent: 'ask', ticket: 'T-2', detail: 'Check the outline', requester: 'Avery' }
   const notice = /You have (?:1 request in another project|2 requests in other projects)\./
   const section = /<section class="request-brief reports-needs-you"[^>]*>(.*?)<\/section>/
   const render = ({ items = [], count = 0, error, pending, nextCursor, ...props }) => {
     fixture.pages['/reports'] = { data: { items: [], other_project_request_count: count } }
-    fixture.pages['/notifications/inbox'] = (filters, options) => {
-      assert.equal(options.limit, 3)
-      assert.deepEqual(filters, { ...(props.projects ? { scope: 'all' } : { project: 'T' }),
-        view: 'unified', type: 'question', state: 'active', count: 'true' })
-      return {
-        data: error || pending ? undefined : { items, actionable_count: items.length ? 12 : 0, next_cursor: nextCursor },
-        error, pending,
-      }
+    fixture.pages['/notifications/needs-you'] = (filters, options) => {
+      assert.equal(options.loadAll, true)
+      assert.deepEqual(filters, props.projects ? { scope: 'all' } : { project: 'T' })
+      return { data: error || pending ? undefined : { items, next_cursor: nextCursor }, error, pending }
     }
     return renderToStaticMarkup(React.createElement(Reports, { revision: 1, project: 'T', viewer, ...props }))
   }
 
   try {
-    const decision = { id: 14, key: 'decision:14', kind: 'decision', item: { id: 5, key: 'T-5', note: 'Which format?', dri: 'Sam' } }
-    const last = { ...request, id: 3, key: 'request:3', item: { ...request.item, reason: 'Confirm the totals' } }
+    const decision = { id: 'decision:14', kind: 'decision', ticket: 'T-5', detail: 'Which format?', requester: 'Sam' }
+    const last = { ...request, id: 'request:3', detail: 'Confirm the totals' }
     const both = render({ items: [decision, request, last], count: 1, nextCursor: 'next' })
     assert.match(both, /decision-request=14.*Which format.*Check the outline.*Confirm the totals/)
-    assert.match(both, /Needs you · 12.*href="#inbox\?type=question&amp;project=T">View all in Inbox/)
+    assert.match(both, /Needs you · 3.*href="#inbox\?project=T">View all in Inbox/)
     assert.doesNotMatch(both, /Load more items that need you/)
     assert.match(both, /attention-request=2&amp;decision-scope=T/)
     assert.match(both, /Check the outline.*You have 1 request in another project\./)
@@ -1014,7 +1013,7 @@ test('Reports previews Inbox questions before the signed other-project notice', 
     assert.doesNotMatch(render({ error: { status: 404 } }), section)
   } finally {
     delete fixture.pages['/reports']
-    delete fixture.pages['/notifications/inbox']
+    delete fixture.pages['/notifications/needs-you']
     delete fixture.pages[null]
   }
 })

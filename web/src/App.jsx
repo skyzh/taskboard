@@ -31,7 +31,7 @@ import PersonalCodex from './PersonalCodex.jsx'
 import Profile from './Profile.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import ReportTasks from './ReportTasks.jsx'
-import Reports, { ReportFooter, ReportsHeading, ReportRequests, useReportQuestions } from './Reports.jsx'
+import Reports, { ReportFooter, ReportsHeading, ReportRequests, useReportPreview } from './Reports.jsx'
 import Schedules from './Schedules.jsx'
 import SectionIndex from './SectionIndex.jsx'
 import Resources from './Resources.jsx'
@@ -704,7 +704,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   }[activeChild]
   const trialReports = briefing && ['reports', 'team-overview'].includes(view) && activeTab === 'reports' && !detailView
   const showRequests = trialReports && verified && !projectsPending && !projectUnavailable && !scopePending && !unavailableProjectView
-  const sharedRequests = useReportQuestions(projectRead, revision, showRequests, session.data?.actor?.id)
+  const sharedRequests = useReportPreview(projectRead, revision, showRequests, session.data?.actor?.id)
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
