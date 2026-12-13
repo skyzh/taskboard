@@ -1,5 +1,5 @@
 /* Leave room to align the tabs below the sticky header even on short reports. */
-[data-report-tabs] + .reports { min-block-size: calc(100dvh - var(--app-header-height, 0px) - 2.75rem - 3rem); }
+[data-report-tabs] ~ .reports { min-block-size: calc(100dvh - var(--app-header-height, 0px) - 2.75rem - 3rem); }
 .team-briefing { overflow-wrap: anywhere; }
 .briefing-more { margin-block-start: .65rem; }
 .team-briefing h3 { margin: 1.25rem 0 .35rem; font-size: 1rem; }
@@ -33,9 +33,9 @@
   .board-section-views[data-report-tabs] { column-gap: 0; }
   .board-section-views[data-report-tabs] a { padding-inline: clamp(.2rem, 2.5vw - .3rem, .45rem); }
 }
-[data-report-tabs] + .reports { padding-top: .85rem; }
-[data-report-tabs] + .reports .reports-layout { grid-template-columns: minmax(0, 1fr); }
-[data-report-tabs] + .reports :focus { scroll-margin-top: 4rem; }
+[data-report-tabs] ~ .reports { padding-top: .85rem; }
+[data-report-tabs] ~ .reports .reports-layout { grid-template-columns: minmax(0, 1fr); }
+[data-report-tabs] ~ .reports :focus { scroll-margin-top: 4rem; }
 .request-brief { min-width: 0; }
 .request-brief-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
 .request-brief-heading h2 { margin: 0; font-size: .95rem; }

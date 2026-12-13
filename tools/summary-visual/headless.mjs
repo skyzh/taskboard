@@ -87,7 +87,7 @@ for (const engine of [chromium, webkit]) {
         assert.ok(rendered.ok())
         await page.screenshot({ path: join(evidence, `${layout}.png`) })
         if (layout === 'desktop') {
-          const team = page.getByRole('navigation', { name: 'Reports views' }).getByRole('link', { name: 'Team overview' })
+          const team = page.getByRole('navigation', { name: 'Reports views' }).getByRole('link', { name: 'Tasks', exact: true })
           const weight = () => team.locator('.navigation-label').evaluate(node => getComputedStyle(node).fontWeight)
           const resting = await weight()
           await team.hover()

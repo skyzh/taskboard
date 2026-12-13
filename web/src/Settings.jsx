@@ -72,7 +72,7 @@ export default function Settings(props) {
 }
 
 function SettingsContent({
-  briefing, chooseBriefing, session, theme, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
+  session, theme, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
   revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
@@ -103,11 +103,6 @@ function SettingsContent({
             onChange={event => celebrations.choose(event.currentTarget.checked)} />
           Answer celebrations
         </label>
-        {chooseBriefing && <label className="settings-preference settings-welcome-banner">
-          <input type="checkbox" checked={briefing}
-            onChange={event => chooseBriefing(event.currentTarget.checked)} />
-          Try Reports v2 on this browser
-        </label>}
       </AppearanceSettings>],
     (canEdit || session.pending || session.error || session.data?.sign_in_available) && ['profile', 'Profile',
       <section className="panel settings-panel" aria-labelledby="profile-heading">

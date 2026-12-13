@@ -61,7 +61,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       route.fulfill({ json: { week: [] } }))
   }
   const reports = 'reports?project=T'
-  const reportFilter = page.getByRole('radiogroup', { name: 'Assignees' }).getByRole('radio', { name: 'All', exact: true })
+  const teamTab = page.getByRole('navigation', { name: 'Reports views' }).getByRole('link', { name: 'Team', exact: true })
   const presence = page.locator('.reports-viewer-count')
   const inboxPanel = page.getByRole('region', { name: 'Inbox items' })
   const inboxControl = inboxPanel.getByRole('radiogroup', { name: 'Inbox presentation' })
@@ -78,12 +78,12 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       await visit(reports)
       await held.received
       await presence.locator('.read-placeholder').waitFor()
-      await reportFilter.focus()
-      const before = await reportFilter.boundingBox()
+      await teamTab.focus()
+      const before = await teamTab.boundingBox()
       held.release()
       await page.getByText(text, { exact: false }).waitFor()
       assert.equal(await presence.getAttribute('aria-busy'), 'false')
-      await checkStableControl(reportFilter, before)
+      await checkStableControl(teamTab, before)
     } finally {
       await held.clear()
     }
@@ -107,19 +107,19 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     const linksLoaded = page.waitForResponse(response => linksRoute(new URL(response.url())) && response.ok())
     await visit(reports)
     await Promise.all([needsYou.received, reportLoaded, linksLoaded])
-    await page.getByText('No active assignees.').waitFor()
+    await page.getByText('No assignees.').waitFor()
     assert.equal(await questions.count(), 0)
     await projectLinks.getByRole('link', { name: 'GitHub Sample' }).waitFor()
-    await reportFilter.focus()
-    const before = await reportFilter.boundingBox()
+    await teamTab.focus()
+    const before = await teamTab.boundingBox()
     needsYou.release()
     const row = questions.getByRole('link', { name: /A delayed report/ })
     await row.waitFor()
     assert.equal(await row.locator('[data-request-kind="ask"]').count(), 1)
     assert.equal(await row.locator('[data-priority="high"]').count(), 1)
     assert.equal(await row.locator('.needs-you-age time').count(), 1)
-    assert.equal(await page.getByText('No active assignees.').count(), 1)
-    await checkStableControl(reportFilter, before)
+    assert.equal(await page.getByText('No assignees.').count(), 1)
+    await checkStableControl(teamTab, before)
   } finally {
     await needsYou.clear()
     await page.unroute(reportsRoute)
@@ -127,30 +127,76 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   }
 
   const noAccess = { status: 403, json: { error: 'Access changed' } }
-  const activeSummary = await holdResponse(page, '/reports', noAccess, { view: 'active' })
-  const allSummary = await holdResponse(page, '/reports', noAccess, { view: 'all' })
+  const teamSummary = await holdResponse(page, '/reports', noAccess, { view: 'all' })
+  const watchingSummary = await holdResponse(page, '/reports', noAccess, { view: 'watching' })
   const needsRoute = url => url.pathname.endsWith('/api/v1/notifications/needs-you')
   await page.route(needsRoute, route => route.fulfill(needsResponse))
   try {
     const personalRow = page.getByRole('link', { name: /A delayed report/ })
     const denied = page.getByText('Access changed', { exact: false })
     await visit(reports)
-    await activeSummary.received
+    await teamSummary.received
     await personalRow.waitFor()
-    activeSummary.release()
+    teamSummary.release()
     await denied.waitFor()
     await personalRow.waitFor({ state: 'detached' })
-    await reportFilter.click()
-    await allSummary.received
+    const watching = page.getByRole('link', { name: 'Watching', exact: true })
+    await watching.press('Enter')
+    await watchingSummary.received
     await denied.waitFor()
     assert.equal(await personalRow.count(), 0)
-    await checkFocusAndOverflow(reportFilter)
-    allSummary.release()
+    // Tab navigation moves focus to the destination heading after the route settles.
+    await page.locator('h1#reports:focus').waitFor()
+    await checkFocusAndOverflow(page.getByRole('heading', { name: 'Watching', exact: true }))
+    watchingSummary.release()
     await page.locator('.reports-summary').getByRole('button', { name: 'Retry', exact: true }).waitFor()
     assert.equal(await personalRow.count(), 0)
   } finally {
-    await activeSummary.clear()
-    await allSummary.clear()
+    await teamSummary.clear()
+    await watchingSummary.clear()
+    await page.unroute(needsRoute)
+  }
+
+  // Direct entry has no previous Team denial to carry across the tab change.
+  const viewport = page.viewportSize()
+  if (viewport.width < 500) await page.setViewportSize({ width: 320, height: 800 })
+  const direct = await holdResponse(page, '/reports', noAccess, { view: 'watching' })
+  const directFyi = { ...needsResponse.json.items[0], intent: 'fyi', detail: 'A personal update' }
+  await page.route(needsRoute, route => route.fulfill({ json: { items: [directFyi], next_cursor: null } }))
+  try {
+    const personal = page.getByRole('link', { name: /A personal update/ })
+    await visit(reports + '&view=watching')
+    await direct.received
+    await personal.waitFor()
+    const heading = page.locator('h1#reports')
+    async function checkHeading() {
+      await page.waitForTimeout(300)
+      await checkFocusAndOverflow(heading)
+      const title = await heading.boundingBox()
+      const tabs = await page.locator('[data-report-tabs]').boundingBox()
+      assert.ok(title.y >= tabs.y + tabs.height, JSON.stringify({ title, tabs }))
+    }
+    await checkHeading()
+    direct.release()
+    const retry = page.locator('.reports-summary').getByRole('button', { name: 'Retry', exact: true })
+    await retry.waitFor()
+    await checkHeading()
+    assert.equal(await personal.count(), 0)
+    const restored = await holdResponse(page, '/reports', { json: { items: [], next_cursor: null } }, { view: 'watching' })
+    try {
+      await retry.press('Enter')
+      await restored.received
+      assert.equal(await personal.count(), 0)
+      restored.release()
+      await personal.waitFor()
+      await page.getByText('Watch a person, DRI, ticket, or goal to see updates here.').waitFor()
+      await checkHeading()
+    } finally {
+      await restored.clear()
+    }
+  } finally {
+    await page.setViewportSize(viewport)
+    await direct.clear()
     await page.unroute(needsRoute)
   }
 
@@ -252,11 +298,11 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await revision.clear()
   }
 
-  const title = 'Check the goal ' + 'LongUnbrokenReference'.repeat(14)
-  const goal = page.getByRole('link', { name: title, exact: true })
-  const goalRow = page.locator('.report-goals').getByRole('listitem').filter({ has: goal })
+  // Goals and outcomes now live on separate tabs. Exercise the persistent Team card instead.
+  const title = 'Check the task ' + 'LongUnbrokenReference'.repeat(14)
+  const task = page.locator('.report-task-summary .task-row-heading a').filter({ hasText: title })
   await page.route(reportsRoute, route => route.fulfill({ json: { items: [{
-    owner: 'avery',
+    owner: 'avery', tasks: [{ id: 5, key: 'T-5', title, state: 'in_progress' }],
     profile: { name: 'Avery', kind: 'agent' },
     goals: [{ kind: 'original', ticket: 'T-4', project: 'T', title, summary: title, state: 'open',
       deadline: '2030-04-01', health_status: 'at_risk' }],
@@ -268,26 +314,14 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await visit(reports)
     await emptyNeedsYou.received
     emptyNeedsYou.release()
-    const outcome = page.getByRole('link', { name: 'T-1 Check the outcome', exact: true })
-    await goal.waitFor()
-    const heading = goalRow.getByRole('heading')
-    await heading.getByRole('link', { name: 'Open goal ticket T-4', exact: true }).waitFor()
+    await task.waitFor()
     await page.locator('.reports-needs-you').waitFor({ state: 'detached' })
-    const fontSize = locator => locator.evaluate(node => parseFloat(getComputedStyle(node).fontSize))
-    const size = await fontSize(goal)
-    assert.equal(size, await fontSize(outcome))
-    assert.ok(await fontSize(goalRow.locator('time')) < size)
-    assert.ok(await fontSize(goalRow.getByText('At risk', { exact: true })) < size)
-    await goal.focus()
-    const goalLink = new URL(await goal.getAttribute('href'), page.url())
-    assert.equal(goalLink.pathname, '/tasks/tickets/T-4')
-    assert.deepEqual(Object.fromEntries(goalLink.searchParams), {
-      view: 'goal', project: 'T', agent: 'avery', from: 'active',
-    })
-    const lines = await heading.evaluate(node =>
-      node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))
-    assert.ok(lines > 1.5 && lines <= 2.1, `Expected a wrapped goal heading, got ${lines} lines`)
-    await checkFocusAndOverflow(goal)
+    assert.equal(await page.locator('.report-goals').count(), 0)
+    assert.equal(await page.getByText('Check the outcome').count(), 0)
+    await task.focus()
+    const taskLink = new URL(await task.getAttribute('href'), page.url())
+    assert.equal(taskLink.pathname, '/tasks/tickets/5')
+    await checkFocusAndOverflow(task)
   } finally {
     await emptyNeedsYou.clear()
   }
@@ -304,26 +338,34 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       await Promise.all([rejected.received, confirmed])
       rejected.release()
       await page.getByText('Unable to load work that needs you.', { exact: false }).waitFor()
-      await goal.focus()
+      await task.focus()
     } finally {
       await rejected.clear()
     }
 
     const retry = await holdQuestions({ json: { items: [], next_cursor: null } })
     try {
-      const before = await goal.boundingBox()
+      const before = await task.boundingBox()
       revisionValue += '-next'
-      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await page.evaluate(() => {
+        // Reports checks at most once a minute, including on foreground changes.
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+        document.dispatchEvent(new Event('visibilitychange'))
+        delete document.visibilityState
+        const now = Date.now()
+        Date.now = () => now + 61_000
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
       await retry.received
-      assert.equal(await goal.count(), 1, 'The shown Reports card must stay mounted during a retry')
-      await checkStableControl(goal, before)
+      assert.equal(await task.count(), 1, 'The shown Reports card must stay mounted during a retry')
+      await checkStableControl(task, before)
       const recovered = page.waitForResponse(response =>
         needsRoute(new URL(response.url())) && response.ok())
       retry.release()
       await recovered
       await page.getByText('Unable to load work that needs you.', { exact: false }).waitFor({ state: 'detached' })
       assert.equal(await questions.count(), 0)
-      await checkFocusAndOverflow(goal)
+      await checkFocusAndOverflow(task)
     } finally {
       await retry.clear()
     }
