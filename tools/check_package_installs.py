@@ -81,9 +81,12 @@ from argparse import Namespace
 import sqlite3
 import sys
 import tasks_core
+from taskboard_server.migrations.settings import CREATE_SETTINGS
 
 with sqlite3.connect(sys.argv[1]) as ledger:
     ledger.row_factory = sqlite3.Row
+    # The predecessor created settings before seeding its first ticket.
+    ledger.execute(CREATE_SETTINGS)
     tasks_core.ensure_schema(ledger)
     ticket = Namespace(title="Verify the installed board", dri="Avery", by="Avery",
                        brief="", step="Read installed assets.")
