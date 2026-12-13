@@ -27,7 +27,7 @@ function connectionsByNode(nodes, edges) {
   return connections
 }
 
-export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, showList, restoreLink, fit, stream }) {
+export const GraphStage = React.memo(function GraphStage({ data, expanded, onNavigate, controls, restoreLink, fit, stream }) {
   const descriptionPrefix = useId()
   const records = data.center ? [data.center, ...data.nodes] : data.nodes
   const connections = connectionsByNode(records, data.edges)
@@ -48,7 +48,6 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
       const dialog = link.closest('dialog')
       if (dialog) dialog.scrollTop = restoreLink.dialogScroll
       else window.scrollTo(0, restoreLink.pageScroll)
-      link.closest('ul').scrollTop = restoreLink.listScroll
       link.focus({ preventScroll: true })
     })
     return () => window.cancelAnimationFrame(frame)
@@ -97,7 +96,7 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
     <button type="button" aria-label="Zoom in" onClick={() => renderer.current?.zoomBy(1.25)}>+</button>
   </div>
   return <div className="knowledge-graph-stage" data-expanded={expanded} data-failed={failed}
-    data-show-list={showList || undefined} onKeyDown={keyDown}>
+    data-global={globalView || undefined} onKeyDown={keyDown}>
     {globalView && !failed && <div className="global-graph-tools">
       <span><span aria-hidden="true">●</span> Entry　<span aria-hidden="true">○</span> Ticket</span>
       {zoom}
@@ -135,7 +134,6 @@ export const GraphStage = React.memo(function GraphStage({ data, expanded, onNav
   && previous.controls === next.controls
   && previous.fit === next.fit
   && previous.stream === next.stream
-  && previous.showList === next.showList
   && previous.restoreLink === next.restoreLink
   && previous.onNavigate === next.onNavigate
   && JSON.stringify(previous.data) === JSON.stringify(next.data))

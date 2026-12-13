@@ -524,7 +524,6 @@ function KnowledgeFullView({ item, project, projects, revision, onClose, childre
       node: link.dataset.graphNode,
       ...selection,
       dialogScroll: dialog.current.scrollTop,
-      listScroll: link.closest('ul').scrollTop,
     } })
   }, [])
 

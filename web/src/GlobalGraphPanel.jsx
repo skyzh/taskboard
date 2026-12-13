@@ -41,7 +41,7 @@ function GlobalGraphContent({ scope, entry, revision, onNavigate, fullView, rest
       </div>
       {(data.nodes.length > 0 || (fullView && data.center)) &&
         <GraphStage data={data} fit stream={loaded.revision} controls expanded={!fullView}
-          showList={fullView} restoreLink={restoreLink} onNavigate={followNode} />}
+          restoreLink={restoreLink} onNavigate={followNode} />}
       {data.nodes.length === 0 && <p className="section-message">
         {entry ? 'No visible relationships.' : 'No visible Knowledge entries in this scope.'}
       </p>}

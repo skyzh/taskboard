@@ -24,7 +24,7 @@ export function GlobalKnowledgeGraphPage({ project, projects, entry, revision, r
     const link = event.currentTarget
     window.history.replaceState({ ...window.history.state, globalGraphLink: {
       node: link.dataset.graphNode, ...selection,
-      pageScroll: window.scrollY, listScroll: link.closest('ul').scrollTop,
+      pageScroll: window.scrollY,
     } }, '')
   }, [])
 

@@ -305,7 +305,7 @@ export async function mountKnowledgeGraph(host, data, { signal, links, reduceMot
   redraw()
 
   return {
-    focus(id) { tapped = null; focused = byId.get(id) ?? null; redraw() },
+    focus(id) { hovered = tapped = null; focused = byId.get(id) ?? null; redraw() },
     append,
     zoomBy(factor) { userZoom = true; selection.call(zoomBehavior.scaleBy, factor) },
     resetZoom,
