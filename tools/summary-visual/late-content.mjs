@@ -90,13 +90,13 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   }
 
   const needsResponse = { json: { items: [{ id: 1, key: 'request:1', kind: 'request', type: 'question',
+    at: '2026-11-30T18:05:00Z', effective_priority: 'high',
     item: { task_id: 1, task_key: 'T-1', sender: 'Avery', reason: 'A delayed report' } }], actionable_count: 1, next_cursor: null } }
   const holdQuestions = response => holdResponse(page, '/notifications/inbox', response, { type: 'question' })
   const reportsRoute = url => url.pathname.endsWith('/api/v1/reports')
   const linksRoute = url => url.pathname.endsWith('/api/v1/projects/T/links')
   const projectLinks = page.getByRole('navigation', { name: 'Project links' })
-  const needsLoading = page.getByRole('region', { name: 'Needs you' })
-    .getByText('Loading work that needs you…', { exact: false })
+  const questions = page.getByRole('region', { name: 'Needs you' })
   await page.route(reportsRoute, route => route.fulfill({ json: { items: [], next_cursor: null } }))
   await page.route(linksRoute, route => route.fulfill({
     json: { links: [{ kind: 'github', name: 'Sample', url: 'https://github.com/example/sample' }] },
@@ -107,14 +107,17 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     const linksLoaded = page.waitForResponse(response => linksRoute(new URL(response.url())) && response.ok())
     await visit(reports)
     await Promise.all([needsYou.received, reportLoaded, linksLoaded])
-    await needsLoading.waitFor()
     await page.getByText('No active assignees.').waitFor()
+    assert.equal(await questions.count(), 0)
     await projectLinks.getByRole('link', { name: 'GitHub Sample' }).waitFor()
     await reportFilter.focus()
     const before = await reportFilter.boundingBox()
     needsYou.release()
-    await page.getByRole('link', { name: /A delayed report/ }).waitFor()
-    await needsLoading.waitFor({ state: 'detached' })
+    const row = questions.getByRole('link', { name: /A delayed report/ })
+    await row.waitFor()
+    assert.equal(await row.locator('[data-request-kind="ask"]').count(), 1)
+    assert.equal(await row.locator('[data-priority="high"]').count(), 1)
+    assert.equal(await row.locator('.needs-you-age time').count(), 1)
     assert.equal(await page.getByText('No active assignees.').count(), 1)
     await checkStableControl(reportFilter, before)
   } finally {
@@ -318,7 +321,8 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
         needsRoute(new URL(response.url())) && response.ok())
       retry.release()
       await recovered
-      await page.locator('.reports-needs-you').waitFor({ state: 'detached' })
+      await page.getByText('Unable to load work that needs you.', { exact: false }).waitFor({ state: 'detached' })
+      assert.equal(await questions.count(), 0)
       await checkFocusAndOverflow(goal)
     } finally {
       await retry.clear()
