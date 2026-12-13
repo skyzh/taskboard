@@ -34,6 +34,17 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
       rows.push(timedRow(schedule, 'schedule', 'Scheduled run', schedule.next_at))
     }
   }
+  // Keep the live ticket's link mounted when it becomes the newest completion.
+  // Earlier outcomes (including a reopened ticket's history) remain separate.
+  const claimed = new Set(tasks.map(task => task.key))
+  for (const row of rows) {
+    const { kind, item, label } = row
+    if (kind === 'task') row.key = 'task:' + (item.key || item.id)
+    else if (kind === 'history' && item.action === 'done' && item.task_key && !claimed.has(item.task_key)) {
+      row.key = 'task:' + item.task_key
+      claimed.add(item.task_key)
+    } else row.key = [kind, item.id ?? item.goal_id, label].join(':')
+  }
   rows.sort((a, b) => a.time - b.time)
   const upcoming = new Set()
   for (const row of rows) {

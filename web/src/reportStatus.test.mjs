@@ -42,3 +42,16 @@ test('only the ten newest outcomes join the timeline in chronological order', ()
   assert.equal(rows[0].label, 'Done')
   assert.equal(rows.at(-1).label, 'Decided')
 })
+
+test('a ticket retains its identity through updates and completion without merging repeated outcomes', () => {
+  const task = { id: 5, key: 'T-5', state: 'ready' }
+  const done = { id: 42, action: 'done', task_key: task.key, at: at(-1) }
+  const history = [done, { ...done, id: 40, at: at(-4) }, { ...done, id: 39, action: 'decide', at: at(-5) }]
+  const key = timeline([task], [], {}, now)[0].key
+  const reopened = timeline([{ ...task, state: 'in_progress', at: at(-2) }], [], {}, now, history)
+  assert.equal(reopened.find(row => row.kind === 'task').key, key)
+  assert.equal(new Set(reopened.map(row => row.key)).size, 4)
+  const completed = timeline([], [], {}, now, history)
+  assert.equal(completed.at(-1).key, key)
+  assert.equal(new Set(completed.map(row => row.key)).size, 3)
+})

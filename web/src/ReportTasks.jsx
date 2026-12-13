@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
 import { Assignee, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
@@ -48,9 +48,43 @@ function fitHistory(list) {
   const target = window.innerHeight * 0.58
   for (const row of history) {
     if (top <= target || row.offsetTop >= anchor.offsetTop) break
+    if (row.contains(document.activeElement)) continue
     top -= row.offsetHeight
     row.hidden = true
   }
+}
+
+function useTimelineMotion() {
+  const list = useRef(null)
+  const positions = useRef(new Map())
+  useLayoutEffect(() => {
+    const element = list.current
+    if (!element) {
+      positions.current.clear()
+      return
+    }
+    const layout = animate => {
+      fitHistory(element)
+      const next = new Map()
+      for (const row of element.querySelectorAll('.timeline-row:not([hidden])')) {
+        next.set(row, row.offsetTop)
+      }
+      if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        for (const [row, top] of next) {
+          const before = positions.current.get(row)
+          if (before == null || before === top) continue
+          row.animate([{ transform: `translateY(${before - top}px)` }, { transform: 'none' }],
+            { duration: 240, easing: 'ease-out' })
+        }
+      }
+      positions.current = next
+    }
+    layout(true)
+    const resize = () => layout(false)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  })
+  return list
 }
 
 export default function ReportTasks({ project, revision }) {
@@ -62,15 +96,18 @@ export default function ReportTasks({ project, revision }) {
   const schedules = useResource(queryPath('/schedules', { ...scope, view: 'team' }), revision)
   const { timeZone } = useTimeZone()
   const history = useLoadedPages('/outcomes', { ...scope, order: 'newest', time_zone: timeZone }, revision, { limit: 10 })
-  const list = useRef(null)
-  useLayoutEffect(() => {
-    if (!list.current) return
-    const fit = () => fitHistory(list.current)
-    fit()
-    window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
-  })
-  const rows = timeline(open.data?.items || [], goals.data?.items || [], schedules.data || {}, now, history.data?.items)
+  const list = useTimelineMotion()
+  // The two responses can arrive in either order. Never unmount a focused
+  // ticket between its removal from open work and its appearance in history.
+  const [pair, setPair] = useState(null)
+  const refreshing = open.pending || history.pending
+  const keep = refreshing && open.data && history.data && pair
+  if (!refreshing && (pair?.open !== open.data || pair?.history !== history.data)) {
+    setPair({ open: open.data, history: history.data })
+  }
+  const tasks = keep ? pair.open : open.data
+  const outcomes = keep ? pair.history : history.data
+  const rows = timeline(tasks?.items || [], goals.data?.items || [], schedules.data || {}, now, outcomes?.items)
   const pivot = rows.findIndex(row => row.time >= now)
   return <section className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
@@ -80,7 +117,7 @@ export default function ReportTasks({ project, revision }) {
     <ResourceStatus resource={history} label="outcomes" />
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">No ongoing or scheduled work.</p>}
     {rows.length > 0 && <ol ref={list} className="report-list timeline" role="list">
-      {rows.map((row, index) => <React.Fragment key={[row.kind, row.item.id || row.item.goal_id, row.label].join(':')}>
+      {rows.map((row, index) => <React.Fragment key={row.key}>
         {index === pivot && <li className="timeline-now">Now</li>}
         <TimelineRow row={row} project={project} now={now} />
       </React.Fragment>)}
