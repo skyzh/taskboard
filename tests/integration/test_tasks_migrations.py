@@ -694,6 +694,29 @@ def replay_wait_link_compatibility(test, board, restart, engine):
             restart(schema_startup=policy)
         test.assertEqual(snapshot(), damaged)
 
+    # New waits omit ready_event_id. A default would silently resolve them.
+    with engine.begin() as connection:
+        kind = "BIGINT" if engine.dialect.name == "postgresql" else "INTEGER"
+        connection.exec_driver_sql("DELETE FROM attention_wait_links")
+        connection.exec_driver_sql("ALTER TABLE attention_wait_links DROP COLUMN ready_event_id")
+        connection.exec_driver_sql(
+            f"ALTER TABLE attention_wait_links ADD COLUMN ready_event_id {kind} DEFAULT {ids[0]} REFERENCES events(id)"
+        )
+        connection.exec_driver_sql(
+            f"ALTER TABLE attention_wait_links ADD COLUMN started_event_id {kind} REFERENCES events(id)"
+        )
+        connection.exec_driver_sql(f"INSERT INTO attention_wait_links VALUES (101, {ids[0]}, {ids[1]}, {ids[2]})")
+        connection.exec_driver_sql(
+            f"INSERT INTO attention_wait_links (request_id, event_id, started_event_id) VALUES (102, {ids[3]}, {ids[3]})"
+        )
+    inherited = snapshot()
+    test.assertEqual(inherited[:2], successor[:2])
+    test.assertEqual(inherited[2], [(101, *ids[:3]), (102, ids[3], ids[0], ids[3])])
+    for policy in ("validate-only", "auto"):
+        with test.assertRaisesRegex(ValueError, "ready_event_id"):
+            restart(schema_startup=policy)
+        test.assertEqual(snapshot(), inherited)
+
 
 def replay_attention_migration(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")

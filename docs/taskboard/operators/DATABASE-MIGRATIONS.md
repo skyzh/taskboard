@@ -164,7 +164,9 @@ Rehearse the correction on a disposable copy and rerun the schema check.
 
 This build can reopen a ledger already stamped `0019_attention_wait_links`
 only after checking the preceding schema, request primary key, event and
-request references, column definitions and exact index. It preserves the
+request references, column definitions and exact index. A new wait omits
+`ready_event_id`, so that column must have no default. This prevents new
+waits from inheriting an earlier Ready event. The build preserves the
 receipt and rejects damage before wait-link repair. It cannot install 0019.
 
 Revision `0018_attention_indexes` installs or adopts `attention_requests`

@@ -533,6 +533,8 @@ def require_wait_links(connection):
                     ((name,), "attention_requests" if name == "request_id" else "events", ("id",))
                     for name in names
                 }):
+            if columns[2]["default"] is not None:
+                raise ValueError("Taskboard revision 0019 requires ready_event_id without a default.")
             require_wait_index(connection)
             return
     raise ValueError("Taskboard revision 0019 requires attention_wait_links with request and event references.")
