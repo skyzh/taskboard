@@ -19,6 +19,7 @@ from sqlalchemy import BigInteger, Integer, LargeBinary, Text, create_engine, in
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
 from tasks_api_usage import TABLE as API_USAGE_TABLE
 from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_disconnected
 
@@ -339,9 +340,11 @@ def require_tasks_dri_index(connection):
         raise ValueError("Taskboard revision 0007 requires the exact tasks_dri index.")
 
 
-def require_relationship_kinds(connection):
+def require_relationship_kinds(connection, *, contributions=False):
     """Recognize only the expanded kind constraint from the next release."""
     kinds = ("related_to", "supported_by", "originated_from", "part_of", "depends_on")
+    if contributions:
+        kinds = (*kinds, "contributes_to")
     if connection.dialect.name == "sqlite":
         definition = connection.exec_driver_sql(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'task_relationships'"
@@ -357,6 +360,23 @@ def require_relationship_kinds(connection):
         valid = definition == f"CHECK ((kind = ANY (ARRAY[{values}])))"
     if not valid:
         raise ValueError("Taskboard revision 0008 requires the expanded relationship kinds.")
+
+
+def require_goal_relationships(connection):
+    expected = (
+        "CREATE UNIQUE INDEX goal_contributions ON task_relationships (source, target) WHERE kind = 'contributes_to'"
+        if connection.dialect.name == "sqlite"
+        else "btree (source, target) WHERE (kind = 'contributes_to'::text)"
+    )
+    if index_definition(connection, "task_relationships", "goal_contributions", unique=True) != expected:
+        raise ValueError("Taskboard revision 0020 requires the exact goal_contributions index.")
+    pair = index_definition(connection, "task_relationships", "task_relationships_pair", unique=True)
+    predicate = ("WHERE kind <> 'contributes_to'" if connection.dialect.name == "sqlite"
+                 else "WHERE (kind <> 'contributes_to'::text)")
+    if not pair or not pair.endswith(predicate):
+        raise ValueError("Taskboard revision 0020 requires an independent manual relationship index.")
+    if inspect(connection).has_table("goal_outcome_work"):
+        raise ValueError("Taskboard revision 0020 cannot retain a separate Goal work table.")
 
 
 def require_events_action_index(connection):
@@ -540,7 +560,7 @@ def require_wait_links(connection):
     raise ValueError("Taskboard revision 0019 requires attention_wait_links with request and event references.")
 
 
-def recognize_through_snapshots(connection, recorded):
+def recognize_through_snapshots(connection, recorded, *, contributions=False):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == WATCHED_FYI:
         require_current_events_index(connection)
@@ -549,7 +569,7 @@ def recognize_through_snapshots(connection, recorded):
         require_tasks_dri_index(connection)
         recognized = TASKS_DRI
     if recorded in (RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == TASKS_DRI:
-        require_relationship_kinds(connection)
+        require_relationship_kinds(connection, contributions=contributions)
         recognized = RELATIONSHIP_KINDS
     if recorded in (EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == RELATIONSHIP_KINDS:
         require_events_action_index(connection)
@@ -582,19 +602,24 @@ def recognize_through_snapshots(connection, recorded):
 
 
 def schema_report(connection, config, recorded):
-    has_attention = recorded in (ATTENTION_INDEXES, ATTENTION_WAIT_LINKS)
+    has_attention = recorded in (ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
     predecessor = TASKNOTE_SNAPSHOTS if has_attention else recorded
-    recognized = recognize_through_snapshots(connection, predecessor)
+    recognized = recognize_through_snapshots(connection, predecessor, contributions=recorded == GOAL_RELATIONSHIPS)
     if has_attention and recognized == TASKNOTE_SNAPSHOTS:
         require_attention_indexes(connection)
         recognized = ATTENTION_INDEXES
-        if recorded == ATTENTION_WAIT_LINKS:
+        if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
             require_wait_links(connection)
             recognized = ATTENTION_WAIT_LINKS
+        if recorded == GOAL_RELATIONSHIPS:
+            require_goal_relationships(connection)
+            recognized = GOAL_RELATIONSHIPS
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
-        "target_revision": ScriptDirectory.from_config(config).get_current_head(),
+        # Compatibility only. Never advance a 0019 ledger or downgrade a verified successor.
+        "target_revision": (GOAL_RELATIONSHIPS if recorded == GOAL_RELATIONSHIPS
+                            else ScriptDirectory.from_config(config).get_current_head()),
     }
 
 
@@ -613,7 +638,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None):
         config, current = migration_receipt(connection)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
-            if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS):
+            if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
                 require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)

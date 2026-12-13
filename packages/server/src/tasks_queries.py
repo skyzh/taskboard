@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_activity_deletions as activity_deletions
-from taskboard_server import owner_progress
+from taskboard_server import goal_work, owner_progress
 import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -616,7 +616,7 @@ class BoardQueries:
         if self.principal is None:
             scope += " AND state <> 'human_review'"
         if goal_id is not None:
-            scope += " AND id IN (SELECT task_id FROM goal_outcome_work WHERE goal_id = ?)"
+            scope += f" AND id IN ({goal_work.selection(self.db)})"
             bindings = (*bindings, goal_id)
         if focal is not None:
             focal_id = focal["id"]
@@ -1401,7 +1401,7 @@ class BoardQueries:
             if tasks_storage.has_table(self.db, "goal_outcomes"):
                 scope, work_args = ring1.visibility(self.db, "contributor.project_prefix", self.principal)
                 has_work = f"""(SELECT EXISTS (
-                    SELECT 1 FROM goal_outcome_work AS link
+                    SELECT 1 FROM {goal_work.source(self.db)} AS link
                     JOIN tasks AS contributor ON contributor.id = link.task_id
                     WHERE link.goal_id = goal_outcomes.goal_id
                         AND {scope}

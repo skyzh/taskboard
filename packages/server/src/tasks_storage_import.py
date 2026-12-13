@@ -4,7 +4,7 @@ from contextlib import closing
 from functools import partial
 import sqlite3
 
-from taskboard_server import external_agents, github_wait_watcher, personal_agents, wake_reports
+from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from tasks_attachments import BYTE_SCHEMA, METADATA_SCHEMA
 from tasks_goal_review_receipts import upgrade as upgrade_goal_review_receipts
 from tasks_goals import migrate_goal_tickets
@@ -102,6 +102,8 @@ def import_snapshot(path, dsn):
 
 def copy_snapshot(source, tables, settings, connection):
     destination = Postgres(connection=connection)
+    if goal_work.uses_relationships(source) != goal_work.uses_relationships(destination):
+        raise ValueError("Import requires matching Goal contribution stores.")
     if destination.execute("SELECT COUNT(*) FROM board_settings").fetchone()[0]:
         raise ValueError("Use an empty PostgreSQL Taskboard schema.")
     for table in TABLES:

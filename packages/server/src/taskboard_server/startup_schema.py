@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from taskboard_client.references import DEFAULT
 from taskboard_server.migrate import (
-    postgres_engine, revision_report, sqlite_engine,
+    GOAL_RELATIONSHIPS, postgres_engine, revision_report, sqlite_engine,
 )
 from tasks_storage import PostgresUnavailable, postgres_disconnected
 
@@ -59,7 +59,10 @@ def reference_columns(prepare):
 def validate_connection(connection, required, *, public_url, server_id, issuer):
     postgres = connection.dialect.name == "postgresql"
     present = columns_by_table(connection.exec_driver_sql(POSTGRES_COLUMNS if postgres else SQLITE_COLUMNS))
+    _, report = revision_report(connection)
     for table, columns in sorted(required.items()):
+        if table == "goal_outcome_work" and report["recognized_revision"] == GOAL_RELATIONSHIPS:
+            continue
         if table not in present:
             raise ValueError(f"Taskboard schema is missing {table}. {UPGRADE}")
         if missing := columns - present[table]:
@@ -84,7 +87,6 @@ def validate_connection(connection, required, *, public_url, server_id, issuer):
         if writer != 1:
             raise ValueError("The PostgreSQL Taskboard bootstrap version is unsupported.")
 
-    _, report = revision_report(connection)
     if report["recorded_revision"] not in (None, report["recognized_revision"]):
         raise ValueError("The recorded Taskboard revision does not match the recognized schema.")
     required_revision = report["target_revision"]
