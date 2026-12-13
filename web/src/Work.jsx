@@ -820,7 +820,10 @@ export function TaskDetail({ id, revision, session, onChanged,
   </>
   const personalReceipt = human && resolvedQuestion && [resolvedQuestion.actor, resolvedQuestion.context.routed_to].includes(viewerId)
   const directQuestion = decisionRequest !== undefined
-  const questionBody = !directQuestion ? ticketDecision || resolvedQuestionReceipt
+  const questionBody = task?.demoExample ? <>
+    <QuestionPrompt task={task}><Options options={task.context.choices} /></QuestionPrompt>
+    <a href="../#decision">Read-only demo · Try an answer on the homepage →</a>
+  </> : !directQuestion ? ticketDecision || resolvedQuestionReceipt
     : decisionRequest === null ? <p role="status">This decision request is unavailable.</p>
       : sharedLink ? ticketDecision
         : resolvedQuestionReceipt && !personalReceipt ? resolvedQuestionReceipt
@@ -835,7 +838,7 @@ export function TaskDetail({ id, revision, session, onChanged,
   const backHref = fromSearch ? searchHref(fromSearch)
     : fromDecision ? decisionsReturnHref : knowledge ? entryHref(task.key) : queueHref
   const backLabel = fromSearch ? 'Back to Search results'
-    : fromDecision ? 'Return to Inbox' : knowledge ? 'Open in Knowledge' : 'Back to Tasks'
+    : fromDecision ? 'Return to Inbox' : knowledge ? 'Open in Brain' : 'Back to Tasks'
   const properties = task && !knowledge ? ticketProperties(record, state) : []
   const canAddSource = signedIn && !preview && !showProgression && record?.can_add_reference === true
   const detailed = Boolean(record && !knowledge && (canAddSource || record.brief || record.checklist.length || record.sources.length
@@ -861,7 +864,7 @@ export function TaskDetail({ id, revision, session, onChanged,
       )}
       <TicketDetailHeading ticket={taskLabel(id, task?.key)} titleId={`task-heading-${id}`} title={knowledge ? undefined : task?.title}
         goalLabel={!knowledge && record?.goal ? (record.goal.kind === 'standing' ? 'Standing goal' : 'Milestone') : undefined}
-        kind={knowledge ? 'Knowledge' : undefined}
+        kind={knowledge ? 'Brain' : undefined}
         backLink={knowledge && !fromSearch && !fromDecision
           ? <NavigationLink className="back-link" href={backHref}><NavigationLabel>{backLabel}</NavigationLabel></NavigationLink>
           : <BackLink className="back-link" href={backHref}>{backLabel}</BackLink>}

@@ -144,7 +144,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const actionFocus = useRef(null)
   const advanceAfterRead = useRef(false)
   const advanceInbox = useInboxAdvance(project, row.key)
-  const compact = !verbose && !focused
+  const compact = !verbose && !focused && !row.demoExample
   const verboseQuestion = verbose && !focused && kind === 'request' && type === 'question'
     && item.choices?.length > 0 && !item.rollout_check
   const finishingRead = readReceipt != null && refreshing
@@ -227,7 +227,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
     {!focusedWatched && <>{deferred}{receipt}</>}
   </div>
-  const rowActions = !focused && actions && <div className="inbox-item-actions unified-inbox-actions" role="group" aria-label="Inbox actions">{actions}</div>
+  const rowActions = row.demoExample ? <a href="../#decision">Try an answer on the homepage →</a> : !focused && actions && <div className="inbox-item-actions unified-inbox-actions" role="group" aria-label="Inbox actions">{actions}</div>
   return (
     <li className={`unified-inbox-item${compact ? ' unified-inbox-item--compact' : ''}`} data-inbox-key={row.key}>
       {type !== 'question' && <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…'

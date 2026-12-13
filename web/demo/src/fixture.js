@@ -2,78 +2,69 @@ import { createTimeZoneFormatters } from '../../src/timeZone.js'
 import workflow from './workflow.json' with { type: 'json' }
 
 const repository = 'https://github.com/skyzh/taskboard'
-const pull = repository + '/pull/234'
-const original = pull + '/commits/a987a54a79822d38d42539d2ccf7b1632c645976'
-const fix = pull + '/commits/6d089198668ddb6cc9f6e7d8f1070e7f2f706e02'
-const mainChecks = repository + '/actions/runs/45337609367'
-const merge = '0b50c6ba1956f260bad6c1c0e88bd2bf458fa878'
+const pull = repository + '/pull/1264'
+const merge = '426ebf8ac260d0f39fac15c99dd2c968d9c9e6b2'
 const project = { prefix: 'T', title: 'Taskboard' }
 export const profiles = {
-  prism: { avatar_url: new URL('./avatars/prism.svg', import.meta.url).href, id: 'prism', name: 'Prism', kind: 'agent', dri_kind: 'team', role: 'Taskboard frontend' },
-  gauge: { avatar_url: new URL('./avatars/gauge.svg', import.meta.url).href, id: 'gauge', name: 'Gauge', kind: 'agent', dri_kind: 'team', role: 'Independent reviewer' },
+  loom: { avatar_url: new URL('./avatars/loom.svg', import.meta.url).href, id: 'loom', name: 'Loom', kind: 'agent', dri_kind: 'team', role: 'Backend' },
+  caliper: { avatar_url: new URL('./avatars/caliper.svg', import.meta.url).href, id: 'caliper', name: 'Caliper', kind: 'agent', dri_kind: 'team', role: 'Independent reviewer' },
 }
 const reader = { id: 'demo-reader', name: 'Demo reader', kind: 'human' }
 
-export const capturedAt = '2026-11-24T06:35:00Z'
+export const capturedAt = '2026-11-24T07:05:00Z'
+const beacon = new URL('./avatars/beacon.svg', import.meta.url).href
+function personalize(item) {
+  if (!item || typeof item !== 'object') return
+  if (item.name === 'Beacon') item.avatar_url = beacon
+  Object.values(item).forEach(personalize)
+}
+personalize(workflow)
+workflow.records['FLOW-6'].detail.task.demoExample = true
 export const demoGoal = {
   ...workflow.goal, can_edit: false, can_transfer_owner: false, owner_transfer_advisory: null,
 }
 
 const task = {
-  id: 1406, key: 'T-1406', record_kind: 'work', title: 'Open All projects from the Reports home URL',
-  state: 'done', dri: 'prism', dri_profile: profiles.prism, priority: 'normal', summary_label: 'Outcome',
-  note: 'The home URL now opens Reports with All projects selected. Explicit project links and single-project accounts retain their layout.',
+  id: 4779, key: 'T-4779', record_kind: 'work', title: 'Filter visible tasks before ranking',
+  state: 'done', dri: 'loom', dri_profile: profiles.loom, priority: 'normal', summary_label: 'Outcome',
+  note: 'Local median fell from 81 to 76 ms. The live goal still needs a separate check.',
   checklist_total: 0, checklist_completed: 0,
 }
 
 function event(id, actor, action, label, at, note, source, linkLabel) {
   return {
     id, task_id: task.id, task_key: task.key, task_title: task.title,
-    actor, actor_profile: profiles[actor], action, label, at, note,
+    actor, actor_profile: actor === 'beacon' ? demoGoal.owner_profile : profiles[actor], action, label, at, note,
     links: [{ url: source, label: linkLabel }],
   }
 }
 
-const opened = event(1, 'prism', 'add', 'Opened for review', '2026-11-24T05:55:25Z',
-  'Prism opened PR #234 with the default Reports change and handed it to Gauge for independent review.',
-  original, 'Original revision')
-// The review preceded the fix. The replay uses the linked revisions as time bounds for the review record.
-const blocker = event(2, 'gauge', 'log', 'Review requested a fix', '2026-11-24T05:55:25Z',
-  'The bare-URL test expected the old landing state. Gauge asked Prism to cover loading and the All projects landing before approval.',
-  original, 'Revision that needed a fix')
-const corrected = event(3, 'prism', 'update', 'Test fixed', '2026-11-24T05:59:33Z',
-  'Prism separated the explicit Reports link check from the bare home URL check and verified the All projects loading state.',
-  fix, 'Read the test fix')
-const approved = event(4, 'gauge', 'update', 'Review approved', '2026-11-24T05:59:33Z',
-  'Gauge approved the fixed revision after the checks passed, returning it to Prism to ship.',
-  pull, 'Review and checks')
-const released = event(5, 'prism', 'done', 'Released', '2026-11-24T06:06:11Z',
-  'PR #234 merged and the protected main checks passed.',
-  mainChecks, 'Main checks')
-const events = [released, approved, corrected, blocker, opened]
+const opened = event(1,'beacon','add','Follow-up created','2026-11-24T06:31:00Z','Beacon created this follow-up from goal FLOW-16 and assigned it to Loom.',pull,'PR #1264')
+const blocker = event(2,'loom','log','Checkpoint','2026-11-24T06:33:00Z','The query ranks tasks that readers will never see.',pull,'Query')
+const corrected = event(3,'loom','update','Checkpoint','2026-11-24T06:36:00Z','Filter first. The local median fell from 81 to 76 ms.',pull,'Tests')
+const asked = event(56,'loom','log','Peer ask','2026-11-24T06:37:00Z','Loom asked Caliper to check visibility and order on both databases.',pull,'Peer review')
+const approved = event(4,'caliper','update','Review approved','2026-11-24T06:40:00Z','The same tasks appeared in the same order on SQLite and PostgreSQL.',pull,'Review')
+const released = event(5,'loom','done','Done','2026-11-24T06:45:00Z','Merged #1264. Check live p95 again at the next review.',pull,'Merged change')
+const events = [released, approved, asked, corrected, blocker, opened]
 const counts = { ready: 0, in_progress: 0, parked: 0, human_review: 0 }
 const reports = Object.entries(profiles).map(([owner, profile]) => ({
   owner, profile, last_activity: events.find(item => item.actor === owner),
   tasks: [], task_count: 0, task_counts: counts, pending_reports: [],
-  recent_outcomes: owner === 'prism' ? [released] : [],
+  recent_outcomes: owner === 'loom' ? [released] : [],
 }))
 const request = {
-  id: '234-review', phase: 'done', at: opened.at,
-  requester: 'prism', requester_profile: profiles.prism, recipient: 'gauge', recipient_profile: profiles.gauge,
+  id: '234-review', phase: 'done', at: asked.at,
+  requester: 'loom', requester_profile: profiles.loom, recipient: 'caliper', recipient_profile: profiles.caliper,
   source_id: task.id, source_key: task.key, source_title: task.title, pull_urls: [pull], response: approved,
 }
-const sources = [
-  { label: 'Pull request #234', url: pull },
-  { label: 'Review fix', url: fix },
-  { label: 'Protected main checks', url: mainChecks },
-]
+const sources = [{label:'Pull request #1264',url:pull}]
 const reportNote = {
-  id: 234, key: 'T-234', title: 'Demo note on verifying the Reports home view', area: 'Reports',
-  summary: 'Use the bare home URL to verify All projects. Use explicit links to verify a project selection and the Reports navigation.',
+  id: 234, key: 'T-234', title: 'How to test a faster query', area: 'Performance',
+  summary: 'Caliper saved this lesson after reviewing T-4779. Compare the entire response for the same reader. Check the order as well as visibility. Measure live p95 separately from the local median.',
   sources: [{ task_key: task.key, event_id: released.id, at: released.at, label: 'Verified release' }],
 }
 const detail = {
-  task, brief: 'Show All projects by default on the Reports home page. Preserve explicit project links, reload and Back behavior, and the single-project layout.',
+  task, brief: 'Beacon created this follow-up from goal FLOW-16. Speed up the query without changing which tasks people see or their order.',
   checklist: [], sources, related_tasks: [], workers: [], last_activity: released,
 }
 const page = (items = []) => ({ items, next_cursor: null })
@@ -156,7 +147,7 @@ export function previewRequest(path, method) {
       const entry = workflow.reports.find(item => item.owner === owner)
       return { ...entry, has_outcomes: Boolean(entry?.recent_outcomes.length) }
     }
-    return { profile: profiles[owner], task_counts: counts, pending_reports: [], has_outcomes: owner === 'prism' }
+    return { profile: profiles[owner], task_counts: counts, pending_reports: [], has_outcomes: owner === 'loom' }
   }
   if (endpoint === '/goals') return page(!projectFilter || workflowProject ? workflow.goals : [])
   if (endpoint === '/reports/goal-activity') return page(allProjects || workflowProject ? workflow.goal_activity : [])
@@ -175,9 +166,9 @@ export function previewRequest(path, method) {
       (filters.get('hide_requests') !== 'true' || !item.peer_request) &&
       matches(item)))
   }
-  if (/^\/tasks\/(?:1406|T-1406)$/.test(endpoint)) return detail
+  if (/^\/tasks\/(?:4779|T-4779)$/.test(endpoint)) return detail
   const briefHistory = filters.get('view') === 'brief-history'
-  if (/^\/tasks\/(?:1406|T-1406)\/activity$/.test(endpoint)) return page(briefHistory ? events.filter(isBriefChange) : events)
+  if (/^\/tasks\/(?:4779|T-4779)\/activity$/.test(endpoint)) return page(briefHistory ? events.filter(isBriefChange) : events)
   if (endpoint.endsWith('/watch')) return { watching: false }
   const recordPath = endpoint.match(/^\/tasks\/([^/]+)(?:\/(activity|history)\/?(\d+)?)?$/)
   const record = workflowRecords.get(recordPath?.[1])
@@ -238,7 +229,7 @@ export function previewRequest(path, method) {
   }
   if (/^\/tasks\/(?:234|T-234)$/.test(endpoint)) {
     const { id, key, title, summary } = reportNote
-    return { task: { id, key, title, record_kind: 'knowledge' }, brief: summary, checklist: [], sources, related_tasks: [] }
+    return { task: { id, key, title, record_kind: 'knowledge', dri: 'caliper', dri_profile: profiles.caliper }, brief: summary, checklist: [], sources, related_tasks: [] }
   }
   if (/^\/tasks\/(?:234|T-234)\/activity$/.test(endpoint)) return page()
   if (endpoint === '/knowledge/areas') return { areas: workflow.areas }
@@ -246,14 +237,18 @@ export function previewRequest(path, method) {
   if (endpoint === '/personal-agents/access') return { available: false }
   if (endpoint === '/personal-agents/local-dris') return { local_dris: [] }
   if (endpoint === '/personal-agents/publishing-instructions') return { instructions: '', can_save: false }
+  if (endpoint === '/notifications/asks') return page(workflowProject || allProjects ? workflow.decisions.map(item => ({
+    ticket:item.key, ticket_title:item.title, question:item.note, id:23, kind:'decision', state:'open', at:item.at, sender:item.dri, sender_profile:item.dri_profile
+  })) : [])
   if (endpoint === '/notifications/open-count') return { count: workflow.decisions.length }
   if (endpoint === '/notifications/decisions') {
     return page(filters.get('state') === 'answered' ? [] : workflow.decisions)
   }
-  if (endpoint === '/notifications/inbox' && filters.get('state') === 'active') {
+  if (/^\/tasks\/(FLOW-6|11)\/decision\/23/.test(endpoint)) return {status:'open'}
+  if (['/notifications/inbox','/notifications/team-asks'].includes(endpoint) && ['active','open'].includes(filters.get('state'))) {
     const questions = (workflowProject || allProjects) && [null, 'question'].includes(filters.get('type'))
       ? workflow.decisions.map(item => ({
-        id: item.decision_request_id, key: `decision:${item.decision_request_id}`, kind: 'decision', type: 'question', at: item.at, item,
+        id: item.decision_request_id, key: `decision:${item.decision_request_id}`, demoExample: true, kind: "decision", state: "open", type: "question", at: item.at, item,
       })) : []
     return { ...page(questions), actionable_count: questions.length }
   }
