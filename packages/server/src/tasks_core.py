@@ -427,7 +427,8 @@ def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, st
         state_join=state_join,
         activity_fields=activity_fields, activity_join=activity_join,
         project_prefix=project_prefix, project_number=project_number, record_kind=record_kind,
-        dri=f"CASE WHEN {record_kind} = 'knowledge' THEN '' ELSE tasks.dri END",
+        # Work-only reads already exclude Knowledge. Keep the owner column indexable.
+        dri=f"CASE WHEN {record_kind} = 'knowledge' THEN '' ELSE tasks.dri END" if include_knowledge else "tasks.dri",
         record_scope="" if include_knowledge else f" AND {record_kind} = 'work'",
     )
 
