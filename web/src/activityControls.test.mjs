@@ -3502,6 +3502,31 @@ test('All projects shows combined owner status links and retains project labels 
   assert.doesNotMatch(markup, /Empty project|Worker reports to review|Load more reports for Avery/)
 })
 
+test('Team scopes Peer Asks to the selected projects and skips Watching and denied reads', () => {
+  const scopes = []
+  const viewer = { id: 'sam', name: 'Sam', kind: 'human' }
+  const render = props => renderToStaticMarkup(React.createElement(Reports, {
+    team: true, project: 'T', viewer, sharedRequests: { data: { items: [] } }, ...props,
+  }))
+  fixture.state = []
+  fixture.pages = {
+    '/reports': { data: { items: [] } },
+    '/reports/request-log': filters => {
+      scopes.push(filters)
+      return { data: { items: filters.project ? [] : [
+        { id: 'peer:1', phase: 'asked', source_key: 'T-1', request_key: 'T-2', request_title: 'Review the sample' },
+      ] } }
+    },
+  }
+  assert.doesNotMatch(render({}), /Peer Asks/)
+  const all = render({ projects: [{ prefix: 'T', title: 'Taskboard' }] })
+  assert.match(all, /Peer Asks.*href="#task-T-2".*Review the sample.*Taskboard/)
+  assert.doesNotMatch(render({ assigneeView: 'watching' }), /Peer Asks/)
+  fixture.pages['/reports'] = { error: { status: 403, message: 'Denied' } }
+  assert.doesNotMatch(render({}), /Peer Asks/)
+  assert.deepEqual(scopes, [{ project: 'T' }, { scope: 'all' }])
+})
+
 test('Reports retains its route filter while loading or showing an error', () => {
   function render(project, assigneeView, result) {
     fixture.state = [false]

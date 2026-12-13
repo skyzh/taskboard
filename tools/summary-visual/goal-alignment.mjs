@@ -33,12 +33,13 @@ async function checkByline(row, neighbor) {
   assert.ok(measurements.portraitDelta <= 2.5, `Goal avatar is off center: ${JSON.stringify(measurements)}`)
 }
 
-export async function checkGoalAlignment(page, base) {
+export async function checkGoalAlignment(page, base, checkColumns) {
   const url = new URL(base)
   const mount = url.pathname.replace(/\/$/, '')
   const listPath = `${mount}/api/v1/goals`
   const goalPath = `${listPath}/G-alignment`
   const imagePath = `${mount}/goal-alignment.png`
+  const activityRoute = candidate => candidate.pathname === `${mount}/api/v1/reports/goal-activity`
   const listRoute = candidate => candidate.pathname === listPath
   const goalRoute = candidate => candidate.pathname === goalPath
   const imageRoute = candidate => candidate.pathname === imagePath
@@ -60,6 +61,9 @@ export async function checkGoalAlignment(page, base) {
     actor: signedIn ? { id: 'Avery', kind: 'human', name: 'Avery' } : { id: null, kind: 'portal', name: 'Portal reader' },
     sign_in_available: true,
   } }))
+  await page.route(activityRoute, route => route.fulfill({ json: { items: [], recent_activity: [
+    { ...goal, kind: 'state', state: 'open', event_id: 27, at, actor: 'Avery' },
+  ] } }))
   await page.route(listRoute, route => route.fulfill({ json: { project: 'T', items: [
     { ...goal, latest_review: { at, event_id: 28, note: reviewNote } }, assessmentOnly,
   ] } }))
@@ -72,6 +76,7 @@ export async function checkGoalAlignment(page, base) {
   await page.route(imageRoute, route => route.fulfill({ contentType: 'image/png', body: avatar }))
   try {
     await page.goto(publicUrl)
+    if (checkColumns) await checkColumns()
     const rows = page.getByRole('list', { name: 'Goal outcomes' }).getByRole('listitem')
     const outcomeRow = rows.filter({ has: page.getByRole('link', { name: goal.title, exact: true }) })
     const assessmentRow = rows.filter({ has: page.getByRole('link', { name: assessmentOnly.title, exact: true }) })
@@ -100,7 +105,7 @@ export async function checkGoalAlignment(page, base) {
     signedIn = false
     await page.goto(publicUrl)
     await checkByline(outcomeRow.locator('.goal-list-meta').first(), 'strong')
-    await page.getByRole('link', { name: goal.title }).press('Enter')
+    await rows.getByRole('link', { name: goal.title }).press('Enter')
     await checkByline(page.locator('.goal-section[aria-label="Goal outcome"] > .event-meta'), 'strong')
     await checkByline(page.locator('.goal-final-outcome .event-meta'), 'time')
     const relationships = page.getByRole('region', { name: 'Relationships' })
@@ -110,6 +115,7 @@ export async function checkGoalAlignment(page, base) {
     assert.equal(await relationships.getByText('Confirm the linked work.').count(), 0)
   } finally {
     await page.unroute(sessionRoute)
+    await page.unroute(activityRoute)
     await page.unroute(listRoute)
     await page.unroute(goalRoute)
     await page.unroute(imageRoute)

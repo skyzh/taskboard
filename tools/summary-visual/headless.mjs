@@ -15,6 +15,61 @@ const viewports = {
   wide: { ...phone, viewport: { ...phone.viewport, width: 768 } },
 }
 
+async function checkTimelineTimes(page, base, layout) {
+  const now = Date.parse('2026-12-13T18:07:00Z')
+  const at = minutes => new Date(now - minutes * 60_000).toISOString()
+  await page.addInitScript(value => { Date.now = () => value }, now)
+  await page.route(url => url.pathname.endsWith('/api/v1/tasks'), route => route.fulfill({ json: {
+    items: [0, 6, 59, 1500].map((minutes, i) => ({
+      id: i + 1, key: 'T-' + (i + 1), title: 'Review the sample', state: 'in_progress', dri: 'Avery',
+      at: at(minutes), reported_progress: { at: at(minutes) },
+    })),
+  } }))
+  await page.route(url => url.pathname.endsWith('/api/v1/outcomes'), route => route.fulfill({ json: {
+    items: [{ id: 22, task_key: 'T-5', task_title: 'Check the sample', actor: 'Avery', action: 'done', at: at(8) }],
+  } }))
+  for (const path of ['/goals', '/schedules']) {
+    await page.route(url => url.pathname.endsWith('/api/v1' + path), route => route.fulfill({ json: { items: [] } }))
+  }
+  await page.goto(base + '#reports?project=T&view=home')
+  await page.getByLabel('Show stale').check()
+  const active = page.locator('.timeline-row[data-state="in_progress"]')
+  await active.nth(3).waitFor()
+  assert.match(await active.last().locator('.timeline-time').innerText(), /just now/)
+  const widths = layout === 'desktop' ? [1280, 1600, 800] : [320]
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 })
+    const done = page.locator('.timeline-row[data-state="history"]')
+    await done.waitFor()
+    await page.locator('.timeline').evaluate(async list => {
+      await Promise.all(list.getAnimations({ subtree: true }).map(animation => animation.finished))
+    })
+    const heights = await active.evaluateAll(rows => rows.map(row => row.offsetHeight))
+    if (width > 880) {
+      const height = await done.evaluate(row => row.offsetHeight)
+      assert.ok(heights.every(value => value === height), JSON.stringify({ width, heights, height }))
+      assert.equal((await page.locator('.timeline').boundingBox()).width, width - 64)
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.screenshot({ path: join(evidence, 'timeline-' + width + '.png'), scale: 'css' })
+  }
+}
+
+async function checkReportColumns(page, sidebar, layout) {
+  const panel = page.locator(sidebar)
+  await panel.getByRole('link').first().waitFor({ timeout: 5000 })
+  const main = await page.locator('.reports-layout > .reports-owners').boundingBox()
+  const side = await panel.boundingBox()
+  if (layout === 'desktop') {
+    assert.ok(side.x >= main.x + main.width && Math.abs(side.y - main.y) < 1, sidebar)
+  } else {
+    assert.ok(side.y >= main.y + main.height && Math.abs(side.x - main.x) < 1, sidebar)
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await panel.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: join(evidence, layout + sidebar + '.png'), scale: 'css' })
+}
+
 async function checkNavbarSearch(page, layout) {
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme })
@@ -86,6 +141,8 @@ for (const engine of [chromium, webkit]) {
         ])
         assert.ok(rendered.ok())
         await page.screenshot({ path: join(evidence, `${layout}.png`) })
+        await checkReportColumns(page, '.queued-asks', layout)
+        assert.equal(await page.locator('.request-summary-text').first().getAttribute('href'), '/tasks/tickets/T-4')
         if (layout === 'desktop') {
           const team = page.getByRole('navigation', { name: 'Reports views' }).getByRole('link', { name: 'Tasks', exact: true })
           const weight = () => team.locator('.navigation-label').evaluate(node => getComputedStyle(node).fontWeight)
@@ -94,8 +151,9 @@ for (const engine of [chromium, webkit]) {
           assert.equal(await weight(), resting, 'Hover should preserve navigation label weight')
         }
         if (layout === 'compact') await checkTableKeyboard(page)
-        await checkGoalAlignment(page, url)
+        await checkGoalAlignment(page, url, () => checkReportColumns(page, '.recent-goal-activity', layout))
         await checkNavbarSearch(page, layout)
+        if (layout !== 'wide') await checkTimelineTimes(page, url, layout)
       } finally {
         await page.close()
       }

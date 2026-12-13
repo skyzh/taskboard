@@ -728,7 +728,7 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
         <ReportRequests page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
           teamAsks={teamAsks} returnFocus={heading} assigneeControl={assigneeControl} />}
       <OtherProjectRequests count={otherProjectRequestCount} />
-      <ReportsLayout sidebar={watching || team ? null :
+      <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
         <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
