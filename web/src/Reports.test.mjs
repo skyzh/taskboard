@@ -436,9 +436,11 @@ test('Reports has no Team asks panel before the first response', () => {
 
 test('the trimmed Team keeps work and history links without repeating outcome rows', () => {
   const entries = [{ owner: 'Avery', tasks: [{ id: 1, title: 'Verify totals', state: 'in_progress' }],
+    goals: [{ goal_id: 1, state: 'open', kind: 'standing', summary: 'Review the totals' }],
     recent_outcomes: [{ task_id: 2, task_title: 'Finished export', id: 3, at: '2026-12-13T07:00:00Z' }] }]
   const html = renderToStaticMarkup(React.createElement(AssigneeReportList, { entries, trimmed: true, project: 'T' }))
   assert.match(html, /Verify totals.*All outcomes.*All tasks/)
+  assert.match(html, /View goals.*Review the totals/s)
   assert.doesNotMatch(html, /Recent outcomes|Finished export/)
 })
 
