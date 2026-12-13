@@ -35,15 +35,51 @@ class ControlAuditTest(unittest.TestCase):
 
     def command(self, *args, clock=EARLIER, status=0):
         argv = ["--db", str(self.database), *args]
-        errors = StringIO()
-        with patch("tasks_core.timestamp", return_value=clock), redirect_stdout(StringIO()), redirect_stderr(errors):
+        output, errors = StringIO(), StringIO()
+        with patch("tasks_core.timestamp", return_value=clock), redirect_stdout(output), redirect_stderr(errors):
             self.assertEqual(tasks_main(argv), status, errors.getvalue())
+        if status:
+            self.assertEqual(output.getvalue(), "")
+        return errors.getvalue()
 
     def events(self):
         with closing(sqlite3.connect(self.database)) as db:
             return db.execute(
                 "SELECT scope, actor, operation, record_type, record_id, at FROM audit_events ORDER BY id"
             ).fetchall()
+
+    def test_operator_commands_leave_missing_ledger_absent(self):
+        self.database = self.database.with_name("missing.sqlite3")
+        source = self.database.with_name("receipt.json")
+        source.write_text("{}", encoding="utf-8")
+        for args in (("register-project", "LAB", "Lab", "--dri", "Avery"),
+                     ("release-event", str(source)), ("notification-event", str(source))):
+            with self.subTest(args=args):
+                self.assertIn("Select an initialized task ledger.", self.command(*args, status=1))
+                self.assertFalse(self.database.exists())
+        source.write_text("{", encoding="utf-8")
+        self.assertIn("Expecting property name", self.command("release-event", str(source), status=1))
+        self.assertIn("Select an initialized task ledger.", self.command("notification-event", str(source), status=1))
+        self.assertFalse(self.database.exists())
+
+    def test_operator_preserves_ledger_permission_errors(self):
+        source = self.database.with_name("receipt.json")
+        source.write_text("{}", encoding="utf-8")
+        with patch("tasks_storage.open_sqlite", side_effect=PermissionError("Ledger access denied")):
+            for args in (("register-project", "LAB", "Lab", "--dri", "Avery"),
+                         ("release-event", str(source)), ("notification-event", str(source))):
+                self.assertEqual(self.command(*args, status=1), "tasks: Ledger access denied\n")
+
+    def test_sqlite_receipt_and_registration_schema_checks(self):
+        with self.db:
+            self.db.execute("ALTER TABLE task_steps RENAME TO saved_steps")
+        before = self.database.read_bytes()
+        source = self.database.with_name("receipt.json")
+        source.write_text("{}", encoding="utf-8")
+        for args in (("register-project", "LAB", "Lab", "--dri", "Avery"), ("release-event", str(source))):
+            self.assertIn("incompatible checklist schema", self.command(*args, status=1))
+        self.assertIn("before importing notifications", self.command("notification-event", str(source), status=1))
+        self.assertEqual(self.database.read_bytes(), before)
 
     def test_scheduler_rejects_a_missing_or_incompatible_checklist_without_writes(self):
         self.seed()

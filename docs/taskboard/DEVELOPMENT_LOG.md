@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 06:00–12:00 UTC · CLI Inbox.** After upgrading the CLI, follow the Goal action and exact run key shown after Done. Check the same selection with `tasks next` while the queue is unchanged. If an older service lacks `my-next`, use the web Inbox until the service and integration are updated.
 
+- **December 13, 06:00–12:00 UTC · Operator commands.** Keep existing project registration and receipt import commands on SQLite and PostgreSQL. They now share dispatch. Ledger setup, backup and legacy restore are unchanged. No migration is needed.
+
 - **December 13, 06:00–12:00 UTC · Protected main CI.** Keep the current writer running alone. The [optional extension job](../../tools/release/README.md#optional-protected-main-intake-in-the-extension-job) requires an explicit grant and a separately reviewed cursor handover. No migration or timer change.
 
 - **December 13, 06:00–12:00 UTC · Activity writes.** Upgrade the server before the CLI. After deployment, CLI and HTTP writers can omit Details for a short ordinary headline. Verify the headline in ticket Activity and check the [field formats](USING.md#field-formats) for plain notes and Checkpoints. Existing clients remain supported. No settings, schedules or stored entries need migration.

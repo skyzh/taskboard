@@ -3442,6 +3442,39 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn("choices", signed_rows[question])
         self.assertNotIn("has_choices", signed_rows[request])
 
+    def test_operator_registration_and_receipt_replay(self):
+        _, owner = self.login(self.app(), "Avery")
+        register = ("register-project", "LAB", "Fixture lab", "--dri")
+        with self.assertRaises(subprocess.CalledProcessError) as denied:
+            self.cli_in_process(*register, "NeverSignedIn")
+        self.assertEqual(denied.exception.stdout, "")
+        self.assertIn("already signed in", denied.exception.stderr)
+        first = self.cli_in_process(*register, owner)
+        self.assertEqual(self.cli_in_process(*register, owner), first)
+        message, settings = first.splitlines()
+        self.assertEqual(message, f"Registered project LAB · {owner} · Fixture lab")
+        self.assertEqual(json.loads(settings)["schedule"]["owner"], owner)
+
+        source = self.scratch / "receipt.json"
+        source.write_text("{}", encoding="utf-8")
+        for command in ("release-event", "notification-event"):
+            with self.subTest(command=command), self.assertRaises(subprocess.CalledProcessError) as failed:
+                self.cli_in_process(command, str(source))
+            self.assertEqual(failed.exception.returncode, 1)
+            self.assertEqual(failed.exception.stdout, "")
+            self.assertIn("receipt fields", failed.exception.stderr)
+
+        self.seed_ticket("Check release", dri=owner, step="Verify the receipt.")
+        source.write_text(json.dumps({
+            "release_id": "sample", "ticket": "T-1", "candidate": "a" * 64, "status": "released",
+            "active": "a" * 64, "at": "2026-11-21T07:42:00Z",
+        }), encoding="utf-8")
+        for _ in range(2):
+            self.assertEqual(self.cli_in_process("release-event", str(source)),
+                             '{"release_id": "sample", "ticket": "T-1", "status": "released", "release_number": 1}\n')
+        with closing(self.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM release_events").fetchone()[0], 1)
+
     def test_project_notification_log_uses_only_scoped_receipts(self):
         app = self.app(portal_reader=True)
         avery, avery_key = self.login(app, "Avery")
