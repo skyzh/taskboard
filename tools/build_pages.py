@@ -2,9 +2,8 @@
 
 import argparse
 from pathlib import Path
-from shutil import copyfile
 
-from check_summary_demo import CARD_ASSET, check, read_public_file
+from check_summary_demo import check, read_public_file
 
 HOMEPAGE_FILES = ("homepage.css", "sitemap.xml")
 SQUAD_AVATARS = ("prism", "gauge")
@@ -33,8 +32,7 @@ def build(demo, homepage, output):
         '<title>Taskboard</title><a href="../">Open Taskboard</a></html>',
         encoding="utf-8",
     )
-    (output / CARD_ASSET).parent.mkdir(parents=True, exist_ok=True)
-    copyfile(demo / CARD_ASSET, output / CARD_ASSET)
+    (output / "assets").mkdir()
     for name, data in portraits.items():
         (output / "assets" / f"squad-{name}.svg").write_bytes(data)
     (output / "index.html").write_bytes(home_index)
