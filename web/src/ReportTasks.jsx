@@ -142,6 +142,11 @@ function TimelineFilters({ rows, filters, setFilters }) {
           <InlineProfile name={name} kind={profile?.kind} avatarUrl={profile?.avatar_url} />
         </label>)}
     </Dropdown>
+    <button type="button" className="jump-to-now" onClick={() => {
+      const marker = document.getElementById('timeline-now')
+      marker?.focus({ preventScroll: true })
+      marker?.scrollIntoView({ block: 'center', behavior: 'instant' })
+    }}>Jump to now</button>
   </div>
 }
 

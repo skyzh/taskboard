@@ -130,12 +130,6 @@ export function BoardSectionViews({ reportTabs, current, child, reportsHref, pro
             aria-current={id === child ? 'page' : undefined}><NavigationLabel>{label}</NavigationLabel></NavigationLink>
         )
       })}
-      {current === 'reports' && child === 'home' && <button type="button" className="jump-to-now"
-        onClick={() => {
-          const marker = document.getElementById('timeline-now')
-          marker?.focus({ preventScroll: true })
-          marker?.scrollIntoView({ block: 'center', behavior: 'instant' })
-        }}>Jump to now</button>}
     </nav>
   )
 }
