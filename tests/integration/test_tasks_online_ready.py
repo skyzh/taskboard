@@ -140,10 +140,28 @@ class BareOnlineReplay(service.BackendTestCase):
     def service_gate(self):
         db = self.enterContext(closing(self.fixture.service.connect()))
         self.harness.gate = _delivery_gate(db, self.fixture.identity,
-                                           SimpleNamespace(board_wide=True, online_ready=None))
+                                           SimpleNamespace(board_wide=True, online_ready=self.trial))
         self.harness.gate.clock = lambda: self.fixture.now - self.harness.origin
 
+    def test_managed_expired_trial_returns_to_ordinary_delivery(self):
+        self.enable_bare_lane(expires=15)
+        self.service_gate()
+        self.enterContext(patch("taskboard_server.managed_ready.time", side_effect=lambda: self.fixture.now))
+        self.fixture.create()
+        self.waiting(0, 10, 20)
+        status, key = self.poll(30)
+        self.assertEqual(status, "accepted")
+        self.assertEqual(len(self.members(key)), 1)
+
+    def test_managed_restart_with_expired_trial(self):
+        self.enable_bare_lane(expires=-1)
+        self.enterContext(patch("taskboard_server.managed_ready.time", side_effect=lambda: self.fixture.now))
+        self.check_online_pickup()
+
     def test_managed_online_wake_records_real_presence_and_start(self):
+        self.check_online_pickup()
+
+    def check_online_pickup(self):
         self.service_gate()
         ready = self.fixture.create()
         self.waiting(0, 10, 20)
@@ -312,6 +330,8 @@ class BareOnlineReplay(service.BackendTestCase):
 
     def test_expiry_during_final_presence_read_waits_for_idle(self):
         self.enable_bare_lane(expires=31)
+        self.service_gate()
+        self.enterContext(patch("taskboard_server.managed_ready.time", side_effect=lambda: self.fixture.now))
         ready = self.fixture.create()
         self.set_goal()
         self.waiting(0, 10, 20)
