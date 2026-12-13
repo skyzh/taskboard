@@ -17,7 +17,8 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from postgres_fixture import disposable_schema
-from tasks_core import create_task_record, ensure_schema
+from tasks_core import create_task_record
+from tasks_service import prepare
 from tasks_storage import write
 from tools.checkout import ROOT
 
@@ -62,18 +63,18 @@ class MountedCliTest(unittest.TestCase):
         "test_ready_history_matches_cli_cursor_and_recipient":
             "Seeds historical wake members directly into a SQLite file.",
         "test_existing_ticket_survives_service_edit_and_stopped_server":
-            "Seeds a pre-service SQLite file and verifies its exact bytes after shutdown.",
+            "Seeds a migrated SQLite file and verifies its exact bytes after shutdown.",
     }
 
     def test_existing_ticket_survives_service_edit_and_stopped_server(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
             database = folder / "existing.sqlite3"
+            prepare(database, "https://fixture.invalid" + MOUNT, str(UUID(int=17)), initial_project=("T", "Tasks"))
             public_cert, key = certificate(folder)
             title, step = "Review the original export", "Compare the existing sample."
             with closing(sqlite3.connect(database)) as db, write(db):
                 db.row_factory = sqlite3.Row
-                ensure_schema(db)
                 create_task_record(db, Namespace(title=title, step=step, project="T", brief="",
                                                  dri="Avery", by="Avery"), [])
 
