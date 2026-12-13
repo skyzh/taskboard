@@ -48,7 +48,7 @@ async function checkTimelineTimes(page, base, layout) {
     if (width > 880) {
       const height = await done.evaluate(row => row.offsetHeight)
       assert.ok(heights.every(value => value === height), JSON.stringify({ width, heights, height }))
-      assert.equal((await page.locator('.timeline').boundingBox()).width, width - 64)
+      assert.equal((await page.locator('.timeline').boundingBox()).width, await page.evaluate(() => document.body.clientWidth - 64))
     }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.screenshot({ path: join(evidence, 'timeline-' + width + '.png'), scale: 'css' })
