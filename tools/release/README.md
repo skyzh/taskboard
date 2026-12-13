@@ -640,8 +640,13 @@ the owner's profile and the watcher's project access. Removing the grant
 stops intake, including writes that have yet to pass their transaction check.
 The server uses its local ledger identity. It has no personal Raft session.
 
-Require separate operator review before switching. Verify the deployed
-identity, Context access and protected checks. Set a rollback deadline.
+Require separate operator review before switching. The wrapper supplies its
+own Context response. Independently verify the deployed revision and board,
+the watcher identity and effective project access, the eligible owner, and the
+repository and workflow grant against the ledger and installed configuration.
+Confirm a scoped Activity read and protected check read. Record UTC and the
+results in a signed operator checkpoint without payloads or credentials.
+Verify the rollback watcher recognizes server receipts. Set a rollback deadline.
 Fence automatic restarts and drain the current writer before transferring
 its last committed cursor. Check the first natural cycle against the prior
 run, pending attempts and existing tickets. For rollback stop and drain the
