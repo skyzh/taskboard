@@ -155,16 +155,18 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
-The rollback build still targets `0017_tasknote_snapshots`. It can also
-read a ledger stamped `0018_attention_indexes` if the 0017 schema is intact,
-`attention_requests.request_key` accepts nullable text and both indexes match.
-The recipient index covers `(recipient, id)`. The unique request index covers
-`(task_id, sender, request_key)`. A missing or incompatible index stops
-startup before legacy preparation can recreate it.
+Revision `0018_attention_indexes` installs or adopts `attention_requests`
+on SQLite and PostgreSQL. It adds missing legacy columns without filling
+null request keys. The recipient index covers `(recipient, id)`. The unique
+request index covers `(task_id, sender, request_key)`. Multiple null keys
+for the same sender and task remain valid. A conflicting index definition
+aborts the upgrade. Correct the conflict on a disposable copy before retrying.
 
-Before deploying an 0018 writer, rehearse automatic startup, validate-only
-startup and explicit upgrade on a disposable copy. Confirm the 0018 receipt
-and existing requests with null keys survive. This build cannot install 0018.
+Before deploying 0018, rehearse automatic startup, validate-only startup
+and explicit upgrade on a disposable copy with the rollback build from
+[#1261](https://github.com/skyzh/taskboard/pull/1261). Its target remains
+`0017_tasknote_snapshots`. Confirm it recognizes and preserves the 0018
+receipt, both indexes, nullable text request keys and existing requests.
 Retain the pre-upgrade backup for older builds.
 
 Revision `0017_tasknote_snapshots` installs the ticket note snapshot table
