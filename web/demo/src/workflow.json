@@ -1703,7 +1703,21 @@
     "peer_relationships": [],
     "priority": "normal",
     "project": "FLOW",
-    "relationships": [],
+    "relationships": [
+      {
+        "can_edit": false,
+        "direction": "incoming",
+        "id": 1,
+        "kind": "contributes_to",
+        "target": {
+          "id": 15,
+          "key": "FLOW-10",
+          "record_kind": "ticket",
+          "title": "Verify Tasks links from Reports",
+          "url": "tickets/FLOW-10"
+        }
+      }
+    ],
     "reviews": {
       "items": [
         {
@@ -2624,7 +2638,21 @@
         ],
         "peer_relationships": [],
         "related_tasks": [],
-        "relationships": [],
+        "relationships": [
+          {
+            "can_edit": false,
+            "direction": "outgoing",
+            "id": 1,
+            "kind": "contributes_to",
+            "target": {
+              "id": 21,
+              "key": "FLOW-16",
+              "record_kind": "goal",
+              "title": "Keep the selected project when following Reports links",
+              "url": "tickets/FLOW-16?view=goal"
+            }
+          }
+        ],
         "sources": [],
         "tag_editable": false,
         "task": {
@@ -3885,7 +3913,13 @@
           "review_schedule": null,
           "schedule_editable": false,
           "stopping_criterion": "Stop when all ten saved Reports links preserve scope through Tasks, Back and reload.",
-          "tickets": []
+          "tickets": [
+            {
+              "id": 15,
+              "key": "FLOW-10",
+              "title": "Verify Tasks links from Reports"
+            }
+          ]
         },
         "goal_health": {
           "assessment": {
@@ -3909,7 +3943,21 @@
         "ownership_actions": [],
         "peer_relationships": [],
         "related_tasks": [],
-        "relationships": [],
+        "relationships": [
+          {
+            "can_edit": false,
+            "direction": "incoming",
+            "id": 1,
+            "kind": "contributes_to",
+            "target": {
+              "id": 15,
+              "key": "FLOW-10",
+              "record_kind": "ticket",
+              "title": "Verify Tasks links from Reports",
+              "url": "tickets/FLOW-10"
+            }
+          }
+        ],
         "routine_explore_paused": false,
         "sources": [],
         "tag_editable": false,
