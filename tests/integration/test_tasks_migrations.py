@@ -608,6 +608,93 @@ def replay_report_index_migration(test, board, restart, engine):
             restart(schema_startup=policy)
 
 
+def replay_wait_link_compatibility(test, board, restart, engine):
+    owner, _ = board.login(restart(), "Avery")
+    board.action(owner, "create-task", {"title": "Keep the link", "step": "Check the wait."})
+    for transition in ("start", "update", "update"):
+        board.action(owner, "advance-task", {"id": "T-1", "transition": transition, "note": "Check the link."})
+    with engine.begin() as connection:
+        ids = connection.exec_driver_sql("SELECT id FROM events WHERE task_id = 1 ORDER BY id LIMIT 4").scalars().all()
+        for number, event in ((101, ids[0]), (102, ids[3])):
+            connection.exec_driver_sql(
+                "INSERT INTO attention_requests (id, task_id, sender, recipient, reason, links, raised_at) "
+                f"VALUES ({number}, 1, 'Avery', 'Blake', 'Check', '[]', '2026-12-13T00:00:00Z')"
+            )
+            connection.exec_driver_sql(f"INSERT INTO attention_wait_links (request_id, event_id) VALUES ({number}, {event})")
+        connection.exec_driver_sql(f"UPDATE attention_wait_links SET ready_event_id = {ids[1]} WHERE request_id = 101")
+        connection.exec_driver_sql("DROP INDEX attention_wait_event")
+        connection.exec_driver_sql("ALTER TABLE attention_wait_links DROP COLUMN started_event_id")
+
+    def snapshot():
+        with engine.connect() as connection:
+            revision = connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar_one()
+            index = migrations.index_definition(connection, "attention_wait_links", "attention_wait_event")
+            rows = connection.exec_driver_sql("SELECT * FROM attention_wait_links ORDER BY request_id").all()
+            return revision, index, rows
+
+    legacy = snapshot()
+    prepare = tasks_service.prepare_attention_dependents
+
+    def interrupt(db):
+        prepare(db)
+        raise RuntimeError("Interrupted wait repair")
+
+    with patch.object(tasks_service, "prepare_attention_dependents", interrupt):
+        with test.assertRaisesRegex(RuntimeError, "Interrupted wait repair"):
+            restart()
+    test.assertEqual(snapshot(), legacy)
+    restart()
+    test.assertEqual(snapshot()[2], [(101, ids[0], ids[1], None), (102, ids[3], None, None)])
+    with engine.begin() as connection:
+        connection.exec_driver_sql(f"UPDATE attention_wait_links SET started_event_id = {ids[2]} WHERE request_id = 101")
+        connection.exec_driver_sql("DROP INDEX attention_wait_event")
+    missing = snapshot()
+    with test.assertRaisesRegex(ValueError, "attention_wait_event"):
+        restart(schema_startup="validate-only")
+    test.assertEqual(snapshot(), missing)
+    restart()
+    expected = snapshot()
+    test.assertEqual(expected[0], ATTENTION_INDEXES)
+    test.assertTrue(expected[1])
+    test.assertEqual(expected[2], [(101, *ids[:3]), (102, ids[3], None, None)])
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX attention_wait_event")
+        connection.exec_driver_sql("CREATE INDEX attention_wait_event ON attention_wait_links (ready_event_id)")
+    malformed = snapshot()
+    with test.assertRaisesRegex(ValueError, "attention_wait_event"):
+        restart(schema_operation="check")
+    test.assertEqual(snapshot(), malformed)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX attention_wait_event")
+    restart()
+    restart(schema_startup="validate-only")
+    test.assertEqual(snapshot(), expected)
+
+    # Simulate only the successor receipt. This build must never install it.
+    with engine.begin() as connection:
+        stamp(connection, migrations.ATTENTION_WAIT_LINKS)
+    successor = snapshot()
+    test.assertEqual(successor, (migrations.ATTENTION_WAIT_LINKS, *expected[1:]))
+    check_index(test, restart, engine, "attention_wait_event", [
+        "CREATE INDEX attention_wait_event ON attention_wait_links (ready_event_id)",
+        "CREATE UNIQUE INDEX attention_wait_event ON attention_wait_links (event_id)",
+        "CREATE INDEX attention_wait_event ON attention_wait_links (event_id) WHERE ready_event_id IS NULL",
+    ], table="attention_wait_links")
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], migrations.ATTENTION_WAIT_LINKS)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], migrations.ATTENTION_WAIT_LINKS)
+    test.assertEqual(snapshot(), successor)
+    owner, _ = board.login(restart(), "Avery")
+    test.assertEqual(board.action(owner, "task", query_string={"id": "T-1"})["task"]["title"], "Keep the link")
+
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE attention_wait_links DROP COLUMN started_event_id")
+    damaged = snapshot()
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "attention_wait_links"):
+            restart(schema_startup=policy)
+        test.assertEqual(snapshot(), damaged)
+
+
 def replay_attention_migration(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Keep the request", "step": "Check the reply."})
@@ -1373,6 +1460,13 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(tasknote_snapshots)").fetchall()), not versioned)
+
+    def test_sqlite_preserves_wait_links(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_wait_link_compatibility(self, self.board, restart, self.engine)
 
     def test_sqlite_upgrades_attention_requests(self):
         def restart(**options):

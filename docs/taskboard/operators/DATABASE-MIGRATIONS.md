@@ -155,6 +155,18 @@ startup, read the new relationship kinds and reject a receipt on the old
 two-kind schema. It can only create the original two kinds. Preserve the
 pre-upgrade backup for builds that reject the new revision.
 
+The rollback build still targets `0018_attention_indexes`. On 0018,
+validate-only startup and the configured schema check require the full,
+non-unique `attention_wait_event` index on `attention_wait_links (event_id)`.
+Automatic startup can restore a missing index and add a missing nullable
+`started_event_id`. A conflicting definition needs operator review.
+Rehearse the correction on a disposable copy and rerun the schema check.
+
+This build can reopen a ledger already stamped `0019_attention_wait_links`
+only after checking the preceding schema, request primary key, event and
+request references, column definitions and exact index. It preserves the
+receipt and rejects damage before wait-link repair. It cannot install 0019.
+
 Revision `0018_attention_indexes` installs or adopts `attention_requests`
 on SQLite and PostgreSQL. It adds missing legacy columns without filling
 null request keys. The recipient index covers `(recipient, id)`. The unique
