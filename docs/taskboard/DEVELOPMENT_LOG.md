@@ -12,6 +12,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 13, 00:00–06:00 UTC · Wait links.** Run the [schema check](operators/DATABASE-MIGRATIONS.md) before rollback. On revision 0018, automatic startup restores a missing event index. Verify existing request and event IDs after retry. The migration target remains 0018.
 
+- **December 13, 00:00–06:00 UTC · Reports welcome.** Read the three workflow examples and Goals guidance directly on Summary. Choose Configure this way to open the matching workflow in the selected project. The demo keeps its tour and setup links.
+
 - **December 13, 00:00–06:00 UTC · Reports preview.** Open Needs you to see pending requests. Progress pairs outcomes with next steps. Search All tasks and All goals by title or ID, then open Filters to narrow the list. Team shows one current task per person with more work under each name.
 
 - **December 13, 00:00–06:00 UTC · Reports scanning.** Read the first three questions, team rows, filters and recent goal activity directly. Peer Asks uses compact rows. Select a title to open the request, or use the checklist progress link to open its ticket.

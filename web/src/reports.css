@@ -186,7 +186,8 @@
   margin-inline-start: .35rem;
   vertical-align: middle;
 }
-.reports-welcome-actions { margin-block-start: .35rem; display: flex; flex-wrap: wrap; gap: .15rem .7rem; }
+.reports-welcome p { margin-block: .22rem .45rem; max-width: 65ch; }
+.reports-welcome-actions { display: flex; flex-wrap: wrap; gap: .15rem .7rem; }
 .reports-welcome-actions a {
   display: inline-flex;
   align-items: center;
@@ -195,6 +196,31 @@
   font-weight: var(--weight-emphasis);
 }
 .reports-welcome-actions button { min-height: 2.75rem; }
+.reports-welcome-workflows { margin-block-start: .55rem; }
+.reports-welcome-workflows h3 { font-size: 1rem; margin-block-end: .4rem; }
+.reports-welcome-goals { margin-block: .5rem; }
+.reports-welcome-goals h3 { font-size: .94rem; }
+.reports-welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .75rem;
+  margin-block: 0 .4rem;
+}
+.reports-welcome-steps > div {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: .55rem;
+}
+.reports-welcome-steps h4 { margin: 0; font-size: .94rem; }
+.reports-welcome-steps p { margin-block: .25rem 0; }
+.reports-welcome-configure { white-space: nowrap; }
+.reports-welcome-configure svg { vertical-align: -.1em; }
+@media (max-width: 44rem) {
+  .reports-welcome-steps { grid-template-columns: minmax(0, 1fr); }
+  .reports-welcome-goals {
+    border-block-start: 1px solid var(--line);
+    padding-block-start: .65rem;
+  }
+}
 .reports-welcome-actions .reports-welcome-primary {
   padding-inline: .65rem;
   border-radius: .35rem;
