@@ -267,8 +267,8 @@ export function AssigneeReport({ entry, trimmed, compact, revision, project, pro
     'data-shared-columns': Boolean(watchedTickets?.items.length && previewTasks.length) || undefined,
   }
   const goals = entry.goals || []
-  const previewGoals = trimmed ? [] : [...goals].sort(compareSummaryGoals).slice(0, 3)
-  const moreGoals = trimmed ? 0 : goals.length - previewGoals.length
+  const previewGoals = [...goals].sort(compareSummaryGoals).slice(0, 3)
+  const moreGoals = goals.length - previewGoals.length
   const goalsLink = goalsHref(project, null, { agent: owner, from: reportFilters?.view })
   const OwnerHeading = projectTitle ? 'h3' : 'h2'
   const WorkHeading = projectTitle ? 'h4' : 'h3'

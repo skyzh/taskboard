@@ -298,7 +298,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     await revision.clear()
   }
 
-  // Goals and outcomes now live on separate tabs. Exercise the persistent Team card instead.
+  // Team shows the goal preview on first load while outcomes stay on their own page.
   const title = 'Check the task ' + 'LongUnbrokenReference'.repeat(14)
   const task = page.locator('.report-task-summary .task-row-heading a').filter({ hasText: title })
   await page.route(reportsRoute, route => route.fulfill({ json: { items: [{
@@ -316,7 +316,8 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     emptyNeedsYou.release()
     await task.waitFor()
     await page.locator('.reports-needs-you').waitFor({ state: 'detached' })
-    assert.equal(await page.locator('.report-goals').count(), 0)
+    await page.locator('.report-goals').waitFor()
+    assert.ok((await page.locator('.report-goals').textContent()).includes(title))
     assert.equal(await page.getByText('Check the outcome').count(), 0)
     await task.focus()
     const taskLink = new URL(await task.getAttribute('href'), page.url())
