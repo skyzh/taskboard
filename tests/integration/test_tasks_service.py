@@ -6709,14 +6709,16 @@ class TasksServiceTest(BackendTestCase):
 
     def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
         from taskboard_server.migrations.merge_queue import CREATE_INDEX, CREATE_QUEUE
+        from taskboard_server.migrations.milestones import SCHEMA as MILESTONES
         from taskboard_server.migrations.settings import CREATE_SETTINGS
 
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute(CREATE_SETTINGS)
-            # Model a pre-registry ledger with its separate merge queue intact.
-            for statement in (*SCHEMA, CREATE_QUEUE, CREATE_INDEX):
+            # Include the original tables now installed separately from core startup.
+            for statement in (*SCHEMA, MILESTONES, CREATE_QUEUE, CREATE_INDEX):
                 db.execute(statement)
             db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Original task', 'Avery', '')")
+            db.execute("INSERT INTO milestones VALUES (1, 'Release', '[]')")
             db.executemany(
                 """
                 INSERT INTO events (id, task_id, action, actor, at, state, note, links)
@@ -6746,6 +6748,7 @@ class TasksServiceTest(BackendTestCase):
                 SELECT task_id, watcher, after_event, watch_mode, inbox_after_event FROM task_watches
             """).fetchall(), [(1, "Blake", 1, "summary_and_inbox", None)])
             self.assertEqual(db.execute("SELECT id, title, dri FROM tasks").fetchall(), [(1, "Original task", "Avery")])
+            self.assertEqual(db.execute("SELECT * FROM milestones").fetchall(), [(1, "Release", "[]")])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
         directory = self.call(viewer, "/api/v1/projects").get_json()
