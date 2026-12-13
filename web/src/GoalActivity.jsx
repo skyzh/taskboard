@@ -14,8 +14,8 @@ export default function GoalActivityEvidence({ goal }) {
       <div><dt>Last completed check</dt><dd>{goal.last_completed_at
         ? <ReportTime at={goal.last_completed_at} /> : 'None recorded'}</dd></div>
     </dl>
-    {goal.outcomes.length > 0 && <details>
-      <summary>Recent completed checks</summary>
+    {goal.outcomes.length > 0 && <>
+      <h3>Recent completed checks</h3>
       <ol className="goal-activity-outcomes" aria-label={`Check outcomes for ${goal.key}`} role="list">
         {goal.outcomes.map(outcome => <li key={outcome.id}>
           <BoardLink href={eventHref(outcome.id)}><ReportTime at={outcome.at} linked /></BoardLink>
@@ -25,6 +25,6 @@ export default function GoalActivityEvidence({ goal }) {
       {goal.completed_checks > goal.outcomes.length && <p className="report-note">
         Showing the latest {goal.outcomes.length} checks. <BoardLink href={taskHref(goal.key)}>View the original goal ticket</BoardLink>
       </p>}
-    </details>}
+    </>}
   </section>
 }

@@ -2560,14 +2560,15 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /href="#event-82-log">Recorded answer · Stop/)
     assert.match(markup, /Review · Pending.*Review · Missed.*<dt>Missed<\/dt>/)
     assert.match(markup, /aria-label="Load more reviews"/)
-    assert.match(markup, /href="#task-T-7".*Details for T-7.*Run the <strong>signed<\/strong> test\..*Tests passed\./)
-    assert.match(markup, /Details for T-8.*No description is available.*No signed outcome is available/)
+    assert.match(markup, /href="#task-T-7".*Linked test.*href="#task-T-8".*Linked follow-up/)
+    assert.match(markup, /Open graph/)
+    assert.doesNotMatch(markup, /<details|<summary|Ticket description|Latest signed outcome|Tests passed|Linked work dependencies/)
     assert.match(markup, /href="#task-T-6"[^>]*>.*Published sample/)
     assert.doesNotMatch(markup, /Edit Goal|Add relationship|Transfer Goal ownership|Edit schedule/)
     assert.match(markup, /<h2[^>]*>Relationships.*>Linked work<.*Final outcome.*<h2>Reviews.*<h2>Schedules.*<h2>Run history<\/h2>/)
     assert.match(markup, /aria-label="Nov 20, 2026, 0 goal runs"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-20">11\/20<\/time><strong>–<\/strong>/)
     assert.match(markup, /aria-label="Nov 21, 2026, 2 goal runs"[^>]*><span>[^<]+<\/span><time dateTime="2026-11-21">11\/21<\/time><strong>2<\/strong>/)
-    assert.match(markup, /Run details.*event-89-log/)
+    assert.match(markup, /Run history.*event-89-log/)
     assert.equal((markup.match(/Final Review · Completed/g) || []).length, 1)
 
     fixture.pages = { [reviewsPath]: { data: reviews, error: { status: 404, message: 'Not found' } } }

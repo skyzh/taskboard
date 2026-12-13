@@ -33,13 +33,13 @@ test('Goal run history counts Review and Advance by day with a single count for 
   assert.match(html, /aria-label="Review and Advance runs by day"/)
   assert.match(html, /aria-label="Apr 3, 2030, 3 goal runs"/)
   assert.match(html, /aria-label="Apr 4, 2030, 0 goal runs"/)
-  assert.match(html, /<summary>Run details<\/summary>/)
+  assert.doesNotMatch(html, /<details|<summary/)
   for (const label of ['Advance', 'Review', 'Advance with Review']) assert.ok(html.includes(`<h3>${label}</h3>`))
   const reviewOnly = renderToStaticMarkup(React.createElement(GoalRuns, {
     runs: [runs[1]], finished: true, hasReviewHistory: true,
   }))
   assert.match(reviewOnly, /aria-label="Apr 3, 2030, 1 goal run"/)
-  assert.match(reviewOnly, /<summary>Run details<\/summary>.*<h3>Review<\/h3>/)
+  assert.match(reviewOnly, /Run history.*<h3>Review<\/h3>/)
 })
 
 test('a combined run counts once on its start day even if it finishes the next day', () => {
