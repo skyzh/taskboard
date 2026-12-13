@@ -2049,7 +2049,8 @@ def source_row_key(source):
 
 def source_removal_blocker(task, source):
     if source.source_id is not None and task["state"] == "waiting":
-        github = event_context(task).get("external_wait", {}).get("github") or {}
+        wait = event_context(task).get("external_wait", {})
+        github = wait.get("github") or wait.get("github_ci") or {}
         if source.source_id == github.get("source_id"):
             return "Resolve or replace the active GitHub wait before removing its source."
     return None

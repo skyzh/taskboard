@@ -43,7 +43,23 @@ def _metadata_sources(db, configured, *, limit):
             filters.append("(tasks.project_prefix = ? AND SUBSTR(LOWER(sources.target), 1, ?) = ?)")
             args.extend((len(target), target))
     scope = " OR ".join(filters)
-    return db.execute(
+    # Keep ordinary rotation even when many owners are waiting. The combined
+    # list still shares the existing source and provider request budgets.
+    priority = db.execute(
+        f"""SELECT sources.*
+            FROM sources LEFT JOIN github_source_status AS status ON status.source_id = sources.id
+            WHERE sources.kind = 'github' AND EXISTS (
+                SELECT 1 FROM task_sources JOIN tasks ON tasks.id = task_sources.task_id
+                JOIN events AS current_wait ON current_wait.id = (
+                    SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {ledger.CURRENT_STATE_EVENT}
+                )
+                WHERE task_sources.source_id = sources.id AND ({scope}) AND current_wait.state = 'waiting'
+                  AND CAST(json_extract(current_wait.context, '$.external_wait.github_ci.source_id') AS TEXT)
+                      = CAST(sources.id AS TEXT)
+            )
+            ORDER BY COALESCE(status.attempted_at, ''), sources.id LIMIT 2""", args,
+    ).fetchall()
+    routine = db.execute(
         f"""SELECT sources.*
             FROM sources LEFT JOIN github_source_status AS status ON status.source_id = sources.id
             WHERE sources.kind = 'github' AND EXISTS (
@@ -53,6 +69,8 @@ def _metadata_sources(db, configured, *, limit):
             ORDER BY COALESCE(status.attempted_at, ''), sources.id LIMIT ?""",
         (*args, limit),
     ).fetchall()
+    chosen = {row["id"] for row in priority}
+    return (priority + [row for row in routine if row["id"] not in chosen])[:limit]
 
 
 def _deployment_candidates(db, project):
@@ -364,7 +382,7 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                 evidence = summary_checks if config["ci_mode"] == "summary" else checks
                 result["activity"] += deliver_ci(db, prefix, number, source["id"], item,
                                                  settings[number][extensions.EVENTS], config, checked_at,
-                                                 evidence, snapshot)
+                                                 evidence, snapshot, open_pull=bool(metadata and metadata["state"] == "open"))
             report_source_success(db, scope, set(selected.values()).intersection(current.values()),
                                   item, metadata, errors, update_status=project is None, scheduled=True,
                                   applied_revisions=applied_revisions)

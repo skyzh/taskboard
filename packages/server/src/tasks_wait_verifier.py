@@ -143,7 +143,9 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
     context = {"reviewed_wait": {"attempt_id": attempt_id, "verdict_event_id": result["event_id"]}}
     github = "github" in wait
     if github:
-        context["external_wait"] = {"actor": "GitHub", "github": saved["target"], "trigger": wait["trigger"]}
+        # Older watchers interpret any unfamiliar github event as a merge.
+        field = "github_ci" if wait["github"]["event"] == "ci-result" else "github"
+        context["external_wait"] = {"actor": "GitHub", field: saved["target"], "trigger": wait["trigger"]}
     on = "GitHub" if github else wait.get("external_actor")
     if change := wait.get("ticket_change"):
         target = saved["target"]

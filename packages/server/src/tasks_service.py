@@ -9703,16 +9703,25 @@ def create_app(
         wait = {field: text(value, field, maximum=160) for field in ("blocked_by", "external_actor") if field in value}
         if "github" in value:
             github = value["github"]
-            if not isinstance(github, dict) or github.keys() != {"pull", "event"}:
+            if not isinstance(github, dict):
+                raise RequestError("Provide the linked GitHub pull request URL and event.")
+            event = text(github, "event", maximum=10)
+            ci = event == "ci-result"
+            fields = {"pull", "event", "head_sha", "required_checks"} if ci else {"pull", "event"}
+            if github.keys() != fields:
                 raise RequestError("Provide the linked GitHub pull request URL and event.")
             try:
                 _, pull = linked_source(text(github, "pull", maximum=400))
             except ValueError as error:
                 raise RequestError(str(error)) from error
-            event = text(github, "event", maximum=10)
-            if pull.rsplit("/", 2)[-2] != "pull" or event not in ("merged", "next-event"):
-                raise RequestError("Choose a GitHub pull request with event merged or next-event.")
+            if pull.rsplit("/", 2)[-2] != "pull" or event not in ("merged", "next-event", "ci-result"):
+                raise RequestError("Choose a GitHub pull request with event merged, next-event or ci-result.")
             wait["github"] = {"pull": pull, "event": event}
+            if ci:
+                head = text(github, "head_sha", maximum=40)
+                if not extensions.COMMIT.fullmatch(head) or not value.get("recheck_at"):
+                    raise RequestError("Pin the full reviewed GitHub head SHA and a timed recheck.")
+                wait["github"].update(head_sha=head, required_checks=github["required_checks"])
         if "ticket_change" in value:
             change = value["ticket_change"]
             if not isinstance(change, dict) or change.keys() != {"ticket", "condition"}:
@@ -9735,8 +9744,8 @@ def create_app(
                 raise RequestError("Supply the checklist position with its expected label.")
             wait["blocked_by_step_label"] = text(value, "blocked_by_step_label", maximum=240)
         if "recheck_at" in value:
-            if "external_actor" not in wait:
-                raise RequestError("Use a dated recheck only for an explicit external wait.")
+            if "external_actor" not in wait and wait.get("github", {}).get("event") != "ci-result":
+                raise RequestError("Use a dated recheck only for an explicit external wait or CI result.")
             try:
                 wait["recheck_at"] = ledger.defer_time(text(value, "recheck_at", maximum=32))["defer_until"]
             except ValueError as error:
@@ -9755,6 +9764,14 @@ def create_app(
             repository = github["pull"].removeprefix("https://github.com/").rsplit("/pull/", 1)[0]
             if ring1.private(connection, project) or rule is None or rule.repository != repository:
                 raise RequestError("GitHub events are unavailable for this project and pull request repository.", 409)
+            if github["event"] == "ci-result":
+                try:
+                    required = extensions.parse_checks(github["required_checks"])
+                except ValueError as error:
+                    raise RequestError(str(error)) from error
+                mode = watcher_config.read(connection, project)["settings"]["ci_mode"]
+                if not required or set(required) != set(rule.tracked_checks) or mode != "summary":
+                    raise RequestError("Match the complete configured GitHub CI summary check list.", 409)
             if rule.merge is None and (github["event"] == "merged" or not (rule.activity or rule.ci_jobs is not None)):
                 raise RequestError("Configure an eligible GitHub event for this trigger first.", 409)
         reference = wait.get("blocked_by") or wait.get("ticket_change", {}).get("ticket")
