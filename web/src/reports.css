@@ -879,11 +879,13 @@
   color: var(--muted);
 }
 .timeline-stale button:hover { color: var(--ink); }
-.timeline-filters > label, .timeline-stale label { display: flex; gap: .4rem; align-items: center; min-height: 2.75rem; }
+.timeline-toggles { display: flex; flex-wrap: wrap; column-gap: inherit; }
+.timeline-toggles label { display: flex; gap: .4rem; align-items: center; min-height: 2.75rem; }
 .jump-to-now { margin-inline-start: auto; min-height: 2.75rem; font-size: .85rem; }
 .ongoing:not(:has(#timeline-now)) .jump-to-now { display: none; }
 @media (max-width: 36rem) {
   .timeline-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .5rem; }
+  .timeline-toggles { grid-column: 1 / -1; justify-content: space-between; }
   .timeline-filters .queue-status-trigger { justify-self: start; font-size: .8rem; }
 }
 .timeline-now { color: var(--green); font-weight: var(--weight-emphasis); text-align: end; padding-block: .25rem; }

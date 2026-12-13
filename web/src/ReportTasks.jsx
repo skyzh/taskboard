@@ -131,14 +131,16 @@ function TimelineFilters({ rows, filters, setFilters }) {
     setFilters({ ...filters, owners })
   }
   return <div className="timeline-filters">
-    <label><input type="checkbox" checked={filters.history}
-      onChange={event => setFilters({ ...filters, history: event.target.checked })} /> Show history</label>
-    <div className="timeline-stale">
-      <label><input type="checkbox" checked={filters.stale}
-        onChange={event => setFilters({ ...filters, stale: event.target.checked })} /> Show stale</label>
-      <ButtonTooltip content="Stale tickets have been Ready for 3 hours or more, or are In progress with the latest report at least 1 hour old. Unknown times stay visible.">
-        <button type="button" aria-label="What counts as stale?"><Info size={16} aria-hidden="true" /></button>
-      </ButtonTooltip>
+    <div className="timeline-toggles">
+      <label><input type="checkbox" checked={filters.history}
+        onChange={event => setFilters({ ...filters, history: event.target.checked })} /> Show history</label>
+      <div className="timeline-stale">
+        <label><input type="checkbox" checked={filters.stale}
+          onChange={event => setFilters({ ...filters, stale: event.target.checked })} /> Show stale</label>
+        <ButtonTooltip content="Stale tickets have been Ready for 3 hours or more, or are In progress with the latest report at least 1 hour old. Unknown times stay visible.">
+          <button type="button" aria-label="What counts as stale?"><Info size={16} aria-hidden="true" /></button>
+        </ButtonTooltip>
+      </div>
     </div>
     <Dropdown label="People and agents" summary={owners.length || 'All'}>
       <button type="button" aria-pressed={!owners.length} onClick={() => select([])}>All</button>
