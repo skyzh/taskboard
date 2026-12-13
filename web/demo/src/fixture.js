@@ -250,6 +250,13 @@ export function previewRequest(path, method) {
   if (endpoint === '/notifications/decisions') {
     return page(filters.get('state') === 'answered' ? [] : workflow.decisions)
   }
+  if (endpoint === '/notifications/inbox' && filters.get('state') === 'active') {
+    const questions = (workflowProject || allProjects) && [null, 'question'].includes(filters.get('type'))
+      ? workflow.decisions.map(item => ({
+        id: item.decision_request_id, key: `decision:${item.decision_request_id}`, kind: 'decision', type: 'question', at: item.at, item,
+      })) : []
+    return { ...page(questions), actionable_count: questions.length }
+  }
   if (endpoint === '/notifications/needs-you') return page(workflowProject || allProjects ? workflow.needs_you : [])
   if (endpoint === '/notifications/work') return { items: [] }
   if (endpoint === '/notifications/preferences') return { task_creations: false }

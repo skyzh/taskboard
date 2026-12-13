@@ -89,8 +89,9 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     }
   }
 
-  const needsResponse = { json: { items: [{ id: 'request:1', kind: 'request', intent: 'fyi', ticket: 'T-1',
-    title: 'A delayed report' }], next_cursor: null } }
+  const needsResponse = { json: { items: [{ id: 1, key: 'request:1', kind: 'request', type: 'question',
+    item: { task_id: 1, task_key: 'T-1', sender: 'Avery', reason: 'A delayed report' } }], actionable_count: 1, next_cursor: null } }
+  const holdQuestions = response => holdResponse(page, '/notifications/inbox', response, { type: 'question' })
   const reportsRoute = url => url.pathname.endsWith('/api/v1/reports')
   const linksRoute = url => url.pathname.endsWith('/api/v1/projects/T/links')
   const projectLinks = page.getByRole('navigation', { name: 'Project links' })
@@ -100,7 +101,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   await page.route(linksRoute, route => route.fulfill({
     json: { links: [{ kind: 'github', name: 'Sample', url: 'https://github.com/example/sample' }] },
   }))
-  const needsYou = await holdResponse(page, '/notifications/needs-you', needsResponse)
+  const needsYou = await holdQuestions(needsResponse)
   try {
     const reportLoaded = page.waitForResponse(response => reportsRoute(new URL(response.url())) && response.ok())
     const linksLoaded = page.waitForResponse(response => linksRoute(new URL(response.url())) && response.ok())
@@ -125,7 +126,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   const noAccess = { status: 403, json: { error: 'Access changed' } }
   const activeSummary = await holdResponse(page, '/reports', noAccess, { view: 'active' })
   const allSummary = await holdResponse(page, '/reports', noAccess, { view: 'all' })
-  const needsRoute = url => url.pathname.endsWith('/api/v1/notifications/needs-you')
+  const needsRoute = url => url.pathname.endsWith('/api/v1/notifications/inbox') && url.searchParams.get('type') === 'question'
   await page.route(needsRoute, route => route.fulfill(needsResponse))
   try {
     const personalRow = page.getByRole('link', { name: /A delayed report/ })
@@ -259,7 +260,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     recent_outcomes: [{ id: 1, action: 'done', task_id: 1, task_key: 'T-1', task_title: 'Check the outcome',
       at: '2026-11-30T18:00:00Z' }],
   }], next_cursor: null } }))
-  const emptyNeedsYou = await holdResponse(page, '/notifications/needs-you', { json: { items: [], next_cursor: null } })
+  const emptyNeedsYou = await holdQuestions({ json: { items: [], next_cursor: null } })
   try {
     await visit(reports)
     await emptyNeedsYou.received
@@ -293,7 +294,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   await page.route(revisionRoute, route => route.fulfill({ json: { revision: revisionValue } }))
   // Changing the initial revision after the route settles mirrors a later board write.
   for (const status of [403, 500]) {
-    const rejected = await holdResponse(page, '/notifications/needs-you', { status, json: {} })
+    const rejected = await holdQuestions({ status, json: {} })
     try {
       const confirmed = page.waitForResponse(response => revisionRoute(new URL(response.url())) && response.ok())
       await visit(reports)
@@ -305,7 +306,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       await rejected.clear()
     }
 
-    const retry = await holdResponse(page, '/notifications/needs-you', { json: { items: [], next_cursor: null } })
+    const retry = await holdQuestions({ json: { items: [], next_cursor: null } })
     try {
       const before = await goal.boundingBox()
       revisionValue += '-next'
@@ -314,7 +315,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       assert.equal(await goal.count(), 1, 'The shown Reports card must stay mounted during a retry')
       await checkStableControl(goal, before)
       const recovered = page.waitForResponse(response =>
-        new URL(response.url()).pathname.endsWith('/api/v1/notifications/needs-you') && response.ok())
+        needsRoute(new URL(response.url())) && response.ok())
       retry.release()
       await recovered
       await page.locator('.reports-needs-you').waitFor({ state: 'detached' })
