@@ -102,8 +102,6 @@
   font-weight: var(--weight-emphasis);
 }
 .reports-needs-you li > a:is(:hover, :focus-visible) .needs-you-task { color: var(--green); }
-.team-ask-preview { display: grid; min-inline-size: 0; }
-.team-ask-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .needs-you-action {
   display: flex;
   justify-content: flex-end;

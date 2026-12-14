@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
@@ -458,6 +459,53 @@ export function useReportPreview(project, revision, enabled, cacheScope) {
     { limit: 100, loadAll: true, keepErrorWhilePending: true, cacheScope })
 }
 
+function RequestList({ id, heading, title, count, inbox, status, children }) {
+  const key = `taskboard.reports.${id}.collapsed`
+  const [expanded, setExpanded] = useState(() => {
+    try {
+      return window.localStorage.getItem(key) !== 'true'
+    } catch {
+      return true
+    }
+  })
+  function toggle() {
+    setExpanded(!expanded)
+    try {
+      window.localStorage.setItem(key, String(expanded))
+    } catch {
+      // Keep the current view usable when preferences cannot be saved.
+    }
+  }
+  return <>
+    <div className="request-brief-heading">
+      <h2 id={id} ref={heading} tabIndex={-1}>
+        <button type="button" aria-expanded={expanded} aria-controls={id + '-list'} onClick={toggle}>
+          <ChevronRight aria-hidden="true" size={16} />
+          {title} · {count}
+        </button>
+      </h2>
+      <BoardLink href={inbox}>View all in Inbox</BoardLink>
+    </div>
+    {status}
+    <ul id={id + '-list'} hidden={!expanded} role="list">{children}</ul>
+  </>
+}
+
+function RequestRow({ href, title, ticket, kind, choices, priority, requester, profile, at }) {
+  return <li>
+    <BoardLink href={href}>
+      <span className="needs-you-task"><MarkdownInline text={title} links={false} /></span>
+      <span className="needs-you-action">
+        <RequestKind kind={kind} hasChoices={choices} />
+        <PriorityCue priority={priority} />
+        <RequestParticipant identity={requester} profile={profile} />
+        <span className="ticket-id">{ticket}</span>
+        {at && <span className="needs-you-age"><ReportTime at={at} linked /></span>}
+      </span>
+    </BoardLink>
+  </li>
+}
+
 export function ReportRequests({ page, project, revision, teamAsks, returnFocus, assigneeControl }) {
   const focus = useRef(null)
   const { heading, retry } = useSectionRetry(page, returnFocus || focus)
@@ -465,26 +513,13 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
   return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
     {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
     {items?.length > 0 && <section className="request-brief reports-needs-you" aria-labelledby="report-question-title">
-      <div className="request-brief-heading">
-        <h2 id="report-question-title" ref={heading} tabIndex={-1}>
-          Needs you · {items.length}
-        </h2>
-        <BoardLink href={projectHref('#inbox', project || 'all')}>View all in Inbox</BoardLink>
-      </div>
-      <ul role="list">{items.map(item => (
-        <li key={item.id}>
-          <BoardLink href={needsYouHref(item, project)}>
-            <span className="needs-you-task"><MarkdownInline text={item.detail || item.title} links={false} /></span>
-            <span className="needs-you-action">
-              <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
-              <PriorityCue priority={item.effective_priority} />
-              <RequestParticipant identity={item.requester} profile={item.requester_profile} />
-              <span className="ticket-id">{item.ticket}</span>
-              {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
-            </span>
-          </BoardLink>
-        </li>
-      ))}</ul>
+      <RequestList id="report-question-title" heading={heading} title="Needs you" count={items.length}
+        inbox={projectHref('#inbox', project || 'all')}>
+        {items.map(item => <RequestRow key={item.id} href={needsYouHref(item, project)}
+          title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
+          choices={item.has_choices} priority={item.effective_priority}
+          requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
+      </RequestList>
     </section>}
     {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl || focus} />}
   </div>
@@ -584,7 +619,7 @@ class TeamAsksPanel extends React.Component {
 
   render() {
     if (this.props.hidden) return null
-    return <section ref={this.section} className="reports-needs-you" aria-labelledby="reports-team-asks-title">
+    return <section ref={this.section} className="request-brief reports-needs-you" aria-labelledby="reports-team-asks-title">
       {this.props.children}
     </section>
   }
@@ -599,33 +634,19 @@ function TeamAsksSection({ project, revision, returnFocus }) {
   const populated = items?.length > 0
 
   return <TeamAsksPanel hidden={!populated && !failure} returnFocus={returnFocus}>
-    <div className="needs-you-heading">
+    {populated ? <RequestList id="reports-team-asks-title" heading={heading} title="Team asks"
+      count={page.data.actionable_count ?? items.length}
+      inbox={projectHref('#inbox?type=question&audience=team', project || 'all')}
+      status={failure && <RetainedReadStatus message="Couldn’t refresh Team asks." failed
+        pending={page.pending} retry={retry} />}>
+      {items.map(({ item, effective_priority: priority }) => <RequestRow key={item.id}
+        href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}
+        title={item.task_title} ticket={item.task_key} kind="ask" choices={item.choices?.length > 0}
+        priority={priority} requester={item.sender} profile={item.sender_profile} at={item.raised_at} />)}
+    </RequestList> : <>
       <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
-      <BoardLink href={projectHref('#inbox?type=question&audience=team', project || 'all')}>View team asks</BoardLink>
-      {populated && <RetainedReadStatus message="Couldn’t refresh Team asks." failed={Boolean(failure)}
-        pending={page.pending} retry={retry}>
-        {Number.isInteger(page.data?.actionable_count) && `${page.data.actionable_count} open`}
-      </RetainedReadStatus>}
-    </div>
-    {populated && <ul role="list">
-      {items.map(({ item, effective_priority: priority }) => <li key={item.id}>
-        <BoardLink href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}>
-          <span className="team-ask-preview">
-            <span className="needs-you-task">
-              <span className="ticket-id">{item.task_key}</span> <MarkdownInline text={item.task_title} links={false} />
-            </span>
-            <span className="team-ask-prompt"><MarkdownInline text={item.reason} links={false} /></span>
-          </span>
-          <span className="needs-you-action">
-            <RequestKind kind="ask" hasChoices={item.choices?.length > 0} />
-            <PriorityCue priority={priority} />
-            <RequestParticipant identity={item.sender} profile={item.sender_profile} />
-            <span className="needs-you-age"><ReportTime at={item.raised_at} linked /></span>
-          </span>
-        </BoardLink>
-      </li>)}
-    </ul>}
-    {!populated && <ResourceStatus resource={{ ...page, retry }} label="team asks" />}
+      <ResourceStatus resource={{ ...page, retry }} label="team asks" />
+    </>}
   </TeamAsksPanel>
 }
 
