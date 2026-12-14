@@ -146,7 +146,7 @@ own receipt, even when two Reviews fall on the same Pacific day.
 
 A goal ticket holds both Explore and scheduled Review. Explore is work on the goal. Review can be due at the saved time while the ticket is parked. An Explore receipt leaves Review available. Complete each offered occurrence separately from signed Inbox or the goal ticket. Use the project's Goal review prompt and record Review findings, evidence, and the next action in the goal ticket's Activity or Report.
 
-Scheduled Advance uses the project's **Goal advance** prompt. Scheduled Review uses **Goal review**. **Advance with Review** shows both prompts and records one outcome for the exact run, including the Review assessment. A project manager can edit the prompts independently in **Settings → Agent prompts**.
+Scheduled Advance uses the project's **Goal advance** prompt. Scheduled Review uses **Goal review**. **Advance with Review** shows both prompts and records one outcome for the exact run, including the Review assessment. If another combined slot falls due, it keeps its own run key. Finish the oldest open run on that schedule before starting the next. A final Review still ends the schedule. A project manager can edit the prompts independently in **Settings → Agent prompts**.
 
 Before recording an Advance, Review, or combined outcome, search for each actionable follow-up or fix. Reuse an existing ticket or create one with an owner, evidence, and next action. Link it from the Goal and cite it in the outcome. When there are no actionable findings, record the outcome without creating a ticket.
 

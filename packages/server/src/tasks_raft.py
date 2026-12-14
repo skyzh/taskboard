@@ -295,7 +295,8 @@ _ACTIONS = {
     }, {
         "ticket": "Canonical Goal ticket. Supply one Goal reference.",
         "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
-        "schedule_id": "Exact schedule ID from goal-outcome. Omit to create a new schedule.",
+        "schedule_id": "Exact ID to edit. Omit to reuse an identical schedule or create one.",
+        "request_key": "Reuse a key for retries. Use a new key for a distinct schedule with identical settings.",
         "local_time": "HH:MM for a daily schedule.",
         "cadence_hours": "Whole positive hours for an interval schedule.",
         "anchor_at": "Interval anchor timestamp with a UTC offset and whole seconds.",

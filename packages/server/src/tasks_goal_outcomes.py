@@ -650,11 +650,27 @@ def review_start_boundary(schedule, due):
     return min(bounds) if bounds else None
 
 
-def save_schedule(db, goal_id, schedule_id, config, now):
+def save_schedule(db, goal_id, schedule_id, config, now, *, request_key=None, reuse=False):
     fields = ("action", "state", "cadence", "time_zone", "local_time", "cadence_hours", "anchor_at", "stop_after", "prompt")
     values = tuple(config[field] for field in fields)
     if schedule_id is None:
-        schedule_id = "S-" + uuid4().hex
+        # The board writer serializes this lookup and insert on both databases.
+        if request_key is not None:
+            identity = json.dumps([goal_id, request_key]).encode()
+            schedule_id = "S-" + sha256(identity).hexdigest()[:32]
+            saved = db.execute("SELECT * FROM goal_outcome_schedules WHERE schedule_id = ?", (schedule_id,)).fetchone()
+            if saved is not None:
+                if tuple(saved[field] for field in fields) != values:
+                    raise ValueError("This schedule request key already identifies a different schedule.")
+                return schedule_id, False
+        else:
+            if reuse:
+                for saved in db.execute("""
+                    SELECT * FROM goal_outcome_schedules WHERE goal_id = ? AND legacy = 0 ORDER BY schedule_id
+                """, (goal_id,)):
+                    if tuple(saved[field] for field in fields) == values:
+                        return saved["schedule_id"], False
+            schedule_id = "S-" + uuid4().hex
         db.execute("""
             INSERT INTO goal_outcome_schedules (schedule_id, goal_id, action, state, cadence, time_zone,
                                                local_time, cadence_hours, anchor_at, stop_after, prompt, resumed_at)
@@ -696,14 +712,7 @@ def record_due(db, as_of, *, recorded_at, project=None):
     schedules = db.execute(f"""
         SELECT schedule.*, goal.project, setup.value AS work_setup, (
             SELECT MAX(run.due_at) FROM goal_outcome_runs AS run WHERE run.schedule_id = schedule.schedule_id
-        ) AS last_due_at, (
-            SELECT MAX(run.completed_at) FROM goal_outcome_runs AS run
-            WHERE run.schedule_id = schedule.schedule_id AND run.includes_advance = 1
-        ) AS last_combined_completion, EXISTS (
-            SELECT 1 FROM goal_outcome_runs AS run
-            WHERE run.schedule_id = schedule.schedule_id AND run.includes_advance = 1
-              AND run.completed_at IS NULL AND run.missed_at IS NULL
-        ) AS combined_pending
+        ) AS last_due_at
         FROM goal_outcome_schedules AS schedule JOIN goal_outcomes AS goal ON goal.goal_id = schedule.goal_id
         LEFT JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
         WHERE goal.state = 'open' AND schedule.state = 'active' AND schedule.legacy = 0 {scope}
@@ -713,9 +722,9 @@ def record_due(db, as_of, *, recorded_at, project=None):
     for schedule in schedules:
         schedule_id = schedule["schedule_id"]
         goal_id = schedule["goal_id"]
-        # Do not backfill slots skipped while a combined run was awaiting completion.
+        # Completion time can be later than several scheduled slots. Advance by due time.
         start = max(utc(value) for value in (
-            schedule["resumed_at"], schedule["last_due_at"], schedule["last_combined_completion"],
+            schedule["resumed_at"], schedule["last_due_at"],
         ) if value is not None)
         stop_after = utc(schedule["stop_after"]) if schedule["stop_after"] is not None else None
         setup = json.loads(schedule["work_setup"]) if schedule["work_setup"] is not None else {}
@@ -725,8 +734,6 @@ def record_due(db, as_of, *, recorded_at, project=None):
         )
         move = moved_slot(db, schedule_id)
         due = move["target"] if move else next_at(schedule, start)
-        if schedule["combined_pending"]:
-            due = None
         while due is not None and utc(due) <= as_of and (stop_after is None or utc(due) < stop_after):
             if includes_advance and stop_after is not None and stop_after <= as_of:
                 break
@@ -744,8 +751,6 @@ def record_due(db, as_of, *, recorded_at, project=None):
             issue_run(db, schedule, key, action, due, recorded_at, includes_advance=includes_advance,
                       replaced_through=start)
             issued.append({"project": schedule["project"], "goal_id": goal_id, "key": key})
-            if includes_advance:
-                break
             due = next_at(schedule, start)
         if stop_after is not None and stop_after <= as_of:
             due = utc_text(stop_after)
@@ -760,7 +765,8 @@ def issue_run(db, schedule, key, action, due, recorded_at, *, includes_advance=F
     db.execute("""
         UPDATE goal_outcome_runs SET missed_at = ?
         WHERE schedule_id = ? AND due_at < ? AND completed_at IS NULL AND missed_at IS NULL
-    """, (recorded_at, schedule["schedule_id"], due))
+          AND (includes_advance = 0 OR ?)
+    """, (recorded_at, schedule["schedule_id"], due, key.startswith("final-review:")))
     start_before = None
     if includes_advance:
         start_before = utc_text(utc(schedule["stop_after"])) if schedule["stop_after"] is not None else None
@@ -773,9 +779,18 @@ def issue_run(db, schedule, key, action, due, recorded_at, *, includes_advance=F
     """, (schedule["goal_id"], key, schedule["schedule_id"], action, due, start_before, int(includes_advance)))
 
 
+# A later slot has its own receipt but cannot overtake unfinished combined work.
+EARLIER_COMBINED = """EXISTS (
+    SELECT 1 FROM goal_outcome_runs AS prior
+    WHERE prior.goal_id = run.goal_id AND prior.schedule_id = run.schedule_id AND prior.due_at < run.due_at
+      AND prior.includes_advance = 1 AND prior.completed_at IS NULL AND prior.missed_at IS NULL
+)"""
+
+
 def _typed_run(db, goal_id, key):
-    run = db.execute("""
-        SELECT run.*, schedule.state AS schedule_state FROM goal_outcome_runs AS run
+    run = db.execute(f"""
+        SELECT run.*, schedule.state AS schedule_state, {EARLIER_COMBINED} AS blocked_by_prior
+        FROM goal_outcome_runs AS run
         JOIN goal_outcome_schedules AS schedule
           ON schedule.goal_id = run.goal_id AND schedule.schedule_id = run.schedule_id
         WHERE run.goal_id = ? AND run.key = ? AND schedule.legacy = 0 AND run.due_at IS NOT NULL
@@ -856,6 +871,8 @@ def record_run_transition(db, goal, key, stage, at, note, details, links, *, ass
     if (goal["state"] != "open" or run["missed_at"] is not None or run["completed_at"] is not None
             or run["due_at"] > at):
         raise ValueError("This goal run is no longer actionable.")
+    if run["blocked_by_prior"]:
+        raise ValueError("Complete the earlier combined Review and Advance on this schedule first.")
     if stage == "start" and run["schedule_state"] != "active" and not key.startswith("final-review:"):
         raise ValueError("The schedule no longer offers this goal run.")
     if stage == "start" and run["action"] == "review" and not key.startswith("final-review:"):
@@ -1025,6 +1042,7 @@ def actionable_runs(db, owner, *, project, principal, at, delivery=False):
         JOIN tasks AS anchor ON anchor.id = goal.legacy_task_id AND anchor.project_prefix = goal.project
         WHERE goal.owner = ? AND goal.state = 'open' AND schedule.legacy = 0
           AND run.due_at <= ? AND run.completed_at IS NULL AND run.missed_at IS NULL
+          AND NOT {EARLIER_COMBINED}
           AND (schedule.state = 'active' OR run.key LIKE 'final-review:%')
           AND {" AND ".join(filters)}
         ORDER BY run.action <> 'review', run.due_at, run.key

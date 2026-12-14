@@ -1452,7 +1452,7 @@ def change_task(db, args, links, *, automation=None):
         definition = ticket_recurrence_definition(db, task["id"])
         if definition is not None and definition["state"] != "canceled":
             run = tasks_recurring.active_review(db, definition["id"])
-            if tasks_recurring.started_review_for_task(run, task) and not can_resume_maintenance_review(db, task):
+            if tasks_recurring.started_review_for_task(run, task) and not can_resume_started_review(task):
                 raise ValueError("Use Complete review to finish this started recurring Review.")
             if run is not None and run["ready_event_id"] == task["event_id"]:
                 start_at = timestamp()
@@ -2348,16 +2348,13 @@ def has_started_ticket_review(db, task):
     )
 
 
-def can_resume_maintenance_review(db, task):
+def can_resume_started_review(task):
     if task["state"] != "ready":
         return False
     action = task["current_action"]
-    if action not in ("resume", "decide", "withdraw-decision") and not (
-        action == "unpark" and event_context(task).get("wait_recheck")
-    ):
-        return False
-    definition = ticket_recurrence_definition(db, task["id"])
-    return definition is not None and maintenance.find(db, definition_id=definition["id"]) is not None
+    return action in ("resume", "decide", "withdraw-decision") or (
+        action == "unpark" and bool(event_context(task).get("wait_recheck"))
+    )
 
 
 def parked_for_recurrence(db, task, project):

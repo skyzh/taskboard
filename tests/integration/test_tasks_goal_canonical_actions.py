@@ -214,6 +214,8 @@ class CanonicalGoalActionsTest(TestCase):
                    "--cadence-hours", "1", "--anchor-at", DUE)
         saved = self.cli(owner, "save-goal-schedule", "--ticket", ticket, *options)
         self.assertEqual((saved["goal_id"], saved["ticket"], saved["changed"]), (goal_id, ticket, True))
+        recovered = self.cli(owner, "save-goal-schedule", "--ticket", ticket, *options)
+        self.assertEqual(recovered, {**saved, "changed": False, "reused": True})
         retry = self.fixture.action(owner, "save-goal-schedule", {
             **schedule, **historical, "schedule_id": saved["schedule_id"],
         })

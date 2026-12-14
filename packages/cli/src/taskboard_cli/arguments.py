@@ -827,7 +827,10 @@ def arguments(argv=None):
     add_review_assessment_flags(goal_run_complete)
     add_details_flag(goal_run_complete)
     add_link_flag(goal_run_complete, SHARED_EVIDENCE_HELP)
-    goal_schedule.add_argument("--schedule-id", type=nonblank, help="Exact ID from goal-outcome. Omit to create.")
+    identity = goal_schedule.add_mutually_exclusive_group()
+    identity.add_argument("--schedule-id", type=nonblank, help="Edit the exact ID from goal-outcome.")
+    identity.add_argument("--request-key", type=nonblank,
+                          help="Reuse for retries. Use a new key to create a separate identical schedule.")
     goal_schedule.add_argument("--action", choices=("advance", "review"), required=True)
     goal_schedule.add_argument("--state", choices=("active", "paused", "canceled"), required=True)
     goal_schedule.add_argument("--cadence", choices=("daily", "interval"), required=True)
