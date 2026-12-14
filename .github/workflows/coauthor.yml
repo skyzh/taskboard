@@ -1,0 +1,40 @@
+name: PR attribution
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  coauthor:
+    if: github.repository == 'skyzh/taskboard'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check the PR description for Chi's coauthor trailer
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import sys
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              body = json.load(event)["pull_request"]["body"] or ""
+          trailer = "Co-authored-by: skyzh <4198311+skyzh@users.noreply.github.com>"
+          fence = None
+          comment = False
+          for line in body.splitlines():
+              if fence:
+                  if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+                      fence = None
+              elif comment or "<!--" in line:
+                  comment = line.rfind("<!--") > line.rfind("-->")
+              elif opening := re.match(r" {0,3}(`{3,}|~{3,})", line):
+                  fence = opening[1]
+              elif line == trailer:
+                  sys.exit(0)
+
+          sys.exit("Edit the PR description. After a blank line, add this exact line "
+                   "outside code blocks, then save to rerun the check:\n" + trailer)
