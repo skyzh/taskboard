@@ -20749,6 +20749,64 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(read(1)["state"], "ready")
         self.assertEqual(read(5)["display_state"], "closed")
 
+    def test_peer_result_retry_requires_separate_evidence_note(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        reviewer, reviewer_id = self.login(app, "Blake")
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "T", [owner_id, reviewer_id])
+        self.action(owner, "create-task", {"title": "Check totals", "step": "Prepare sample."})
+        self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Prepared."})
+        self.action(owner, "peer-ask", {
+            "id": "T-1", "transition": "create", "recipient": reviewer_id, "note": "Verify this sample.",
+            "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.",
+        })
+        self.action(reviewer, "advance-task", {"id": "T-2", "transition": "start", "note": "Checking."})
+        result = {"id": "T-2", "transition": "result", "note": "Totals match."}
+        self.action(reviewer, "peer-ask", result)
+        self.assertIn("already recorded", self.action(reviewer, "peer-ask", result)["receipt"])
+
+        def history(ticket):
+            return self.action(owner, "task-activity", query_string={"id": ticket})["items"]
+
+        before = history("T-2")
+        url = "https://example.test/extra-proof"
+        link = ("--link", "Totals", url)
+        retry = ("peer-ask", "result", "T-2", result["note"], *link)
+        code, _, error = self.shared_cli(reviewer, *retry)
+        self.assertEqual(code, 1)
+        self.assertIn("did not save", error)
+        self.assertIn("./tasks --shared log T-2", error)
+        self.assertIn("--link", error)
+        self.assertNotIn(url, error)
+        self.assertEqual(history("T-2"), before)
+
+        note = ("log", "T-2", "Evidence for the checked totals.", *link)
+        self.assertEqual(self.shared_cli(reviewer, *note)[0], 1)
+        code, _, error = self.shared_cli(reviewer, *note, "--force", "--force-reason", "Add my review evidence.")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(self.shared_cli(reviewer, *retry)[0], 1)
+        added, *unchanged = history("T-2")
+        self.assertEqual(unchanged, before)
+        self.assertEqual((added["action"], added["actor"], added["links"][0]["url"]), ("log", reviewer_id, url))
+        self.assertNotIn(url, str(history("T-1")))
+        self.assertNotIn(url, str(self.action(owner, "task", query_string={"id": "T-1"})))
+
+        self.action(owner, "delete-activity", {"id": "T-2", "event": added["id"]})
+        self.assertEqual(self.shared_cli(reviewer, *retry)[0], 1)
+        self.assertNotIn(url, str(history("T-2")))
+        self.action(owner, "delete-activity", {"id": "T-2", "event": before[0]["id"]})
+        deleted = self.action(reviewer, "peer-ask", result, status=409)
+        self.assertNotIn(result["note"], deleted["error"])
+        self.assertNotIn(result["note"], str(history("T-2")))
+        with closing(self.connect()) as db, write(db):
+            set_member(db, "T", reviewer_id, False)
+        self.action(reviewer, "peer-ask", {**result, "url": url}, status=404)
+        self.action(reviewer, "record-activity", {
+            "id": "T-2", "note": note[2], "url": url, "force": True, "force_reason": "Add my review evidence.",
+        }, status=404)
+        self.assertNotIn(url, str(history("T-2")))
+
     def test_handoff_receipts_use_the_senders_queue_and_preserve_peer_acknowledgment(self):
         app = self.app(portal_reader=True)
         avery, avery_id = self.login(app, "Avery")
@@ -21650,6 +21708,15 @@ class TasksServiceTest(BackendTestCase):
         self.action(reviewer, "advance-task", {"id": "T-2", "transition": "start", "note": "Checking the fix."})
         stamp = "https://stamp.build/s/example/github/example/board/pull/221/approvals/a123/evidence"
         result(corrected, base, "Approved the corrected demo.", url=stamp)
+        recorded = task("T-2")
+        replay = result(corrected, base, "Approved the corrected demo.", url=stamp)
+        self.assertIn("already recorded", replay["receipt"])
+        result(corrected, base, "Approved the corrected demo.", url=f"{pr}#pullrequestreview-2", status=409)
+        self.action(reviewer, "peer-ask", {
+            "id": "T-2", "transition": "manual-result", "note": "Approved the corrected demo.",
+            "review_pr": pr, "review_head": corrected, "review_base": base, "url": stamp, "label": "New label",
+        }, status=409)
+        self.assertEqual(task("T-2"), recorded)
         self.assertEqual(open_review("Recheck the exact rebase.", rebased, moved_base), "T-2")
         self.assertEqual(open_review("Retry the same recheck.", rebased, moved_base), "T-2")
         self.assertEqual(task("T-1")["waiting_on"], reviewer_id)

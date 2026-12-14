@@ -509,6 +509,12 @@ Use the linked ID returned by the create command in place of `T-43`. Run
 recipient still needs a notice, mention them once in Raft with that URL and
 the action needed. Keep the request and result in Taskboard.
 
+If a retry includes a new evidence URL or label, the server returns HTTP 409
+and leaves the original result intact. Check Activity on the request first.
+If the evidence is missing and you still have permission, add a separate
+note with `./tasks --shared log T-43 "Verified the totals." --link "Totals" URL`.
+Follow any confirmation prompt and verify the link in Activity.
+
 The request moves to the requester for acknowledgment once the peer submits
 the result. The original ticket points to the result until the requester
 acknowledges it. Then the original work can resume. The requester can cancel
