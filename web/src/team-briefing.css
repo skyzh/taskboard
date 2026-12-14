@@ -1,5 +1,5 @@
 /* Leave room to align the tabs below the sticky header even on short reports. */
-[data-report-tabs] ~ .reports { min-block-size: calc(100dvh - var(--app-header-height, 0px) - 2.75rem - 3rem); }
+.report-navigation ~ .reports { min-block-size: calc(100dvh - var(--app-header-height, 0px) - 2.75rem - 3rem); }
 .team-briefing { overflow-wrap: anywhere; }
 .briefing-more { margin-block-start: .65rem; }
 .team-briefing h3 { margin: 1.25rem 0 .35rem; font-size: 1rem; }
@@ -22,20 +22,54 @@
   .briefing-row { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
 }
 
-.main-content > .board-section-views[data-report-tabs] {
+.report-navigation {
   position: sticky;
   top: var(--app-header-height, 0px);
   z-index: 2;
+  margin-block-end: .6rem;
   padding-block-start: .4rem;
   background: var(--paper);
 }
-@media (max-width: 26rem) {
-  .board-section-views[data-report-tabs] { column-gap: 0; }
-  .board-section-views[data-report-tabs] a { padding-inline: clamp(.2rem, 2.5vw - .3rem, .45rem); }
+.report-navigation .board-section-views { margin-block-end: 0; }
+.project-scope-bar:has(+ .report-navigation[data-pinned]) { min-block-size: var(--page-picker-height); }
+.project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher {
+  position: fixed;
+  z-index: 4;
+  inset-block-start: calc(var(--app-header-height) + .4rem + (2.75rem - var(--page-picker-height)) / 2);
+  max-inline-size: min(24vw, 16rem);
 }
-[data-report-tabs] ~ .reports { padding-top: .85rem; }
-[data-report-tabs] ~ .reports .reports-owners:only-child { grid-column: 1 / -1; }
-[data-report-tabs] ~ .reports :focus { scroll-margin-top: 4rem; }
+.report-navigation .section-index { width: 100%; }
+.report-navigation .section-index a:focus-visible { outline-offset: -3px; }
+.report-navigation[data-pinned] { box-shadow: 0 1px var(--line); }
+.report-navigation[data-pinned] .board-section-views a[aria-current] {
+  border-radius: 0;
+  color: var(--green);
+  background: transparent;
+  box-shadow: inset 0 -2px currentColor;
+}
+@media (width > 40rem) {
+  .project-scope-bar + .report-navigation[data-pinned] .board-section-views {
+    padding-inline-start: calc(var(--report-project-width) + .8rem);
+  }
+}
+@media (width <= 40rem) {
+  .project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher {
+    inset-block-start: 0;
+    inset-inline-start: 2.9rem;
+    max-inline-size: calc(var(--report-brand-width) - 2rem);
+  }
+  .app-header:has(+ main .project-scope-bar + .report-navigation[data-pinned]) .brand-copy { clip-path: inset(50%); }
+}
+@media (max-width: 26rem) {
+  .report-navigation .board-section-views[data-report-tabs] { column-gap: 0; justify-content: space-between; }
+  .report-navigation .board-section-views[data-report-tabs] a {
+    padding-inline: clamp(.1rem, 2.5vw - .38rem, .45rem);
+    font-size: .8rem;
+  }
+}
+.report-navigation ~ .reports { padding-top: .85rem; }
+.report-navigation ~ .reports .reports-owners:only-child { grid-column: 1 / -1; }
+
 .request-brief { min-width: 0; container-type: inline-size; }
 .request-brief-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
 .request-brief-heading h2 { margin: 0; font-size: .95rem; }

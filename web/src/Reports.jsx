@@ -399,10 +399,10 @@ export function AssigneeReportList({ entries, trimmed, compact, label, revision,
 
 export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside, headingRef, titleText }) {
   const Heading = projectTitle ? 'h2' : 'h1'
-  const title = <Heading id={headingId} ref={headingRef} tabIndex={focusable ? -1 : undefined}>{projectTitle || titleText || 'Reports'}</Heading>
+  const title = <Heading id={headingId} className={titleText ? 'visually-hidden' : undefined} ref={headingRef} tabIndex={focusable ? -1 : undefined}>{projectTitle || titleText || 'Reports'}</Heading>
   return (
     <div className="reports-heading">
-      <div className="page-heading">
+      <div className={titleText ? 'compact-report-heading' : 'page-heading'}>
         {headingAside ? <div className="reports-title">{title}{headingAside}</div> : title}
         <div className="report-controls">{children}</div>
       </div>
