@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 14, 18:00–24:00 UTC · Project maintenance.** Verify [project maintenance schedules](operators/DATABASE-MIGRATIONS.md#preserve-project-maintenance-schedules) before upgrading. Startup and snapshot import now stop if the table is missing or incompatible. Restore a verified backup on a disposable copy and compare owners, member lists and next runs. The revision stays unchanged.
+
 - **December 14, 18:00–24:00 UTC · Reports.** Open Needs you or Team asks to see ticket titles. Follow a title to read the question. Collapse either section and reload to check that this browser remembers each choice when local storage is available.
 
 - **December 13, 18:00–24:00 UTC · Reports.** After the web update, signed-in recipients can see every due item in Needs you. With more than three items, check that the row count matches the heading in a project and in All projects. No settings, schedules or API clients need changes.
