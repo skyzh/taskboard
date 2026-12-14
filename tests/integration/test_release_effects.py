@@ -137,7 +137,7 @@ class ReleaseEffectsTest(fixtures.BackendTestCase):
                 self.apply(bad)
         self.assertEqual(self.logs(), [])
 
-    def test_operator_projects_a_signed_watch_once_on_sqlite(self):
+    def test_operator_projects_a_signed_watch_once(self):
         from argparse import Namespace
         from contextlib import redirect_stdout
         from io import StringIO
@@ -145,8 +145,6 @@ class ReleaseEffectsTest(fixtures.BackendTestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
 
-        if self.postgres_dsn:
-            self.skipTest("SQLite operator path")
         self.wait.register(SHA, "eligible", "notify")
         settings = {"T": {"github-events": {"repository": "example/board"}}}
         with TemporaryDirectory() as folder, patch.dict(os.environ, TASKS_PROJECT_EXTENSIONS=json.dumps(settings)):
@@ -155,5 +153,8 @@ class ReleaseEffectsTest(fixtures.BackendTestCase):
             args = Namespace(command="release-observation", receipt=receipt)
             for count in (1, 0):
                 with redirect_stdout(StringIO()) as output:
-                    ledger._run_project_or_receipt(args, path=self.board.database)
+                    if self.postgres_dsn:
+                        ledger._run_project_or_receipt(args, db=self.db)
+                    else:
+                        ledger._run_project_or_receipt(args, path=self.board.database)
                 self.assertEqual(json.loads(output.getvalue()), {"recorded": count, "resumed": 0})
