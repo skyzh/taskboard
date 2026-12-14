@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  scroll-padding-top: var(--app-header-height, 0px);
+  scroll-padding-top: calc(var(--app-header-height, 0px) + var(--report-navigation-height, 0px));
   scrollbar-gutter: stable;
   --canvas: #fff;
   --paper: #fff;

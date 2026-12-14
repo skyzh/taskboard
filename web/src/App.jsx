@@ -164,8 +164,9 @@ function useFragment(preview) {
         // A sticky tab row is already visible even when its content is far above the viewport.
         const content = target.closest('.reports')
         const header = document.querySelector('.app-header')
+        const navigation = pageControls.closest('.report-navigation') || pageControls
         if (content) window.scrollBy(0, content.getBoundingClientRect().top - (header?.getBoundingClientRect().bottom || 0)
-          - pageControls.offsetHeight - parseFloat(getComputedStyle(pageControls).marginBottom))
+          - navigation.offsetHeight - parseFloat(getComputedStyle(navigation).marginBottom))
       } else scrollTarget.scrollIntoView({ block: 'start' })
       return true
     }
@@ -202,6 +203,45 @@ function useFragment(preview) {
 }
 
 const legacySections = [...teamTicketSections, { id: 'outcomes-title', title: 'Outcomes' }]
+
+function ReportNavigation({ picker, children }) {
+  const navigation = useRef(null)
+  useLayoutEffect(() => {
+    const row = navigation.current
+    const header = document.querySelector('.app-header')
+    const brand = header.querySelector('.brand')
+    const project = picker && row.previousElementSibling.querySelector('.project-switcher')
+    const style = document.documentElement.style
+    function checkPin() {
+      row.toggleAttribute('data-pinned', row.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 1)
+    }
+    function measure() {
+      checkPin()
+      style.setProperty('--report-navigation-height', `${row.getBoundingClientRect().height}px`)
+      if (project) {
+        project.style.setProperty('--report-brand-width', `${brand.getBoundingClientRect().width}px`)
+        row.style.setProperty('--report-project-width', `${project.getBoundingClientRect().width}px`)
+      }
+    }
+    measure()
+    const resize = new ResizeObserver(measure)
+    for (const element of [header, brand, row, project]) if (element) resize.observe(element)
+    window.addEventListener('scroll', checkPin, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', checkPin)
+      resize.disconnect()
+      style.removeProperty('--report-navigation-height')
+    }
+  }, [Boolean(picker)])
+
+  // Keep one mounted project control through pinning so focus and its popover survive.
+  return <>
+    {picker}
+    <div className="report-navigation" ref={navigation}>
+      {children}
+    </div>
+  </>
+}
 
 function TeamSectionIndex({ scope, headingsReady, counts }) {
   const sections = legacySections.map(item => ({ ...item, count: counts?.[item.state] }))
@@ -784,6 +824,13 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           : projectHref(route, value, { replace: true }))
       }} />
   )
+  const scopeBar = projectPicker && !unavailableProjectView && (
+    <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
+  )
+  const sectionViews = !detailView && <BoardSectionViews reportTabs={preview ? undefined : reportTabs}
+    current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
+    project={project} defaultProject={defaultProject} sharedProjectViewsAvailable={sharedProjectViewsAvailable}
+    goalsAvailable={goalsAvailable} />
   if (needsMemberSignIn) {
     return <>
       <main aria-label="Taskboard content">
@@ -824,7 +871,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {connectionStatus(connection)}
         </div>}
         {demoTour.panel}
-        {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
+        {preview && showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
           scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
         {showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
           label={`${profileName(owner, assignee.profile)}’s work sections`}
@@ -844,12 +891,11 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           </section> : scopePending ? <ResourceStatus
             resource={lookupPending ? projectLookup : sessionResource.pending ? sessionResource : projectList}
             label={lookupPending ? 'project' : 'projects'} /> : <>
-          {projectPicker && !unavailableProjectView && (
-            <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
-          )}
-          {!detailView && <BoardSectionViews reportTabs={preview ? undefined : reportTabs} current={activeTab} child={activeChild} reportsHref={reportsHref}
-            projectScope={navigationScope} project={project} defaultProject={defaultProject}
-            sharedProjectViewsAvailable={sharedProjectViewsAvailable} goalsAvailable={goalsAvailable} />}
+          {!preview && activeTab === 'reports' && !detailView ? <ReportNavigation picker={scopeBar}>
+            {sectionViews}
+            {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
+              scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
+          </ReportNavigation> : <>{scopeBar}{sectionViews}</>}
           {showRequests && !reportsBlocked && <ReportRequests key={teamOverviewScope + ':' + session.data.actor.id}
             page={sharedRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
           {view === 'reports' && !namedReports && assigneeView !== 'watching' && showWelcomeBanner && (hasSession || !boardUnavailable) && (
@@ -1043,7 +1089,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             attentionRequest={attentionRequest} decisionRequest={decisionRequest} onChanged={refresh} preview={preview} />}
           {view === 'team-overview' && (
             <>
-              <div className="page-heading"><h1 id="team-overview">{!preview ? 'Tasks' : 'Team overview'}</h1></div>
+              <div className={preview ? 'page-heading' : 'visually-hidden'}><h1 id="team-overview">{!preview ? 'Tasks' : 'Team overview'}</h1></div>
               <React.Fragment key={teamOverviewScope}>
                 {oldBriefing && <TeamBriefing mode="home" enabled={!projectsPending} revision={revision} project={projectRead} projects={visibleProjects} />}
                 <TeamTicketSections revision={revision} project={project}

@@ -1,5 +1,5 @@
 export function watchBoardSections(nav, onChange) {
-  const header = nav.closest('header')
+  const header = nav.closest('header, .report-navigation')
   const main = document.querySelector('main')
   const headings = Array.from(nav.querySelectorAll('a'), link => document.getElementById(link.hash.slice(1)))
     .filter(Boolean)

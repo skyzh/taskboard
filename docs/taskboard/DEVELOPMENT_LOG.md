@@ -10,6 +10,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 14, 18:00–24:00 UTC · Team asks.** Upgrade the server and refresh the Raft action definitions before using [Team ask waits](INTERFACE-PARITY.md#read-and-answer-team-asks). On a disposable ticket, link an open Team ask with `wait --attention-request-id`, answer it once and check Activity and the owner’s Ready queue. Unlinked asks stay nonblocking. No migration is required.
 
+- **December 14, 18:00–24:00 UTC · Reports.** Scroll Tasks until the report tabs pin. Project moves before the tabs on desktop and into the top bar on phones. Use the status links below the tabs to jump between sections. Check that the selected heading clears both rows. Tab order and page widths stay unchanged.
+
 - **December 13, 18:00–24:00 UTC · Reports.** After the web update, signed-in recipients can see every due item in Needs you. With more than three items, check that the row count matches the heading in a project and in All projects. No settings, schedules or API clients need changes.
 
 - **December 13, 06:00–12:00 UTC · Ledger upgrades.** A direct upgrade could record 0019 with an invalid merge queue. The [transactional installer](operators/DATABASE-MIGRATIONS.md#check-the-merge-queue-before-startup) now verifies the queue before commit. On earlier ledgers, rehearse an explicit upgrade for a missing index. Preserve the backup and verify the latest submission after restart.

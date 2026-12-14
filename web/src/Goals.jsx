@@ -606,7 +606,7 @@ export default function Goals({ allLabel, query, health, project, projects, goal
       : from && <BackLink className="back-link" href={`#reports?${new URLSearchParams({ ...summaryScope, view: from })}`}>
         Back to Reports
       </BackLink>}
-    {!showsDetail && !fallbackTicket && <div className={`page-heading${!allLabel && !selected && !from ? ' goal-list-heading' : ''}`}>
+    {!showsDetail && !fallbackTicket && <div className={!allLabel && !selected && !from ? 'visually-hidden' : 'page-heading'}>
       <h1 id="reports" ref={listHeading} tabIndex={selected ? undefined : -1}>{allLabel && !order ? 'Goals by risk' : 'Goals'}</h1>
     </div>}
     <ResourceStatus resource={list} label="goals" />
