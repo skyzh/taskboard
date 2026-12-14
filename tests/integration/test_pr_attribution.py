@@ -36,11 +36,13 @@ class PRAttributionTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(CHI, result.stderr)
                 self.assertIn("Edit the PR description", result.stderr)
+        self.assertEqual(self.check_body(f"Fix `<pre>` rendering.\n\n{CHI}").returncode, 0)
         fixed = self.check_body(f"Update\r\n\r\n{OTHER}\r\n{CHI}\r\n\r\nStamp signature", "edited")
         self.assertEqual(fixed.returncode, 0, fixed.stderr)
 
     def test_examples_do_not_supply_credit(self):
         for sample in (f"```text\n{CHI}\n```", f"~~~\n{CHI}\n~~~", "    " + CHI, f"<!--\n{CHI}\n-->",
+                       f"<!--\nCopy this example:\n{CHI}\n-->", f"<!--\n\n{CHI}\n-->",
                        f"```\n    ```\n{CHI}\n```", f"<pre><code>\n{CHI}\n</code></pre>"):
             with self.subTest(sample=sample):
                 self.assertEqual(self.check_body(sample).returncode, 1)

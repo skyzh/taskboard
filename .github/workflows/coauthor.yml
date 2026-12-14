@@ -33,10 +33,10 @@ jobs:
               elif pre:
                   pre = not re.search(r"</pre\s*>", line, re.I)
               elif comment or "<!--" in line:
-                  comment = line.rfind("<!--") > line.rfind("-->")
+                  comment = "-->" not in line or line.rfind("<!--") > line.rfind("-->")
               elif opening := re.match(r" {0,3}(`{3,}|~{3,})", line):
                   fence = opening[1]
-              elif re.search(r"<pre\b", line, re.I):
+              elif re.match(r" {0,3}<pre\b", line, re.I):
                   pre = not re.search(r"</pre\s*>", line, re.I)
               elif line == trailer:
                   sys.exit(0)
