@@ -162,10 +162,11 @@ def knowledge_stage_lines(stages, url):
 
 
 def event_lines(event, url):
-    actor = (event["actor_profile"] or {}).get("name") or event["actor"]
+    actor = (event.get("actor_profile") or {}).get("name") or event["actor"]
     reference = event.get("task_key") or task_ref(event["task_id"])
+    attribution = f"{actor} · " if actor else ""
     lines = [
-        f"  {event['at']} · {reference} · {actor} · {event['label']}",
+        f"  {event['at']} · {reference} · {attribution}{event['label']}",
         f"    {url}#event-{event['id']}-log",
         *(f"    {line}" for line in (event.get("headline") or event["note"]).splitlines()),
     ]

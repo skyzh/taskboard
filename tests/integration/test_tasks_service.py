@@ -343,6 +343,17 @@ class TasksServiceTest(BackendTestCase):
             "id": "T-1", "limit": 1, "before": first["next_cursor"],
         })
         self.assertEqual(following["items"][0]["action"], "add")
+        detail = self.call(owner, "/api/v1/tasks/T-1").json
+        self.assertEqual(detail["task"]["state"], "in_progress")
+        self.assertNotIn(step, str(detail))
+        status, shown, error = self.shared_cli(owner, "show", "T-1")
+        self.assertEqual(status, 0, error)
+        self.assertIn(f"{marker['at']} · T-1 · Deleted", shown)
+        self.assertIn("This record was deleted", shown)
+        self.assertIn("Start the fixture.", shown)
+        self.assertNotIn(step, shown)
+        self.assertNotIn("Private event evidence", shown)
+        self.assertNotIn("https://github.com/fictional/work/issues/37", shown)
         self.assertIn(marker, self.call(public, "/api/v1/activity?detail=all&action=deleted").json["items"])
         ordinary = self.call(public, "/api/v1/activity?detail=all&omit_deleted=true").json["items"]
         self.assertNotIn(event, {entry["id"] for entry in ordinary})
