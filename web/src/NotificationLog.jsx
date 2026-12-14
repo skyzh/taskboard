@@ -152,7 +152,8 @@ export default function NotificationLog({ project, state, kind, agent, allProjec
     ...(allProjects ? { scope: 'all' } : { project }), state, kind, recipient: agent,
   }, revision)
   const items = page.data?.items ?? []
-  const agentOptions = page.data?.agent_options
+  // Keep the focused trigger mounted while a new filter loads, without retaining another scope’s names.
+  const agentOptions = page.data?.agent_options ?? (page.pending ? [] : null)
   const showEmpty = page.data && !page.error && items.length === 0
   const emptyMessage = page.data?.has_receipts
     ? 'No recorded notifications match these filters.'
@@ -193,11 +194,8 @@ export default function NotificationLog({ project, state, kind, agent, allProjec
             {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
-        {agentOptions && (
-          <label>Agent
-            <AgentFilter agent={agent} options={agentOptions} onChange={value => chooseFilters({ agent: value })} />
-          </label>
-        )}
+        {agentOptions && <AgentFilter agent={agent} options={agentOptions}
+          onChange={value => chooseFilters({ agent: value })} />}
       </div>
       <ResourceStatus resource={page} label="project notifications" />
       {agent && [403, 404].includes(page.error?.status) && (

@@ -7019,9 +7019,16 @@ def create_app(
                     raise RequestError("Choose an available agent for the selected projects.", 404)
                 recipient = selected["ledger_key"]
             page = notification_log.listing(connection, project, recipient, state, kind, before_wake=before_wake, principal=actor_key(), **page)
+            people = profiles.visible_by_keys(connection, [row["ledger_key"] for row in agents], base)
+            options = []
+            for row in agents:
+                option = {"id": row["subject"], "name": row["name"]}
+                if avatar := people.get(row["ledger_key"], {}).get("avatar_url"):
+                    option["avatar_url"] = avatar
+                options.append(option)
             return {
                 **page,
-                "agent_options": [{"id": row["subject"], "name": row["name"]} for row in agents],
+                "agent_options": options,
                 "has_receipts": bool(page["items"]) or notification_log.has_receipts(connection, project, principal=actor_key()),
             }
 
