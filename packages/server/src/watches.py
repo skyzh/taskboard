@@ -1,6 +1,6 @@
 """Personal watch subscriptions and explicit links to source identities."""
 
-from taskboard_client.work import PROVIDERS
+from taskboard_client.work import PROVIDERS as LINK_PROVIDERS
 
 import json
 from pathlib import Path
@@ -9,6 +9,7 @@ from typing import NamedTuple
 import tasks_storage
 
 
+PROVIDERS = {**LINK_PROVIDERS, "github_commit": "GitHub commit"}
 LOCAL_FILE = "Local file"
 WATCH_OFF = "off"
 SUMMARY_ONLY = "summary_only"
