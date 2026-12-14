@@ -30,6 +30,7 @@ import { TeamTicketSections, teamTicketSections } from './TicketStateSection.jsx
 import PersonalCodex from './PersonalCodex.jsx'
 import Profile from './Profile.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
+import Blockers from './Blockers.jsx'
 import ReportTasks from './ReportTasks.jsx'
 import Reports, { ReportFooter, ReportsHeading, ReportRequests, useReportPreview } from './Reports.jsx'
 import Schedules from './Schedules.jsx'
@@ -378,7 +379,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const showWaitDependencies = requestedAssigneeView === 'dependencies'
   const home = !preview && (initialTab === 'home' || requestedAssigneeView === 'home')
   const reportTasks = !preview && (initialTab === 'team-overview' || requestedAssigneeView === 'tasks')
-  const namedReports = home || reportTasks || showAgentManagement || showWaitDependencies || showGoals
+  const blockers = !preview && (initialTab === 'blockers' || requestedAssigneeView === 'blockers')
+  const namedReports = blockers || home || reportTasks || showAgentManagement || showWaitDependencies || showGoals
   const goalAgent = reportsParams?.get('agent')
   const goalKey = legacyGoalActivity ? null : reportsParams?.get('goal')
   const legacyGoal = reportsParams?.get(legacyGoalActivity ? 'goal' : 'legacy')
@@ -467,7 +469,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   else if (scheduleTicket) view = 'schedules'
   const ticketDetail = view === 'task' || Boolean(goalTicket)
   const detailView = ticketDetail || (showGoals && Boolean(goalKey || legacyGoal))
-  useContentTitle(!preview && view === 'team-overview' ? 'Tasks' : view === 'reports' && (home ? 'Ongoing' : showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
+  useContentTitle(!preview && view === 'team-overview' ? 'Tasks' : view === 'reports' && (blockers ? 'Blockers' : home ? 'Ongoing' : showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
     : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const globalSearch = !preview && view === 'search'
   const resultType = globalSearch ? searchType(params.get('type')) : ''
@@ -680,7 +682,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (goalTicket || view === 'board' || view === 'task' ? 'queue' : view === 'reports' ? 'dependencies' : view)
-    : activeTab === 'reports' ? (home ? 'home' : view === 'team-overview' ? view : showGoals ? 'goals' : !preview && assigneeView === 'watching' ? 'watching' : 'summary')
+    : activeTab === 'reports' ? (blockers ? 'blockers' : home ? 'home' : view === 'team-overview' ? view : showGoals ? 'goals' : !preview && assigneeView === 'watching' ? 'watching' : 'summary')
       : view === 'my-activity' ? view : undefined
   const unavailableProjectView = !sharedProjectViewsAvailable && {
     dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: !goalsAvailable && 'Goals',
@@ -923,6 +925,9 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
+            : blockers ? verified
+              ? <Blockers key={teamOverviewScope + ':' + session.data.actor.id} project={projectRead} revision={revision} />
+              : <p className="section-message" role="status">Sign in to see blockers.</p>
             : home ? <ReportTasks key={teamOverviewScope} project={projectRead} revision={revision} />
             : showWaitDependencies
               ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
