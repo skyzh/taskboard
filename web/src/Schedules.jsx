@@ -27,7 +27,7 @@ function ScheduleDate({ value }) {
   return value ? <Timestamp at={value} /> : '—'
 }
 
-function scheduleCadence(hours) {
+export function scheduleCadence(hours) {
   if (!hours) return '—'
   if (hours % 24 === 0) return hours === 24 ? 'Daily' : `Every ${hours / 24} days`
   return hours === 1 ? 'Hourly' : `Every ${hours} hours`

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { advanceProgress, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 const now = Date.parse('2026-12-13T07:00:00Z')
 const at = minutes => new Date(now + minutes * 60000).toISOString()
@@ -22,7 +22,11 @@ test('the timeline interleaves reports, Ready work, scheduled actions and untime
   const schedules = { recurring: [{ id: 'R-1', owner: 'Avery', state: 'active', next_at: at(15) }] }
   const rows = timeline(tasks, goals, schedules, now)
   assert.deepEqual(rows.map(r => r.item.id || r.item.goal_id), [6, 1, 2, 3, 'G-1', 'R-1', 4, 5])
-  assert.deepEqual(rows.filter(r => r.next).map(r => r.owner), ['Sam', 'Avery'])
+  assert.equal(rows[3].label, 'Recheck once')
+  assert.equal(rows[4].schedule, goals[0].schedules[0])
+  assert.equal(rows[5].schedule, schedules.recurring[0])
+  assert.equal(rows[6].label, 'Recheck once')
+  assert.equal(rows[7].label, 'No recheck')
   assert.equal(rows.at(-1).time, Infinity)
 })
 
@@ -66,9 +70,9 @@ test('decisions come before Ready, with timed and event-based waits kept distinc
     { id: 4, state: 'in_progress', at: at(-2) },
     { id: 5, state: 'waiting', context: { defer_until: at(3) } },
   ], [], {}, now, [{ id: 6, state: 'ready', action: 'decide', at: at(-8), actor: 'Sam' }])
-  assert.deepEqual(rows.map(row => row.item.id), [6, 4, 3, 1, 5, 2])
-  assert.equal(rows[0].at, at(-8))
-  assert.equal(rows[2].at, at(-45))
+  assert.deepEqual(rows.map(row => row.item.id), [3, 6, 4, 1, 5, 2])
+  assert.equal(rows[1].at, at(-8))
+  assert.equal(rows[0].at, at(-45))
   assert.equal(rows[4].at, at(3))
   assert.equal(rows[5].time, Infinity)
 })
@@ -97,4 +101,21 @@ test('Ready age uses the latest transition even though the timeline places Ready
   assert.deepEqual(ids(now, ticket), [2])
   assert.deepEqual(ids(now + 1, ticket, { stale: true, owners: ['Avery'] }), [1])
   assert.deepEqual(ids(now, { ...ticket, at: at(-1) }), [1, 2])
+})
+
+test('the Ready clock shows the transition time and sorts at Now', () => {
+  const [ready] = timeline([{ state: 'ready', at: at(-5) }], [], {}, now)
+  assert.equal(ready.at, at(-5))
+  assert.equal(ready.time, now)
+})
+
+test('owner progress advances once despite missing, duplicate and out-of-order reads', () => {
+  const first = { id: 12, at: at(-4) }
+  const second = { id: 13, at: at(-4) }
+  assert.equal(advanceProgress(null, first), first)
+  assert.equal(advanceProgress(first, second), second)
+  for (const stale of [null, {}, { at: at(-1) }, { id: 16, at: 'invalid' }, { ...second },
+    { id: 14, at: at(-6) }, { id: 11, at: at(-1) }]) {
+    assert.equal(advanceProgress(second, stale), second)
+  }
 })
