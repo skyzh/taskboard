@@ -101,7 +101,7 @@ from tasks_github import linked_source
 import tasks_github_webhooks as github_webhooks
 from tasks_queries import (
     BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, TEAM_ASK_PROJECT, TEAM_ASK_RECHECK_ON,
-    pacific_day, task_creation,
+    pacific_day, task_creation, team_ask_scope,
 )
 from tasks_raft import signed_write_feedback
 from tasks_ui_routes import BoardPage, board_return_allowed
@@ -2723,11 +2723,16 @@ def create_app(
             if command in ("assign-human", "redirect-decision") or fields.get("human_wait"):
                 require_ring_member(connection, project, args.on)
             if (request_id := getattr(args, "attention_request_id", None)) is not None:
-                row = connection.execute(
-                    "SELECT task_id FROM attention_requests WHERE id = ?", (request_id,),
-                ).fetchone()
-                if row is not None:
-                    require_same_ring(connection, project, require_visible_task(connection, row["task_id"]))
+                # Only an owner can explicitly make their own Team ask blocking.
+                task = ledger.get_work_task(connection, args.id)
+                if (args.by != task["dri"] or not can_author_team_ask(connection, actor, project)
+                        or not connection.execute(f"""
+                            SELECT 1 FROM attention_requests AS ask
+                            WHERE id = ? AND task_id = ? AND sender = ? AND {team_ask_scope("ask", "?")}
+                              AND handled_at IS NULL AND canceled_at IS NULL
+                        """, (request_id, args.id, args.by, project)).fetchone()):
+                    raise RequestError("Use a Question assigned to the human or link your open Team ask on this ticket.")
+                args.team_ask_wait = True
             if (review_run := getattr(args, "review_run", None)) is not None:
                 row = connection.execute("SELECT task_id FROM worker_runs WHERE id = ?", (review_run,)).fetchone()
                 if row is not None:
@@ -8237,8 +8242,24 @@ def create_app(
             raise RequestError("Choose a listed option or write an Other answer.")
         return answer, choice, None
 
+    def release_attention_wait(connection, row, number, settled_at, *, cancel):
+        if row["task_id"] is None or row["ready_event_id"] is not None:
+            return row["ready_event_id"]
+        task = ledger.get_task(connection, row["task_id"])
+        if task["state"] != "waiting" or task["event_id"] != row["event_id"]:
+            return None
+        note = ("Continue now that the request was canceled." if cancel
+                else "Continue now that the request is handled.")
+        ready_event = ledger.record(
+            connection, row["task_id"], "resume", "Taskboard", "ready", note, None, [], at=settled_at,
+        )
+        connection.execute(
+            "UPDATE attention_wait_links SET ready_event_id = ? WHERE request_id = ?", (ready_event, number),
+        )
+        return ready_event
+
     def settle_team_ask(connection, actor, number, row, question, project, *, cancel, reply):
-        if question[TEAM_ASK_PROJECT] != project:
+        if question[TEAM_ASK_PROJECT] != project or row["task_id"] not in (None, row["origin_task"]):
             raise NotFound()
         eligible = can_author_team_ask if cancel else can_answer_team_ask
         if not eligible(connection, actor, project):
@@ -8252,12 +8273,14 @@ def create_app(
                 connection.execute("UPDATE attention_requests SET canceled_at = ? WHERE id = ?", (canceled_at, number))
                 audit.record(connection, scope="private", actor=actor["ledger_key"], operation="cancel-attention",
                              record_type="attention_request", record_id=number, at=canceled_at)
+                release_attention_wait(connection, row, number, canceled_at, cancel=True)
                 ledger.bump_revision(connection, project)
             return {"id": number, "status": "canceled", "canceled_at": canceled_at}
         if row["canceled_at"] is not None:
             raise RequestError("This Team ask was canceled.", 409)
         answer, choice, selection = attention_answer(reply, question if question["choices"] else None)
         handled_at, resolved_by = row["handled_at"], row["resolved_by"]
+        ready_event = row["ready_event_id"]
         if handled_at is None:
             handled_at, resolved_by = ledger.timestamp(), actor["ledger_key"]
             question.update(choice=choice)
@@ -8267,10 +8290,16 @@ def create_app(
                 "UPDATE attention_requests SET handled_at = ?, answer = ?, resolved_by = ?, question = ? WHERE id = ?",
                 (handled_at, answer, resolved_by, json.dumps(question), number),
             )
+            task = ledger.get_task(connection, row["origin_task"])
+            ledger.record(connection, task["id"], "log", resolved_by, task["state"], "Team ask answered.",
+                          None, [], {"team_ask_id": number}, at=handled_at)
+            ready_event = release_attention_wait(connection, row, number, handled_at, cancel=False)
             ledger.bump_revision(connection, project)
         else:
             answer, choice, selection = row["answer"], question.get("choice"), question.get("selected_choices")
         receipt = {"id": number, "handled_at": handled_at, "answer": answer, "resolved_by": resolved_by}
+        if ready_event is not None:
+            receipt.update(unblocked_task_id=row["origin_task"], ready_event_id=ready_event)
         if choice is not None:
             receipt["answer_choice"] = choice
         if selection is not None:
@@ -8361,19 +8390,9 @@ def create_app(
                         (handled_at, answer, resolver if reply is not None else None,
                          json.dumps(question) if question is not None else None, number),
                     )
-                task = ledger.get_task(connection, linked_task) if linked_task is not None else None
-                if task is not None and task["state"] == "waiting" and task["event_id"] == row["event_id"]:
-                    note = ("Continue now that the request was canceled." if cancel
-                            else "Continue now that the request is handled.")
-                    ready_event = ledger.record(
-                        connection, linked_task, "resume", "Taskboard", "ready", note, None, [], at=settled_at,
-                    )
-                    connection.execute(
-                        "UPDATE attention_wait_links SET ready_event_id = ? WHERE request_id = ?",
-                        (ready_event, number),
-                    )
-                    if cancel and ring1.crosses_private_boundary(connection, related_project, project):
-                        ledger.bump_revision(connection, related_project)
+                ready_event = release_attention_wait(connection, row, number, settled_at, cancel=cancel)
+                if cancel and ready_event is not None and ring1.crosses_private_boundary(connection, related_project, project):
+                    ledger.bump_revision(connection, related_project)
                 ledger.bump_revision(connection, project)
             receipt = {"id": number}
             if include_read_receipt:
@@ -10028,8 +10047,6 @@ def create_app(
             raise RequestError("An attention wait cannot be marked as automation.")
         human_wait = forced_agent_wait = False
         if command == "wait":
-            if attention_request is not None:
-                raise RequestError("Use a Question assigned to the human who needs to answer. Attention Requests are separate.")
             if on and on.removeprefix("@").strip().casefold() == "needs me":
                 raise RequestError("Choose a real wait target. For a human decision, use a Question.")
             if blocked_by is not None and (on is not None or automation == "true"):

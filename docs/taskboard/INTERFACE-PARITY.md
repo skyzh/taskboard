@@ -466,6 +466,20 @@ carry `audience=team` and the saved response. Reply using
 `POST /api/v1/tasks/{ticket}/requests/{id}/resolve` or the signed action
 `resolve-ticket-ask`. The first valid signed answer settles the request. Any
 subsequent eligible reply returns the saved answer, responder and time.
+Ticket Activity shows the first answer and question to readers who can
+see the Team ask in its original project.
+
+If your work depends on the answer, use the request ID returned by the send
+while you still own the ticket. For example, to wait for request 123:
+
+```sh
+tasks --shared wait LAB-42 "Choose the export format." --attention-request-id 123
+```
+
+The signed `advance-task` action accepts `attention_request_id` with
+`transition=wait`. Answering or withdrawing the request returns the ticket to
+Ready only if it is still waiting on that exact request. Sending a Team ask
+alone leaves the ticket unchanged.
 
 ### Ask priority
 

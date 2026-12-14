@@ -195,7 +195,7 @@ def team_ask_scope(alias, project):
 
 
 TICKET_ASK_VISIBLE = """
-    (attention_requests.intent = 'ask' OR blocked.id IS NOT NULL
+    attention_requests.recipient <> '' AND (attention_requests.intent = 'ask' OR blocked.id IS NOT NULL
      OR (attention_requests.intent IS NULL AND attention_requests.recipient = ?))
     AND (attention_requests.handled_at IS NULL OR attention_requests.answer IS NOT NULL)
     AND attention_requests.canceled_at IS NULL
@@ -1383,7 +1383,7 @@ class BoardQueries:
         wait_starts = self.wait_starts(rows)
         attention_waits = set()
         attention_events = [row["event_id"] for row in rows
-                            if row["state"] == "waiting" and row["waiting_on"] == "Needs me"]
+                            if row["state"] == "waiting" and row["waiting_on"] in ("Needs me", "Team")]
         if attention_events and watches.has_table(self.db, "attention_wait_links"):
             marks = ", ".join("?" for _ in attention_events)
             attention_waits = {row[0] for row in self.db.execute(
@@ -2572,6 +2572,28 @@ class BoardQueries:
                 events[event_id] = "release-" + receipt["status"]
         return events
 
+    def team_answer_details(self, contexts):
+        # An event moves with its ticket, but a Team ask stays scoped to its original project.
+        ids = [context["team_ask_id"] for context in contexts if "team_ask_id" in context]
+        if not ids or self.local_links or (self.principal is None and not self.public_reader):
+            return {}
+        visible, bindings = self.project_visibility()
+        rows = self.db.execute(f"""
+            SELECT ask.id, ask.task_id, ask.reason, ask.answer, ask.question
+            FROM attention_requests AS ask JOIN tasks ON tasks.id = ask.task_id
+            WHERE ask.id IN ({", ".join("?" for _ in ids)}) AND ask.answer IS NOT NULL
+              AND {team_ask_scope("ask", "tasks.project_prefix")} AND {visible}
+        """, (*ids, *bindings))
+        details = {}
+        for row in rows:
+            question = json.loads(row["question"])
+            selected = ", ".join(question.get("selected_choices") or []) or question.get("choice")
+            answer = row["answer"]
+            if selected and selected != answer:
+                answer = f"{selected}\n\n{answer}"
+            details[row["task_id"], row["id"]] = f"**Question**\n\n{row['reason']}\n\n**Answer**\n\n{answer}"
+        return details
+
     def event_rows(self, rows, *, answer_projection=None, disclose_answers=True, show_deletion_marker=True):
         if answer_projection is not None:
             rows = answer_projection.events(rows, disclose=disclose_answers)
@@ -2580,6 +2602,7 @@ class BoardQueries:
         keys = [row["actor"] for row in rows] + [row["waiting_on"] for row in rows if row["waiting_on"]]
         visible = [ledger.activity_event(row) for row in rows]
         contexts = [ledger.event_context(row) for row in visible]
+        team_answers = self.team_answer_details(contexts) if disclose_answers else {}
         owner_keys = ("previous_dri", "next_dri")
         keys.extend(context[key] for context in contexts for key in owner_keys
                     if isinstance(context.get(key), str) and context[key])
@@ -2595,6 +2618,8 @@ class BoardQueries:
                 events.append(event)
                 continue
             details = context.pop("activity_details", None)
+            if request_id := context.pop("team_ask_id", None):
+                details = team_answers.get((row["task_id"], request_id))
             if row["id"] in work_kinds:
                 context["work_kind"] = work_kinds[row["id"]]
             actor_profile = people.get(row["actor"]) if row["actor"] == stored["actor"] else None

@@ -303,6 +303,93 @@ class TeamAsksTest(service.BackendTestCase):
         self.assertEqual(settled["resolved_by"], receipt["resolved_by"])
         self.assertFalse(settled["can_resolve"])
         self.assertEqual(self.board.task_event(self.owner, ticket), before)
+        activity = self.action(self.owner, "task-activity", query_string={"id": ticket})["items"]
+        log, = [event for event in activity if event["action"] == "log"]
+        self.assertEqual(log["actor"], receipt["resolved_by"])
+        self.assertIn("What did you check?", log["details"])
+        self.assertIn(receipt["answer"], log["details"])
+        self.assertNotIn(({human_answer, agent_answer} - {receipt["answer"]}).pop(), log["details"])
+
+    def test_only_current_team_wait_returns_to_ready_and_renders_once(self):
+        ticket = self.ticket("Waiting for a format")
+        self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Compare formats."})
+        draft = {"kind": "attention", "audience": "team", "reason": "Which output format?",
+                 "options": ["JSON", "CSV"], "selection_mode": "single"}
+        first, second = [self.send(ticket, {**draft, "request_key": key})["id"] for key in ("first", "second")]
+        wait = {"id": ticket, "transition": "wait", "note": "Wait for a format.", "attention_request_id": first}
+        self.action(self.agent, "advance-task", wait, status=400)
+        self.action(self.owner, "advance-task", wait)
+        code, _, errors = self.board.shared_cli(
+            self.owner, "wait", ticket, "Use the newer check.", "--attention-request-id", str(second),
+        )
+        self.assertEqual((code, errors), (0, ""))
+        path = f"/api/v1/tasks/{ticket}"
+        current = self.call(self.owner, path).json["task"]
+        self.assertEqual((current["state"], current["waiting_on"], current["wait_kind"]), ("waiting", "Team", "attention"))
+        body = {"id": ticket, "request_id": first, "choice": "CSV"}
+        result = self.action(self.agent, "resolve-ticket-ask", body)
+        self.assertNotIn("ready_event_id", result)
+        self.assertEqual(self.call(self.owner, path).json["task"]["event_id"], current["event_id"])
+        self.action(self.owner, "advance-task", wait, status=400)
+        reply = {"choice": "JSON", "answer": "Preserve nested data."}
+        route = f"{path}/requests/{second}/resolve"
+        result = self.call(self.human, route, method="POST", json=reply).json
+        self.assertEqual(self.call(self.human, route, method="POST", json=reply).json, result)
+        ready = self.call(self.owner, path).json["task"]
+        self.assertEqual((ready["state"], ready["dri"], ready["event_id"]), ("ready", self.owner_id, result["ready_event_id"]))
+        self.assertEqual(self.action(self.owner, "my-next")["work"]["key"], ticket)
+        activity = self.call(self.owner, path + "/activity").json["items"]
+        self.assertEqual(sum(row["action"] == "resume" for row in activity), 1)
+        log, = [row for row in activity if row["actor"] == self.human_id and row["action"] == "log"]
+        for text in (draft["reason"], reply["choice"], reply["answer"]):
+            self.assertEqual(log["details"].count(text), 1)
+        self.assertEqual(self.action(self.agent, "shared-asks", query_string={"project": "T"})["items"], [])
+        with closing(self.board.connect()) as db:
+            stored = db.execute("SELECT note, context FROM events WHERE id = ?", (log["id"],)).fetchone()
+            self.assertNotIn(reply["answer"], str(tuple(stored)))
+            self.assertNotIn(draft["reason"], str(tuple(stored)))
+
+    def test_unlinked_team_answers_leave_work_and_unrelated_waits_unchanged(self):
+        blocker = self.ticket("Prepare sample")
+        for transition in ("start", "wait", "done", "close"):
+            with self.subTest(transition=transition):
+                ticket = self.ticket("Compare samples")
+                ask = self.send(ticket, {
+                    "kind": "ask", "audience": "team", "reason": "What changed?", "request_key": "changes",
+                })["id"]
+                self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Compare."})
+                if transition == "close":
+                    self.action(self.owner, "close-task", {"id": ticket, "reason": "Superseded."})
+                elif transition != "start":
+                    self.action(self.owner, "advance-task", {
+                        "id": ticket, "transition": transition, "note": "Recorded the sample status.",
+                        **({"blocked_by": blocker} if transition == "wait" else {}),
+                    })
+                before = self.board.task_event(self.owner, ticket)
+                result = self.action(self.agent, "resolve-ticket-ask", {
+                    "id": ticket, "request_id": ask, "answer": "The format changed.",
+                })
+                self.assertNotIn("ready_event_id", result)
+                self.assertEqual(self.board.task_event(self.owner, ticket), before)
+                activity = self.action(self.owner, "task-activity", query_string={"id": ticket})["items"]
+                self.assertEqual(sum(result["answer"] in (row.get("details") or "") for row in activity), 1)
+
+    def test_owner_link_is_local_to_open_ask_and_withdrawal_clears_wait(self):
+        ticket = self.ticket("Waiting for triage")
+        other = self.ticket("Other ticket")
+        ask = self.send(ticket, {
+            "kind": "ask", "audience": "team", "reason": "What did you find?", "request_key": "open",
+        })["id"]
+        self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check."})
+        self.action(self.owner, "advance-task", {"id": other, "transition": "start", "note": "Check."})
+        wait = {"transition": "wait", "note": "Wait for findings.", "attention_request_id": ask}
+        self.action(self.owner, "advance-task", {**wait, "id": other}, status=400)
+        self.action(self.owner, "advance-task", {**wait, "id": ticket})
+        request = {"id": ticket, "request_id": ask}
+        self.action(self.owner, "cancel-attention", request)
+        self.action(self.agent, "resolve-ticket-ask", {**request, "answer": "Found."}, status=409)
+        self.assertEqual(self.action(self.owner, "task", query_string={"id": ticket})["task"]["state"], "ready")
+        self.action(self.owner, "advance-task", {**wait, "id": ticket}, status=400)
 
     def test_team_scope_survives_a_move_without_affecting_human_attention_or_archive(self):
         with closing(self.board.connect()) as db, write(db):
@@ -326,6 +413,14 @@ class TeamAsksTest(service.BackendTestCase):
         draft = {"kind": "ask", "audience": "team", "reason": "What did triage find?", "request_key": "triage-sample"}
         with patch("tasks_core.timestamp", return_value=at):
             ask = self.send(ticket, draft)["id"]
+            answered = self.send(ticket, {**draft, "request_key": "answered"})["id"]
+            self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Check the reply."})
+            self.action(self.owner, "advance-task", {
+                "id": ticket, "transition": "wait", "note": "Review feedback.", "attention_request_id": answered,
+            })
+            self.action(self.agent, "resolve-ticket-ask", {
+                "id": ticket, "request_id": answered, "answer": "Original project content.",
+            })
         self.assertEqual(self.call(self.human, stats).json["human_attention"], prior)
 
         moved = self.call(self.human, f"/api/v1/tasks/{ticket}/project", method="POST", json={"project": "LAB"}).json["key"]
@@ -334,6 +429,9 @@ class TeamAsksTest(service.BackendTestCase):
         for reference in (ticket, moved):
             path = f"/api/v1/tasks/{reference}"
             self.assertNotIn("ticket_asks", self.call(self.human, path).json)
+            activity = self.call(self.human, path + "/activity").get_data(as_text=True)
+            self.assertNotIn("Original project content.", activity)
+            self.assertNotIn(draft["reason"], activity)
             self.call(self.human, f"{path}/requests/{ask}/resolve", method="POST", status=404, json={"answer": "Checked."})
 
         for transition in ("start", "done"):
