@@ -1986,6 +1986,18 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
         self.assertEqual(wakes, [110])
         self.assertEqual(result["outcome"], "wake-requested")
 
+    def test_split_activity_is_distinct_from_plain_online(self):
+        from taskboard_cli.ready_checkpoint import raft_runtime_status
+
+        online = "## User\nUser: @Avery\nKind: agent\nStatus: active; online\n"
+        idle = online + "Activity detail:\n  │ Idle\nRole: admin\n"
+        with patch("taskboard_cli.ready_checkpoint.raft_cli", side_effect=[online, idle, idle, idle, idle + online]):
+            self.assertEqual(raft_runtime_status("Avery"), ("online", "active; online"))
+            self.assertEqual(raft_runtime_status("Avery"), ("online", "active; online: Idle"))
+            self.assertTrue(raft_idle("avery"))
+            self.assertFalse(raft_idle("Blake"))
+            self.assertIsNone(raft_runtime_status("Avery"))
+
     def test_raft_idle_uses_status_header_and_exact_identity(self):
         online = "## User\n\nUser: @Avery\nKind: agent\nStatus: active; online\n"
         busy = online.replace("active; online", "active; working: Tool finished")

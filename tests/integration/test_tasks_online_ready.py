@@ -69,6 +69,18 @@ class BareOnlineReplay(service.BackendTestCase):
             raise subprocess.TimeoutExpired(args, 5)
         return f"## User\nUser: @{self.user}\nKind: agent\n{self.status}\n"
 
+    def test_named_idle_with_separate_carrier_detail(self):
+        db = self.enterContext(closing(self.fixture.service.connect()))
+        read = operator._recipient_status(db, self.fixture.identity, allow_online=True)
+        self.status = BARE + "\nActivity detail:\n  │ Idle"
+        self.assertEqual(read(), "idle")
+        self.status += "\n  │ extra"
+        self.assertEqual(read(), "unknown")
+        self.status = BARE + "\nActivity detail:\n  │ Working"
+        self.assertEqual(read(), "unknown")
+        self.status = BARE + "\nDescription (written by them, not by Raft):\n  │ Idle"
+        self.assertEqual(read(), "online")
+
     def restart_gate(self):
         self.harness.restart()
         db = self.enterContext(closing(self.fixture.service.connect()))

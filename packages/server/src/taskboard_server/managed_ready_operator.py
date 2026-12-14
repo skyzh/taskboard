@@ -15,6 +15,7 @@ from threading import Event
 from time import monotonic
 
 from raft_auth import Identity
+from taskboard_client.raft_status import named_status
 from taskboard_server.managed_ready import (
     SAMPLED_STATE_BY_PROJECT, ManagedReadySender, SampledIdleGate, SenderScope, initialize, saved_binding,
 )
@@ -109,15 +110,11 @@ def _recipient_status(db, identity, *, allow_online=False):
             text = _raft("user", "info", f"@{handle}", "--limit", "1")
         except subprocess.SubprocessError:
             return "unknown"
-        header = re.split(r"\n(?:Description |### )", text, maxsplit=1)[0].splitlines()
-        users = [line.casefold() for line in header if line.startswith("User: ")]
-        kinds = [line for line in header if line.startswith("Kind: ")]
-        statuses = [line for line in header if line.startswith("Status: ")]
-        if users == [f"user: @{handle}".casefold()] and kinds == ["Kind: agent"]:
-            if statuses == ["Status: active; online: Idle"]:
-                return "idle"
-            if allow_online and statuses == ["Status: active; online"]:
-                return "online"
+        status = named_status(text, handle)
+        if status == "Status: active; online: Idle":
+            return "idle"
+        if allow_online and status == "Status: active; online":
+            return "online"
         return "unknown"
 
     return read_status
