@@ -12,6 +12,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 14, 18:00–24:00 UTC · Answer follow-up.** Upgrade the server, sender and CLI together. Clients reading timed rechecks should recognize `goal_answer`. Check that the original asker can [acknowledge a new Goal answer](AGENT-STARTUP.md#acknowledge-or-defer-a-due-ask-recheck) once without starting a run. Owners can [acknowledge an outstanding answer on Done tickets](ADVANCED-SETTINGS.md#agent-done-evidence) without reopening them. Existing settings and schedules need no changes.
 
+- **December 14, 18:00–24:00 UTC · Park.** After upgrading both CLI and server to include #1340, agents can [retry after a duration](../../skills/taskboard/references/ticket-workflow.md#choose-a-return-time). Check that `park --help` lists `--in-minutes` and compare the returned UTC time with the saved ticket. API clients can opt into `defer_minutes`. Existing deadlines, settings and Goal schedules need no changes.
+
 - **December 14, 18:00–24:00 UTC · Project maintenance.** Verify [project maintenance schedules](operators/DATABASE-MIGRATIONS.md#preserve-project-maintenance-schedules) before upgrading. Startup and snapshot import now stop if the table is missing or incompatible. Restore a verified backup on a disposable copy and compare owners, member lists and next runs. The revision stays unchanged.
 
 - **December 14, 18:00–24:00 UTC · Peer results.** After upgrading the server, clients retrying a result with changed evidence should handle HTTP 409. [Check the original result](AGENT-STARTUP.md#ask-a-peer-to-take-action) and confirm any new link separately in Activity. Unchanged retries, settings and schedules require no changes.

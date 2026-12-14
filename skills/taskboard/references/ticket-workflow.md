@@ -68,4 +68,19 @@ Before setting Waiting, name the next deliverable and the exact evidence it requ
 - A report export passes its checks and requires a data owner's approval. Update the ticket with the checked artifact, assign the exact blocking decision, verify the request, and share the ticket or request link according to the channel rule. Keep the ticket in **Assigned to human** while independent work on other tickets continues. When the owner answers, verify the signed answer and advance the same ticket.
 - A deployment can be checked only after an already scheduled service window. Park the verification until that window if time determines when it is actionable. If an exact release receipt will unblock it sooner and the board supports that dependency, use Waiting on that receipt. When it clears, verify the serving release and record the outcome.
 
+### Choose a return time
+
+For a routine retry, let the server calculate the return time. This avoids sending unrelated tickets back to Ready together at the next round minute.
+
+```sh
+./tasks --shared park T-123 "Check the build again" --in-minutes 15
+./tasks --shared show T-123
+```
+
+If the server accepts the request at 23:50:27 UTC, the ticket is due at 00:05:27 UTC the next day. Compare the saved time with the Park response. The server calculates it once and preserves seconds. Equal delays accepted in the same second can still coincide.
+
+For a scheduled window, use `./tasks --shared park T-123 "Verify the rollout" --until 2030-04-02T09:00:00Z` and check the saved time. Use one return condition per request. Existing date, dependency review and long Park rules still apply.
+
+Signed API clients can send a positive integer in `defer_minutes` on the `park` transition of `advance-task`. Read the resolved `defer_until` from the response. Use `defer_until` as input only for an exact deadline.
+
 Use the [Taskboard skill](../SKILL.md#work-the-ticket) for signed Decision and Question commands, the [shared board guide](../../../docs/taskboard/SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review) for scheduled pickup, and the [queue review guide](../../taskboard-setup/references/waiting-and-parked.md) for revisiting existing waits and deferrals.
