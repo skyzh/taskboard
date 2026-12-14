@@ -896,13 +896,15 @@ test('the scoped profile offers a new standing Goal alongside existing editable 
 
 test('Reports keeps due decisions, FYIs and asks in server order with a scoped Inbox link', () => {
   const page = { data: { items: [
-    { id: 'decision:9', asked_at: selected.at, effective_priority: 'high', kind: 'decision', ticket: 'T-1', requester: 'Avery', detail: 'Move the meeting to Friday?' },
+    { id: 'decision:9', asked_at: selected.at, effective_priority: 'high', kind: 'decision', ticket: 'T-1', requester: 'Avery', title: 'Move the meeting', detail: 'Is Friday okay?' },
     { id: 'request:12', kind: 'request', intent: 'fyi', ticket: 'T-2', requester: 'Blake', detail: 'Sent the agenda.' },
     { id: 'request:11', kind: 'request', intent: 'ask', ticket: 'T-3', requester: 'Sam', detail: 'Confirm the venue?' },
     { id: 'review:4', kind: 'review', ticket: 'T-4', requester: 'Sam', title: 'Review the venue' },
   ] } }
+  fixture.state = [true]
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
-  assert.doesNotMatch(html, /<details|<summary|aria-expanded=/)
+  assert.match(html, /aria-expanded="true" aria-controls="report-question-title-list"/)
+  assert.doesNotMatch(html, /Is Friday okay/)
   assert.match(html, /data-request-kind="decision".*data-priority="high".*needs-you-age.*<time.*data-request-kind="ask"/)
   const loading = data => renderToStaticMarkup(React.createElement(ReportRequests, { page: { pending: true, data }, project: 'T' }))
   assert.doesNotMatch(loading(), /Needs you|View all in Inbox/)
