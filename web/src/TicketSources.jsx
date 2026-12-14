@@ -3,94 +3,49 @@ import { request } from './data.js'
 import { EvidenceLinks } from './shared.jsx'
 import './ticketSources.css'
 
-function SourceEditor({ ticket, sources, onChanged }) {
+function SourceEditor({ ticket, source, number, onChanged }) {
   const opener = useRef(null)
-  const labelInput = useRef(null)
-  const [open, setOpen] = useState(false)
-  const [label, setLabel] = useState('')
-  const [url, setUrl] = useState('')
-  const [matchingKeys, setMatchingKeys] = useState(null)
-  const [editing, setEditing] = useState(null)
-  const [reason, setReason] = useState('')
+  const [label, setLabel] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [receipt, setReceipt] = useState('')
-  const matches = sources.filter(source => source.url && !source.unavailable && matchingKeys?.includes(source.row_key))
-  const existing = matches.find(source => source.row_key === editing?.key)
-  const override = matchingKeys && !editing
-
-  const nextLabel = editing ? editing.label : label
-  const canSave = !saving && nextLabel.trim() && (editing ? existing : url.trim()) && (!override || reason.trim())
-
-  function resetWarning() {
-    setMatchingKeys(null)
-    setEditing(null)
-    setReason('')
-    setError('')
-  }
+  const open = label !== null
 
   function close() {
-    resetWarning()
-    setLabel('')
-    setUrl('')
-    setOpen(false)
+    setError('')
+    setLabel(null)
     opener.current?.focus()
   }
 
   async function submit(event) {
     event.preventDefault()
-    if (!canSave) return
+    if (saving || !label.trim()) return
     setSaving(true)
     setError('')
     try {
-      await request(`/tasks/${ticket}/references`, { body: {
-        label: nextLabel.trim(), url: existing ? existing.url : url.trim(),
-        ...(override && { duplicate_reason: reason.trim() }),
-      } })
+      await request(`/tasks/${ticket}/references`, { body: { label: label.trim(), url: source.url } })
       setReceipt('Source saved.')
       close()
       onChanged()
     } catch (failure) {
-      if (failure.matchingKeys) {
-        setMatchingKeys(failure.matchingKeys)
-        setEditing(null)
-      } else {
-        setError(failure.message)
-      }
+      setError(failure.message)
     } finally {
       setSaving(false)
     }
   }
 
   return <>
-    <button type="button" ref={opener} aria-expanded={open}
-      onClick={() => { setOpen(true); setReceipt(''); labelInput.current?.focus() }}>Add source</button>
+    <button type="button" className="source-label-edit" ref={opener} aria-expanded={open}
+      aria-label={`Edit source ${number}`} onClick={() => {
+        if (!open) { setReceipt(''); setLabel(source.label || '') }
+      }}>Edit</button>
     {receipt && <p role="status">{receipt}</p>}
-    {open && <form className="ticket-source-form" onSubmit={submit} data-reload-blocked={saving || Boolean(label || url)}>
-      <label>Label<input ref={labelInput} autoFocus required disabled={saving} key={editing?.key || 'draft'} value={nextLabel}
-        onChange={event => editing ? setEditing({ ...editing, label: event.target.value }) : setLabel(event.target.value)} /></label>
-      {!editing && <label>URL<input type="url" required disabled={saving} value={url}
-        onChange={event => { setUrl(event.target.value); resetWarning() }} /></label>}
-      {override && <>
-        <p role="alert">This ticket already has a source at this address. Edit an existing label or explain why another link is needed.</p>
-        {matches.map(source => <button key={source.row_key} type="button" disabled={saving}
-          onClick={() => { setEditing({ key: source.row_key, label: source.label || label }); setError('') }}>
-          Edit existing source {sources.indexOf(source) + 1}
-        </button>)}
-        <label>Reason for another source<textarea required rows={2} disabled={saving} value={reason}
-          onChange={event => setReason(event.target.value)} /></label>
-      </>}
-      {editing && <>
-        <p role="status">{existing
-          ? `Update the label of source ${sources.indexOf(existing) + 1}. Its URL will stay the same.`
-          : 'This source is no longer available.'}</p>
-        <button type="button" disabled={saving} onClick={() => { setEditing(null); setError('') }}>Back to draft</button>
-      </>}
+    {open && <form className="ticket-source-form" onSubmit={submit} data-reload-blocked="true">
+      <label>Label<input autoFocus required disabled={saving} value={label}
+        onChange={event => setLabel(event.target.value)} /></label>
       {error && <p role="alert">{error}</p>}
       <div>
-        <button type="submit" disabled={!canSave}>
-          {editing ? 'Save label' : override ? 'Add another source' : 'Save source'}
-        </button>
+        <button type="submit" disabled={saving || !label.trim()}>Save label</button>
         <button type="button" disabled={saving} onClick={close}>Cancel</button>
       </div>
     </form>}
@@ -99,11 +54,12 @@ function SourceEditor({ ticket, sources, onChanged }) {
 
 export default function TicketSources({ record, onChanged }) {
   const sources = record.sources || []
-  const editable = Boolean(onChanged)
-  if (!sources.length && !editable) return null
+  if (!sources.length) return null
   return <details open>
     <summary>Sources · {sources.length}</summary>
-    <EvidenceLinks links={sources} label="Sources" ticketSources />
-    {editable && <SourceEditor ticket={record.task.id} sources={sources} onChanged={onChanged} />}
+    <EvidenceLinks links={sources} label="Sources" ticketSources renderActions={source =>
+      onChanged && source.row_key && !source.unavailable && /^(https?|slack):/i.test(source.url)
+        ? <SourceEditor ticket={record.task.id} source={source} number={sources.indexOf(source) + 1} onChanged={onChanged} />
+        : null} />
   </details>
 }

@@ -68,7 +68,7 @@ function render(fragment, { welcomeHidden, briefing, tabOrder, readResource, rea
       location: { hash: fragment }, matchMedia: () => ({ matches: false }),
       localStorage: { getItem: key => key === 'tasks-board.reports-welcome-hidden' ? welcomeHidden : key === 'tasks-board.team-briefing' ? briefing : key === 'tasks-board.report-tab-order' ? tabOrder : null },
     }
-    globalThis.document = { documentElement: { dataset: {} } }
+    globalThis.document = { baseURI: 'https://example.org/tasks/', documentElement: { dataset: {} } }
     globalThis[resourceFixture] = readResource
     globalThis[Symbol.for('tasks.layout.pages')] = readPages
     return renderToStaticMarkup(React.createElement(App, props))
@@ -602,24 +602,28 @@ test('record detail keeps empty graph access for readers and long titles start a
   }
 })
 
-test('only a signed source editor can add the first ticket source', () => {
+test('ticket sources omit creation and only allow authorized label edits', () => {
   for (const [kind, allowed, visible] of [
     ['agent', true, true], ['human', true, true], ['portal', true, false],
     ['human', false, false], ['agent', undefined, false],
   ]) {
-    const markup = render('#task-T-7?project=T&decision-request=19', {
+    const ticket = sources => render('#task-T-7?project=T&decision-request=19', {
       readResource(path) {
         if (path === '/session') return { data: { actor: { kind, id: kind, name: kind } } }
         if (path === '/projects') return { data: { items: [{ prefix: 'T' }], default_project: 'T' } }
         if (path === '/tasks/T-7') return { data: {
           task: { id: 7, key: 'T-7', title: 'Link evidence', state: 'ready' },
-          checklist: [], sources: [], workers: [], can_add_reference: allowed,
+          checklist: [], sources, workers: [], can_add_reference: allowed,
         } }
         return {}
       },
     })
-    assert.equal(markup.includes('Add source'), visible, kind)
-    assert.equal(markup.includes('Sources · 0'), visible, kind)
+    assert.doesNotMatch(ticket([]), /Add source|Sources · 0|Edit source/)
+    const markup = ticket([{ url: 'https://example.org/', label: 'Spec', row_key: 's1' },
+      { unavailable: true, label: 'Private file', row_key: 's2' }])
+    assert.match(markup, /Sources · 2/)
+    assert.doesNotMatch(markup, /Add source|Edit source 2/)
+    assert.equal(markup.includes('Edit source 1'), visible, kind)
   }
 })
 

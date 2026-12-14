@@ -801,8 +801,8 @@ export function TaskDetail({ id, revision, session, onChanged,
   const backLabel = fromSearch ? 'Back to Search results'
     : fromDecision ? 'Return to Inbox' : knowledge ? 'Open in Brain' : 'Back to Tasks'
   const properties = task && !knowledge ? ticketProperties(record, state) : []
-  const canAddSource = signedIn && !preview && !showProgression && record?.can_add_reference === true
-  const detailed = Boolean(record && !knowledge && (canAddSource || record.brief || record.checklist.length || record.sources.length
+  const canEditSource = signedIn && !preview && !showProgression && record?.can_add_reference === true
+  const detailed = Boolean(record && !knowledge && (record.brief || record.checklist.length || record.sources.length
     || record.related_tasks?.length || record.goal?.tickets.length || state === 'human_review' || properties.length
     || record.ticket_fields?.fields?.length || record.rollout?.current))
   const showContext = detailed || showProgression
@@ -816,7 +816,7 @@ export function TaskDetail({ id, revision, session, onChanged,
     : ticketDetailHref(task?.key || id, detailContext ?? context, allProjects ? undefined : scopeProject)
   const graphHref = canOpenGraph ? recordGraphHref(currentHref) : undefined
   const ticketContext = task && !knowledge && <TicketContext key={JSON.stringify([id, viewerId])} record={record} task={task} state={state}
-    onSourceChanged={canAddSource ? onChanged : undefined}
+    onSourceChanged={canEditSource ? onChanged : undefined}
     wide={sidebar} detailed={showContext} properties={properties} showRelated={Boolean(showProgression)} />
   const heading = <>
       {!knowledge && (task || showPendingTicketNavigation(detail)) && (
