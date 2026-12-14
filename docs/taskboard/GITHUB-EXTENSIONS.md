@@ -313,3 +313,26 @@ If the reader cannot start, check its executable and service path. If Stamp cann
 4. After an uncertain response, reopen the board and use read-only `inspect(operation)`. A committed receipt contains the original accepted count, next cursor, and commit time. Wait for an active attempt to finish or expire. After a failed or expired attempt, prepare a new operation from the last accepted cursor. There is no automatic retry.
 
 The SQLite and PostgreSQL fixture runs use two fictional adapters. Existing GitHub refresh, watcher scheduling, provider enrollment, and signed project health reads continue through their existing entry points.
+
+## Release watches
+
+After [operator qualification](operators/DATABASE-MIGRATIONS.md), enable
+[release observations](../../tools/release/README.md) for a repository
+configured in GitHub Events. Existing links stay passive. A ticket owner can
+subscribe to the ticket and register one condition per source as follows.
+
+```sh
+./tasks --shared link-reference T-1 "Release source" https://github.com/example/board/pull/4 --release-condition eligible --release-action notify
+```
+
+Use a pull request with a verified merge commit or a full main commit URL.
+Use `deployed` for the separate deployment receipt. Use `--contains-change`
+only to accept a newer revision whose protected first-parent history includes
+the change. Activity identifies the actual revision. To stop a watch, repeat
+the command with `--release-action remove` without the containment option.
+This keeps the source attached.
+
+Subscribers receive a signed Inbox item. A `resume` action also requires a
+reviewed matching GitHub release wait. Only that wait can return to Ready.
+Resolve the wait before removing the source or changing its condition.
+No watch approves a PR, starts a deployment or completes a ticket.

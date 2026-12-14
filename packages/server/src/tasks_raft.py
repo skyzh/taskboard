@@ -624,7 +624,8 @@ _ACTIONS = {
     }),
     "propose-wait": _Action("POST", "Freeze a proposed wait without changing the ticket state.", {
         **_TASK, "attempt_key": "Stable UUID for the exact attempt.", "reviewer": "Independent signed agent ID.",
-        "wait": "JSON proposed wait with a note, concrete trigger, and exactly one target: blocked_by, external_actor, ticket_change, or github. "
+        "wait": "JSON proposed wait with a note, concrete trigger, and exactly one target: blocked_by, external_actor, ticket_change, github or github_release. "
+                "For github_release specify source_id, repo, target (PR number or main SHA), and condition (eligible or deployed). "
                 "For ticket_change use ticket and condition. For github use the linked pull request URL and event (merged, next-event or ci-result). "
                 "For ci-result include head_sha and required_checks in github and recheck_at in wait.",
     }, {**_EVIDENCE, **_TRANSITION_OVERRIDE,
@@ -814,7 +815,10 @@ _ACTIONS = {
     }),
     "link-reference": _Action("POST", "Attach or relabel a web or Slack reference with project write access. GitHub sources require separate permission.", {
         **_TASK, "label": "Label shown in the task's Sources.", "url": "Full HTTP(S) URL or native slack: deep link.",
-    }, {"duplicate_reason": "Explain why a second source with the same URL before query or fragment is needed.",
+    }, {"release_condition": "Watch eligible or deployed for this GitHub PR or full commit.",
+        "release_action": "Choose notify, resume (requires a reviewed wait) or remove.",
+        "contains_change": "Also accept a release proven to contain this change.",
+        "duplicate_reason": "Explain why a second source with the same URL before query or fragment is needed.",
         "icon": "Set github, raft, stamp, slack, taskboard or link. Use auto to clear. Omit to keep the saved icon."}),
     "save-relationship": _Action("POST", "Add or edit a manual relationship from its authoring record.", {
         "kind": "related_to, supported_by, originated_from, part_of or depends_on.",
