@@ -6902,6 +6902,13 @@ def create_app(
             project=project,
         )
 
+    @app.get("/api/v1/reports/blockers")
+    def report_blockers():
+        current_actor(required=not portal_reader)
+        project = project_scope(request.args)
+        with tasks_storage.read(db()) as connection:
+            return query(connection).dependency_edges(project, blockers=True)
+
     @app.get("/api/v1/reports/queued-reviews")
     def report_queued_reviews():
         current_actor()
