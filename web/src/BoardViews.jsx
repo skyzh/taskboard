@@ -22,6 +22,7 @@ const reportLinks = [
   ['team-overview', 'Tasks', '#team-overview'],
   ['goals', 'Goals', '#reports?view=goals', 'board-read'],
   ['home', 'Ongoing', '#reports?view=home'],
+  ['blockers', 'Blockers', '#reports?view=blockers'],
   ['watching', 'Watching', '#reports?view=watching'],
 ]
 const orderKey = 'tasks-board.report-tab-order'
@@ -47,7 +48,7 @@ export function useReportTabs(signed) {
       // The order still works for this session.
     }
   }
-  return { tabs: signed ? tabs : tabs.filter(([id]) => id !== 'watching'), move }
+  return { tabs: signed ? tabs : tabs.filter(([id]) => id !== 'watching' && id !== 'blockers'), move }
 }
 
 function useTabDrag(move) {
