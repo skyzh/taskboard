@@ -20277,7 +20277,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.call(owner, "/api/v1/tasks/T-4").json["task"]["title"], old_title)
 
     def test_peer_delivery_warning_requires_explicit_confirmation(self):
-        app = self.app(portal_reader=True)
+        app = self.app(portal_reader=True, peer_review_advisory_projects=("T",))
         owner, owner_id = self.login(app, "Sam")
         agent, recipient = self.login(app, "Blake")
         action = self.action
@@ -20293,6 +20293,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["task"], before)
         action(agent, "task", query_string={"id": "T-2"}, status=404)
         sent = self.call(owner, path, method="POST", json={**draft, "force_delivery": True, "force_delivery_reason": "Deliver this fixture request."}).json
+        self.assertNotIn("peer_review_advisory", sent)
         self.assertIn("T-2 · Peer request opened", sent["receipt"])
         self.assertEqual(action(agent, "task", query_string={"id": "T-2"})["task"]["title"], draft["title"])
         action(agent, "peer-ask", {"id": "T-2", "transition": "cancel", "title": "Rejected title",
@@ -20739,7 +20740,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.action(avery, "task", query_string={"id": source})["task"]["state"], "ready")
 
     def test_linked_worker_review_drives_the_same_ticket_and_keeps_legacy_receipts(self):
-        app = self.app(portal_reader=True)
+        app = self.app(portal_reader=True, peer_review_advisory_projects=("T",))
         avery, avery_id = self.login(app, "Avery")
         blake, blake_id = self.login(app, "Blake")
         self.action(avery, "create-task", {"title": "Review a change", "step": "Prepare a fixture."})
@@ -20753,7 +20754,12 @@ class TasksServiceTest(BackendTestCase):
         requested = {
             "id": "T-1", "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_id, "note": "Check the fixture.", "review": "W-1",
         }
-        self.assertEqual(self.action(avery, "peer-ask", requested)["receipt"], "T-2 · Existing peer request")
+        opened = self.action(avery, "peer-ask", requested)
+        self.assertEqual(opened["receipt"], "T-2 · Existing peer request")
+        self.assertIn("rollback", opened["peer_review_advisory"])
+        code, guidance, error = self.shared_cli(avery, "field-guidance", "--project", "T")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn(opened["peer_review_advisory"], guidance)
         self.assertEqual(self.action(avery, "peer-ask", requested)["receipt"], "T-2 · Existing peer request")
 
         def summary(person):
@@ -21496,8 +21502,29 @@ class TasksServiceTest(BackendTestCase):
         totals = self.call(owner, "/api/v1/stats", query_string={"period": "day"}).json["peer_requests"]
         self.assertEqual((totals["acknowledged"], totals["canceled"], totals["closed"]), (3, 1, 0))
 
+    def test_peer_review_advisory_is_off_by_default(self):
+        self.check_review_advisory_absent()
+
+    def test_peer_review_advisory_does_not_cross_projects(self):
+        self.check_review_advisory_absent(peer_review_advisory_projects=("OTHER",))
+
+    def check_review_advisory_absent(self, **options):
+        app = self.app(portal_reader=True, **options)
+        owner, _ = self.login(app, "Avery")
+        _, recipient = self.login(app, "Blake")
+        self.action(owner, "create-task", {"title": "Sample", "step": "Prepare."})
+        pull = "https://github.com/example/board/pull/221"
+        self.action(owner, "link-reference", {"id": "T-1", "label": "PR", "url": pull})
+        response = self.action(owner, "peer-ask", {
+            "id": "T-1", "transition": "manual-create", "recipient": recipient, "note": "Check rollback.",
+            "review_pr": pull, "review_head": "a" * 40, "review_base": "b" * 40,
+        })
+        self.assertNotIn("peer_review_advisory", response)
+        guidance = self.action(owner, "field-guidance", query_string={"project": "T"})
+        self.assertNotIn("peer_review_advisory", guidance)
+
     def test_manual_pull_review_rechecks_keep_one_request_and_preserve_exact_results(self):
-        app = self.app(portal_reader=True)
+        app = self.app(portal_reader=True, peer_review_advisory_projects=("T",))
         owner, owner_id = self.login(app, "Avery")
         reviewer, reviewer_id = self.login(app, "Blake")
         self.provider.people["Cedar"] = {
@@ -21518,6 +21545,8 @@ class TasksServiceTest(BackendTestCase):
                 owner, "peer-ask", "create", "T-1", note, "--to", peer, "--manual-review", pull, head, base,
             )
             self.assertEqual((code, error), (0, ""))
+            self.assertEqual(output.count("Advisory · What risk"), 1)
+            self.assertIn("what changed", output)
             return output.split(" · ")[1]
 
         def task(key):
@@ -21619,7 +21648,8 @@ class TasksServiceTest(BackendTestCase):
     def test_stamp_verdict_uses_the_pending_pr_reviewer_and_exact_revision(self):
         from tasks_peer_asks import apply_stamp_verdict
 
-        app = self.app(portal_reader=True, project_extensions={"T": {"stamp-reviews": "skyzh/taskboard"}})
+        app = self.app(portal_reader=True, peer_review_advisory_projects=("T",),
+                       project_extensions={"T": {"stamp-reviews": "skyzh/taskboard"}})
         prism, owner = self.login(app, "Avery")
         gauge, reviewer = self.login(app, "Blake")
         pr = "https://github.com/skyzh/taskboard/pull/40"
@@ -21634,6 +21664,7 @@ class TasksServiceTest(BackendTestCase):
         for requested_head in (old_head, head):
             status, output, error = self.shared_cli(prism, *request, requested_head, base)
             self.assertEqual((status, error), (0, ""))
+            self.assertEqual(output.count("Advisory · What risk"), 1)
             self.assertIn("T-2 · Existing peer request", output)
             self.assertEqual(self.call(prism, "/api/v1/tasks/T-2").json["task"]["title"], "Review PR #40")
         route = "/api/v1/reports/request-log"

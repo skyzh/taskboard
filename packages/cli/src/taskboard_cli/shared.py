@@ -1432,6 +1432,8 @@ def shared_command(args):
             lines.append(f"Ticket writing recommendation · {recommendation:,} characters")
         if recommendation := result.get("knowledge_writing_recommendation"):
             lines.append(f"Knowledge writing recommendation · {recommendation:,} characters")
+        if args.field is None and (advisory := result.get("peer_review_advisory")):
+            lines.extend(("", "Peer review requests", advisory))
         ordinary_fields = ("title", "brief", "next_step", "activity")
         for field in ordinary_fields if args.field is None else (args.field,):
             if field not in ordinary_fields:
@@ -1683,6 +1685,8 @@ def shared_command(args):
         output = "Committed · " + receipt
         if feedback := result.get("feedback"):
             output = "\n".join((output, *feedback_lines(feedback)))
+        if command == PEER_ASK and (advisory := result.get("peer_review_advisory")):
+            output += f"\nAdvisory · {advisory}"
         if command in {"reassign", "knowledge-assign"} and (advisory := result.get("assignment_advisory")):
             output += f"\nAdvisory · {advisory}"
         if command in {"knowledge-add", "knowledge-place"} and (advisory := result.get("placement_advisory")):

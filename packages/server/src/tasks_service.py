@@ -567,6 +567,7 @@ def create_app(
     postgres_dsn=None,
     postgres_runtime=None,
     github_merge_projects=(),
+    peer_review_advisory_projects=(),
     raft_channel_lookup=None,
     public_raft_channel_urls=None,
     project_extensions=None,
@@ -628,6 +629,7 @@ def create_app(
             raise ValueError
     except (OverflowError, ValueError):
         raise ValueError("Set TASKS_PROGRESS_PROMPT_MINUTES to a non-negative whole number of minutes.") from None
+    peer_review_advisory_projects = frozenset(projects.prefix(p) for p in peer_review_advisory_projects)
     github_merge_projects = frozenset(projects.prefix(project) for project in github_merge_projects)
     stats_github_coverage_projects = frozenset(projects.prefix(project) for project in stats_github_coverage_projects)
     if creation_default_subject:
@@ -2767,6 +2769,10 @@ def create_app(
                         and not ledger.task_goal_kind(connection, args.id)):
                     work = {"kind": "ready", "id": args.id, "key": projects.row_reference(task)}
                     pickup_guidance.update(offered_work_prompt(connection, work))
+            if (command == peer_asks.COMMAND and args.change == "create"
+                    and project in peer_review_advisory_projects
+                    and (args.review_run or args.manual_review or args.stamp_review)):
+                pickup_guidance["peer_review_advisory"] = peer_asks.REVIEW_ADVISORY
             if retry_decision is not None:
                 retry_decision(connection)
                 if getattr(args, "decision_request_key", None):
@@ -4381,6 +4387,8 @@ def create_app(
     def writing_guidance(project, actor):
         editable = projects.manages(db(), project, actor["ledger_key"])
         result = agent_guidance.writing_fields(db(), project, editable=editable)
+        if project in peer_review_advisory_projects:
+            result["peer_review_advisory"] = peer_asks.REVIEW_ADVISORY
         result["prompts_editable"] = editable or manages_board_prompts(actor)
         settings = workflow_settings.effective(db(), project)
         for field in ("writing_recommendation", workflow_settings.KNOWLEDGE_WRITING_RECOMMENDATION):
@@ -12102,6 +12110,10 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             if not (local_readonly or marketplace) else None,
             release_queue_ticket=(os.environ.get("TASKS_RELEASE_QUEUE_TICKET", releases.DEFAULT_QUEUE_TICKET) or None)
             if not marketplace else None,
+            peer_review_advisory_projects=[
+                value.strip() for value in os.environ.get("TASKS_PEER_REVIEW_ADVISORY_PROJECTS", "").split(",")
+                if value.strip()
+            ],
             github_merge_projects=[
                 value.strip() for value in os.environ.get("TASKS_GITHUB_MERGE_PROJECTS", "").split(",") if value.strip()
             ],

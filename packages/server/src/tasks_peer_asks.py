@@ -12,6 +12,13 @@ from tasks_wake_subscriptions import OWNED_READY, has_subscription
 import workers
 
 
+REVIEW_ADVISORY = (
+    "What risk or requirement needs another reviewer, and what did existing checks leave open? "
+    "For example, can the previous release read the migrated database after rollback? "
+    "Use the request note and linked evidence. For a repeat review, explain what changed."
+)
+
+
 SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS peer_asks (
