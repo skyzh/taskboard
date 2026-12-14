@@ -40,7 +40,8 @@ class PRAttributionTest(unittest.TestCase):
         self.assertEqual(fixed.returncode, 0, fixed.stderr)
 
     def test_examples_do_not_supply_credit(self):
-        for sample in (f"```text\n{CHI}\n```", f"~~~\n{CHI}\n~~~", "    " + CHI, f"<!--\n{CHI}\n-->"):
+        for sample in (f"```text\n{CHI}\n```", f"~~~\n{CHI}\n~~~", "    " + CHI, f"<!--\n{CHI}\n-->",
+                       f"```\n    ```\n{CHI}\n```", f"<pre><code>\n{CHI}\n</code></pre>"):
             with self.subTest(sample=sample):
                 self.assertEqual(self.check_body(sample).returncode, 1)
                 self.assertEqual(self.check_body(f"{sample}\n\n{CHI}\n{OTHER}").returncode, 0)
