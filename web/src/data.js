@@ -281,7 +281,7 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false, inte
   }
 }
 
-export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true, retryOnRecovery = true } = {}) {
+export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true, retryOnRecovery = true, trace } = {}) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
   const retry = useCallback(() => setAttempt(value => value + 1), [])
@@ -289,8 +289,15 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
+    const read = trace?.(revision)
     const complete = outcome => {
-      if (!controller.signal.aborted) setResult(previous => ({
+      if (outcome.data) read?.('receive', outcome.data)
+      if (controller.signal.aborted) {
+        read?.(outcome.error ? 'abort' : 'stale')
+        return
+      }
+      read?.(outcome.error ? 'error' : 'apply')
+      setResult(previous => ({
         path, revision, attempt,
         ...(isBackendError(outcome.error) && previous?.path === path && { data: previous.data }),
         ...outcome,
@@ -301,7 +308,7 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
       error => complete({ error }),
     )
     return () => controller.abort()
-  }, [path, revision, attempt, localErrorCode])
+  }, [path, revision, attempt, localErrorCode, trace])
 
   const samePath = result != null && result.path === path
   const current = samePath && result.revision === revision && result.attempt === attempt
@@ -330,7 +337,7 @@ const identity = value => value
 
 export function useLoadedPages(path, filters, revision, {
   limit = 20, moreLimit = limit, cursorParam = 'before', readPage = identity, firstPage, enabled = true,
-  rememberedNavigation, keepErrorWhilePending = false, loadAll = false, cacheScope,
+  rememberedNavigation, keepErrorWhilePending = false, loadAll = false, cacheScope, trace,
 } = {}) {
   const base = path ? queryPath(path, { ...filters, limit }) : null
   const continuation = path ? queryPath(path, { ...filters, limit: moreLimit }) : null
@@ -353,11 +360,19 @@ export function useLoadedPages(path, filters, revision, {
     let loaded = reusable ? previous.loaded : 0
     let data = reusable ? previous.data : undefined
     async function load() {
+      let read
       try {
         while ((loadAll || loaded < count) && (loaded === 0 || data.next_cursor != null)) {
           const cursor = data?.next_cursor
           const url = cursor == null ? base : continuation + '&' + new URLSearchParams({ [cursorParam]: cursor })
-          const page = loaded === 0 && firstPage ? firstPage : readPage(await request(url, { signal: controller.signal }))
+          const supplied = loaded === 0 && firstPage
+          read = supplied ? undefined : trace?.(revision, loaded)
+          const page = supplied || readPage(await request(url, { signal: controller.signal }))
+          read?.('receive', page)
+          if (controller.signal.aborted) {
+            read?.('stale')
+            return
+          }
           const items = [...(data?.items || []), ...page.items]
           // Changes in priority, execution, or active work can move rows past a cursor.
           const rowKey = path === '/reports' ? 'owner' : path === '/notifications/inbox' ? 'key' : 'id'
@@ -366,6 +381,7 @@ export function useLoadedPages(path, filters, revision, {
             : items }
           // A continuation may omit its optional count. It only describes its own cursor.
           if (!Object.hasOwn(page, 'remaining_count')) delete data.remaining_count
+          read?.('apply')
           loaded += 1
         }
         if (controller.signal.aborted) return
@@ -376,6 +392,7 @@ export function useLoadedPages(path, filters, revision, {
         cached.current = snapshot
         setResult({ key, firstPage, snapshot, appended })
       } catch (error) {
+        read?.(controller.signal.aborted ? 'abort' : 'error')
         if (controller.signal.aborted) return
         // Restricted projects return 404 to callers who cannot see them.
         const unavailable = [401, 403, 404].includes(error.status)
@@ -386,7 +403,7 @@ export function useLoadedPages(path, filters, revision, {
 
     load()
     return () => controller.abort()
-  }, [base, cacheScope, continuation, count, cursorParam, enabled, firstPage, key, loadAll, path, readPage, revision])
+  }, [base, cacheScope, continuation, count, cursorParam, enabled, firstPage, key, loadAll, path, readPage, revision, trace])
 
   const pending = Boolean(base && (!enabled || result?.key !== key || result.firstPage !== firstPage))
   const snapshot = result?.snapshot?.base === base && result.snapshot.cacheScope === cacheScope ? result.snapshot : null

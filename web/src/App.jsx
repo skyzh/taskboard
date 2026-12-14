@@ -928,7 +928,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             : blockers ? verified
               ? <Blockers key={teamOverviewScope + ':' + session.data.actor.id} project={projectRead} revision={revision} />
               : <p className="section-message" role="status">Sign in to see blockers.</p>
-            : home ? <ReportTasks key={teamOverviewScope} project={projectRead} revision={revision} />
+            : home ? <ReportTasks key={teamOverviewScope} project={projectRead} revision={revision}
+                traceConfig={verified && !preview ? session.data?.ongoing_trace : undefined} />
             : showWaitDependencies
               ? <WaitDependencies key={`${teamOverviewScope}:${session.data?.actor?.id || ''}`} project={projectRead} revision={revision} />
               : showAgentManagement
