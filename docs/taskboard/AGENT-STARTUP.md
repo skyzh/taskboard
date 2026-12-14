@@ -67,6 +67,8 @@ permission, give the authorized owner the follow-up to send.
 
 ### Acknowledge or defer a due ask recheck
 
+When a Goal Decision is answered without an active run, the original asker can see **Goal decision answered** in the signed Inbox. Open the answer, check what can proceed and acknowledge the exact cue key below. This clears the reminder. The Goal stays parked and its schedule is unchanged. The ticket owner records any [follow-up to the answer](ADVANCED-SETTINGS.md#agent-done-evidence) separately.
+
 Copy the exact cue key from the sender’s **Ask recheck due** item in `./tasks --shared next`. After checking the ask, acknowledge its recheck.
 
 ```sh

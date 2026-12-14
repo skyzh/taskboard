@@ -1,6 +1,7 @@
-"""Signed owner follow-through before an agent marks a ticket Done or Closed."""
+"""Signed owner follow-through on open and completed work."""
 
 from contextlib import closing
+import json
 import re
 
 import tasks_projects as projects
@@ -150,6 +151,57 @@ class ResponseEvidenceTest(fixtures.BackendTestCase):
         self.action(self.other, "record-activity", {"id": ticket, **data}, status=403)
         self.action(self.owner, "record-activity", {"id": other, **data}, status=409)
         self.assertIn(reference, self.finish(ticket, "done", status=409, **EVIDENCE)["error"])
+
+    def test_done_owner_acknowledges_exact_answer_without_reopening(self):
+        ticket = self.create("Review the export", previous_owner=True)
+        ask = self.question(ticket, self.other)
+        self.action(self.other, "handoff", {"id": ticket, "owner": self.owner_id, "note": "Check CSV."})
+        self.start(ticket)
+        self.finish(ticket, "done", **EVIDENCE)
+        path = f"/api/v1/tasks/{ticket}"
+        done = self.board.call(self.owner, path).json["task"]
+        self.board.call(self.human, f"/api/v1/notifications/requests/{ask}/answer",
+                        method="POST", json={"choice": "CSV"})
+        ref = f"ask:{ask}"
+        data = {"id": ticket, "note": "Verified the CSV export.", "response_ref": ref, "disposition": "action"}
+        self.action(self.other, "record-activity", data, status=403)
+        self.action(self.owner, "record-activity", {**data, "response_ref": f"ask:{ask + 1}"}, status=409)
+        self.action(self.owner, "record-activity", {"id": ticket, "note": "Unrelated log."}, status=409)
+        merge = {"schema": "taskboard-merge/v1", "action": "submit", "candidate": "a" * 40, "target": "main"}
+        self.action(self.owner, "record-activity", {**data, "details": json.dumps(merge)}, status=409)
+        code, _, error = self.board.shared_cli(self.owner, "log", ticket, data["note"],
+                                               "--response-ref", ref, "--disposition", "action")
+        self.assertEqual((code, error), (0, ""))
+        self.action(self.owner, "record-activity", data, status=409)
+        current = self.board.call(self.owner, path).json["task"]
+        self.assertEqual(current["state"], "done")
+        self.assertEqual(current["context"]["done_evidence"], EVIDENCE)
+        for field in ("event_id", "note", "context"):
+            self.assertEqual(current[field], done[field])
+        events = self.board.call(self.owner, path + "/activity").json["items"]
+        saved, = [event for event in events if event["context"].get("response_acknowledgment")]
+        self.assertEqual(saved["actor"], self.owner_id)
+        self.assertEqual(saved["context"]["response_acknowledgment"], {"response_ref": ref, "disposition": "action"})
+
+    def test_done_owner_can_acknowledge_decision_but_not_feedback(self):
+        ticket = self.create("Review the chosen format")
+        _, decision, feedback, _ = self.responses(ticket)
+        self.finish(ticket, "done", **EVIDENCE)
+        data = {"id": ticket, "note": "Confirmed the export headers.", "disposition": "action"}
+        self.action(self.owner, "record-activity", {**data, "response_ref": feedback}, status=409)
+        self.action(self.owner, "record-activity", {**data, "response_ref": decision})
+        self.assertEqual(self.board.call(self.owner, f"/api/v1/tasks/{ticket}").json["task"]["state"], "done")
+
+    def test_closed_ticket_remains_locked_for_outstanding_answers(self):
+        ticket = self.create("Superseded export")
+        ask = self.question(ticket, self.owner)
+        self.board.call(self.human, f"/api/v1/notifications/requests/{ask}/answer",
+                        method="POST", json={"choice": "CSV"})
+        self.finish(ticket, "close", **EVIDENCE)
+        denied = self.action(self.owner, "record-activity", {
+            "id": ticket, "note": "Checked CSV.", "response_ref": f"ask:{ask}", "disposition": "action",
+        }, status=409)
+        self.assertIn("read-only", denied["error"])
 
     def test_reopening_feedback_requires_its_own_outcome_and_close_evidence(self):
         self.enable()

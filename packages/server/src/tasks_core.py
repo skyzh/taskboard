@@ -1548,6 +1548,14 @@ def change_task(db, args, links, *, automation=None):
         context = transition_context(args, task)
     if ticket_question:
         context["routed_to"] = task["waiting_on"]
+    if goal_kind and args.command == "decide":
+        # A parked Goal has no Ready transition to tell the asker about the answer.
+        from tasks_goal_outcomes import actionable_runs
+
+        project = projects.row_project(task)
+        runs = actionable_runs(db, task["dri"], project=project, principal=task["dri"], at=timestamp())
+        if not any(run["id"] == args.id for run in runs):
+            context["goal_answer_project"] = project
     if goal_kind and args.command in ("start", "update", "park") and not any(
         field in context for field in PARKED_REMINDER_FIELDS
     ):

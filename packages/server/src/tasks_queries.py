@@ -4780,6 +4780,23 @@ class BoardQueries:
                   AND {projects.cue_event_sql('task.project_prefix', 'original.id')}
                 """
             recheck_args = (requester,)
+        if (due_only and timed) or (exact and exact[0] == "goal_answer"):
+            # Address the original asker even when ownership changed before the answer.
+            recheck_source += f"""
+                UNION ALL
+                SELECT 'goal_answer', answer.id, task.id, task.project_prefix, task.project_number,
+                       answer.note, answer.at, TRUE, answer.context, NULL
+                FROM events AS original
+                JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
+                  AND json_extract(answer.context, '$.request_event_id') = original.id
+                JOIN visible_tasks AS task ON task.id = original.task_id
+                  AND task.project_prefix = json_extract(answer.context, '$.goal_answer_project')
+                WHERE original.actor = ? AND original.action IN ('assign-human', 'redirect-decision')
+                  AND {activity_deletions.visible_sql(self.db, 'original.id')}
+                  AND {activity_deletions.visible_sql(self.db, 'answer.id')}
+                  AND {projects.cue_event_sql('task.project_prefix', 'answer.id')}
+                """
+            recheck_args += (requester,)
         if ((due_only and timed and not feedback_only)
                 or (exact and exact[0] == "conflict")):
             watched = [(task_id, int(event.rsplit(":", 1)[1]))
@@ -4833,7 +4850,7 @@ class BoardQueries:
                 """
             recheck_args += (requester,)
         if feedback_only:
-            predicate += " AND asks.kind IN ('feedback', 'release')"
+            predicate += " AND asks.kind IN ('feedback', 'release', 'goal_answer')"
         limit = 1 if exact or due_only else 100
         if due_only and all_due and not exact:
             limit = projects.MAX_ID
@@ -4891,12 +4908,17 @@ class BoardQueries:
                 state = "handled" if row["kind"] == "attention" else "answered" if row["answer_id"] else "closed"
             else:
                 state = "deferred" if remind_on and not reminder_due(remind_on, clock) else "open"
-            source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] in ("decision", "feedback", "conflict", "release")
+            source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] in ("decision", "feedback", "conflict", "release", "goal_answer")
                           else f"{self.base}/tickets/{ticket}")
             cue_key = f"{row['kind']}:{row['request_id']}:{remind_on}" if pending and reminder_due(remind_on, clock) else None
             item = {"kind": row["kind"], "request_id": row["request_id"], "ticket": ticket,
                     "question": row["question"], "remind_on": remind_on, "state": state,
                     "source_url": source_url, "cue_key": cue_key}
+            if row["kind"] == "goal_answer":
+                context = json.loads(row["outcome"])
+                choice = context.get("choice") or ", ".join(context.get("selected_choices", []))
+                if choice and choice != item["question"]:
+                    item["question"] = f"{choice} · {item['question']}"
             if row["kind"] == "decision" and row["request_id"] in deleted:
                 item["question"] = ""
             if exact and cue_key:
@@ -5461,7 +5483,7 @@ class BoardQueries:
                 **({"feedback_recheck_event": ask["request_id"], "due_at": ask["remind_on"]}
                    if ask["kind"] == "feedback" else {}),
                 **({"source_event": ask["request_id"], "due_at": ask["remind_on"]}
-                   if ask["kind"] in ("conflict", "release") else {}),
+                   if ask["kind"] in ("conflict", "release", "goal_answer") else {}),
             } for ask in asks)
             asks = []
             if ordinary or reviews or continuations or explores:
