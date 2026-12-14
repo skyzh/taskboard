@@ -12,6 +12,8 @@ def named_status(info, handle):
         return None
     status = statuses[0]
     # Newer carriers put the detail on a quoted line immediately below the status.
+    if status.startswith("Status: active; online:") and "Activity detail:" in header:
+        return None
     if status == "Status: active; online" and "Activity detail:" in header:
         start = header.index(status) + 1
         if header.count("Activity detail:") != 1 or header[start:start + 2] != ["Activity detail:", "  │ Idle"]:

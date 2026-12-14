@@ -1991,6 +1991,10 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
 
         online = "## User\nUser: @Avery\nKind: agent\nStatus: active; online\n"
         idle = online + "Activity detail:\n  │ Idle\nRole: admin\n"
+        mixed = online.rstrip() + ": Idle\nActivity detail:\n  │ Working\n"
+        with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=mixed):
+            self.assertFalse(raft_idle("avery"))
+            self.assertIsNone(raft_runtime_status("avery"))
         with patch("taskboard_cli.ready_checkpoint.raft_cli", side_effect=[online, idle, idle, idle, idle + online]):
             self.assertEqual(raft_runtime_status("Avery"), ("online", "active; online"))
             self.assertEqual(raft_runtime_status("Avery"), ("online", "active; online: Idle"))

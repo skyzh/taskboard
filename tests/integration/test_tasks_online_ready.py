@@ -76,6 +76,8 @@ class BareOnlineReplay(service.BackendTestCase):
         self.assertEqual(read(), "idle")
         self.status += "\n  │ extra"
         self.assertEqual(read(), "unknown")
+        self.status = IDLE + "\nActivity detail:\n  │ Working"
+        self.assertEqual(read(), "unknown")
         self.status = BARE + "\nActivity detail:\n  │ Working"
         self.assertEqual(read(), "unknown")
         self.status = BARE + "\nDescription (written by them, not by Raft):\n  │ Idle"
