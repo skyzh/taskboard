@@ -2662,7 +2662,7 @@ class GoalOutcomeTest(TestCase):
         self.fixture.action(self.owner, operation, {**daily, "schedule_id": "G-1-review"}, status=409)
 
         first = self.action(operation, daily)
-        second = self.action(operation, daily)
+        second = self.action(operation, {**daily, "request_key": "independent-review"})
         schedule_id = first["schedule_id"]
         self.assertNotEqual(schedule_id, second["schedule_id"])
         self.assertEqual((first["goal_id"], first["changed"]), ("G-1", True))

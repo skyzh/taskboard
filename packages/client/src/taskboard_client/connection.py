@@ -221,7 +221,7 @@ def confirms_write(board, action, params, response):
         ):
             return False
         if requested is None:
-            return changed and re.fullmatch(r"S-[0-9a-f]{32}", returned) is not None
+            return (changed or response.get("reused") is True) and re.fullmatch(r"S-[0-9a-f]{32}", returned) is not None
         return isinstance(requested, str) and bool(requested.strip()) and returned == requested.strip()
     if action == "change-goal-work":
         params = params or {}

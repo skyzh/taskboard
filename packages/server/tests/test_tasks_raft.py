@@ -104,7 +104,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "complete-goal-run": ("POST", "key note", "goal_id ticket details url label assessment force_without_assessment"),
             "handoff-review-clock": ("POST", "schedule_id source_ticket due_at", "definition_id goal_id ticket digest"),
             "save-goal-schedule": ("POST", "action state cadence time_zone",
-                                   "goal_id ticket schedule_id local_time cadence_hours anchor_at stop_after prompt"),
+                                   "goal_id ticket schedule_id request_key local_time cadence_hours anchor_at stop_after prompt"),
             "request-goal-final-decision": ("POST", "key completed_event_id recipient", "goal_id ticket"),
             "my-goal-occurrences": ("GET", "", "project scope"),
             "complete-goal-occurrence": ("POST", "id occurrence_key note", "url label details assessment force_without_assessment"),

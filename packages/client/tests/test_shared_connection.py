@@ -165,6 +165,8 @@ class SharedConnectionTest(unittest.TestCase):
             (create, saved, True),
             (replace, {**saved, "changed": False}, True),
             (create, {**saved, "changed": False}, False),
+            (create, {**saved, "changed": False, "reused": True}, True),
+            (create, {**saved, "changed": False, "reused": "yes"}, False),
             (create, {**saved, "goal_id": "G-2"}, False),
             (create, {**saved, "schedule": {**schedule, "schedule_id": "S-wrong"}}, False),
             (replace, {**saved, "schedule": {**schedule, "state": "active"}}, False),

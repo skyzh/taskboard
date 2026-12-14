@@ -2363,7 +2363,7 @@ def create_app(
         recurring_park = ledger.parked_for_recurrence(db(), task, project)
         started_review = (live_recurrence and task["state"] in ("ready", "in_progress")
                           and ledger.has_started_ticket_review(db(), stored))
-        block_review_start = started_review and not ledger.can_resume_maintenance_review(db(), stored)
+        block_review_start = started_review and not ledger.can_resume_started_review(stored)
         transition_actions = [
             step for step in ledger.PROJECT_WRITER_TRANSITIONS
             if step not in ("park", "remind") and (step != "done" or not live_recurrence)
@@ -5134,6 +5134,9 @@ def create_app(
             return {**receipt, **signed_goal_reference(connection, goal, ticket)}
 
     def save_outcome_schedule(principal, goal_id, schedule_id, data, *, signed=False, ticket=None):
+        request_key = text(data, "request_key", optional=True, maximum=120)
+        if schedule_id is not None and request_key is not None:
+            raise RequestError("Use request_key only to create a schedule.")
         action, state, cadence = (text(data, field, maximum=10) for field in ("action", "state", "cadence"))
         if action not in ("advance", "review") or state not in ("active", "paused", "canceled"):
             raise RequestError("Choose an Advance or Review schedule with a supported state.")
@@ -5165,7 +5168,9 @@ def create_app(
                 raise RequestError("This Goal has returned to ordinary work.", 409)
             try:
                 goal = materialized_outcome_goal(connection, goal, principal)
-                saved_id, changed = goal_outcomes.save_schedule(connection, goal["goal_id"], schedule_id, config, now)
+                saved_id, changed = goal_outcomes.save_schedule(
+                    connection, goal["goal_id"], schedule_id, config, now, request_key=request_key, reuse=True,
+                )
                 if action == "review":
                     changed = goal_work_setup.attach_initial_review(connection, goal, saved_id, now) or changed
             except LookupError as error:
@@ -5183,6 +5188,7 @@ def create_app(
                     raise NotFound()
                 return {**signed_goal_reference(connection, goal, ticket), "schedule_id": saved_id,
                         "schedule": schedule, "changed": changed,
+                        **({"reused": True} if schedule_id is None and not changed else {}),
                         **review_only_feedback(connection, goal, principal, now, schedules=schedules)}
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
             return {"goal": present_goal_owner_profiles(connection, [result])[0],
@@ -5195,7 +5201,7 @@ def create_app(
     def write_outcome_schedule(goal_id=None, schedule_id=None, ticket=None):
         principal = current_actor(required=True, write=True)["ledger_key"]
         data = json_body({"action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
-                          "anchor_at", "stop_after", "prompt"})
+                          "anchor_at", "stop_after", "prompt", "request_key"})
         return save_outcome_schedule(principal, goal_id, schedule_id, data, ticket=ticket)
 
     def save_goal_work_setup(principal, goal_id, data, *, ticket=None):

@@ -1552,7 +1552,7 @@ def shared_command(args):
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "save-goal-schedule":
         fields = (
-            "schedule_id", "action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
+            "schedule_id", "request_key", "action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
             "anchor_at", "stop_after", "prompt",
         )
         data = {field: getattr(args, field) for field in fields if getattr(args, field) is not None}
