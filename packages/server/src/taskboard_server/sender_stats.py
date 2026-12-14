@@ -56,6 +56,13 @@ def _bindings(db, settings, enrollments, server):
         yield project, subject, owner, handle
 
 
+def read_named(handle, *, timeout):
+    return subprocess.run(
+        ["raft", "user", "info", f"@{handle}", "--limit", "1"],
+        check=True, capture_output=True, text=True, timeout=timeout,
+    ).stdout
+
+
 def _named(db, settings, server, lookup, clock, window, run_id, admission):
     enrollments = runtime.configuration(settings)
     if not enrollments:
@@ -100,7 +107,7 @@ def _named(db, settings, server, lookup, clock, window, run_id, admission):
 
 
 def sample(ledger, server, *, transfer=None, environ=None, clock=directory._now, transport=directory._send, lookup=None):
-    """Read enrolled Stats on a private connection. Named lookup is injected for offline qualification only."""
+    """Read enrolled Stats on a private connection."""
     from tasks_core import live_board_url
 
     settings = os.environ if environ is None else environ
@@ -128,8 +135,10 @@ def sample(ledger, server, *, transfer=None, environ=None, clock=directory._now,
     return {**receipt, "status": status, "counts": counts}
 
 
-def run(ledger, server, stop, report, *, transfer=None, collect=sample, clock=directory._now):
+def run(ledger, server, stop, report, *, transfer=None, collect=sample, clock=directory._now, lookup=None):
     """Attempt each UTC minute once. Failed or missed minutes are never backfilled."""
+    if lookup is not None:
+        collect = partial(collect, lookup=lookup)
     if transfer:
         collect = partial(collect, transfer=transfer)
     previous = None

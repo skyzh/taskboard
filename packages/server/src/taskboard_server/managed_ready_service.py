@@ -488,6 +488,8 @@ def command(argv, *, stats=None, release=None):
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--shared-stats", action="store_true",
                         help="Preview enrolled Stats in this process. Writes require --stats-transfer.")
+    parser.add_argument("--named-stats", action="store_true",
+                        help="Use named Raft reads for shared Stats instead of directory activity.")
     parser.add_argument("--stats-transfer", nargs=2, type=Path, metavar=("ASSIGNMENT", "RELEASE_LOCK"),
                         help="Use the private minute assignment and existing release lock for shared Stats.")
     parser.add_argument("--config", required=True, type=Path)
@@ -504,6 +506,11 @@ def command(argv, *, stats=None, release=None):
         ledger, server, slug, scopes = _config(args.config)
         if args.shared_stats and stats is None:
             from taskboard_server.sender_stats import run as stats
+        if args.named_stats:
+            if stats is None:
+                raise ValueError("Select shared Stats before choosing named reads.")
+            from taskboard_server.sender_stats import read_named
+            stats = partial(stats, lookup=read_named)
         if args.stats_transfer:
             if stats is None:
                 raise ValueError("Select shared Stats before assigning minutes.")

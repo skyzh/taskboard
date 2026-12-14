@@ -507,7 +507,15 @@ class ManagedSenderTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sender_stats.sample(self.ledger, str(UUID(int=111)), environ=settings, lookup=lookup)
         self.assertEqual(seen, [])
-        receipt = collect(transfer=(assignment, lock))
+        record = runtime.record
+
+        def guarded(*args):
+            with lock.open("rb") as probe, self.assertRaises(BlockingIOError):
+                flock(probe, LOCK_EX | LOCK_NB)
+            return record(*args)
+
+        with patch.object(runtime, "record", guarded):
+            receipt = collect(transfer=(assignment, lock))
         self.assertEqual(len(set(seen)), 8)
         self.assertEqual(len(seen), 8)
         self.assertEqual(receipt["counts"]["missing"], 2)
@@ -517,7 +525,35 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(labels, dict(zip(owners[:6], ["active; online", "active; online: Idle",
                                                        "active; online: Idle", "active; thinking",
                                                        "active; working", "stopped"], strict=True)))
+        chart = self.service.app(portal_reader=True, runtime_enrollments={PROJECT: set(roster)},
+                                 project_roster=roster)
+        viewer, _ = self.service.login(chart, "Sam")
+        end = "2026-12-12T16:02:00Z"
+        with patch("tasks_core.timestamp", return_value=end):
+            coverage = self.service.action(viewer, "stats-runtime-coverage", query_string={
+                "project": PROJECT, "from": "2026-12-12T16:01:00Z", "to": end,
+            })
+        for scope in ("project", "all"):
+            agents = coverage[scope]["agents"]
+            self.assertEqual(len(agents), 8)
+            self.assertCountEqual([interval["raft_status"] for agent in agents
+                                   for interval in agent["intervals"] if interval["readings"]], labels.values())
+
+        at = at.replace(minute=2)
+        seen.clear()
+
+        def delayed(handle, **kwargs):
+            nonlocal at
+            try:
+                return lookup(handle, **kwargs)
+            finally:
+                if len(seen) == 8:
+                    at = at.replace(minute=3)
+
+        with self.assertRaises(sender_stats.directory.CollectionWindowClosed):
+            collect(transfer=(assignment, lock), lookup=delayed)
         with closing(open_sqlite(self.ledger)) as db, write(db):
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM runtime_observations").fetchone()[0], 6)
             import tasks_projects
             tasks_projects.register(db, "LAB", "Lab", owners[0])
         pairs = json.loads(settings["TASKS_RUNTIME_ENROLLMENTS"])
@@ -610,7 +646,7 @@ class ManagedSenderTest(unittest.TestCase):
             collect(self.ledger, str(UUID(int=820)))
         self.assertFalse(directory_calls)
 
-        def run_example(release, sampler):
+        def run_example(release, sampler, named):
             config = root / "host.json"
             secret = root / "fixture-secret"
             secret.write_text("fixture-secret")
@@ -625,11 +661,15 @@ class ManagedSenderTest(unittest.TestCase):
             }))
             config.chmod(0o600)
             host = runpy.run_path(str(ROOT / "examples" / "shared_sender.py"))
-            with patch.object(sender_stats, "run", partial(sender_stats.run, collect=sampler, clock=lambda: at)):
+            with (
+                patch.object(sender_stats, "run", partial(sender_stats.run, collect=sampler, clock=lambda: at)),
+                patch.dict(os.environ, {"PATH": str(root)}),
+            ):
                 self.assertEqual(host["main"]([str(release), "--config", str(config), "--status", str(status),
-                                               "--stats-transfer", str(assignment), str(lock)]), 0)
+                                               "--stats-transfer", str(assignment), str(lock),
+                                               *(["--named-stats"] if named else [])]), 0)
 
-        def run_service(build, *, identity_timeout=False, counters=False, failure=False):
+        def run_service(build, *, identity_timeout=False, counters=False, failure=False, named=False):
             directory_calls.clear()
             sampler = Mock(side_effect=OSError(denied_detail)) if failure else collect
             release = root / build / "release"
@@ -675,7 +715,7 @@ class ManagedSenderTest(unittest.TestCase):
                 try:
                     if counters:
                         with patch("taskboard_server.managed_ready_service.Event", return_value=stop):
-                            run_example(release, sampler)
+                            run_example(release, sampler, named)
                     else:
                         serve(status, release, self.ledger, self.identity.server_id, "fixture", scopes, stop,
                               "fixture-secret", transport=transport, stats=sender_stats.run if identity_timeout else None)
@@ -695,6 +735,10 @@ class ManagedSenderTest(unittest.TestCase):
                 self.assertEqual(snapshot["stats"]["status"], "preview")
                 self.assertEqual(snapshot["stats"]["counts"]["preview"], 8)
                 self.assertEqual(snapshot["stats"]["counts"]["recorded"], 0)
+            elif named:
+                self.assertFalse(directory_calls)
+                self.assertEqual(snapshot["stats"]["counts"]["recorded"], 6)
+                self.assertEqual(snapshot["stats"]["counts"]["missing"], 2)
             elif counters:
                 self.assertEqual(snapshot["stats"]["status"], "completed", snapshot["stats"])
                 self.assertEqual(snapshot["stats"]["counts"]["recorded"], 8)
@@ -794,6 +838,36 @@ class ManagedSenderTest(unittest.TestCase):
                 (f"2026-12-12T16:0{minute}:00Z", 8, shared, 8 - shared)
                 for minute, shared in enumerate((0, 8, 8, 0))
             ])
+
+        fixture = root / "raft"
+        fixture.write_text("""#!/bin/sh
+[ "$1 $2 $4 $5" = "user info --limit 1" ] || exit 2
+echo "$3" >> "$0.calls"
+case "$3" in
+    @fixture-agent-6) exit 1 ;;
+    @fixture-agent-7) set -- x x @Other ;;
+esac
+echo "User: $3"
+echo "Kind: agent"
+echo "Status: active; online"
+""")
+        fixture.chmod(0o700)
+        assignment.write_text(json.dumps({**policy, "from": "2026-12-12T16:04:00Z",
+                                          "until": "2026-12-12T16:05:00Z"}))
+        at = at.replace(minute=4)
+        run_service("c" * 40, counters=True, named=True)
+        calls = root / "raft.calls"
+        self.assertCountEqual(calls.read_text().splitlines(), [f"@{handle}" for handle in handles[:8]])
+        with closing(open_sqlite(self.ledger)) as db, write(db):
+            for owner in owners[:6]:
+                self.assertFalse(runtime.record(db, PROJECT, owner, runtime.timestamp(at), str(UUID(int=821)),
+                                                "thinking", "active; thinking"))
+        at = at.replace(minute=5)
+        run_service(original_build)
+        self.assertEqual(runtime_rows(), running)
+        self.assertEqual(len(calls.read_text().splitlines()), 8)
+        with closing(open_sqlite(self.ledger)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM runtime_observations").fetchone()[0], 38)
 
     def test_fresh_server_enrollment_requires_restoring_an_existing_legacy_journal(self):
         self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",
