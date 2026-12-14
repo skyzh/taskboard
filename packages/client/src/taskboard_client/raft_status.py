@@ -22,3 +22,17 @@ def named_status(info, handle):
             return None
         return "Status: active; online: Idle"
     return status
+
+
+def runtime_status(status):
+    """Keep the original activity label without storing free-form activity details."""
+    if status == "Status: stopped":
+        return "offline", "stopped"
+    match = re.fullmatch(r"Status: ((?:active|inactive|stopped); (online|thinking|working|error|offline))(?:: (.*))?",
+                         status or "")
+    if match is None:
+        return None
+    label, activity, detail = match.groups()
+    if activity == "online" and detail == "Idle":
+        label += ": Idle"
+    return activity, label

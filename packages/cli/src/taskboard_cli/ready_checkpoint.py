@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadError
 from taskboard_client.connection import BEFORE_DISPATCH, RAFT_BINDING_GUIDANCE, carrier_error, reply_json
-from taskboard_client.raft_status import named_status
+from taskboard_client.raft_status import named_status, runtime_status
 from taskboard_client.wake_text import (
     INBOX_DRAIN, STALLED_WORK_COMPACT_DISPOSITION, STALLED_WORK_DISPOSITION, stalled_wake_text,
 )
@@ -931,17 +931,7 @@ def raft_status_line(handle):
 
 
 def raft_runtime_status(handle):
-    status = raft_status_line(handle)
-    if status == "Status: stopped":
-        return "offline", "stopped"
-    match = re.fullmatch(r"Status: ((?:active|inactive|stopped); (online|thinking|working|error|offline))(?:: (.*))?",
-                         status or "")
-    if match is None:
-        return None
-    label, activity, detail = match.groups()
-    if activity == "online" and detail == "Idle":
-        label += ": Idle"
-    return activity, label
+    return runtime_status(raft_status_line(handle))
 
 
 def raft_status(handle):

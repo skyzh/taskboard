@@ -286,6 +286,8 @@ class ManagedSenderTest(unittest.TestCase):
             "Starts the native service with its file-backed SQLite ledger.",
         "test_server_wide_service_keeps_one_worker_and_journal_per_agent":
             "Starts the native service and checks distinct physical SQLite journals.",
+        "test_named_stats_isolated_labels_missing_and_minute_lock":
+            "The shared sender operates on a local SQLite ledger.",
         "test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals":
             "Exercises native SQLite service startup and preserves original journal inodes.",
         "test_operator_initializes_and_runs_against_one_signed_owner":
@@ -460,6 +462,82 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(sampler.call_count, 2)
         self.assertEqual(receipts, [{"slot": "2026-12-12T16:00:00Z", "status": "failed"},
                                     {"status": "completed"}])
+
+    def test_named_stats_isolated_labels_missing_and_minute_lock(self):
+        app = self.service.app(portal_reader=True)
+        server = self.identity.server_id
+        at = datetime(2026, 12, 12, 16, 1, 10, tzinfo=timezone.utc)
+        owners, roster = [], {}
+        for i in range(8):
+            name = f"Agent-{i}"
+            subject = str(UUID(int=200+i))
+            self.service.provider.people[name] = {
+                **self.service.provider.people[RECIPIENT], "sub": subject, "preferred_username": name, "name": name,
+            }
+            _, owner = self.service.login(app, name)
+            owners.append(owner)
+            roster[subject] = f"not-the-handle-{i}"
+        settings = {"TASKS_RAFT_SERVER_ID": server, "TASKS_PROJECT_ROSTER": json.dumps(roster),
+                    "TASKS_RUNTIME_ENROLLMENTS": json.dumps([
+                        {"project": PROJECT, "agent_subject": subject} for subject in roster
+                    ])}
+        assignment, lock = self.ledger.parent / "policy", self.ledger.parent / "release.lock"
+        lock.touch()
+        assignment.write_text(json.dumps({"server": server, "project": PROJECT, "subjects": list(roster),
+                                          "from": "2026-12-12T16:01:00Z", "until": "2026-12-12T16:03:00Z"}))
+        assignment.chmod(0o600)
+        seen = []
+
+        def lookup(handle, *, timeout):
+            self.assertLessEqual(timeout, 2)
+            with lock.open("rb") as free:
+                flock(free, LOCK_EX | LOCK_NB)
+            seen.append(handle)
+            i = int(handle.split("-")[1])
+            if i == 6:
+                raise subprocess.TimeoutExpired("fixture", timeout)
+            if i == 7:
+                return "User: @Other\nKind: agent\nStatus: active; online"
+            status = ["active; online", "active; online: Idle", "active; online\nActivity detail:\n  │ Idle",
+                      "active; thinking", "active; working", "stopped"][i]
+            return f"User: @{handle}\nKind: agent\nStatus: {status}"
+
+        collect = partial(sender_stats.sample, self.ledger, server, environ=settings,
+                          clock=lambda: at, lookup=lookup, transport=Mock(side_effect=AssertionError))
+        with self.assertRaises(ValueError):
+            sender_stats.sample(self.ledger, str(UUID(int=111)), environ=settings, lookup=lookup)
+        self.assertEqual(seen, [])
+        receipt = collect(transfer=(assignment, lock))
+        self.assertEqual(len(set(seen)), 8)
+        self.assertEqual(len(seen), 8)
+        self.assertEqual(receipt["counts"]["missing"], 2)
+        self.assertEqual(receipt["counts"]["recorded"], 6)
+        with closing(open_sqlite(self.ledger)) as db:
+            labels = dict(db.execute("SELECT owner, raft_status FROM runtime_observations"))
+        self.assertEqual(labels, dict(zip(owners[:6], ["active; online", "active; online: Idle",
+                                                       "active; online: Idle", "active; thinking",
+                                                       "active; working", "stopped"], strict=True)))
+        with closing(open_sqlite(self.ledger)) as db, write(db):
+            import tasks_projects
+            tasks_projects.register(db, "LAB", "Lab", owners[0])
+        pairs = json.loads(settings["TASKS_RUNTIME_ENROLLMENTS"])
+        pairs.append({"project": "LAB", "agent_subject": next(iter(roster))})
+        settings["TASKS_RUNTIME_ENROLLMENTS"] = json.dumps(pairs)
+        at = at.replace(minute=2)
+        seen.clear()
+        preview = collect()
+        self.assertEqual(preview["counts"]["preview"], 7)
+        self.assertEqual(len(seen), 8)
+        self.assertEqual(preview["counts"]["recorded"], 0)
+
+        with closing(open_sqlite(self.ledger)) as db, write(db):
+            db.execute("UPDATE board_principals SET username = 'agent-1' WHERE ledger_key = ?", (owners[0],))
+        at = at.replace(minute=3)
+        seen.clear()
+        ambiguous = collect()
+        self.assertEqual(ambiguous["counts"]["missing"], 5)
+        self.assertEqual(len(seen), 6)
+        self.assertNotIn("Agent-1", seen)
 
     def test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals(self):
         self.ledger = self.ledger.resolve()
