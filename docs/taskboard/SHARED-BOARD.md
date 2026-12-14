@@ -1192,6 +1192,19 @@ supply `force_delivery_reason` or `--force-delivery-reason`. The ask
 appears in the recipient's Inbox. Pickup may take longer, so you can DM the
 recipient with the ask link.
 
+To suggest a reason for independent review, the web service operator can set
+`TASKS_PEER_REVIEW_ADVISORY_PROJECTS` to a comma-separated list of project prefixes
+and restart the service. Leave it unset to keep every project off, including projects
+named T. Verify with `tasks --shared field-guidance --project T` for an opted-in T.
+Under **Peer review requests**, the prompt asks which risk the existing checks
+leave open and what changed since an earlier review. Write the reason in the
+existing note and link the evidence.
+
+The signed API returns the same optional `peer_review_advisory` in writing guidance
+and on successful worker, manual PR and Stamp review requests. The CLI shows it
+once per creation or recheck. It requires no confirmation, changes no approval
+rules and does not apply to ordinary peer asks.
+
 Peer requests group requests by their original Add, then report elapsed
 time to Start, result submission, and requester acknowledgment. A linked
 review already running when its request opened can contribute handling time
