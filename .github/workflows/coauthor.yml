@@ -1,0 +1,45 @@
+name: PR attribution
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  coauthor:
+    if: github.repository == 'skyzh/taskboard'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check the PR description for Chi's coauthor trailer
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import sys
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              body = json.load(event)["pull_request"]["body"] or ""
+          trailer = "Co-authored-by: skyzh <4198311+skyzh@users.noreply.github.com>"
+          fence = None
+          comment = False
+          pre = False
+          for line in body.splitlines():
+              if fence:
+                  if re.fullmatch(r" {0,3}" + fence + fence[0] + r"*[ \t]*", line):
+                      fence = None
+              elif pre:
+                  pre = not re.search(r"</pre\s*>", line, re.I)
+              elif comment or re.match(r" {0,3}<!--", line):
+                  comment = "-->" not in line or line.rfind("<!--") > line.rfind("-->")
+              elif opening := re.match(r" {0,3}(`{3,}|~{3,})", line):
+                  fence = opening[1]
+              elif re.match(r" {0,3}<pre\b", line, re.I):
+                  pre = not re.search(r"</pre\s*>", line, re.I)
+              elif line == trailer:
+                  sys.exit(0)
+
+          sys.exit("Edit the PR description. After a blank line, add this exact line "
+                   "outside code blocks, then save to rerun the check:\n" + trailer)
