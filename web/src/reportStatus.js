@@ -18,9 +18,16 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
       rows.push(timedRow(task, 'task', 'Decision', task.at))
     } else if (['waiting', 'parked'].includes(task.state)) {
       const at = task.context?.defer_until || task.context?.review_after
-      const trigger = task.context?.readiness || task.wait_trigger
-      const label = Number.isFinite(Date.parse(at)) ? 'Recheck once' : trigger ? 'On change' : 'No recheck'
-      rows.push(timedRow(task, 'task', label, at))
+      const timed = Number.isFinite(Date.parse(at))
+      if (task.state === 'waiting' && !timed) {
+        const start = Date.parse(task.waiting_since)
+        rows.push({ ...timedRow(task, 'task', 'Waiting', task.waiting_since), time: now,
+          waitStart: Number.isFinite(start) ? start : Infinity })
+      } else {
+        const label = task.state === 'waiting' ? 'Recheck' : timed ? 'Recheck once'
+          : task.context?.readiness ? 'On change' : 'No recheck'
+        rows.push(timedRow(task, 'task', label, at))
+      }
     }
   }
   for (const goal of goals) {
@@ -39,25 +46,32 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
       rows.push(timedRow(schedule, 'schedule', 'Scheduled run', schedule.next_at, schedule))
     }
   }
-  const rank = row => row.kind !== 'task' ? 0 : row.item.state === 'ready' ? 2 : row.item.state === 'human_review' ? 1 : 0
-  rows.sort((a, b) => a.time - b.time || rank(a) - rank(b))
+  const rank = row => row.waitStart != null ? 3 : row.kind !== 'task' ? 0
+    : row.item.state === 'ready' ? 2 : row.item.state === 'human_review' ? 1 : 0
+  rows.sort((a, b) => {
+    if (a.waitStart != null && b.waitStart != null) {
+      return a.waitStart - b.waitStart || String(a.item.key).localeCompare(b.item.key, 'en', { numeric: true })
+    }
+    return a.time - b.time || rank(a) - rank(b)
+  })
   return rows
 }
 
 export function visibleTimeline(rows, now, { history, stale, owners }) {
-  return rows.filter(row => {
+  const tail = []
+  const visible = rows.filter(row => {
     if (owners.length && !owners.includes(row.owner)) return false
     if (row.kind === 'history') return history
-    if (row.kind !== 'task' || stale) return true
-    if (row.item.state === 'ready') {
-      // Ready rows are displayed at Now. Age starts at the latest Ready transition.
-      const ready = Date.parse(row.item.at)
-      return !Number.isFinite(ready) || now - ready < 3 * 3_600_000
-    }
-    if (row.item.state !== 'in_progress') return true
-    const reported = Date.parse(row.item.reported_progress?.at)
-    return !Number.isFinite(reported) || now - reported < 3_600_000
+    if (row.kind !== 'task') return true
+    const since = row.item.state === 'ready' ? Date.parse(row.item.at)
+      : row.item.state === 'in_progress' ? Date.parse(row.item.reported_progress?.at) : row.waitStart
+    if (!Number.isFinite(since) || now - since < 3 * 3_600_000) return true
+    if (!stale) return false
+    if (row.waitStart == null) return true
+    tail.push({ ...row, staleWait: true })
+    return false
   })
+  return visible.concat(tail)
 }
 
 // Progress IDs are ledger event IDs. A late response or temporarily missing

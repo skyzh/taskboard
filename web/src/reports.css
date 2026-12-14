@@ -842,7 +842,7 @@
   inset-inline-start: var(--rail);
   border-inline-start: 1px solid var(--line);
 }
-.timeline-row[inert] { position: absolute; inset-inline: 0; }
+.timeline > [inert] { position: absolute; inset-inline: 0; }
 .timeline-row > .activity-mark {
   position: absolute;
   inset-inline-start: calc(var(--rail) - .5rem);
@@ -893,6 +893,9 @@
 }
 .timeline-now { color: var(--green); font-weight: var(--weight-emphasis); text-align: end; padding-block: .25rem; }
 .timeline-now::after { content: ""; grid-column: 2 / -1; align-self: center; margin-inline-start: .65rem; border-top: 1px solid currentColor; }
+.timeline-waits { padding-inline-start: calc(var(--rail) + .9rem); }
+.timeline-waits h2 { margin: .35rem 0 0; font-size: .875rem; }
+.timeline-waits button { min-height: 2rem; font-size: .8125rem; }
 .timeline-time { grid-area: time; text-align: end; font-variant-numeric: tabular-nums; font-size: .8125rem; }
 .timeline-time small { display: block; font-size: .75rem; color: var(--muted); }
 .timeline-info { grid-area: info; display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .55rem; font-size: .82rem; }
@@ -911,6 +914,7 @@
   .timeline-row, .timeline-now { --rail: .35rem; grid-template-columns: 1rem minmax(0, 1fr); }
   .timeline-row { grid-template-areas: "rail time" "rail info" "rail heading"; }
   .timeline-time { text-align: start; }
+  .timeline-waits { padding-inline-start: 1rem; }
   .timeline-now { display: block; text-align: start; padding-inline-start: 1rem; }
 }
 
