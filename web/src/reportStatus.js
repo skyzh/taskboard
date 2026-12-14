@@ -1,6 +1,6 @@
-function timedRow(item, kind, label, at) {
+function timedRow(item, kind, label, at, schedule) {
   const time = Date.parse(at)
-  return { item, kind, label, at, time: Number.isFinite(time) ? time : Infinity,
+  return { item, kind, label, at, schedule, time: Number.isFinite(time) ? time : Infinity,
     owner: kind === 'task' ? item.dri : kind === 'history' ? item.actor : item.owner }
 }
 
@@ -10,14 +10,17 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
   for (const task of tasks) {
     if (task.state === 'in_progress') {
       const reported = task.reported_progress?.at
-      const useReport = reported && Date.parse(reported) >= Date.parse(task.at)
+      const useReport = reported && (!task.at || Date.parse(reported) >= Date.parse(task.at))
       rows.push(timedRow(task, 'task', useReport ? 'Reported' : 'Updated', useReport ? reported : task.at))
     } else if (task.state === 'ready') {
-      rows.push(timedRow(task, 'task', 'Ready', new Date(now).toISOString()))
+      rows.push({ ...timedRow(task, 'task', 'Ready', task.at), time: now })
     } else if (task.state === 'human_review') {
-      rows.push({ ...timedRow(task, 'task', 'Decision', task.at), time: now })
+      rows.push(timedRow(task, 'task', 'Decision', task.at))
     } else if (['waiting', 'parked'].includes(task.state)) {
-      rows.push(timedRow(task, 'task', 'Recheck', task.context?.defer_until || task.context?.review_after))
+      const at = task.context?.defer_until || task.context?.review_after
+      const trigger = task.context?.readiness || task.wait_trigger
+      const label = Number.isFinite(Date.parse(at)) ? 'Recheck once' : trigger ? 'On change' : 'No recheck'
+      rows.push(timedRow(task, 'task', label, at))
     }
   }
   for (const goal of goals) {
@@ -27,23 +30,17 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
     }
     for (const schedule of goal.schedules || []) {
       if (schedule.state !== 'active' || !schedule.next_at) continue
-      rows.push(timedRow(goal, 'goal', schedule.action === 'review' ? 'Goal review' : 'Goal advance', schedule.next_at))
+      rows.push(timedRow(goal, 'goal', schedule.action === 'review' ? 'Goal review' : 'Goal advance', schedule.next_at, schedule))
     }
   }
   const maintenance = schedules.maintenance?.schedule
   for (const schedule of [...(schedules.recurring || []), ...(schedules.project_maintenance || []), maintenance]) {
     if (schedule?.state === 'active' && schedule.next_at) {
-      rows.push(timedRow(schedule, 'schedule', 'Scheduled run', schedule.next_at))
+      rows.push(timedRow(schedule, 'schedule', 'Scheduled run', schedule.next_at, schedule))
     }
   }
   const rank = row => row.kind !== 'task' ? 0 : row.item.state === 'ready' ? 2 : row.item.state === 'human_review' ? 1 : 0
   rows.sort((a, b) => a.time - b.time || rank(a) - rank(b))
-  const upcoming = new Set()
-  for (const row of rows) {
-    if (row.time <= now || !Number.isFinite(row.time) || !row.owner || upcoming.has(row.owner)) continue
-    row.next = true
-    upcoming.add(row.owner)
-  }
   return rows
 }
 
@@ -61,6 +58,14 @@ export function visibleTimeline(rows, now, { history, stale, owners }) {
     const reported = Date.parse(row.item.reported_progress?.at)
     return !Number.isFinite(reported) || now - reported < 3_600_000
   })
+}
+
+// Progress IDs are ledger event IDs. A late response or temporarily missing
+// report must not lower the watermark and cause the next poll to replay it.
+export function advanceProgress(previous, report) {
+  if (!Number.isInteger(report?.id) || !Number.isFinite(Date.parse(report.at))) return previous
+  if (previous && (report.id <= previous.id || Date.parse(report.at) < Date.parse(previous.at))) return previous
+  return report
 }
 
 // Transfer a live row only to a new completion. A reopen must never take

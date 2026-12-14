@@ -195,6 +195,70 @@ test('history links load the matching Tasks list with the same scope, owner and 
   }
 })
 
+test('Ongoing distinguishes past decisions, pending handoffs and Ready work at Now', t => {
+  const now = Date.parse('2026-12-14T18:00:00Z')
+  t.mock.method(Date, 'now', () => now)
+  const at = minutes => new Date(now - minutes * 60_000).toISOString()
+  const markup = render('#reports?view=home', {
+    readResource(path) {
+      if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+      return {}
+    },
+    readPages(path) {
+      if (path === '/outcomes') return { data: { items: [
+        { id: 9, task_key: 'T-9', action: 'decide', task_title: 'Answered', actor: 'Sam', at: at(2) },
+        { id: 8, task_key: 'T-8', action: 'done', task_title: 'Shipped', actor: 'Sam', at: at(4) },
+      ] } }
+      if (path === '/tasks') return { data: { items: [
+        { id: 1, key: 'T-1', state: 'ready', title: 'Next task', dri: 'Sam', at: at(5) },
+        { id: 2, key: 'T-2', state: 'human_review', title: 'Pending', dri: 'Sam', priority: 'high', at: at(3) },
+        { id: 3, key: 'T-3', state: 'in_progress', title: 'Writing', dri: 'Sam', at: at(4),
+          reported_progress: { id: 43, at: at(1) } },
+      ] } }
+      return {}
+    },
+  })
+  assert.match(markup, /activity-mark done.*activity-mark assign-human.*data-priority="high".*activity-mark decide.*Reported.*id="timeline-now".*Ready .*5m ago.*Now/s)
+  assert.doesNotMatch(markup, /New progress|<small>Due<\/small>/)
+})
+
+test('Ongoing keeps cadence separate from the next date for every run by an owner', () => {
+  const next = '2030-01-01T17:00:00Z'
+  const run = { owner: 'Sam', state: 'active', next_at: next, first_at: '2029-12-28T17:00:00Z' }
+  const markup = render('#reports?view=home', {
+    readResource(path) {
+      if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+      if (path?.startsWith('/schedules')) return { data: { recurring: [
+        { ...run, id: 'R-1', title: 'Weekly review', cadence_hours: 168 },
+        { ...run, id: 'R-2', title: 'Check the build' },
+      ] } }
+      if (path?.startsWith('/goals')) return { data: { items: [
+        { state: 'open', goal_id: 'G-1', owner: 'Sam', title: 'Release', schedules: [
+          { ...run, action: 'review', cadence: 'daily' },
+          { ...run, action: 'advance', cadence: 'interval', cadence_hours: 6 },
+        ] },
+      ] } }
+      return {}
+    },
+    readPages(path) {
+      if (path === '/tasks') return { data: { items: [
+        { id: 1, key: 'T-1', state: 'parked', title: 'One-off', dri: 'Sam', context: { defer_until: next } },
+        { id: 2, key: 'T-2', state: 'parked', title: 'Event', dri: 'Sam', context: { readiness: {} } },
+      ] } }
+      return {}
+    },
+  })
+  assert.match(markup, /Parked.*Recheck once.*One-off/s)
+  assert.match(markup, /On change.*Event/s)
+  assert.match(markup, /Goal review · Daily/)
+  assert.match(markup, /Goal advance · Every 6 hours/)
+  assert.match(markup, /Runs every 7 days.*Weekly review/s)
+  assert.match(markup, /Scheduled run.*Check the build/s)
+  assert.doesNotMatch(markup, /Next scheduled|Runs every Tuesday/)
+})
+
 test('Reports ignores retired browser preferences and preserves demo navigation', () => {
   const enabled = { briefing: 'true', readResource(path) {
     if (path === '/session') return { data: { actor: { kind: 'portal' } } }

@@ -826,7 +826,7 @@
   .main-content:has(> .ongoing) > :not(.ongoing, .board-section-views),
   .ongoing > .timeline-filters { max-width: 82rem; margin-inline: auto; }
 }
-.timeline { container-type: inline-size; --clock: 14rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
+.timeline { position: relative; container-type: inline-size; --clock: 14rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
 .timeline-row, .timeline-now {
   position: relative;
   display: grid;
@@ -844,19 +844,26 @@
   inset-inline-start: var(--rail);
   border-inline-start: 1px solid var(--line);
 }
-.timeline-row::after {
-  content: "";
+.timeline-row[inert] { position: absolute; inset-inline: 0; }
+.timeline-row > .activity-mark {
   position: absolute;
-  inset-inline-start: calc(var(--rail) - .22rem);
-  inset-block-start: .93rem;
-  inline-size: .5rem;
-  block-size: .5rem;
-  border-radius: 50%;
-  background: var(--muted);
-  box-shadow: 0 0 0 3px var(--paper);
+  inset-inline-start: calc(var(--rail) - .5rem);
+  inset-block-start: .65rem;
+  inline-size: 1.0625rem;
+  background: var(--paper);
 }
-.timeline-row[data-state="in_progress"]::after { background: #205695; }
-.timeline-row[data-state="ready"]::after, .timeline-row[data-state="goal"]::after { background: var(--green); }
+.timeline-time[data-fresh] {
+  border-radius: .25rem;
+  background: color-mix(in srgb, var(--green) 15%, var(--paper));
+  outline: 2px solid var(--green);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .timeline-time[data-fresh] { animation: timeline-highlight 3s ease-out; }
+  @keyframes timeline-highlight {
+    75% { outline-color: var(--green); }
+    to { outline-color: transparent; background: transparent; }
+  }
+}
 .timeline-filters {
   display: flex;
   flex-wrap: wrap;
@@ -893,10 +900,10 @@
 .timeline-info { grid-area: info; display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .55rem; font-size: .82rem; }
 .timeline-info .assignee a { color: var(--ink); }
 .timeline-info .status::before { display: none; }
-.timeline-next, .timeline-action { font-size: .77rem; color: var(--green); font-weight: var(--weight-emphasis); }
+.timeline-action { font-size: .77rem; color: var(--green); font-weight: var(--weight-emphasis); }
 @media (max-width: 55rem) {
   .timeline { --clock: 5rem; }
-  .timeline-age { display: block; }
+  .timeline-age, .timeline-source { display: block; }
   .timeline-age [aria-hidden] { display: none; }
   .timeline-row, .timeline-now { grid-template-columns: var(--clock) 1.8rem minmax(0, 1fr); }
   .timeline-row { grid-template-areas: "time rail info" "time rail heading"; row-gap: .16rem; }

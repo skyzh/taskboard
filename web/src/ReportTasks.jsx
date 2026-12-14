@@ -1,20 +1,57 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
 import { Info } from 'lucide-react'
 import ButtonTooltip from './ButtonTooltip.jsx'
 import Dropdown from './Dropdown.jsx'
-import { Assignee, InlineProfile, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
+import PriorityCue from './PriorityCue.jsx'
+import { ActivityMark, Assignee, InlineProfile, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
 import { relativeAge, useReportNow } from './ReportTime.jsx'
-import { useTimeZone } from './timeZone.js'
-import { timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { scheduleCadence } from './Schedules.jsx'
+import { formatCalendarDate, useTimeZone } from './timeZone.js'
+import { advanceProgress, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+
+function useFreshProgress(report) {
+  const latest = useRef(advanceProgress(null, report))
+  const [freshId, setFreshId] = useState(null)
+  useEffect(() => {
+    const next = advanceProgress(latest.current, report)
+    if (next === latest.current) {
+      if (report?.id !== next?.id) setFreshId(null)
+      return
+    }
+    latest.current = next
+    setFreshId(next.id)
+  }, [report])
+  useEffect(() => {
+    if (freshId == null) return
+    const timeout = setTimeout(() => setFreshId(null), 3000)
+    return () => clearTimeout(timeout)
+  }, [freshId])
+  return freshId != null && report?.id === freshId
+}
+
+function timelineAction({ kind, label, schedule }) {
+  // Moving a single occurrence does not change its recurrence.
+  const hours = schedule?.cadence_hours
+  const cadence = schedule?.cadence === 'daily' ? 'Daily'
+    : Number.isInteger(hours) && hours > 0 ? scheduleCadence(hours) : null
+  if (!cadence) return label
+  return kind === 'schedule' ? 'Runs ' + cadence.toLowerCase() : label + ' · ' + cadence
+}
 
 function TimelineRow({ row, project, now }) {
-  const { formatCompactTimestamp, formatTimestamp } = useTimeZone()
-  const { item, kind, at, time, label, next } = row
+  const { formatCompactTimestamp, formatDay, formatTimestamp } = useTimeZone()
+  const { item, kind, at, time, label } = row
   const history = kind === 'history'
   const task = kind === 'task'
   const active = task && item.state === 'in_progress'
+  const ready = task && item.state === 'ready'
+  const recheck = task && ['waiting', 'parked'].includes(item.state)
+  const dateOnly = recheck && /^\d{4}-\d{2}-\d{2}$/.test(at)
+  const fresh = useFreshProgress(active && label === 'Reported' ? item.reported_progress : null)
+  const action = history ? item.action : active ? (label === 'Reported' ? 'log' : 'update')
+    : ready ? 'add' : item.state === 'human_review' ? 'assign-human' : item.state === 'parked' ? 'park' : 'wait'
   const reference = history ? item.task_key : task ? item.key : item.ticket || item.goal_id || item.id
   const href = history ? eventHref(item.id) : task ? projectHref(taskHref(item.id, item.key), project || 'all')
     : kind === 'schedule' ? scheduleDetailHref(item, item.project || project, !project)
@@ -22,33 +59,37 @@ function TimelineRow({ row, project, now }) {
   const owner = history ? { dri: item.actor, dri_profile: item.actor_profile }
     : task ? item : { key: item.ticket, dri: item.owner, dri_profile: item.owner_profile }
   return <li className="timeline-row" data-state={task ? item.state : kind}>
-    <div className="timeline-time">
-      {active && Number.isFinite(time) && <span className="timeline-age">
-        <span className="visually-hidden">{label} </span>{relativeAge(at, now)}
+    <ActivityMark event={{ action, label }} />
+    <div className="timeline-time" data-fresh={fresh || undefined}>
+      {fresh && <span className="visually-hidden">New progress. </span>}
+      {(ready || active) && Number.isFinite(Date.parse(at)) && <span className="timeline-age" title={formatTimestamp(at)}>
+        <span className={active && formatDay(at) !== formatDay(now) ? 'visually-hidden' : 'timeline-source'}>{label} </span>{relativeAge(at, now)}
         <span aria-hidden="true"> · </span>
       </span>}
-      {task && item.state === 'ready' ? 'Now' : Number.isFinite(time) && at
+      {ready ? 'Now' : dateOnly && Number.isFinite(time) ? <time dateTime={at}>{formatCalendarDate(at)}</time>
+        : Number.isFinite(time) && at
         ? <time dateTime={at} title={active ? label + ' ' + formatTimestamp(at) : formatTimestamp(at)}>{formatCompactTimestamp(at, now)}</time>
-        : task && item.state === 'waiting' ? 'No recheck' : 'No time'}
-      {time < now && !active && !history && <small>Due</small>}
+        : recheck ? label : 'No time'}
+      {time < now && !active && !history && item.state !== 'human_review' && <small>Due</small>}
     </div>
     <div className="timeline-info">
       <Assignee task={owner} compact />
-      {task ? <Status state={taskState(item)} /> : <span className="timeline-action">{label}</span>}
-      {next && <span className="timeline-next">Next scheduled</span>}
+      {task ? <Status state={taskState(item)} /> : <span className="timeline-action">{timelineAction(row)}</span>}
+      {recheck && Number.isFinite(time) && <span className="timeline-action">{label}</span>}
     </div>
     <div className="task-row-heading">
       <TaskLink reference={reference} title={history ? item.task_title : item.title} detailHref={href} />
+      <PriorityCue priority={item.priority} />
     </div>
   </li>
 }
 
 // Keep the newest history that fits above the first actionable row.
 function fitHistory(list) {
-  const history = list.querySelectorAll('[data-state="history"]')
+  const history = list.querySelectorAll('[data-state="history"]:not([inert])')
   for (const row of history) row.hidden = false
-  const anchor = list.querySelector('[data-state="in_progress"], [data-state="human_review"]')
-    || list.querySelector('.timeline-row:not([data-state="history"])')
+  const anchor = list.querySelector(':is([data-state="in_progress"], [data-state="human_review"]):not([inert])')
+    || list.querySelector('.timeline-row:not([data-state="history"], [inert])')
   if (!anchor) return
   let top = anchor.getBoundingClientRect().top + window.scrollY
   const target = window.innerHeight * 0.58
@@ -61,7 +102,7 @@ function fitHistory(list) {
 }
 
 function rowPositions(list) {
-  const rows = list.querySelectorAll('.timeline-row:not([hidden])')
+  const rows = list.querySelectorAll(':scope > :not([hidden], [inert])')
   return new Map(Array.from(rows, row => [row, row.offsetTop]))
 }
 
@@ -103,11 +144,34 @@ class TimelineList extends React.Component {
       }
     }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    for (const [row, top] of rowPositions(this.list.current)) {
+    const list = this.list.current
+    const current = rowPositions(list)
+    // Departing rows are already detached. Fade them in their old slots
+    // without bringing their links back into the keyboard or VoiceOver order.
+    let delay = 0
+    for (const [row, top] of positions) {
+      if (row.isConnected) continue
+      row.inert = true
+      row.style.top = top + 'px'
+      list.append(row)
+      delay = 140
+      const fade = row.animate([{ opacity: 1 }, { opacity: 0 }], delay)
+      fade.onfinish = fade.oncancel = () => row.remove()
+    }
+    const entering = []
+    let moved = false
+    for (const [row, top] of current) {
       const before = positions.get(row)
-      if (before == null || before === top) continue
-      row.animate([{ transform: `translateY(${before - top}px)` }, { transform: 'none' }],
-        { duration: 240, easing: 'ease-out' })
+      if (before == null) entering.push(row)
+      else if (before !== top) {
+        moved = true
+        row.animate([{ transform: `translateY(${before - top}px)` }, { transform: 'none' }],
+          { delay, duration: 240, easing: 'ease-out', fill: 'backwards' })
+      }
+    }
+    for (const row of entering) {
+      row.animate([{ opacity: 0 }, { opacity: 1 }],
+        { delay: delay + (moved ? 240 : 0), duration: 140, fill: 'backwards' })
     }
   }
 
@@ -181,7 +245,9 @@ export default function ReportTasks({ project, revision }) {
   const rowKey = ({ kind, item, label }) => kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
   const pivot = rows.findIndex(row => row.time >= now)
-  const marker = <li className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>
+  const entries = rows.map(row => <TimelineRow key={rowKey(row)} row={row} project={project} now={now} />)
+  entries.splice(pivot < 0 ? rows.length : pivot, 0,
+    <li key="now" className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>)
   return <section className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
     <TimelineFilters rows={allRows} filters={filters} setFilters={setFilters} />
@@ -190,12 +256,6 @@ export default function ReportTasks({ project, revision }) {
     <ResourceStatus resource={schedules} label="schedules" />
     <ResourceStatus resource={history} label="outcomes" />
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
-    {rows.length > 0 && <TimelineList>
-      {rows.map((row, index) => <React.Fragment key={rowKey(row)}>
-        {index === pivot && marker}
-        <TimelineRow row={row} project={project} now={now} />
-      </React.Fragment>)}
-      {pivot === -1 && marker}
-    </TimelineList>}
+    {rows.length > 0 && <TimelineList>{entries}</TimelineList>}
   </section>
 }
