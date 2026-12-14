@@ -446,7 +446,7 @@ def wait_starts(db, rows):
         # "Needs me" events carry no stable public dependency identifier.
         label = event["waiting_on"]
         blocker = ticket_blocker(event)
-        if label == "Needs me":
+        if label in ("Needs me", "Team"):
             dependency = ("request-wait", event["id"])
         elif blocker is not None:
             dependency = ("ticket", ticket_id_from_label(blocker) if isinstance(blocker, str) else blocker)
@@ -1290,6 +1290,10 @@ def link_attention_wait(db, args, event_id, request_id, previous_event_id):
     ).fetchone()
     if request is None:
         raise ValueError("Choose an open attention request linked to this task.")
+    save_attention_wait_link(db, request_id, event_id, previous_event_id)
+
+
+def save_attention_wait_link(db, request_id, event_id, previous_event_id):
     db.execute(
         """
         INSERT INTO attention_wait_links (request_id, event_id, started_event_id) VALUES (?, ?, ?)
@@ -1664,7 +1668,7 @@ def change_task(db, args, links, *, automation=None):
     action = "park" if args.command == "remind" else args.command
     request_id = getattr(args, "attention_request_id", None)
     if request_id is not None:
-        waiting_on = "Needs me"
+        waiting_on = "Team" if getattr(args, "team_ask_wait", False) else "Needs me"
     attribution = args.by
     if automation is not None:
         attribution, evidence = automation
@@ -1707,7 +1711,10 @@ def change_task(db, args, links, *, automation=None):
             release_wait(db, get_task(db, args.id), blocker, completion, live_board_url(db), step=dependency)
             label = "Blocker confirmed"
     if request_id is not None:
-        link_attention_wait(db, args, event_id, request_id, task["event_id"])
+        if getattr(args, "team_ask_wait", False):
+            save_attention_wait_link(db, request_id, event_id, task["event_id"])
+        else:
+            link_attention_wait(db, args, event_id, request_id, task["event_id"])
     if signed_recovery:
         app_wake_activity.signed_recovery(db, args.by, projects.row_project(task), event_id, recovery_at)
     return f"{projects.row_reference(task)} · {label}"
