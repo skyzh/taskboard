@@ -1700,6 +1700,7 @@ class BoardQueries:
             if state == "in_progress":
                 terms.extend((
                     "events.waiting_on IS NULL",
+                    f"NOT {self.paused_exploration_sql('tasks')}",
                     f"""NOT EXISTS (SELECT 1 FROM peer_asks
                         JOIN worker_runs ON worker_runs.id = peer_asks.review_run_id
                         WHERE peer_asks.task_id = tasks.id AND ({RUNNING}))""",
@@ -5230,8 +5231,7 @@ class BoardQueries:
                     SELECT owned.*, CASE
                         WHEN owned.state = 'in_progress'
                          AND owned.waiting_on IS NULL
-                         AND NOT ({workflow_settings.routine_explore_paused_sql('owned.project_prefix')}
-                                  AND {self.active_exploration_sql('owned')})
+                         AND NOT {self.paused_exploration_sql('owned')}
                          AND NOT EXISTS (
                              SELECT 1 FROM peer_asks AS review
                              JOIN worker_runs ON worker_runs.id = review.review_run_id
@@ -5359,10 +5359,14 @@ class BoardQueries:
             {active_setup}
         )"""
 
+    def paused_exploration_sql(self, task):
+        paused = workflow_settings.routine_explore_paused_sql(f"{task}.project_prefix")
+        return f"({paused} AND {self.active_exploration_sql(task)})"
+
     def stalled_wake_context(self, owner, *, project, wake_at, before=None):
         """Preview the signed stalled lane before delivery receipt filtering."""
         preview = self.tasks(dri=owner, state="in_progress", project=project, wake_at=wake_at,
-                             exclude_goals=True, stalled_before=before, limit=3)
+                             stalled_before=before, limit=3)
         if not preview["items"]:
             return {}
         tickets = [row["key"] for row in preview["items"]

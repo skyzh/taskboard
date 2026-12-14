@@ -2391,6 +2391,13 @@ class InboxBatchTest(service.BackendTestCase):
                          [("in_progress", ordinary), ("in_progress", goal)])
         summary = fixture.provider.accepted[key]["summary"]
         self.assertLess(summary.index(ordinary), summary.index(goal))
+        self.assertEqual(signed["stalled_context"], {"tickets": [goal, ordinary], "more": False})
+        self.assertIn(f"Stalled In progress: {goal}, {ordinary}.", summary)
+        self.assertEqual(self.poll(40), ("idle", None))
+
+        self.set_routine_explore_pause(True)
+        self.assertEqual(board.invoke("my-inbox-wake", {})["stalled_context"],
+                         {"tickets": [ordinary], "more": False})
 
     def test_signed_wake_member_history_distinguishes_delivery_and_acknowledgment(self):
         fixture = self.fixture
