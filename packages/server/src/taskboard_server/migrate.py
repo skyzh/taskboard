@@ -52,6 +52,8 @@ CORE_INDEXES = "0016_core_indexes"
 TASKNOTE_SNAPSHOTS = "0017_tasknote_snapshots"
 ATTENTION_INDEXES = "0018_attention_indexes"
 ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
+RELEASE_WATCHES = "0020_release_watches"
+WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
 THROUGH_WATCHED_FYI = (
     None, PROFILE_BASELINE, PROFILE_SHORT_ROLE, RECURRING_REVIEW_TICKETS, AGENT_API_USAGE, WATCHED_FYI,
@@ -327,7 +329,7 @@ def migration_receipt(connection):
         require_milestones(connection)
         require_tags(connection)
     # Validate before startup can silently recreate an empty merge queue.
-    if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
+    if recorded in WAIT_LINK_REVISIONS:
         require_merge_queue_index(connection)
         require_queue_uniqueness(connection)
     if recorded not in THROUGH_WATCHED_FYI:
@@ -657,6 +659,23 @@ def require_wait_links(connection):
     raise ValueError("Taskboard revision 0019 requires attention_wait_links with request and event references.")
 
 
+def require_release_watches(connection):
+    catalog = inspect(connection)
+    table = "github_release_watches"
+    pair = ["task_id", "source_id"]
+    required = {*pair, "condition", "action", "generation", "last_event_id", "contains_change", "created_at"}
+    if catalog.has_table(table):
+        columns = catalog.get_columns(table)
+        if ({column["name"] for column in columns} == required
+                and {column["name"] for column in columns if column["nullable"]} == {"last_event_id"}
+                and catalog.get_pk_constraint(table)["constrained_columns"] == [*pair, "condition"]
+                and any(key["constrained_columns"] == pair and key["referred_table"] == "task_sources"
+                        and key["referred_columns"] == pair and key["options"].get("ondelete") == "CASCADE"
+                        for key in catalog.get_foreign_keys(table))):
+            return
+    raise ValueError("Taskboard revision 0020_release_watches requires github_release_watches linked to task_sources.")
+
+
 def recognize_through_snapshots(connection, recorded, *, contributions=False):
     recognized = recognized_revision(connection)
     if recorded in (EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION, REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, TASKNOTE_SNAPSHOTS) and recognized == WATCHED_FYI:
@@ -699,22 +718,25 @@ def recognize_through_snapshots(connection, recorded, *, contributions=False):
 
 
 def schema_report(connection, config, recorded):
-    has_attention = recorded in (ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
+    has_attention = recorded in (ATTENTION_INDEXES, *WAIT_LINK_REVISIONS)
     predecessor = TASKNOTE_SNAPSHOTS if has_attention else recorded
     recognized = recognize_through_snapshots(connection, predecessor, contributions=recorded == GOAL_RELATIONSHIPS)
     if has_attention and recognized == TASKNOTE_SNAPSHOTS:
         require_attention_indexes(connection)
         recognized = ATTENTION_INDEXES
-        if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
+        if recorded in WAIT_LINK_REVISIONS:
             require_wait_links(connection)
             recognized = ATTENTION_WAIT_LINKS
+        if recorded == RELEASE_WATCHES:
+            require_release_watches(connection)
+            recognized = RELEASE_WATCHES
         if recorded == GOAL_RELATIONSHIPS:
             require_goal_relationships(connection)
             recognized = GOAL_RELATIONSHIPS
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
-        # Compatibility only. Never advance a 0019 ledger or downgrade a verified successor.
+        # Compatibility only. Keep an already converted Goal store on its separate revision.
         "target_revision": (GOAL_RELATIONSHIPS if recorded == GOAL_RELATIONSHIPS
                             else ScriptDirectory.from_config(config).get_current_head()),
     }
@@ -731,7 +753,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         prepare_connection(connection, timing=timing)
         config, current = migration_receipt(connection)
         bootstrap_ledger(connection, initialize=prepare is not None, snapshot_import=snapshot_import)
-        legacy = current not in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
+        legacy = current not in WAIT_LINK_REVISIONS
         fresh = current is None and prepare is not None and initial_queue(connection)
         if legacy and not fresh and (current or apply):
             require_queue_table(connection)
@@ -748,7 +770,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 require_merge_queue_index(connection)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
-            if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
+            if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, *WAIT_LINK_REVISIONS):
                 require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)

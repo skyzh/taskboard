@@ -5,7 +5,7 @@ from functools import partial
 import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
-from taskboard_server.migrate import RETIREMENT_EVENT, THROUGH_WATCHED_FYI
+from taskboard_server.migrate import RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI
 from taskboard_server.migrations import decision_reminders
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -27,7 +27,7 @@ TABLES = (
     "projects", "project_ring1", "project_ring1_members", "project_dri_removals", "board_settings", "tasks",
     "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
     "decision_answer_tracking", "decision_answer_corrections",
-    "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources",
+    "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources", "github_release_watches",
     "task_references", "task_relationships", "task_link_exclusions", "task_watches", "goal_watches", "assignee_watches",
     "worker_runs", "peer_asks", "recurring_definitions",
     "recurring_occurrences", "recurring_review_tickets", "recurring_review_runs", "recurring_review_retirements",
@@ -107,6 +107,8 @@ def import_snapshot(path, dsn):
         require_sqlite_tags(source)
         receipt = (source.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()
                    if SCHEMA_REVISION_TABLE in tables else None)
+        if receipt and receipt[0] == RELEASE_WATCHES and "github_release_watches" not in tables:
+            raise ValueError("Missing github_release_watches. Restore a verified backup before import.")
         modern = receipt and receipt[0] not in THROUGH_WATCHED_FYI
         require_sqlite_rechecks(source, tables, legacy=not modern)
         if "decision_reminders" in tables:
@@ -187,14 +189,15 @@ def copy_table(source, destination, table):
     fields_sql = ", ".join(map(identifier, columns))
     markers = ", ".join("?" for _ in columns)
     write_sql = f"INSERT INTO {table_sql} ({fields_sql}) VALUES ({markers})"
-    backfill = columns.index("backfill") if table == "events" and "backfill" in columns else None
+    boolean = {"events": "backfill", "github_release_watches": "contains_change"}.get(table)
+    boolean_index = columns.index(boolean) if boolean in columns else None
     count = 0
     for row in rows:
         if table == "personal_agent_instructions":
             personal_agents.save_publishing_instructions(destination, row["owner"], row["instructions"])
-        elif backfill is not None:
+        elif boolean_index is not None:
             values = list(row)
-            values[backfill] = bool(values[backfill])
+            values[boolean_index] = bool(values[boolean_index])
             destination.execute(write_sql, tuple(values))
         else:
             destination.execute(write_sql, tuple(row))
@@ -206,6 +209,7 @@ def copy_table(source, destination, table):
         "tasks": "id", "events": "id", "task_relationships": "id", "ticket_attachments": "id", "ticket_attachment_bytes": "attachment_id",
         "decision_answer_tracking": "answer_event_id", "decision_answer_corrections": "answer_event_id, generation",
         "goal_watches": "task_id, watcher",
+        "github_release_watches": "task_id, source_id, condition",
         "dri_postboards": "project, dri", "dri_postboard_revisions": "project, dri, revision_id",
         "inbox_wake_members": "id", "inbox_wake_stalled_dispositions": "recipient, task_id, source_event_id",
         "inbox_wake_ready_offers": "member_id",

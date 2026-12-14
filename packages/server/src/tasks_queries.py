@@ -4775,8 +4775,36 @@ class BoardQueries:
                       AND {projects.cue_event_sql('task.project_prefix', 'original.id')}
                 """
                 recheck_args += tuple(value for pair in watched for value in pair)
+        if ((due_only and timed) or (exact and exact[0] == "release")) and tasks_storage.has_table(
+                self.db, "github_release_watches"):
+            # Select the live registration again on retries. An old receipt must not
+            # survive unlinking, revocation, a new watch generation or a newer result.
+            recheck_source += f"""
+                UNION ALL
+                SELECT 'release', events.id, task.id, task.project_prefix, task.project_number,
+                       events.note, events.at, TRUE, NULL, NULL
+                FROM github_release_watches registration
+                JOIN visible_tasks task ON task.id = registration.task_id
+                JOIN task_sources link ON link.task_id = task.id AND link.source_id = registration.source_id
+                JOIN task_watches ON task_watches.task_id = task.id
+                JOIN events ON events.id = registration.last_event_id AND events.task_id = task.id
+                WHERE task_watches.watcher = ? AND {watches.INBOX_EVENT_SQL}
+                  AND events.action = 'log' AND NOT events.backfill
+                  AND NOT EXISTS (SELECT 1 FROM project_ring1 WHERE project = task.project_prefix)
+                  AND events.actor = 'watcher:' || task.project_prefix || ':github-events'
+                  AND json_extract(events.context, '$.extension') = 'github-events'
+                  AND json_extract(events.context, '$.release_watch.condition') = registration.condition
+                  AND CAST(json_extract(events.context, '$.release_watch.source_id') AS BIGINT) = registration.source_id
+                  AND CAST(json_extract(events.context, '$.release_watch.generation') AS BIGINT) = registration.generation
+                  AND COALESCE(json_extract(events.context, '$.release_watch.ready_owner'), '') <> task_watches.watcher
+                  AND NOT EXISTS (SELECT 1 FROM project_dri_removals removed
+                                  WHERE removed.project = task.project_prefix AND removed.principal = events.actor)
+                  AND {activity_deletions.visible_sql(self.db, 'events.id')}
+                  AND {projects.cue_event_sql('task.project_prefix', 'events.id')}
+                """
+            recheck_args += (requester,)
         if feedback_only:
-            predicate += " AND asks.kind = 'feedback'"
+            predicate += " AND asks.kind IN ('feedback', 'release')"
         limit = 1 if exact or due_only else 100
         if due_only and all_due and not exact:
             limit = projects.MAX_ID
@@ -4834,7 +4862,7 @@ class BoardQueries:
                 state = "handled" if row["kind"] == "attention" else "answered" if row["answer_id"] else "closed"
             else:
                 state = "deferred" if remind_on and not reminder_due(remind_on, clock) else "open"
-            source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] in ("decision", "feedback", "conflict")
+            source_url = (f"{self.base}/#event-{row['request_id']}-log" if row["kind"] in ("decision", "feedback", "conflict", "release")
                           else f"{self.base}/tickets/{ticket}")
             cue_key = f"{row['kind']}:{row['request_id']}:{remind_on}" if pending and reminder_due(remind_on, clock) else None
             item = {"kind": row["kind"], "request_id": row["request_id"], "ticket": ticket,
@@ -5404,7 +5432,7 @@ class BoardQueries:
                 **({"feedback_recheck_event": ask["request_id"], "due_at": ask["remind_on"]}
                    if ask["kind"] == "feedback" else {}),
                 **({"source_event": ask["request_id"], "due_at": ask["remind_on"]}
-                   if ask["kind"] == "conflict" else {}),
+                   if ask["kind"] in ("conflict", "release") else {}),
             } for ask in asks)
             asks = []
             if ordinary or reviews or continuations or explores:

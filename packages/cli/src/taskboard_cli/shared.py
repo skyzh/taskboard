@@ -565,6 +565,12 @@ def shared_write(board, args, *, context):
     elif command == "link-reference":
         action = "link-reference"
         data.update(id=task_ref(args.id), label=args.label, url=args.url)
+        if args.release_condition or args.release_action or args.contains_change:
+            if not args.release_condition or not args.release_action:
+                raise ValueError("Provide --release-condition and --release-action together.")
+            data.update(release_condition=args.release_condition, release_action=args.release_action)
+            if args.contains_change:
+                data["contains_change"] = True
         if args.duplicate_reason is not None:
             data["duplicate_reason"] = args.duplicate_reason
         if args.icon is not None:
@@ -811,6 +817,8 @@ def completion_guidance(board, reference, fallback=None, *, cue=None, timed_ask_
                 return f"{label} on {work['key']} · {work['title']}. {instruction}"
             return f"{label} on {work['key']} · {work['title']}. Read it with {inbox}.{goal_guidance}"
         if ask := result.get("ask_recheck"):
+            if ask.get("kind") == "release":
+                return f"Watched release update on {ask['ticket']}. Read it with {inbox}."
             if ask.get("kind") == "conflict":
                 return f"Watched PR conflict on {ask['ticket']}. Read it with {inbox}."
             if ask.get("kind") == "feedback":
@@ -901,9 +909,9 @@ def occurrence_instruction(result):
 def recheck_lines(recheck):
     reminder = recheck["remind_on"]
     when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
-    label = {"feedback": "Feedback recheck due", "conflict": "Watched PR conflict"}.get(
-        recheck.get("kind"), "Ask recheck due",
-    )
+    label = {
+        "feedback": "Feedback recheck due", "conflict": "Watched PR conflict", "release": "Watched release update",
+    }.get(recheck.get("kind"), "Ask recheck due")
     return (
         f"{recheck['ticket']} · {label} · {when}",
         recheck["question"], recheck["source_url"],
@@ -931,7 +939,7 @@ def other_inbox_lines(result, url):
             continue
         if kind == "ask_recheck":
             recheck = item.get("recheck") or {}
-            if recheck.get("kind") in ("feedback", "conflict"):
+            if recheck.get("kind") in ("feedback", "conflict", "release"):
                 if recheck["cue_key"] != ask.get("cue_key"):
                     lines.extend(f"  {line}" for line in recheck_lines(recheck))
                 continue

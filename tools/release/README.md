@@ -439,6 +439,27 @@ the final protected-tip check, the checked receipt, and the operator handoff.
 If the failure reached the operator handoff, check the existing operator
 result or activation journal to determine the active release.
 
+### Observe checked main and verified deployment
+
+The normal `--newest-checked-main` timer can report release conditions to
+the serving board. First verify that `current/tasks` supports the local
+`release-observation` command, the operator uses the same store and
+`TASKS_PROJECT_EXTENSIONS` as the service, and the checked
+`notification_worker` is configured. Set `"release_observations": true`
+in the private operator configuration to enable it. Remove that key to
+stop reporting. The switch grants no release permission.
+
+Eligibility uses the selected protected push, including its required check
+run IDs. Containment covers only older commits in the selector's first-parent
+window of up to 20 commits. After a successful release, the next timer
+checks the saved result against the active manifest, mounted release,
+health endpoint and a completed tick from the matching worker process.
+Until those agree it keeps the pending observation in
+`ci_state/hosted-deployments`. A later successful release replaces it.
+The timer retries deployment evidence without redeploying. An observation
+error logs the failing step and exception type and leaves the operator's
+release decision unchanged. There is no separate poller or historical replay.
+
 ### Share the hosted GitHub REST allowance
 
 Stage the reviewed deploy runner and Events reader before enabling the shared

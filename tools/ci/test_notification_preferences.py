@@ -49,7 +49,7 @@ from test_tasks_migrations import (
     replay_events_index_migration, replay_events_task_migration, replay_extension_migration, replay_review_recipient_migration,
     replay_attention_migration, replay_settings_bootstrap,
     replay_task_tags, replay_milestones, replay_ask_rechecks, replay_decision_reminders, replay_merge_queue_index, replay_retirements,
-    replay_wait_link_compatibility,
+    replay_wait_link_compatibility, replay_release_watch_migration,
     replay_snapshot_migration, replay_core_index_migration, replay_goal_evidence_migration, replay_worker_start_migration, replay_backfill_migration, replay_report_index_migration, replay_relationship_successor, replay_tasks_dri_migration,
     replay_validate_only_startup, replay_versioned_profiles,
 )
@@ -82,7 +82,7 @@ import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
 from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, ATTENTION_WAIT_LINKS, migrate, migration, postgres_engine
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, RELEASE_WATCHES, migrate, migration, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -938,6 +938,12 @@ class StorageReplayTest(unittest.TestCase):
         self.addCleanup(engine.dispose)
         replay_merge_queue_index(self, self.board, lambda **options: self.postgres_app(dsn, **options), engine)
 
+    def test_postgres_release_watch_migration(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+        replay_release_watch_migration(self, self.board, lambda **options: self.postgres_app(dsn, **options), engine)
+
     def test_postgres_preserves_wait_links(self):
         dsn = self.postgres_fixture()
         engine = postgres_engine(dsn)
@@ -1404,6 +1410,22 @@ class StorageReplayTest(unittest.TestCase):
         conflict_fixture.replay_overlapping_pull_conflicts(self, self.board, self.postgres_app(dsn),
                                                            lambda: closing(Postgres(dsn)))
 
+    def test_release_watches_survive_sqlite_import(self):
+        app = self.board.app(portal_reader=True)
+        owner, _ = self.board.login(app, "Avery")
+        conflict_fixture.link_ticket(self.board, owner, "T")
+        with closing(open_sqlite(self.board.database)) as db:
+            db.execute("""INSERT INTO github_release_watches
+                          (task_id, source_id, condition, action, generation, contains_change)
+                          SELECT task_id, source_id, 'deployed', 'resume', (SELECT MAX(id) FROM events), TRUE
+                          FROM task_sources""")
+            db.commit()
+        dsn = self.postgres_fixture()
+        self.assertEqual(import_snapshot(self.board.database, dsn)["github_release_watches"], 1)
+        with closing(Postgres(dsn)) as db:
+            row = db.execute("SELECT condition, action, contains_change, last_event_id FROM github_release_watches").fetchone()
+            self.assertEqual(tuple(row), ("deployed", "resume", True, None))
+
     def test_github_pull_conflicts_survive_sqlite_import(self):
         app = self.board.app(portal_reader=True, project_extensions=conflict_fixture.CONFIGURATION)
         conflict_fixture.replay_pull_conflicts(self, self.board, app, lambda: closing(open_sqlite(self.board.database)))
@@ -1472,7 +1494,7 @@ class StorageReplayTest(unittest.TestCase):
         with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
             source.backup(backup)
         for table in ("ask_recheck_acknowledgments", "ask_recheck_deferrals",
-                      "decision_reminders", "recurring_review_retirements"):
+                      "decision_reminders", "recurring_review_retirements", "github_release_watches"):
             damaged = snapshot.with_name(f"missing-{table}.sqlite3")
             with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(damaged)) as backup:
                 source.backup(backup)
@@ -1530,8 +1552,8 @@ class StorageReplayTest(unittest.TestCase):
         self.assertNotIn(SCHEMA_REVISION_TABLE, imported)
         target_engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
         self.addCleanup(target_engine.dispose)
-        self.assertEqual(migrate(target_engine)["recorded_revision"], ATTENTION_WAIT_LINKS)
-        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], ATTENTION_WAIT_LINKS)
+        self.assertEqual(migrate(target_engine)["recorded_revision"], RELEASE_WATCHES)
+        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], RELEASE_WATCHES)
 
         with target_engine.connect() as connection:
             self.assertEqual(connection.exec_driver_sql("SELECT * FROM ask_recheck_acknowledgments").all(),
