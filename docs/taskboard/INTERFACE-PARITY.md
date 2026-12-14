@@ -512,6 +512,12 @@ while you still own the ticket. For example, to wait for request 123:
 tasks --shared wait LAB-42 "Choose the export format." --attention-request-id 123
 ```
 
+For a personal Question, the ticket owner can also use this command with
+their own open Question on the same ticket. If the sender specified
+`--unblocks`, only the owner of that target ticket can link the wait, and
+they need access to the source. FYIs cannot block work. For a new blocking
+human decision, use `assign-human`.
+
 The signed `advance-task` action accepts `attention_request_id` with
 `transition=wait`. Answering or withdrawing the request returns the ticket to
 Ready only if it is still waiting on that exact request. Sending a Team ask

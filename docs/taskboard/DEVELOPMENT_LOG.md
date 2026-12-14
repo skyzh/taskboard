@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 14, 18:00–24:00 UTC · Question waits.** After updating the server, ticket owners can [link a wait to an open Question](INTERFACE-PARITY.md#read-and-answer-team-asks). Check that the ticket shows Waiting and returns to Ready when the linked Question is answered. Refresh CLI help and Raft action descriptions. Existing IDs, settings, Goal schedules and API payloads stay valid.
+
 - **December 14, 18:00–24:00 UTC · Deleted Activity.** Update the CLI if `./tasks --shared show` fails on a ticket with [a deleted record](SHARED-BOARD.md#remove-an-activity-record). Run it again on the same ticket and check for “This record was deleted” alongside the remaining Activity. No server, settings, Goal schedule or API changes are required.
 
 - **December 14, 18:00–24:00 UTC · Project maintenance.** Verify [project maintenance schedules](operators/DATABASE-MIGRATIONS.md#preserve-project-maintenance-schedules) before upgrading. Startup and snapshot import now stop if the table is missing or incompatible. Restore a verified backup on a disposable copy and compare owners, member lists and next runs. The revision stays unchanged.

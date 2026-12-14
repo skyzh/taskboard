@@ -2730,16 +2730,23 @@ def create_app(
             if command in ("assign-human", "redirect-decision") or fields.get("human_wait"):
                 require_ring_member(connection, project, args.on)
             if (request_id := getattr(args, "attention_request_id", None)) is not None:
-                # Only an owner can explicitly make their own Team ask blocking.
                 task = ledger.get_work_task(connection, args.id)
-                if (args.by != task["dri"] or not can_author_team_ask(connection, actor, project)
-                        or not connection.execute(f"""
-                            SELECT 1 FROM attention_requests AS ask
-                            WHERE id = ? AND task_id = ? AND sender = ? AND {team_ask_scope("ask", "?")}
-                              AND handled_at IS NULL AND canceled_at IS NULL
-                        """, (request_id, args.id, args.by, project)).fetchone()):
-                    raise RequestError("Use a Question assigned to the human or link your open Team ask on this ticket.")
-                args.team_ask_wait = True
+                request = connection.execute(f"""
+                    SELECT task_id, recipient FROM attention_requests AS request
+                    WHERE id = ? AND handled_at IS NULL AND canceled_at IS NULL AND (
+                        (task_id = ? AND sender = ? AND {team_ask_scope("request", "?")})
+                        OR (recipient <> '' AND {ask_policy.ASK_REQUEST}
+                            AND (unblocks_task_id = ? OR (unblocks_task_id IS NULL AND task_id = ? AND sender = ?)))
+                    )
+                """, (request_id, args.id, args.by, project, args.id, args.id, args.by)).fetchone()
+                if (args.by != task["dri"] or request is None
+                        or (not request["recipient"] and not can_author_team_ask(connection, actor, project))):
+                    raise RequestError("Use a Question assigned to the human or link an open request for this ticket.")
+                if request["recipient"]:
+                    require_same_ring(connection, project, require_visible_task(connection, request["task_id"]))
+                    require_ring_member(connection, project, request["recipient"])
+                else:
+                    args.team_ask_wait = True
             if (review_run := getattr(args, "review_run", None)) is not None:
                 row = connection.execute("SELECT task_id FROM worker_runs WHERE id = ?", (review_run,)).fetchone()
                 if row is not None:

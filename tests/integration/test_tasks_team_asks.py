@@ -310,6 +310,25 @@ class TeamAsksTest(service.BackendTestCase):
         self.assertIn(receipt["answer"], log["details"])
         self.assertNotIn(({human_answer, agent_answer} - {receipt["answer"]}).pop(), log["details"])
 
+    def test_signed_wait_accepts_an_open_person_question_but_not_an_fyi(self):
+        ticket = self.ticket("Check the export")
+        self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Compare formats."})
+        draft = {"id": ticket, "recipient": self.human_id, "reason": "Which format?"}
+        fyi = self.action(self.owner, "raise-attention", {**draft, "intent": "fyi"})["id"]
+        ask = self.action(self.owner, "raise-attention", {**draft, "options": '["JSON", "CSV"]'})["id"]
+        wait = {"id": ticket, "transition": "wait", "note": "Wait for a format.", "attention_request_id": ask}
+        self.action(self.agent, "advance-task", wait, status=400)
+        self.action(self.owner, "advance-task", {**wait, "attention_request_id": fyi}, status=400)
+        code, _, error = self.board.shared_cli(
+            self.owner, "wait", ticket, "Wait for a format.", "--attention-request-id", str(ask),
+        )
+        self.assertEqual((code, error), (0, ""))
+        current = self.action(self.owner, "task", query_string={"id": ticket})["task"]
+        self.assertEqual((current["state"], current["waiting_on"]), ("waiting", "Needs me"))
+        self.action(self.owner, "cancel-attention", {"id": ticket, "request_id": ask})
+        self.assertEqual(self.action(self.owner, "task", query_string={"id": ticket})["task"]["state"], "ready")
+        self.action(self.owner, "advance-task", wait, status=400)
+
     def test_only_current_team_wait_returns_to_ready_and_renders_once(self):
         ticket = self.ticket("Waiting for a format")
         self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Compare formats."})
