@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **Project self-diagnostics (T-5387).** After the Python server upgrade, `./tasks --shared recurring-tick --project T` also checks enabled diagnostics for T. Project managers can verify new investigation references in `diagnostics` and open them in the configured destination. The scheduled board-wide check continues to run. Both paths share limits and pickup history. No settings change is required.
+
 - **December 14, 18:00–24:00 UTC · Project maintenance.** Verify [project maintenance schedules](operators/DATABASE-MIGRATIONS.md#preserve-project-maintenance-schedules) before upgrading. Startup and snapshot import now stop if the table is missing or incompatible. Restore a verified backup on a disposable copy and compare owners, member lists and next runs. The revision stays unchanged.
 
 - **December 14, 18:00–24:00 UTC · Reports.** Open Needs you or Team asks to see ticket titles. Follow a title to read the question. Collapse either section and reload to check that this browser remembers each choice when local storage is available.
