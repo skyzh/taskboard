@@ -3564,9 +3564,17 @@ class TasksServiceTest(BackendTestCase):
         self.call(other, path, query_string={"project": "UNKNOWN"}, status=404)
         self.assertEqual(view(other, project="COURSE")["agent_options"], [{"id": avery_subject, "name": "Avery"}])
         self.call(other, path, query_string={"project": "COURSE", "recipient": blake_subject}, status=404)
+        photo = BytesIO()
+        Image.new("RGBA", (2, 2), "blue").save(photo, format="PNG")
+        photo.seek(0)
+        profile = self.call(blake, "/api/v1/profile/avatar", method="POST", data={
+            "avatar": (photo, "photo.png"),
+        }, headers={"Origin": ORIGIN}).json["actor"]
+        self.assertIn("/api/v1/avatars/", profile["avatar_url"])
+        self.assertEqual(view(other, project="COURSE")["agent_options"], [{"id": avery_subject, "name": "Avery"}])
         manager_view = view(manager, recipient=blake_subject, state="history", kind="ready", limit=1)
         self.assertEqual(manager_view["agent_options"], [
-            {"id": avery_subject, "name": "Avery"}, {"id": blake_subject, "name": "Blake"},
+            {"id": avery_subject, "name": "Avery"}, {"id": blake_subject, "name": "Blake", "avatar_url": profile["avatar_url"]},
         ])
         self.assertEqual([row["task"] for row in manager_view["items"]], ["T-5"])
         next_view = view(manager, recipient=blake_subject, state="history", kind="ready", limit=1,
