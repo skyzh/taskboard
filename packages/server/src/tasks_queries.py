@@ -5131,11 +5131,19 @@ class BoardQueries:
             f"""WITH current AS ({visible}), candidates AS (
                 SELECT current.id, current.dri, current.title, current.event_id, current.project_prefix,
                        current.project_number, current.waiting_on, current.note, current.at,
-                       blocker.event_id AS blocker_event,
+                       blocker.event_id AS blocker_event, series.definition_id,
+                       CASE WHEN json_extract(current.context, '$.defer_until') IS NULL
+                             AND json_extract(current.context, '$.review_after') IS NULL
+                             AND json_extract(current.context, '$.external_wait.recheck_at') IS NULL
+                            THEN (SELECT MIN(slot.due_at) FROM recurring_occurrences AS slot
+                                  JOIN recurring_definitions AS definition ON definition.id = slot.definition_id
+                                  WHERE slot.definition_id = series.definition_id AND definition.state = 'active'
+                                    AND slot.due_at > current.at AND slot.issued_at IS NULL)
+                       END AS recurring_due,
                        json_extract(current.context, '$.external_wait') IS NOT NULL AS external_wait,
                        CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient,
-                       CASE WHEN
-                           COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
+                       CASE WHEN current.state = 'waiting'
+                           AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
                            AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.event_id > current.event_id)
                            AND (NOT ? OR peer.ledger_key IS NOT NULL OR blocker.id IS NOT NULL)
                            AND (NOT ? OR (
@@ -5149,7 +5157,7 @@ class BoardQueries:
                            ))
                        THEN 'wait-review:' || current.event_id ||
                            CASE WHEN blocker.id IS NULL THEN '' ELSE ':' || blocker.event_id END END AS legacy_key,
-                       CASE WHEN cadence.value IS NOT NULL
+                       CASE WHEN current.state = 'waiting' AND cadence.value IS NOT NULL
                            AND json_extract(current.context, '$.blocked_by') IS NULL
                            AND json_extract(current.context, '$.prerequisite_ticket') IS NULL
                            AND json_extract(current.context, '$.defer_until') IS NULL
@@ -5173,6 +5181,7 @@ class BoardQueries:
                        THEN CAST(json_extract(cadence.value, '$.settings.waiting_review_hours') AS BIGINT)
                        END AS review_hours
                 FROM current
+                LEFT JOIN recurring_review_tickets AS series ON series.task_id = current.id
                 LEFT JOIN current AS blocker
                     ON CAST(blocker.id AS TEXT) = CAST(json_extract(current.context, '$.blocked_by') AS TEXT)
                    AND blocker.display_state = 'parked'
@@ -5185,7 +5194,8 @@ class BoardQueries:
                   AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
                 LEFT JOIN board_settings AS cadence
                     ON cadence.key = 'project:' || current.project_prefix || ':advanced_settings'
-                WHERE current.dri = ? AND current.state = 'waiting' AND current.event_id > ?
+                WHERE current.dri = ? AND current.event_id > ?
+                  AND (current.state = 'waiting' OR (current.state = 'human_review' AND series.task_id IS NOT NULL))
                   AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
                   AND NOT EXISTS (
                       SELECT 1 FROM attention_wait_links AS link
@@ -5195,7 +5205,7 @@ class BoardQueries:
                   AND (? IS NULL OR current.id = ?)
                 )
                 SELECT candidates.* FROM candidates
-                WHERE review_hours > 0 OR legacy_key IS NOT NULL AND (? OR NOT EXISTS (
+                WHERE recurring_due IS NOT NULL OR review_hours > 0 OR legacy_key IS NOT NULL AND (? OR NOT EXISTS (
                     SELECT 1 FROM events AS review
                     WHERE review.task_id = candidates.id AND review.actor = candidates.dri
                       AND review.action = 'log' AND review.id > candidates.event_id
@@ -5208,9 +5218,15 @@ class BoardQueries:
         for row in rows:
             due = self._fallback_wait_review_due(row, instant)
             key = f"wait-review:{row['event_id']}:fallback:{due}" if due else row["legacy_key"]
+            # Reuse the first missed slot across later ticks without resolving the blocker.
+            if row["recurring_due"] and datetime.fromisoformat(row["recurring_due"]) <= instant:
+                run = recurring.active_review(self.db, row["definition_id"])
+                if recurring.started_review_for_task(run, row):
+                    due = row["recurring_due"]
+                    key = f"wait-review:{row['event_id']}:recurring:{run['ready_event_id']}"
             if not key:
                 continue
-            if not include_reviewed and row["review_hours"] and self.db.execute(
+            if not include_reviewed and (row["review_hours"] or row["recurring_due"]) and self.db.execute(
                 """SELECT 1 FROM events
                    WHERE task_id = ? AND actor = ? AND action = 'log' AND id > ?
                      AND json_extract(context, '$.wait_review_key') = ?""",
@@ -5225,7 +5241,7 @@ class BoardQueries:
             "key": projects.row_reference(row), "title": row["title"], "wait_event": row["event_id"],
             "waiting_on": row["waiting_on"], "step": "" if row["event_id"] in deleted else row["note"],
             "cue_key": key,
-            "may_resume": row["blocker_event"] is None and (
+            "may_resume": row["blocker_event"] is None and not (due and row["recurring_due"]) and (
                 due is None or not row["external_wait"] and ledger.ticket_id_from_label(row["waiting_on"]) is None
             ),
             **({"ask_recipient": row["recipient"]} if row["recipient"] else {}),
