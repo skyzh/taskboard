@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 
 const storageKey = 'tasks-board.theme'
 const darkQuery = '(prefers-color-scheme: dark)'
@@ -43,4 +43,45 @@ export function useTheme() {
   }
 
   return { mode, preference, chooseTheme }
+}
+
+export const projectColors = [
+  ['', 'Default'], ['teal', 'Teal'], ['violet', 'Violet'], ['berry', 'Berry'],
+]
+
+export function projectColor(value) {
+  return projectColors.some(([id]) => id === value) ? value : ''
+}
+
+export function useProjectColor(project) {
+  const [choices, setChoices] = useState({})
+  const key = project && `tasks-board.project-color.${project}`
+  const saved = useMemo(() => {
+    if (!key) return ''
+    try {
+      return projectColor(window.localStorage.getItem(key))
+    } catch {
+      return ''
+    }
+  }, [key])
+  const color = choices[key] ?? saved
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    if (color) root.dataset.projectColor = color
+    return () => { delete root.dataset.projectColor }
+  }, [color])
+
+  function choose(value) {
+    const next = projectColor(value)
+    setChoices(previous => ({ ...previous, [key]: next }))
+    try {
+      if (next) window.localStorage.setItem(key, next)
+      else window.localStorage.removeItem(key)
+    } catch {
+      // Keep each project's selection for this page even when storage is unavailable.
+    }
+  }
+
+  return project ? { project, color, choose } : null
 }

@@ -42,7 +42,7 @@ import { BoardBrand, BoardMark, notificationLogFilters, ownerHref, profileName, 
 import { LegacySearchResults, SearchResults, TaskSearch } from './TaskSearch.jsx'
 import { searchType, ticketSearchOrigin } from './searchRoutes.js'
 import { KnowledgeRecordTools, TaskDetail, WorkLog, WorkQueue } from './Work.jsx'
-import { useTheme } from './theme.js'
+import { useProjectColor, useTheme } from './theme.js'
 import { projectFilters, projectHref, validProject } from './projectScope.js'
 import {
   browserTimeZone, createTimeZoneFormatters, readTimeZonePreference, saveTimeZonePreference, TimeZoneContext, useTimeZone,
@@ -527,6 +527,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const navigationScope = needsProjectLookup ? (rememberedScope || defaultProject)
     : scopedView ? scope : requestedProject && !projectUnavailable ? requestedProject : rememberedScope
   const projectRead = allProjectRead ? undefined : project
+  const accent = useProjectColor(!preview && !allProjectRead && (scopedView || view === 'settings' || requestedProject)
+    ? activeProject?.prefix : undefined)
   const teamOverviewScope = projectRead ?? 'all'
   const reportsProject = project
   const historicalPermissions = view === 'settings' && params.get('section') === 'permissions'
@@ -948,7 +950,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 presenceScope={preview ? undefined : scope} /></>)}
           {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject}
             statsResource={statsResource} usageViewer={verified && !preview ? session.data.actor.id : null} />}
-          {view === 'settings' && <Settings session={session} theme={theme} timeZonePreference={timeZonePreference}
+          {view === 'settings' && <Settings session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
             project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
