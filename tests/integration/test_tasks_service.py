@@ -343,6 +343,17 @@ class TasksServiceTest(BackendTestCase):
             "id": "T-1", "limit": 1, "before": first["next_cursor"],
         })
         self.assertEqual(following["items"][0]["action"], "add")
+        detail = self.call(owner, "/api/v1/tasks/T-1").json
+        self.assertEqual(detail["task"]["state"], "in_progress")
+        self.assertNotIn(step, str(detail))
+        status, shown, error = self.shared_cli(owner, "show", "T-1")
+        self.assertEqual(status, 0, error)
+        self.assertIn(f"{marker['at']} · T-1 · Deleted", shown)
+        self.assertIn("This record was deleted", shown)
+        self.assertIn("Start the fixture.", shown)
+        self.assertNotIn(step, shown)
+        self.assertNotIn("Private event evidence", shown)
+        self.assertNotIn("https://github.com/fictional/work/issues/37", shown)
         self.assertIn(marker, self.call(public, "/api/v1/activity?detail=all&action=deleted").json["items"])
         ordinary = self.call(public, "/api/v1/activity?detail=all&omit_deleted=true").json["items"]
         self.assertNotIn(event, {entry["id"] for entry in ordinary})
@@ -12528,6 +12539,37 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual((ready["state"], ready["dri"], ready["note"]), ("ready", key, note))
             self.assertEqual(ready["context"], {"deferred_event_id": event})
             self.assertEqual([link["url"] for link in ready["links"]], ["https://example.test/" + evidence], ticket)
+
+    def test_relative_park_uses_server_seconds_and_releases_each_ticket_once(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        other, _ = self.login(app, "Blake")
+        for title in ("Read", "Write"):
+            self.action(owner, "create-task", {"title": title, "step": "Check fixtures."})
+        park = {"id": "T-1", "transition": "park", "note": "Check fixtures.", "defer_minutes": 15}
+        for invalid in (0, -1, True, 1.5, "1.5", 10**18):
+            self.action(owner, "advance-task", dict(park, defer_minutes=invalid), status=400)
+        for conflict in ({"defer_until": "2030-01-01T00:00:00Z"}, {"review_after": "2030-01-01"},
+                         {"review_on": "T-2", "review_criteria": "Check."}, {"transition": "start"}):
+            self.action(owner, "advance-task", {**park, **conflict}, status=400)
+        self.action(other, "advance-task", park, status=409)
+        with patch("tasks_core.timestamp", return_value="2030-04-01T23:50:27Z"):
+            result = self.action(owner, "advance-task", park)
+        first = "2030-04-02T00:05:27Z"
+        second = "2030-04-02T00:05:44Z"
+        self.assertEqual(result["defer_until"], first)
+        with patch("tasks_core.timestamp", return_value="2030-04-01T23:50:44Z"):
+            status, output, error = self.shared_cli(owner, "park", "T-2", "Check later.", "--in-minutes", "15")
+        self.assertEqual(status, 0, error)
+        self.assertIn(second, output)
+        for number, due in enumerate((first, second), 1):
+            task = self.call(owner, f"/api/v1/tasks/T-{number}").json["task"]
+            self.assertEqual(task["context"]["defer_until"], due)
+            self.assertNotIn("defer_minutes", task["context"])
+        for instant, expected in [("2030-04-02T00:05:26Z", []), (first, ["T-1"]), (first, []),
+                                  (second, ["T-2"]), (second, [])]:
+            tick = json.loads(self.cli("recurring-tick", "--as-of", instant))
+            self.assertEqual(tick.get("released_deferrals", []), expected)
 
     def test_exact_deferral_agrees_across_cli_and_web_and_survives_restart(self):
         app = self.app(portal_reader=True)

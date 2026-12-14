@@ -43,6 +43,21 @@ def source_snapshot(task):
 
 
 def target_snapshot(db, task, wait, *, confirm_override=False):
+    if release := wait.get("github_release"):
+        target = release["target"]
+        kind, path = ("github", "pull") if isinstance(target, int) else ("github_commit", "commit")
+        url = f"https://github.com/{release['repo']}/{path}/{target}"
+        watch = db.execute(
+            """SELECT w.generation FROM github_release_watches w
+               JOIN task_sources t ON t.task_id = w.task_id AND t.source_id = w.source_id
+               JOIN sources s ON s.id = w.source_id
+               WHERE w.task_id = ? AND w.source_id = ? AND w.condition = ?
+                 AND w.action = 'resume' AND s.kind = ? AND LOWER(RTRIM(s.target, '/')) = ?""",
+            (task["id"], release["source_id"], release["condition"], kind, url),
+        ).fetchone()
+        if not watch:
+            raise ValueError("Register this exact release watch on the waiting ticket first.")
+        return {**release, "project": projects.row_project(task), "generation": watch["generation"]}
     if github := wait.get("github"):
         source = next((item for item in watches.linked_sources(db, task["id"])
                        if item["kind"] == "github" and item["target"].lower().rstrip("/") == github["pull"]), None)
@@ -100,6 +115,8 @@ def require_current(db, task, attempt_id, saved):
     if setting(db, current_key(task["id"])) != attempt_id or source_snapshot(task) != saved["source"]:
         raise ValueError("The proposed wait is stale. Propose it again from the current ticket.")
     if target_snapshot(db, task, saved["wait"]) != saved["target"]:
+        if "github_release" in saved["wait"]:
+            raise ValueError("The release watch changed. Propose a new wait.")
         raise ValueError("The blocking ticket or checklist changed. Propose a new wait.")
 
 
@@ -141,10 +158,12 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
         raise ValueError("The independent reviewer must pass this exact attempt before Waiting.")
     wait = saved["wait"]
     context = {"reviewed_wait": {"attempt_id": attempt_id, "verdict_event_id": result["event_id"]}}
-    github = "github" in wait
+    github = "github" in wait or "github_release" in wait
     if github:
         # Older watchers interpret any unfamiliar github event as a merge.
-        field = "github_ci" if wait["github"]["event"] == "ci-result" else "github"
+        field = "github_release"
+        if "github" in wait:
+            field = "github_ci" if wait["github"]["event"] == "ci-result" else "github"
         context["external_wait"] = {"actor": "GitHub", field: saved["target"], "trigger": wait["trigger"]}
     on = "GitHub" if github else wait.get("external_actor")
     if change := wait.get("ticket_change"):

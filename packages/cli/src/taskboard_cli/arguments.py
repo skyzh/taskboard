@@ -120,7 +120,7 @@ def add_review_assessment_flags(command):
                               "Confirm completing a Review when its assessment is missing fields.")
 
 
-EXPLICIT_LEDGER = {"oidc-member", "release-event", "notification-event", "restore-legacy-goals", "migrate-goals"}
+EXPLICIT_LEDGER = {"oidc-member", "release-event", "release-observation", "notification-event", "restore-legacy-goals", "migrate-goals"}
 SERVER_COMMANDS = EXPLICIT_LEDGER | {"serve", "register-project", "bind-owner", "import-assignee", "source-event"}
 POSTGRES_OPERATORS = EXPLICIT_LEDGER | {"serve", "postgres-import", "register-project", "recurring-tick"}
 
@@ -386,6 +386,8 @@ def arguments(argv=None):
             revisit = command.add_mutually_exclusive_group()
             revisit.add_argument("--review-after", type=review_date, metavar="YYYY-MM-DD",
                                  help="For shared ordinary work, schedule the start of this Pacific date.")
+            revisit.add_argument("--in-minutes", dest="defer_minutes", metavar="MINUTES", type=int,
+                                 help="Return to Ready this many whole minutes after server acceptance.")
             revisit.add_argument("--until", dest="defer_until", metavar="DATETIME",
                                  help="Return the task to Ready at the given time with a UTC offset.")
             add_advisory_confirmation(command, "--confirm-long-park",
@@ -996,6 +998,8 @@ def arguments(argv=None):
             add_maintenance_options(project_maintenance)
     release = commands.add_parser("release-event", help="Import an operator receipt into the selected ledger.")
     release.add_argument("receipt", type=Path)
+    observation = commands.add_parser("release-observation", help="Apply a checked operator observation to watches.")
+    observation.add_argument("receipt", type=Path)
     receipt = commands.add_parser("notification-event", help="Import a project notification observation as an operator.")
     receipt.add_argument("receipt", type=Path)
     show = commands.add_parser("show", help="Read the current record and activity for one task.")
@@ -1122,6 +1126,12 @@ def arguments(argv=None):
     reference.add_argument("--icon", choices=("github", "raft", "stamp", "slack", "taskboard", "link", "auto"),
                            help="Set the source icon. Use auto to clear. Omit to keep the saved icon.")
     reference.add_argument("--duplicate-reason", type=nonblank, help="Explain why both matching URLs are needed.")
+    reference.add_argument("--release-condition", choices=("eligible", "deployed"),
+                           help="Watch this GitHub PR or full commit for a release condition.")
+    reference.add_argument("--release-action", choices=("notify", "resume", "remove"),
+                           help="Notify, resume a separately reviewed wait, or remove the watch.")
+    reference.add_argument("--contains-change", action="store_true",
+                           help="Also accept a release proven to contain this change.")
     reference.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     save_relation = commands.add_parser("save-relationship", help="Add or edit an outgoing manual relationship.")
     remove_relation = commands.add_parser("remove-relationship", help="Remove an outgoing manual relationship.")
@@ -1212,6 +1222,9 @@ def arguments(argv=None):
         parser.error("Ticket commands require a running Taskboard server. Use TASKBOARD_URL or the registered Raft app.")
     else:
         args.mode = "shared"
+    if getattr(args, "defer_minutes", None) is not None:
+        if args.mode != "shared" or args.defer_minutes <= 0 or args.review_on or args.reviewed_event is not None:
+            parser.error("--in-minutes requires a positive shared Park duration without a dependency review.")
     if args.command == "recurring-tick":
         if args.mode == "shared":
             if args.deferrals_only:

@@ -142,6 +142,23 @@ test('Reports links to Team overview without embedding the board-wide feed', () 
   }
 })
 
+test('Reports keeps one Project control and stacks task jumps after the report tabs', () => {
+  const signed = { readResource(path) {
+    if (path === '/session') return { data: { actor: { kind: 'human', name: 'Sam', id: 'sam' } } }
+    if (path === '/projects') return { data: { items: [{ prefix: 'T', title: 'Test' }, { prefix: 'D', title: 'Design' }] } }
+    return {}
+  } }
+  const tasks = render('#team-overview?project=T', signed)
+  assert.equal((tasks.match(/class="project-switcher embedded-picker"/g) || []).length, 1)
+  assert.match(tasks, /<main .*class="project-scope-bar".*class="report-navigation"><nav [^>]*data-report-tabs.*?<\/nav><nav class="section-index"/)
+  assert.match(tasks, /class="visually-hidden"><h1 id="team-overview">Tasks<\/h1>/)
+  for (const [view, title] of [['all', 'Team'], ['watching', 'Watching'], ['goals', 'Goals'], ['home', 'Ongoing']]) {
+    const html = render(`#reports?project=T&view=${view}`, signed)
+    assert.doesNotMatch(html, /class="section-index"/)
+    assert.match(html, new RegExp(`(?:class="visually-hidden"><h1|<h1[^>]*class="visually-hidden")[^>]*>${title}</h1>`))
+  }
+})
+
 test('Team overview counts every visible ticket and links capped sections to filtered Tasks', () => {
   const reads = {}
   const counts = { in_progress: 3, ready: 5, waiting: 202, parked: 0, human_review: 1, done: 145, closed: 105 }

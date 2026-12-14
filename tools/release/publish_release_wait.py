@@ -91,7 +91,7 @@ def private_json(path):
     return data, sha256(content).hexdigest()
 
 
-def read_mount(board):
+def read_mount_status(board):
     opener = build_opener(ProxyHandler({}), _NoRedirect())
     values = []
     for endpoint in ("/api/v1/release", "/healthz"):
@@ -100,7 +100,11 @@ def read_mount(board):
     release, health = values
     if not isinstance(release, dict) or not isinstance(health, dict) or health.get("status") != "ok":
         raise ValueError("The exact board mount is unhealthy.")
-    return release
+    return release, health
+
+
+def read_mount(board):
+    return read_mount_status(board)[0]
 
 
 def verify_mount(plan, outcome, active, served, *, now):

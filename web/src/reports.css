@@ -257,7 +257,7 @@
     inset-inline-end: 0;
   }
   .main-content:has(> .reports-summary) { padding-block-start: .55rem; }
-  .main-content:has(> .reports-summary) > :is(.project-scope-bar, .board-section-views) { margin-block-end: .25rem; }
+  .main-content:has(> .reports-summary) > :is(.project-scope-bar, .board-section-views, .report-navigation) { margin-block-end: .25rem; }
   .main-content:has(> :is(.reports-summary, .goal-activity)) > .project-scope-bar .project-switcher { overflow: clip; }
   .main-content:has(> :is(.reports-summary, .goal-activity)) > .project-scope-bar select:focus-visible { outline-offset: -2px; }
   .reports-summary > .reports-heading > .page-heading {
@@ -650,15 +650,6 @@
 .goal-activity-outcomes li { display: flex; flex-wrap: wrap; gap: .15rem .7rem; padding-block: .25rem; }
 .goal-activity-outcomes li a { flex: none; font-size: .84rem; }
 @media (width <= 40rem) {
-  .goal-list-heading {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    min-block-size: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
   .goal-state-filter { margin-block-start: .25rem; }
   .goal-state-filter > button { min-inline-size: 44px; min-block-size: 44px; }
   .goal-activity-filters {
@@ -829,9 +820,9 @@
 
 @media (width > 86rem) {
   .main-content:has(> .ongoing) { width: calc(100% - 4rem); }
-  .main-content:has(> .ongoing) > .board-section-views { padding-inline: calc((100% - 82rem) / 2); }
-  .main-content:has(> .ongoing) > :not(.ongoing, .board-section-views),
-  .ongoing > .timeline-filters { max-width: 82rem; margin-inline: auto; }
+  .main-content:has(> .ongoing) > .report-navigation { padding-inline: calc((100% - 82rem) / 2); }
+  .main-content:has(> .ongoing) > :not(.ongoing, .report-navigation),
+  .ongoing > :is(.timeline-filters, [role="status"]) { max-width: 82rem; margin-inline: auto; }
 }
 .timeline { position: relative; container-type: inline-size; --clock: 14rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
 .timeline-row, .timeline-now {

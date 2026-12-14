@@ -61,7 +61,16 @@ The original SQLite layout with only settings, pre-priority tickets and events
 without context can also initialize the queue. Once events can record merge
 activity, a missing queue requires backup recovery. Extra unique indexes that
 could block subsequent submissions stop the upgrade.
-The numbered chain still ends at 0019.
+Revision `0020_release_watches` follows `0019_attention_wait_links`. It adds
+`github_release_watches` with a cascading reference to the ticket and source.
+Keep the operator switch off. Rehearse on a closed copy, check the previous
+Goal work rows and confirm that deleting a source removes its watches. Verify
+a matching PostgreSQL import before switching stores.
+
+A binary that knows only 0019 cannot safely restart against this stamp. Before
+deployment, qualify a fallback that recognizes this exact revision. Until then
+keep this change offline. For the isolated rehearsal restore the pre-upgrade
+backup with writes stopped. Do not discard later writes or restamp a live store.
 
 For an earlier ledger, check the queue before upgrading. A missing table,
 incompatible columns or constraints, or a conflicting index stops the upgrade.
@@ -72,7 +81,7 @@ A dry run leaves the older revision and the missing index untouched.
 SQLite snapshot import requires the source queue and exact index before it
 opens the destination. Repair the source copy first if either is missing.
 
-On a ledger stamped `0019_attention_wait_links` or `0020_goal_relationships`,
+On a ledger stamped `0019_attention_wait_links`, `0020_release_watches` or `0020_goal_relationships`,
 startup and migration checks require `merge_candidates` and its nonunique
 `merge_candidates_latest` index on `(task_id, submission_event_id DESC)`.
 The check runs before startup prepares tables. It does not advance the revision.
@@ -101,7 +110,7 @@ Use the backup recovery procedure for a predecessor that cannot read that schema
 
 ## Goal work compatibility
 
-New and existing boards stay on revision 0019. There is no Goal storage
+Revision `0020_release_watches` retains `goal_outcome_work`. There is no Goal storage
 upgrade in this release. The fallback also recognizes an already prepared
 `0020_goal_relationships` fixture with independent manual and contribution
 indexes and no `goal_outcome_work` table. Both startup modes check the schema.

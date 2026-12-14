@@ -265,6 +265,42 @@ rules. The server compares the names and App IDs with the configured summary
 list. Branch rule changes do not automatically update that list. Use a timed
 Park if the list is unavailable or differs from the required checks.
 
+The ticket owner can register a release watch in the project's configured
+GitHub repository.
+
+```sh
+tasks --shared link-reference T-1 "Release PR" https://github.com/example/board/pull/4 \
+  --release-condition deployed --release-action resume
+```
+
+Choose `notify` for a notification only. Add `--contains-change` to accept a
+release proven to include the change. Repeat the command with `remove` to
+remove only that condition and keep the link. Resolve an active wait before
+removing its watch. The signed `link-reference` fields are `release_condition`,
+`release_action` and optional boolean `contains_change`.
+
+For `resume`, keep the note and trigger, then use `github_release` as the
+only target. Copy `source_id` from the registration receipt. This example
+waits for deployment of the change from PR #4.
+
+```json
+{
+  "github_release": {
+    "source_id": 12,
+    "repo": "example/board",
+    "target": 4,
+    "condition": "deployed"
+  }
+}
+```
+
+For a linked main commit, use its full lowercase 40-character SHA as the
+target string. Choose `eligible` for a verified release candidate or
+`deployed` for a verified running release. A merged PR or passing checks
+alone cannot satisfy either wait. The reviewer checks the linked source and
+condition. Changing the registration invalidates the proposal. An ordinary
+link or a notification-only watch cannot resume a ticket.
+
 Read the exact proposal with `tasks wait-verification T-1 --attempt-id ID`.
 The designated reviewer can record a pass with
 `tasks record-wait-verdict T-1 ID pass NOTE --link LABEL URL`.

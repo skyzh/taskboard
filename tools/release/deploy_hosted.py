@@ -28,6 +28,7 @@ from qualify_public_ci import NODE_VERSION
 from queue_provenance import GIT_COMMIT, SHA256
 from release_compatibility import run_matrix, verify_policy_receipt
 from release_plan import ReleaseRejected, file_hash, verify_manifest
+from release_observation import observe_deployment, observe_selection, save_pending, try_observation
 from report_launch import ReportLaunch
 from stage_transfer import stage_transfer
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token
@@ -120,6 +121,9 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
         active = release_info(layout.current)["commit"]
         read = None if trust_protected_merge else respect_rate_limit(read, records / "github-rate-limit.json")
         if newest_checked_main:
+            observe = config.get("release_observations") is True and not stage_report and report is None
+            if observe:
+                try_observation(observe_deployment, config, layout, records, active)
             try:
                 main = protected_tip(settings, read)
                 if active == main:
@@ -139,8 +143,13 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
                         verify_manifest(state / "artifacts" / build["candidate"], build["candidate"])
                         write_json(records / f"reports-{main}.json", build)
                         return {"status": "staged", "build": build, "base": file_hash(layout.current / "SHA256SUMS")}
-                return deploy_changed(config, layout, records, gate["commit"], tip=tip, read=read, fetch=fetch,
-                                      operate=operate, protected_main=main, checked_main_gate=gate, report=report)
+                if observe:
+                    try_observation(observe_selection, config, layout, records, gate, main, candidates)
+                outcome = deploy_changed(config, layout, records, gate["commit"], tip=tip, read=read, fetch=fetch,
+                                         operate=operate, protected_main=main, checked_main_gate=gate, report=report)
+                if observe and outcome["status"] == "released":
+                    try_observation(save_pending, records, gate, main, candidates)
+                return outcome
             except GitHubRateLimited as error:
                 return {"commit": active, "status": "rate-limited", "retry_at": error.retry_at}
             except GitHubRequestBudgetDeferred as error:

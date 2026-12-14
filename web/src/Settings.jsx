@@ -16,6 +16,7 @@ import BoardWatcherSettings from './BoardWatcherSettings.jsx'
 import WatcherSettings from './WatcherSettings.jsx'
 import { PageRefreshRegistration } from './readFeedback.js'
 import { ResourceStatus } from './shared.jsx'
+import { projectColors } from './theme.js'
 import { browserTimeZone, timeZones } from './timeZone.js'
 
 const themeChoices = [
@@ -24,7 +25,7 @@ const themeChoices = [
   { value: '', label: 'Auto' },
 ]
 
-export function AppearanceSettings({ theme, timeZonePreference, chooseTimeZone, children }) {
+export function AppearanceSettings({ theme, accent, projects, onProjectChange, timeZonePreference, chooseTimeZone, children }) {
   const browserZoneId = useId()
   const usesBrowserZone = !timeZonePreference
   return (
@@ -42,6 +43,23 @@ export function AppearanceSettings({ theme, timeZonePreference, chooseTimeZone, 
           ))}
         </div>
       </fieldset>
+      {accent && <fieldset className="settings-preference theme-preference">
+        <legend>Project color</legend>
+        {projects.length > 1
+          ? <Dropdown label="Project for color" value={accent.project} onChange={onProjectChange}
+            options={projects.map(item => [item.prefix, item.title])} />
+          : <span>{projects[0].title}</span>}
+        <div className="theme-choices project-colors">
+          {projectColors.map(([value, label]) => (
+            <label key={value} data-accent={value}>
+              <input type="radio" name="project-color" value={value} checked={accent.color === value}
+                onChange={() => accent.choose(value)} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <p className="settings-browser-zone">Applies to this project in this browser only.</p>
+      </fieldset>}
       <div className="settings-preference">Display time zone
         <Dropdown label="Display time zone" value={timeZonePreference ?? ''} onChange={chooseTimeZone}
           describedBy={usesBrowserZone ? browserZoneId : undefined}
@@ -70,7 +88,7 @@ export default function Settings(props) {
 }
 
 function SettingsContent({
-  session, theme, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
+  session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
   revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
@@ -90,7 +108,8 @@ function SettingsContent({
   const stampProject = stampProjects.find(item => item.prefix === params.get('project'))?.prefix || ''
   const sections = [
     ['appearance', 'Appearance',
-      <AppearanceSettings theme={theme} timeZonePreference={timeZonePreference} chooseTimeZone={chooseTimeZone}>
+      <AppearanceSettings theme={theme} accent={accent} projects={projects}
+        onProjectChange={value => navigateSection('appearance', value)} timeZonePreference={timeZonePreference} chooseTimeZone={chooseTimeZone}>
         <label className="settings-preference settings-welcome-banner">
           <input type="checkbox" checked={showWelcomeBanner}
             onChange={event => chooseWelcomeBanner(event.currentTarget.checked)} />

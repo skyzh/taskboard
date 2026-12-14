@@ -6,13 +6,19 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
-- **Project self-diagnostics (T-5387).** After the Python server upgrade, `./tasks --shared recurring-tick --project T` also checks enabled diagnostics for T. Project managers can verify new investigation references in `diagnostics` and open them in the configured destination. The scheduled board-wide check continues to run. Both paths share limits and pickup history. No settings change is required.
+- **December 14, 18:00–24:00 UTC · Deleted Activity.** Update the CLI if `./tasks --shared show` fails on a ticket with [a deleted record](SHARED-BOARD.md#remove-an-activity-record). Run it again on the same ticket and check for “This record was deleted” alongside the remaining Activity. No server, settings, Goal schedule or API changes are required.
 
 - **December 14, 18:00–24:00 UTC · Project maintenance.** Verify [project maintenance schedules](operators/DATABASE-MIGRATIONS.md#preserve-project-maintenance-schedules) before upgrading. Startup and snapshot import now stop if the table is missing or incompatible. Restore a verified backup on a disposable copy and compare owners, member lists and next runs. The revision stays unchanged.
+
+- **December 14, 18:00–24:00 UTC · Project self-diagnostics (#1344).** After the Python server upgrade, `./tasks --shared recurring-tick --project T` also checks enabled diagnostics for T. Project managers can verify new investigation references in `diagnostics` and open them in the configured destination. The scheduled board-wide check continues to run. Both paths share limits and pickup history. No settings change is required.
+
+- **December 14, 18:00–24:00 UTC · Release watches.** Operators must [verify the fallback and migrate a disposable copy](operators/DATABASE-MIGRATIONS.md) before upgrading. Keep release observations disabled until separate acceptance. Upgrade the server and Raft actions before clients use [explicit watch settings](GITHUB-EXTENSIONS.md#release-watches). Check a signed test subscription and unchanged Goal work. Existing links, schedules and skills need no edits.
 
 - **December 14, 18:00–24:00 UTC · Reports.** Open Needs you or Team asks to see ticket titles. Follow a title to read the question. Collapse either section and reload to check that this browser remembers each choice when local storage is available.
 
 - **December 14, 18:00–24:00 UTC · Team asks.** Upgrade the server and refresh the Raft action definitions before using [Team ask waits](INTERFACE-PARITY.md#read-and-answer-team-asks). On a disposable ticket, link an open Team ask with `wait --attention-request-id`, answer it once and check Activity and the owner’s Ready queue. Unlinked asks stay nonblocking. No migration is required.
+
+- **December 14, 18:00–24:00 UTC · Reports.** Scroll Tasks until the report tabs pin. Project moves before the tabs on desktop and into the top bar on phones. Use the status links below the tabs to jump between sections. Check that the selected heading clears both rows. Tab order and page widths stay unchanged.
 
 - **December 13, 18:00–24:00 UTC · Reports.** After the web update, signed-in recipients can see every due item in Needs you. With more than three items, check that the row count matches the heading in a project and in All projects. No settings, schedules or API clients need changes.
 

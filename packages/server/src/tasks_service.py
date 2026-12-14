@@ -2775,6 +2775,13 @@ def create_app(
                     require_same_ring(connection, project, related)
             if guard is not None:
                 guard(connection)
+            if command == "park" and "defer_minutes" in fields and args.defer_until is None:
+                try:
+                    due = datetime.fromisoformat(ledger.timestamp()) + timedelta(minutes=args.defer_minutes)
+                except OverflowError as error:
+                    raise RequestError("Choose a duration within the supported date range.") from error
+                args.defer_until = due.isoformat().replace("+00:00", "Z")
+                pickup_guidance["defer_until"] = args.defer_until
             if command == "start" and actor["kind"] == "agent" and args.wake_member is None:
                 task = ledger.get_work_task(connection, args.id)
                 if (task["dri"] == args.by and task["state"] == "ready"
@@ -2862,6 +2869,8 @@ def create_app(
             result.update(run_id=f"W-{args.run}", status=args.run_status)
         if command == "add":
             result["key"] = args.created_key
+        if watch := getattr(args, "release_watch", None):
+            result["release_watch"] = watch
         if advisory := getattr(args, "assignment_advisory", None):
             result["assignment_advisory"] = advisory
         if policy := getattr(args, "saved_ask_policy", None):
@@ -5787,8 +5796,13 @@ def create_app(
         return [item["source"] for item in visible_record_links(connection, links)]
 
     def save_reference(actor, number, data):
+        contains = str(data.get("contains_change", False)).lower()
+        if contains not in ("true", "false"):
+            raise RequestError("contains_change must be true or false.")
         return mutate(
-            "link-reference", actor, {}, id=number,
+            "link-reference", actor, {}, id=number, project_extensions=project_extensions,
+            release_condition=text(data, "release_condition", optional=True, maximum=16),
+            release_action=text(data, "release_action", optional=True, maximum=16), contains_change=contains == "true",
             label=text(data, "label", maximum=ledger.SOURCE_LABEL_LIMIT),
             url=text(data, "url", maximum=ledger.SOURCE_URL_LIMIT),
             icon=text(data, "icon", optional=True, maximum=max(map(len, source_icons.ICONS))),
@@ -5846,7 +5860,7 @@ def create_app(
             "transition", "note", "on", "blocked_by", "blocked_by_step", "blocked_by_step_label", "prerequisite_ticket",
             "automation", "attention_request_id", "details", "review_wait",
             "recheck_at", "recheck_local", "recheck_time_zone",
-            "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "standing_pass",
+            "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "defer_minutes", "standing_pass",
             "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
             "verification_attempt", "verification_revision", "verified_by", "remaining", "wait_attempt_id", "confirm_long_park",
             *TRANSITION_OVERRIDE_FIELDS,
@@ -9774,11 +9788,29 @@ def create_app(
                 value = json.loads(value)
             except ValueError as error:
                 raise RequestError("Send a JSON object for the proposed wait.") from error
-        targets = ("blocked_by", "external_actor", "github", "ticket_change")
+        targets = ("blocked_by", "external_actor", "github", "github_release", "ticket_change")
         fields = (*targets, "blocked_by_step", "blocked_by_step_label", "recheck_at", "note", "trigger")
         if not isinstance(value, dict) or value.keys() - set(fields) or sum(field in value for field in targets) != 1:
-            raise RequestError("Choose a blocking ticket, watched ticket change, external actor, or configured GitHub pull request.")
+            raise RequestError("Choose a blocking ticket, watched ticket change, external actor, GitHub pull request or release watch.")
         wait = {field: text(value, field, maximum=160) for field in ("blocked_by", "external_actor") if field in value}
+        if "github_release" in value:
+            release = value["github_release"]
+            if not isinstance(release, dict) or release.keys() != {"source_id", "condition", "repo", "target"}:
+                raise RequestError("Provide the release source ID, condition, repository and target.")
+            repo = text(release, "repo", maximum=140).lower()
+            condition = text(release, "condition", maximum=16)
+            target = release["target"]
+            if not extensions.REPOSITORY.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
+                raise RequestError("Use a GitHub owner/repository name.")
+            if condition not in ("eligible", "deployed"):
+                raise RequestError("Choose eligible or deployed for the release watch.")
+            if not (type(target) is int and 0 < target <= 2**63 - 1
+                    or isinstance(target, str) and extensions.COMMIT.fullmatch(target)):
+                raise RequestError("Use a positive PR number or full lowercase main commit SHA.")
+            wait["github_release"] = {
+                "source_id": integer(release["source_id"], "source_id"), "condition": condition,
+                "repo": repo, "target": target,
+            }
         if "github" in value:
             github = value["github"]
             if not isinstance(github, dict):
@@ -9837,6 +9869,10 @@ def create_app(
     def wait_review_scope(connection, actor, task, reviewer, wait, links):
         project = projects.row_project(task)
         require_done_reviewer(connection, actor, reviewer, task, purpose="verify this wait")
+        if release := wait.get("github_release"):
+            rule = project_extensions.get(project, {}).get(extensions.EVENTS)
+            if ring1.private(connection, project) or rule is None or rule.repository != release["repo"]:
+                raise RequestError("GitHub release watches are unavailable for this project and repository.", 409)
         if github := wait.get("github"):
             rule = project_extensions.get(project, {}).get(extensions.EVENTS)
             repository = github["pull"].removeprefix("https://github.com/").rsplit("/pull/", 1)[0]
@@ -10103,6 +10139,10 @@ def create_app(
         if {"force_delivery", "prerequisite_ticket"} & data.keys():
             raise RequestError("Use blocked_by for an exact prerequisite or the explicit peer request action.")
         parking = parking_fields(data, command)
+        if "defer_minutes" in data:
+            if command != "park" or data.keys() & {"review_after", "defer_until", "review_on", "reviewed_event"}:
+                raise RequestError("Use defer_minutes only for Park without another return condition.")
+            parking["defer_minutes"] = integer(data["defer_minutes"], "defer_minutes")
         reason = (text(data, "reason", optional=True, maximum=None) if decision_request_key
                   else writing_text(data, "reason", optional=command != "withdraw-decision"))
         steps = [text({"step": value}, "step", maximum=240) for value in array_arg(data, "steps")]
@@ -10407,6 +10447,7 @@ def create_app(
             "kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck",
             **({"title": "Feedback recheck due", "recheck": ask} if ask["kind"] == "feedback" else {}),
             **({"title": "Watched PR conflict", "recheck": ask} if ask["kind"] == "conflict" else {}),
+            **({"title": "Watched release update", "recheck": ask} if ask["kind"] == "release" else {}),
         } for ask in asks]
         for work in works:
             item = inbox_work_result(work)
@@ -10785,7 +10826,7 @@ def create_app(
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(rf"(decision|attention|feedback|conflict):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
+                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
                 kind, identifier, reminder = cue.groups()
@@ -10908,6 +10949,8 @@ def create_app(
                     instruction = "Open the due ask and check its current outcome."
                     if ask["kind"] == "feedback":
                         instruction = "Open the exact feedback and decide what needs follow-up."
+                    if ask["kind"] == "release":
+                        instruction = "Check the release evidence. Eligibility alone does not confirm deployment."
                     if ask["kind"] == "conflict":
                         instruction = "Check the linked PR and coordinate the conflict with its owner."
                     return {

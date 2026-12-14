@@ -13,8 +13,9 @@ from time import monotonic, monotonic_ns, process_time_ns, time
 from taskboard_server.managed_ready import IDLE_RECOVERY_PROFILES
 from tasks_app_wake_activity import IDLE_RECOVERY_INTERVAL
 from tasks_core import CURRENT_STATE_EVENT
-from tasks_storage import read
+from tasks_storage import has_table, read
 from tasks_wake_subscriptions import conflict_watches
+import watches
 from workers import LATEST_WAKE_CHECK
 
 
@@ -50,6 +51,16 @@ def _signals(db, now):
     watchers = defaultdict(list)
     for watcher, number, _ in conflict_watches(db):
         watchers[number].append(watcher)
+
+    if has_table(db, "github_release_watches"):
+        for row in db.execute(f"""
+            SELECT task_watches.watcher, registration.task_id, registration.last_event_id
+            FROM github_release_watches registration
+            JOIN task_watches ON task_watches.task_id = registration.task_id
+            WHERE {watches.INBOX_MODE_SQL} AND registration.last_event_id > {watches.INBOX_CUTOFF_SQL}
+            ORDER BY task_watches.watcher, registration.task_id, registration.last_event_id
+        """):
+            owners[row[0]].append(tuple(row))
 
     for row in db.execute(f"""
         SELECT tasks.id, tasks.dri, tasks.project_prefix, tasks.priority, e.id, e.state, e.at, e.waiting_on,

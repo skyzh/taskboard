@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  scroll-padding-top: var(--app-header-height, 0px);
+  scroll-padding-top: calc(var(--app-header-height, 0px) + var(--report-navigation-height, 0px));
   scrollbar-gutter: stable;
   --canvas: #fff;
   --paper: #fff;
@@ -30,7 +30,7 @@ body {
 }
 h1, h2, h3, p, ol, ul { margin: 0; }
 b, strong { font-weight: var(--weight-heading); }
-a { color: var(--green); }
+a { color: var(--project-accent, var(--green)); }
 a:hover { text-decoration-thickness: 2px; }
 summary { cursor: pointer; color: var(--green); }
 :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
@@ -398,7 +398,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   text-decoration: none;
 }
 .board-views .navigation-label { font-weight: var(--weight-emphasis); }
-.board-views a:hover, .board-views a[aria-current] { color: var(--green); }
+.board-views a:hover, .board-views a[aria-current] { color: var(--project-accent, var(--green)); }
 .board-views a[aria-current] { border-color: currentColor; }
 .board-section-views {
   display: flex;
@@ -537,7 +537,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   font-size: .875rem;
 }
 .task-row + .task-row { border-top: 1px solid var(--line); }
-.task-row.selected, .task-row:hover { background: var(--wash); }
+.task-row.selected, .task-row:hover { background: var(--project-tint, var(--wash)); }
 .task-row-heading { grid-area: heading; min-width: 0; }
 .task-row-heading:has(> .priority-cue) {
   display: grid;
@@ -548,7 +548,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .task-row-heading:has(> .priority-cue) > :not(a, .static-task-title, .priority-cue) { grid-column: 1 / -1; }
 .task-row-heading > :is(a, .static-task-title), .outcome-title > a { color: var(--ink); font-weight: var(--weight-emphasis); text-decoration: none; text-wrap: pretty; }
 .task-row-heading > .navigation-link .navigation-label { font-weight: inherit; }
-.task-row-heading > a:hover, .outcome-title > a:hover { color: var(--green); text-decoration: underline; }
+.task-row-heading > a:hover, .outcome-title > a:hover { color: var(--project-accent, var(--green)); text-decoration: underline; }
 .compact-queue-rows .task-row-heading > a {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1696,6 +1696,24 @@ p.ticket-heading-kind { margin: .25rem 0; }
   cursor: pointer;
 }
 .theme-choices input { margin: 0; accent-color: var(--green); }
+.project-colors { flex-wrap: wrap; row-gap: 0; }
+.project-colors label { color: var(--project-accent); }
+.project-colors input { accent-color: var(--project-accent); }
+[data-accent=""] { --project-accent: var(--green); }
+:root[data-project-color="teal"], [data-accent="teal"] { --project-accent: light-dark(#00635c, #82ddcc); }
+:root[data-project-color="violet"], [data-accent="violet"] { --project-accent: light-dark(#6234a4, #d3b4ff); }
+:root[data-project-color="berry"], [data-accent="berry"] { --project-accent: light-dark(#942553, #ffafcd); }
+:root[data-project-color] { --project-tint: color-mix(in srgb, var(--project-accent) 8%, var(--paper)); }
+:root[data-project-color] :is(.board-section-views, .settings-navigation) [aria-current="page"] {
+  color: var(--project-accent);
+  background: var(--project-tint);
+}
+:root[data-project-color] :is(.task-row-heading, .ticket-heading-meta) .ticket-id {
+  padding-inline: .2rem;
+  color: var(--project-accent);
+  background: var(--project-tint);
+  border-radius: .2rem;
+}
 .settings-panel > a { display: inline-block; margin-top: .45rem; }
 .event-list { margin-top: .45rem; }
 .event-row { padding: .55rem 0; font-size: .88rem; }
@@ -1998,7 +2016,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
   .queue-tools details[open] { flex: 1 0 100%; }
   .kanban-count { display: inline; color: var(--muted); }
   .compact-queue-rows .task-row { gap: .18rem .55rem; padding: .45rem 0; }
-  .compact-queue-rows .task-row:is(:hover, :focus-within) { background: var(--wash); }
+  .compact-queue-rows .task-row:is(:hover, :focus-within) { background: var(--project-tint, var(--wash)); }
   .compact-queue-rows .task-row-heading > a { line-height: 1.28; }
   .compact-queue-rows .task-row-meta { margin-top: .22rem; gap: .15rem .48rem; font-size: .78rem; }
   .compact-queue-rows .wait-age { order: 1; }

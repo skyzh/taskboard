@@ -45,7 +45,10 @@ class GoalWorkCompatibilityTest(BackendTestCase):
     def test_restart_and_unlink_keep_one_store_and_the_manual_edge(self):
         with closing(self.board.connect()) as db, storage.write(db):
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
-                             "0019_attention_wait_links")
+                             "0020_release_watches")
+            self.assertFalse(goal_work.uses_relationships(db))
+            self.assertEqual(goal_work.source(db), "goal_outcome_work")
+            db.execute("DROP TABLE github_release_watches")
             relationship_fixture(db)
         self.restart("validate-only")
         work = self.act("create-task", title="Check the sender", step="Read the next sample.")["key"]

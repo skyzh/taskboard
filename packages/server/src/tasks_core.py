@@ -1751,11 +1751,18 @@ def change_subscription(db, args, links):
         task = get_task(db, args.id)
         if args.command == "link-reference":
             check = getattr(args, "can_edit_content", None)
-            return link_reference(db, task, args.label, args.url, args.by,
-                                  can_edit_content=check(db, task) if check else False,
-                                  icon=getattr(args, "icon", None),
-                                  duplicate_reason=getattr(args, "duplicate_reason", None),
-                                  visible_sources=getattr(args, "visible_sources", None))
+
+            def link(url):
+                return link_reference(db, task, args.label, url, args.by,
+                                      can_edit_content=check(db, task) if check else False,
+                                      icon=getattr(args, "icon", None),
+                                      duplicate_reason=getattr(args, "duplicate_reason", None),
+                                      visible_sources=getattr(args, "visible_sources", None))
+
+            if any(getattr(args, field, None) for field in ("release_condition", "release_action", "contains_change")):
+                import tasks_release_registration
+                return tasks_release_registration.save(db, task, args, link)
+            return link(args.url)
         require_source_editor(db, task, args.by)
         if not args.target.startswith(("http://", "https://")):
             raise ValueError("Choose an HTTP(S) URL for the provider source.")
@@ -2043,7 +2050,7 @@ def source_row_key(source):
 def source_removal_blocker(task, source):
     if source.source_id is not None and task["state"] == "waiting":
         wait = event_context(task).get("external_wait", {})
-        github = wait.get("github") or wait.get("github_ci") or {}
+        github = wait.get("github") or wait.get("github_ci") or wait.get("github_release") or {}
         if source.source_id == github.get("source_id"):
             return "Resolve or replace the active GitHub wait before removing its source."
     return None
@@ -2786,13 +2793,13 @@ def _collect_operator_stats(args, path):
     print("Taskboard Stats directory: " + json.dumps(receipt, sort_keys=True), file=sys.stderr, flush=True)
 
 
-_PROJECT_AND_RECEIPT_COMMANDS = ("register-project", "release-event", "notification-event")
+_PROJECT_AND_RECEIPT_COMMANDS = ("register-project", "release-event", "release-observation", "notification-event")
 
 
 def _run_project_or_receipt(args, *, path=None, db=None):
     # A release receipt is parsed before opening SQLite. Notifications require
     # an existing ledger first and validate their own log table, not task_steps.
-    if args.command == "release-event":
+    if args.command in ("release-event", "release-observation"):
         with args.receipt.open(encoding="utf-8") as receipt:
             release = json.load(receipt)
     if path is None:
@@ -2808,6 +2815,14 @@ def _run_project_or_receipt(args, *, path=None, db=None):
             project, settings = register_project_on(ledger, args.prefix, args.title, args.dri, args)
             print(f"Registered project {project} · {args.dri} · {args.title}")
             print(json.dumps(settings))
+        elif args.command == "release-observation":
+            import tasks_extensions
+            import tasks_release_watches
+
+            config = tasks_extensions.configuration(os.environ.get("TASKS_PROJECT_EXTENSIONS"))
+            with tasks_storage.write(ledger):
+                result = tasks_release_watches.apply(ledger, config, release)
+            print(json.dumps(result))
         elif args.command == "release-event":
             print(json.dumps(import_release_on(ledger, release)))
         else:

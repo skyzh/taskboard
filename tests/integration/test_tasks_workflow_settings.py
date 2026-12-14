@@ -536,6 +536,14 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             def task(ticket):
                 return self.board.action(self.owner, "task", query_string={"id": ticket})["task"]
 
+            self.assertEqual(advance("T-2", "park", defer_minutes=180)["defer_until"], latest)
+            warning = advance("T-1", "park", defer_minutes=181, status=409)
+            self.assertEqual(warning["code"], "PARK_ADVISORY_CONFIRMATION_REQUIRED")
+            confirmed = advance("T-1", "park", defer_minutes=181, confirm_long_park=True,
+                                confirm_long_park_reason="The sample completes one minute later.")
+            self.assertEqual(confirmed["defer_until"], "2030-04-01T21:01:00Z")
+            limit = advance("T-6", "park", defer_minutes=2881, status=409)
+            self.assertEqual(limit["code"], "PARK_LIMIT_EXCEEDED")
             park("T-1", "2030-04-01T13:59:59")
             advance("T-2", "park", defer_until=latest)
             previous = task("T-3")

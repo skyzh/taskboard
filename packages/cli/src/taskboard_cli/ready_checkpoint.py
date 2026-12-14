@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 from taskboard_client import SharedActionUnavailable, SharedBoard, SharedReadError
 from taskboard_client.connection import BEFORE_DISPATCH, RAFT_BINDING_GUIDANCE, carrier_error, reply_json
+from taskboard_client.raft_status import named_status
 from taskboard_client.wake_text import (
     INBOX_DRAIN, STALLED_WORK_COMPACT_DISPOSITION, STALLED_WORK_DISPOSITION, stalled_wake_text,
 )
@@ -926,11 +927,7 @@ def raft_cli(*args):
 
 def raft_status_line(handle):
     info = raft_cli("user", "info", f"@{handle}", "--limit", "1")
-    header = re.split(r"\n(?:Description |### )", info, maxsplit=1)[0].splitlines()
-    status = next((line for line in header if line.startswith("Status: ")), None)
-    if "Kind: agent" not in header or not any(line.casefold() == f"user: @{handle}".casefold() for line in header):
-        return None
-    return status
+    return named_status(info, handle)
 
 
 def raft_runtime_status(handle):
