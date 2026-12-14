@@ -710,6 +710,51 @@ def replay_task_tags(test, board, restart, engine):
         migrate(engine, apply=True)
 
 
+def replay_project_maintenance(test, restart, engine):
+    from taskboard_server.migrations.project_maintenance import SCHEMA
+    from tasks_storage import postgres_ddl
+
+    with patch.object(migrations.command, "upgrade", side_effect=RuntimeError("injected failure")):
+        with test.assertRaisesRegex(RuntimeError, "injected failure"):
+            restart()
+    test.assertFalse(inspect(engine).has_table("project_maintenance"))
+    restart()
+    with engine.begin() as connection:
+        connection.exec_driver_sql("INSERT INTO projects VALUES ('LAB', 'Research', NULL)")
+        connection.exec_driver_sql("""
+            INSERT INTO recurring_definitions
+                (id, owner, schedule_key, title, step, cadence_hours, first_at, next_at, state)
+            VALUES (100, 'Avery', 'research', 'Review', 'Plan', 24,
+                    '2026-11-01T00:00:00Z', '2026-11-02T00:00:00Z', 'paused')
+        """)
+        connection.exec_driver_sql("""INSERT INTO project_maintenance VALUES ('LAB', 100, '["Avery"]')""")
+        stamp(connection, migrations.WATCHED_FYI)
+    for policy in ("auto", "validate-only", "auto"):
+        restart(schema_startup=policy)
+        with engine.connect() as connection:
+            test.assertEqual(connection.exec_driver_sql("""
+                SELECT project, definition_id, members, state FROM project_maintenance
+                JOIN recurring_definitions ON definition_id = id
+            """).all(), [("LAB", 100, '["Avery"]', "paused")])
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE project_maintenance")
+    for action in (restart, lambda: restart(schema_startup="validate-only"), lambda: migrate(engine, apply=True)):
+        with test.assertRaisesRegex(ValueError, "intact project_maintenance"):
+            action()
+    test.assertFalse(inspect(engine).has_table("project_maintenance"))
+
+    for ddl in (SCHEMA.replace("NOT NULL UNIQUE", "NOT NULL"),
+                SCHEMA.replace("REFERENCES projects (prefix)", "REFERENCES projects (prefix) ON DELETE CASCADE"),
+                SCHEMA.replace("DEFAULT '[]'", "DEFAULT '{}'")):
+        with test.subTest(ddl=ddl):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(postgres_ddl(ddl) if engine.dialect.name == "postgresql" else ddl)
+            with test.assertRaisesRegex(ValueError, "intact project_maintenance"):
+                restart()
+            with engine.begin() as connection:
+                connection.exec_driver_sql("DROP TABLE project_maintenance")
+
+
 def replay_milestones(test, board, restart, engine):
     from taskboard_server.migrations.milestones import SCHEMA
     from tasks_storage import postgres_ddl
@@ -1989,6 +2034,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 tasks_core.ensure_schema(db, versioned=versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(recurring_review_retirements)").fetchall()), not versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(task_tags)").fetchall()), not versioned)
+                self.assertEqual(bool(db.execute("PRAGMA table_info(project_maintenance)").fetchall()), not versioned)
                 names = {row["name"] for row in db.execute("PRAGMA index_list(events)")}
                 self.assertEqual("events_backfill_key" in names, not versioned)
                 self.assertEqual("events_task_worker_start" in names, not versioned)
@@ -2126,6 +2172,27 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True, **options)
 
         replay_task_tags(self, self.board, restart, self.engine)
+
+    def test_sqlite_missing_maintenance_stops_import_before_destination(self):
+        import sqlite3
+        import tasks_storage_import
+
+        self.board.app(portal_reader=True)
+        snapshot = self.board.database.with_name("maintenance.sqlite3")
+        with closing(open_sqlite(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db:
+            source.backup(db)
+            db.execute("DROP TABLE project_maintenance")
+        with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+            with self.assertRaisesRegex(ValueError, "intact project_maintenance"):
+                tasks_storage_import.import_snapshot(snapshot, "unused")
+            prepare.assert_not_called()
+
+    def test_sqlite_project_maintenance(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_project_maintenance(self, restart, self.engine)
 
     def test_sqlite_milestones(self):
         def restart(**options):

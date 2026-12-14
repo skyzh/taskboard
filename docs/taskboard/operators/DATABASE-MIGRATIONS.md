@@ -23,6 +23,20 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve project maintenance schedules
+
+On a fresh ledger, the migration transaction creates `project_maintenance`
+after `projects` and `recurring_definitions`. The standalone SQLite initializer
+uses the same definition. Registering a project still creates its schedule.
+The numbered revisions and review clocks are unchanged.
+
+Before upgrading, check that each managed project still points to its unique
+recurring definition and retains its member list. An existing ledger with a
+missing or incompatible table stops before startup can recreate an empty
+one. Preserve the original and restore a verified backup on a disposable
+copy first. Compare schedule owners, states and next runs before resuming.
+SQLite snapshot import checks the source table before opening PostgreSQL.
+
 ## Preserve recurring review retirement history
 
 The migration transaction installs `recurring_review_retirements` and its

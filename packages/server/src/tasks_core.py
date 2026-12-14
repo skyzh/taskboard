@@ -30,7 +30,7 @@ import tasks_historical_activity as historical_activity
 from tasks_decision_edits import effective_handoff
 import tasks_maintenance as maintenance
 import tasks_workflow_settings as workflow_settings
-from taskboard_server.migrations import merge_queue, milestones, task_tags as tag_schema
+from taskboard_server.migrations import merge_queue, milestones, project_maintenance, task_tags as tag_schema
 import tasks_merges as merges
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -2158,7 +2158,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     if not versioned:
         for statement in (*tasks_recurring.REVIEW_SCHEMA, *tasks_recurring.RETIREMENT_SCHEMA):
             db.execute(statement)
-    db.execute(maintenance.SCHEMA)
+        db.execute(project_maintenance.SCHEMA)
     releases.ensure_schema(db)
     if not versioned:
         for sql in (merge_queue.CREATE_QUEUE, merge_queue.CREATE_INDEX):

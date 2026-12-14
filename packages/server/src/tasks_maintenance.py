@@ -15,13 +15,6 @@ import watches
 DEFAULT_HOURS = 7 * 24
 DEFAULT_TITLE = "Review project maintenance"
 DEFAULT_STEP = "Review the flagged tickets and use the project manager controls to correct ownership."
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS project_maintenance (
-        project TEXT PRIMARY KEY REFERENCES projects (prefix),
-        definition_id INTEGER NOT NULL UNIQUE REFERENCES recurring_definitions (id),
-        members TEXT NOT NULL DEFAULT '[]'
-    )
-"""
 
 
 def find(db, *, project=None, definition_id=None):

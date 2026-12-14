@@ -21,6 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
 from taskboard_server.migrations.task_tags import install_tags, require_tags
+from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
 from taskboard_server.migrations.ask_rechecks import check_rechecks
 from taskboard_server.migrations.decision_reminders import check_reminders
@@ -326,6 +327,7 @@ def migration_receipt(connection):
     if recorded is not None:
         require_milestones(connection)
         require_tags(connection)
+        require_maintenance(connection)
     # Validate before startup can silently recreate an empty merge queue.
     if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS):
         require_merge_queue_index(connection)
@@ -738,6 +740,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             if current is None:
                 require_milestones(connection)
                 require_tags(connection)
+                require_maintenance(connection)
             # Only explicit upgrades may supply an absent predecessor index.
             # A dry run reports the older revision without installing anything.
             has_index = inspect(connection).has_index("merge_candidates", "merge_candidates_latest")
@@ -768,6 +771,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             if fresh:
                 install_milestones(connection)
                 install_tags(connection)
+                install_maintenance(connection)
             if legacy:
                 install_merge_queue(connection, fresh=fresh)
             if current in THROUGH_WATCHED_FYI:
