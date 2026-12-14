@@ -150,7 +150,7 @@ from taskboard_server.request_fields import (
 )
 from taskboard_server import (
     external_agents, github_wait_watcher, local_dri, personal_agents, personal_codex, project_admin, project_links, raft_channels,
-    reports_presence, watcher_config, watcher_identity,
+    ongoing_trace, reports_presence, watcher_config, watcher_identity,
 )
 from taskboard_server import (
     project_dri_removal, project_lifecycle, site_branding, slow_requests, source_icons, wake_plan_receipts, wake_reports,
@@ -590,6 +590,7 @@ def create_app(
     runtime_pilot=None,
     runtime_enrollments=None,
     runtime_stage_probe=None,
+    dev_ongoing_trace=None,
     external_agent_pilot=False,
     external_agent_manager=None,
     team_dri_project=None,
@@ -880,6 +881,12 @@ def create_app(
         raft = RaftAuth(app, public_origin=base, on_verified_sign_in=retry_provider_photo,
                         marketplace=marketplace, **raft_config)
         identity_provider = raft.identity
+
+    trace = None
+    if raft and not marketplace and not member_mode:
+        trace = ongoing_trace.configure(
+            dev_ongoing_trace, base, raft_config["server_id"], lambda: release_info(release_source)["commit"],
+        )
 
     member_login = None
     issuer = None
@@ -3372,6 +3379,8 @@ def create_app(
                 }
             return {"actor": {"id": None, "name": "Local reader", "kind": "local", "role": None, "avatar_url": None},
                     **transport}
+        if trace and not g.get("personal_agent_api") and trace.allowed(raft, parsed_url.netloc):
+            transport["ongoing_trace"] = {"origin": origin, "expires_at": trace.expires.isoformat(), "build": trace.build}
         return {"actor": actor_profile(actor), **registration_capability(actor), **transport, **attachments,
                 **(team if actor_key() is not None else {})}
 
@@ -6473,6 +6482,12 @@ def create_app(
         return compatible_answer_read(lambda projection: report_projection(
             args, actor, projection, summary=args.get("summary") == "true",
         ))
+
+    @app.route("/api/v1/reports/ongoing-trace", methods=["GET", "POST"])
+    def report_ongoing_trace():
+        if not trace or not trace.allowed(raft, parsed_url.netloc):
+            raise NotFound()
+        return trace.handle(origin)
 
     @app.post("/api/v1/reports/presence")
     def report_presence():
@@ -12084,6 +12099,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             demo_review_config=os.environ.get("TASKS_DEMO_REVIEW") or None,
             runtime_enrollments=runtime_observations.configuration(os.environ),
             runtime_stage_probe=stage_probe,
+            dev_ongoing_trace=os.environ.get("TASKS_DEV_ONGOING_TRACE"),
             decision_answer_edits=os.environ.get("TASKS_DECISION_ANSWER_EDITS") == "1",
             external_agent_pilot=os.environ.get("TASKS_EXTERNAL_AGENT_PILOT") == "1",
             team_dri_project=os.environ.get("TASKS_TEAM_DRI_PROJECT"),
