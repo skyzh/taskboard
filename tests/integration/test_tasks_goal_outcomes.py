@@ -649,6 +649,8 @@ def replay_typed_run_before_wait_review(test, board, app, connect):
         waiting = create(owner, "Work with a parked prerequisite")
         advance(owner, waiting, "start")
         advance(owner, waiting, "wait", blocked_by=blocker)
+        test.assertEqual(app_keys(), [])
+        advance(peer, blocker, "park", defer_until="2030-04-02T17:30:00Z")
         fallback, = app_keys()
         test.assertTrue(fallback.startswith("wait-review:"))
         with closing(connect()) as db, tasks_storage.write(db):

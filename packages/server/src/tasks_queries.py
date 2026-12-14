@@ -5113,7 +5113,7 @@ class BoardQueries:
                        CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient,
                        CASE WHEN
                            COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
-                           AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.id IS NOT NULL)
+                           AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.event_id > current.event_id)
                            AND (NOT ? OR peer.ledger_key IS NOT NULL OR blocker.id IS NOT NULL)
                            AND (NOT ? OR (
                                COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
