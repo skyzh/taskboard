@@ -92,6 +92,22 @@ def status(db, owner, project, *, now=None, quiet_inbox=False):
     return result
 
 
+def recovered_ready_keys(db, owner):
+    """A breaker reset restores capacity, but cannot re-arm an already notified Ready episode."""
+    reset = _latest_recovery(db, owner, "app-wake:%")
+    if not reset or not has_table(db, "inbox_wake_members"):
+        return set()
+    rows = db.execute("""
+        SELECT member.cue_key, accepted.at
+        FROM audit_events AS accepted
+        JOIN inbox_wake_members AS member
+          ON member.recipient = accepted.actor AND member.receipt_ref = accepted.record_id
+        WHERE accepted.actor = ? AND accepted.record_type = 'app-wake:board' AND accepted.operation = ?
+          AND member.cue_kind = 'ready' AND member.acceptance = 'accepted'
+    """, (owner, _IDLE_RECOVERY_ACCEPTED))
+    return {key for key, at in rows if not after_recovery(datetime.fromisoformat(at), at, reset["at"])}
+
+
 def idle_recovery_status(db, owner, *, now):
     """Report the breaker for confirmed board-wide Idle recovery attempts."""
     recovery = _latest_recovery(db, owner, "app-wake:%")
