@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createOngoingTrace } from './ongoingTrace.js'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
 import { Info } from 'lucide-react'
@@ -223,15 +224,18 @@ function TimelineFilters({ rows, filters, setFilters }) {
   </div>
 }
 
-export default function ReportTasks({ project, revision }) {
+export default function ReportTasks({ project, revision, traceConfig }) {
+  const trace = useMemo(() => createOngoingTrace(traceConfig), [traceConfig])
+  useEffect(() => trace?.stop, [trace])
+  const section = useRef(null)
   const now = useReportNow()
   const scope = projectFilters(project)
   const open = useLoadedPages('/tasks', { ...scope, exclude_goals: 'true', unfinished: 'true' }, revision,
-    { loadAll: true, limit: 100 })
-  const goals = useResource(queryPath('/goals', scope), revision)
-  const schedules = useResource(queryPath('/schedules', { ...scope, view: 'team' }), revision)
+    { loadAll: true, limit: 100, trace: trace?.tasks })
+  const goals = useResource(queryPath('/goals', scope), revision, { trace: trace?.goals })
+  const schedules = useResource(queryPath('/schedules', { ...scope, view: 'team' }), revision, { trace: trace?.schedules })
   const { timeZone } = useTimeZone()
-  const history = useLoadedPages('/outcomes', { ...scope, order: 'newest', time_zone: timeZone }, revision, { limit: 10 })
+  const history = useLoadedPages('/outcomes', { ...scope, order: 'newest', time_zone: timeZone }, revision, { limit: 10, trace: trace?.outcomes })
   // The two responses can arrive in either order. Never unmount a focused
   // ticket between its removal from open work and its appearance in history.
   const [pair, setPair] = useState(() => timelinePair(open.data, history.data))
@@ -242,13 +246,20 @@ export default function ReportTasks({ project, revision }) {
   const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
   const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data || {}, now, pair.history?.items)
   const rows = visibleTimeline(allRows, now, filters)
+  useLayoutEffect(() => {
+    if (!trace) return
+    // TimelineList fits history during commit. Exclude its hidden rows
+    // and the inert overlays still fading out from the previous list.
+    const nodes = section.current.querySelectorAll('.timeline-row:not([inert])')
+    trace.commit(revision, filters, rows.filter((_, index) => nodes[index] && !nodes[index].hidden))
+  }, [trace, revision, filters, rows])
   const rowKey = ({ kind, item, label }) => kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
   const pivot = rows.findIndex(row => row.time >= now)
   const entries = rows.map(row => <TimelineRow key={rowKey(row)} row={row} project={project} now={now} />)
   entries.splice(pivot < 0 ? rows.length : pivot, 0,
     <li key="now" className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>)
-  return <section className="reports ongoing" aria-labelledby="reports">
+  return <section ref={section} className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
     <TimelineFilters rows={allRows} filters={filters} setFilters={setFilters} />
     <ResourceStatus resource={open} label="open tasks" />
