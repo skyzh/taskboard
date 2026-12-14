@@ -2775,6 +2775,13 @@ def create_app(
                     require_same_ring(connection, project, related)
             if guard is not None:
                 guard(connection)
+            if command == "park" and "defer_minutes" in fields and args.defer_until is None:
+                try:
+                    due = datetime.fromisoformat(ledger.timestamp()) + timedelta(minutes=args.defer_minutes)
+                except OverflowError as error:
+                    raise RequestError("Choose a duration within the supported date range.") from error
+                args.defer_until = due.isoformat().replace("+00:00", "Z")
+                pickup_guidance["defer_until"] = args.defer_until
             if command == "start" and actor["kind"] == "agent" and args.wake_member is None:
                 task = ledger.get_work_task(connection, args.id)
                 if (task["dri"] == args.by and task["state"] == "ready"
@@ -5846,7 +5853,7 @@ def create_app(
             "transition", "note", "on", "blocked_by", "blocked_by_step", "blocked_by_step_label", "prerequisite_ticket",
             "automation", "attention_request_id", "details", "review_wait",
             "recheck_at", "recheck_local", "recheck_time_zone",
-            "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "standing_pass",
+            "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "defer_minutes", "standing_pass",
             "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
             "verification_attempt", "verification_revision", "verified_by", "remaining", "wait_attempt_id", "confirm_long_park",
             *TRANSITION_OVERRIDE_FIELDS,
@@ -10103,6 +10110,10 @@ def create_app(
         if {"force_delivery", "prerequisite_ticket"} & data.keys():
             raise RequestError("Use blocked_by for an exact prerequisite or the explicit peer request action.")
         parking = parking_fields(data, command)
+        if "defer_minutes" in data:
+            if command != "park" or data.keys() & {"review_after", "defer_until", "review_on", "reviewed_event"}:
+                raise RequestError("Use defer_minutes only for Park without another return condition.")
+            parking["defer_minutes"] = integer(data["defer_minutes"], "defer_minutes")
         reason = (text(data, "reason", optional=True, maximum=None) if decision_request_key
                   else writing_text(data, "reason", optional=command != "withdraw-decision"))
         steps = [text({"step": value}, "step", maximum=240) for value in array_arg(data, "steps")]

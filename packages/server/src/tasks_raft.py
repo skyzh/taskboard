@@ -601,6 +601,7 @@ _ACTIONS = {
         "reviewed_event": "Exact pending dependency event reviewed by the owner while staying Parked.",
         "standing_pass": "With update, use complete for a finished Keep exploring pass. With park, use criterion-met.",
         "feature_deferred": "Use true when parking an explicitly deferred feature.",
+        "defer_minutes": "For routine Park rechecks, positive whole minutes from server acceptance. Use defer_until for exact deadlines.",
         "defer_until": "For park or remind, the exact time to return to Ready, as an ISO datetime with a UTC offset.",
         "confirm_long_park": "For park or remind, confirm the requested time after the project Park advisory.",
         "steps": "New checklist steps encoded as a JSON array of labels.",

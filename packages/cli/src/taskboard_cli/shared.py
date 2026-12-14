@@ -700,7 +700,7 @@ def shared_write(board, args, *, context):
             if command in ("park", "remind"):
                 data["defer_until"] = args.defer_until
             if command == "park":
-                data.update(review_on=args.review_on, review_criteria=args.review_criteria,
+                data.update(defer_minutes=args.defer_minutes, review_on=args.review_on, review_criteria=args.review_criteria,
                             reviewed_event=args.reviewed_event)
                 if args.feature_deferred:
                     data["feature_deferred"] = "true"
@@ -1683,6 +1683,8 @@ def shared_command(args):
             schedule, _, summary = receipt.partition(" · ")
             receipt = f"{ticket} · {summary.removesuffix(f' · {ticket}')} · {schedule}"
         output = "Committed · " + receipt
+        if command == "park" and result.get("defer_until"):
+            output += f" · Deferred until {result['defer_until']}"
         if feedback := result.get("feedback"):
             output = "\n".join((output, *feedback_lines(feedback)))
         if command == PEER_ASK and (advisory := result.get("peer_review_advisory")):

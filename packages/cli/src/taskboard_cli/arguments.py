@@ -386,6 +386,8 @@ def arguments(argv=None):
             revisit = command.add_mutually_exclusive_group()
             revisit.add_argument("--review-after", type=review_date, metavar="YYYY-MM-DD",
                                  help="For shared ordinary work, schedule the start of this Pacific date.")
+            revisit.add_argument("--in-minutes", dest="defer_minutes", metavar="MINUTES", type=int,
+                                 help="Return to Ready this many whole minutes after server acceptance.")
             revisit.add_argument("--until", dest="defer_until", metavar="DATETIME",
                                  help="Return the task to Ready at the given time with a UTC offset.")
             add_advisory_confirmation(command, "--confirm-long-park",
@@ -1212,6 +1214,9 @@ def arguments(argv=None):
         parser.error("Ticket commands require a running Taskboard server. Use TASKBOARD_URL or the registered Raft app.")
     else:
         args.mode = "shared"
+    if getattr(args, "defer_minutes", None) is not None:
+        if args.mode != "shared" or args.defer_minutes <= 0 or args.review_on or args.reviewed_event is not None:
+            parser.error("--in-minutes requires a positive shared Park duration without a dependency review.")
     if args.command == "recurring-tick":
         if args.mode == "shared":
             if args.deferrals_only:
