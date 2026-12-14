@@ -2252,6 +2252,23 @@ class TasksServiceTest(BackendTestCase):
             row = projection[placeholder]
             self.assertEqual((row["kind"], row["target"], row["needs_verification"]), ("external", None, True))
 
+    def test_report_blockers_distinguish_planned_and_overdue_without_releasing(self):
+        app = self.app(portal_reader=True)
+        self.allow_long_parks("T")
+        owner, _ = self.login(app, "Avery")
+        self.action(owner, "create-task", {"title": "Revisit", "step": "Check later."})
+        self.call(owner, "/api/v1/tasks/T-1/parking", method="POST", headers={"Origin": ORIGIN},
+                  json={"note": "Inspect samples.", "at": "2030-04-01T12:30", "time_zone": "America/Los_Angeles"})
+        route = "/api/v1/reports/blockers?project=T"
+        self.call(owner, route + "&scope=all", status=400)
+        for instant, planned, overdue in [("19:29", True, 0), ("19:31", False, 1)]:
+            with patch("tasks_core.timestamp", return_value=f"2030-04-01T{instant}:00Z"):
+                group, = self.call(owner, route).json["groups"]
+            self.assertEqual((group["blocker_id"], group["planned_hold"], group["overdue_review_count"]),
+                             ("T-1", planned, overdue))
+            self.assertEqual(group["tickets"][0]["review_at"], "2030-04-01T19:30:00Z")
+        self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["task"]["state"], "parked")
+
     def test_dependency_edges_filter_ring1_sources_and_hide_inaccessible_targets(self):
         from tasks_projects import register
         from tasks_ring1 import mark_private
@@ -2283,6 +2300,14 @@ class TasksServiceTest(BackendTestCase):
             mark_private(db, "LAB", [member_id, human_id])
         self.action(member, "set-ring1-member", {"project": "LAB", "principal": human_id, "allowed": False})
 
+        blockers = "/api/v1/reports/blockers"
+        self.call(outsider, blockers + "?project=LAB", status=404)
+        self.assertEqual(self.call(outsider, blockers + "?scope=all").json["groups"], [])
+        self.assertEqual(self.call(member, blockers + "?project=T").json["groups"], [])
+        group, = self.call(member, blockers + "?scope=all").json["groups"]
+        self.assertEqual((group["blocker_id"], group["affected_count"]), (private_target, 2))
+        self.assertEqual({item["id"] for item in group["tickets"]}, {public, private_source})
+        self.assertEqual(self.call(member, blockers + "?project=LAB").json["groups"][0]["affected_count"], 1)
         self.call(outsider, "/api/v1/projects/LAB/dependency-edges", status=404)
         self.action(outsider, "dependency-edges", query_string={"project": "LAB"}, status=404)
         member_payload = self.action(member, "dependency-edges", query_string={"project": "LAB"})

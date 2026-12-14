@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_activity_deletions as activity_deletions
-from taskboard_server import goal_work, owner_progress
+from taskboard_server import blocker_report, goal_work, owner_progress
 import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -613,7 +613,7 @@ class BoardQueries:
             }
         return items
 
-    def dependency_edges(self, project, *, goal_id=None, include_details=False, focal=None):
+    def dependency_edges(self, project, *, goal_id=None, include_details=False, focal=None, blockers=False):
         current, params = self.current_visible_tasks()
         scope = "AND project_prefix = ?" if project is not None else ""
         bindings = (*params, project) if project is not None else params
@@ -638,11 +638,12 @@ class BoardQueries:
                            AND source_task_id = current_tasks.id AND source_wait_event_id = current_tasks.event_id)
             )"""
             bindings = (*bindings, focal_id, str(focal_id), str(focal_id), focal_id, legacy_ref, focal_id)
+        states = "'waiting', 'human_review', 'parked'" if blockers else "'waiting', 'human_review'"
         rows = self.db.execute(
             f"""
             WITH current_tasks AS ({current})
             SELECT * FROM current_tasks
-            WHERE display_state IN ('waiting', 'human_review') {scope}
+            WHERE display_state IN ({states}) {scope}
             ORDER BY project_prefix, project_number, id
             """, bindings,
         ).fetchall()
@@ -703,6 +704,9 @@ class BoardQueries:
                     target = {"name": f"{actor} · {event}" if event else actor}
                 return "external", target, None
             return "legacy", None, None
+
+        if blockers:
+            return blocker_report.build(self.db, rows, project, dependency, ticket, ledger.timestamp())
 
         items, details = [], []
         progress_targets = []
