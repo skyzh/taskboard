@@ -5549,6 +5549,7 @@ def create_app(
             open_for_feedback=args.get("open_for_feedback") == "true",
             exclude_goals=args.get("exclude_goals") == "true",
             current_work=work == "all", unfinished=unfinished == "true",
+            include_activity_marks=unfinished == "true" and args.get("include_activity_marks") == "true",
             summary_personal_owner=actor["ledger_key"] if actor and actor["kind"] == "human" else None,
             watching_viewer=watcher, answer_projection=projection, **queue_page_args(args, state),
         ))

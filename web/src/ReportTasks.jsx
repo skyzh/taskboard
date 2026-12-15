@@ -60,8 +60,7 @@ function TimelineRow({ row, project, now }) {
   const recheck = !waiting && task && ['waiting', 'parked'].includes(item.state)
   const dateOnly = recheck && /^\d{4}-\d{2}-\d{2}$/.test(at)
   const fresh = useFreshProgress(active && label === 'Reported' ? item.reported_progress : null)
-  const action = history ? item.action : active ? (label === 'Reported' ? 'log' : 'update')
-    : ready ? 'add' : item.state === 'human_review' ? 'assign-human' : item.state === 'parked' ? 'park' : 'wait'
+  const action = history ? item.action : item.state === 'human_review' ? 'assign-human' : item.state === 'parked' ? 'park' : 'wait'
   const reference = history ? item.task_key : task ? item.key : item.ticket || item.goal_id || item.id
   const href = history ? eventHref(item.id) : task ? projectHref(taskHref(item.id, item.key), project || 'all')
     : kind === 'schedule' ? scheduleDetailHref(item, item.project || project, !project)
@@ -69,11 +68,19 @@ function TimelineRow({ row, project, now }) {
   const owner = history ? { dri: item.actor, dri_profile: item.actor_profile }
     : task ? item : { key: item.ticket, dri: item.owner, dri_profile: item.owner_profile }
   return <li className="timeline-row" data-state={task ? item.state : kind}>
-    <ActivityMark event={{ action, label }} />
+    {active || ready
+      ? <span className="activity-mark timeline-dot" role="img" aria-label={active ? 'In progress' : 'Ready'} />
+      : <ActivityMark event={{ action, label }} />}
     <div className="timeline-time" data-fresh={fresh || undefined}>
       {fresh && <span className="visually-hidden">New progress. </span>}
       {(ready || active) && Number.isFinite(Date.parse(at)) && <span className="timeline-age" title={formatTimestamp(at)}>
-        <span className={active && formatDay(at) !== formatDay(now) ? 'visually-hidden' : 'timeline-source'}>{label} </span>{relativeAge(at, now)}
+        {active && !!item.activity_marks?.length && (
+          <span className="timeline-activity" role="group" aria-label="Recent activity, oldest first">
+            {item.activity_marks.map((event, index) => <ActivityMark key={index} event={event} />)}
+          </span>
+        )}
+        <span className={active && formatDay(at) !== formatDay(now) ? 'visually-hidden' : 'timeline-source'}>{label} </span>
+        <span className="timeline-relative">{relativeAge(at, now)}</span>
         <span aria-hidden="true"> · </span>
       </span>}
       {waiting ? (Number.isFinite(row.waitStart) ? <TaskWaitAge task={item} /> : 'Start unknown')
@@ -269,7 +276,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const section = useRef(null)
   const now = useReportNow()
   const scope = projectFilters(project)
-  const open = useLoadedPages('/tasks', { ...scope, exclude_goals: 'true', unfinished: 'true' }, revision,
+  const open = useLoadedPages('/tasks', { ...scope, exclude_goals: 'true', unfinished: 'true', include_activity_marks: 'true' }, revision,
     { loadAll: true, limit: 100, trace: trace?.tasks })
   const goals = useResource(queryPath('/goals', scope), revision, { trace: trace?.goals })
   const schedules = useResource(queryPath('/schedules', { ...scope, view: 'team' }), revision, { trace: trace?.schedules })

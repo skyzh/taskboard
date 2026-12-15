@@ -18373,6 +18373,43 @@ class TasksServiceTest(BackendTestCase):
             )
         self.assertIsNone(tasks_by_owner()[human]["reported_progress"])
 
+    def test_ongoing_marks_rank_visible_activity_without_returning_payloads(self):
+        app = self.app(portal_reader=True)
+        owner, key = self.login(app, "Avery")
+        reader, _ = self.login(app, "Blake")
+        for title in ("First", "Second", "Ready"):
+            self.action(owner, "create-task", {"title": title, "step": "Check evidence."})
+        for ticket in ("T-1", "T-2"):
+            self.action(owner, "advance-task", {"id": ticket, "transition": "start", "note": "Inspect evidence."})
+        with closing(self.connect()) as db, transaction(db):
+            register(db, "LAB", "Private evidence", key)
+            mark_private(db, "LAB", [key])
+        self.action(owner, "create-task", {"project": "LAB", "title": "Private target", "step": "Review."})
+        with closing(self.connect()) as db, transaction(db):
+            record(db, 1, "log", key, "in_progress", "Sensitive note", None, [], {"checkpoint": True})
+            historical = record(db, 2, "log", key, "in_progress", "Imported", None, [], {"decision": True})
+            db.execute("UPDATE events SET backfill = TRUE, occurred_at = ? WHERE id = ?", ("2001-01-01T00:00:00Z", historical))
+            record(db, 1, "log", key, "in_progress", "Audit", None, [],
+                   {"audit": {"action": "tag-add", "tag": "Sensitive"}})
+            record(db, 1, "log", key, "in_progress", "Stage", None, [],
+                   {"knowledge_stage": True, "knowledge_stage_entry_id": 4})
+        self.action(owner, "record-activity", {"id": "T-1", "note": "Remove this entry."})
+        latest = self.call(owner, "/api/v1/tasks/T-1").json["task"]["reported_progress"]
+        self.action(owner, "delete-activity", {"id": "T-1", "event": latest["id"]})
+        for scope in ("project=T", "scope=all"):
+            path = f"/api/v1/tasks?unfinished=true&{scope}"
+            self.assertFalse(any("activity_marks" in row for row in self.call(reader, path).json["items"]))
+            for client in (reader, app.test_client(), owner):
+                rows = {row["key"]: row for row in self.call(client, path + "&include_activity_marks=true").json["items"]}
+                marks = rows["T-1"]["activity_marks"]
+                self.assertEqual([mark["label"] for mark in marks],
+                                 ["Checkpoint", "Activity logged", "Staged work"] if client is owner
+                                 else ["Started", "Checkpoint", "Activity logged"])
+                self.assertEqual(marks[-2 if client is owner else -1]["context"], {"audit": {"action": "tag-add"}})
+                self.assertNotIn("Sensitive", str(marks))
+                self.assertEqual([mark["action"] for mark in rows["T-2"]["activity_marks"]], ["log", "add", "start"])
+                self.assertNotIn("activity_marks", rows["T-3"])
+
     def test_visible_owner_progress_across_task_controls(self):
         app = self.app(portal_reader=True)
         owner, key = self.login(app, "Avery")

@@ -1633,7 +1633,7 @@ class BoardQueries:
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
               inbox_ready_at=None, stalled_before=None, ready_order_at=None, legacy_ready_order=False,
               exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
-              states=(), completion_order=False, open_for_feedback=False, waiting_selector=None):
+              states=(), completion_order=False, open_for_feedback=False, waiting_selector=None, include_activity_marks=False):
         if ready_order_at is not None:
             at = datetime.fromisoformat(ready_order_at)
             if at.tzinfo is None:
@@ -1848,6 +1848,8 @@ class BoardQueries:
                 result["next_cursor"] = (
                     f"ready1:{last['priority']}:{last['return_rank']}:{last['event_id']}:{ready_order_at}"
                 )
+        if include_activity_marks:
+            self.attach_activity_marks(result["items"])
         if completion_order and result["next_cursor"] is not None:
             last = rows[limit - 1]
             result["next_cursor"] = f"{last['completion_sort_at']}|{last['completion_id']}"
@@ -2718,6 +2720,50 @@ class BoardQueries:
                 }
             completions[row["acknowledgment_id"]]["peer_request_outcome"] = detail
         return outcomes
+
+    def attach_activity_marks(self, items):
+        """Rank visible Activity before limiting each Ongoing ticket to its latest three marks."""
+        targets = {item["id"]: item for item in items if item["state"] == "in_progress"}
+        if not targets:
+            return
+        terms, args = self.activity_visibility()
+        terms.append(activity_deletions.visible_sql(self.db))
+        order = ledger.event_time_sql("COALESCE(events.occurred_at, events.at)", trim_fractional_zeros=True)
+        marks = ", ".join("?" for _ in targets)
+        rows = self.db.execute(f"""
+            WITH ranked AS (
+                SELECT events.id, ROW_NUMBER() OVER (
+                    PARTITION BY events.task_id ORDER BY {order} DESC, events.id DESC
+                ) AS position
+                FROM events JOIN tasks ON tasks.id = events.task_id
+                WHERE events.task_id IN ({marks}) AND {" AND ".join(terms)}
+            )
+            {ACTIVITY_SELECT} JOIN ranked ON ranked.id = events.id
+            WHERE ranked.position <= 3 ORDER BY events.task_id, ranked.position DESC
+        """, (*targets, *args)).fetchall()
+        work = self.work_event_kinds(rows)
+        for row in rows:
+            # Only send the discriminators ActivityMark needs, never notes, links or audit payloads.
+            context = ledger.event_context(row)
+            flags = {name: True for name in (
+                "closure", "worker_report_id", "worker_disposition_id", "decision", "checkpoint",
+                "manual_review_result", "stamp_verdict", "stamp_review", "peer_correction",
+                "peer_ask_ticket", "ownership_action",
+            ) if context.get(name)}
+            if audit := context.get("audit"):
+                flags["audit"] = {"action": audit.get("action")}
+            if row["id"] in work:
+                flags["work_kind"] = work[row["id"]]
+            if context.get("extension") == "github-events" or context.get("source_kind") == "github":
+                for field in ("extension", "github_event", "source_kind", "event_kind", "pull_closed_without_merge"):
+                    if field in context:
+                        flags[field] = context[field]
+                links = json.loads(row["links"])
+                if links and re.fullmatch(r"https://github[.]com/[^/]+/[^/]+/pull/[1-9][0-9]*/?", links[0][1]):
+                    flags["pull_source"] = True
+            targets[row["task_id"]].setdefault("activity_marks", []).append({
+                "action": row["action"], "label": ledger.event_label(row["action"], context), "context": flags,
+            })
 
     def activity_visibility(self, *, public_knowledge=False):
         scope, bindings = self.project_visibility()

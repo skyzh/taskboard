@@ -253,12 +253,18 @@ test('Ongoing distinguishes past decisions, pending handoffs and Ready work at N
         { id: 1, key: 'T-1', state: 'ready', title: 'Next task', dri: 'Sam', at: at(5) },
         { id: 2, key: 'T-2', state: 'human_review', title: 'Pending', dri: 'Sam', priority: 'high', at: at(3) },
         { id: 3, key: 'T-3', state: 'in_progress', title: 'Writing', dri: 'Sam', at: at(4),
-          reported_progress: { id: 43, at: at(1) } },
+          reported_progress: { id: 43, at: at(1) }, activity_marks: [
+            { action: 'start', label: 'Started' },
+            { action: 'log', context: { checkpoint: true } },
+            { action: 'log', context: { audit: { action: 'tag-add' } } },
+          ] },
       ] } }
       return {}
     },
   })
   assert.match(markup, /activity-mark done.*activity-mark assign-human.*data-priority="high".*activity-mark decide.*Reported.*id="timeline-now".*Ready .*5m ago.*Now/s)
+  assert.match(markup, /timeline-dot" role="img" aria-label="In progress".*Started.*Checkpoint.*Tag added.*Reported/s)
+  assert.match(markup, /data-state="ready"><span class="activity-mark timeline-dot" role="img" aria-label="Ready"/)
   assert.doesNotMatch(markup, /New progress|<small>Due<\/small>/)
 })
 

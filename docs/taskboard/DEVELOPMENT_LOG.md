@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 06:00–12:00 UTC · Ongoing.** A filled dot marks In progress and a hollow dot marks Ready. Up to three recent Activity icons appear before the report time, newest on the right. Compare them with the ticket’s visible Activity. The unfinished task list includes these marks only on request. Existing clients, settings and schedules need no changes.
+
 - **December 15, 06:00–12:00 UTC · Ticket sources.** Open Ticket details to follow source links. To change a label, project writers can use [tasks link-reference](SHARED-BOARD.md#attach-a-conversation-to-sources) with the original URL for ordinary web links. Check the updated label in Sources. Existing links, watches, settings and schedules need no changes.
 
 - **December 15, 00:00–06:00 UTC · Reports.** Switch from Ongoing to Tasks inside Reports. The personal Needs you list now disappears there. Open a ticket to answer its own question, then return to Ongoing to see remaining requests.
