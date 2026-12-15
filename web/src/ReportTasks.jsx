@@ -6,7 +6,8 @@ import { Info } from 'lucide-react'
 import ButtonTooltip from './ButtonTooltip.jsx'
 import Dropdown from './Dropdown.jsx'
 import PriorityCue from './PriorityCue.jsx'
-import { ActivityMark, Assignee, InlineProfile, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskState } from './shared.jsx'
+import { TaskWaitAge } from './WaitAge.jsx'
+import { ActivityMark, Assignee, InlineProfile, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskLabel, taskState } from './shared.jsx'
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { scheduleCadence } from './Schedules.jsx'
 import { formatCalendarDate, useTimeZone } from './timeZone.js'
@@ -41,6 +42,13 @@ function timelineAction({ kind, label, schedule }) {
   return kind === 'schedule' ? 'Runs ' + cadence.toLowerCase() : label + ' · ' + cadence
 }
 
+function waitTarget(task) {
+  if (task.wait_trigger?.kind === 'unavailable') return 'Prerequisite unavailable'
+  const ticket = task.blockers?.tickets?.[0] ?? task.wait_trigger?.source
+  if (ticket) return 'Blocked by ' + taskLabel(ticket.id, ticket.key)
+  return task.waiting_on ? 'Waiting on ' + profileName(task.waiting_on, task.waiting_profile) : 'Waiting'
+}
+
 function TimelineRow({ row, project, now }) {
   const { formatCompactTimestamp, formatDay, formatTimestamp } = useTimeZone()
   const { item, kind, at, time, label } = row
@@ -48,7 +56,8 @@ function TimelineRow({ row, project, now }) {
   const task = kind === 'task'
   const active = task && item.state === 'in_progress'
   const ready = task && item.state === 'ready'
-  const recheck = task && ['waiting', 'parked'].includes(item.state)
+  const waiting = row.waitStart != null
+  const recheck = !waiting && task && ['waiting', 'parked'].includes(item.state)
   const dateOnly = recheck && /^\d{4}-\d{2}-\d{2}$/.test(at)
   const fresh = useFreshProgress(active && label === 'Reported' ? item.reported_progress : null)
   const action = history ? item.action : active ? (label === 'Reported' ? 'log' : 'update')
@@ -67,7 +76,8 @@ function TimelineRow({ row, project, now }) {
         <span className={active && formatDay(at) !== formatDay(now) ? 'visually-hidden' : 'timeline-source'}>{label} </span>{relativeAge(at, now)}
         <span aria-hidden="true"> · </span>
       </span>}
-      {ready ? 'Now' : dateOnly && Number.isFinite(time) ? <time dateTime={at}>{formatCalendarDate(at)}</time>
+      {waiting ? (Number.isFinite(row.waitStart) ? <TaskWaitAge task={item} /> : 'Start unknown')
+        : ready ? 'Now' : dateOnly && Number.isFinite(time) ? <time dateTime={at}>{formatCalendarDate(at)}</time>
         : Number.isFinite(time) && at
         ? <time dateTime={at} title={active ? label + ' ' + formatTimestamp(at) : formatTimestamp(at)}>{formatCompactTimestamp(at, now)}</time>
         : recheck ? label : 'No time'}
@@ -75,7 +85,8 @@ function TimelineRow({ row, project, now }) {
     </div>
     <div className="timeline-info">
       <Assignee task={owner} compact />
-      {task ? <Status state={taskState(item)} /> : <span className="timeline-action">{timelineAction(row)}</span>}
+      {waiting ? <span>{waitTarget(item)}</span>
+        : task ? <Status state={taskState(item)} /> : <span className="timeline-action">{timelineAction(row)}</span>}
       {recheck && Number.isFinite(time) && <span className="timeline-action">{label}</span>}
     </div>
     <div className="task-row-heading">
@@ -202,7 +213,7 @@ function TimelineFilters({ rows, filters, setFilters }) {
       <div className="timeline-stale">
         <label><input type="checkbox" checked={filters.stale}
           onChange={event => setFilters({ ...filters, stale: event.target.checked })} /> Show stale</label>
-        <ButtonTooltip content="Stale tickets have been Ready for 3 hours or more, or are In progress with the latest report at least 1 hour old. Unknown times stay visible.">
+        <ButtonTooltip content="After 3 hours, Ready tickets, untimed waits and In progress tickets without a new report are stale. Stale waits appear at the end. Scheduled rechecks and unknown times stay visible.">
           <button type="button" aria-label="What counts as stale?"><Info size={16} aria-hidden="true" /></button>
         </ButtonTooltip>
       </div>
@@ -245,7 +256,10 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   }
   const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
   const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data || {}, now, pair.history?.items)
-  const rows = visibleTimeline(allRows, now, filters)
+  const [expanded, setExpanded] = useState(false)
+  const filtered = visibleTimeline(allRows, now, filters)
+  const waits = filtered.filter(row => row.waitStart != null && !row.staleWait)
+  const rows = expanded ? filtered : filtered.filter(row => row.waitStart == null || row.staleWait || row === waits[0])
   useLayoutEffect(() => {
     if (!trace) return
     // TimelineList fits history during commit. Exclude its hidden rows
@@ -257,6 +271,26 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
   const pivot = rows.findIndex(row => row.time >= now)
   const entries = rows.map(row => <TimelineRow key={rowKey(row)} row={row} project={project} now={now} />)
+  const tail = rows.findIndex(row => row.staleWait)
+  if (tail >= 0) {
+    entries.splice(tail, 0, <li key="stale-waits" className="timeline-waits">
+      <h2>Stale waits · {rows.length - tail}</h2>
+    </li>)
+  }
+  // Keep each ticket at the same list depth so a resolved wait keeps its focused link.
+  if (waits.length) {
+    const first = rows.indexOf(waits[0])
+    entries.splice(first, 0, <li key="waiting" className="timeline-waits">
+      <h2>Waiting on others · {waits.length}</h2>
+    </li>)
+    if (waits.length > 1) {
+      entries.splice(first + 2, 0, <li key="toggle-waits" className="timeline-waits">
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          {expanded ? 'Show less' : 'Show ' + (waits.length - 1) + ' more'}
+        </button>
+      </li>)
+    }
+  }
   entries.splice(pivot < 0 ? rows.length : pivot, 0,
     <li key="now" className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>)
   return <section ref={section} className="reports ongoing" aria-labelledby="reports">

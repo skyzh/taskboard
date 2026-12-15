@@ -21,13 +21,12 @@ test('the timeline interleaves reports, Ready work, scheduled actions and untime
   ] }]
   const schedules = { recurring: [{ id: 'R-1', owner: 'Avery', state: 'active', next_at: at(15) }] }
   const rows = timeline(tasks, goals, schedules, now)
-  assert.deepEqual(rows.map(r => r.item.id || r.item.goal_id), [6, 1, 2, 3, 'G-1', 'R-1', 4, 5])
-  assert.equal(rows[3].label, 'Recheck once')
-  assert.equal(rows[4].schedule, goals[0].schedules[0])
-  assert.equal(rows[5].schedule, schedules.recurring[0])
-  assert.equal(rows[6].label, 'Recheck once')
-  assert.equal(rows[7].label, 'No recheck')
-  assert.equal(rows.at(-1).time, Infinity)
+  assert.deepEqual(rows.map(r => r.item.id || r.item.goal_id), [6, 1, 2, 5, 3, 'G-1', 'R-1', 4])
+  assert.equal(rows[3].waitStart, Infinity)
+  assert.equal(rows[4].label, 'Recheck')
+  assert.equal(rows[5].schedule, goals[0].schedules[0])
+  assert.equal(rows[6].schedule, schedules.recurring[0])
+  assert.equal(rows[7].label, 'Recheck once')
 })
 
 test('all scheduled work remains visible without active tasks or ready work', () => {
@@ -70,16 +69,16 @@ test('decisions come before Ready, with timed and event-based waits kept distinc
     { id: 4, state: 'in_progress', at: at(-2) },
     { id: 5, state: 'waiting', context: { defer_until: at(3) } },
   ], [], {}, now, [{ id: 6, state: 'ready', action: 'decide', at: at(-8), actor: 'Sam' }])
-  assert.deepEqual(rows.map(row => row.item.id), [3, 6, 4, 1, 5, 2])
+  assert.deepEqual(rows.map(row => row.item.id), [3, 6, 4, 1, 2, 5])
   assert.equal(rows[1].at, at(-8))
   assert.equal(rows[0].at, at(-45))
-  assert.equal(rows[4].at, at(3))
-  assert.equal(rows[5].time, Infinity)
+  assert.equal(rows[4].time, now)
+  assert.equal(rows[5].at, at(3))
 })
 
-test('filtering uses report age at the hour boundary and includes selected people across work and history', () => {
+test('filtering uses report age at the three-hour boundary and includes selected people across work and history', () => {
   const rows = timeline([
-    { id: 1, state: 'in_progress', dri: 'Avery', at: at(-2), reported_progress: { at: at(-60) } },
+    { id: 1, state: 'in_progress', dri: 'Avery', at: at(-2), reported_progress: { at: at(-180) } },
     { id: 2, state: 'ready', dri: 'Blake' },
     { id: 3, state: 'in_progress', dri: 'Casey', at: at(-90) },
   ], [], {}, now, [{ id: 4, action: 'decide', at: at(-3), actor: 'Sam' }])
@@ -117,5 +116,42 @@ test('owner progress advances once despite missing, duplicate and out-of-order r
   for (const stale of [null, {}, { at: at(-1) }, { id: 16, at: 'invalid' }, { ...second },
     { id: 14, at: at(-6) }, { id: 11, at: at(-1) }]) {
     assert.equal(advanceProgress(second, stale), second)
+  }
+})
+
+test('untimed waits use wait start then ticket key, with dated rechecks only on their clock', () => {
+  const wait = { state: 'waiting', at: at(-1), waiting_since: at(-80) }
+  const rows = timeline([
+    { ...wait, key: 'T-10' },
+    { ...wait, key: 'T-2' },
+    { ...wait, key: 'T-3', waiting_since: at(-120) },
+    { ...wait, key: 'T-4', waiting_since: null },
+    { ...wait, key: 'T-5', context: { defer_until: at(12) } },
+    { ...wait, key: 'T-6', context: { review_after: at(-8) } },
+    { state: 'ready', key: 'T-7', at: at(-5) },
+  ], [], {}, now)
+  assert.deepEqual(rows.map(row => row.item.key), ['T-6', 'T-7', 'T-3', 'T-2', 'T-10', 'T-4', 'T-5'])
+  assert.deepEqual(rows.filter(row => row.waitStart != null).map(row => row.time), [now, now, now, now])
+  assert.deepEqual(rows.filter(row => row.label === 'Recheck').map(row => row.time), [now - 480000, now + 720000])
+})
+
+test('only untimed waits move to the stale tail at three hours, after filtering by owner', () => {
+  const wait = { state: 'waiting', at: at(-1), waiting_since: at(-180), dri: 'Sam' }
+  const tasks = [
+    { ...wait, key: 'T-1' },
+    { ...wait, key: 'T-2', waiting_since: at(-15) },
+    { ...wait, key: 'T-3', waiting_since: undefined },
+    { ...wait, key: 'T-4', context: { defer_until: at(8) } },
+    { ...wait, key: 'T-5', dri: 'Avery', waiting_since: at(-181) },
+    { state: 'ready', key: 'T-6', dri: 'Sam', at: at(-180) },
+    { state: 'in_progress', key: 'T-7', dri: 'Sam', at: at(-1), reported_progress: { at: at(-180) } },
+  ]
+  const keys = (time, stale, owners = []) =>
+    visibleTimeline(timeline(tasks, [], {}, time), time, { stale, owners }).map(row => row.item.key)
+  assert.deepEqual(keys(now - 1, false), ['T-7', 'T-6', 'T-1', 'T-2', 'T-3', 'T-4'])
+  for (const time of [now, now + 1]) {
+    assert.deepEqual(keys(time, false), ['T-2', 'T-3', 'T-4'])
+    assert.deepEqual(keys(time, true), ['T-7', 'T-6', 'T-2', 'T-3', 'T-4', 'T-5', 'T-1'])
+    assert.deepEqual(keys(time, true, ['Sam']), ['T-7', 'T-6', 'T-2', 'T-3', 'T-4', 'T-1'])
   }
 })
