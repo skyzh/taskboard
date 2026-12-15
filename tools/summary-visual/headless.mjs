@@ -45,10 +45,16 @@ async function checkTimelineTimes(page, base, layout) {
       await Promise.all(list.getAnimations({ subtree: true }).map(animation => animation.finished))
     })
     const heights = await active.evaluateAll(rows => rows.map(row => row.offsetHeight))
+    const timeline = await page.locator('.timeline').boundingBox()
+    for (const selector of ['.timeline-filters', '.board-section-views']) {
+      const frame = await page.locator(selector).boundingBox()
+      assert.equal(timeline.x, frame.x, selector)
+      assert.equal(timeline.width, frame.width, selector)
+    }
     if (width > 880) {
       const height = await done.evaluate(row => row.offsetHeight)
       assert.ok(heights.every(value => value === height), JSON.stringify({ width, heights, height }))
-      assert.equal((await page.locator('.timeline').boundingBox()).width, await page.evaluate(() => document.body.clientWidth - 64))
+      assert.equal(timeline.width, await page.evaluate(() => Math.min(82 * 16, document.body.clientWidth - 64)))
     }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.screenshot({ path: join(evidence, 'timeline-' + width + '.png'), scale: 'css' })
