@@ -6431,6 +6431,73 @@ class TasksServiceTest(BackendTestCase):
             activity = self.call(avery, f"/api/v1/tasks/{reference}/activity").json["items"]
             self.assertIn("Goal reached.", [event["note"] for event in activity])
 
+    def test_ongoing_matches_visible_timeline_inputs_for_reader_and_owner(self):
+        from tasks_projects import register
+        from tasks_ring1 import mark_private
+
+        app = self.app(portal_reader=True)
+        owner, key = self.login(app, "Avery")
+        reader = app.test_client()
+        with closing(self.connect()) as db, transaction(db):
+            register(db, "LAB", "Private lab", key)
+            mark_private(db, "LAB", [key])
+        for project in ("T", "LAB"):
+            self.action(owner, "save-goal", {"kind": "standing", "project": project, "summary": f"{project} goal"})
+            self.action(owner, "create-task", {"project": project, "title": f"{project} task", "step": "Check."})
+        for index in range(11):
+            ticket = self.seed_ticket(f"Outcome {index}", dri=key, step="Check.")
+            with closing(self.connect()) as db, write(db):
+                number = resolve(db, ticket)
+                record(db, number, "start", key, "in_progress", "Check.", None, [])
+                record(db, number, "done", key, "done", "Checked.", None, [])
+
+        path = "/api/v1/reports/ongoing?"
+        self.call(reader, path + "project=LAB", status=404)
+        self.call(reader, path + "project=T&scope=all", status=400)
+        self.call(reader, path + "time_zone=invalid", status=400)
+        for client, scope, count in ((reader, "scope=all", 1), (owner, "scope=all", 2), (owner, "project=T", 1)):
+            with self.subTest(scope=scope, signed=client is owner):
+                result = self.call(client, path + scope + "&time_zone=UTC").json
+                self.assertEqual(len(result["tasks"]["items"]), count)
+                self.assertEqual(len(result["goals"]["items"]), count)
+                self.assertEqual(len(result["schedules"]["goal_reviews"]), count)
+                self.assertEqual(len(result["outcomes"]["items"]), 10)
+                for name, url in (
+                    ("tasks", "tasks?unfinished=true&exclude_goals=true&include_activity_marks=recent&limit=100"),
+                    ("goals", "goals"),
+                    ("schedules", "schedules?view=team"),
+                    ("outcomes", "outcomes?order=newest&limit=10&time_zone=UTC"),
+                ):
+                    separator = "&" if "?" in url else "?"
+                    self.assertEqual(result[name], self.call(client, f"/api/v1/{url}{separator}{scope}").json, name)
+
+    def test_ongoing_reads_all_pages_and_outcomes_before_concurrent_completion(self):
+        reader = self.app(portal_reader=True).test_client()
+        if not self.postgres_dsn:
+            with closing(self.connect()) as db:
+                db.execute("PRAGMA journal_mode=WAL")
+        for index in range(101):
+            self.seed_ticket(f"Open {index}", dri="Avery", step="Check.")
+        original = BoardQueries.tasks
+
+        def complete_first_ticket(board, **kwargs):
+            page = original(board, **kwargs)
+            if kwargs.get("before") is None:
+                with closing(self.connect()) as db, write(db):
+                    record(db, 1, "start", "Avery", "in_progress", "Check.", None, [])
+                    record(db, 1, "done", "Avery", "done", "Checked.", None, [])
+            return page
+
+        path = "/api/v1/reports/ongoing?project=T"
+        with patch.object(BoardQueries, "tasks", complete_first_ticket):
+            before = self.call(reader, path).json
+        self.assertEqual([row["id"] for row in before["tasks"]["items"]], list(range(101, 0, -1)))
+        self.assertIsNone(before["tasks"]["next_cursor"])
+        self.assertEqual(before["outcomes"]["items"], [])
+        after = self.call(reader, path).json
+        self.assertEqual(len(after["tasks"]["items"]), 100)
+        self.assertEqual([row["task_id"] for row in after["outcomes"]["items"]], [1])
+
     def test_team_schedules_show_and_edit_only_visible_active_goal_reviews(self):
         from tasks_projects import register
         from tasks_ring1 import mark_private
