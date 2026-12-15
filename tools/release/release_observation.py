@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from fallback_worker import worker_matches
 from github_main import repository_path
 from notification_worker import _private_json, _roster, _STOPPED
 from operator_deploy import checked_main_receipt
@@ -43,6 +44,27 @@ def eligible(gate, *, main_tip, candidates):
     }
 
 
+def _web_release(selection, outcome, active, served, health):
+    commit = full_hash(selection, "commit", GIT_COMMIT)
+    manifest = full_hash(outcome, "candidate", SHA256)
+    release_id = outcome.get("release_id")
+    if (selection.get("condition") != "eligible" or outcome.get("status") != "released"
+            or not isinstance(release_id, str)
+            or not re.fullmatch(rf"release-main-{commit}(?:-retry-[0-9a-f]{{32}})?", release_id)
+            or any(row.get("commit") != commit for row in (outcome, active, served))
+            or outcome.get("active") != manifest or active.get("manifest") != manifest
+            or health.get("status") != "ok"):
+        raise ValueError("The release and healthy serving revision must agree.")
+    at = event_time(outcome)
+    if any(event_time({"at": row.get("deployed_at")}) != at for row in (active, served)):
+        raise ValueError("The active release and mount have different deployment times.")
+
+    return {
+        "repo": selection["repo"], "condition": "deployed", "commit": commit,
+        "main_tip": selection["main_tip"], "attempt": release_id, "deployed_at": at,
+    }
+
+
 def deployed(selection, outcome, *, active, served, health, worker, pid, enrollment, board_wide=False, now=None):
     """Require a matching operator result, current mount and a completed notification tick.
 
@@ -50,20 +72,10 @@ def deployed(selection, outcome, *, active, served, health, worker, pid, enrollm
     managed sender snapshot. enrollment is the configured notification roster.
     Do not publish private scope data. Later ticks identify the same deployment.
     """
-    commit = full_hash(selection, "commit", GIT_COMMIT)
-    manifest = full_hash(outcome, "candidate", SHA256)
-    release_id = outcome.get("release_id")
-    if (selection.get("condition") != "eligible" or outcome.get("status") != "released"
-            or not isinstance(release_id, str)
-            or not re.fullmatch(rf"release-main-{commit}(?:-retry-[0-9a-f]{{32}})?", release_id)
-            or any(row.get("commit") != commit for row in (outcome, active, served, worker))
-            or outcome.get("active") != manifest or active.get("manifest") != manifest
-            or worker.get("manifest") != manifest or health.get("status") != "ok"):
+    observation = _web_release(selection, outcome, active, served, health)
+    if worker.get("commit") != observation["commit"] or worker.get("manifest") != outcome["candidate"]:
         raise ValueError("The release, serving revision and worker must agree.")
-    at = event_time(outcome)
-    if any(event_time({"at": row.get("deployed_at")}) != at for row in (active, served)):
-        raise ValueError("The active release and mount have different deployment times.")
-
+    at = observation["deployed_at"]
     scopes = worker.get("scopes") or []
     if (type(pid) is not int or pid <= 0 or worker.get("pid") != pid
             or worker.get("enrolled") != len(enrollment)
@@ -80,10 +92,20 @@ def deployed(selection, outcome, *, active, served, health, worker, pid, enrollm
         if (row.get("status") not in {"idle", "awaiting_idle", "accepted", "already_accepted"}
                 or not datetime.fromisoformat(at) < datetime.fromisoformat(observed) <= current):
             raise ValueError("Wait for a successful sender tick after deployment.")
-    return {
-        "repo": selection["repo"], "condition": "deployed", "commit": commit,
-        "main_tip": selection["main_tip"], "attempt": release_id, "deployed_at": at,
-    }
+    return observation
+
+
+def _independent_deployment(config, layout, selection, outcome, active, served, health):
+    observation = _web_release(selection, outcome, active, served, health)
+    pin = config["release_observation_worker"]
+    if ("notification_worker" in config or not isinstance(pin, dict) or pin.keys() != {"plan", "sha256"}
+            or not Path(pin["plan"]).is_absolute()):
+        raise ValueError("Use one independently pinned private sender plan without managed restart.")
+    plan = _private_json(Path(pin["plan"]), expected_sha256=full_hash(pin, "sha256", SHA256))
+    if (plan["enrolled"] != 17 or not worker_matches(
+            config, layout, plan, after=datetime.fromisoformat(observation["deployed_at"]))):
+        raise ValueError("Wait for all 17 pinned sender scopes to complete a fresh tick after deployment.")
+    return observation
 
 
 def project(config, layout, records, observation):
@@ -126,18 +148,22 @@ def observe_deployment(config, layout, records, active):
         # A later slot has superseded this candidate, or the mount is unknown.
         return
     with release_lock(layout):
-        worker = config["notification_worker"]
-        scopes = _private_json(Path(worker["scope_config"]))
-        board_wide = scopes.get("board_wide", False)
-        enrollment = _roster(scopes["scopes"], board_wide=board_wide)
-        status = _private_json(Path(worker["status"]))
-        pid = subprocess.run(["systemctl", "--user", "show", "--value", "--property=MainPID", worker["unit"]],
-                             capture_output=True, text=True, check=True, timeout=5)
         served, health = read_mount_status(config["mount"].rstrip("/"))
         outcome = _private_json(checked_main_receipt(config, active))
-        observation = deployed(selection, outcome, active=_private_json(layout.releases / METADATA_NAME),
-                               served=served, health=health, worker=status, pid=int(pid.stdout),
-                               enrollment=enrollment, board_wide=board_wide)
+        metadata = _private_json(layout.releases / METADATA_NAME)
+        if "release_observation_worker" in config:
+            observation = _independent_deployment(config, layout, selection, outcome, metadata, served, health)
+        else:
+            worker = config["notification_worker"]
+            scopes = _private_json(Path(worker["scope_config"]))
+            board_wide = scopes.get("board_wide", False)
+            enrollment = _roster(scopes["scopes"], board_wide=board_wide)
+            status = _private_json(Path(worker["status"]))
+            pid = subprocess.run(["systemctl", "--user", "show", "--value", "--property=MainPID", worker["unit"]],
+                                 capture_output=True, text=True, check=True, timeout=5)
+            observation = deployed(selection, outcome, active=metadata,
+                                   served=served, health=health, worker=status, pid=int(pid.stdout),
+                                   enrollment=enrollment, board_wide=board_wide)
         observation["ancestors"] = selection["ancestors"]
         project(config, layout, records, observation)
         pending.unlink()
@@ -147,5 +173,6 @@ def try_observation(operation, *args):
     """A watch failure never replaces a deployment decision or leaks private status."""
     try:
         operation(*args)
-    except (OSError, HTTPException, KeyError, AttributeError, TypeError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, HTTPException, LookupError, AttributeError, TypeError, ValueError, OverflowError,
+            subprocess.SubprocessError) as error:
         print(f"Release watch {operation.__name__} failed ({type(error).__name__}).", file=sys.stderr)

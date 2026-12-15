@@ -3,14 +3,17 @@
 from datetime import datetime
 import json
 import os
+import sys
 from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from deploy_hosted import deploy_once
-from release_plan import write_json
+from operator_deploy import deployment_layout, run_config
+from release_plan import file_hash, write_json
 from tasks_release_info import METADATA_NAME
 from github_main import newest_checked_commit, require_protected_tip, verify_branch_policy
 from release_observation import deployed, eligible
@@ -142,6 +145,7 @@ class OperatorHookTest(unittest.TestCase):
 
         def run(command, **kwargs):
             if command[0] == "systemctl":
+                self.assertEqual(command[2], "show")
                 return CompletedProcess(command, 0, stdout="42\n")
             self.assertEqual(command[2:6], [root / "current/tasks", "--db", root / "ledger", "release-observation"])
             self.sent.append(json.loads(command[-1].read_text()))
@@ -181,3 +185,113 @@ class OperatorHookTest(unittest.TestCase):
             self.assertTrue(item["observed_at"].endswith("Z"))
         self.deploy.assert_called_once()
         self.assertEqual(self.mount.call_count, 2)
+
+    def independent_sender(self):
+        from test_select_fallback import FallbackTest
+
+        root = self.config["ci_state"]
+        self.config.pop("notification_worker")
+        self.config["slots"] = {"python": sys.executable}
+        sender = FallbackTest()
+        self.addCleanup(sender.doCleanups)
+        sender.layout = deployment_layout(self.config)
+        sender.results = root / "results"
+        sender.case = SimpleNamespace(settings=self.config["slots"])
+        sender.args = []
+        with patch("test_select_fallback.AT", "2026-12-13T00:00:00Z"):
+            sender.set_up_worker(root)
+        clock = self.enterContext(patch("fallback_worker.datetime", wraps=datetime))
+        clock.now.return_value = NOW
+        for row in sender.snapshot["scopes"]:
+            row["observed_at"] = "2026-12-14T00:00:11Z"
+        self.save_status(sender)
+        self.config["release_observation_worker"] = {
+            "plan": str(sender.plan_path), "sha256": file_hash(sender.plan_path),
+        }
+        return sender
+
+    def save_status(self, sender):
+        write_json(sender.status, sender.snapshot)
+        os.utime(sender.status, (NOW.timestamp(), NOW.timestamp()))
+
+    def test_independent_sender_is_read_only_and_does_not_enable_reporting(self):
+        sender = self.independent_sender()
+        self.assertEqual(self.tick(), "released")
+        self.assertFalse(self.sent)
+        self.mount.assert_not_called()
+        self.config["notification_worker"] = {k: sender.plan[k] for k in ("unit", "status", "scope_config")}
+        with self.assertRaisesRegex(ValueError, "independent worker observation"):
+            run_config(self.config, None, run=self.fail)
+
+    def test_independent_sender_requires_every_pinned_scope_after_release(self):
+        sender = self.independent_sender()
+        self.config["release_observations"] = True
+        self.assertEqual(self.tick(), "released")
+        self.active.return_value = {"commit": COMMIT}
+        pending = self.config["ci_state"] / "hosted-deployments" / "pending-deployment-observation.json"
+
+        def refused():
+            with patch("sys.stderr.write") as log:
+                self.assertEqual(self.tick(), "unchanged")
+                self.assertIn("observe_deployment failed", str(log.call_args_list))
+                self.assertNotIn("fictional-", str(log.call_args_list))
+            self.assertTrue(pending.exists())
+            self.assertEqual([item["condition"] for item in self.sent], ["eligible"])
+
+        final = sender.snapshot["scopes"][-1]
+        for record, changes in (
+            (final, {"observed_at": AT}), (final, {"observed_at": "2026-12-14T00:00:00Z"}),
+            (final, {"observed_at": "2026-12-14T00:01:01Z"}), (final, {"status": "retrying"}),
+            (final, {"recipient": "other"}), (sender.snapshot, {"active": 16}),
+            (sender.snapshot, {"commit": COMMIT, "manifest": MANIFEST}),
+        ):
+            with self.subTest(changes=changes), patch.dict(record, changes):
+                self.save_status(sender)
+                refused()
+        self.save_status(sender)
+        for record, changes in (
+            (sender.props, {"InvocationID": "2" * 32}), (sender.props, {"ExecStart": "unavailable"}),
+            (self.proof["health"], {"status": "failed"}), (self.proof["served"], {"commit": "e" * 40}),
+            (self.proof["served"], {"deployed_at": "2026-12-14T00:00:10Z"}),
+            (self.config, {"notification_worker": {}}),
+        ):
+            with self.subTest(changes=changes), patch.dict(record, changes):
+                refused()
+        with patch.object(sender, "locks", sender.locks[:-1]):
+            refused()
+        sender.plan_path.unlink()
+        refused()
+        write_json(sender.plan_path, {**sender.plan, "max_scope_seconds": 180})
+        refused()
+        write_json(sender.plan_path, sender.plan)
+        self.assertEqual(self.tick(), "unchanged")
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.tick(), "unchanged")
+        self.assertEqual([item["condition"] for item in self.sent], ["eligible", "deployed"])
+        self.assertEqual(self.sent[-1]["commit"], COMMIT)
+        self.assertNotIn("fictional-", json.dumps(self.sent))
+        self.assertNotIn(sender.plan["commit"], json.dumps(self.sent))
+        self.assertEqual(json.loads(sender.status.read_text()), sender.snapshot)
+        self.deploy.assert_called_once()
+
+    def test_smaller_internally_consistent_sender_is_not_the_approved_roster(self):
+        from fallback_worker import worker_matches
+
+        sender = self.independent_sender()
+        scopes = json.loads(sender.scopes.read_text())
+        scopes["scopes"].pop()
+        write_json(sender.scopes, scopes)
+        sender.snapshot.update(active=16, enrolled=16)
+        sender.snapshot["scopes"].pop()
+        self.save_status(sender)
+        sender.plan.update(enrolled=16, scope_sha256=file_hash(sender.scopes))
+        write_json(sender.plan_path, sender.plan)
+        self.config["release_observation_worker"]["sha256"] = file_hash(sender.plan_path)
+        self.assertTrue(worker_matches(self.config, sender.layout, sender.plan))
+        self.config["release_observations"] = True
+        self.assertEqual(self.tick(), "released")
+        self.active.return_value = {"commit": COMMIT}
+        with patch("sys.stderr.write") as log:
+            self.assertEqual(self.tick(), "unchanged")
+            self.assertIn("observe_deployment failed", str(log.call_args_list))
+        self.assertEqual([item["condition"] for item in self.sent], ["eligible"])

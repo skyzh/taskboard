@@ -1,5 +1,6 @@
 """Launch the enrolled worker from the serving slot or an exact retained artifact."""
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -76,13 +77,16 @@ def exec_notification_worker(config, layout, scope_config, status, *, worker_pin
         exec_worker(python, [*command, "--slot-credential", client, str(fd)])
 
 
-def _private_json(path):
+def _private_json(path, *, expected_sha256=None):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, encoding="utf-8") as source:
+    with os.fdopen(fd, "rb") as source:
         info = os.fstat(source.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError("Use an operator-owned private notification file.")
-        return json.load(source)
+        raw = source.read()
+        if expected_sha256 is not None and sha256(raw).hexdigest() != expected_sha256:
+            raise ValueError("The private notification file changed.")
+        return json.loads(raw.decode("utf-8"))
 
 
 def _roster(scopes, *, board_wide=False):
