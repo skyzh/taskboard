@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import select_fallback as action
 from local_queue import queue_lock
+from release_compatibility import SCHEMA
 from release_plan import ReleaseRejected, file_hash, release_lock, write_json
 from tasks_release_info import release_info
 from test_release_plan import release_board
@@ -44,14 +45,21 @@ class FallbackTest(TestCase):
             commit = letter * 40
             directory = root / name
             case.make_artifact(directory, name)
-            wrapper = directory / "tools/migrate_database.py"
-            wrapper.parent.mkdir()
+            (directory / "tools").mkdir()
             tools = Path(__file__).resolve().parents[1]
             with (directory / "SHA256SUMS").open("a") as manifest:
                 for script in ("checkout.py", "migrate_database.py"):
                     path = directory / "tools" / script
                     shutil.copyfile(tools / script, path)
                     manifest.write(f"{file_hash(path)}  tools/{script}\n")
+                for component in ("client", "server"):
+                    package = Path("packages") / component / "src"
+                    for source in sorted((tools.parent / package).rglob("*.py")):
+                        relative = source.relative_to(tools.parent)
+                        path = directory / relative
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(source, path)
+                        manifest.write(f"{file_hash(path)}  {relative}\n")
             digest = file_hash(directory / "SHA256SUMS")
             release = self.layout.releases / digest
             directory.rename(release)
@@ -60,7 +68,8 @@ class FallbackTest(TestCase):
             case.processes[unit] = release
             case.slots._record_release(port, release)
             self.args.extend(["--" + name, commit, digest, str(port), unit, str(pid)])
-            evidence = {"build": dict(commit=commit, candidate=digest, built_at=AT)}
+            evidence = {"build": dict(commit=commit, candidate=digest, built_at=AT),
+                        "compatibility": dict(schema=SCHEMA, status="pass", candidate=digest, base=base)}
             outcome = dict(commit=commit, candidate=digest, base=base, active=digest,
                            status="released", release_id="release-main-" + commit, at=AT)
             write_json(self.records / f"{commit}.json", evidence)
@@ -72,8 +81,6 @@ class FallbackTest(TestCase):
         self.enterContext(patch.object(action, "ReleaseSlots", return_value=case.slots))
         self.enterContext(patch.object(action, "HTTPConnection", side_effect=self.connection))
         self.enterContext(patch.object(action, "routed", side_effect=self.route))
-        sources = [str(tools.parent / "packages" / name / "src") for name in ("client", "server")]
-        self.enterContext(patch.dict(os.environ, PYTHONPATH=os.pathsep.join(sources)))
         self.layout.database.unlink()
         self.board, _ = release_board(self, self.layout.database)
         self.failure = None
@@ -188,6 +195,26 @@ class FallbackTest(TestCase):
             db.execute("UPDATE taskboard_schema_revision SET version_num='0019_attention_wait_links'")
         self.invoke()
         self.unchanged()
+
+    def test_each_hosted_matrix_must_pass_for_its_candidate_and_base(self):
+        for letter in ("a", "b"):
+            path = self.records / (letter * 40 + ".json")
+            evidence = json.loads(path.read_text())
+            for change in (None, {"status": "failed"}, {"candidate": "f" * 64}, {"base": "e" * 64}):
+                with self.subTest(slot=letter, change=change):
+                    record = {"build": evidence["build"]}
+                    if change is not None:
+                        record["compatibility"] = {**evidence["compatibility"], **change}
+                    write_json(path, record)
+                    self.assertEqual(self.invoke()["stage"], "receipts_and_ledger")
+                    self.unchanged()
+            write_json(path, evidence)
+
+    def test_release_checks_ignore_the_callers_pythonpath(self):
+        root = self.path.parent
+        (root / "sitecustomize.py").write_text("raise SystemExit('unexpected caller path')\n")
+        with patch.dict(os.environ, PYTHONPATH=str(root)):
+            self.invoke("selected")
 
     def test_stale_receipt_and_wrong_unit(self):
         self.args[6] = "wrong.service"

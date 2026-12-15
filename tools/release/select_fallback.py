@@ -19,6 +19,7 @@ from operator_deploy import (
 )
 from publish_release_wait import _NoRedirect
 from queue_provenance import SHA256
+from release_compatibility import SCHEMA
 from release_plan import release_lock, switch_current, verify_manifest
 from release_slots import ReleaseSlots, _ADMISSION_HEADER
 from tasks_release_info import FIELDS, METADATA_NAME
@@ -47,17 +48,22 @@ def checked_release(config, records, layout, slots, pin):
     outcome = _private_json(receipt)
     evidence = _private_json(records / f"{pin.commit}.json")
     build = evidence["build"]
+    matrix = evidence["compatibility"]
     if (outcome["release_id"] != receipt.stem or outcome["status"] != "released"
+            or matrix["schema"] != SCHEMA or matrix["status"] != "pass"
+            or matrix["candidate"] != pin.manifest or matrix["base"] != outcome["base"]
+            or not SHA256.fullmatch(outcome["base"])
             or outcome["commit"] != pin.commit or build["commit"] != pin.commit
             or not outcome["active"] == outcome["candidate"] == build["candidate"] == pin.manifest
             or any(datetime.fromisoformat(at).utcoffset() != timedelta(0)
                    for at in (outcome["at"], build["built_at"]))):
         raise ValueError("Release receipts disagree.")
     release = layout.releases / pin.manifest
-    if release.resolve(strict=True) != release or not {Path("tasks"), Path("tools/migrate_database.py")} <= set(
-            verify_manifest(release, pin.manifest)):
+    required = {Path("tasks"), Path("tools/checkout.py"), Path("tools/migrate_database.py"),
+                Path("packages/server/src/taskboard_server/migrate.py")}
+    if release.resolve(strict=True) != release or not required.issubset(verify_manifest(release, pin.manifest)):
         raise ValueError("Use the complete verified release.")
-    result = subprocess.run([slots.python, "-B", release / "tools/migrate_database.py",
+    result = subprocess.run([slots.python, "-E", "-B", release / "tools/migrate_database.py",
                              "--db", layout.database, "check"], cwd=release,
                             check=True, capture_output=True, text=True, timeout=30)
     report = json.loads(result.stdout)
