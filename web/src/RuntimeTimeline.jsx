@@ -118,8 +118,8 @@ export default function RuntimeTimeline({ timeline, bucketSeconds }) {
             : 'Rows include each agent’s overall runtime, including time spent on other projects.'}
         </p>
         {hasDirectoryReadings && <p className="stats-note">
-          Directory Idle describes the parent turn at the time of the scan. The agent may still be online.
-          It does not establish delivery eligibility or show whether child agents are active.
+          Directory Busy combines Working and Thinking. Directory Idle describes the parent turn at scan time and can include Online.
+          Neither tells you whether the agent can receive a delivery or whether child agents are active.
         </p>}
         <ul className="runtime-legend" role="list">
           {Object.entries(legend).map(([state, name]) => (

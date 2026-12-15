@@ -1472,7 +1472,7 @@ test('Agent working periods shows directory readings distinctly alongside histor
     assert.deepEqual([...track.matchAll(/class="runtime-state ([\w-]+)"/g)].map(([, state]) => state),
       ['active', 'busy', 'directory-idle', 'idle', 'unknown', 'inactive', 'offline', 'idle'])
     assert.match(markup, /<li>Active · .*? · active; working<\/span><span> · Reading at/)
-    assert.match(markup, /Directory Idle.*parent turn.*delivery.*child/)
+    assert.match(markup, /Directory Busy combines Working and Thinking.*Directory Idle.*parent turn.*Online.*delivery.*child/)
     assert.match(markup, /<li>Native Idle · .*?active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T08:03:04\.000Z"/)
     assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:08:04\.000Z"/)
     assert.match(markup, /<li>Idle · .*?Reading at <time dateTime="2026-11-21T08:09:04\.000Z"/)
