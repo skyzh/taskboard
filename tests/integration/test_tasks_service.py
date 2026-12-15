@@ -4275,6 +4275,38 @@ class TasksServiceTest(BackendTestCase):
             status = entrypoint()
         return status, output.getvalue(), errors.getvalue()
 
+    def test_cli_version_warning_is_advisory_and_preserves_json(self):
+        client, _ = self.login(self.app(portal_reader=True), "Avery")
+        server, other = "a" * 40, "b" * 40
+        with patch("tasks_release_info.release_info", return_value={"commit": server}):
+            for version in (None, server, other, "unknown"):
+                params = {"cli_version": version} if version else {}
+                context = self.action(client, "context", query_string=params)
+                self.assertEqual("version_warning" in context, version == other)
+                if version == other:
+                    self.assertIn(server[:12], context["version_warning"])
+                    self.assertIn(other[:12], context["version_warning"])
+            with patch("taskboard_cli.version.checkout_revision", return_value=other):
+                actions = []
+                status, output, errors = self.shared_cli(client, "projects", "--json", actions=actions)
+                self.assertEqual(status, 0)
+                self.assertTrue(json.loads(output))
+                self.assertEqual(actions.count("context"), 1)
+                self.assertEqual(errors.count("version"), 1)
+                self.action(client, "create-task", {"title": "Check the warning", "step": "Read the ticket."})
+                actions = []
+                status, output, errors = self.shared_cli(client, "start", "T-1", "Read it.", actions=actions)
+                self.assertEqual(status, 0)
+                self.assertIn("Committed", output)
+                self.assertEqual(errors.count("version"), 1)
+                self.assertEqual(actions.count("advance-task"), 1)
+            with patch("taskboard_cli.version.checkout_revision", return_value=server):
+                status, output, errors = self.shared_cli(client, "projects", "--json")
+                self.assertEqual((status, errors), (0, ""))
+                self.assertTrue(json.loads(output))
+        with patch("tasks_release_info.release_info", return_value={"commit": None}):
+            self.assertNotIn("version_warning", self.action(client, "context", query_string={"cli_version": other}))
+
     def test_shared_cli_fixture_keeps_server_logs_separate_from_cli_stderr(self):
         client, _ = self.login(self.app(portal_reader=True), "Avery")
         server_errors = StringIO()
@@ -11097,7 +11129,9 @@ class TasksServiceTest(BackendTestCase):
         self.action(owner, "save-goal", {"kind": "standing", "summary": "Improve queue handling."})
         self.action(owner, "save-goal", {"kind": "dated", "summary": "Publish the sample.", "deadline": "2030-04-10"})
         occurrences = {item["ticket"]: item for item in self.action(owner, "my-goal-occurrences")["items"]}
-        self.assertEqual(occurrences["T-1"]["goal_explore_prompt"]["prompt"], override)
+        self.assertTrue(occurrences["T-1"]["goal_explore_prompt"]["prompt"].startswith(override))
+        for occurrence in occurrences.values():
+            self.assertEqual(occurrence["goal_explore_prompt"]["prompt"].count("remains unmet across runs"), 1)
         self.assertIn("Preserve the review schedule and deadline.",
                       occurrences["T-2"]["goal_explore_prompt"]["prompt"])
         self.assertNotEqual(occurrences["T-2"]["goal_explore_prompt"]["prompt"], override)
@@ -11152,7 +11186,8 @@ class TasksServiceTest(BackendTestCase):
             explore, review = self.action(agent, "my-goal-occurrences")["items"]
             self.assertEqual(explore["goal_explore_prompt"],
                              {"project": "T", "source": "project", "prompt": explore_guidance})
-            self.assertEqual(review["goal_review_prompt"], expected)
+            self.assertTrue(review["goal_review_prompt"]["prompt"].startswith(guidance))
+            self.assertEqual(self.call(agent, path).json["prompts"]["goal-review"]["prompt"], guidance)
             self.assertNotIn("goal_review_prompt", explore)
             self.assertNotIn("goal_explore_prompt", review)
             def next_work(project="T"):
@@ -11172,8 +11207,14 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual((code, error), (0, ""))
             self.assertIn(guidance, output)
             self.assertIn(explore_guidance, output)
-            for item in (explore, review):
-                self.assertIn("remains unmet across runs", item["goal_follow_up_guidance"])
+            self.assertIn("remains unmet across runs", review["goal_review_prompt"]["prompt"])
+            with patch("tasks_goals.GOAL_CORRECTION", "Server policy for this release."):
+                changed = self.action(agent, "my-goal-occurrences")["items"]
+                self.assertIn("Server policy for this release.", changed[1]["goal_review_prompt"]["prompt"])
+                status, rendered, errors = self.shared_cli(agent, "goal-occurrences", "--project", "T")
+                self.assertEqual((status, errors), (0, ""))
+                self.assertEqual(rendered.count("Server policy for this release."), 1)
+                self.assertNotIn("remains unmet across runs", rendered)
             code, listed, error = self.shared_cli(agent, "goal-occurrences", "--project", "T")
             self.assertEqual((code, error), (0, ""))
             for text in (output, listed):
@@ -11212,12 +11253,9 @@ class TasksServiceTest(BackendTestCase):
                 self.assertEqual(output.count("Link each ticket from the Goal"), 1)
                 for item in offers:
                     self.assertIn(item["key"], output)
-            for item in offers:
-                prompt = item[f"goal_{item['kind']}_prompt"]["prompt"]
-                self.assertIn("For monitoring-only Goals", prompt)
-                self.assertIn("remains unmet across runs", prompt)
-                self.assertIn("Link each ticket from the Goal", prompt)
-                self.assertFalse(item.get("goal_follow_up_guidance"))
+            combined = " ".join(item[f"goal_{item['kind']}_prompt"]["prompt"] for item in offers)
+            for phrase in ("For monitoring-only Goals", "remains unmet across runs", "Link each ticket from the Goal"):
+                self.assertEqual(combined.count(phrase), 1)
             self.assertIn("Otherwise record the intended time in the handoff.",
                           offers[0]["goal_explore_prompt"]["prompt"])
             self.assertIn("Preserve the review schedule and deadline.",
@@ -11404,15 +11442,12 @@ class TasksServiceTest(BackendTestCase):
             browser_inbox = self.call(owner, "/api/v1/notifications/work", query_string={"project": "T"}).json
             self.assertIn("with `goal-complete`", browser_inbox["standing_goal_guidance"])
             self.assertNotIn("update --standing-pass", browser_inbox["standing_goal_guidance"])
-            old_reply = self.action(owner, "my-next", query_string={"project": "T"})
-            del old_reply["goal_occurrence_guidance"]
-            old_reply["next_step"] = "Use `update --standing-pass` to record a completed check."
-            _, compatible, _ = self.shared_cli(
-                owner, "next", "--project", "T", carrier_results={"my-next": old_reply},
-            )
-            self.assertIn(continued["key"], compatible)
-            self.assertIn("with `goal-complete`", compatible)
-            self.assertNotIn("update --standing-pass", compatible)
+            reply = self.action(owner, "my-next", query_string={"project": "T"})
+            reply["goal_occurrence_guidance"] = "Server changed the instructions."
+            _, rendered, _ = self.shared_cli(owner, "next", "--project", "T", carrier_results={"my-next": reply})
+            self.assertIn(continued["key"], rendered)
+            self.assertIn("Server changed the instructions.", rendered)
+            self.assertNotIn("with `goal-complete`", rendered)
             self.assertEqual(wake_keys(), [review["key"], continued["key"]])
             self.action(owner, "advance-task", {
                 "id": ticket, "transition": "start", "note": "Take the second sample.",
@@ -11470,19 +11505,16 @@ class TasksServiceTest(BackendTestCase):
 
             review_only = offer()
             self.assertEqual(review_only["goal_occurrences"], [review])
-            self.assertEqual(review["goal_review_prompt"], {**scope, "source": "project", "prompt": review_prompt})
+            self.assertTrue(review["goal_review_prompt"]["prompt"].startswith(review_prompt))
             self.assertIn("Record the offered Review with `goal-complete`", review_only["next_step"])
             self.assertNotIn("continue with another useful bounded pass", review_only["next_step"])
-            legacy = dict(review_only)
-            del legacy["goal_occurrence_guidance"]
-            for supplied in (None, {"my-next": legacy}):
-                code, output, error = self.shared_cli(owner, "next", "--project", "T", carrier_results=supplied)
-                self.assertEqual((code, error), (0, ""))
-                self.assertIn(review_prompt, output)
-                self.assertIn(review["key"], output)
-                self.assertIn("signed `complete-goal-occurrence` action", output)
-                self.assertNotIn(explore_prompt, output)
-                self.assertNotIn("Keep exploring is active", output)
+            code, output, error = self.shared_cli(owner, "next", "--project", "T")
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn(review_prompt, output)
+            self.assertIn(review["key"], output)
+            self.assertIn("signed `complete-goal-occurrence` action", output)
+            self.assertNotIn(explore_prompt, output)
+            self.assertNotIn("Keep exploring is active", output)
             self.assertEqual(self.action(owner, "my-goals")["review_schedules"][ticket], schedule)
             receipt = self.action(owner, "complete-goal-occurrence", {
                 "id": ticket, "occurrence_key": review["key"], "note": "Reviewed the results.",
@@ -11492,7 +11524,10 @@ class TasksServiceTest(BackendTestCase):
 
         with patch("tasks_core.timestamp", return_value=f"{day}T19:30:00Z"):
             explore_only = offer()
-            self.assertEqual(explore_only["goal_occurrences"], [explore])
+            lone, = explore_only["goal_occurrences"]
+            self.assertEqual(lone["key"], explore["key"])
+            self.assertTrue(lone["goal_explore_prompt"]["prompt"].startswith(explore_prompt))
+            self.assertIn("remains unmet across runs", lone["goal_explore_prompt"]["prompt"])
             self.assertIn("continue with another useful bounded pass", explore_only["next_step"])
             self.assertEqual(explore["goal_explore_prompt"], {**scope, "source": "project", "prompt": explore_prompt})
 

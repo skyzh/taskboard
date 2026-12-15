@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from taskboard_cli import main
+from taskboard_cli import main, version
 from taskboard_cli.shared import shared_next, task_lines
 from taskboard_client import SharedActionUnavailable, SharedReadError
 
@@ -355,7 +355,7 @@ class TasksTest(unittest.TestCase):
 
     def test_goal_review_completion_forwards_assessment_or_explicit_override(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
-        receipt = {"receipt": "Goal Review recorded.", "event_id": 12}
+        receipt = {"receipt": "Goal Review recorded.", "event_id": 12, "next_step": "Check Inbox."}
         note = "Verified the scheduled review."
         assess = ("--assessment", "on_track", "The sample passed.", "Check again at the next slot.")
         assessment = {"status": assess[1], "reason": assess[2], "next_action": assess[3]}
@@ -498,6 +498,7 @@ class TasksTest(unittest.TestCase):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         inbox = {
             "standing_goals": [],
+            "goal_occurrence_guidance": "Server assessment wording.",
             "goal_occurrences": [{"ticket": "T-1", "kind": "review", "key": "review:T-1:2030-04-01"}],
         }
         with (
@@ -506,8 +507,7 @@ class TasksTest(unittest.TestCase):
         ):
             self.assertEqual(main(["--shared", "next"]), 0)
         self.assertIn("T-1 · Scheduled Review · review:T-1:2030-04-01", output.getvalue())
-        self.assertIn("--assessment STATUS REASON NEXT_ACTION", output.getvalue())
-        self.assertIn("--force-without-assessment", output.getvalue())
+        self.assertIn("Server assessment wording.", output.getvalue())
 
     def test_goal_work_setup_sends_exact_replacement_and_preserves_nulls(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
@@ -631,6 +631,20 @@ class TasksTest(unittest.TestCase):
         }))
         self.assertEqual(invoke.call_args_list[3].kwargs, {"write": True})
 
+    def test_cli_revision_is_from_its_own_checkout_or_unknown(self):
+        with TemporaryDirectory() as directory, patch("taskboard_cli.version.run") as git:
+            root = Path(directory).resolve()
+            source = root / "packages/cli/src/taskboard_cli/version.py"
+            with patch.object(version, "__file__", str(source)):
+                self.assertIsNone(version.checkout_revision())
+                git.assert_not_called()
+                (root / ".git").touch()
+                git.return_value.stdout = "a" * 40 + "\n"
+                self.assertEqual(version.checkout_revision(), "a" * 40)
+                self.assertEqual(git.call_args.args[0][1:3], ["-C", str(root)])
+                git.side_effect = OSError()
+                self.assertIsNone(version.checkout_revision())
+
     def test_default_context_uses_the_configured_https_board(self):
         url = "https://example.test/tasks/"
         context = {"actor": {"kind": "human", "name": "Avery"}, "board": url}
@@ -646,7 +660,7 @@ class TasksTest(unittest.TestCase):
                     self.assertIn(f"Avery · {url}", output.getvalue())
             self.assertEqual(direct.call_count, 2)
             direct.assert_called_with(url)
-            direct.return_value.invoke.assert_called_with("context")
+            self.assertEqual(direct.return_value.invoke.call_args.args[0], "context")
             raft.assert_not_called()
 
     def test_unavailable_service_never_reaches_storage_or_another_transport(self):
@@ -738,7 +752,8 @@ class TasksTest(unittest.TestCase):
         ):
             self.assertEqual(main(["priority", "T-2", "High", "--by", "Sam"]), 1)
             self.assertIn("signed-in actor Avery", error.getvalue())
-            invoke.assert_called_once_with("context")
+            invoke.assert_called_once()
+            self.assertEqual(invoke.call_args.args[0], "context")
             self.assertEqual(main(["priority", "T-2", "High", "--by", "Avery"]), 0)
             invoke.assert_called_with("set-priority", {"id": "T-2", "priority": "high"}, write=True)
 
@@ -761,7 +776,8 @@ class TasksTest(unittest.TestCase):
         ):
             self.assertEqual(main(["start", "T-1", "Check the report.", "--link", "Report", "file:///report.txt"]), 1)
             self.assertIn("HTTP(S) URL", error.getvalue())
-            invoke.assert_called_once_with("context")
+            invoke.assert_called_once()
+            self.assertEqual(invoke.call_args.args[0], "context")
 
     def test_priority_reads_legacy_db_and_keeps_ready_age_and_state(self):
         # The installed release checks exercise this upgrade through the service.

@@ -26,7 +26,7 @@ TEAM_PROJECT_ACTIONS = frozenset({
     "goal-outcome", "my-goal-occurrences", "my-goals", "advance-task",
 })
 ACTION_FIELDS = {
-    "context": frozenset(),
+    "context": frozenset({"cli_version"}),
     "my-next": frozenset({"project"}),
     "my-queue": frozenset({"project", "state", "before", "limit"}),
     "task": frozenset({"id"}),

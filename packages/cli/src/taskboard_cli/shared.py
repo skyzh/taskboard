@@ -16,14 +16,11 @@ from taskboard_client import project_access, relationships
 from taskboard_client import references as projects
 from taskboard_client import work as ledger
 from taskboard_client.merge_details import merge_details
-from taskboard_client.wake_text import (
-    GOAL_CORRECTION, GOAL_FOLLOW_UP_GUIDANCE,
-    EXPLORE_DEFERRAL_GUIDANCE, GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION, KEEP_EXPLORING_CUE, RECHECK_INBOX,
-)
 from taskboard_client.work import PEER_ASK
 
 from .ask_hook import COMMAND as ASK_CHECKER_COMMAND, check_ask
 from . import attachments
+from .version import cli_context
 
 AGENT_PROMPT_LABELS = {
     "checkpoint": "Checkpoint",
@@ -819,7 +816,7 @@ def completion_guidance(board, reference, fallback=None, *, cue=None, timed_ask_
             return "\n".join((timed_goal_heading(work), *goal_occurrence_lines(result.get("goal_occurrences", ())),
                               result.get("next_step") or work["instruction"]))
         if occurrences := result.get("goal_occurrences"):
-            return "\n".join((*goal_occurrence_lines(occurrences), occurrence_instruction(result)))
+            return "\n".join((*goal_occurrence_lines(occurrences), result["goal_occurrence_guidance"]))
         prompt = result.get("goal_review_prompt")
         goal_guidance = f"\nGoal review · {prompt['prompt']}" if prompt else ""
         if work:
@@ -895,21 +892,6 @@ def inbox_guidance_lines(result):
 
 
 def goal_occurrence_lines(items):
-    # Keep saved prompts verbatim. Print shared rules once across all offered occurrences.
-    shared = (GOAL_CORRECTION, GOAL_FOLLOW_UP_GUIDANCE)
-    fields = (("goal_explore_prompt", "Goal exploration"), ("goal_review_prompt", "Goal review"))
-    saved = " ".join(prompt["prompt"] for item in items for key, _ in fields
-                     if (prompt := item.get(key)) and prompt.get("source") != "default")
-    shown = {section for section in shared if section in saved}
-
-    def render(text):
-        for section in shared:
-            if section in text:
-                if section in shown:
-                    text = text.replace(section, "").replace("  ", " ").strip()
-                shown.add(section)
-        return text
-
     for item in items:
         label = "Explore" if item["kind"] == "explore" else "Scheduled Review"
         yield f"{item['ticket']} · {label} · {item['key']}"
@@ -919,22 +901,12 @@ def goal_occurrence_lines(items):
             yield f"  Automatic goal notices paused until {pause['until']} · {pause['reason']}"
         if criterion := item.get("stopping_criterion"):
             yield f"  Stop condition · {criterion}"
-        for key, title in fields:
-            if prompt := item.get(key):
-                text = render(prompt["prompt"]) if prompt.get("source") == "default" else prompt["prompt"]
-                yield f"  {title} · {text}"
-        if guidance := render(item.get("goal_follow_up_guidance") or ""):
-            yield f"  {guidance}"
+        if prompt := item.get("goal_explore_prompt"):
+            yield f"  Goal exploration · {prompt['prompt']}"
+        if prompt := item.get("goal_review_prompt"):
+            yield f"  Goal review · {prompt['prompt']}"
         if progress := item.get("review_progress"):
             yield f"  {progress['message']}"
-
-
-def occurrence_instruction(result):
-    if instruction := result.get("goal_occurrence_guidance"):
-        return instruction
-    if any(item["kind"] == "explore" for item in result["goal_occurrences"]):
-        return f"{GOAL_OCCURRENCE_COMPLETION} {RECHECK_INBOX} {KEEP_EXPLORING_CUE} {EXPLORE_DEFERRAL_GUIDANCE}"
-    return GOAL_REVIEW_COMPLETION
 
 
 def recheck_lines(recheck):
@@ -1030,7 +1002,7 @@ def shared_next(board, url, filters, actor, *, refresh_guidance=False, timed_ask
         lines = (timed_goal_heading(work), task_url(url, work), *batch_guidance, *goal_lines, *other)
         return with_guidance("\n".join(lines), result["next_step"])
     if occurrences:
-        return with_guidance("\n".join((*batch_guidance, *goal_lines, *other)), occurrence_instruction(result))
+        return with_guidance("\n".join((*batch_guidance, *goal_lines, *other)), result["goal_occurrence_guidance"])
     if work:
         if work.get("goal_run"):
             lines = (goal_run_heading(work), f"{url}#task-{work['key']}?view=goal", *batch_guidance, *other)
@@ -1057,7 +1029,7 @@ def require_local_dri_context(context, expected):
 
 def managed_context(board, selected_url, agent_id):
     try:
-        context = board.invoke("context")
+        context = cli_context(board)
     except SharedServiceUnavailable:
         raise
     except (SharedActionUnavailable, SharedReadError) as error:
@@ -1129,7 +1101,7 @@ def team_dri_command(board, args):
         return board.logout()
     if command != "capabilities" and command not in TEAM_DRI_COMMANDS:
         raise ValueError("Use `capabilities` to see the commands available for a Team DRI token.")
-    context = board.invoke("context")
+    context = cli_context(board)
     actor, url = context["actor"], context["board"]
     if actor.get("kind") != "agent" or board_url(url) != board.base:
         raise ValueError("Taskboard did not verify a Team DRI on the selected board.")
@@ -1226,7 +1198,7 @@ def shared_command(args):
             context = managed_context(board, direct_url, agent_id)
             return json.dumps(managed_api(board, context, args.path, args.method, body), ensure_ascii=False)
         if local_dri is not None:
-            require_local_dri_context(board.invoke("context"), local_dri)
+            require_local_dri_context(cli_context(board), local_dri)
         return json.dumps(board.api(args.path, args.method, body), ensure_ascii=False)
     if command == "capabilities":
         reads, writes = READS | {"capabilities"}, WRITES
@@ -1234,7 +1206,7 @@ def shared_command(args):
         guidance = ("Run `./tasks --shared <command> --help` for options and see "
                     "docs/taskboard/AGENT-STARTUP.md for when to use them.")
         if local_dri is not None:
-            context = DirectBoard(direct_url, **direct_options).invoke("context")
+            context = cli_context(DirectBoard(direct_url, **direct_options))
             require_local_dri_context(context, local_dri)
             limits = context.get("unavailable_actions")
             if not isinstance(limits, dict):
@@ -1281,7 +1253,7 @@ def shared_command(args):
     if command == "log" and not (args.checkpoint or args.decision):
         merge_details((args.details or "").strip())
     board = DirectBoard(direct_url, **direct_options) if direct_url and not managed else SharedBoard(service)
-    context = managed_context(board, direct_url, agent_id) if managed else board.invoke("context")
+    context = managed_context(board, direct_url, agent_id) if managed else cli_context(board)
     require_local_dri_context(context, local_dri)
     actor, url = context["actor"], context["board"]
     if actor["kind"] != "agent" and not (direct_url and actor["kind"] == "human"):
@@ -1637,9 +1609,7 @@ def run_shared_action(board, args, context, *, local_dri=None):
             data["details"] = args.details
         data.update(review_completion_fields(args))
         result = board.invoke("complete-goal-occurrence", data, write=True)
-        next_step = "Recheck signed Inbox for the next eligible item."
-        if args.occurrence_key.startswith("explore:"):
-            next_step += f" {EXPLORE_DEFERRAL_GUIDANCE}"
+        next_step = result["next_step"]
         receipt = f"Committed · {result['receipt']}\n{url}#event-{result['event_id']}-log"
         return with_guidance("\n".join((receipt, *feedback_lines(result.get("feedback", [])))), next_step)
     if command == "goal-exploration":

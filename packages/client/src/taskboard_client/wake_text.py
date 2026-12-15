@@ -89,56 +89,12 @@ def app_delivery_text(value):
 
 
 RECHECK_INBOX = "Recheck signed Inbox."
-KEEP_EXPLORING_CUE = "While Keep exploring is active, check signed Inbox after every result and before ending any turn."
-_GOAL_COMPLETION_ACTION = (
-    "with `goal-complete` using the canonical goal ticket, exact occurrence key from Inbox, and outcome. "
-    "If your checkout lacks that command, use the signed `complete-goal-occurrence` action "
-    "with the same ticket ID, occurrence key, and outcome."
-)
-GOAL_REVIEW_ASSESSMENT = (
-    "For a Review, give an on_track or at_risk status, a reason, and the next action using "
-    "`--assessment STATUS REASON NEXT_ACTION` or the signed assessment fields. "
-    "If Taskboard reports missing fields, fill them in or confirm with `--force-without-assessment` "
-    "and `--force-without-assessment-reason`. In signed tools, send `force_without_assessment=true` "
-    "and a specific `force_without_assessment_reason`."
-)
-GOAL_OCCURRENCE_COMPLETION = (
-    f"Record the offered Explore or Review {_GOAL_COMPLETION_ACTION} "
-    f"{GOAL_REVIEW_ASSESSMENT} Record each occurrence separately."
-)
-GOAL_REVIEW_COMPLETION = f"Record the offered Review {_GOAL_COMPLETION_ACTION} {GOAL_REVIEW_ASSESSMENT} {RECHECK_INBOX}"
-EXPLORE_DEFERRAL_GUIDANCE = (
-    "For a parked goal, use `remind TICKET --until DATETIME` to defer exploration and retain the review schedule. "
-    "To pause automatic goal notices before recording a pass, use `cue-pause TICKET goal --until UTC --reason REASON`. "
-    "Verify the expiry with `cue-pauses` or resume notices early with `cue-pause TICKET goal --clear`."
-)
 
 TICKET_OUTCOME = (
     "Drive the ticket to Done. Set Waiting on a prerequisite ticket or verified external event. "
     "Use a Question for human decisions. Park when a known time changes readiness."
 )
 REVIEW_OUTCOME = "Return the signed review verdict, or record the blocker and who can act or when to recheck."
-GOAL_CORRECTION = (
-    "For monitoring-only Goals, stay within the agreed checks and escalation rules. "
-    "For other Goals, if an improvement target remains unmet across runs, "
-    "take an authorized corrective action "
-    "and measure its impact against the baseline. Another reading alone is insufficient. "
-    "If action or measurement is blocked, record the concrete blocker and link a follow-up "
-    "with an owner and next check."
-)
-GOAL_FOLLOW_UP_LEAD = "Before recording the outcome, search for an existing ticket for each actionable follow-up or fix."
-GOAL_FOLLOW_UP_GUIDANCE = (
-    f"{GOAL_FOLLOW_UP_LEAD} "
-    "Reuse it or create a focused ticket with an owner, evidence, and next action. "
-    "Link each ticket from the Goal and cite it in the outcome. "
-    "If there are no actionable follow-ups, record the outcome without creating a ticket."
-)
-GOAL_OUTCOME_GUIDANCE = f"{GOAL_CORRECTION} {GOAL_FOLLOW_UP_GUIDANCE}"
-GOAL_OUTCOME = (
-    "Record the goal outcome and evidence. Follow its saved exploration mode and stop condition. "
-    "If the goal specifies a next Explore time, use its signed scheduling control when available. "
-    "Otherwise record the intended time in the handoff. Preserve the review schedule and deadline."
-)
 
 
 def ticket_document(board, ticket):

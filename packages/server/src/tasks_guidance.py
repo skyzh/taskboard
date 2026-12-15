@@ -5,10 +5,8 @@ from pathlib import Path
 from textwrap import dedent
 
 from taskboard_client.wake_text import (
-    EXPLORE_DEFERRAL_GUIDANCE,
     APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, DIRECT_WORK_REASON, EXECUTION_DELEGATION, FOLLOW_THROUGH,
-    GOAL_CORRECTION, GOAL_FOLLOW_UP_GUIDANCE, GOAL_FOLLOW_UP_LEAD, GOAL_OUTCOME_GUIDANCE,
-    GOAL_OUTCOME, KEEP_EXPLORING_CUE, REVIEW_OUTCOME, SHARED_DRI_BRIEF, SUBAGENT_REPORT,
+    REVIEW_OUTCOME, SHARED_DRI_BRIEF, SUBAGENT_REPORT,
     app_delivery_text, outcome_prompt,
 )
 
@@ -106,7 +104,7 @@ _DEFAULTS = {
         f"{EXECUTION_DELEGATION} {SHARED_DRI_BRIEF} {SUBAGENT_REPORT} {_WORKER_CLOSEOUT} "
         f"{DIRECT_WORK_REASON} "
         "Arrange independent review when the user asks for it or your project requires it. "
-        f"Follow the saved Goal mode. {KEEP_EXPLORING_CUE}"
+        f"Follow the saved Goal mode. {goals.KEEP_EXPLORING_CUE}"
     ),
     "standing-exploration": goals.STANDING_EXPLORATION,
     "standing-start": goals.STANDING_EXPLORATION_START,
@@ -244,7 +242,7 @@ _PROMPTS = {
     GOAL_EXPLORE: {
         "prompt": (
             "Finish higher-priority work in signed Inbox first. Complete the offered Explore occurrence. "
-            f"{GOAL_OUTCOME_GUIDANCE} {outcome_prompt(GOAL_OUTCOME)} {KEEP_EXPLORING_CUE}"
+            f"{goals.GOAL_OUTCOME_GUIDANCE} {outcome_prompt(goals.GOAL_OUTCOME)} {goals.KEEP_EXPLORING_CUE}"
         ),
     },
     GOAL_ADVANCE: {
@@ -261,7 +259,7 @@ _PROMPTS = {
             "Open the offered goal and compare its completion check, deadline, evidence, and remaining work. "
             "During daily review, compare recent decisions and Feedback with delivered behavior. "
             "Trace missed requirements to their sources and assign each gap a check and an owner. "
-            f"{GOAL_OUTCOME_GUIDANCE} "
+            f"{goals.GOAL_OUTCOME_GUIDANCE} "
             "Complete the exact Review with an On track or At risk assessment, reason, and next action. "
             "Name the next owner and link the evidence. Pending Done means an overdue Goal still needs its first Review. "
             "If work remains, record the blocker and next action. If the goal meets its completion check, "
@@ -411,11 +409,24 @@ def guidance_source(name, project, board):
 def missing_goal_guidance(*prompts):
     text = " ".join(prompt["prompt"] for prompt in prompts)
     missing = []
-    if GOAL_CORRECTION not in text:
-        missing.append(GOAL_CORRECTION)
-    if GOAL_FOLLOW_UP_LEAD not in text:
-        missing.append(GOAL_FOLLOW_UP_GUIDANCE)
+    if goals.GOAL_CORRECTION not in text:
+        missing.append(goals.GOAL_CORRECTION)
+    if goals.GOAL_FOLLOW_UP_LEAD not in text:
+        missing.append(goals.GOAL_FOLLOW_UP_GUIDANCE)
     return " ".join(missing)
+
+
+def compose_occurrence_prompts(items):
+    """Share outcome rules only between occurrences of the same Goal."""
+    by_ticket = {}
+    for item in items:
+        prompt = item[f"goal_{item['kind']}_prompt"]
+        if prompt["source"] == "default":
+            prompt["prompt"] = prompt["prompt"].replace(goals.GOAL_OUTCOME_GUIDANCE + " ", "")
+        by_ticket.setdefault(item["ticket"], []).append(prompt)
+    for prompts in by_ticket.values():
+        if guidance := missing_goal_guidance(*prompts):
+            prompts[-1]["prompt"] += "\n\n" + guidance
 
 
 class AgentGuidance:
@@ -517,8 +528,11 @@ class AgentGuidance:
         if name == peer_asks.COMMAND:
             transition = data["transition"].strip().removeprefix("manual-")
             return self[{"create": "peer-create", "result": "peer-result"}.get(transition, "inbox")]
-        if name == "complete-goal-occurrence" and result["occurrence_key"].startswith("explore:"):
-            return f"Recheck signed Inbox for the next eligible item. {EXPLORE_DEFERRAL_GUIDANCE}"
+        if name == "complete-goal-occurrence":
+            instruction = "Recheck signed Inbox for the next eligible item."
+            if result["occurrence_key"].startswith("explore:"):
+                instruction += f" {goals.EXPLORE_DEFERRAL_GUIDANCE}"
+            return instruction
         if name == "my-goals":
             return self["goals-existing" if result["standing_goal"] else "goals-missing"]
         if name in ("my-queue", "unassigned-tasks"):
