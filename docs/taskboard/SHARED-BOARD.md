@@ -1818,8 +1818,9 @@ enrollments separate. Without an expected list the timer skips this check.
 A reporter with no retained sample is missing. A latest sample older than
 two minutes is stale. Fresh idle and unknown readings count as received.
 Check the source project in Stats even if All has data. One investigation
-summarizes missing and stale counts without listing reporters. A healthy
-tick records recovery on an open case. Close it after verifying recovery.
+summarizes missing and stale counts without listing reporters. A tick records
+recovery on an open case only when it sees fresh samples from every affected
+reporter. Changing the selection alone cannot establish recovery. Close it after verifying recovery.
 The same outage stays suppressed until fresh samples return.
 
 Related assignments for the same agent and symptom share one investigation.

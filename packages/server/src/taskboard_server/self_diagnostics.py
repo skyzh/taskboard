@@ -166,22 +166,20 @@ def record_pickups(db, source, task, case, at):
     return True
 
 
-def stats_gap(db, source, saved, now, enrollments, roster):
-    """None means no scoped evidence. Only a healthy reading clears an incident."""
+def stats_health(db, source, saved, now, enrollments, roster):
+    """Only positive evidence for the affected reporters can clear an incident."""
     if not enrollments or not enrollments.get(source):
-        return None
+        return set(), set(), set()
     cfg = saved["settings"]
     rows = runtime.reporter_health(db, enrollments, roster or {}, project=source, principal=saved["by"],
                                    now=now)["reporters"]
     if cfg.get("agent_scope") == "selected":
         rows = [row for row in rows if row["id"] in cfg["selected_agents"]]
     rows = [row for row in rows if not ring1.dri_removed(db, source, row["id"])]
-    if not rows:
-        return None
-    missing = sum(row["last_accepted_at"] is None for row in rows)
-    stale = sum(now - runtime.utc(row["last_accepted_at"]) > runtime.MAX_SAMPLE_AGE
-                for row in rows if row["last_accepted_at"])
-    return f"{missing} missing, {stale} stale out of {len(rows)} enrolled reporters." if missing or stale else ""
+    missing = {row["id"] for row in rows if row["last_accepted_at"] is None}
+    stale = {row["id"] for row in rows if row["last_accepted_at"]
+             and now - runtime.utc(row["last_accepted_at"]) > runtime.MAX_SAMPLE_AGE}
+    return missing, stale, {row["id"] for row in rows} - missing - stale
 
 
 def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
@@ -203,9 +201,10 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
         current.add(event)
         if event not in seen:
             groups.setdefault((owner, reason), []).append((event, label))
-    gap = stats_gap(db, source, saved, now, enrollments, roster)
-    if gap == "":
-        saved.pop("stats_alerted", None)
+    missing, stale, fresh = stats_health(db, source, saved, now, enrollments, roster)
+    gap = missing | stale
+    alerted = set(saved.get("stats_alerted", [])) - fresh
+    pending = gap - alerted
     active = []
     for case in saved["cases"]:
         task = ledger.find_task(db, case["id"])
@@ -218,23 +217,25 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
                 or not ring1.visible(db, actual, saved["by"])
                 or ring1.crosses_private_boundary(db, source, actual)):
             continue
-        if case.get("stats") and gap == "" and not case.get("recovered"):
+        affected = set(case.get("stats", []))
+        pending.difference_update(affected)
+        if affected and affected <= fresh and not case.get("recovered"):
             ledger.record(db, task["id"], "log", "Taskboard", task["state"],
-                          "Stats samples are current again for the monitored reporters.", None, [], at=at)
+                          "Stats samples are current again for the affected reporters.", None, [], at=at)
             case["recovered"] = True
             touched.add(actual)
         if record_pickups(db, source, task, case, at):
             touched.add(actual)
         if (task["state"] == "ready" and task["event_id"] == case["event"]
                 and now - datetime.fromisoformat(task["at"]) >= timedelta(minutes=cfg["ready_minutes"])
-                and (current.intersection(case["events"]) or (case.get("stats") and gap))
+                and (current.intersection(case["events"]) or affected.intersection(gap))
                 and escalate(db, task["id"], actual, at)):
             touched.add(actual)
     saved["cases"] = active
     if not ring1.visible(db, dest, agent) or not profiles.get(db, agent):
         return []
     created = []
-    if gap and not saved.get("stats_alerted") and not any(case.get("stats") for case in active):
+    if pending:
         groups[None, "Stats"] = []
     for (owner, reason), items in groups.items():
         if saved["count"] >= cfg["daily_limit"] or len(active) >= cfg["open_limit"]:
@@ -246,15 +247,15 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
                                step="Check sender coverage, receipt and pickup. Record the cause and verify recovery.")
         if owner is None:
             args.title = f"Investigate missing Stats samples in {source}"
-            args.brief = gap
+            args.brief = f"{len(missing & pending)} missing, {len(stale & pending)} stale in this investigation."
             args.step = "Check reporter coverage and collection. Verify fresh samples in the affected project."
-            saved["stats_alerted"] = True
+            alerted.update(pending)
         number = ledger.create_task_record(db, args, [], context={"diagnostic_project": source}, at=at)
         task = ledger.get_task(db, number)
         active.append({"id": number, "event": task["event_id"], "project": dest,
                        "events": [event for event, _ in items]})
         if owner is None:
-            active[-1]["stats"] = True
+            active[-1]["stats"] = sorted(pending)
         saved["count"] += 1
         seen.update(event for event, _ in items)
         investigator = delivery.status(db, {"agent_id": agent}, can_edit=False, now=now)
@@ -262,6 +263,8 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
             escalate(db, number, dest, at)
         created.append(projects.row_reference(task))
         touched.add(dest)
+    if alerted or "stats_alerted" in saved:
+        saved["stats_alerted"] = sorted(alerted)
     saved["seen"] = sorted(seen & current)
     return created
 

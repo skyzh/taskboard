@@ -71,6 +71,56 @@ class DiagnosticsFixture(service.BackendTestCase):
 class StatsDiagnosticsTest(DiagnosticsFixture):
     monitor_stats = True
 
+    def monitor_pair(self):
+        self.grant_tick_access()
+        with closing(self.f.connect()) as db, write(db):
+            projects.set_owner(db, "T", self.other, True)
+        expected = [{"project": "T", "agent_subject": self.f.provider.people[name]["sub"]}
+                    for name in ("Avery", "Blake")]
+        self.enterContext(patch.dict("os.environ", TASKS_DIAGNOSTIC_ENROLLMENTS=json.dumps(expected)))
+
+    def test_switching_selected_reporter_does_not_suppress_new_outage(self):
+        self.monitor_pair()
+        self.save(agent_scope="selected", selected_agents=[self.agent])
+        self.assertEqual(self.scan(0), ["DEV-1"])
+        for transition in ("start", "done"):
+            self.f.action(self.reader, "advance-task",
+                          {"id": "DEV-1", "transition": transition, "note": "Checked."})
+        self.assertEqual(self.scan(1), [])
+        self.save(agent_scope="selected", selected_agents=[self.other])
+        self.assertEqual(self.scan(2), ["DEV-2"])
+        self.assertEqual(self.scan(3), [])
+
+    def check_recovery_scope(self, *, signed):
+        import tasks_runtime_observations as runtime
+
+        self.monitor_pair()
+        self.save()
+        with closing(self.f.connect()) as db, write(db):
+            runtime.record(db, "T", self.agent, self.time(0), "first", "idle")
+        self.assertEqual(self.scan(0), ["DEV-1"])
+        if signed:
+            self.assertEqual(self.project_tick(), [])
+        else:
+            self.save(agent_scope="selected", selected_agents=[self.agent])
+            self.assertEqual(self.scan(1), [])
+            self.save()
+        self.assertEqual(self.scan(1), [])
+        with closing(self.f.connect()) as db, write(db):
+            number = projects.resolve(db, "DEV-1")
+            logs = "SELECT COUNT(*) FROM events WHERE task_id = ? AND action = 'log'"
+            self.assertEqual(db.execute(logs, (number,)).fetchone()[0], 0)
+            runtime.record(db, "T", self.other, self.time(2), "second", "idle")
+        self.assertEqual(self.scan(2), [])
+        with closing(self.f.connect()) as db:
+            self.assertEqual(db.execute(logs, (number,)).fetchone()[0], 1)
+
+    def test_narrower_selection_cannot_confirm_recovery(self):
+        self.check_recovery_scope(signed=False)
+
+    def test_narrower_web_enrollment_cannot_confirm_timer_recovery(self):
+        self.check_recovery_scope(signed=True)
+
     def test_stats_timer_uses_expected_enrollments_and_recovers_on_idle(self):
         import tasks_runtime_observations as runtime
 
