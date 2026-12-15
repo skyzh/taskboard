@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 15, 00:00–06:00 UTC · Feedback waits.** Update the server, CLI and Raft action descriptions before using [the next Feedback response](INTERFACE-PARITY.md#wait-for-the-next-feedback-response) as a blocker. Ticket owners can check `wait --help` for both Team Ask and Feedback examples. Clients can pass the current `feedback.prompt_id` as `feedback_prompt_id` and verify that the next new reply returns the ticket to Ready. Existing requests, settings and Goal schedules need no changes.
+
 - **December 15, 00:00–06:00 UTC · Release rollback.** Operators must [verify the serving bridge](operators/DATABASE-MIGRATIONS.md) before upgrading an existing 0019 ledger. Check both rollback pairs and keep reporting off. No CLI or settings changes are needed.
 
 - **December 15, 00:00–06:00 UTC · Activity contributions.** Update the CLI to see an explicit [project write refusal](SHARED-BOARD.md#edit-shared-content-and-apply-workflow-permissions) when Raft wraps it as a session error. Verify the note in Activity before considering any retry after an unknown outcome. No grant, server or schedule changes are required.

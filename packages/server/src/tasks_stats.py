@@ -319,7 +319,7 @@ def dri_intervals(db, bounds, first, end, scope, context, totals, by_owner):
                          AND CAST(json_extract({context}, '$.human_wait') AS TEXT) IN ('1', 'true')
                     THEN 'waiting' ELSE state END AS pause_state,
                CASE WHEN state = 'waiting' AND (
-                         json_extract({context}, '$.wait_kind') IN ('automation', 'external', 'ticket-change', 'resource')
+                         json_extract({context}, '$.wait_kind') IN ('automation', 'external', 'ticket-change', 'resource', 'feedback')
                          OR json_extract({context}, '$.blocked_by') IS NOT NULL) THEN NULL
                     ELSE person.kind END AS participant
         FROM relevant JOIN events ON relevant.id = events.id JOIN selected ON selected.id = events.task_id

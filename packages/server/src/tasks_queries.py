@@ -1458,7 +1458,7 @@ class BoardQueries:
             elif row["state"] == "waiting":
                 if blockers:
                     wait_kind = "ticket"
-                elif context.get("wait_kind") in ("agent-override", "automation", "external"):
+                elif context.get("wait_kind") in ("agent-override", "automation", "external", "feedback"):
                     wait_kind = context["wait_kind"]
                 elif row["event_id"] in attention_waits:
                     wait_kind = "attention"
@@ -5143,7 +5143,7 @@ class BoardQueries:
                        json_extract(current.context, '$.external_wait') IS NOT NULL AS external_wait,
                        CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient,
                        CASE WHEN current.state = 'waiting'
-                           AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource')
+                           AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource', 'feedback')
                            AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.event_id > current.event_id)
                            AND (NOT ? OR peer.ledger_key IS NOT NULL OR blocker.id IS NOT NULL)
                            AND (NOT ? OR (
@@ -5166,7 +5166,7 @@ class BoardQueries:
                            AND json_extract(current.context, '$.external_wait.trigger') IS NULL
                            AND json_extract(current.context, '$.external_wait.github') IS NULL
                            AND COALESCE(json_extract(current.context, '$.wait_kind'), '')
-                               NOT IN ('automation', 'ticket-change', 'resource')
+                               NOT IN ('automation', 'ticket-change', 'resource', 'feedback')
                            AND NOT EXISTS (
                                SELECT 1 FROM worker_runs WHERE worker_runs.task_id = current.id AND ({RUNNING})
                            )

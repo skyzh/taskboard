@@ -2738,6 +2738,14 @@ def create_app(
                     require_ring_member(connection, project, recipient)
             if command in ("assign-human", "redirect-decision") or fields.get("human_wait"):
                 require_ring_member(connection, project, args.on)
+            if (prompt_id := getattr(args, "feedback_prompt_id", None)) is not None:
+                import tasks_feedback
+
+                task = ledger.get_work_task(connection, args.id)
+                if task["dri"] != args.by:
+                    raise RequestError("Only the ticket owner can wait for Feedback.", 403)
+                if tasks_feedback.prompt(connection, args.id).get("prompt_id") != prompt_id:
+                    raise RequestError("Read the current open Feedback prompt on this ticket and select it again.", 409)
             if (request_id := getattr(args, "attention_request_id", None)) is not None:
                 task = ledger.get_work_task(connection, args.id)
                 request = connection.execute(f"""
@@ -5880,7 +5888,7 @@ def create_app(
         actor = current_actor(write=True, required=True)
         data = json_body({
             "transition", "note", "on", "blocked_by", "blocked_by_step", "blocked_by_step_label", "prerequisite_ticket",
-            "automation", "attention_request_id", "details", "review_wait",
+            "automation", "attention_request_id", "feedback_prompt_id", "details", "review_wait",
             "recheck_at", "recheck_local", "recheck_time_zone",
             "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "defer_minutes", "standing_pass",
             "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
@@ -10125,7 +10133,15 @@ def create_app(
             raise RequestError("Link an attention request only when waiting without a named dependency.")
         if attention_request is not None and blocked_by is not None:
             raise RequestError("Choose an attention request or a blocking ticket for this wait.")
-        if command == "wait" and on is None and attention_request is None and blocked_by is None:
+        feedback_prompt = (
+            integer(data["feedback_prompt_id"], "feedback_prompt_id")
+            if "feedback_prompt_id" in data else None
+        )
+        if feedback_prompt is not None and (
+            command != "wait" or on is not None or blocked_by is not None or attention_request is not None
+        ):
+            raise RequestError("Choose the Feedback prompt as the only wait target.")
+        if command == "wait" and all(target is None for target in (on, attention_request, blocked_by, feedback_prompt)):
             raise RequestError("Identify who or what can unblock the task.")
         automation = str(data.get("automation", "false")).lower()
         if automation not in ("true", "false"):
@@ -10191,7 +10207,8 @@ def create_app(
             recheck_at=recheck_at,
             force_delivery=force_delivery(data),
             reason=reason, automation=automation == "true", **parking,
-            checklist_step=steps, start_check=started, check=checked, attention_request_id=attention_request,
+            checklist_step=steps, start_check=started, check=checked,
+            attention_request_id=attention_request, feedback_prompt_id=feedback_prompt,
             wake_member=wake_member,
             eta=eta, clear_eta=clear_eta == "true", standing_pass=text(data, "standing_pass", optional=True, maximum=14),
             **activity, **verification,

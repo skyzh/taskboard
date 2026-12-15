@@ -23,10 +23,21 @@ OPEN_FOR_FEEDBACK = f"""tasks.dri <> '' AND tasks.id IN (
 
 def prompt(db, number):
     row = db.execute(
-        f"SELECT context FROM events WHERE task_id = ? AND {PROMPT_CONDITION} ORDER BY id DESC LIMIT 1",
+        f"SELECT id, context FROM events WHERE task_id = ? AND {PROMPT_CONDITION} ORDER BY id DESC LIMIT 1",
         (number,),
     ).fetchone()
-    return ledger.event_context(row)["feedback_prompt"] if row else {"enabled": False, "question": None}
+    if not row:
+        return {"enabled": False, "question": None}
+    settings = ledger.event_context(row)["feedback_prompt"]
+    if settings["enabled"]:
+        settings["prompt_id"] = row["id"]
+    return settings
+
+
+def waiting_for(task, prompt_id):
+    context = ledger.event_context(task)
+    return (task["state"] == "waiting" and context.get("wait_kind") == "feedback"
+            and context["feedback_prompt_id"] == prompt_id)
 
 
 def response(row):
@@ -61,12 +72,25 @@ def configure(db, task, actor, enabled, question, options=()):
     settings = {"enabled": enabled, "question": question}
     if options:
         settings["options"] = options
-    if settings != prompt(db, task["id"]):
-        ledger.record(
+    current = prompt(db, task["id"])
+    prompt_id = current.pop("prompt_id", None)
+    if settings != current:
+        changed = ledger.record(
             db, task["id"], "log", actor, task["state"],
             "Feedback enabled." if enabled else "Feedback disabled.", None, [], {"feedback_prompt": settings},
         )
+        if waiting_for(task, prompt_id):
+            at = ledger.timestamp()
+            event = ledger.record(
+                db, task["id"], "resume", actor, "ready",
+                "The Feedback prompt changed. Review the ticket before waiting again.", None, [],
+                {"previous_event_id": task["event_id"]}, at=at,
+            )
+            notification_log.queue_owned_ready(db, task["id"], event, at)
+        prompt_id = changed
         ledger.bump_revision(db, projects.row_project(task))
+    if enabled:
+        settings["prompt_id"] = prompt_id
     return {"receipt": f"{projects.row_reference(task)} · Feedback settings saved", **settings}
 
 
@@ -121,8 +145,12 @@ def submit(db, task, actor, answer, request_key, base, *, human=False, choice=No
         raise ValueError("Choose a listed Feedback option or write an Other answer.")
     if not options and (choice or other):
         raise ValueError("This Feedback prompt accepts a written answer only.")
-    # Feedback is a record, not evidence that a saved prerequisite was met.
-    becomes_ready = can_return_ready(db, task)
+    # The serialized write and current wait event form the response boundary.
+    # Retries returned above cannot release even a later wait on this same prompt.
+    if ledger.event_context(task).get("wait_kind") == "feedback":
+        becomes_ready = waiting_for(task, settings["prompt_id"])
+    else:
+        becomes_ready = can_return_ready(db, task)
     context = {"ticket_feedback": {"question": settings["question"], "request_digest": digest}}
     if options:
         context["ticket_feedback"].update(options=options, selected_choices=selection, other=other)

@@ -1,8 +1,10 @@
 """Optional feedback uses the signed workflow and the existing ledger."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 from unittest.mock import patch
 from uuid import UUID
 
@@ -196,6 +198,117 @@ class FeedbackTest(service.BackendTestCase):
                 "id": self.ticket, "request_key": "invalid", **reply,
             }, status=status)
         self.assertEqual(self.detail(self.owner)["feedback"]["responses"], [])
+
+    def test_wait_for_feedback_returns_ready_once_for_the_first_new_response(self):
+        self.advance("start")
+        prompt_id = self.configure(self.owner)["prompt_id"]
+        self.assertEqual(self.detail(self.owner)["feedback"]["prompt_id"], prompt_id)
+        prior = self.feedback(self.reader)
+        self.assertIsNone(prior["ready_event_id"])
+        ask = self.board.call(self.owner, f"/api/v1/tasks/{self.ticket}/needs-you", method="POST", json={
+            "kind": "ask", "audience": "team", "reason": "Which sample?", "request_key": "sample",
+        }).json
+        code, _, error = self.board.shared_cli(
+            self.owner, "wait", self.ticket, "Review the next response.", "--feedback-prompt-id", str(prompt_id),
+        )
+        self.assertEqual((code, error), (0, ""))
+        waiting = self.detail(self.owner)["task"]
+        self.assertEqual((waiting["state"], waiting["wait_kind"]), ("waiting", "feedback"))
+        self.board.call(self.reader, f"/api/v1/tasks/{self.ticket}/requests/{ask['id']}/resolve",
+                        method="POST", json={"answer": "Use the short sample."})
+        self.assertEqual(self.feedback(self.reader), prior)
+        self.feedback(self.reader, answer="Changed retry", status=409)
+        self.assertEqual(self.detail(self.owner)["task"]["event_id"], waiting["event_id"])
+
+        # Identical answer text with a fresh key is a distinct submission.
+        first = self.feedback(self.reader, key="first")
+        event = first["feedback"]["id"]
+        self.assertEqual(first["ready_event_id"], event)
+        self.assertEqual(self.feedback(self.reader, key="first"), first)
+        second = self.feedback(self.reader, key="second")
+        self.assertIsNone(second["ready_event_id"])
+        after = self.detail(self.owner)
+        ready = after["task"]
+        self.assertEqual((ready["state"], ready["dri"], ready["event_id"]), ("ready", self.owner_id, event))
+        self.assertEqual(ready["context"]["ticket_feedback"]["previous_event_id"], waiting["event_id"])
+        self.assertEqual(after["feedback"]["responses"], [r["feedback"] for r in (second, first, prior)])
+        activity = self.board.call(self.owner, f"/api/v1/tasks/{self.ticket}/activity").json["items"]
+        self.assertEqual([row["id"] for row in activity if row["action"] == "resume"], [event])
+        inbox = self.action(self.owner, "my-next", query_string={"project": "T"})
+        self.assertEqual((inbox["work"]["key"], inbox["work"]["feedback_event"]), (self.ticket, event))
+
+    def test_concurrent_feedback_submissions_both_survive_one_wait(self):
+        self.advance("start")
+        self.advance("wait", feedback_prompt_id=self.configure(self.owner)["prompt_id"])
+        other, _ = self.board.login(self.app, "Blake")
+        barrier = Barrier(2, timeout=10)
+
+        def submit(client, answer):
+            barrier.wait()
+            return self.feedback(client, answer=answer)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(submit, [self.reader, other], ["Keep the sample.", "Revise it."]))
+        responses = self.detail(self.owner)["feedback"]["responses"]
+        self.assertCountEqual(responses, [r["feedback"] for r in replies])
+        self.assertCountEqual([r["ready_event_id"] for r in replies], [responses[-1]["id"], None])
+
+    def test_feedback_wait_requires_the_owner_and_one_current_prompt(self):
+        agent, _ = self.board.login(self.app, "Blake")
+        self.advance("start")
+        prompt_id = self.configure(self.owner)["prompt_id"]
+        wait = {"id": self.ticket, "transition": "wait", "note": "Check replies.", "feedback_prompt_id": prompt_id}
+        self.action(agent, "advance-task", wait, status=403)
+        self.action(self.owner, "advance-task", {**wait, "attention_request_id": 1}, status=400)
+        self.configure(self.owner, enabled=False)
+        self.action(self.owner, "advance-task", wait, status=409)
+        # Reopening with the same question must not reactivate an old selection.
+        self.assertNotEqual(self.configure(self.owner)["prompt_id"], prompt_id)
+        self.action(self.owner, "advance-task", wait, status=409)
+        self.assertEqual(self.detail(self.owner)["task"]["state"], "in_progress")
+
+    def test_prompt_changes_clear_only_the_current_feedback_wait(self):
+        self.advance("start")
+        prompt_id = self.configure(self.owner)["prompt_id"]
+        self.advance("wait", feedback_prompt_id=prompt_id)
+        self.assertEqual(self.configure(self.owner)["prompt_id"], prompt_id)
+        self.assertEqual(self.detail(self.owner)["task"]["state"], "waiting")
+        updated = self.action(self.owner, "set-ticket-feedback", {
+            "id": self.ticket, "enabled": True, "question": "What should we change?",
+        })
+        self.assertNotEqual(updated["prompt_id"], prompt_id)
+        self.assertEqual(self.detail(self.owner)["task"]["state"], "ready")
+        self.advance("start")
+        self.advance("wait", feedback_prompt_id=updated["prompt_id"])
+        self.configure(self.owner, enabled=False)
+        self.assertEqual(self.detail(self.owner)["task"]["state"], "ready")
+        self.assertEqual(self.detail(self.owner)["feedback"]["responses"], [])
+
+        self.advance("start")
+        self.advance("wait", feedback_prompt_id=self.configure(self.owner)["prompt_id"])
+        blocker = self.action(self.owner, "create-task", {"title": "Prepare sample", "step": "Read."})["key"]
+        self.advance("wait", blocked_by=blocker)
+        blocked = self.detail(self.owner)["task"]["event_id"]
+        self.assertIsNone(self.feedback(self.reader)["ready_event_id"])
+        self.configure(self.owner, enabled=False)
+        self.assertEqual(self.detail(self.owner)["task"]["event_id"], blocked)
+
+    def test_feedback_wait_preserves_goal_schedules(self):
+        self.ticket = self.action(self.owner, "save-goal", {
+            "kind": "standing", "summary": "Review the sample.",
+        })["ticket"]
+        self.action(self.owner, "set-goal-review-time", {"id": self.ticket, "time": "09:00"})
+
+        def schedules():
+            return self.action(self.owner, "goal-outcome", query_string={"ticket": self.ticket})["schedules"]
+
+        before = schedules()
+        self.assertTrue(before)
+        self.advance("start")
+        self.advance("wait", feedback_prompt_id=self.configure(self.owner)["prompt_id"])
+        saved = self.feedback(self.reader)
+        self.assertEqual(saved["ready_event_id"], saved["feedback"]["id"])
+        self.assertEqual(schedules(), before)
 
     def test_completed_ticket_reopens_once_and_keeps_independent_feedback(self):
         self.assertFalse(self.detail(self.portal)["feedback"]["enabled"])

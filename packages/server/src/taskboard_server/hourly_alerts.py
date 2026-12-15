@@ -179,6 +179,8 @@ def _condition(board, project, row, now, settings):
     if context.get("peer_ask_ticket"):
         return _peer(db, project, row)
     kind = context.get("wait_kind")
+    if kind == "feedback":
+        return {"kind": "feedback", "status": "pending"}
     if kind == "ticket-change":
         watch = context.get("ticket_change_wait", {})
         current = None

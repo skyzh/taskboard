@@ -1021,6 +1021,8 @@ def done_wait_activity_guidance(db, blocker):
 
 
 def wait_details(db, task, args):
+    if (prompt_id := getattr(args, "feedback_prompt_id", None)) is not None:
+        return "Feedback", {"wait_kind": "feedback", "feedback_prompt_id": prompt_id}
     if getattr(args, "forced_agent_wait", False):
         return args.on, {"wait_kind": "agent-override", "wait_override_reason": args.force_reason}
     if getattr(args, "reviewed_external_wait", False):
