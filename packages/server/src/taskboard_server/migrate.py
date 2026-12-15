@@ -740,7 +740,7 @@ def schema_report(connection, config, recorded):
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
-        # Bridge release. The serving predecessor must stay on 0019 until it can roll back 0020.
+        # Normal startup and validation must preserve a serving 0019 ledger.
         "target_revision": (recorded if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
                             else ScriptDirectory.from_config(config).get_current_head()),
     }
@@ -781,6 +781,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 prepare(connection.connection.driver_connection)
         with startup_phase(timing, "revision"):
             report = schema_report(connection, config, current)
+            if apply and explicit_upgrade and current == ATTENTION_WAIT_LINKS:
+                report["target_revision"] = RELEASE_WATCHES
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
