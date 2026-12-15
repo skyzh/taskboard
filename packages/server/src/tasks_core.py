@@ -2223,7 +2223,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         for statement in (*tasks_recurring.REVIEW_SCHEMA, *tasks_recurring.RETIREMENT_SCHEMA):
             db.execute(statement)
         db.execute(project_maintenance.SCHEMA)
-    releases.ensure_schema(db)
+    releases.ensure_schema(db, versioned=versioned)
     if not versioned:
         for sql in (merge_queue.CREATE_QUEUE, merge_queue.CREATE_INDEX):
             db.execute(sql)
