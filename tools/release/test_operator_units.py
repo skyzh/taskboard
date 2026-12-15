@@ -38,6 +38,9 @@ class OperatorUnitsTest(unittest.TestCase):
         self.run = Mock(side_effect=self.systemctl)
 
     def systemctl(self, argv, **kwargs):
+        if argv[-1] == "--property=LoadState,NeedDaemonReload,FragmentPath":
+            text = f"LoadState=loaded\nNeedDaemonReload=no\nFragmentPath={self.directory / argv[3]}"
+            return subprocess.CompletedProcess(argv, 0, stdout=text)
         self.assertEqual(argv[:2], ["systemctl", "--user"])
         self.assertTrue(kwargs["check"])
         if argv[2:] == ["daemon-reload"]:
@@ -160,6 +163,19 @@ class OperatorUnitsTest(unittest.TestCase):
 
         self.run.side_effect = shift
         with self.assertRaisesRegex(ReleaseRejected, "deadline"):
+            self.install()
+        units.restore(self.directory, run=self.run)
+        self.assertEqual((self.directory / WATCHER).read_bytes(), self.original)
+        self.assertEqual(self.reloads, 2)
+
+    def test_successful_reload_with_bad_unit_requires_rollback(self):
+        def invalid(argv, **kwargs):
+            if "LoadState" in argv[-1] and self.reloads == 1:
+                return subprocess.CompletedProcess(argv, 0, stdout="LoadState=bad-setting")
+            return self.systemctl(argv, **kwargs)
+
+        self.run.side_effect = invalid
+        with self.assertRaisesRegex(ReleaseRejected, "did not load"):
             self.install()
         units.restore(self.directory, run=self.run)
         self.assertEqual((self.directory / WATCHER).read_bytes(), self.original)

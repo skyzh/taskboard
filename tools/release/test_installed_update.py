@@ -6,10 +6,12 @@ from subprocess import CalledProcessError, CompletedProcess
 import unittest
 from unittest.mock import Mock, patch
 
-from installed_update import InstalledUpdate
+import operator_files
+import operator_units
+import os
 from local_queue import queue_lock
 from notification_worker import checked_worker
-from operator_deploy import checked_main_receipt, receive_checked_main
+from operator_deploy import checked_main_receipt, run_config
 from release_plan import ReleaseRejected, file_hash, release_lock, write_json
 from stage_transfer import stage_transfer
 import test_release_slots as fixture
@@ -43,6 +45,9 @@ class InstalledUpdateTest(unittest.TestCase):
         write_json(self.scopes, {"board_wide": True, "ledger": str(s.layout.database), "scopes": self.roster})
         self.checks = root / "checks"
         self.config = {
+            "operator_uid": os.getuid(), "mount": "/tasks", "unit": "web.service", "suites": [],
+            "slots": s.settings, "current": str(s.layout.current), "releases": str(s.layout.releases),
+            "ledger": str(s.layout.database), "backups": str(s.layout.backups), "lock": str(s.layout.lock),
             "queue": str(root / "queue"), "checks_package": str(self.checks),
             "checks_manifest": s.make_artifact(self.checks, "checks"),
             "notification_worker": {"unit": WORKER, "scope_config": str(self.scopes), "status": str(self.status)},
@@ -77,6 +82,9 @@ class InstalledUpdateTest(unittest.TestCase):
         write_json(self.status, {"pid": 99, "manifest": digest, "enrolled": 17, "active": 17, "scopes": self.roster})
 
     def command(self, args, **kwargs):
+        if args[-1] == "--property=LoadState,NeedDaemonReload,FragmentPath":
+            text = f"LoadState=loaded\nNeedDaemonReload=no\nFragmentPath={self.units / args[3]}"
+            return CompletedProcess(args, 0, stdout=text)
         if args[:3] == ["systemctl", "--user", "daemon-reload"]:
             self.reloads.append((self.units / DEPLOY).read_text())
             if self.fail_reload and len(self.reloads) == 1:
@@ -93,18 +101,22 @@ class InstalledUpdateTest(unittest.TestCase):
         self.restarts.append((digest, self.launcher.read_text(), (self.units / WORKER).read_text()))
         self.set_status("wrong" if self.fail_worker and digest == self.slots.digest else digest)
 
-    def deploy(self):
+    def deploy(self, *, hosted=True):
         s = self.slots
-        update = InstalledUpdate(self.config, s.layout, s.digest, s.base, self.command)
-        healthy = update.wrap(s.smoke)
-        if "notification_worker" in self.config:
-            healthy = checked_worker(healthy, WORKER, self.status, self.scopes, self.restart,
-                                     run=self.command, pause=lambda _: None)
         checks = Mock(return_value=[{"schema_version": 1, "status": "pass", "manifest_sha256": s.digest,
                                      "checks": [{"status": "pass"}]}])
-        with self.archive.open("rb") as source:
-            return receive_checked_main(self.config, s.layout, COMMIT, s.digest, s.base, source, checks,
-                                        self.fail, healthy, slots=s.slots, installed=update)
+        with (
+            self.archive.open("rb") as source,
+            patch("operator_deploy.__file__", str(self.launcher)),
+            patch("operator_deploy.ReleaseSlots", return_value=s.slots),
+            patch("operator_deploy.fixture_verifier", return_value=checks),
+            patch("operator_deploy.mounted_verifier", return_value=s.smoke),
+            patch("operator_deploy.service_restart", return_value=self.restart),
+            patch("operator_deploy.checked_worker",
+                  side_effect=lambda *args, **kw: checked_worker(*args, **kw, pause=lambda _: None)),
+        ):
+            return run_config(self.config, self.fail, run=self.command, checked_main=COMMIT, candidate=s.digest,
+                              base=s.base, source=source, update_installed=hosted)
 
     def test_updated_worker_agrees_with_web_and_receipt_replay_is_inert(self):
         result = self.deploy()
@@ -164,8 +176,12 @@ class InstalledUpdateTest(unittest.TestCase):
             self.deploy()
         switched = self.operator.stat().st_ino
         self.assertNotEqual(switched, self.original)
-        result = self.deploy()
+        with patch.dict(self.config, {"mount": "/other"}), self.assertRaises(ReleaseRejected):
+            self.deploy(hosted=False)
+        result = self.deploy(hosted=False)
         self.assertEqual(result["status"], "released", result)
+        self.assertIsNone(operator_files.pending(self.operator))
+        self.assertIsNone(operator_units.pending(self.units))
         self.assertEqual(self.operator.stat().st_ino, switched)
         self.assertEqual(self.restarts, [(self.slots.digest, "new", "new")])
 
@@ -188,3 +204,21 @@ class InstalledUpdateTest(unittest.TestCase):
             self.assertEqual(self.deploy()["status"], "rejected")
         self.assertFalse(self.reloads or self.restarts)
         self.assertEqual(self.operator.stat().st_ino, self.original)
+
+    def test_fresh_transfer_cannot_enable_installed_updates(self):
+        result = self.deploy(hosted=False)
+        self.assertEqual(result["status"], "released", result)
+        self.assertNotIn("installed_update", result)
+        self.assertEqual(self.operator.stat().st_ino, self.original)
+        self.assertFalse(self.reloads)
+
+    def test_manual_recovery_reverses_failed_worker(self):
+        with patch.object(self, "restart", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.deploy()
+        self.fail_worker = True
+        result = self.deploy(hosted=False)
+        self.assertEqual(result["status"], "rolled_back", result)
+        self.assertEqual(self.reloads, ["new", "new", "old"])
+        self.assertEqual(self.operator.stat().st_ino, self.original)
+        self.assertEqual((self.units / WORKER).read_text(), "old")
+        self.assertEqual(self.restarts[-1], (self.slots.base, "old", "old"))

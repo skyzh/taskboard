@@ -93,8 +93,15 @@ def _deadlines(directory, run):
     return observed
 
 
-def _reload(directory, before, run):
+def _reload(directory, before, changed, run):
     run(["systemctl", "--user", "daemon-reload"], check=True, timeout=30)
+    for name in changed:
+        response = run(["systemctl", "--user", "show", name, "--property=LoadState,NeedDaemonReload,FragmentPath"],
+                       capture_output=True, text=True, check=True, timeout=5)
+        props = dict(line.split("=", 1) for line in response.stdout.splitlines() if "=" in line)
+        if (props.get("LoadState") != "loaded" or props.get("NeedDaemonReload") != "no"
+                or props.get("FragmentPath") != str(directory / name)):
+            raise ReleaseRejected("The user manager did not load the expected installed unit.")
     after = _deadlines(directory, run)
     # A timer firing normally during the reload advances its next deadline.
     for name, old in before.items():
@@ -141,7 +148,7 @@ def install(release: Path, digest: str, directory: Path, units: list[str], *, ru
     for name, text in changes.items():
         _replace(directory / name, text, installed[name]["mode"])
     # On interrupted replay all bytes may already be installed but not loaded.
-    _reload(directory, before, run)
+    _reload(directory, before, _saved(journal)["prior"], run)
     return True
 
 
@@ -155,7 +162,7 @@ def restore(directory: Path, *, run):
         path = directory / name
         if _installed(path) != prior:
             _replace(path, prior["text"], prior["mode"])
-    _reload(directory, saved["deadlines"], run)
+    _reload(directory, saved["deadlines"], saved["prior"], run)
     finish(directory)
 
 
