@@ -922,9 +922,25 @@ its recorded predecessor. Run once with the operator interpreter on the fixture.
 
 ```sh
 "$operator_python" -E -B tools/release/select_fallback.py --config "$fixture_config" \
+  --worker-plan "$private_fixture_plan" \
   --source "$source_commit" "$source_manifest" "$source_port" "$source_unit" "$source_pid" \
   --fallback "$prior_commit" "$prior_manifest" "$prior_port" "$prior_unit" "$prior_pid"
 ```
+
+For this offline prototype, supply an owner-only JSON plan independently
+of the web receipts. Use the worker’s own checked release `directory`,
+`manifest`, `commit`, service `unit`, `pid`, monotonic `start_us` and
+`invocation_id`. Pin the absolute `scope_config` and `status` paths,
+`scope_sha256` of the scope file, expected `enrolled` count and positive
+integer age limits `max_status_seconds` and `max_scope_seconds`. The fixture's
+age limits are test inputs only. Keep the same plan through selection.
+
+The worker check compares the loaded unit pin, process, original receipt,
+manifest, fresh board-wide roster and each journal lock owner. It reads
+lock identities without opening journal contents. A missing plan or
+unverifiable worker blocks selection even when the deploy configuration
+omits automatic worker refresh. This prototype covers active board-wide
+scopes only. It does not change ordinary deployment or restart the sender.
 
 Keep the JSON output private. The hosted queue and release locks cover the
 checks, selector change, current symlink, publication of the predecessor's
@@ -939,6 +955,6 @@ the selector, current path, metadata, both release pins and PIDs, direct and
 routed health and revision, routed release identity and worker. A null check
 means the observation failed. The revision hash indicates board readiness.
 Use the routed release commit and timestamps for build identity. A standby
-may have no public identity until its metadata is published. A worker still
-on the old build requires separate reconciliation even when routing succeeded.
+may have no public identity until its metadata is published. A worker that drifts from
+its independent pin requires reconciliation even when routing succeeded.
 Do not infer restoration or retry from a nonzero exit.

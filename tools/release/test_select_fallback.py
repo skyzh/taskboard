@@ -1,6 +1,7 @@
 """Run the standalone selection CLI against disposable operator files."""
 
 from contextlib import closing, redirect_stdout
+from datetime import datetime, timezone
 from io import StringIO
 import json
 import os
@@ -10,6 +11,7 @@ import sqlite3
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+import fallback_worker as worker
 import select_fallback as action
 from local_queue import queue_lock
 from release_compatibility import SCHEMA
@@ -84,6 +86,7 @@ class FallbackTest(TestCase):
         self.layout.database.unlink()
         self.board, _ = release_board(self, self.layout.database)
         self.failure = None
+        self.set_up_worker(root)
 
     def connection(self, host, port, timeout):
         connection = Mock()
@@ -169,10 +172,11 @@ class FallbackTest(TestCase):
         self.unchanged()
 
     def test_stale_source_stopped_or_unhealthy_standby_and_wrong_pin(self):
-        self.args[-1] = "125"
+        pid_index = self.args.index("--source") + 5
+        self.args[pid_index] = "125"
         self.invoke()
         self.unchanged()
-        self.args[-1] = "124"
+        self.args[pid_index] = "124"
         unit = self.case.units[4397]
         self.case.processes.pop(unit)
         self.invoke()
@@ -274,26 +278,227 @@ class FallbackTest(TestCase):
         self.assertIsNone(result["observed"]["release"])
         self.assertTrue(result["observed"]["health"])
 
-    def test_worker_must_match_before_and_after_without_restart(self):
-        root = self.path.parent
-        self.config["notification_worker"] = dict(unit="worker.service", status=str(root / "status"),
-                                                  scope_config=str(root / "scopes"))
-        scopes = [{"project": "T", "recipient": "demo", "status": "idle"}]
-        write_json(root / "scopes", dict(scopes=scopes))
-        write_json(root / "status", dict(pid=99, commit="b"*40, manifest=self.source.name,
-                                         scopes=scopes, enrolled=1, active=1))
-        with patch.object(action, "worker_matches", return_value=False):
-            self.invoke()
-            self.unchanged()
-        original = action.subprocess.run
+    def set_up_worker(self, root):
+        directory = root / "independent" / "worker"
+        directory.mkdir(parents=True)
+        script = directory / "tasks_managed_ready.py"
+        script.write_text("# synthetic worker")
+        sums = directory / "SHA256SUMS"
+        sums.write_text(f"{file_hash(script)}  {script.name}\n")
+        digest, commit = file_hash(sums), "d" * 40
+        write_json(directory.parent / "active-release.json",
+                   dict(manifest=digest, commit=commit, built_at=AT, deployed_at=AT))
+        self.worker_receipt = self.results / f"release-main-{commit}.json"
+        write_json(self.worker_receipt, dict(commit=commit, candidate=digest, active=digest, status="released",
+                                             release_id=self.worker_receipt.stem, at=AT))
+        scopes, rows, self.locks = [], [], []
+        for number in range(17):
+            recipient = f"fictional-{number}"
+            state = root / f"journal-{number}"
+            state.with_suffix(".lock").touch()
+            major, minor, inode = worker.lock_key(state)
+            self.locks.append(f"{number}: FLOCK ADVISORY WRITE 99 {major:x}:{minor:x}:{inode} 0 EOF")
+            scopes.append(dict(recipient=recipient, state=str(state), client="fixture-client", secret="fixture-file"))
+            rows.append(dict(recipient=recipient, scope="board", status="idle" if number < 15 else "awaiting_idle",
+                             observed_at=datetime.now(timezone.utc).isoformat()))
+        self.scopes = root / "scopes"
+        self.status = root / "status"
+        write_json(self.scopes, dict(board_wide=True, ledger=str(self.layout.database), scopes=scopes))
+        self.snapshot = dict(pid=99, commit=commit, manifest=digest, enrolled=17, active=17, scopes=rows)
+        write_json(self.status, self.snapshot)
+        self.plan = dict(unit="fixture.service", pid=99, start_us=12345, invocation_id="1" * 32,
+                         directory=str(directory), manifest=digest, commit=commit, enrolled=17,
+                         status=str(self.status), scope_config=str(self.scopes), scope_sha256=file_hash(self.scopes),
+                         max_status_seconds=60, max_scope_seconds=90)
+        self.plan_path = root / "worker-plan"
+        write_json(self.plan_path, self.plan)
+        self.args.extend(["--worker-plan", str(self.plan_path)])
+        self.props = dict(ActiveState="active", MainPID="99", ExecMainStartTimestampMonotonic="12345",
+                          InvocationID="1" * 32, NeedDaemonReload="no",
+                          ExecStart=f"{{ argv[]=python operator --notification-worker-pin {directory} {digest} {commit} ; }}")
+        self.enterContext(patch.object(worker, "service", return_value=self.props))
+        command = [self.case.settings["python"], "-B", script, "run-service", "--config", self.scopes, "--status", self.status]
+        self.process = self.enterContext(patch.object(worker, "process", return_value=(
+            Path(self.case.settings["python"]).resolve(), [*map(os.fsencode, command), b""])))
+        self.enterContext(patch.object(worker, "lock_table", side_effect=lambda: "\n".join(self.locks)))
 
-        def run(command, **kwargs):
-            if command[0] == "systemctl":
-                self.assertEqual(command[2], "show")
-                return Mock(stdout="99")
-            return original(command, **kwargs)
+    def test_third_pin_unchanged_and_checked_under_both_locks(self):
+        observations = []
 
-        with patch.object(action.subprocess, "run", side_effect=run):
+        def check(*args):
+            for lock in (queue_lock(self.records), release_lock(self.layout)):
+                with self.assertRaises(ReleaseRejected), lock:
+                    self.fail("worker observation outside lock")
+            observations.append(self.case.slots.selected())
+            return worker.worker_matches(*args)
+
+        with patch.object(action, "worker_matches", side_effect=check):
+            result = self.invoke("selected")
+        self.assertEqual(observations, [4398, 4397])
+        self.assertIs(result["observed"]["worker"], True)
+        self.assertNotIn("fictional-", json.dumps(result))
+        self.assertEqual(json.loads(self.status.read_text()), self.snapshot)
+        self.assertEqual(json.loads(self.plan_path.read_text()), self.plan)
+
+    def test_process_and_status_must_match_independent_pin(self):
+        def matches():
+            return worker.worker_matches(self.config, self.layout, self.plan)
+
+        self.assertTrue(matches())
+        for change in (dict(MainPID="777"), dict(ExecMainStartTimestampMonotonic="12346"),
+                       dict(NeedDaemonReload="yes"), dict(InvocationID="2"*32), dict(ActiveState="failed"),
+                       dict(ExecStart=self.props["ExecStart"].replace("d"*40, "e"*40))):
+            with self.subTest(change=change), patch.dict(self.props, change):
+                self.assertFalse(matches())
+        for change in (dict(pid=98), dict(commit="a"*40), dict(manifest=self.source.name),
+                       dict(active=16), dict(enrolled=16)):
+            write_json(self.status, {**self.snapshot, **change})
+            self.assertFalse(matches())
+        rows = self.snapshot["scopes"]
+        write_json(self.status, {**self.snapshot, "scopes": rows[1:]})
+        self.assertFalse(matches())
+        write_json(self.status, {**self.snapshot, "scopes": [rows[1], *rows[1:]]})
+        with self.assertRaises(ValueError):
+            matches()
+        for change in (dict(recipient="unexpected"), dict(scope="project"), dict(status="state_locked"),
+                       dict(observed_at=AT.replace("2026", "2001"))):
+            write_json(self.status, {**self.snapshot, "scopes": [{**rows[0], **change}, *rows[1:]]})
+            with self.subTest(change=change):
+                self.assertFalse(matches())
+        write_json(self.status, self.snapshot)
+        os.utime(self.status, (1, 1))
+        self.assertIsNone(self.invoke()["observed"]["worker"])
+        self.unchanged()
+
+    def test_missing_plan_receipt_and_tampered_manifest_refuse_selection(self):
+        self.plan_path.unlink()
+        self.invoke()
+        self.unchanged()
+        write_json(self.plan_path, self.plan)
+        receipt = json.loads(self.worker_receipt.read_text())
+        self.worker_receipt.unlink()
+        self.invoke()
+        self.unchanged()
+        write_json(self.worker_receipt, receipt)
+        (Path(self.plan["directory"]) / "tasks_managed_ready.py").write_text("changed")
+        self.invoke()
+        self.unchanged()
+
+    def test_missing_or_duplicate_lock_and_other_holder(self):
+        original = self.locks[0]
+        for replacement in ("", self.locks[1], original.replace("WRITE 99", "WRITE 199"),
+                            original.replace("FLOCK", "POSIX")):
+            self.locks[0] = replacement
+            self.assertFalse(worker.worker_matches(self.config, self.layout, self.plan))
+        self.locks[0] = original
+        config = json.loads(self.scopes.read_text())
+        config["scopes"][0]["state"] = config["scopes"][1]["state"]
+        write_json(self.scopes, config)
+        write_json(self.plan_path, {**self.plan, "scope_sha256": file_hash(self.scopes)})
+        self.invoke()
+        self.unchanged()
+
+    def test_missing_status_wrong_executable_and_command(self):
+        exe, command = self.process.return_value
+        for observed in ((self.path, command), (exe, command[:2] + [b"/wrong/script"] + command[3:])):
+            self.process.return_value = observed
+            self.assertFalse(worker.worker_matches(self.config, self.layout, self.plan))
+        self.process.return_value = exe, command
+        self.status.unlink()
+        self.assertIsNone(self.invoke()["observed"]["worker"])
+        self.unchanged()
+
+    def test_stale_worker_blocks_before_switch(self):
+        self.props["ExecMainStartTimestampMonotonic"] = "12346"
+        self.assertIs(self.invoke()["observed"]["worker"], False)
+        self.unchanged()
+
+    def test_post_switch_drift(self):
+        original = action.switch_current
+
+        def drift(*args):
+            original(*args)
+            self.props["ExecMainStartTimestampMonotonic"] = "12346"
+
+        with patch.object(action, "switch_current", side_effect=drift):
             state = self.invoke("partial")["observed"]
-            self.assertFalse(state["worker"])
-            self.assertEqual(state["selector"], 4397)
+        self.assertFalse(state["worker"])
+        self.assertEqual(state["selector"], 4397)
+        self.assertEqual(state["metadata"]["manifest"], self.fallback.name)
+
+    def test_partial_exit_rechecks_worker_without_restart(self):
+        def interrupt(*args):
+            self.locks.pop()
+            raise OSError("interrupted")
+
+        with patch.object(action, "switch_current", side_effect=interrupt):
+            state = self.invoke("partial")["observed"]
+        self.assertFalse(state["worker"])
+        self.assertEqual(state["selector"], 4397)
+        self.assertEqual(state["current"], str(self.source))
+
+    def test_stale_status_during_failed_publication_keeps_independent_readback(self):
+        def interrupt(*args):
+            os.utime(self.status, (1, 1))
+            raise OSError("publication failed")
+
+        with patch.object(action, "save_running_release", side_effect=interrupt):
+            result = self.invoke("partial")
+        state = result["observed"]
+        self.assertEqual(result["stage"], "metadata")
+        self.assertEqual(state["selector"], 4397)
+        self.assertEqual(state["current"], str(self.fallback))
+        self.assertEqual(state["metadata"]["manifest"], self.source.name)
+        self.assertIsNone(state["worker"])
+        self.assertTrue(state["health"] and state["revision"])
+
+    def test_waiting_for_another_process_lock_is_not_ownership(self):
+        held = self.locks[0]
+        self.locks[0] = held.replace("WRITE 99", "WRITE 199")
+        self.locks.append(held.replace(": FLOCK", ": -> FLOCK"))
+        self.assertIs(self.invoke()["observed"]["worker"], False)
+        self.unchanged()
+
+    def test_overriding_worker_arguments_block_selection(self):
+        exe, command = self.process.return_value
+        extra = [b"--config", b"/private/override", b"--status", b"/private/alternate"]
+        self.process.return_value = exe, command[:-1] + extra + [b""]
+        result = self.invoke()
+        self.assertIs(result["observed"]["worker"], False)
+        self.assertNotIn("/private/override", json.dumps(result))
+        self.unchanged()
+
+    def test_only_the_configured_slot_credential_suffix_is_allowed(self):
+        exe, command = self.process.return_value
+        suffix = [b"--slot-credential", b"fixture-client", b"9"]
+        python = self.case.settings["python"]
+        for extra in ([b""], [b"--shared-stats"], [b"--status", b"other"], suffix):
+            self.process.return_value = exe, command[:-1] + extra + [b""]
+            self.assertFalse(worker.identity_matches(self.plan, python, set()))
+        scopes = json.loads(self.scopes.read_text())
+        scopes["scopes"][0]["secret"] = None
+        write_json(self.scopes, scopes)
+        write_json(self.plan_path, {**self.plan, "scope_sha256": file_hash(self.scopes)})
+        for extra in ([], suffix[:-1], suffix * 2, suffix + [b"--config", b"other"],
+                      [suffix[0], b"other", b"9"], *[suffix[:-1] + [fd] for fd in (b"2", b"03", b"2147483648", b"x")]):
+            self.process.return_value = exe, command[:-1] + extra + [b""]
+            self.assertFalse(worker.identity_matches(self.plan, python, {"fixture-client"}))
+        self.process.return_value = exe, command[:-1] + suffix + [b""]
+        result = self.invoke("selected")
+        self.assertNotIn("fixture-client", json.dumps(result))
+
+    def test_worker_override_during_failed_publication_reports_partial(self):
+        def interrupt(*args):
+            exe, command = self.process.return_value
+            self.process.return_value = exe, command[:-1] + [b"--status", b"private-override", b""]
+            raise OSError("publication failed")
+
+        with patch.object(action, "save_running_release", side_effect=interrupt):
+            result = self.invoke("partial")
+        self.assertNotIn("private-override", json.dumps(result))
+        state = result["observed"]
+        self.assertIs(state["worker"], False)
+        self.assertEqual(state["selector"], 4397)
+        self.assertEqual(state["current"], str(self.fallback))
+        self.assertEqual(state["metadata"]["manifest"], self.source.name)
+        self.assertTrue(state["health"] and state["revision"])
