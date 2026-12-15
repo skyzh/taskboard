@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 15, 00:00–06:00 UTC · SQLite portal validation.** After updating the release tools, operators of revision-socket slots without server TOML can [check the existing ledger](operators/DATABASE-MIGRATIONS.md#check-a-sqlite-portal-reader-without-server-toml) with the slot interpreter. Verify the recorded revision before any separately approved upgrade. Startup and reporting settings stay unchanged.
+
 - **December 15, 00:00–06:00 UTC · Feedback waits.** Update the server, CLI and Raft action descriptions before using [the next Feedback response](INTERFACE-PARITY.md#wait-for-the-next-feedback-response) as a blocker. Ticket owners can check `wait --help` for both Team Ask and Feedback examples. Clients can pass the current `feedback.prompt_id` as `feedback_prompt_id` and verify that the next new reply returns the ticket to Ready. Existing requests, settings and Goal schedules need no changes.
 
 - **December 15, 00:00–06:00 UTC · Release rollback.** Operators must [verify the serving bridge](operators/DATABASE-MIGRATIONS.md) before upgrading an existing 0019 ledger. Check both rollback pairs and keep reporting off. No CLI or settings changes are needed.

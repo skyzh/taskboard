@@ -2277,6 +2277,51 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
         replay_merge_queue_index(self, self.board, restart, self.engine)
 
+    def test_sqlite_portal_operator_without_toml(self):
+        database = self.board.database
+        url = "https://example.test/tasks"
+        tasks_service.prepare(database, url + "/", None, initial_project=("T", "Example"))
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE github_release_watches")
+            stamp(connection, migrations.ATTENTION_WAIT_LINKS)
+        environment = {"TASKS_PUBLIC_URL": url, "TASKS_PORTAL_UPSTREAM_TOKEN": fixture.PORTAL_FIXTURE}
+
+        def run(operation, *extra, path=database, failure=None):
+            output, errors = StringIO(), StringIO()
+            args = ["--db", str(path), "--portal-reader", *extra, operation]
+            with redirect_stdout(output), redirect_stderr(errors):
+                if failure:
+                    with self.assertRaises(SystemExit) as caught:
+                        migrations.main(args)
+                    self.assertNotEqual(caught.exception.code, 0)
+                    self.assertIn(failure, errors.getvalue())
+                    return
+                self.assertEqual(migrations.main(args), 0)
+            return json.loads(output.getvalue())
+
+        with patch.dict(os.environ, environment, clear=True), patch("socket.socket.bind", side_effect=AssertionError):
+            with patch.object(tasks_service, "prepare", side_effect=AssertionError):
+                self.assertEqual(run("check")["recorded_revision"], migrations.ATTENTION_WAIT_LINKS)
+                with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit):
+                    migrations.main(["--postgres", "--portal-reader", "upgrade"])
+                self.assertIn("--config", errors.getvalue())
+                absent = database.with_name("missing.sqlite3")
+                run("upgrade", path=absent, failure="ledger is missing")
+                self.assertFalse(absent.exists())
+                run("upgrade", "--extension", "x", "--extension-scripts", ".", failure="extension")
+                with patch.dict(os.environ, TASKS_SERVER_CONFIG="unexpected.toml"):
+                    run("upgrade", failure="TASKS_SERVER_CONFIG")
+                with patch.dict(os.environ, TASKS_PUBLIC_URL="https://wrong.test/tasks"):
+                    run("upgrade", failure="live_url")
+                with patch.dict(os.environ, TASKS_PORTAL_UPSTREAM_TOKEN=""):
+                    run("upgrade", failure="TASKS_PORTAL_UPSTREAM_TOKEN")
+                with patch.dict("sys.modules", tasks_revision_socket=None):
+                    run("upgrade", failure="WebSocket extra")
+                self.assertFalse(inspect(self.engine).has_table("github_release_watches"))
+            self.assertEqual(run("upgrade")["applied_revision"], RELEASE_WATCHES)
+            self.assertEqual(run("check")["recorded_revision"], RELEASE_WATCHES)
+            self.assertTrue(inspect(self.engine).has_table("github_release_watches"))
+
     def test_sqlite_release_watch_migration(self):
         def restart(**options):
             self.board.provider = fixture.FixtureRaft()
