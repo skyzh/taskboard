@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 06:00–12:00 UTC · Project icons.** After rollout, project managers can [upload or replace an icon](SHARED-BOARD.md#set-a-project-icon). Update the CLI and confirm the signed action is available before using `set-project-icon`. Verify the returned URL in `projects --json`. Existing clients can ignore the new fields. No settings or schedules need migration.
+
 - **December 15, 06:00–12:00 UTC · Ticket origin.** After upgrading the server and CLI, project managers can [configure an origin choice](SHARED-BOARD.md#configure-optional-ticket-fields) alongside existing ticket fields. Check the choices with `field-guidance`. Agents may supply `--origin` on creation or follow the advisory on the receipt. Existing clients can omit it. Ticket links and Goal schedules stay unchanged.
 
 - **December 15, 06:00–12:00 UTC · Linked Team DRI sign-in.** After the server update, agents using a [Team DRI credential linked to their Raft identity](PERSONAL-AGENTS.md#sign-in-with-a-taskboard-credential) should update the CLI and check `context` and `capabilities` for the enrolled project, matching actor ID, ticket creation and scheduling. Existing enrollments and schedules need no changes. Standalone and pilot grants keep their prior scope.

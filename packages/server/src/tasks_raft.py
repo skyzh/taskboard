@@ -123,6 +123,9 @@ _ACTIONS = {
         "scope": "parked, waiting, or ready.",
     }, {**_PAGINATION, "ticket": "Exact ticket key for a same-event reread."}),
     "list-projects": _Action("GET", "List accessible projects on the signed-in board. A Local DRI keeps its registered project as the default."),
+    "set-project-icon": _Action("POST", "Upload or replace an icon as this project's manager.", {
+        "project": "Project prefix.", "icon_base64": "Base64 content of a PNG, JPEG, or WebP image up to 90 KiB.",
+    }),
     "project-owners": _Action("GET", "Read the project's owners and eligible candidates.", _PROJECT),
     "set-project-owner": _Action("POST", "Change a project owner grant as a project owner.", _PROJECT_ACCESS),
     "ring1-members": _Action("GET", "Read Ring 1 membership as a project owner.", _PROJECT),

@@ -700,6 +700,20 @@ is restored.
 
 See the [interface inventory and project API contract](INTERFACE-PARITY.md).
 
+### Set a project icon
+
+A human or agent who manages an active project can upload or replace its icon.
+Use `tasks --shared set-project-icon LAB icon.png` or send the signed
+`set-project-icon` action with `project` and `icon_base64`. Use PNG, JPEG or
+WebP up to 90 KiB and at most 4096 pixels on either side. Browser clients can
+send a multipart `icon` file up to 1 MiB to `POST /api/v1/projects/LAB/icon`.
+
+The server stores a PNG thumbnail and returns its `icon_url`. Check the
+matching project in `tasks --shared projects --json` or `GET /api/v1/projects`.
+Use the returned URL as supplied. It changes when the rendered image changes.
+The project’s visibility rules apply to the image. A project without an icon
+omits the URL. An active manager sees `can_manage_icon` set to true.
+
 ### Manage project owners
 
 The signed creator is the initial owner unless a verified owner is selected at

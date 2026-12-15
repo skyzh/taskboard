@@ -37,7 +37,7 @@ import tasks_rollouts as rollouts
 import tasks_codex_usage
 import tasks_attachments
 from taskboard_server import (
-    attachment_routes, board_watcher_config, hourly_alerts, inbox_preview, notification_plan, public_knowledge,
+    attachment_routes, board_watcher_config, hourly_alerts, inbox_preview, notification_plan, project_icons, public_knowledge,
     report_stage_sample, runtime_stage_sample, shared_asks, team_briefing, unified_inbox,
 )
 import tasks_core as ledger
@@ -166,6 +166,7 @@ PORTAL_TOKEN_HEADER = "HTTP_X_PORTAL_UPSTREAM_TOKEN"
 SAVED_PROFILE_READS = {
     "task", "team_briefing_read", "report_overview", "report_request_log", "raft_action_task", "raft_action_reports-summary",
     "notification_shared_asks", "raft_action_shared-asks", "notification_team_asks", "raft_action_team-asks",
+    "project_icon",
 }
 ADVANCES = frozenset({
     *ledger.PROJECT_WRITER_TRANSITIONS,
@@ -3313,6 +3314,13 @@ def create_app(
         key = actor["ledger_key"]
         return profiles.visible_by_keys(db(), [key], base)[key]
 
+    def signed_image(data, field, *, optional=False):
+        encoded = text(data, field, optional=optional, maximum=122880)
+        try:
+            return b64decode(encoded, validate=True) if encoded else None
+        except (Base64Error, ValueError) as error:
+            raise RequestError("Provide a Base64 encoded image.") from error
+
     def edit_profile(actor, *, role=None, short_role=None, description=None, avatar=None):
         key = actor["ledger_key"]
         if role is None and short_role is None and description is None and avatar is None:
@@ -3749,13 +3757,20 @@ def create_app(
         actor = current_actor(required=True, write=True)
         return create_shared_project(actor, json_body({"prefix", "title", "dri", "visibility"}))
 
+    def project_icon_url(project, digest):
+        return f"{base}/api/v1/projects/{project}/icon/{digest}"
+
     def project_summary(connection, actor, row, *, is_owner):
+        row = dict(row)
+        digest = row.pop("icon_digest")
         prefix = row["prefix"]
         manager = actor is not None and can_manage_project_owners(connection, actor, prefix, is_owner=is_owner)
         manages_stamp = is_owner and not marketplace
         archived = row["archived_at"] is not None
         return {
-            **dict(row), **projects.project_features(prefix),
+            **row, **projects.project_features(prefix),
+            **({"icon_url": project_icon_url(prefix, digest)} if digest else {}),
+            **({"can_manage_icon": True} if is_owner and not archived and actor_key() is not None else {}),
             **({"visibility": "ring1", "can_manage_ring1": manager}
                if ring1.private(connection, prefix) else {}),
             "can_manage_lifecycle": manager,
@@ -3777,12 +3792,13 @@ def create_app(
             default = local["project"]
         scope, bindings = ring1.visibility(connection, "projects.prefix", actor_key())
         state = projects.ARCHIVED_AT_SQL if lifecycle else "NULL"
+        icon = project_icons.DIGEST_SQL if lifecycle else "NULL"
         directory = "projects"
         if lifecycle:
             directory += (f" LEFT JOIN board_settings AS lifecycle ON {projects.lifecycle_key_sql('projects.prefix')}"
                           f" AND {projects.RESTORED_AT_SQL} IS NULL")
         rows = connection.execute(
-            f"""SELECT prefix, title, dri, {state} AS archived_at FROM {directory}
+            f"""SELECT prefix, title, dri, {state} AS archived_at, {icon} AS icon_digest FROM {directory}
                 WHERE {scope} AND {state} IS {"NOT " if archived else ""}NULL
                 ORDER BY prefix <> ?, prefix""",
             (*bindings, default),
@@ -3806,7 +3822,8 @@ def create_app(
     def exact_project_summary(connection, actor, prefix):
         require_visible_project(connection, prefix)
         row = connection.execute(
-            f"""SELECT prefix, title, dri, {projects.ARCHIVED_AT_SQL} AS archived_at FROM projects
+            f"""SELECT prefix, title, dri, {projects.ARCHIVED_AT_SQL} AS archived_at,
+                       {project_icons.DIGEST_SQL} AS icon_digest FROM projects
             LEFT JOIN board_settings AS lifecycle ON {projects.lifecycle_key_sql('projects.prefix')}
                 AND {projects.RESTORED_AT_SQL} IS NULL
             WHERE projects.prefix = ?""", (prefix,),
@@ -3822,6 +3839,43 @@ def create_app(
         project = project_filter({"project": project})
         with tasks_storage.read(db()) as connection:
             return {"project": exact_project_summary(connection, actor, project)}
+
+    def save_project_icon(project, contents):
+        key = actor_key()
+        with tasks_storage.write(db()) as connection:
+            require_visible_project(connection, project)
+            if key is None or not projects.manages(connection, project, key):
+                raise RequestError("Only this project's manager can change its icon.", 403)
+            require_active_project(connection, project)
+            try:
+                digest, changed = project_icons.save(connection, project, contents)
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+            if changed:
+                audit.record(connection, scope="private", actor=key, operation="set-project-icon",
+                             record_type="project", record_id=project, at=ledger.timestamp())
+                ledger.bump_revision(connection, project)
+        return {"project": project, "icon_url": project_icon_url(project, digest)}
+
+    @app.post("/api/v1/projects/<project>/icon")
+    def edit_project_icon(project):
+        current_actor(required=True, write=True)
+        project = project_filter({"project": project})
+        icon = request.files.get("icon")
+        if icon is None:
+            raise RequestError("Choose a project icon to upload.")
+        return save_project_icon(project, icon.stream.read(profiles.MAX_AVATAR_BYTES + 1))
+
+    @app.get("/api/v1/projects/<project>/icon/<digest>")
+    def project_icon(project, digest):
+        current_actor()
+        project = project_filter({"project": project})
+        contents = project_icons.read(db(), project, digest)
+        if contents is None:
+            raise NotFound()
+        response = send_file(BytesIO(contents), mimetype="image/png", etag=digest)
+        response.headers["Cache-Control"] = "private, no-cache"
+        return response
 
     @app.route("/api/v1/projects/<project>/archive", methods=("GET", "POST"))
     @app.post("/api/v1/projects/<project>/restore", endpoint="restore_project")
@@ -10718,6 +10772,10 @@ def create_app(
             return {"project": project, "from": start, "to": end, **result}
         if name == "create-project":
             return create_shared_project(actor, data)
+        if name == "set-project-icon":
+            project = project_filter({"project": text(data, "project", maximum=8)})
+            image = signed_image(data, "icon_base64")
+            return {"receipt": f"{project} · Project icon saved", **save_project_icon(project, image)}
         if name in ("project-owners", "set-project-owner", "ring1-members", "set-ring1-member"):
             project = project_filter({"project": text(data, "project", maximum=8)})
             edit = name.startswith("set-")
@@ -11591,11 +11649,7 @@ def create_app(
             except ValueError as error:
                 raise RequestError(str(error), 404) from error
         if name == "set-profile":
-            encoded = text(data, "photo_base64", optional=True, maximum=122880)
-            try:
-                image = b64decode(encoded, validate=True) if encoded else None
-            except (Base64Error, ValueError) as error:
-                raise RequestError("Provide a Base64 encoded image.") from error
+            image = signed_image(data, "photo_base64", optional=True)
             return edit_profile(actor, role=data.get("role"), short_role=data.get("short_role"),
                                 description=data.get("description"), avatar=image)
         if name == "worker-handoff":
