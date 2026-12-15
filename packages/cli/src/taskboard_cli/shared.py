@@ -642,6 +642,8 @@ def shared_write(board, args, *, context):
                     data["wait_review_key"] = key
             elif args.response_ref:
                 data.update(response_ref=args.response_ref, disposition=args.disposition)
+            elif args.human_request:
+                data["human_request"] = args.human_request
         elif command == "transfer":
             action = "handoff"
             if context.get("handoff_recipient_lookup") is True and not is_stable_person_id(args.dri, None):

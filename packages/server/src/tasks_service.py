@@ -6297,6 +6297,10 @@ def create_app(
             raise RequestError(str(error)) from error
         if measurements is not None and number != watcher_task_id(db()):
             raise RequestError("Use the configured watcher measurement ticket.", 403)
+        if "human_request" in data:
+            if measurements is not None or data.keys() & {"response_ref", "disposition"}:
+                raise RequestError("Record a human request separately from other log actions.")
+            fields["human_request"] = text(data, "human_request", maximum=160)
         if "response_ref" in data or "disposition" in data:
             fields.update(response_ref=text(data, "response_ref", maximum=40),
                           disposition=text(data, "disposition", maximum=12),
@@ -6393,7 +6397,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/activity")
     def task_activity_add(number):
         actor = current_actor(write=True)
-        data = json_body({"note", "details", "label", "url", "response_ref", "disposition",
+        data = json_body({"note", "details", "label", "url", "response_ref", "disposition", "human_request",
                           *TRANSITION_OVERRIDE_FIELDS})
         return record_activity(actor, task_number(number), data)
 
