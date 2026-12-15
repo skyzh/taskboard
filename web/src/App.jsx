@@ -219,7 +219,6 @@ function ReportNavigation({ picker, children }) {
   useLayoutEffect(() => {
     const row = navigation.current
     const header = document.querySelector('.app-header')
-    const project = picker && row.previousElementSibling.querySelector('.project-switcher')
     const style = document.documentElement.style
     function checkPin() {
       const pinned = row.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 1
@@ -234,28 +233,22 @@ function ReportNavigation({ picker, children }) {
     function measure() {
       checkPin()
       style.setProperty('--report-navigation-height', `${row.getBoundingClientRect().height}px`)
-      if (project) {
-        row.style.setProperty('--report-project-width', `${project.getBoundingClientRect().width}px`)
-      }
     }
     measure()
     const resize = new ResizeObserver(measure)
-    for (const element of [header, row, project]) if (element) resize.observe(element)
+    for (const element of [header, row]) if (element) resize.observe(element)
     window.addEventListener('scroll', checkPin, { passive: true })
     return () => {
       window.removeEventListener('scroll', checkPin)
       resize.disconnect()
       style.removeProperty('--report-navigation-height')
     }
-  }, [Boolean(picker)])
+  }, [])
 
-  // Keep one mounted project control through pinning so focus and its popover survive.
-  return <>
+  return <div className="report-navigation" ref={navigation}>
     {picker}
-    <div className="report-navigation" ref={navigation}>
-      {children}
-    </div>
-  </>
+    {children}
+  </div>
 }
 
 function TeamSectionIndex({ scope, headingsReady, counts }) {
@@ -857,9 +850,47 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     media.addEventListener('change', sync)
     return () => media.removeEventListener('change', sync)
   }, [])
-  const headerPicker = phone && projectPicker && !unavailableProjectView
-  const scopeBar = !phone && projectPicker && !unavailableProjectView && (
-    <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
+  const scopeSlot = useRef(null)
+  const restorePickerFocus = useRef(false)
+  const [promoted, setPromoted] = useState(false)
+  const promotePicker = activeTab === 'reports' && !preview && !detailView
+    && Boolean(projectPicker) && !unavailableProjectView && !scopePending && !projectUnavailable
+  useLayoutEffect(() => {
+    const slot = scopeSlot.current
+    if (!promotePicker || !slot) {
+      setPromoted(false)
+      return
+    }
+    function update() {
+      if (document.querySelector('.project-switcher :popover-open')) return
+      const next = slot.getBoundingClientRect().bottom <= appHeader.current.getBoundingClientRect().bottom
+      if (next === promoted) return
+      restorePickerFocus.current = document.activeElement?.matches('.project-switcher .queue-status-trigger')
+      setPromoted(next)
+    }
+    const resize = new ResizeObserver(update)
+    resize.observe(slot)
+    resize.observe(appHeader.current)
+    update()
+    window.addEventListener('scroll', update, { passive: true })
+    slot.ownerDocument.addEventListener('toggle', update, true)
+    return () => {
+      resize.disconnect()
+      window.removeEventListener('scroll', update)
+      slot.ownerDocument.removeEventListener('toggle', update, true)
+    }
+  }, [promotePicker, activeChild, promoted])
+  useLayoutEffect(() => {
+    if (restorePickerFocus.current && promotePicker) {
+      document.querySelector('.project-switcher .queue-status-trigger')?.focus({ preventScroll: true })
+    }
+    restorePickerFocus.current = false
+  }, [promoted, promotePicker])
+  const headerPicker = phone && promotePicker && promoted
+  const scopeBar = projectPicker && !unavailableProjectView && (
+    <div className="project-scope-bar" data-section={activeTab}>
+      {projectPicker}
+    </div>
   )
   const sectionViews = !detailView && <BoardSectionViews reportTabs={preview ? undefined : reportTabs}
     current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
@@ -926,11 +957,16 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           </section> : scopePending ? <ResourceStatus
             resource={lookupPending ? projectLookup : sessionResource.pending ? sessionResource : projectList}
             label={lookupPending ? 'project' : 'projects'} /> : <>
-          {!preview && activeTab === 'reports' && !detailView ? <ReportNavigation picker={scopeBar}>
-            {sectionViews}
-            {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
-              scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
-          </ReportNavigation> : <>{scopeBar}{sectionViews}</>}
+          {!preview && activeTab === 'reports' && !detailView ? <>
+            {scopeBar && <div className="report-project-slot" ref={scopeSlot}>
+              {!promoted && scopeBar}
+            </div>}
+            <ReportNavigation picker={!phone && promoted && scopeBar}>
+              {sectionViews}
+              {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
+                scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
+            </ReportNavigation>
+          </> : <>{scopeBar}{sectionViews}</>}
           {showRequests && !reportsBlocked && <ReportRequests key={'requests:' + teamOverviewScope + ':' + session.data.actor.id}
             page={sharedRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
           {view === 'reports' && !namedReports && assigneeView !== 'watching' && showWelcomeBanner && (hasSession || !boardUnavailable) && (
