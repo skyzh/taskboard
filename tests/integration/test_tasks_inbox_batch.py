@@ -399,6 +399,67 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual([m["ticket"] for m in json.loads(self.history(key)["members"])], [visible["task"]])
         self.assertNotIn(hidden["task"], json.loads(self.wire[0])["summary"])
 
+    def test_recovery_reset_keeps_exact_ready_episode_across_restart(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": event["delivery"]}, {})
+
+        def poll(offset):
+            self.gate.read_status = lambda: "idle"
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            ready = fixture.create()
+        self.assertEqual(poll(0)[0], "accepted")
+        self.assertEqual(poll(300)[0], "accepted")
+        with closing(fixture.service.connect()) as db, write(db):
+            self.assertTrue(app_wake_activity.operator_resume(
+                db, fixture.owner, "T", self.stamp(310), idle_recovery=True,
+            ))
+        self.restart()
+        self.assertEqual(poll(500), ("idle", None))
+        self.assertEqual(len(self.wire), 2)
+        with patch("tasks_core.timestamp", return_value=self.stamp(510)):
+            for transition, fields in (("start", {}), ("park", {"defer_until": self.stamp(1800)}), ("unpark", {})):
+                fixture.board.invoke("advance-task", {
+                    "id": ready["task"], "transition": transition, "note": "Recheck the ticket.", **fields,
+                }, write=True)
+        self.assertEqual(poll(511)[0], "accepted")
+        status, key = poll(810)
+        self.assertEqual(status, "accepted")
+        member, = json.loads(self.history(key)["members"])
+        self.assertEqual(member["ticket"], ready["task"])
+        self.assertNotEqual(member["source_event"], ready["event"])
+        self.assertEqual([json.loads(w)["delivery"] for w in self.wire], ["inbox", "wake", "inbox", "wake"])
+
+    def test_signed_reset_only_recovers_new_ready_member(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": event["delivery"]}, {})
+
+        def poll(offset):
+            self.gate.read_status = lambda: "idle"
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            original = fixture.create()
+        self.assertEqual(poll(0)[0], "accepted")
+        self.assertEqual(poll(300)[0], "accepted")
+        with closing(fixture.service.connect()) as db, write(db):
+            app_wake_activity.signed_recovery(db, fixture.owner, "T", original["event"], self.stamp(310))
+        with patch("tasks_core.timestamp", return_value=self.stamp(320)):
+            fresh = fixture.create()
+        self.assertEqual(poll(320)[0], "accepted")
+        status, key = poll(620)
+        self.assertEqual(status, "accepted")
+        member, = json.loads(self.history(key)["members"])
+        self.assertEqual(member["source_event"], fresh["event"])
+        self.assertEqual(json.loads(self.wire[-1])["delivery"], "wake")
+
     def test_split_recovery_starts_on_first_idle_and_leaves_quiet_ready_available(self):
         fixture = self.fixture
         self.origin = int(self.origin)

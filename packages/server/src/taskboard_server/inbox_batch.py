@@ -146,6 +146,7 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     board = BoardQueries(db, board_name, principal=owner)
     selected, members = [], []
     pending_goal = False
+    recovered = None
     for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at, sender_order=True,
                                  ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order):
         if lane == "quiet" and item.kind == "in_progress":
@@ -199,6 +200,10 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             blocker_completed_again = item.blocker_event is not None and item.blocker_event > item.source_event
             if lane == "recovery":
                 if now - ready_at < ready_recovery_age:
+                    continue
+                if recovered is None:
+                    recovered = app_wake_activity.recovered_ready_keys(db, owner)
+                if item.key in recovered:
                     continue
             elif not blocker_completed_again and not allows_ready(item.source_event):
                 continue
