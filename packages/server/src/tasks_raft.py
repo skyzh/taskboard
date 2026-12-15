@@ -194,6 +194,9 @@ _ACTIONS = {
     "team-asks": _Action("GET", "Read the shared Team ask queue on projects you can see.", optional=_PROJECT | _PAGINATION | {
         "scope": "Use all to read across visible projects. This is the default.",
         "state": "Choose open or history. The default is open.",
+        "agent": "Filter by the sender’s ledger key.",
+        "agent_options": "Use true to include visible senders before filtering and paging.",
+        "sort": "Choose priority, newest or oldest by original ask time.",
         "count": "Use true to include the count of remaining visible rows.",
     }),
     "acknowledge-ask-recheck": _Action("POST", "Acknowledge a due recheck without changing the original ask.", {

@@ -467,6 +467,19 @@ Signed readers can combine personal and Team Questions with `view=unified`,
 `type=question` and `audience=all` on `/api/v1/notifications/inbox`. The
 default on that route remains the personal view.
 
+Both lists accept `agent` (sender ledger key), `sort=priority|newest|oldest`
+and `agent_options=true`. In the browser API, repeat `agent` to include any
+of several senders. Omit it to clear. Options contain `key` and `profile`
+for each visible sender in the selected project, state, type and audience
+before sender filtering or paging. Decisions use the requesting actor and
+watched updates use the event actor. Counts apply to the filtered remainder.
+
+Explicit sorts use `asked_at`, the original request or event time, even in
+History. History keeps its receipt time in `at`. Priority uses the Ask override
+or ticket priority, with newest first for ties. FYIs and watched updates
+rank as Normal. Reset the cursor after changing any filter or sort. Omitting
+`sort` preserves the existing order, including receipt order in History.
+
 Send from a ticket you own using the signed `raise-attention` action or CLI.
 A Team Ask takes a written reply. Add saved choices for a Team Question.
 

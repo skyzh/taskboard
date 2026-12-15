@@ -11,7 +11,7 @@ from tasks_storage import insert_id, write
 
 
 def replay_unified_inbox(case, service, app):
-    avery, _ = service.login(app, "Avery")
+    avery, avery_id = service.login(app, "Avery")
     sam, sam_id = service.login(app, "Sam")
     quinn, _ = service.login(app, "Quinn")
     inbox = "/api/v1/notifications/inbox"
@@ -39,6 +39,12 @@ def replay_unified_inbox(case, service, app):
         whole = page()["items"]
         case.assertEqual({item["type"] for item in whole}, {"question", "fyi", "watched"})
         case.assertEqual(len(whole), len({item["key"] for item in whole}))
+        ordered = page(agent=avery_id, sort="oldest", agent_options="true", track_deadline="true")
+        case.assertEqual([row["key"] for row in ordered["items"]], [row["key"] for row in reversed(whole)])
+        case.assertEqual([option["key"] for option in ordered["agent_options"]], [avery_id])
+        first = ordered["items"][0]
+        following = page(agent=avery_id, sort="oldest", after_kind=first["kind"], after_id=first["id"])
+        case.assertEqual(following["items"], ordered["items"][1:])
         case.assertEqual([row["id"] for row in page(type="question", limit=1)["items"]], [decision])
         case.assertEqual([row["id"] for row in page(type="fyi", limit=1)["items"]], [fyi])
         case.assertEqual([row["id"] for row in page(viewer=quinn)["items"]], [watched])
@@ -90,6 +96,9 @@ def replay_unified_inbox(case, service, app):
         service.call(sam, f"/api/v1/notifications/requests/{fyi}/handled", method="POST")
         service.call(sam, watch, method="POST", json={"watch": False})
         history = {row["type"]: row for row in page(state="history")["items"]}
+        original = page(state="history", sort="priority", agent=avery_id)
+        case.assertEqual({row["type"] for row in original["items"]}, set(history))
+        case.assertTrue(all(row["asked_at"] == "2026-11-30T22:00:00Z" for row in original["items"]))
         case.assertEqual(history["question"]["receipt"]["answer"]["choice"], "CSV")
         case.assertEqual(history["watched"]["receipt"], {"status": "read", "at": first["acknowledged_at"]})
         case.assertEqual(page(event_id=watched)["items"], [history["watched"]])
