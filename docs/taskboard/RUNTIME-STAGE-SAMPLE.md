@@ -42,11 +42,18 @@ Leave `TASKS_REPORT_STAGE_SAMPLE` unset by default. This change does not authori
 
 Only anonymous public GETs to `/api/v1/reports` returning 200 with `summary=true`, `view=active` and exactly one of `project=T` or `scope=all` count. Omit `limit` or use exactly `limit=10`. Other parameters, duplicates, and requests with an already open database are excluded. The cap is 30 per scope (T and All). A full scope stops recording while the other fills. Expect one `TASKBOARD_REPORT_STAGE_SAMPLE` line at both caps, expiry, invalid timing or worker exit. Verify release, slot and stop reason. Treat missing, duplicate, interrupted or invalid results as inconclusive. Check each scope's completeness separately. A full scope with no requests over 100 ms cannot attribute the slow tail.
 
+For a separately authorized diagnostic comparison, use one direct, uncached connection to the pinned worker. Alternate T and All for 30 pairs. Require both checks below before interpreting stage timings.
+
+- Each admitted response carries one `Taskboard-Sample-Ordinal` header with the next decimal number from 1 through 60 and `Cache-Control: no-store`. Reject missing, duplicate or out-of-order numbers. Another reader can consume a position even if the worker finishes with exactly 60 attempts. Keep only the next expected number.
+- Require a single matching terminal with `observation_limit` and complete SQL coverage in both scopes. The worker counts qualifying starts before the scope cap, saturating at 61. This includes failed and unfinished requests. At both caps, any extra attempt produces `extra_attempts`, marks both scopes incomplete and suppresses both percentiles. A clean client sequence alone cannot detect these attempts.
+
+Signed, noncanonical and unarmed responses receive no sample header. The checks cover only the armed worker from qualification through terminal. They do not establish an external cutoff or replace a separate client latency acceptance run. Retain only aggregates.
+
 The request clock starts before authentication. The SQLite clock attaches before the first compatible answer read and spans all render attempts. Check that both `count` and `sql_count` equal 30 in each scope. Only a terminal `observation_limit` with all four counts at 30 includes `p95_ns`. Each value is the 29th smallest of 30 per-request totals for that metric. Different metrics can select different requests.
 
 - `open` measures SQLite connection creation. `execute` includes the first step and connection setup SQL. `fetch` includes row conversion and iteration. These wall times can include waits.
 - `cursor` sums execute and fetch per request. `database` adds open. These clocks overlap the render stages and exclude implicit transaction exit and connection close.
-- `app` ends in the response hook before transmission. Measure first byte and complete response separately at the client. The sample adds no response headers.
+- `app` ends in the response hook before transmission. Measure first byte and complete response separately at the client.
 
 Each histogram uses inclusive upper bounds in milliseconds and a final overflow bucket. Its counts and the leader counts should each total the scope count. Compare the leaders over 100 ms with the whole-app overflow above that boundary. Calls and nanosecond sums include repeated renders and every project in a GET. Owner totals include the embedded cutoff. Activity adds last activity and recent outcomes once, including their batch paths. Residual is app duration less owner, ranking and activity on each request. It includes authorization, setup, hydration, merging and serialization through the response hook. It excludes network time. Never subtract percentiles or infer a cause from residual alone.
 

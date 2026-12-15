@@ -78,13 +78,16 @@ class ReportStageSampleTest(unittest.TestCase):
             list(pool.map(lambda item: self.probe.accept(item, 100_000_000), [same] * 10))
             self.assertEqual(self.probe.scopes["T"]["count"], 1)
             items = [row(key) for key in ("T", "all") for _ in range(50)]
-            list(pool.map(lambda item: self.probe.accept(item, 100_000_001), items))
+            ordinals = list(pool.map(lambda item: self.probe.accept(item, 100_000_001), items))
+        self.assertEqual(sorted(n for n in ordinals if n is not None), list(range(2, 61)))
+        self.assertEqual(self.probe.attempts, 61)
         self.probe.stop()
         data = self.output()
-        self.assertEqual(data["stop_reason"], "observation_limit")
-        self.assertEqual(data["complete"], {"T": True, "all": True})
+        self.assertEqual(data["stop_reason"], "extra_attempts")
+        self.assertEqual(data["complete"], {"T": False, "all": False})
         for key, count in (("T", 29), ("all", 30)):
             scope = data["scopes"][key]
+            self.assertNotIn("p95_ns", scope)
             self.assertEqual(scope["leaders"]["activity"], 30)
             self.assertEqual(scope["over_100_ms_leaders"]["activity"], count)
             self.assertEqual(scope["hist"]["app"][7:9], [30 - count, count])
@@ -135,29 +138,79 @@ class ReportStageSampleTest(unittest.TestCase):
         app = board.app(portal_reader=True, runtime_stage_probe=self.probe)
         client = app.test_client()
         stock = board.app(portal_reader=True).test_client()
-        member, _ = board.login(app, "Avery")
-        board.seed_ticket("PRIVATE", dri="Avery", step="Check.")
+        member, owner = board.login(app, "Avery")
+        ticket = board.seed_ticket("PRIVATE", dri=owner, step="Check.")
+        board.action(member, "advance-task", {"id": ticket, "transition": "start", "note": "Check."})
         path = "/api/v1/reports"
         base = dict(summary="true", view="active", limit="10")
         with patch.object(summary_sql, "factory", side_effect=AssertionError):
-            board.call(member, path, query_string=dict(base, project="T"))
-            board.call(stock, path, query_string=dict(base, project="T"))
+            for reader in (member, stock):
+                response = board.call(reader, path, query_string=dict(base, project="T"))
+                self.assertNotIn("Taskboard-Sample-Ordinal", response.headers)
             board.call(client, path, query_string=dict(base, project=["T", "T"]))
             board.call(client, path, query_string=dict(base, scope="all", limit="20"))
             board.call(client, path, query_string=dict(base, project="T", limit="010"))
             self.assertEqual(self.probe.scopes["T"]["count"], 0)
         for key, args in (("T", dict(base, project="T")), ("all", dict(base, scope="all"))):
             expected = board.call(stock, path, query_string=args)
-            for _ in range(30):
+            self.assertTrue(expected.get_json()["items"])
+            for i in range(30):
                 response = board.call(client, path, query_string=args)
+                ordinal = i + (1 if key == "T" else 31)
+                self.assertEqual(response.headers.getlist("Taskboard-Sample-Ordinal"), [str(ordinal)])
+                self.assertTrue(response.cache_control.no_store)
                 self.assertEqual(expected.get_json(), response.get_json())
                 self.assertRegex(response.headers["Server-Timing"], r"^app;dur=\d+$")
+        after = board.call(client, path, query_string=args)
+        self.assertNotIn("Taskboard-Sample-Ordinal", after.headers)
         result = self.output()
+        self.assertEqual(result["stop_reason"], "observation_limit")
         for key in ("T", "all"):
             scope = result["scopes"][key]
             self.assertEqual(scope["sql_count"], 30)
             self.assertLessEqual(scope["p95_ns"]["database"], scope["p95_ns"]["app"])
             self.assertEqual(set(scope["p95_ns"]), {"open", "execute", "fetch", "cursor", "database", "app"})
+
+    def admit(self, key):
+        timing = self.probe.start(0, key)
+        if timing is not None:
+            timing.calls["owner"] = 1
+            timing.sql = dict(open=1, execute=2, fetch=3)
+            return self.probe.accept(timing, 10)
+
+    def test_failed_qualifying_get_invalidates_a_full_sample(self):
+        board = fixtures.TasksServiceTest()
+        self.addCleanup(board.doCleanups)
+        board.setUp()
+        app = board.app(portal_reader=True, runtime_stage_probe=self.probe)
+        client = app.test_client()
+        board.seed_ticket("PRIVATE", dri="Avery", step="Check.")
+        args = dict(summary="true", view="active", project="T")
+        with patch.object(tasks_service.decision_edits, "authorize_disclosure", return_value=False):
+            failed = board.call(client, "/api/v1/reports", query_string=args, status=503)
+        self.assertNotIn("Taskboard-Sample-Ordinal", failed.headers)
+        for key in ("T", "all"):
+            for _ in range(30):
+                self.admit(key)
+        result = self.output()
+        self.assertEqual(result["stop_reason"], "extra_attempts")
+        self.assertFalse(any(result["complete"].values()))
+        for scope in result["scopes"].values():
+            self.assertNotIn("p95_ns", scope)
+
+    def test_full_scope_arrival_counts_until_both_scopes_close(self):
+        for key in ("T", "all"):
+            for _ in range(30):
+                self.admit(key)
+            if key == "T":
+                self.assertIsNone(self.probe.start(0, key))
+        self.assertEqual(self.output()["stop_reason"], "extra_attempts")
+
+    def test_displacement_can_leave_a_clean_terminal_but_break_client_sequence(self):
+        self.assertEqual(self.admit("all"), 1)
+        observed = [self.admit(key) for key in ("T", "all") * 30]
+        self.assertEqual(observed, [*range(2, 61), None])
+        self.assertTrue(all(self.output()["complete"].values()))
 
     def test_percentiles_use_per_request_sums(self):
         for key in ("T", "all"):
