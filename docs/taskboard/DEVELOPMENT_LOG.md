@@ -6,7 +6,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Ticket sources.** Open Ticket details to follow source links. To change a label, project writers can use [tasks link-reference](SHARED-BOARD.md#attach-a-conversation-to-sources) with the original URL for ordinary web links. Check the updated label in Sources. Existing links, watches, settings and schedules need no changes.
 
-- **December 15, 00:00–06:00 UTC · Reports.** Switch from Ongoing to Tasks inside Reports. The personal Needs you list now disappears there. Open a ticket to answer its own question, then return to Ongoing to see remaining requests.
+- **December 15, 06:00–12:00 UTC · Reports.** Needs you stays visible on Reports → Tasks and remembers its collapsed state. Open a ticket to see only its own questions. Back returns to the list.
 
 ### Independent notification worker during fallback
 

@@ -743,8 +743,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     })
     return () => cancelAnimationFrame(frame)
   }, [reportsBlocked])
-  const showNeedsYou = showRequests && view !== 'team-overview'
-  const sharedRequests = useReportPreview(projectRead, revision, showNeedsYou, session.data?.actor?.id)
+  const sharedRequests = useReportPreview(projectRead, revision, showRequests, session.data?.actor?.id)
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   const updateConnection = useCallback(status => {
     setConnection(previous => ({ ...previous, ...status }))
@@ -900,7 +899,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
           </ReportNavigation> : <>{scopeBar}{sectionViews}</>}
           {showRequests && !reportsBlocked && <ReportRequests key={teamOverviewScope + ':' + session.data.actor.id}
-            page={showNeedsYou ? sharedRequests : {}} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
+            page={sharedRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
           {view === 'reports' && !namedReports && assigneeView !== 'watching' && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
