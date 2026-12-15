@@ -188,3 +188,21 @@ test('a visible recurring run replaces only the redundant parked row for the sam
   assert.equal(timeline([task], [], undefined, now)[0].label, 'Schedule unknown')
   assert.equal(rows({}, { ticket: 'LAB-2954' }).length, 2)
 })
+
+test('a completion dependency follows the next visible run and preserves an independent review', () => {
+  const parked = { key: 'T-3', state: 'parked', context: { readiness: { source_key: 'T-2' }, defer_until: at(8) } }
+  const wait = { key: 'T-4', state: 'waiting', waiting_since: at(-500), wait_trigger: { kind: 'done' }, blockers: { tickets: [{ id: 2 }] } }
+  const run = { ticket: 'T-2', state: 'active', next_at: at(30) }
+  const goal = { ticket: 'T-2', state: 'open', schedules: [run, { ...run, next_at: at(10) }] }
+  const rows = timeline([parked, wait], [goal], {}, now).filter(row => row.kind === 'task')
+  assert.deepEqual(rows.map(row => [row.scheduledParent, row.at, row.waitStart]), [['T-2', at(10), undefined], ['T-2', at(10), undefined]])
+  assert.equal(rows[0].recheckAt, at(8))
+  assert.equal(rows[0].label, 'Review after done')
+  assert.equal(rows[1].recheckAt, undefined)
+  assert.deepEqual(timeline([parked], [], { recurring: [run] }, now).map(row => [row.kind, row.at]), [['schedule', at(30)], ['task', at(30)]])
+  for (const kind of ['unavailable', 'ticket_activity', 'checklist']) {
+    assert.equal(timeline([{ ...wait, wait_trigger: { kind } }], [goal], {}, now)[0].waitStart, Date.parse(at(-500)))
+  }
+  assert.equal(timeline([parked], [], null, now)[0].at, at(8))
+  assert.equal(timeline([wait], [], { recurring: [{ ...run, state: 'paused' }] }, now)[0].scheduledParent, undefined)
+})

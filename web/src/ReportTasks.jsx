@@ -94,7 +94,12 @@ function TimelineRow({ row, project, now }) {
       <Assignee task={owner} compact />
       {waiting ? <span>{waitTarget(item)}</span>
         : task ? <Status state={taskState(item)} /> : <span className="timeline-action">{timelineAction(row)}</span>}
-      {recheck && Number.isFinite(time) && <span className="timeline-action">{label}</span>}
+      {row.scheduledParent ? <span className="timeline-action">
+        {row.scheduledParent} run · {item.state === 'parked' ? 'Review after done' : 'Waiting for completion'}
+      </span> : recheck && Number.isFinite(time) && <span className="timeline-action">{label}</span>}
+      {row.recheckAt && <span>Separate recheck <time dateTime={row.recheckAt}>
+        {row.recheckAt.length === 10 ? formatCalendarDate(row.recheckAt) : formatTimestamp(row.recheckAt)}
+      </time></span>}
     </div>
     <div className="task-row-heading">
       <TaskLink reference={reference} title={history ? item.task_title : item.title} detailHref={href} />

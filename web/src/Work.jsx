@@ -470,8 +470,8 @@ function ticketProperties({ task, goal, goal_health: goalHealth, recurrence, rec
   return [
     deferUntil ? [goal ? 'Explore after' : deferLabel, <Timestamp at={deferUntil} />] :
       reviewDate && ['Review date', <time dateTime={reviewDate}>{reviewDate}</time>],
-    state === 'parked' && readiness?.source_key && ['Review after',
-      <TaskLink id={readiness.source_id} reference={readiness.source_key} />],
+    state === 'parked' && readiness?.source_key && ['Review after done',
+      <><TaskLink id={readiness.source_id} reference={readiness.source_key} />. An accepted squash or explicit deferral also prompts review. Work does not restart automatically.</>],
     nextRun && ['Next run', <Timestamp at={nextRun} />],
     nextReview && ['Next Review', <Timestamp at={nextReview} />],
     (reviewSchedule || reviewTime) && ['Review schedule', <GoalReviewCadence schedule={reviewSchedule} reviewTime={reviewTime} />],
