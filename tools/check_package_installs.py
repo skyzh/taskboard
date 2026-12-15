@@ -159,6 +159,18 @@ tasks_service.prepare(Path(sys.argv[1]), "https://fixture.invalid/tasks/", None,
                       initial_project=("T", "Taskboard"), require_initial=True)
 """, database], cwd=directory, environment=environment)
     assert rows(database) == original
+    # Exercise the scheduled service from the installed wheel without Raft or timers.
+    run([server / "python", "-I", "-c", """
+from pathlib import Path
+import sys
+from taskboard_server.scheduled_work import ownership, tick
+from taskboard_server.managed_ready_service import command
+
+ledger = Path(sys.argv[1])
+with ownership(ledger):
+    tick(ledger, "2030-04-01T17:00:00Z")
+    tick(ledger, "2030-04-01T17:00:30Z", deferrals_only=True)
+""", database], cwd=directory, environment=environment)
     checked = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
                   environment=environment, capture_output=True, text=True)
     assert json.loads(checked.stdout)["recorded_revision"] == "0022_wake_audit"

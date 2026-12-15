@@ -1033,6 +1033,9 @@ Taskboard.
 
 ##### Run the SQLite deferral timer
 
+For a board-wide SQLite sender, [run scheduled work with delivery](../../tools/release/README.md#run-scheduled-work-with-delivery).
+Use the separate timer below only for a legacy installation or rollback.
+
 For a shared SQLite deployment using a systemd user manager, the operator can
 install the [deferral service](../../tools/release/systemd/taskboard-deferral-tick.service)
 and [timer](../../tools/release/systemd/taskboard-deferral-tick.timer). It checks
@@ -1434,6 +1437,9 @@ uv run --frozen python -B -m unittest -v test_tasks_recurring
 
 ### Run the SQLite recurring timer
 
+For a board-wide SQLite sender, [run scheduled work with delivery](../../tools/release/README.md#run-scheduled-work-with-delivery).
+Use the separate timer below only for a legacy installation or rollback.
+
 On a shared SQLite board with the [deferral timer](#run-the-sqlite-deferral-timer),
 the same systemd user manager can run the separate
 [recurring service](../../tools/release/systemd/taskboard-recurring-tick.service)
@@ -1818,8 +1824,9 @@ destination investigator and human escalation are separate choices.
 
 The ordinary board-wide recurring tick checks for Ready work without pickup
 after 10 minutes and In progress work without a recent update after 30 minutes.
-It runs independently of the notification sender. A deferral-only timer does
-not run diagnostics. Check the recurring timer separately if no tickets appear.
+The shared service runs it independently of network delivery. A deferral-only
+tick skips diagnostics. Check the full job receipt or the legacy recurring timer
+if no tickets appear.
 An accepted notification alone does not establish pickup.
 
 Enabled diagnostics also check Stats automatically for enrolled reporters in

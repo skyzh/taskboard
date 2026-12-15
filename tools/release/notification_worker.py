@@ -1,5 +1,6 @@
 """Launch the enrolled worker from the serving slot or an exact retained artifact."""
 
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -11,7 +12,7 @@ import sys
 from tempfile import TemporaryFile
 import time
 
-from queue_provenance import GIT_COMMIT, SHA256
+from queue_provenance import GIT_COMMIT, SHA256, event_time
 from release_plan import ReleaseRejected, SlotCommandFailed, verify_manifest
 from release_slots import ReleaseSlots, read_process_environment
 from tasks_release_info import release_info
@@ -48,6 +49,54 @@ def _slot_credential(layout, settings, keys, *, run, read_environment):
     return client, values[secret_key]
 
 
+def schedule_args(config, layout):
+    """Bind the opt-in jobs to the same checked deployment as the sender."""
+    if "notification_worker" not in config:
+        return ()
+    worker = config["notification_worker"]
+    if (not isinstance(worker, dict)
+            or worker.keys() - {"scheduled_work", "stats_transfer"} != {"unit", "status", "scope_config"}
+            or worker["unit"] == config.get("unit") or type(worker.get("scheduled_work", False)) is not bool):
+        raise ValueError("Configure the separate checked notification unit and its private status file.")
+    if not worker.get("scheduled_work"):
+        if "stats_transfer" in worker:
+            raise ValueError("Enable scheduled work before configuring a Stats transfer.")
+        return ()
+    path = Path(worker["scope_config"])
+    if not path.is_absolute() or not Path(worker["status"]).is_absolute():
+        raise ValueError("Use absolute scheduled worker paths.")
+    scope = _private_json(path)
+    ledger = Path(scope["ledger"])
+    if scope.get("board_wide") is not True or not ledger.is_absolute() or ledger.resolve(strict=True) != layout.database:
+        raise ValueError("Scheduled work requires the board-wide sender on the serving ledger.")
+    if "stats_transfer" not in worker:
+        return ("--scheduled-work",)
+    transfer = worker["stats_transfer"]
+    if (not isinstance(transfer, list) or len(transfer) != 2
+            or not all(isinstance(path, str) and Path(path).is_absolute() for path in transfer)
+            or Path(transfer[1]) != layout.lock):
+        raise ValueError("Use absolute paths for the Stats assignment and configured deployment lock.")
+    return ("--scheduled-work", "--shared-stats", "--stats-transfer", *transfer)
+
+
+def schedule_matches(data, schedule):
+    if not schedule:
+        return "scheduled_work" not in data
+    # Releases hold the exclusive lock, so a Stats write cannot gate startup.
+    if ("--shared-stats" in schedule) != ("stats" in data):
+        return False
+    # A full tick also releases deferrals. Do not wait for the next half-minute
+    # on restart, but reject an explicit failure or a stalled scheduler.
+    try:
+        jobs = data["scheduled_work"]
+        full = jobs["full"]
+        slot = datetime.fromisoformat(event_time({"at": full["slot"]}))
+        return (full["status"] == "completed" and jobs["deferrals"]["status"] in ("starting", "completed")
+                and 0 <= (datetime.now(timezone.utc) - slot).total_seconds() <= 90)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def exec_notification_worker(config, layout, scope_config, status, *, worker_pin=None, exec_worker=os.execv,
                              run=subprocess.run, read_environment=read_process_environment):
     python = config.get("slots", {}).get("python", config.get("python", sys.executable))
@@ -64,6 +113,11 @@ def exec_notification_worker(config, layout, scope_config, status, *, worker_pin
             raise ReleaseRejected("The staged worker release metadata does not match the checked commit.")
     command = [python, "-B", str(release / entrypoint), "run-service",
                "--config", str(scope_config), "--status", str(status)]
+    if schedule := schedule_args(config, layout):
+        worker = config["notification_worker"]
+        if Path(scope_config) != Path(worker["scope_config"]) or Path(status) != Path(worker["status"]):
+            raise ValueError("Launch scheduled work with the configured scope and status paths.")
+        command.extend(schedule)
     if "notification_slot_credential" not in config:
         exec_worker(python, command)
         return
@@ -96,11 +150,11 @@ def _roster(scopes, *, board_wide=False):
     return identities
 
 
-def _matches(path, expected, pid, enrollment, *, board_wide=False):
+def _matches(path, expected, pid, enrollment, *, board_wide=False, schedule=()):
     try:
         data = _private_json(path)
         scopes = data["scopes"]
-        if (data["manifest"] != expected or data["pid"] != pid
+        if (data["manifest"] != expected or data["pid"] != pid or not schedule_matches(data, schedule)
                 or data["enrolled"] != len(enrollment) or _roster(scopes, board_wide=board_wide) != enrollment
                 or any((scope.get("scope") == "board") != board_wide for scope in scopes)):
             return False
@@ -110,7 +164,8 @@ def _matches(path, expected, pid, enrollment, *, board_wide=False):
         return False
 
 
-def checked_worker(healthy, unit, status, scope_config, restart, *, run=subprocess.run, pause=time.sleep):
+def checked_worker(healthy, unit, status, scope_config, restart, *, schedule=(), run=subprocess.run,
+                   pause=time.sleep):
     path = Path(status)
     scope_config = Path(scope_config)
     if not path.is_absolute() or not scope_config.is_absolute():
@@ -125,7 +180,8 @@ def checked_worker(healthy, unit, status, scope_config, restart, *, run=subproce
         result = run(["systemctl", "--user", "show", "--value", "--property=MainPID", unit],
                      capture_output=True, text=True, check=True, timeout=5)
         pid = int(result.stdout.strip())
-        return pid > 0 and _matches(path, expected, pid, enrollment, board_wide=board_wide)
+        return pid > 0 and _matches(path, expected, pid, enrollment, board_wide=board_wide,
+                                    schedule=schedule)
 
     def checked(expected):
         if not healthy(expected):

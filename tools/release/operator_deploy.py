@@ -16,7 +16,7 @@ import time
 from uuid import uuid4
 
 from local_queue import checked_results, drain_queue, elapsed_ms, fixture_verifier, queue_lock, write_json
-from notification_worker import checked_worker, exec_notification_worker
+from notification_worker import checked_worker, exec_notification_worker, schedule_args
 from publish_receipt import publish_outcome, release_event, signed_in_service
 from queue_provenance import GIT_COMMIT, ticket_number
 from release_plan import (
@@ -319,11 +319,10 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
                                slots=slots)
     if "notification_worker" in config:
         worker = config["notification_worker"]
-        if (not isinstance(worker, dict) or worker.keys() != {"unit", "status", "scope_config"}
-                or worker["unit"] == config["unit"]):
-            raise ValueError("Configure the separate checked notification unit and its private status file.")
+        schedule = schedule_args(config, layout)
         worker_restart = service_restart(worker["unit"], run)
-        healthy = checked_worker(healthy, worker["unit"], worker["status"], worker["scope_config"], worker_restart, run=run)
+        healthy = checked_worker(healthy, worker["unit"], worker["status"], worker["scope_config"], worker_restart,
+                                 schedule=schedule, run=run)
     if checked_main is not None:
         return receive_checked_main(config, layout, checked_main, candidate, base, source, verify, restart, healthy,
                                     slots=slots, attempt=attempt, preflight=preflight)

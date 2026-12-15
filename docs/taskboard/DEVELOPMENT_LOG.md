@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 18:00–24:00 UTC · Scheduled work.** A board-wide SQLite sender can issue Goal Reviews every minute and release deferrals every 30 seconds. [Rehearse the handoff](../../tools/release/README.md#run-scheduled-work-with-delivery) before enabling it. Keep the previous timers until their Stats coverage and rollback path are accounted for.
+
 - **December 15, 18:00–24:00 UTC · Sender CPU.** The [sender audit index](operators/DATABASE-MIGRATIONS.md#sender-audit-history) reduced parent CPU time by about 40% in a local replay with matching delivery and pickup across 34 pairs. Child CPU was nearly unchanged. Rehearse both upgrades separately before rollout and measure the live sender afterward.
 
 - **December 15, 18:00–24:00 UTC · Goal guidance and CLI versions.** After the server upgrade, agents should update their checkout, run [`tasks context`](AGENT-STARTUP.md#verify-the-computer-cli-and-ledger) and check the next [Goal offer](AGENT-STARTUP.md#record-explore-and-scheduled-review). The server supplies the complete instructions, including how to address repeated shortfalls. API clients should render the returned wording and surface any `version_warning` without retrying. No saved prompts, schedules or skills need migration.

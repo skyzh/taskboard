@@ -234,7 +234,7 @@ def _backlog_settings(db, project):
 
 
 def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build,
-               timing=None, *, legacy_private_stalled=False, schedule=None):
+               timing=None, *, legacy_private_stalled=False, schedule=None, scheduled_work=None):
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
     scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
     failure_reason = "journal_setup_failed"
@@ -288,6 +288,10 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 last_enrollment = None
                 next_readback = 0
                 while not stop.is_set():
+                    if scheduled_work:
+                        scheduled_work.before_delivery()
+                        if stop.is_set():
+                            break
                     with timing.poll() if timing is not None else nullcontext():
                         try:
                             if counts:
@@ -398,7 +402,8 @@ def _read_slot_credential(scopes, credential):
     return _read_token(_token_fd(credential[1]))
 
 
-def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, transport=http_json, stats=None):
+def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, transport=http_json,
+          stats=None, scheduled_work=None):
     timing_recipient = os.environ.get("TASKBOARD_SENDER_TIMING_RECIPIENT")
     timed_scope = None
     if timing_recipient:
@@ -446,12 +451,17 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             "pid": os.getpid(), "manifest": manifest, "commit": read_build(),
             "enrolled": len(rows), "active": sum(row["status"] not in _NON_RUNNING for row in rows),
             "scopes": rows,
+            **({"scheduled_work": scheduled_work.snapshot()} if scheduled_work else {}),
             **({"stats": latest_stats} if latest_stats else {}),
             **({"scheduler_counts": counts.snapshot()} if counts else {}),
         })
 
     snapshot()
-    with ThreadPoolExecutor(max_workers=len(scopes) + int(stats is not None)) as pool:
+    workers = len(scopes) + int(stats is not None) + int(scheduled_work is not None)
+    with ThreadPoolExecutor(max_workers=workers) as pool, ExitStack() as cleanup:
+        cleanup.callback(stop.set)
+        if scheduled_work:
+            pool.submit(scheduled_work.run, stop)
         # Every scope uses this service's Raft context. Verify it once while
         # keeping recipient resolution, grant checks and Idle polling per scope.
         try:
@@ -473,19 +483,18 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
                             transport, slot_secret, read_build,
                             PollTiming() if scope is timed_scope else None,
                             legacy_private_stalled=timed_scope is not None,
-                            schedule=schedule if scope.board_wide else None)
+                            schedule=schedule if scope.board_wide else None, scheduled_work=scheduled_work)
             if stats:
                 pool.submit(stats, ledger, server, stop, report_stats)
-        try:
-            while not stop.wait(1):
-                snapshot()
-        finally:
-            stop.set()
+        while not stop.wait(1):
+            snapshot()
     path.unlink(missing_ok=True)
 
 
 def command(argv, *, stats=None, release=None):
     parser = _Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--scheduled-work", action="store_true",
+                        help="Issue due board work each minute and release deferrals every 30 seconds.")
     parser.add_argument("--shared-stats", action="store_true",
                         help="Preview enrolled Stats in this process. Writes require --stats-transfer.")
     parser.add_argument("--stats-transfer", nargs=2, type=Path, metavar=("ASSIGNMENT", "RELEASE_LOCK"),
@@ -514,8 +523,17 @@ def command(argv, *, stats=None, release=None):
         lock_path = args.status.with_name(args.status.name + ".lock")
         with os.fdopen(os.open(lock_path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "rb") as lock:
             flock(lock, LOCK_EX | LOCK_NB)
-            serve(args.status, release or Path(__file__).resolve().parents[4], ledger, server, slug,
-                  scopes, stop, slot_secret, stats=stats)
+            with ExitStack() as stack:
+                scheduled_work = None
+                if args.scheduled_work:
+                    from taskboard_server.scheduled_work import ScheduledWork, ownership
+
+                    if not scopes[0].board_wide:
+                        raise ValueError("Scheduled work requires the server-wide sender.")
+                    stack.enter_context(ownership(ledger))
+                    scheduled_work = ScheduledWork(ledger)
+                serve(args.status, release or Path(__file__).resolve().parents[4], ledger, server, slug,
+                      scopes, stop, slot_secret, stats=stats, scheduled_work=scheduled_work)
     except (OSError, ValueError, TypeError, AttributeError):
         parser.exit(1, "Managed notification service could not start.\n")
     finally:
