@@ -3,7 +3,7 @@
 from argparse import Namespace
 from base64 import b64decode
 from binascii import Error as Base64Error
-from contextlib import closing, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from functools import cache, partial
 from hashlib import sha256
@@ -14,10 +14,12 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import sqlite3
 import stat
-from threading import Lock
+from tempfile import TemporaryDirectory
+from threading import Lock, current_thread, main_thread
 from time import perf_counter_ns
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from uuid import UUID
@@ -539,6 +541,30 @@ def import_assignee(database, owner, record, image):
             ledger.bump_revision(db)
 
 
+def preview_snapshot(source, directory):
+    """Pin one committed read view, including WAL frames, before copying pages."""
+    if not source.is_file():
+        raise ValueError("Select an existing SQLite ledger for local preview.")
+    snapshot = Path(directory) / "preview.sqlite3"
+
+    def check_step(status, remaining, total):
+        # Connection.backup otherwise retries a busy database indefinitely.
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise ValueError("The ledger is busy. Retry local preview later.")
+
+    with closing(tasks_storage.open_sqlite(source, write_existing=False)) as reader:
+        reader.execute("BEGIN")
+        if not all(tasks_storage.has_table(reader, table) for table in ("tasks", "events")):
+            raise ValueError("Select an initialized SQLite ledger for local preview.")
+        with closing(sqlite3.connect(snapshot)) as copy:
+            reader.backup(copy, pages=128, progress=check_step)
+            if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or copy.execute(
+                "PRAGMA foreign_key_check"
+            ).fetchone():
+                raise ValueError("The local preview snapshot failed SQLite validation.")
+    return snapshot
+
+
 def create_app(
     database, *,
     public_url,
@@ -980,7 +1006,7 @@ def create_app(
         return prepare_board(postgres_dsn)
     if postgres_runtime is not None:
         postgres_runtime.initialize(prepare_board, app.logger)
-    elif not marketplace:
+    elif not marketplace and not local_readonly:
         prepare_board(postgres_dsn)
 
     def override_feedback(code, message, override, *, field=None):
@@ -12103,6 +12129,16 @@ def create_app(
             return app_entry(environ, start_response)
 
         app.wsgi_app = portal_entry
+    if local_readonly:
+        # Keep the directory alive across requests, including WebSocket reads.
+        preview = TemporaryDirectory(prefix="taskboard-preview-")
+        try:
+            path = preview_snapshot(path, preview.name)
+            prepare_board(None)
+            app.extensions["local_preview"] = preview
+        except BaseException:
+            preview.cleanup()
+            raise
     return app
 
 
@@ -12190,12 +12226,19 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
         from taskboard_server.postgres_runtime import PostgresRuntime
 
         postgres_runtime = PostgresRuntime(postgres_dsn)
-    with (closing(postgres_runtime) if postgres_runtime is not None else nullcontext(),
+    with (ExitStack() as shutdown,
+          closing(postgres_runtime) if postgres_runtime is not None else nullcontext(),
           socket.socket(family) if schema_operation is None else nullcontext() as listener):
         if listener is not None:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((host, port))
         github, project_extensions = github_settings(os.environ, raft_sign_in=bool(config), marketplace=marketplace)
+        if local_readonly and current_thread() is main_thread():
+            def terminate(signum, frame):
+                raise SystemExit(128 + signum)
+
+            previous = signal.signal(signal.SIGTERM, terminate)
+            shutdown.callback(signal.signal, signal.SIGTERM, previous)
         app = create_app(
             database, public_url=url, raft_config=config, oidc_config=oidc_config, postgres_dsn=postgres_dsn,
             postgres_runtime=postgres_runtime, local_readonly=local_readonly, portal_reader=portal_reader,
@@ -12254,6 +12297,8 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             schema_startup=schema_startup,
             schema_operation=schema_operation,
         )
+        if local_readonly:
+            shutdown.callback(app.extensions["local_preview"].cleanup)
         if schema_operation is not None:
             return app
         if witness is not None:
