@@ -154,7 +154,7 @@ export function fitHistory(list, resize = false, heldRow) {
   let top = list.getBoundingClientRect().top + window.scrollY + anchor.offsetTop
   const target = window.innerHeight * 0.58
   for (const row of history) {
-    if (row.offsetTop >= anchor.offsetTop) break
+    if (row === history[history.length - 1] || row.offsetTop >= anchor.offsetTop) break
     if (row.contains(document.activeElement)) continue
     if (top <= target) {
       // Keep a resize decision across refreshes until the hidden row fits comfortably.
@@ -210,14 +210,16 @@ class TimelineList extends React.Component {
     }
   }
 
-  componentDidUpdate(_props, _state, { positions, focus, waitToggle }) {
+  componentDidUpdate(previous, _state, { positions, focus, waitToggle }) {
     // When a refresh removes the disclosure, keep the keyboard at the group.
     if (waitToggle && !this.list.current.querySelector('.timeline-waits button')) {
       const list = this.list.current
       const target = list.querySelector('[data-wait]:not([inert]) .task-row-heading a') || list.querySelector('#timeline-now')
       target.focus()
     }
-    this.fit()
+    // A status message or a changing preview above the list must not evict
+    // and restore the same outcomes while a refresh is in flight.
+    if (previous.historyKeys !== this.props.historyKeys || previous.hasWork !== this.props.hasWork) this.fit()
     if (focus && focus === document.activeElement) {
       const { top, bottom } = focus.getBoundingClientRect()
       const edge = visibleTop()
@@ -343,6 +345,8 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const rowKey = ({ kind, item, label, parkedKey }) => parkedKey ? pair.tasks.get(parkedKey)
     : kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
+  const hasWork = rows.some(row => row.kind !== 'history')
+  const historyKeys = rows.filter(row => row.kind === 'history').map(row => row.item.id).join(',')
   const pivot = rows.findIndex(row => row.time >= now)
   const entries = rows.map(row => <TimelineRow key={rowKey(row)} row={row} project={project} now={now} />)
   const tail = rows.findIndex(row => row.staleWait)
@@ -376,7 +380,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     <ResourceStatus resource={history} label="outcomes" />
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
     <ActivityRotation enabled={rows.some(row => row.item.activity_marks?.length > 3)}>
-      {rows.length > 0 && <TimelineList onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
+      {rows.length > 0 && <TimelineList hasWork={hasWork} historyKeys={historyKeys} onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
     </ActivityRotation>
   </section>
 }

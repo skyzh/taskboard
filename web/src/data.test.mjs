@@ -169,6 +169,33 @@ test('revision socket refreshes on change, confirms a quiet stream and falls bac
   }
 })
 
+test('Ongoing checks on a slightly early timer tick without overlapping a slow request', async t => {
+  const host = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
+  let tick
+  let now = 0
+  let requests = 0
+  t.mock.method(Date, 'now', () => now)
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true })
+  globalThis.window = Object.assign(new EventTarget(), {
+    setInterval(callback, delay) { tick = callback; assert.equal(delay, 10_000); return 1 },
+    clearInterval() {},
+  })
+  globalThis.fetch = async () => Response.json({ revision: String(++requests) })
+  const watcher = watchBoardRevision(() => {}, undefined, { interval: 10_000 })
+  t.after(() => { watcher.stop(); Object.assign(globalThis, host) })
+  await new Promise(setImmediate)
+  now = 9998
+  const pending = tick()
+  assert.equal(requests, 2)
+  now = 20000
+  await tick()
+  assert.equal(requests, 2)
+  await pending
+  now = 30000
+  await tick()
+  assert.equal(requests, 3)
+})
+
 test('slower revision polling pauses in hidden or unfocused documents and resumes without replaying missed polls', async t => {
   const host = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
   t.after(() => Object.assign(globalThis, host))
@@ -219,10 +246,10 @@ test('slower revision polling pauses in hidden or unfocused documents and resume
     assert.equal(polls, 3)
     now += 20_000
     await tick()
-    assert.equal(polls, 3)
+    assert.equal(polls, 4)
     now += 40_000
     await tick()
-    assert.equal(polls, 4)
+    assert.equal(polls, 5)
   } finally {
     watcher.stop()
   }
