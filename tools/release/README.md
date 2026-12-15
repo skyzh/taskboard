@@ -1007,6 +1007,8 @@ four fields:
   (`{}`). Ordinary feeds never consult a pilot window.
 
 Both hosts must have the same enrollments, installation and roster.
+Each pair must resolve to an eligible owner on the ledger before either
+host can claim a minute. A stale host leaves the slot for its healthy peer.
 Start only the chosen collector. Verify one claim, one directory read and
 one row per expected pair in the first full minute. Compare the signed
 project and All views with their permitted rosters. All ordinary rows share

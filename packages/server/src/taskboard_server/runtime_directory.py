@@ -261,6 +261,15 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
             if sender:
                 raise DirectoryError("Missing or incompatible shared Stats plan") from None
             # Missing or invalid opt-in must never interrupt ordinary operator coverage.
+        else:
+            if not pilot:
+                # A stale host must leave this minute available to the healthy peer.
+                expected = {(project, subject) for project, subjects in stock.items() for subject in subjects}
+                with tasks_storage.read(db):
+                    eligible = {(project, subject) for project, subject, _ in
+                                _enrolled_owners(db, stock, roster, server)}
+                if eligible != expected:
+                    raise _OrdinaryPlanError("Ordinary Stats roster does not match the ledger")
         _claim_scan(root, server, slot)
     if window is not None:
         _open_window(clock(), window)

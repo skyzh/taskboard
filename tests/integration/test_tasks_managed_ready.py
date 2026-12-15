@@ -527,10 +527,18 @@ class ManagedSenderTest(unittest.TestCase):
                     sender(**changed)
             with patch.dict(os.environ, settings):
                 self.assertEqual(operator()["status"], "directory_failed")
+            roster = json.loads(env["TASKS_PROJECT_ROSTER"])
+            del roster[subjects[-1]]
+            stale = {**env, "TASKS_PROJECT_ROSTER": json.dumps(roster)}
+            with patch.dict(os.environ, stale):
+                self.assertEqual(operator()["status"], "directory_failed")
             scan.assert_not_called()
             self.assertEqual(sender()["counts"]["recorded"], 16)
             self.assertEqual(operator()["status"], "already_claimed")
             at = at.replace(minute=1)
+            with self.assertRaises(directory.DirectoryError):
+                sender(environ=stale)
+            self.assertEqual(scan.call_count, 1)
             self.assertEqual(operator()["counts"]["recorded"], 16)
             self.assertEqual(sender()["status"], "already_claimed")
             at = at.replace(minute=2)
