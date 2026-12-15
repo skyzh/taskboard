@@ -43,7 +43,7 @@ export default function ParkingForm({ task, onChanged }) {
       <summary>{parked ? (savedReturnPath ? 'Edit parking' : 'Add a return path') : 'Park work'}</summary>
       <form className="ownership-form" onSubmit={submit} data-reload-blocked={mutation.blocked || dirty}>
         <p>Choose when to revisit this work. If someone or another ticket must act first, use Waiting on.</p>
-        {savedDependency && <p>Review after <TaskLink id={savedDependency.source_id} reference={savedDependency.source_key} /> changes.</p>}
+        {savedDependency && <p>Review after done <TaskLink id={savedDependency.source_id} reference={savedDependency.source_key} />.</p>}
         <label>Return to Inbox
           <select value={mode} onChange={event => setMode(event.target.value)} disabled={mutation.blocked}>
             {savedReturnPath && <option value="keep">Keep current return path</option>}

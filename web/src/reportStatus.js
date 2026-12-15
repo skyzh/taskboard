@@ -4,6 +4,13 @@ function timedRow(item, kind, label, at, schedule) {
     owner: kind === 'task' ? item.dri : kind === 'history' ? item.actor : item.owner }
 }
 
+export function completionParent(task) {
+  if (task.state === 'parked') return task.context?.readiness?.source_key
+  if (task.state !== 'waiting' || task.wait_trigger?.kind !== 'done') return
+  const source = task.blockers?.tickets?.[0]
+  return source?.key || (source?.id ? 'T-' + source.id : undefined)
+}
+
 export function timeline(tasks, goals, schedules, now, outcomes = []) {
   const rows = outcomes.slice(0, 10).map(event =>
     timedRow(event, 'history', event.action === 'done' ? 'Done' : 'Decided', event.at))
@@ -35,7 +42,7 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
         rows.push({ ...timedRow(task, 'task', 'Waiting', task.waiting_since), time: now,
           waitStart: Number.isFinite(start) ? start : Infinity })
       } else {
-        const label = task.state === 'waiting' ? 'Recheck' : timed ? 'Recheck once'
+        const label = task.state === 'waiting' ? 'Recheck' : completionParent(task) ? 'Review after done' : timed ? 'Recheck once'
           : task.context?.readiness ? 'On change' : schedules ? 'No recheck' : 'Schedule unknown'
         rows.push(timedRow(task, 'task', label, at))
       }
@@ -56,13 +63,30 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
     if (parked.has(run)) row.parkedKey = run.ticket
     rows.push(row)
   }
+  // A parent run is a chance to review the dependency, never a release time.
+  const byTicket = new Map()
+  for (const row of rows) {
+    if (!['schedule', 'goal'].includes(row.kind) || !row.item.ticket) continue
+    if (row.time < (byTicket.get(row.item.ticket)?.time ?? Infinity)) byTicket.set(row.item.ticket, row)
+  }
+  for (const row of rows) {
+    if (row.kind !== 'task') continue
+    const parent = completionParent(row.item)
+    const run = byTicket.get(parent)
+    if (!run) continue
+    if (row.waitStart == null && Number.isFinite(row.time) && row.time !== run.time) row.recheckAt = row.at
+    delete row.waitStart
+    row.scheduledParent = parent
+    row.time = run.time
+    row.at = run.at
+  }
   const rank = row => row.waitStart != null ? 3 : row.kind !== 'task' ? 0
     : row.item.state === 'ready' ? 2 : row.item.state === 'human_review' ? 1 : 0
   rows.sort((a, b) => {
     if (a.waitStart != null && b.waitStart != null) {
       return a.waitStart - b.waitStart || String(a.item.key).localeCompare(b.item.key, 'en', { numeric: true })
     }
-    return a.time - b.time || rank(a) - rank(b)
+    return a.time - b.time || rank(a) - rank(b) || Number(!!a.scheduledParent) - Number(!!b.scheduledParent)
   })
   return rows
 }
