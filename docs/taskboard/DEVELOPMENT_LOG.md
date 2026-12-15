@@ -30,7 +30,7 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Ongoing timeline
 
-- **December 15, 06:00–12:00 UTC · Reports navigation and refresh.** Scroll Reports → Tasks to bring status links alongside the report tabs. Scroll either group sideways to reach more links. Ongoing, Tasks and Team check for changes every ten seconds while focused. Other Reports tabs check once a minute.
+- **December 15, 06:00–12:00 UTC · Reports navigation and refresh.** Scroll Reports → Tasks to bring status links alongside the report tabs. Scroll either group sideways to reach more links. Ongoing, Tasks and Team check for changes every ten seconds while focused. Other Reports tabs check once a minute. On phones, use Project beside the site title to switch projects while scrolling.
 
 - **December 15, 00:00–06:00 UTC · Reports.** On a wide screen, check that Ongoing aligns with the report tabs and filters in a project and in All projects. Narrow layouts keep the same spacing.
 
