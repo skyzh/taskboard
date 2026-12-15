@@ -305,10 +305,31 @@ test('Ongoing distinguishes past decisions, pending handoffs and Ready work at N
       return {}
     },
   })
+  assert.match(markup, /data-done="true">Done<\/span>/)
+  assert.doesNotMatch(markup, /data-done="true">Decided/)
   assert.match(markup, /activity-mark done.*activity-mark assign-human.*data-priority="high".*activity-mark decide.*Reported.*id="timeline-now".*Ready .*5m ago.*Now/s)
   assert.match(markup, /timeline-dot" role="img" aria-label="In progress".*Started.*Checkpoint.*Tag added.*Reported/s)
   assert.match(markup, /data-state="ready"><span class="activity-mark timeline-dot" role="img" aria-label="Ready"/)
   assert.doesNotMatch(markup, /New progress|<small>Due<\/small>/)
+})
+
+test('Ongoing links the visible blocker without exposing a restricted prerequisite', () => {
+  const at = new Date().toISOString()
+  const items = ['done', 'unavailable'].map((kind, index) => ({
+    id: index + 1, title: 'Wait', state: 'waiting', at, waiting_since: at,
+    wait_trigger: { kind, source: { id: 40 + index, key: 'LAB-' + (10 + index) } },
+  }))
+  const markup = render('#reports?view=home', {
+    readResource(path) {
+      if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+      return {}
+    },
+    readPages: path => path === '/tasks' ? { data: { items } } : {},
+  })
+  assert.match(markup, /Blocked by <a [^>]*href="[^"]*LAB-10[^"]*">LAB-10<\/a>/)
+  assert.match(markup, /Prerequisite unavailable/)
+  assert.doesNotMatch(markup, /LAB-11/)
 })
 
 test('Ongoing only labels waits that need a disclosure', () => {
