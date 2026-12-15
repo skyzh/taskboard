@@ -35,6 +35,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Reports.** Choose Impact map or Wait time in Settings → Appearance → Blockers view. Compare affected tickets with those ready on completion, or see when each wait started and when the ticket last changed. The browser remembers the choice. With Sort by Attention, each group shows affected tickets, overdue reviews and the longest current wait. Planned holds rank last.
 
+- **December 15, 06:00–12:00 UTC · Attention scores.** Each blocker earns one point plus one for each lower-ranked group in the current view. Ties share a score and planned holds rank below other groups. Changing the sort preserves the scores. Inbox and priority are unchanged.
+
 ### Worker ledger migration
 
 - **December 15, 00:00–06:00 UTC · Worker assignments.** Disposable SQLite and PostgreSQL replays preserved both complete worker layouts and review links across upgrade, rollback, retry and fallback. The portal now accepts the verified 15-field predecessor during explicit upgrade preflight. Ordinary validation stays strict. Hosted checks and independent review are pending. See [worker migration guidance](operators/DATABASE-MIGRATIONS.md#preserve-worker-assignments).

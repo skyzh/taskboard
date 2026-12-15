@@ -35,3 +35,13 @@ test('shared prerequisites affect one ticket without independently releasing it'
   assert.equal(movesOnDone(direct, prerequisites), true)
   assert.equal(movesOnDone(legacy, prerequisites), false)
 })
+
+test('attention scores count groups strictly below, including planned holds, independently of sort', () => {
+  const group = (age, wait, planned_hold = false) => ({ affected_count: 1, overdue_review_count: 0,
+    current_wait_seconds: wait, planned_hold, tickets: [{ age_seconds: age }] })
+  const groups = [group(3, 10), group(1, 20), group(4, 20), group(7, 100, true)]
+  assert.deepEqual(orderedBlockers(groups, 'attention').map(row => row.score), [3, 3, 2, 1])
+  assert.deepEqual(orderedBlockers(groups, 'age_seconds').map(row => row.score), [3, 2, 3, 1])
+  assert.equal(orderedBlockers([groups[0]], 'attention')[0].score, 1)
+  assert.equal(groups[0].score, undefined)
+})

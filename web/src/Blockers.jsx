@@ -40,7 +40,8 @@ function BlockerGroup({ group, project, impact, timeline, attention }) {
         <strong>{released} ready on completion</strong>}
     </div>
     <div className="blocker-impact">
-      {attention && <strong>{group.planned_hold ? 'Planned hold · ranked last' : 'Attention'}</strong>}
+      <strong>Attention {group.score}</strong>
+      {group.planned_hold && <span>Planned hold · ranked last</span>}
       <span>{count} affected {count === 1 ? 'ticket' : 'tickets'}</span>
       {(group.overdue_review_count > 0 || attention) && <span className={group.overdue_review_count ? 'blocker-overdue' : undefined}>
         {group.overdue_review_count} overdue {group.overdue_review_count === 1 ? 'review' : 'reviews'}
@@ -95,6 +96,7 @@ export default function Blockers({ project, revision, view }) {
         <p>{sort === 'attention'
         ? 'Most affected tickets first, then overdue reviews and longest current wait. This order does not change ticket priority.'
         : 'Groups with the longest individual duration come first. Total waiting includes time waiting or assigned to a human.'} Planned holds appear last.</p>
+        <p>Attention scores start at 1. Add one point for each blocker ranked lower in this view by affected tickets, overdue reviews, then longest current wait. Planned holds rank below other blockers. Ties share a score. Changing the sort keeps the same scores.</p>
       </details>
       {timeline && <>
         <p>Bars show current waits. Ticks mark last activity.</p>
