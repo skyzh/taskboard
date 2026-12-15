@@ -470,6 +470,36 @@ class SharedConnectionTest(unittest.TestCase):
                 self.assertEqual(explanation in str(failure.exception), status == "http-403")
                 invoke.assert_called_once()
 
+    def test_activity_write_denial_requires_exact_action_and_body(self):
+        board = SharedBoard("fixture-board")
+        reason = "You need project write access to add Activity to this record."
+        body = {"error": reason, "feedback": [{"code": "FORBIDDEN", "level": "error", "message": reason}]}
+        prefix = "service session was rejected or expired (HTTP 403)"
+        for action, domain, payload, denied in (
+            ("record-activity", "integration_action", body, True),
+            ("record-activity", None, {"error": reason}, True),
+            ("record-activity", "integration_action_transport", body, False),
+            ("record-activity", "integration_session_transport", body, False),
+            ("record-activity", None, None, False),
+            ("record-activity", None, {"error": "private text"}, False),
+            ("record-activity", None, {**body, "code": "OTHER"}, False),
+            ("advance-task", None, body, False),
+        ):
+            message = prefix + ("; response body: " + json.dumps(payload) if payload else "")
+            failure = {"message": message, "fault_domain": domain, "code": "INTEGRATION_INVOKE_FAILED"}
+            result = subprocess.CompletedProcess([], 1, "", json.dumps({"ok": False, "error": failure}))
+            with self.subTest(action=action, domain=domain, payload=payload), patch(
+                "taskboard_client.connection.subprocess.run", return_value=result,
+            ) as invoke:
+                with self.assertRaises(RuntimeError) as caught:
+                    board.invoke(action, {"id": "T-1", "note": "private text"}, write=True)
+                text = str(caught.exception)
+                self.assertNotIn("private text", text)
+                self.assertEqual("Shared write outcome unknown" in text, not denied)
+                self.assertEqual(reason in text, denied)
+                self.assertEqual("HTTP 403" in text, denied)
+                invoke.assert_called_once()
+
     def test_attention_owner_denial_requires_verified_action_response(self):
         board = SharedBoard("fixture-board")
         explanation = "Only the task owner can raise an attention request."

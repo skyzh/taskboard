@@ -29,6 +29,7 @@ PARK_ADVISORY_RESPONSE = re.compile(
 CHANNEL_MANAGER_RESPONSE = "service action answered HTTP 403 MANAGER_ONLY:\n"
 EXTENSION_MANAGER_EXPLANATION = "Only this project's manager can read its extension health."
 ATTENTION_OWNER_DENIAL = "Only the task owner can raise an attention request."
+ACTIVITY_WRITE_DENIAL = "You need project write access to add Activity to this record."
 SESSION_REJECTED_403 = "service session was rejected or expired (HTTP 403)"
 SESSION_HANDOFF_FAILED = "INTEGRATION_SESSION_HANDOFF_FAILED"
 HANDOFF_BINDING_RESPONSE = re.compile(
@@ -435,12 +436,15 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
     if code == SESSION_HANDOFF_FAILED and HANDOFF_BINDING_RESPONSE.fullmatch(str(carrier_message).strip()):
         return RAFT_BINDING_GUIDANCE, 403, "raft-client-binding", []
     header, _, embedded_body = str(carrier_message).partition("; response body: ")
-    if (write and action == "raise-attention" and carrier_response
+    if (write and action in ("raise-attention", "record-activity") and carrier_response
             and domain in (None, "integration_action") and header.strip() == SESSION_REJECTED_403):
         # A session rejection alone does not establish the outcome of a write.
-        denial = {"error": ATTENTION_OWNER_DENIAL}
-        feedback = [{"code": "FORBIDDEN", "level": "error", "message": ATTENTION_OWNER_DENIAL}]
+        explanation = ACTIVITY_WRITE_DENIAL if action == "record-activity" else ATTENTION_OWNER_DENIAL
+        denial = {"error": explanation}
+        feedback = [{"code": "FORBIDDEN", "level": "error", "message": explanation}]
         if reply_json(embedded_body) in (denial, {**denial, "feedback": feedback}):
+            if action == "record-activity":
+                return ACTIVITY_WRITE_DENIAL, 403, None, []
             return "Ask the task owner to send the Question or FYI.", 403, None, []
     if (not write and action == "project-extension-health" and carrier_response
             and domain in (None, "integration_action") and header.strip() == SESSION_REJECTED_403

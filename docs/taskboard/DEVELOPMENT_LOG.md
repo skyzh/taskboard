@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 00:00–06:00 UTC · Release rollback.** Operators must [verify the serving bridge](operators/DATABASE-MIGRATIONS.md) before upgrading an existing 0019 ledger. Check both rollback pairs and keep reporting off. No CLI or settings changes are needed.
 
+- **December 15, 00:00–06:00 UTC · Activity contributions.** Update the CLI to see an explicit [project write refusal](SHARED-BOARD.md#edit-shared-content-and-apply-workflow-permissions) when Raft wraps it as a session error. Verify the note in Activity before considering any retry after an unknown outcome. No grant, server or schedule changes are required.
+
 - **December 14, 18:00–24:00 UTC · Question waits.** After updating the server, ticket owners can [link a wait to an open Question](INTERFACE-PARITY.md#read-and-answer-team-asks). Check that the ticket shows Waiting and returns to Ready when the linked Question is answered. Refresh CLI help and Raft action descriptions. Existing IDs, settings, Goal schedules and API payloads stay valid.
 
 - **December 14, 18:00–24:00 UTC · Deleted Activity.** Update the CLI if `./tasks --shared show` fails on a ticket with [a deleted record](SHARED-BOARD.md#remove-an-activity-record). Run it again on the same ticket and check for “This record was deleted” alongside the remaining Activity. No server, settings, Goal schedule or API changes are required.

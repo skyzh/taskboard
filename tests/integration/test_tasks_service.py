@@ -8629,6 +8629,22 @@ class TasksServiceTest(BackendTestCase):
             self.assertIn("Independent count verified.", [event["note"] for event in summary])
         self.assertEqual(self.call(viewer, f"/api/v1/activity/{events[0]['id']}").get_json(), events[0])
 
+    def test_peer_activity_override_does_not_grant_project_write_access(self):
+        app = self.app(portal_reader=True, project_roster={self.provider.people["Avery"]["sub"]: "Avery"})
+        owner, _ = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        self.action(owner, "create-task", {"title": "Review the run", "step": "Check the result."})
+        note = {"id": "T-1", "note": "Checked the independent result."}
+        before = self.action(owner, "task-activity", query_string={"id": "T-1"})["items"]
+        reason = "You need project write access to add Activity to this record."
+        for extra in ({}, {"force": True, "force_reason": "I verified the independent result."}):
+            response = self.action(peer, "record-activity", {**note, **extra}, status=403)
+            self.assertEqual(response, {"error": reason, "feedback": [
+                {"code": "FORBIDDEN", "level": "error", "message": reason},
+            ]})
+        self.assertEqual(self.action(owner, "task-activity", query_string={"id": "T-1"})["items"], before)
+        self.action(owner, "record-activity", note)
+
     def test_ticket_activity_append_uses_signed_in_author_without_advancing_ticket(self):
         app = self.app(portal_reader=True)
         owner, owner_id = self.login(app, "Avery")
