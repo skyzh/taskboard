@@ -6,11 +6,10 @@
 
 <!-- Name the surfaces, governing product decisions, applicable feedback tickets and results for this revision. For record views, report which actions a signed-in writer can reach on populated data and the regression check for prohibited edits. Explain any gaps or why no case applies. Keep restricted evidence on the authorized board. -->
 
-### Frontend critique
+### Frontend checks
 
-<!-- For every frontend PR, complete this before opening. Remove this section for non-frontend work. Use only public-safe summaries and links. -->
+<!-- Remove for non-frontend work. Share only public-safe evidence. -->
 
-- Candidate revision, route, representative data and interactions tested
-- Headless Playwright browsers, phone and desktop widths, and capture references
-- What you saw in the images compared with the approved design or previous UI
-- Findings, fixes and fresh captures after changes, or what matched and why, including visual parity for invisible changes
+- Candidate revision, components, routes, fixtures and states changed
+- Phone and desktop Playwright results, browsers, widths and interactions
+- For reported visual bugs or risky navigation, link the screenshot comparison and verified fixes before approval. Otherwise list changed states for daily visual review.

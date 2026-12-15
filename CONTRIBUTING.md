@@ -28,13 +28,13 @@ For changes to loading or refresh feedback, record the result of each applicable
 
 ### Critique the rendered interface
 
-Before opening **every frontend PR**, run headless Playwright against the candidate build. Use representative fictional records and exercise the affected interactions at phone and desktop widths. Capture the initial view and the states reached, including applicable keyboard and refresh cases.
+Before opening every frontend PR, run headless Playwright against the candidate with representative fictional data at phone and desktop widths. Exercise affected interactions, including applicable keyboard and refresh cases. Record the revision, changed components, routes, states, browser, widths and results in the [PR template](.github/pull_request_template.md).
 
-Open the images side by side with the approved design or, if none exists, the previous UI. What stands out first? Can a reader follow the work and find the next action? Look for missing relationships, repeated labels, clipping and misplaced focus. For example, step through a handoff with two owners and one with a single known stage. Check that the sequence is clear, each owner appears once per stage and no unsupported step appears. Passing assertions alone cannot answer these questions.
+**Inspect immediately** for reported visual bugs and risky navigation changes, such as a panel persisting across routes. Before approval, compare affected phone and desktop captures with the approved design or previous UI. Have an independent reviewer verify the comparison. Fix discrepancies and recheck changed states.
 
-Use the [PR template](.github/pull_request_template.md) to record the revision, route, fixture, browser, widths, states, comparison and findings. Fix discrepancies and repeat the inspection with fresh captures after changes. If the result matches, say what you verified. For changes with no intended visual effect, exercise the affected surfaces and explain what stayed the same.
+**Once daily**, one reviewer compares the last reviewed main revision with current main. Group affected routes by component, including consumers of shared styles. Reuse verified captures for matching states and inspect remaining changed states once at both widths. Skip unchanged screens. Check hierarchy, missing or repeated information, clipping and focus against the design or previous UI. Record the revision range, coverage and gaps on the daily ticket. Carry gaps forward and link each defect to its owner and ticket. Skip captures when nothing changed.
 
-Share the exact build's phone and desktop evidence with reviewers before approval. Link the preview from the work ticket. Keep restricted captures on the authorized board and use only public-safe evidence in the PR or a public thread.
+Keep restricted evidence on the authorized board. Share only public-safe summaries and links in pull requests.
 
 For Summary status and dependency styles, use the [Summary visual workflow](.github/workflows/summary-visual.yml). Pull requests that touch the affected files run desktop Chromium and headless WebKit at both phone widths. The check covers the waiting and in-progress rows, a wrapped title, and the compact status marker. For changes that affect native Safari layout or behavior, run **Summary visual checks** from Actions on the pull request branch. That uses the iPhone simulator. Include measured gaps and screenshots from the applicable runs in the review evidence.
 
