@@ -57,7 +57,9 @@ ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
 RELEASE_WATCHES = "0020_release_watches"
 REFERENCE_LOOKUP = "0021_reference_lookup"
 WAKE_AUDIT = "0022_wake_audit"
-REFERENCE_REVISIONS = (REFERENCE_LOOKUP, WAKE_AUDIT)
+RELEASE_LOOKUP = "0023_release_lookup"
+AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP)
+REFERENCE_REVISIONS = (REFERENCE_LOOKUP, *AUDIT_REVISIONS)
 WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, *REFERENCE_REVISIONS)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
 THROUGH_WATCHED_FYI = (
@@ -431,8 +433,10 @@ def migration_receipt(connection):
     if recorded in WAIT_LINK_REVISIONS:
         require_merge_queue_index(connection)
         require_queue_uniqueness(connection)
-    if recorded == WAKE_AUDIT:
+    if recorded in AUDIT_REVISIONS:
         require_wake_audit(connection)
+    if recorded == RELEASE_LOOKUP:
+        require_release_lookup(connection)
     if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
         check_reminders(connection)
@@ -460,6 +464,16 @@ def index_definition(connection, table, name, *, unique=False):
 
 WAKE_AUDIT_COLUMNS = "(operation, actor, id, record_type)"
 SQLITE_WAKE_AUDIT = f"CREATE INDEX audit_events_wake ON audit_events {WAKE_AUDIT_COLUMNS}"
+
+
+SQLITE_RELEASE_LOOKUP = "CREATE INDEX release_tasks_by_task ON release_tasks (task_id, batch_id)"
+
+
+def require_release_lookup(connection):
+    expected = SQLITE_RELEASE_LOOKUP if connection.dialect.name == "sqlite" else "btree (task_id, batch_id)"
+    definition = index_definition(connection, "release_tasks", "release_tasks_by_task")
+    if " ".join((definition or "").split()) != expected:
+        raise ValueError("Expected a nonunique release_tasks_by_task on (task_id, batch_id).")
 
 
 def require_wake_audit(connection):

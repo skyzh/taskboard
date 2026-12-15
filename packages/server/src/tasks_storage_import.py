@@ -6,7 +6,8 @@ import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import (
-    REFERENCE_REVISIONS, WAKE_AUDIT, SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
+    REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, SQLITE_RELEASE_LOOKUP,
+    SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
 from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, worker_runs
@@ -123,7 +124,13 @@ def import_snapshot(path, dsn):
         if receipt and receipt[0] in SOURCE_AND_LINK_REVISIONS:
             require_source_and_link_tables(tables)
         lookup = bool(receipt and receipt[0] in REFERENCE_REVISIONS)
-        wake_audit = bool(receipt and receipt[0] == WAKE_AUDIT)
+        wake_audit = bool(receipt and receipt[0] in AUDIT_REVISIONS)
+        release_index = source.execute(
+            "SELECT sql FROM sqlite_schema WHERE type='index' AND name='release_tasks_by_task' COLLATE NOCASE"
+        ).fetchone()
+        if release_index or (receipt and receipt[0] == RELEASE_LOOKUP):
+            if not release_index or " ".join(release_index[0].split()) != SQLITE_RELEASE_LOOKUP:
+                raise ValueError("Missing or invalid release_tasks_by_task index in snapshot.")
         if wake_audit:
             index = source.execute(
                 "SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name='audit_events' AND name='audit_events_wake'"
@@ -148,7 +155,7 @@ def import_snapshot(path, dsn):
         settings = dict(source.execute("SELECT key, value FROM board_settings"))
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
-        revisions = (WAKE_AUDIT,) if wake_audit else REFERENCE_REVISIONS if lookup else ()
+        revisions = AUDIT_REVISIONS if wake_audit else REFERENCE_REVISIONS if lookup else ()
         return prepare_postgres(dsn, None, None, snapshot_import=True, explicit_upgrade=lookup,
                                 finish=partial(copy_snapshot, source, tables, settings, revisions))
 
