@@ -267,7 +267,8 @@ def marketplace_marker(db):
 
 
 def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
-            require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None, explicit_upgrade=False):
+            require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None, explicit_upgrade=False,
+            verify_retained=None):
     if marketplace and database.exists():
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as existing:
             existing.row_factory = sqlite3.Row
@@ -287,7 +288,8 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
     return prepare_and_upgrade(sqlite_engine(database, initialize=True), partial(
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
-    ), timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade)
+    ), timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade,
+        verify_retained=verify_retained)
 
 
 def prepare_attention_dependents(db):
@@ -368,7 +370,8 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
 
 
 def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
-                     require_initial=False, finish=None, verify=None, snapshot_import=False, explicit_upgrade=False):
+                     require_initial=False, finish=None, verify=None, snapshot_import=False, explicit_upgrade=False,
+                     verify_retained=None):
     def finish_postgres(connection):
         db = tasks_storage.Postgres(connection=connection)
         prepare_attention_dependents(db)
@@ -379,7 +382,8 @@ def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=N
     return prepare_and_upgrade(postgres_engine(dsn), partial(
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
-    ), finish=finish_postgres, verify=verify, snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade)
+    ), finish=finish_postgres, verify=verify, snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade,
+        verify_retained=verify_retained)
 
 
 def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_project, require_initial):
@@ -989,19 +993,21 @@ def create_app(
         required = startup_schema.reference_columns(reference_schema) if schema_operation == "upgrade" else None
 
         def verify_upgrade(connection):
-            report = startup_schema.validate_connection(connection, required, **bindings)
+            columns = required if required is not None else startup_schema.reference_columns(reference_schema)
+            report = startup_schema.validate_connection(connection, columns, **bindings)
             return {**report, "applied_revision": report["recorded_revision"]}
 
         verify = verify_upgrade if required is not None else None
         if dsn:
             return prepare_postgres(dsn, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
                                     require_initial=True, finish=prepare_optional_features, verify=verify,
-                                    explicit_upgrade=schema_operation == "upgrade")
+                                    verify_retained=verify_upgrade, explicit_upgrade=schema_operation == "upgrade")
         timing = SQLiteStartupTiming() if not local_readonly and schema_operation is None else None
         with timing.report(app.logger) if timing is not None else nullcontext():
             return prepare(path, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
                            require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
-                           finish=prepare_optional_features, verify=verify, explicit_upgrade=schema_operation == "upgrade")
+                           finish=prepare_optional_features, verify=verify, verify_retained=verify_upgrade,
+                           explicit_upgrade=schema_operation == "upgrade")
 
     push_sign_in = member_mode == "oidc" or (uses_raft_auth and raft_config.get("server_id"))
     if browser_push_config is not None and (local_readonly or marketplace or not push_sign_in):

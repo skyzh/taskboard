@@ -163,6 +163,66 @@ def check_reference_keys(test, engine, restart, operator):
     operator("check")
 
 
+def check_retained_lookup(test, board, engine, restart, operator):
+    def state():
+        with engine.connect() as db:
+            return (
+                db.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
+                db.exec_driver_sql("SELECT * FROM task_references ORDER BY task_id, url").all(),
+                db.exec_driver_sql("SELECT * FROM events ORDER BY id").all(),
+                sorted(i["name"] for i in inspect(db).get_indexes("task_references")),
+            )
+
+    with engine.begin() as db:
+        stamp(db, migrations.REFERENCE_LOOKUP)
+        db.exec_driver_sql("DROP INDEX task_references_url")
+    # Neither quoted names nor storage options describe the indexed keys.
+    name = '"audit USING btree (url, task_id) USING key"'
+    invalid = [None, "(task_id, url)", "(url, task_id) WHERE icon IS NULL", "(url DESC, task_id)"]
+    valid = ["(url, task_id)"]
+    if engine.dialect.name == "postgresql":
+        invalid.extend(['(url COLLATE "C", task_id)', "(url text_pattern_ops, task_id)", "(url) INCLUDE (task_id)"])
+        valid.extend(["(url, task_id) WITH (fillfactor=80)", "(url, task_id) INCLUDE (icon)"])
+    else:
+        invalid.append("(url COLLATE NOCASE, task_id)")
+        valid.append("(url COLLATE binary, task_id)")
+    for definition in invalid:
+        with test.subTest(definition=definition):
+            if definition:
+                with engine.begin() as db:
+                    db.exec_driver_sql(f"CREATE INDEX {name} ON task_references {definition}")
+            before = state()
+            for policy in ("validate-only", "auto"):
+                with test.assertRaisesRegex(ValueError, "full nonunique"):
+                    restart(schema_startup=policy)
+            operator("upgrade", ready=False)
+            test.assertEqual(state(), before)
+        if definition:
+            with engine.begin() as db:
+                db.exec_driver_sql(f"DROP INDEX {name}")
+
+    for definition in valid:
+        with engine.begin() as db:
+            db.exec_driver_sql(f"CREATE INDEX adopted_lookup ON task_references {definition}")
+        with test.subTest(definition=definition):
+            before = state()
+            operator("check")
+            restart()
+            test.assertEqual(state(), before)
+        if definition != valid[-1]:
+            with engine.begin() as db:
+                db.exec_driver_sql("DROP INDEX adopted_lookup")
+    operator("upgrade")
+    test.assertEqual(state(), before)
+    owner, _ = board.login(restart(schema_startup="validate-only"), "Avery")
+    board.action(owner, "link-reference", {"id": "T-2", "url": "https://example.test/after", "label": "Later"})
+    written = state()
+    restart()
+    test.assertEqual(state(), written)
+    test.assertEqual(written[0], migrations.REFERENCE_LOOKUP)
+    test.assertEqual(len(written[1]), len(before[1]) + 1)
+
+
 def replay_validate_only_startup(test, board, restart, engine, *, postgres_dsn=None):
     owner, owner_id = board.login(restart(), "Avery")
     title = "Keep the existing ticket through explicit preparation"
@@ -344,6 +404,8 @@ startup = "validate-only"
     for ticket, icon in (("T-1", "slack"), ("T-2", "github")):
         links = board.action(owner, "task", query_string={"id": ticket})["sources"]
         test.assertIn((source_url, "Original reference", icon), [(x["url"], x["label"], x["icon"]) for x in links])
+
+    check_retained_lookup(test, board, engine, restart, operator)
 
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE board_principals DROP COLUMN role")
@@ -2914,6 +2976,23 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
     def test_missing_link_exclusions_stops_import_before_destination(self):
         self.check_missing_source_table_import("task_link_exclusions")
+
+    def test_future_unknown_and_conflicting_snapshots_stop_before_preparation(self):
+        import tasks_storage_import
+
+        self.board.seed_ticket("Retain the source", dri="Avery", step="Check the revision.")
+        for revision in (migrations.REFERENCE_LOOKUP, "0021_other", RELEASE_WATCHES):
+            with self.subTest(revision=revision):
+                with self.engine.begin() as db:
+                    stamp(db, revision)
+                    if revision == RELEASE_WATCHES:
+                        db.exec_driver_sql(f"INSERT INTO {SCHEMA_REVISION_TABLE} VALUES ('0019_attention_wait_links')")
+                before = self.board.database.read_bytes()
+                with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+                    with self.assertRaisesRegex(ValueError, "snapshot revision"):
+                        tasks_storage_import.import_snapshot(self.board.database, "unused")
+                    prepare.assert_not_called()
+                self.assertEqual(self.board.database.read_bytes(), before)
 
     def test_missing_references_stops_import_before_destination(self):
         self.check_missing_source_table_import("task_references")

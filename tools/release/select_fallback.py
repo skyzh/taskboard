@@ -42,7 +42,7 @@ class Pin:
         return cls(commit, manifest, int(port), unit, int(pid))
 
 
-def checked_release(config, records, layout, slots, pin):
+def checked_release(config, records, layout, slots, pin, retained):
     if slots.units.get(pin.port) != pin.unit:
         raise ValueError("Slot assignment changed.")
     receipt = checked_main_receipt(config, pin.commit)
@@ -68,8 +68,8 @@ def checked_release(config, records, layout, slots, pin):
                              "--db", layout.database, "check"], cwd=release,
                             check=True, capture_output=True, text=True, timeout=30)
     report = json.loads(result.stdout)
-    if not report["recorded_revision"] == report["recognized_revision"] == "0020_release_watches":
-        raise ValueError("Both slots must read the retained 0020 ledger.")
+    if not report["recorded_revision"] == report["recognized_revision"] == report["target_revision"] == retained:
+        raise ValueError("Each slot must recognize and retain the serving revision.")
     return evidence, outcome
 
 
@@ -154,7 +154,11 @@ def consistent(state, layout, pair, pin, receipt):
 def check_writer(layout):
     with closing(sqlite3.connect(layout.database.as_uri() + "?mode=rw", uri=True, timeout=0)) as db:
         db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("SELECT version_num FROM taskboard_schema_revision").fetchall()
         db.rollback()
+    if rows not in ([("0020_release_watches",)], [("0021_reference_lookup",)]):
+        raise ValueError("Unsupported retained ledger revision.")
+    return rows[0][0]
 
 
 def select(config, source, target, plan_path):
@@ -176,16 +180,17 @@ def select(config, source, target, plan_path):
                 raise ValueError("Require distinct slots and reporting off.")
             check_journals(config)
             stage = "writer"
-            check_writer(layout)
+            retained = check_writer(layout)
             stage = "receipts_and_ledger"
-            before, after = [checked_release(config, records, layout, slots, pin) for pin in pair]
+            before, after = [checked_release(config, records, layout, slots, pin, retained) for pin in pair]
             if before[1]["base"] != target.manifest:
                 raise ValueError("Fallback is not the recorded predecessor.")
             stage = "source"
             if not consistent(observe(config, layout, slots, pair, worker), layout, pair, source, before):
                 raise ValueError("Reconcile the source and worker before switching.")
             stage = "writer"
-            check_writer(layout)
+            if check_writer(layout) != retained:
+                raise ValueError("The retained ledger revision changed during selection.")
             stage = "selector"
             slots.select(target.port)
             stage = "pointer"
