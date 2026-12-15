@@ -43,6 +43,8 @@ test('attention scores count groups strictly below, including planned holds, ind
   assert.deepEqual(orderedBlockers(groups, 'attention').map(row => row.score), [3, 3, 2, 1])
   assert.deepEqual(orderedBlockers(groups, 'age_seconds').map(row => row.score), [3, 2, 3, 1])
   assert.equal(orderedBlockers([groups[0]], 'attention')[0].score, 1)
+  assert.deepEqual(orderedBlockers(groups, 'age_seconds').map(row => row.tone), ['high', 'low', 'high', 'planned'])
+  assert.equal(orderedBlockers([groups[0]], 'attention')[0].tone, 'neutral')
   assert.equal(groups[0].score, undefined)
 })
 

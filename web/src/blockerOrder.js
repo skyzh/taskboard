@@ -16,6 +16,13 @@ export function orderedBlockers(groups, sort) {
     const next = ordered[i + 1]
     ordered[i].score = next && !attention(ordered[i], next) ? next.score : ordered.length - i
   }
+  const lowest = ordered.findLast(group => !group.planned_hold)?.score
+  const highest = ordered[0]?.score
+  const midpoint = (lowest + highest) / 2
+  for (const group of ordered) {
+    group.tone = group.planned_hold ? 'planned' : group.score === midpoint ? 'neutral'
+      : group.score > midpoint ? 'high' : 'low'
+  }
   return sort === 'attention' ? ordered : ordered.sort((a, b) =>
     Number(a.planned_hold) - Number(b.planned_hold) || byDuration(a.tickets[0], b.tickets[0]))
 }

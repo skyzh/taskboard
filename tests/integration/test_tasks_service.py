@@ -2103,6 +2103,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertTrue(items[direct]["release_on_done"])
         self.assertIsNone(items[direct]["prerequisite_label"])
         self.assertEqual(items[direct]["last_activity_seconds"], 47)
+        self.assertEqual(items[direct]["owner"], {"id": owner_id, "name": "Avery"})
         wait = int((instant - datetime.fromisoformat(details["started_at"])).total_seconds())
         self.assertEqual(items[direct]["current_wait_seconds"], wait)
         for key, label in [(named, "Peer acknowledgment"), (question, "Decision")]:

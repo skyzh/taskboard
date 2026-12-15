@@ -113,7 +113,7 @@ def build(db, rows, project, dependency, ticket, as_of):
         planned = bool(review and datetime.fromisoformat(review) > now)
         started = row["at"] if row["state"] in ("human_review", "parked") else starts.get(number)
         group["tickets"].append({
-            "id": projects.row_reference(row), "title": row["title"],
+            "id": projects.row_reference(row), "title": row["title"], "owner": ticket(row)["owner"],
             "review_at": review, "planned_hold": planned,
             "last_activity_seconds": activity.get(number),
             "release_on_done": label is None, "prerequisite_label": label,
