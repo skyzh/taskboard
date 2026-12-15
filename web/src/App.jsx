@@ -222,7 +222,14 @@ function ReportNavigation({ picker, children }) {
     const project = picker && row.previousElementSibling.querySelector('.project-switcher')
     const style = document.documentElement.style
     function checkPin() {
-      row.toggleAttribute('data-pinned', row.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 1)
+      const pinned = row.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 1
+      if (pinned === row.hasAttribute('data-pinned')) return
+      // Prevent scroll anchoring from undoing the pin as the tabs shrink.
+      const top = window.scrollY
+      row.toggleAttribute('data-pinned', pinned)
+      if (pinned && row.getBoundingClientRect().top > header.getBoundingClientRect().bottom + 1) {
+        window.scrollTo(window.scrollX, top)
+      }
     }
     function measure() {
       checkPin()
