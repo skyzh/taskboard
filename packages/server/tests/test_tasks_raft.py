@@ -156,7 +156,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "task-activity": ("GET", "id", "before limit"),
             "confirm-blocker": ("POST", "id wait_event note", "url label force force_reason force_text blocker_event"),
             "assignees": ("GET", "", "query project before limit"),
-            "create-task": ("POST", "title step", "brief origin_ticket project url label force_text"),
+            "create-task": ("POST", "title step", "brief origin_ticket origin project url label force_text"),
             "recurring-add": ("POST", "key title step cadence_hours next_at", "project force_text"),
             "recurring-tick": ("POST", "project", ""),
             "recurring-state": ("POST", "change", "id ticket next_at"),

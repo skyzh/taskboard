@@ -10,8 +10,7 @@ from tasks_agent_usage import AMOUNT, CURRENCY
 
 
 KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
-KINDS = {"duration", "money", "decimal", "text"}
-METHODS = {"measured", "estimated", "unknown"}
+KINDS = {"duration", "money", "decimal", "text", "choice"}
 COVERAGE = {"complete", "partial"}
 ACTION = "set-ticket-field"
 DONE_METERING_KINDS = {"agent_hours": "duration", "agent_cost": "money"}
@@ -37,16 +36,25 @@ def validate_definitions(fields):
     definitions = {}
     for field in fields:
         if (not isinstance(field, dict) or not {"key", "label", "kind", "prompt"} <= field.keys()
-                or field.keys() - {"key", "label", "kind", "prompt", "source"}):
+                or field.keys() - {"key", "label", "kind", "prompt", "source", "choices"}):
             raise ValueError("Each field needs a key, label, kind, and collection prompt.")
         key = line(field["key"], 32, "a field key")
         kind = line(field["kind"], 16, "a field kind")
         if not KEY.fullmatch(key) or key in definitions:
             raise ValueError("Use unique lowercase field keys beginning with a letter.")
         if kind not in KINDS:
-            raise ValueError("Choose duration, money, decimal, or text.")
+            raise ValueError("Choose duration, money, decimal, text, or choice.")
         item = {"key": key, "kind": kind, "label": line(field["label"], 64, "a label"),
                 "prompt": line(field["prompt"], 500, "a collection prompt")}
+        if kind == "choice":
+            choices = field.get("choices")
+            if not isinstance(choices, list) or not 1 <= len(choices) <= 12:
+                raise ValueError("Provide one to 12 choices.")
+            item["choices"] = [line(choice, 64, "a choice") for choice in choices]
+            if len(set(item["choices"])) != len(choices):
+                raise ValueError("Provide distinct choices.")
+        elif "choices" in field:
+            raise ValueError("Only a choice field accepts choices.")
         if "source" in field:
             if field["source"] != "recorded_workers" or kind != "duration":
                 raise ValueError("Recorded workers can supply a duration field.")
@@ -73,13 +81,20 @@ def save_definitions(db, project, fields):
 
 def validate_value(field, value, method, coverage, currency, basis):
     kind = field["kind"]
-    if method not in METHODS:
-        raise ValueError("Choose measured, estimated, or unknown.")
     basis = line(basis, 240, "a source or estimation basis")
     if method == "unknown":
         if value is not None or coverage is not None or currency is not None:
             raise ValueError("An unknown field takes a basis only.")
+    elif kind == "choice":
+        if method != "declared" or currency is not None or coverage not in (None, "complete"):
+            raise ValueError("Use declared for a choice and omit currency and coverage.")
+        value = line(value, 64, "a choice")
+        if value not in field["choices"]:
+            raise ValueError("Choose one of the configured values for " + field["label"] + ".")
+        coverage = "complete"
     else:
+        if method not in ("measured", "estimated"):
+            raise ValueError("Choose measured, estimated, or unknown.")
         if coverage not in COVERAGE:
             raise ValueError("Choose complete or partial coverage.")
         value = line(value, 500 if kind == "text" else 22, "a field value")

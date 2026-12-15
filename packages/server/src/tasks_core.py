@@ -45,6 +45,7 @@ import tasks_wait_changes as wait_changes
 import watches
 import workers
 import tasks_storage
+import tasks_ticket_fields as ticket_fields
 
 from taskboard_server import local_dri
 from taskboard_server.paths import DATA
@@ -573,7 +574,9 @@ def create_task_record(db, args, links, *, context=None, at=None, state="ready")
         db, "INSERT INTO tasks (title, dri, brief, project_prefix, project_number) VALUES (?, ?, ?, ?, ?)",
         (args.title, args.dri, args.brief or "", project, project_number),
     )
-    record(db, number, "add", args.by or args.dri, state, args.step, None, links, context, at=at)
+    event = record(db, number, "add", args.by or args.dri, state, args.step, None, links, context, at=at)
+    if value := getattr(args, "origin_value", None):
+        ticket_fields.save_receipt(db, event, project, value, links)
     return number
 
 

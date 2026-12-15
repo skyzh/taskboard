@@ -399,7 +399,8 @@ This fictional `fields.json` opts a project into agent hours and cost.
 ```
 
 Field kinds are `duration` (whole seconds), `money` (decimal text and a
-three-letter currency), `decimal` (nonnegative decimal text), and `text`.
+three-letter currency), `decimal` (nonnegative decimal text), `text`, and
+`choice` (one of the configured labels).
 The optional `recorded_workers` source supplies partial duration from finished
 or stopped runs linked to the ticket. Overlapping intervals for the same worker
 and runtime session count once. Direct agent time and incomplete runs are excluded. An explicit value replaces that fallback.
@@ -407,6 +408,35 @@ Use the signed `field-guidance` action or `./tasks field-guidance
 --project LAB` to discover each collection prompt. Complete coverage includes
 all attributed work on the ticket. Count delegated effort separately only when
 its time was excluded from the direct agent total.
+
+To collect ticket origin, include this definition in the full field list.
+Projects choose their own label, prompt and one to twelve distinct choices
+of up to 64 characters each. The key `origin` and kind `choice` enable
+collection during ticket creation.
+
+```json
+{
+  "key": "origin",
+  "label": "Origin",
+  "kind": "choice",
+  "prompt": "Who requested the work?",
+  "choices": ["Human request", "Agent follow-up", "Agent initiative"]
+}
+```
+
+An agent filing a request from a person can select `Human request`.
+Use `--origin-ticket` separately to link a source ticket when one exists.
+Neither the creator nor a source ticket determines the choice. Omission
+leaves the value unknown and the ticket Ready. Only agents receive a reminder
+in the creation receipt. To supply or correct a choice later, use method
+`declared`, the exact configured label and a basis. The signed declaration
+records who selected it. Existing evidence remains available in history.
+
+```sh
+./tasks --shared add 'Check the report' --project LAB --step 'Read the totals.' --origin 'Human request'
+./tasks --shared set-ticket-field LAB-42 origin --method declared \
+  --value 'Agent initiative' --basis 'I discovered the missing total during review.'
+```
 
 The browser displays saved ticket values. Signed project writers use the
 shared CLI or `set-ticket-field`

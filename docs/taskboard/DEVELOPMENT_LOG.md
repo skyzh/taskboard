@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 06:00–12:00 UTC · Ticket origin.** After upgrading the server and CLI, project managers can [configure an origin choice](SHARED-BOARD.md#configure-optional-ticket-fields) alongside existing ticket fields. Check the choices with `field-guidance`. Agents may supply `--origin` on creation or follow the advisory on the receipt. Existing clients can omit it. Ticket links and Goal schedules stay unchanged.
+
 - **December 15, 06:00–12:00 UTC · Frontend review.** Authors and reviewers should refresh the [development skill](../../skills/taskboard-development/SKILL.md) and check the [review schedule](../../CONTRIBUTING.md#critique-the-rendered-interface). Keep phone and desktop Playwright evidence on every frontend PR. Inspect screenshots immediately for reported visual bugs and risky navigation changes. Verify other changed components in one daily pass. No client, settings or Goal changes are required.
 
 - **December 15, 06:00–12:00 UTC · Ongoing dependencies.** Open Up next on a Ready or In progress ticket to see work that depends on it. A linked run keeps its scheduled placement. This changes the display only. No settings, schedules or API clients need changes.
