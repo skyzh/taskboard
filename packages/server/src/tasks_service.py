@@ -4684,6 +4684,13 @@ def create_app(
             item["latest_review"] = None
         return present_goal_owner_profiles(connection, items)
 
+    def goal_listing(connection, project, principal, projection):
+        records = goal_outcomes.listing(connection, project, principal)
+        records.extend(goal_outcomes.ticket_only_listing(connection, project, principal))
+        return {"project": project, "items": present_goal_list(
+            connection, records, project, principal, projection,
+        )}
+
     @app.get("/api/v1/goals")
     def outcome_goals():
         current_actor(required=not portal_reader)
@@ -4692,11 +4699,7 @@ def create_app(
         project = project_scope(scope, use_default=False)
         def render(projection):
             with tasks_storage.read(db()) as connection:
-                records = goal_outcomes.listing(connection, project, principal)
-                records.extend(goal_outcomes.ticket_only_listing(connection, project, principal))
-                return {"project": project, "items": present_goal_list(
-                    connection, records, project, principal, projection,
-                )}
+                return goal_listing(connection, project, principal, projection)
 
         return compatible_answer_read(render) if principal is not None or portal_reader else render(None)
 
@@ -6576,6 +6579,41 @@ def create_app(
         return compatible_answer_read(lambda projection: report_projection(
             args, actor, projection, summary=args.get("summary") == "true",
         ))
+
+    @app.get("/api/v1/reports/ongoing")
+    def report_ongoing():
+        actor = current_actor(required=not portal_reader)
+        owner = actor["ledger_key"] if actor else None
+        zone = time_zone_arg(request.args)
+
+        def render(projection):
+            # A completion between pages must not disappear from both open work and history.
+            with tasks_storage.read(db()) as connection:
+                project = project_scope(request.args)
+                board = query(connection)
+                items = []
+                before = None
+                while True:
+                    page = board.tasks(
+                        project=project, before=before, limit=100, exclude_goals=True, unfinished=True,
+                        include_activity_marks=True, recent_activity=True, answer_projection=projection,
+                        summary_personal_owner=owner if actor and actor["kind"] == "human" else None,
+                    )
+                    items.extend(page["items"])
+                    before = page["next_cursor"]
+                    if before is None:
+                        break
+                return {
+                    "tasks": {"items": items, "next_cursor": None},
+                    "goals": goal_listing(connection, project, actor_key(), projection),
+                    "schedules": board.schedules(project, owner, team=True),
+                    "outcomes": board.events(
+                        outcomes=True, project=project, time_zone=zone, newest_first=True, limit=10,
+                        answer_projection=projection,
+                    ),
+                }
+
+        return compatible_answer_read(render)
 
     @app.route("/api/v1/reports/ongoing-trace", methods=["GET", "POST"])
     def report_ongoing_trace():
