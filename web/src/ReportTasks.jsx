@@ -283,7 +283,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     setPair(timelinePair(open.data, history.data, pair))
   }
   const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
-  const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data || {}, now, pair.history?.items)
+  const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data, now, pair.history?.items)
   const [expanded, setExpanded] = useState(false)
   const filtered = visibleTimeline(allRows, now, filters)
   const { rows, waits, extra } = groupTimelineWaits(filtered, expanded)
@@ -296,7 +296,9 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     const nodes = section.current.querySelectorAll('.timeline-row:not([inert])')
     trace.commit(revision, filters, rows.filter((_, index) => nodes[index] && !nodes[index].hidden), refit)
   }
-  const rowKey = ({ kind, item, label }) => kind === 'task' ? pair.tasks.get(item.key)
+  // Keep a focused ticket link mounted when its schedule arrives after the task list.
+  const rowKey = ({ kind, item, label, parkedKey }) => parkedKey ? pair.tasks.get(parkedKey)
+    : kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
   const pivot = rows.findIndex(row => row.time >= now)
   const entries = rows.map(row => <TimelineRow key={rowKey(row)} row={row} project={project} now={now} />)

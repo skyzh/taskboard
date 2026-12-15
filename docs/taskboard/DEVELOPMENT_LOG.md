@@ -8,6 +8,10 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Reports.** Needs you stays visible on Reports → Tasks and remembers its collapsed state. Open a ticket to see only its own questions. Back returns to the list.
 
+### Recurring work on Ongoing
+
+- **December 15, 06:00–12:00 UTC · Scheduled tickets.** Look for the next run and cadence of a parked recurring ticket in one row. A separate one-time check stays visible when its date differs.
+
 ### Independent notification worker during fallback
 
 - **December 15, 00:00–06:00 UTC · Fallback verification.** The [disposable fallback rehearsal](../../tools/release/README.md#rehearse-an-explicit-fallback-on-sqlite-0020) now requires a private plan for the running notification worker. It checks the worker’s own release, process, scope roster and journal locks before and after web selection. A stale worker snapshot during failed publication leaves recovery partial. The roster digest and freshness limits need separate operator approval before live use. Ordinary deployment is unchanged.
