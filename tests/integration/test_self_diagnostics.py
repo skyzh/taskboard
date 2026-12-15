@@ -17,7 +17,9 @@ from tasks_storage import write
 import test_tasks_service as service
 
 
-class DeliveryDiagnosticsTest(service.BackendTestCase):
+class DiagnosticsFixture(service.BackendTestCase):
+    monitor_stats = False
+
     sqlite_only = {
         "test_diagnostic_exclusion_does_not_rescan_creations_per_ticket":
             "Inspects SQLite trace callbacks and EXPLAIN QUERY PLAN parent IDs.",
@@ -27,7 +29,9 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         f = self.f = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         f.setUp()
         self.addCleanup(f.doCleanups)
-        app = f.app(portal_reader=True, project_admin_subject=f.provider.people["Sam"]["sub"])
+        enrollments = {"T": {f.provider.people["Avery"]["sub"]}} if self.monitor_stats else {}
+        app = f.app(portal_reader=True, project_admin_subject=f.provider.people["Sam"]["sub"],
+                    runtime_enrollments=enrollments)
         self.owner, self.key = f.login(app, "Sam")
         _, self.replacement = f.login(app, "Quinn")
         self.writer, self.agent = f.login(app, "Avery")
@@ -63,6 +67,146 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
     def project_tick(self, project="T"):
         return self.f.action(self.writer, "recurring-tick", {"project": project}).get("diagnostics", [])
 
+
+class StatsDiagnosticsTest(DiagnosticsFixture):
+    monitor_stats = True
+
+    def monitor_pair(self):
+        self.grant_tick_access()
+        with closing(self.f.connect()) as db, write(db):
+            projects.set_owner(db, "T", self.other, True)
+        expected = [{"project": "T", "agent_subject": self.f.provider.people[name]["sub"]}
+                    for name in ("Avery", "Blake")]
+        self.enterContext(patch.dict("os.environ", TASKS_DIAGNOSTIC_ENROLLMENTS=json.dumps(expected)))
+
+    def test_switching_selected_reporter_does_not_suppress_new_outage(self):
+        self.monitor_pair()
+        self.save(agent_scope="selected", selected_agents=[self.agent])
+        self.assertEqual(self.scan(0), ["DEV-1"])
+        for transition in ("start", "done"):
+            self.f.action(self.reader, "advance-task",
+                          {"id": "DEV-1", "transition": transition, "note": "Checked."})
+        self.assertEqual(self.scan(1), [])
+        self.save(agent_scope="selected", selected_agents=[self.other])
+        self.assertEqual(self.scan(2), ["DEV-2"])
+        self.assertEqual(self.scan(3), [])
+
+    def check_recovery_scope(self, *, signed):
+        import tasks_runtime_observations as runtime
+
+        self.monitor_pair()
+        self.save()
+        with closing(self.f.connect()) as db, write(db):
+            runtime.record(db, "T", self.agent, self.time(0), "first", "idle")
+        self.assertEqual(self.scan(0), ["DEV-1"])
+        if signed:
+            self.assertEqual(self.project_tick(), [])
+        else:
+            self.save(agent_scope="selected", selected_agents=[self.agent])
+            self.assertEqual(self.scan(1), [])
+            self.save()
+        self.assertEqual(self.scan(1), [])
+        with closing(self.f.connect()) as db, write(db):
+            number = projects.resolve(db, "DEV-1")
+            logs = "SELECT COUNT(*) FROM events WHERE task_id = ? AND action = 'log'"
+            self.assertEqual(db.execute(logs, (number,)).fetchone()[0], 0)
+            runtime.record(db, "T", self.other, self.time(2), "second", "idle")
+        self.assertEqual(self.scan(2), [])
+        with closing(self.f.connect()) as db:
+            self.assertEqual(db.execute(logs, (number,)).fetchone()[0], 1)
+
+    def test_narrower_selection_cannot_confirm_recovery(self):
+        self.check_recovery_scope(signed=False)
+
+    def test_narrower_web_enrollment_cannot_confirm_timer_recovery(self):
+        self.check_recovery_scope(signed=True)
+
+    def test_open_stats_ticket_records_each_recurrence_and_recovery_once(self):
+        import tasks_runtime_observations as runtime
+
+        self.monitor_pair()
+        self.save(agent_scope="selected", selected_agents=[self.agent], ready_minutes=30)
+        self.assertEqual(self.scan(0), ["DEV-1"])
+        for minute in (1, 6):
+            with closing(self.f.connect()) as db, write(db):
+                runtime.record(db, "T", self.agent, self.time(minute), "sample", "idle")
+            self.assertEqual(self.scan(minute), [])
+            self.assertEqual(self.scan(minute + 1), [])
+            if minute == 1:
+                with patch("tasks_core.timestamp", return_value=self.time(4)):
+                    self.assertEqual(self.project_tick(), [])
+                self.assertEqual(self.scan(5), [])
+        with closing(self.f.connect()) as db:
+            logs = [row[0] for row in db.execute(
+                "SELECT note FROM events WHERE task_id = ? AND action = 'log' ORDER BY id",
+                (projects.resolve(db, "DEV-1"),))]
+        self.assertEqual(len(logs), 3)
+        self.assertEqual(logs[0], logs[2])
+        self.assertIn("current again", logs[0])
+        self.assertIn("1 stale", logs[1])
+        self.assertNotIn(self.agent, logs[1])
+
+    def test_stats_timer_uses_expected_enrollments_and_recovers_on_idle(self):
+        import tasks_runtime_observations as runtime
+
+        self.grant_tick_access()
+        self.save(open_limit=3, ready_minutes=30)
+        subject = self.f.provider.people["Avery"]["sub"]
+        expected = json.dumps([{"project": "T", "agent_subject": subject}])
+        with patch.dict("os.environ", TASKS_DIAGNOSTIC_ENROLLMENTS=expected, TASKS_RUNTIME_ENROLLMENTS="[]"):
+            with closing(self.f.connect()) as db, write(db):
+                runtime.record(db, "DEV", self.agent, self.time(9), "first", "working")
+            self.assertEqual(self.scan(10), ["DEV-1"])
+            self.assertEqual(self.scan(11), [])
+            with closing(self.f.connect()) as db, write(db):
+                task = ledger.get_task(db, projects.resolve(db, "DEV-1"))
+                self.assertIn("Stats", task["title"])
+                self.assertIn("1 missing", task["brief"])
+                self.assertNotIn(self.agent, task["brief"])
+                runtime.record(db, "T", self.agent, self.time(12), "second", "idle")
+            self.assertEqual(self.scan(12), [])
+            self.assertEqual(self.scan(13), [])
+            with closing(self.f.connect()) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND action = 'log'",
+                                            (task["id"],)).fetchone()[0], 1)
+            self.assertEqual(self.scan(20), [])
+            self.f.action(self.reader, "advance-task", {"id": "DEV-1", "transition": "start", "note": "Verify."})
+            self.f.action(self.reader, "advance-task", {"id": "DEV-1", "transition": "done", "note": "Checked."})
+            self.assertEqual(self.scan(21), [])
+            with closing(self.f.connect()) as db, write(db):
+                runtime.record(db, "T", self.agent, self.time(22), "third", "idle")
+            self.assertEqual(self.scan(22), [])
+            self.assertEqual(self.scan(25), ["DEV-2"])
+            with closing(self.f.connect()) as db:
+                self.assertIn("1 stale", ledger.get_task(db, projects.resolve(db, "DEV-2"))["brief"])
+
+    def test_stats_signed_project_tick_preserves_scope_and_privacy(self):
+        self.grant_tick_access()
+        self.assertEqual(self.project_tick(), [])
+        self.save(enabled=False)
+        self.assertEqual(self.project_tick(), [])
+        self.save(agent_scope="selected", selected_agents=[self.other])
+        self.assertEqual(self.project_tick(), [])
+        self.save(agent_scope="selected", selected_agents=[self.agent])
+        self.assertEqual(self.project_tick("DEV"), [])
+        self.assertEqual(self.project_tick(), ["DEV-1"])
+        self.assertEqual(self.project_tick(), [])
+
+    def test_fresh_unknown_is_a_sample_and_private_destination_blocks_alerts(self):
+        import tasks_runtime_observations as runtime
+
+        self.grant_tick_access()
+        self.save()
+        with closing(self.f.connect()) as db, write(db):
+            runtime.record(db, "T", self.agent, self.time(0), "fixture", "unknown")
+        self.assertEqual(self.project_tick(), [])
+        with closing(self.f.connect()) as db, write(db):
+            ring1.mark_private(db, "DEV", [self.key, self.agent, self.other])
+        with patch("tasks_core.timestamp", return_value=self.time(15)):
+            self.assertEqual(self.project_tick(), [])
+
+
+class DeliveryDiagnosticsTest(DiagnosticsFixture):
     def test_project_tick_only_checks_its_enabled_source(self):
         self.grant_tick_access()
         self.create()

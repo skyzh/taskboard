@@ -1807,6 +1807,24 @@ It runs independently of the notification sender. A deferral-only timer does
 not run diagnostics. Check the recurring timer separately if no tickets appear.
 An accepted notification alone does not establish pickup.
 
+Enabled diagnostics also check Stats automatically for enrolled reporters in
+the selected scope. A signed project tick uses that project's web enrollments.
+For the ordinary board timer, set `TASKS_DIAGNOSTIC_ENROLLMENTS` in its private
+environment to the web enrollment list (including any pilot) in the same JSON
+format as `TASKS_RUNTIME_ENROLLMENTS`. Supply the same `TASKS_PROJECT_ROSTER`
+if used. The diagnostic list grants no write access. Keep the collector's
+enrollments separate. Without an expected list the timer skips this check.
+
+A reporter with no retained sample is missing. A latest sample older than
+two minutes is stale. Fresh idle and unknown readings count as received.
+Check the source project in Stats even if All has data. One investigation
+summarizes missing and stale counts without listing reporters. A tick records
+recovery on an open case only when it sees fresh samples from every affected
+reporter. Changing the selection alone cannot establish recovery.
+If coverage drops again while the ticket is open, Activity records the new
+outage and subsequent recovery on that ticket. Close it after verifying recovery.
+The same outage stays suppressed until fresh samples return.
+
 Related assignments for the same agent and symptom share one investigation.
 The defaults allow one open ticket and three new tickets per source project
 per UTC day. Configure both limits and both delays in Settings. A missed

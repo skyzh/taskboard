@@ -11620,7 +11620,7 @@ def create_app(
         if name == "recurring-tick":
             text(data, "project", maximum=8)
             project = project_filter(data)
-            result = mutate("recurring-tick", actor, data, project=project)
+            result = mutate("recurring-tick", actor, data, project=project, runtime_enrollments=runtime_enrollments)
             return {"receipt": f"{project} · Recurring work checked", **json.loads(result["receipt"])}
         if name == "ticket-recurrence":
             return change_ticket_recurrence(actor, task_number(data.get("id")), data)

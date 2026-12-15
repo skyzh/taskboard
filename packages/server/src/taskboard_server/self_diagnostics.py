@@ -9,6 +9,7 @@ import tasks_core as ledger
 import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_ring1 as ring1
+import tasks_runtime_observations as runtime
 from tasks_storage import Postgres
 
 PREFIX = "self-diagnostics:"
@@ -165,7 +166,23 @@ def record_pickups(db, source, task, case, at):
     return True
 
 
-def scan(db, source, saved, at, touched):
+def stats_health(db, source, saved, now, enrollments, roster):
+    """Only positive evidence for the affected reporters can clear an incident."""
+    if not enrollments or not enrollments.get(source):
+        return set(), set(), set()
+    cfg = saved["settings"]
+    rows = runtime.reporter_health(db, enrollments, roster or {}, project=source, principal=saved["by"],
+                                   now=now)["reporters"]
+    if cfg.get("agent_scope") == "selected":
+        rows = [row for row in rows if row["id"] in cfg["selected_agents"]]
+    rows = [row for row in rows if not ring1.dri_removed(db, source, row["id"])]
+    missing = {row["id"] for row in rows if row["last_accepted_at"] is None}
+    stale = {row["id"] for row in rows if row["last_accepted_at"]
+             and now - runtime.utc(row["last_accepted_at"]) > runtime.MAX_SAMPLE_AGE}
+    return missing, stale, {row["id"] for row in rows} - missing - stale
+
+
+def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
     now = datetime.fromisoformat(at)
     cfg = saved["settings"]
     dest, agent = cfg["destination_project"], cfg["investigator"]
@@ -184,6 +201,10 @@ def scan(db, source, saved, at, touched):
         current.add(event)
         if event not in seen:
             groups.setdefault((owner, reason), []).append((event, label))
+    missing, stale, fresh = stats_health(db, source, saved, now, enrollments, roster)
+    gap = missing | stale
+    alerted = set(saved.get("stats_alerted", [])) - fresh
+    pending = gap - alerted
     active = []
     for case in saved["cases"]:
         task = ledger.find_task(db, case["id"])
@@ -196,16 +217,33 @@ def scan(db, source, saved, at, touched):
                 or not ring1.visible(db, actual, saved["by"])
                 or ring1.crosses_private_boundary(db, source, actual)):
             continue
+        affected = set(case.get("stats", []))
+        pending.difference_update(affected)
+        alerted.update(affected & gap)
+        if affected & gap and case.get("recovered"):
+            note = (f"Stats coverage dropped again. {len(affected & missing)} missing, "
+                    f"{len(affected & stale)} stale among affected reporters checked this tick.")
+            ledger.record(db, task["id"], "log", "Taskboard", task["state"], note, None, [], at=at)
+            case["recovered"] = False
+            touched.add(actual)
+        elif affected and affected <= fresh and not case.get("recovered"):
+            ledger.record(db, task["id"], "log", "Taskboard", task["state"],
+                          "Stats samples are current again for the affected reporters.", None, [], at=at)
+            case["recovered"] = True
+            touched.add(actual)
         if record_pickups(db, source, task, case, at):
             touched.add(actual)
         if (task["state"] == "ready" and task["event_id"] == case["event"]
                 and now - datetime.fromisoformat(task["at"]) >= timedelta(minutes=cfg["ready_minutes"])
-                and current.intersection(case["events"]) and escalate(db, task["id"], actual, at)):
+                and (current.intersection(case["events"]) or affected.intersection(gap))
+                and escalate(db, task["id"], actual, at)):
             touched.add(actual)
     saved["cases"] = active
     if not ring1.visible(db, dest, agent) or not profiles.get(db, agent):
         return []
     created = []
+    if pending:
+        groups[None, "Stats"] = []
     for (owner, reason), items in groups.items():
         if saved["count"] >= cfg["daily_limit"] or len(active) >= cfg["open_limit"]:
             break
@@ -214,10 +252,17 @@ def scan(db, source, saved, at, touched):
                                title=f"Investigate stalled work in {source} · {reason}",
                                brief=f"{len(items)} affected. {examples}.",
                                step="Check sender coverage, receipt and pickup. Record the cause and verify recovery.")
+        if owner is None:
+            args.title = f"Investigate missing Stats samples in {source}"
+            args.brief = f"{len(missing & pending)} missing, {len(stale & pending)} stale in this investigation."
+            args.step = "Check reporter coverage and collection. Verify fresh samples in the affected project."
+            alerted.update(pending)
         number = ledger.create_task_record(db, args, [], context={"diagnostic_project": source}, at=at)
         task = ledger.get_task(db, number)
         active.append({"id": number, "event": task["event_id"], "project": dest,
                        "events": [event for event, _ in items]})
+        if owner is None:
+            active[-1]["stats"] = sorted(pending)
         saved["count"] += 1
         seen.update(event for event, _ in items)
         investigator = delivery.status(db, {"agent_id": agent}, can_edit=False, now=now)
@@ -225,11 +270,13 @@ def scan(db, source, saved, at, touched):
             escalate(db, number, dest, at)
         created.append(projects.row_reference(task))
         touched.add(dest)
+    if alerted or "stats_alerted" in saved:
+        saved["stats_alerted"] = sorted(alerted)
     saved["seen"] = sorted(seen & current)
     return created
 
 
-def tick(db, at, touched, *, project=None):
+def tick(db, at, touched, *, project=None, enrollments=None, roster=None):
     lock = " FOR UPDATE" if isinstance(db, Postgres) else ""
     if project is None:
         rows = db.execute("SELECT key, value FROM board_settings WHERE key LIKE ? ORDER BY key" + lock,
@@ -241,7 +288,7 @@ def tick(db, at, touched, *, project=None):
     for row in rows:
         source = row["key"][len(PREFIX):]
         saved = json.loads(row["value"])
-        tickets.extend(scan(db, source, saved, at, touched))
+        tickets.extend(scan(db, source, saved, at, touched, enrollments=enrollments, roster=roster))
         if saved != json.loads(row["value"]):
             store(db, source, saved)
     return tickets
