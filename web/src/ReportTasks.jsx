@@ -116,14 +116,18 @@ function visibleTop() {
 class TimelineList extends React.Component {
   list = React.createRef()
   fit = () => fitHistory(this.list.current)
+  resize = () => {
+    this.fit()
+    this.props.onRefit?.()
+  }
 
   componentDidMount() {
     this.fit()
-    window.addEventListener('resize', this.fit)
+    window.addEventListener('resize', this.resize)
   }
 
   componentWillUnmount() {
-    window.removeEventListener('resize', this.fit)
+    window.removeEventListener('resize', this.resize)
   }
 
   getSnapshotBeforeUpdate() {
@@ -247,12 +251,14 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data || {}, now, pair.history?.items)
   const rows = visibleTimeline(allRows, now, filters)
   useLayoutEffect(() => {
-    if (!trace) return
+    if (trace) recordRows()
+  })
+  function recordRows(refit = false) {
     // TimelineList fits history during commit. Exclude its hidden rows
     // and the inert overlays still fading out from the previous list.
     const nodes = section.current.querySelectorAll('.timeline-row:not([inert])')
-    trace.commit(revision, filters, rows.filter((_, index) => nodes[index] && !nodes[index].hidden))
-  }, [trace, revision, filters, rows])
+    trace.commit(revision, filters, rows.filter((_, index) => nodes[index] && !nodes[index].hidden), refit)
+  }
   const rowKey = ({ kind, item, label }) => kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
   const pivot = rows.findIndex(row => row.time >= now)
@@ -267,6 +273,6 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     <ResourceStatus resource={schedules} label="schedules" />
     <ResourceStatus resource={history} label="outcomes" />
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
-    {rows.length > 0 && <TimelineList>{entries}</TimelineList>}
+    {rows.length > 0 && <TimelineList onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
   </section>
 }

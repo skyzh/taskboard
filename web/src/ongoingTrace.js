@@ -88,11 +88,14 @@ export function createOngoingTrace(config) {
   }
 
   const sources = { task: 'tasks', history: 'outcomes', goal: 'goals', schedule: 'schedules' }
-  function commit(generation, filters, rows) {
+  function commit(generation, filters, rows, refit = false) {
     if (stopped) return
     filterBits = Number(filters.history) | (Number(filters.stale) << 1) | (Number(filters.owners.length > 0) << 2)
     const next = rows.map(({ kind, item, schedule }) => alias(sources[kind],
       kind === 'goal' && schedule ? item.goal_id + ':' + schedule.action : item.goal_id ?? item.id))
+    // Resizing can hide or reveal history without a React commit. Avoid spending
+    // the capture budget on resize events that leave the visible list unchanged.
+    if (refit && next.length === visible.length && next.every((id, i) => id === visible[i])) return
     const before = new Set(visible)
     const after = new Set(next)
     record('view', 'commit', generation, 0, 0, {

@@ -22,6 +22,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 14, 18:00–24:00 UTC · Team asks.** Upgrade the server and refresh the Raft action definitions before using [Team ask waits](INTERFACE-PARITY.md#read-and-answer-team-asks). On a disposable ticket, link an open Team ask with `wait --attention-request-id`, answer it once and check Activity and the owner’s Ready queue. Unlinked asks stay nonblocking. No migration is required.
 
+- **December 15, 00:00–06:00 UTC · Ongoing.** With a disposable local trace enabled, resize the window until a completed row appears or disappears. Verify the visible rows in the trace follow that change without a data refresh. Tracing remains off by default.
+
 - **December 14, 18:00–24:00 UTC · Reports.** Scroll Tasks until the report tabs pin. Project moves before the tabs on desktop and into the top bar on phones. Use the status links below the tabs to jump between sections. Check that the selected heading clears both rows. Tab order and page widths stay unchanged.
 
 - **December 14, 18:00–24:00 UTC · Schedule retries.** Upgrade the server, signed client and action definitions together. [Schedule creation](INTERFACE-PARITY.md) now reuses identical settings. Give intentional duplicates distinct request keys. Check existing schedules by ID before pausing duplicates. [Combined Reviews](AGENT-STARTUP.md) queue in due order. After a wait recheck or answered decision, start the original recurring Review again and complete it once. Verify the next scheduled Ready. No migration or history edits are needed.
