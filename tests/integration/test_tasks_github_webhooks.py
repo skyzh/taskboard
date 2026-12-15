@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from tasks_extensions import configuration, save_status
+from github_merge_fixture import merged_event, merged_pull
 from tasks_github import GitHubReader
 from tasks_github_extensions import refresh
 from tasks_projects import register
@@ -73,13 +74,12 @@ def replay_github_webhook(test, fixture, app, open_board):
         save_status(db, shared_source, "open", previous_attempt)
 
     reads = []
-    merged = {
-        "state": "closed", "merged": True, "merge_commit_sha": "c" * 40,
-        "merged_at": "2026-11-24T10:00:00Z",
-    }
+    merged = merged_pull(4, "2026-11-24T10:00:00Z")
 
     def transport(request):
         reads.append(request.full_url)
+        if request.full_url.endswith("/issues/4/timeline?per_page=20&page=1"):
+            return 200, {}, [merged_event("c" * 40, merged["merged_at"])]
         if request.full_url.endswith("/pulls/4"):
             return 200, {}, merged
         test.assertTrue(request.full_url.endswith("/pulls/5"), request.full_url)
@@ -108,11 +108,11 @@ def replay_github_webhook(test, fixture, app, open_board):
         ).fetchone()[0], previous_attempt)
 
     # Consecutive pushes must leave ordinary polling active for LAB. When
-    # a cue and the ordinary poll select the same source they share one read.
+    # a cue and the ordinary poll select the same source they share the metadata and timeline reads.
     reads.clear()
     test.assertEqual(deliver(fixture, anonymous, "push", push, 2), {"duplicate": False, "queued": 2})
     test.assertEqual(tick()["errors"], [])
-    test.assertEqual(len(reads), 2)
+    test.assertEqual(len(reads), 3)
     test.assertEqual(recorded(), [("LAB", "merged:" + "c" * 40), ("T", "merged:" + "c" * 40)])
     test.assertEqual(deliver(fixture, anonymous, "push", push, 3), {"duplicate": False, "queued": 2})
     test.assertEqual(tick()["errors"], [])

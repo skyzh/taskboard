@@ -8,6 +8,7 @@ from uuid import UUID
 
 import tasks_core as ledger
 import tasks_extensions as extensions
+from github_merge_fixture import merged_event, merged_pull
 from tasks_github import GitHubReader, RefreshDeferred
 from tasks_github_extensions import refresh
 from tasks_projects import resolve
@@ -38,7 +39,6 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
         self.reads = []
-        self.metadata = {"state": "closed", "merged": True, "merge_commit_sha": COMMIT, "merged_at": MERGED_AT}
         self.reader = GitHubReader(transport=self.provider)
         self.configured = extensions.configuration(json.dumps({PROJECT: {extensions.EVENTS: {
             "repository": REPOSITORY, "merge": {"notify_dri": True, "complete": True},
@@ -55,7 +55,9 @@ class GitHubWaitWatcherTest(unittest.TestCase):
 
     def provider(self, request):
         self.reads.append(request.full_url)
-        return 200, {}, self.metadata
+        if "/timeline?" in request.full_url:
+            return 200, {}, [merged_event(COMMIT, MERGED_AT)]
+        return 200, {}, merged_pull(int(request.full_url.rsplit("/", 1)[1]), MERGED_AT)
 
     def enroll(self, status=201, **fields):
         return self.board.call(self.manager, ENROLL, method="POST", status=status, json={

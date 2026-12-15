@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from tasks_extensions import configuration
+from github_merge_fixture import merged_event, merged_pull
 from tasks_github import GitHubReader
 from tasks_github_auth import GitHubRequestBudgetDeferred, shared_github_rest_budget
 from tasks_github_budget import ScheduledReadBudget
@@ -20,8 +21,8 @@ from test_tasks_github_webhooks import SECRETS, deliver
 import test_tasks_service as fixtures
 
 
-MERGED = {"state": "closed", "merged": True, "head": {"sha": "f" * 40},
-          "merge_commit_sha": "a" * 40, "merged_at": "2026-11-25T09:00:00Z"}
+MERGED = merged_pull(4, "2026-11-25T09:00:00Z", head={"sha": "f" * 40})
+TIMELINE = [merged_event("a" * 40, MERGED["merged_at"])]
 CI = {"check_runs": [{
     "id": 42, "name": "Portable checks", "status": "completed", "conclusion": "success",
     "head_sha": "f" * 40, "completed_at": "2026-11-25T08:59:00Z",
@@ -106,22 +107,66 @@ class GitHubBudgetTest(fixtures.BackendTestCase):
         self.assertEqual(deferred["deferred"], {"reason": "github_headroom_reserved", "retry_at": RESET})
         self.assertEqual((self.reads, self.saved()), (["/rate_limit"], original))
 
-        results = self.tick([quota(10), (200, headers(9), MERGED), (200, headers(8), CI)])
+        results = self.tick([quota(11), (200, headers(10), MERGED), (200, headers(9), TIMELINE), (200, headers(8), CI)])
         self.assertEqual((results["sources"], results["activity"], results["errors"]), (1, 1, []))
         self.assertEqual(self.saved()[:2], ([("merged", "a" * 40)], []))
+
+    def test_timeline_reserves_ci_and_defers_without_spending_deploy_headroom(self):
+        self.link(4)
+        original = self.saved()
+        result = self.tick([quota(10), (200, headers(9), MERGED)])
+        self.assertEqual(result["deferred"], {"reason": "github_headroom_reserved", "retry_at": RESET})
+        self.assertEqual(self.reads, ["/rate_limit", "/repos/example/board/pulls/4"])
+        self.assertEqual(self.saved(), original)
+
+    def test_missing_timeline_does_not_drop_ci_or_confirm_a_merge(self):
+        self.link(4)
+        result = self.tick([quota(11), (200, headers(10), MERGED), (403, headers(9), None), (200, headers(8), CI)])
+        self.assertEqual(result["errors"], [{"source": "example/board#4", "error": "github_access_denied"}])
+        self.assertEqual(self.saved(), ([("merged", None)], [], ["github:ci-job:42:2026-11-25T08:59:00Z"]))
+
+    def test_each_extra_timeline_page_counts_toward_the_source_budget(self):
+        self.link(4)
+        self.link(5)
+        last = {"Link": '<https://api.github.com/repositories/1/issues/4/timeline?page=9>; rel="last"'}
+        with patch("tasks_github_extensions._SOURCE_READ_BUDGET", 5):
+            result = self.tick([
+                quota(13), (200, headers(12), MERGED), (200, {**headers(11), **last}, []),
+                (200, headers(10), TIMELINE), (200, headers(9), []), (200, headers(8), CI),
+            ])
+        self.assertEqual((result["sources"], result["errors"]), (1, []))
+        self.assertEqual(self.saved()[:2], ([("merged", "a" * 40)], ["example/board#5"]))
+        self.assertEqual(self.reads.count("/repos/example/board/issues/4/timeline"), 3)
+
+    def test_exhausted_source_budget_preserves_the_cue_and_ci_for_a_partial_timeline(self):
+        self.link(4)
+        last = {"Link": '<https://api.github.com/repositories/1/issues/4/timeline?page=9>; rel="last"'}
+        with patch("tasks_github_extensions._SOURCE_READ_BUDGET", 3):
+            result = self.tick([
+                quota(11), (200, headers(10), MERGED), (200, {**headers(9), **last}, TIMELINE),
+                (200, headers(8), CI),
+            ])
+        self.assertEqual(result["errors"], [{"source": "example/board#4", "error": "github_merge_page_limit"}])
+        self.assertEqual(self.saved(), ([("merged", None)], ["example/board#4"], ["github:ci-job:42:2026-11-25T08:59:00Z"]))
+        result = self.tick([quota(11), (200, headers(10), MERGED), (200, headers(9), TIMELINE), (200, headers(8), CI)])
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(self.saved(), (
+            [("merged", "a" * 40)], [], ["github:ci-job:42:2026-11-25T08:59:00Z", "merged:" + "a" * 40],
+        ))
 
     def test_scheduled_events_use_the_same_token_for_quota_and_source_reads(self):
         self.config = configuration(json.dumps({"T": {"github-status": True, "github-events": {
             "repository": "example/board", "merge": {}, "ci_jobs": {},
         }}}))
         self.link(4)
-        results = self.tick([quota(10), (200, headers(9), MERGED), (200, headers(8), CI)],
+        results = self.tick([quota(11), (200, headers(10), MERGED), (200, headers(9), TIMELINE), (200, headers(8), CI)],
                             token="fixture_read_token")
         self.assertEqual((results["sources"], results["activity"], results["errors"]), (1, 1, []))
         self.assertEqual(self.reads, [
-            "/rate_limit", "/repos/example/board/pulls/4", f"/repos/example/board/commits/{'f' * 40}/check-runs",
+            "/rate_limit", "/repos/example/board/pulls/4", "/repos/example/board/issues/4/timeline",
+            f"/repos/example/board/commits/{'f' * 40}/check-runs",
         ])
-        self.assertEqual(self.api_versions, ["2026-03-10", "2022-11-28", "2026-03-10"])
+        self.assertEqual(self.api_versions, ["2026-03-10"] * 4)
         self.assertEqual(self.saved()[2], ["github:ci-job:42:2026-11-25T08:59:00Z", "merged:" + "a" * 40])
         with closing(self.board.connect()) as db:
             self.assertEqual(db.execute("SELECT merged_at FROM github_source_status").fetchone()[0],
@@ -195,8 +240,8 @@ class GitHubBudgetTest(fixtures.BackendTestCase):
         self.link(4)
         self.link(5)
         result = self.tick([
-            quota(20), (200, headers(19), MERGED), (200, headers(18), CI),
-            (200, headers(8), MERGED),
+            quota(20), (200, headers(19), MERGED), (200, headers(18), TIMELINE), (200, headers(17), CI),
+            (200, headers(8), {**MERGED, "number": 5}),
         ])
         self.assertEqual((result["sources"], result["activity"]), (1, 1))
         self.assertEqual(result["deferred"], {"reason": "github_headroom_reserved", "retry_at": RESET})
@@ -215,7 +260,7 @@ class GitHubBudgetTest(fixtures.BackendTestCase):
         reads = self.reads[:]
         self.assertEqual(self.tick([], now=1119), first)
         self.assertEqual(self.reads, reads)
-        result = self.tick([quota(10), (200, headers(9), MERGED), (200, headers(8), CI)], now=1120)
+        result = self.tick([quota(11), (200, headers(10), MERGED), (200, headers(9), TIMELINE), (200, headers(8), CI)], now=1120)
         self.assertEqual(result["sources"], 1)
         self.assertEqual(self.saved()[1], [])
 
@@ -248,7 +293,8 @@ class GitHubBudgetTest(fixtures.BackendTestCase):
         self.link(4, queue=False)
         mounted = {"commit": "b" * 40, "deployed_at": "2026-11-25T09:01:00Z"}
         with patch("tasks_github_extensions.release_info", return_value=mounted):
-            result = self.tick([quota(9), (200, headers(8), MERGED)], release_source=Path("fixture"))
+            result = self.tick([quota(10), (200, headers(9), MERGED), (200, headers(8), TIMELINE)], release_source=Path("fixture"))
         self.assertEqual((result["sources"], result["deployments"]), (1, 0))
         self.assertEqual(result["deferred"], {"reason": "github_headroom_reserved", "retry_at": RESET})
-        self.assertEqual(self.reads, ["/rate_limit", "/repos/example/board/pulls/4"])
+        self.assertEqual(self.reads, ["/rate_limit", "/repos/example/board/pulls/4",
+                                      "/repos/example/board/issues/4/timeline"])

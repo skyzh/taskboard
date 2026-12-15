@@ -7,8 +7,9 @@ import unittest
 from unittest.mock import patch
 
 import tasks_core
+from github_merge_fixture import merged_event, merged_pull
 from signal_ledger import fixture_ledger
-from tasks_github import GitHubReader, _source, ingest_linked_github, linked_source, service_settings
+from tasks_github import GitHubReader, _source, ingest_linked_github, linked_source, service_settings, snapshot, _ReadError
 import watches
 
 
@@ -190,6 +191,48 @@ class GitHubIntakeTest(unittest.TestCase):
         self.assertEqual([row[0] for row in self.db.execute(
             "SELECT delivery_key FROM source_deliveries WHERE source_id = ? ORDER BY delivery_key", (source["id"],),
         )], ["github:commented:410", "github:opened:399", "github:pull-opened:9"])
+
+    def test_squash_confirmation_uses_only_exact_current_timeline_evidence(self):
+        item = _source(PULL_URL)
+        at, sha = "2026-11-19T20:00:00Z", "a" * 40
+        pull = merged_pull(9, at, merge_commit_sha="b" * 40)
+        event = merged_event(sha, at)
+        self.ok(PULL, pull)
+        self.ok(PULL_TIMELINE, [event])
+        self.assertEqual(snapshot(item, self.reader.read_metadata(item)), ("merged", sha, at))
+        for wrong in ({"number": 10}, {"base": {"repo": {"full_name": "example/other"}}}, {"base": None}):
+            self.ok(PULL, {**pull, **wrong})
+            with self.assertRaisesRegex(_ReadError, "invalid_github_pull_identity"):
+                self.reader.read_metadata(item)
+        self.assertEqual(len(self.calls), 5)
+        for fields, events in (
+            ({}, []), ({}, [event, event]), ({"merge_method": "rebase"}, [event]),
+            ({"merged_at": None}, [event]), ({}, [{**event, "merge_method": "merge"}]),
+            ({}, [{**event, "commit_id": sha[:7]}]), ({}, [{**event, "commit_id": "c" * 40}]),
+            ({}, [{**event, "commit_url": f"{API}/repos/example/other/commits/{sha}"}]),
+            ({}, [{**event, "created_at": "2026-11-19T20:00:01Z"}]),
+            ({}, [{**event, "created_at": "2026-11-19T20:00:00.500Z"}]),
+        ):
+            with self.subTest(fields=fields, events=events):
+                self.ok(PULL, {**pull, **fields})
+                self.ok(PULL_TIMELINE, events)
+                self.assertEqual(snapshot(item, self.reader.read_metadata(item)), ("merged", None, None))
+
+    def test_timeline_proof_uses_the_existing_bounded_activity_pages(self):
+        self.fixture_pull()
+        item = _source(PULL_URL)
+        at, sha = "2026-11-19T20:00:00Z", "a" * 40
+        self.ok(PULL, merged_pull(9, at))
+        self.ok(PULL_TIMELINE, [comment(1)], {"Link": f'<{API}/repositories/12/issues/9/timeline?page=7>; rel="last"'})
+        self.ok(PULL_TIMELINE[:-1] + "7", [comment(401)])
+        self.ok(PULL_TIMELINE[:-1] + "6", [merged_event(sha, at), *[comment(n) for n in range(100, 119)]])
+        _, _, errors, metadata = self.reader._read_item(item)
+        self.assertEqual(errors, [])
+        self.assertEqual(snapshot(item, metadata), ("merged", sha, at))
+        self.assertEqual([req.full_url.removeprefix(API) for req, _ in self.calls],
+                         [PULL_TIMELINE, PULL_TIMELINE[:-1] + "7", PULL_TIMELINE[:-1] + "6", REVIEW, PULL])
+        self.ok(PULL_TIMELINE, [merged_event(sha, at)], {"Link": '<https://other.test/?page=3>; rel="last"'})
+        self.assertEqual(snapshot(item, self.reader.read_metadata(item)), ("merged", None, None))
 
     def test_close_is_marked_without_merge_only_when_pull_metadata_confirms_it(self):
         self.fixture_pull()
