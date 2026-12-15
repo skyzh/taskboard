@@ -1633,7 +1633,8 @@ class BoardQueries:
               exclude_exploration=False, decision_reminder_day=None, decision_deferred=False, wake_at=None,
               inbox_ready_at=None, stalled_before=None, ready_order_at=None, legacy_ready_order=False,
               exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
-              states=(), completion_order=False, open_for_feedback=False, waiting_selector=None, include_activity_marks=False):
+              states=(), completion_order=False, open_for_feedback=False, waiting_selector=None,
+              include_activity_marks=False, recent_activity=False):
         if ready_order_at is not None:
             at = datetime.fromisoformat(ready_order_at)
             if at.tzinfo is None:
@@ -1849,7 +1850,7 @@ class BoardQueries:
                     f"ready1:{last['priority']}:{last['return_rank']}:{last['event_id']}:{ready_order_at}"
                 )
         if include_activity_marks:
-            self.attach_activity_marks(result["items"])
+            self.attach_activity_marks(result["items"], recent=recent_activity)
         if completion_order and result["next_cursor"] is not None:
             last = rows[limit - 1]
             result["next_cursor"] = f"{last['completion_sort_at']}|{last['completion_id']}"
@@ -2721,8 +2722,8 @@ class BoardQueries:
             completions[row["acknowledgment_id"]]["peer_request_outcome"] = detail
         return outcomes
 
-    def attach_activity_marks(self, items):
-        """Rank visible Activity before limiting each Ongoing ticket to its latest three marks."""
+    def attach_activity_marks(self, items, *, recent=False):
+        """Keep the three-mark response for older clients. Ongoing opts into a five-minute window."""
         targets = {item["id"]: item for item in items if item["state"] == "in_progress"}
         if not targets:
             return
@@ -2730,17 +2731,26 @@ class BoardQueries:
         terms.append(activity_deletions.visible_sql(self.db))
         order = ledger.event_time_sql("COALESCE(events.occurred_at, events.at)", trim_fractional_zeros=True)
         marks = ", ".join("?" for _ in targets)
-        rows = self.db.execute(f"""
-            WITH ranked AS (
-                SELECT events.id, ROW_NUMBER() OVER (
-                    PARTITION BY events.task_id ORDER BY {order} DESC, events.id DESC
-                ) AS position
-                FROM events JOIN tasks ON tasks.id = events.task_id
+        if recent:
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            rows = self.db.execute(f"""
+                {ACTIVITY_SELECT}
                 WHERE events.task_id IN ({marks}) AND {" AND ".join(terms)}
-            )
-            {ACTIVITY_SELECT} JOIN ranked ON ranked.id = events.id
-            WHERE ranked.position <= 3 ORDER BY events.task_id, ranked.position DESC
-        """, (*targets, *args)).fetchall()
+                    AND {order} BETWEEN ? AND ?
+                ORDER BY events.task_id, {order}, events.id
+            """, (*targets, *args, (now - timedelta(minutes=5)).isoformat(), now.isoformat())).fetchall()
+        else:
+            rows = self.db.execute(f"""
+                WITH ranked AS (
+                    SELECT events.id, ROW_NUMBER() OVER (
+                        PARTITION BY events.task_id ORDER BY {order} DESC, events.id DESC
+                    ) AS position
+                    FROM events JOIN tasks ON tasks.id = events.task_id
+                    WHERE events.task_id IN ({marks}) AND {" AND ".join(terms)}
+                )
+                {ACTIVITY_SELECT} JOIN ranked ON ranked.id = events.id
+                WHERE ranked.position <= 3 ORDER BY events.task_id, ranked.position DESC
+            """, (*targets, *args)).fetchall()
         work = self.work_event_kinds(rows)
         for row in rows:
             # Only send the discriminators ActivityMark needs, never notes, links or audit payloads.
@@ -2762,6 +2772,7 @@ class BoardQueries:
                 if links and re.fullmatch(r"https://github[.]com/[^/]+/[^/]+/pull/[1-9][0-9]*/?", links[0][1]):
                     flags["pull_source"] = True
             targets[row["task_id"]].setdefault("activity_marks", []).append({
+                **({"at": row["occurred_at"] or row["at"]} if recent else {}),
                 "action": row["action"], "label": ledger.event_label(row["action"], context), "context": flags,
             })
 

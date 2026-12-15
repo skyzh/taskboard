@@ -6,7 +6,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Frontend review.** Authors and reviewers should refresh the [development skill](../../skills/taskboard-development/SKILL.md) and check the [review schedule](../../CONTRIBUTING.md#critique-the-rendered-interface). Keep phone and desktop Playwright evidence on every frontend PR. Inspect screenshots immediately for reported visual bugs and risky navigation changes. Verify other changed components in one daily pass. No client, settings or Goal changes are required.
 
-- **December 15, 06:00–12:00 UTC · Ongoing dependencies.** Open Up next on a Ready or In progress ticket to see work that depends on it. A linked run keeps its scheduled placement. This changes the display only. No settings, schedules or API clients need changes.
+- **December 15, 06:00–12:00 UTC · Ongoing dependencies.** Current waits share one Up next section. Expand it when more than three are waiting. Scheduled dependencies keep their placement. Due Goal reviews stay at Now alongside Ready and show elapsed time, such as Due 5m ago, beside a clock icon. Schedule labels use muted text and Blocked by uses Waiting amber. No schedule, settings or API changes.
 
 - **December 15, 06:00–12:00 UTC · Repeated human requests.** Owners can record requests from any channel or session with `log --human-request`. The second distinct request raises default priority to High once. Check owner notices and parked handoffs before rollout.
 
@@ -16,7 +16,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Release watches.** Operators can verify an independently pinned sender after all 17 scopes report fresh successful ticks. Disposable tests rejected reduced enrollment and stale ticks. Reporting remains off pending operator acceptance.
 
-- **December 15, 06:00–12:00 UTC · Ongoing.** A filled dot marks In progress and a hollow dot marks Ready. Up to three recent Activity icons appear before the report time, newest on the right. Compare them with the ticket’s visible Activity. The unfinished task list includes these marks only on request. Existing clients, settings and schedules need no changes.
+- **December 15, 06:00–12:00 UTC · Ongoing.** A filled dot marks In progress and a hollow dot marks Ready. Desktop cycles visible Activity from the last five minutes through three slots. Reduced motion keeps the newest three. Phones show time above report age and hide the icons. Compare them with the ticket’s visible Activity. The unfinished task list accepts `include_activity_marks=recent` for this window. The existing `true` option still returns the last three. Existing clients, settings and schedules need no changes.
 
 - **December 15, 06:00–12:00 UTC · Park and Waiting.** Update agents and scripts to [park ordinary tickets until a time](SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review). Use `wait --blocked-by` for a ticket and reassess when it returns to Ready. Check for advice about standing Goals and recurring tickets in CLI or API receipts. Existing dependency reviews and schedules remain in place.
 

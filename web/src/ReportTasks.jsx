@@ -11,7 +11,7 @@ import { ActivityMark, Assignee, InlineProfile, profileName, ResourceStatus, Sta
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { scheduleCadence } from './Schedules.jsx'
 import { formatCalendarDate, useTimeZone } from './timeZone.js'
-import { advanceProgress, groupTimelineWaits, groupUpNext, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { activitySlots, advanceProgress, groupTimelineWaits, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 function useFreshProgress(report) {
   const latest = useRef(advanceProgress(null, report))
@@ -45,8 +45,42 @@ function timelineAction({ kind, label, schedule }) {
 function waitTarget(task) {
   if (task.wait_trigger?.kind === 'unavailable') return 'Prerequisite unavailable'
   const ticket = task.blockers?.tickets?.[0] ?? task.wait_trigger?.source
-  if (ticket) return 'Blocked by ' + taskLabel(ticket.id, ticket.key)
+  if (ticket) return <span className="timeline-blocker">Blocked by {taskLabel(ticket.id, ticket.key)}</span>
   return task.waiting_on ? 'Waiting on ' + profileName(task.waiting_on, task.waiting_profile) : 'Waiting'
+}
+
+const ActivityPage = React.createContext(0)
+
+// One local clock for all visible strips. Changing the page never refetches the timeline.
+function ActivityRotation({ enabled, children }) {
+  const [page, setPage] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    const motion = window.matchMedia('(width > 55rem) and (prefers-reduced-motion: no-preference)')
+    let timer
+    function sync() {
+      window.clearInterval(timer)
+      setPage(0)
+      if (motion.matches && !document.hidden) timer = window.setInterval(() => setPage(n => n + 1), 3000)
+    }
+    sync()
+    motion.addEventListener('change', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      window.clearInterval(timer)
+      motion.removeEventListener('change', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [enabled])
+  return <ActivityPage.Provider value={enabled ? page : 0}>{children}</ActivityPage.Provider>
+}
+
+function RecentActivity({ marks, now }) {
+  const page = React.useContext(ActivityPage)
+  const visible = activitySlots(marks, now, page)
+  return visible.length > 0 && <span className="timeline-activity" role="group" aria-label="Recent activity, oldest first">
+    {visible.map((event, index) => <ActivityMark key={index} event={event} />)}
+  </span>
 }
 
 function TimelineRow({ row, project, now }) {
@@ -74,16 +108,13 @@ function TimelineRow({ row, project, now }) {
     <div className="timeline-time" data-fresh={fresh || undefined}>
       {fresh && <span className="visually-hidden">New progress. </span>}
       {(ready || active) && Number.isFinite(Date.parse(at)) && <span className="timeline-age" title={formatTimestamp(at)}>
-        {active && !!item.activity_marks?.length && (
-          <span className="timeline-activity" role="group" aria-label="Recent activity, oldest first">
-            {item.activity_marks.map((event, index) => <ActivityMark key={index} event={event} />)}
-          </span>
-        )}
+        {active && item.activity_marks && <RecentActivity marks={item.activity_marks} now={now} />}
         <span className={active && formatDay(at) !== formatDay(now) ? 'visually-hidden' : 'timeline-source'}>{label} </span>
         <span className="timeline-relative">{relativeAge(at, now)}</span>
         <span aria-hidden="true"> · </span>
       </span>}
       {waiting ? (Number.isFinite(row.waitStart) ? <TaskWaitAge task={item} /> : 'Start unknown')
+        : row.dueReview ? <time dateTime={at}>Due {relativeAge(at, now)}</time>
         : ready ? 'Now' : dateOnly && Number.isFinite(time) ? <time dateTime={at}>{formatCalendarDate(at)}</time>
         : Number.isFinite(time) && at
         ? <time dateTime={at} title={active ? label + ' ' + formatTimestamp(at) : formatTimestamp(at)}>{formatCompactTimestamp(at, now)}</time>
@@ -104,23 +135,6 @@ function TimelineRow({ row, project, now }) {
     <div className="task-row-heading">
       <TaskLink reference={reference} title={history ? item.task_title : item.title} detailHref={href} />
       <PriorityCue priority={item.priority} />
-      {row.upNext && <details className="timeline-next">
-        <summary>Up next · {row.upNext.length}</summary>
-        <ul>
-          {row.upNext.map(({ item: child, at: date, waitStart }) => <li key={child.key}>
-            <TaskLink reference={child.key} title={child.title}
-              detailHref={projectHref(taskHref(child.id, child.key), project || 'all')} />
-            <div>
-              <Assignee task={child} compact /> · {child.state === 'waiting' && Number.isFinite(waitStart)
-                ? <TaskWaitAge task={child} /> : <Status state={taskState(child)} />}
-              {child.state === 'parked' ? <> · Review after {item.key} is done</> : <> · Requires {item.key}</>}
-              {waitStart == null && date && <> · Recheck <time dateTime={date}>
-                {/^\d{4}-\d{2}-\d{2}$/.test(date) ? formatCalendarDate(date) : formatCompactTimestamp(date, now)}
-              </time></>}
-            </div>
-          </li>)}
-        </ul>
-      </details>}
     </div>
   </li>
 }
@@ -298,7 +312,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const section = useRef(null)
   const now = useReportNow()
   const scope = projectFilters(project)
-  const open = useLoadedPages('/tasks', { ...scope, exclude_goals: 'true', unfinished: 'true', include_activity_marks: 'true' }, revision,
+  const open = useLoadedPages('/tasks', { ...scope, exclude_goals: 'true', unfinished: 'true', include_activity_marks: 'recent' }, revision,
     { loadAll: true, limit: 100, trace: trace?.tasks })
   const goals = useResource(queryPath('/goals', scope), revision, { trace: trace?.goals })
   const schedules = useResource(queryPath('/schedules', { ...scope, view: 'team' }), revision, { trace: trace?.schedules })
@@ -315,7 +329,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data, now, pair.history?.items)
   const [expanded, setExpanded] = useState(false)
   const filtered = visibleTimeline(allRows, now, filters)
-  const { rows, waits, extra } = groupTimelineWaits(groupUpNext(filtered), expanded)
+  const { rows, waits, extra } = groupTimelineWaits(filtered, expanded)
   useLayoutEffect(() => {
     if (trace) recordRows()
   })
@@ -340,7 +354,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   // Keep each ticket at the same list depth so a resolved wait keeps its focused link.
   if (extra) {
     const first = rows.indexOf(waits[0])
-    const label = <>Waiting on others · {waits.length}</>
+    const label = <>Up next · {waits.length}</>
     entries.splice(first, 0, <li key="waiting" className="timeline-waits">
       <h2>
         <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
@@ -361,6 +375,8 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     <ResourceStatus resource={schedules} label="schedules" />
     <ResourceStatus resource={history} label="outcomes" />
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
-    {rows.length > 0 && <TimelineList onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
+    <ActivityRotation enabled={rows.some(row => row.item.activity_marks?.length > 3)}>
+      {rows.length > 0 && <TimelineList onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
+    </ActivityRotation>
   </section>
 }
