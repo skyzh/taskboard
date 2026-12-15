@@ -11,10 +11,10 @@ from taskboard_server.due_work import tick
 
 
 @contextmanager
-def ownership(ledger):
+def ownership(ledger, job="schedule"):
     # Multiple sender configurations can have different status files. Serialize
     # scheduling by the resolved board path, independently of delivery journals.
-    path = ledger.with_name(ledger.name + ".schedule.lock")
+    path = ledger.with_name(ledger.name + f".{job}.lock")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "rb") as lock:
         flock(lock, LOCK_EX | LOCK_NB)
         yield

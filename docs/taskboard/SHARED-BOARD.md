@@ -1033,6 +1033,8 @@ Taskboard.
 
 ##### Run the SQLite deferral timer
 
+Downstream operators can [choose the server or one watcher for each board job](JOB-PLACEMENT.md).
+
 For a board-wide SQLite sender, [run scheduled work with delivery](../../tools/release/README.md#run-scheduled-work-with-delivery).
 Use the separate timer below only for a legacy installation or rollback.
 

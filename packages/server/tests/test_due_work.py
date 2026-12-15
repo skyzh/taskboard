@@ -3,10 +3,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
+import json
 from threading import Barrier, Event
 from unittest import TestCase
 from unittest.mock import patch
 
+from taskboard_server import job_host
 from taskboard_server.due_work import tick
 from taskboard_server.scheduled_work import ScheduledWork
 import test_tasks_service as fixture
@@ -105,3 +107,31 @@ class DueWorkTest(TestCase):
         tick(self.board.database, RESTART)
         (_, due), = self.reviews()
         self.assertEqual(due, DUE)
+
+    def test_host_switch_preserves_one_signed_review_and_skips_raft_for_schedule(self):
+        server = "00000000-0000-4000-8000-000000000001"
+        path = self.board.scratch / "plan"
+        ledger = self.board.database
+        for owner, at in (("watcher", SETUP), ("server", DUE), ("watcher", RESTART)):
+            path.write_text(json.dumps(dict(default=owner, jobs={"schedule": "default"},
+                                            ledger=str(ledger), server=server, slug="fixture")))
+            path.chmod(0o600)
+            host = job_host.load(str(path), owner, database=ledger, raft={"server_id": server})
+
+            def issue(*args, **kwargs):
+                try:
+                    tick(*args, **kwargs)
+                finally:
+                    host.stop.set()
+
+            work = ScheduledWork(ledger, clock=lambda: datetime.fromisoformat(at).timestamp(), issue=issue)
+            with (patch("tasks_core.timestamp", return_value=at),
+                  patch.object(job_host, "ScheduledWork", return_value=work),
+                  patch.object(job_host.service, "_verify_raft_server") as verify):
+                host.run()
+                verify.assert_not_called()
+                self.assertEqual(work.snapshot()["full"]["status"], "completed")
+                if at != SETUP:
+                    (key, due), = self.reviews()
+                    self.assertEqual(due, DUE)
+                    self.assertEqual(self.board.action(self.owner, "my-next")["work"]["goal_run"]["key"], key)
