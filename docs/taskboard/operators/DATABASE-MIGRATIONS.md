@@ -144,28 +144,35 @@ adoption. If the records are inconclusive, stop for operator review.
 ### Preserve removed ticket links
 
 On `0019_attention_wait_links` and `0020_release_watches`, automatic startup,
-validation, explicit upgrade and SQLite snapshot import stop if
-`task_link_exclusions` is missing. Import stops before preparing PostgreSQL.
-Earlier builds can recreate the table empty and expose removed related
-tickets and sources from history. Do not use rollback or upgrade to repair
-this loss. An existing empty table is valid. These checks cannot distinguish
-it from prior row loss or detect loss while the server is running.
+validation, explicit upgrade and SQLite snapshot import stop if either
+`task_link_exclusions` or `task_references` is missing. Import stops before
+preparing PostgreSQL. Check both tables read-only in the affected ledger
+or snapshot. If both are missing, the error names exclusions first.
+An empty table can be valid. These checks cannot detect prior row loss
+or a table disappearing while the service is running.
 
-Stop the rollout or import. Preserve the damaged ledger and its recovery
-logs intact. Do not create a replacement table, change the revision stamp
-or infer exclusion keys from Activity. On a disposable copy, verify the
-backup's board and server identity, revision, capture time and integrity
-against independent records. Compare saved exclusions by ticket, kind and
-target with trusted records. Check ticket and Knowledge reads as a public
-reader and a signed member. Confirm removed links stay hidden, unrelated
-links remain visible within scope and detached watches remain absent.
+Stop the rollout or import and coordinate a pause with all writers.
+Preserve the damaged ledger, its write-ahead log and recovery records,
+and all subsequent writes. Earlier builds may recreate an empty table,
+exposing removed links or losing saved labels and icons. Never use rollback
+or upgrade to repair this loss, create an empty replacement, change the
+revision stamp, or infer records from URLs or Activity.
 
-Compare later writes against the preserved ledger and recovery logs.
-Never overwrite newer work. If the backup is missing, stale or unverifiable,
-or later writes need reconciliation, stop and escalate to the database
-operator for a recovery plan. Rehearse validation and startup on the copy.
-For import, retry with a verified closed snapshot and an empty disposable
-destination, then compare the exclusions and reads again before recovery.
+Restore the backup to a separate disposable database. Verify its board
+and server identity, capture cutoff, schema revision and integrity against
+independent records. Compare references by ticket and URL, including
+labels and icons, and exclusions by ticket, kind and target. Check ticket
+and Knowledge views as a public reader, a member and a nonmember.
+Confirm that unrelated links remain visible within scope, removed links
+stay hidden and detached watches remain absent.
+
+Account for every write since the cutoff. Never overwrite newer work.
+If the backup is missing, stale or unverifiable, or later writes cannot
+be reconciled, stop and escalate to the database operator. On the verified
+copy, rehearse validation, any supported upgrade and startup. Repeat
+validation and the data and visibility checks. For import, retry only from
+a verified closed snapshot into a confirmed empty disposable destination.
+Repeat the same checks there before approving recovery.
 
 ### Release watches
 

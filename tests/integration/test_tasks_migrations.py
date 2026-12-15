@@ -159,14 +159,16 @@ startup = "validate-only"
             operator("upgrade")
             test.assertTrue(inspect(engine).has_table(table))
 
-    with engine.begin() as connection:
-        connection.exec_driver_sql("ALTER TABLE task_link_exclusions RENAME TO saved_exclusions")
-    before = snapshot()
-    assert_rejected_without_changes()
-    operator("upgrade", ready=False)
-    test.assertEqual(snapshot(), before)
-    with engine.begin() as connection:
-        connection.exec_driver_sql("ALTER TABLE saved_exclusions RENAME TO task_link_exclusions")
+    for table in ("task_link_exclusions", "task_references"):
+        with test.subTest(missing=table):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(f"ALTER TABLE {table} RENAME TO saved_table")
+            before = snapshot()
+            assert_rejected_without_changes()
+            operator("upgrade", ready=False)
+            test.assertEqual(snapshot(), before)
+            with engine.begin() as connection:
+                connection.exec_driver_sql(f"ALTER TABLE saved_table RENAME TO {table}")
 
     # Model an older native ledger, with a real persisted reference and no icon column.
     with engine.begin() as connection:
@@ -1155,7 +1157,7 @@ def replay_stamped_intake_errors(test, restart, engine):
             if revision == migrations.ATTENTION_WAIT_LINKS:
                 db.exec_driver_sql("DROP TABLE github_release_watches")
                 stamp(db, revision)
-        for table in ("intake_errors", "source_deliveries", "task_link_exclusions"):
+        for table in ("intake_errors", "source_deliveries", "task_link_exclusions", "task_references"):
             with engine.begin() as db:
                 db.exec_driver_sql(f"ALTER TABLE {table} RENAME TO saved_table")
             for policy in ("auto", "validate-only"):
@@ -2822,6 +2824,9 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
     def test_missing_link_exclusions_stops_import_before_destination(self):
         self.check_missing_source_table_import("task_link_exclusions")
+
+    def test_missing_references_stops_import_before_destination(self):
+        self.check_missing_source_table_import("task_references")
 
     def check_missing_source_table_import(self, table):
         import tasks_storage_import

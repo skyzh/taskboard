@@ -325,7 +325,7 @@ SOURCE_AND_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES)
 
 
 def require_source_and_link_tables(tables):
-    for table in ("intake_errors", "source_deliveries", "task_link_exclusions"):
+    for table in ("intake_errors", "source_deliveries", "task_link_exclusions", "task_references"):
         if table not in tables:
             raise ValueError(f"Missing {table}. Restore a verified backup before startup, upgrade or import.")
 
