@@ -577,7 +577,7 @@ function TicketSourceMark({ url, local, icon }) {
   </span>
 }
 
-export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false, renderActions }) {
+export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false }) {
   const listId = useId()
   if (!links?.length) return null
   const board = typeof window === 'undefined' ? null : new URL('./', document.baseURI)
@@ -590,7 +590,6 @@ export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false
         if (link.unavailable || !url) return (
           <li key={key}>
             {ticketSources && <TicketSourceMark local />}{label} <span className="evidence-unavailable">(local file)</span>
-            {renderActions?.(link, label)}
           </li>
         )
         const parsed = URL.canParse(url) ? new URL(url) : null
@@ -615,7 +614,6 @@ export function EvidenceLinks({ links, label = 'Evidence', ticketSources = false
               </details>
             )}
             {preview && <LocalEvidencePreview key={preview} href={preview} label={label} />}
-            {renderActions?.(link, linkLabel)}
           </li>
         )
       })}

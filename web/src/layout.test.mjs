@@ -705,10 +705,9 @@ test('record detail keeps empty graph access for readers and long titles start a
   }
 })
 
-test('ticket sources omit creation and only allow authorized label edits', () => {
-  for (const [kind, allowed, visible] of [
-    ['agent', true, true], ['human', true, true], ['portal', true, false],
-    ['human', false, false], ['agent', undefined, false],
+test('ticket sources are links only even when the API allows edits', () => {
+  for (const [kind, allowed] of [
+    ['agent', true], ['human', true], ['portal', true], ['human', false], ['agent', undefined],
   ]) {
     const ticket = sources => render('#task-T-7?project=T&decision-request=19', {
       readResource(path) {
@@ -725,8 +724,11 @@ test('ticket sources omit creation and only allow authorized label edits', () =>
     const markup = ticket([{ url: 'https://example.org/', label: 'Spec', row_key: 's1' },
       { unavailable: true, label: 'Private file', row_key: 's2' }])
     assert.match(markup, /Sources · 2/)
-    assert.doesNotMatch(markup, /Add source|Edit source 2/)
-    assert.equal(markup.includes('Edit source 1'), visible, kind)
+    assert.doesNotMatch(markup, /Add source|Edit source|Save label/)
+    const list = markup.match(/<ul class="evidence-links ticket-source-list".*?<\/ul>/s)[0]
+    assert.match(list, /href="https:\/\/example\.org\/".*?>Spec<\/a>/)
+    assert.match(list, /Private file/)
+    assert.doesNotMatch(list, /<(button|input|form|textarea|select)\b|contenteditable|role="button"/i)
   }
 })
 
