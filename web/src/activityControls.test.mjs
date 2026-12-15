@@ -1441,15 +1441,18 @@ test('Runtime metrics keep measured zero, gaps, elapsed time and additive agent 
 test('Agent working periods shows directory readings distinctly alongside historical samples and gaps', () => {
   const at = (minute, seconds = 0) => new Date(Date.UTC(2026, 10, 21, 8, minute, seconds)).toISOString()
   const from = at(0)
-  const to = at(7)
+  const to = at(10)
   const intervals = [
     { raft_activity: 'working', raft_status: 'active; working', readings: [at(0, 4)] },
     { directory_activity: 'busy', readings: [at(1, 12)] },
     { directory_activity: 'idle', readings: [at(2, 12)] },
-    { directory_activity: 'unknown', readings: [at(3, 12)] },
-    { directory_activity: 'inactive', readings: [at(4, 12)] },
-    { raft_activity: 'offline', raft_status: 'stopped', readings: [at(5, 4)] },
+    { raft_activity: 'online', raft_status: 'active; online: Idle', readings: [at(3, 4)] },
+    { directory_activity: 'unknown', readings: [at(4, 12)] },
+    { directory_activity: 'inactive', readings: [at(5, 12)] },
+    { raft_activity: 'offline', raft_status: 'stopped', readings: [at(6, 4)] },
     { readings: [] },
+    { readings: [at(8, 4)] },
+    { state: 'idle', readings: [at(9, 4)] },
   ].map((sample, minute) => ({ state: 'unknown', start_at: at(minute), end_at: at(minute + 1), ...sample }))
   const agents = [{ id: 'avery', name: 'Avery', intervals }]
   for (const snapshot of [{ project: 'T' }, { scope: 'all', projects: [{ project: 'T' }] }]) {
@@ -1462,19 +1465,23 @@ test('Agent working periods shows directory readings distinctly alongside histor
     }
     const markup = renderToStaticMarkup(React.createElement(Stats, { project: snapshot.project, statsResource: { data } }))
     const legend = markup.match(/<ul class="runtime-legend"[^>]*>(.*?)<\/ul>/)[1]
-    for (const label of ['Busy', 'Idle', 'Unknown', 'Inactive', 'Active', 'Offline', 'No state evidence']) {
+    for (const label of ['Directory Busy', 'Directory Idle', 'Directory Unknown', 'Directory Inactive', 'Native Idle', 'Active', 'Offline', 'No state evidence']) {
       assert.ok(legend.includes(`>${label}</li>`))
     }
     const track = markup.match(/<div class="runtime-track"[^>]*>(.*?)<\/div>/)[1]
-    assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)"/g)].map(([, state]) => state),
-      ['active', 'busy', 'idle', 'unknown', 'inactive', 'offline'])
+    assert.deepEqual([...track.matchAll(/class="runtime-state ([\w-]+)"/g)].map(([, state]) => state),
+      ['active', 'busy', 'directory-idle', 'idle', 'unknown', 'inactive', 'offline', 'idle'])
     assert.match(markup, /<li>Active · .*? · active; working<\/span><span> · Reading at/)
-    assert.match(markup, /<li>Busy · .*?Reading at <time dateTime="2026-11-21T08:01:12\.000Z"/)
-    assert.match(markup, /<li>Idle · .*?Reading at <time dateTime="2026-11-21T08:02:12\.000Z"/)
-    assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:03:12\.000Z"/)
-    assert.match(markup, /<li>Inactive · .*?Reading at <time dateTime="2026-11-21T08:04:12\.000Z"/)
+    assert.match(markup, /Directory Busy combines Working and Thinking.*Directory Idle.*parent turn.*Online.*delivery.*child/)
+    assert.match(markup, /<li>Native Idle · .*?active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T08:03:04\.000Z"/)
+    assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:08:04\.000Z"/)
+    assert.match(markup, /<li>Idle · .*?Reading at <time dateTime="2026-11-21T08:09:04\.000Z"/)
+    assert.match(markup, /<li>Directory Busy · .*?Reading at <time dateTime="2026-11-21T08:01:12\.000Z"/)
+    assert.match(markup, /<li>Directory Idle · .*?Reading at <time dateTime="2026-11-21T08:02:12\.000Z"/)
+    assert.match(markup, /<li>Directory Unknown · .*?Reading at <time dateTime="2026-11-21T08:04:12\.000Z"/)
+    assert.match(markup, /<li>Directory Inactive · .*?Reading at <time dateTime="2026-11-21T08:05:12\.000Z"/)
     assert.match(markup, /<li>Offline · .*? · stopped<\/span><span> · Reading at/)
-    assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T08:06:00\.000Z"/)
+    assert.match(markup, /<li>No reading · <time dateTime="2026-11-21T08:07:00\.000Z"/)
   }
 })
 
