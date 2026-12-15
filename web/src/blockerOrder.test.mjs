@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blockerImpact, elapsed, movesOnDone, orderedBlockers } from './blockerOrder.js'
+import { blockerImpact, elapsed, movesOnDone, orderedBlockers, waitScale } from './blockerOrder.js'
 
 test('attention prioritizes impact, then overdue reviews and current wait, with planned holds last', () => {
   const groups = [
@@ -44,4 +44,26 @@ test('attention scores count groups strictly below, including planned holds, ind
   assert.deepEqual(orderedBlockers(groups, 'age_seconds').map(row => row.score), [3, 2, 3, 1])
   assert.equal(orderedBlockers([groups[0]], 'attention')[0].score, 1)
   assert.equal(groups[0].score, undefined)
+})
+
+test('a shared wait scale separates minutes from hours even alongside a three-month hold', () => {
+  const hold = 90 * 86400
+  const { position, ticks } = waitScale(hold)
+  const samples = [0, 5, 30, 300, 3600, 86400, 604800, hold].map(value => parseFloat(position(value)))
+  assert.equal(samples[0], 0)
+  assert.equal(samples.at(-1), 100)
+  assert.ok(samples.every((value, i) => !i || value > samples[i - 1]))
+  assert.ok(samples[3] > 20 && samples[3] < 30)
+  assert.ok(ticks.includes(3600) && ticks.includes(86400))
+})
+
+test('wait ticks leave room for both endpoints and handle zero or missing data', () => {
+  assert.equal(waitScale(0).position(0), '0%')
+  assert.deepEqual(waitScale(0).ticks, [])
+  for (const range of [1, 30, 3600, 86400, 31536000]) {
+    const { ticks, position } = waitScale(range)
+    const marks = [0, ...ticks, range].map(seconds => parseFloat(position(seconds)))
+    assert.ok(marks.every((at, i) => !i || at - marks[i - 1] >= 17.99))
+    assert.ok(marks.at(-2) <= 75)
+  }
 })
