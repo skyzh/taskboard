@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress, teamOverviewAnchor } from './boardRoutes.js'
 import { ArrowUpRight, RefreshCw, X } from 'lucide-react'
-import { BOARD_SYNC_STALE_MS, queryPath, reloadFrontend, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
+import { BOARD_SYNC_STALE_MS, queryPath, reloadFrontend, revisionInterval, useResource, watchBoardRevision, watchFrontendBuild } from './data.js'
 import About from './About.jsx'
 import { AnswerCelebrationsProvider } from './AnswerCelebrations.jsx'
 import BoardTour from './BoardTour.jsx'
@@ -749,8 +749,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     setConnection(previous => ({ ...previous, ...status }))
   }, [])
   const fastRefresh = view === 'reports' && !namedReports && !reportPage
-  const refreshInterval = fastRefresh ? 5_000 : 60_000
-  useEffect(() => watchFrontendBuild(setUpdateAvailable, { interval: refreshInterval }), [refreshInterval])
+  const refreshInterval = revisionInterval(reportPage ? activeChild : null, fastRefresh)
+  useEffect(() => watchFrontendBuild(setUpdateAvailable, { interval: fastRefresh ? 5_000 : 60_000 }), [fastRefresh])
   useEffect(() => {
     if ((!hasSession && !sessionUnavailable) || preview) return
     const watcher = watchBoardRevision(refresh, updateConnection, {

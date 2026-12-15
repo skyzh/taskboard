@@ -55,3 +55,10 @@ export function watchBoardSections(nav, onChange) {
     if (frame !== null) window.cancelAnimationFrame(frame)
   }
 }
+
+export function revealLink(row, link) {
+  const rowBounds = row.getBoundingClientRect()
+  const linkBounds = link.getBoundingClientRect()
+  if (linkBounds.left < rowBounds.left) row.scrollLeft += linkBounds.left - rowBounds.left
+  else if (linkBounds.right > rowBounds.right) row.scrollLeft += linkBounds.right - rowBounds.right
+}

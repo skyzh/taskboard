@@ -32,7 +32,12 @@ before(async () => {
       load(id) {
         if (id !== '\0layout-resource-fixture') return
         return `
-          import { useResource as useLiveResource, useLoadedPages as useLivePages } from '/src/data.js'
+          import { revisionInterval as liveInterval, useResource as useLiveResource, useLoadedPages as useLivePages } from '/src/data.js'
+          export function revisionInterval(...args) {
+            const interval = liveInterval(...args)
+            globalThis[Symbol.for('tasks.layout.interval')]?.(interval)
+            return interval
+          }
           export function useLoadedPages(...args) {
             const read = globalThis[Symbol.for('tasks.layout.pages')]
             return read ? read(...args) : useLivePages(...args)
@@ -78,6 +83,24 @@ function render(fragment, { welcomeHidden, briefing, tabOrder, readResource, rea
     Object.assign(globalThis, previous)
   }
 }
+
+test('only Ongoing, Reports Tasks and Team use ten-second revision checks', t => {
+  const key = Symbol.for('tasks.layout.interval')
+  let interval
+  globalThis[key] = value => { interval = value }
+  t.after(() => { delete globalThis[key] })
+  const readResource = path => path === '/session' ? { data: { actor: { kind: 'human', name: 'Sam', id: 'sam' } } } : {}
+  for (const [expected, routes] of [
+    [10_000, ['#reports', '#reports-all?view=home', '#team-overview?project=T', '#reports?view=tasks', '#waiting-title']],
+    [60_000, ['#reports?view=watching', '#reports?view=goals', '#reports?view=blockers', '#task-T-1', '#board']],
+  ]) {
+    for (const route of routes) {
+      interval = undefined
+      render(route, { readResource })
+      assert.equal(interval, expected, route)
+    }
+  }
+})
 
 test('board routes share one keyboard-focusable main scroll region beneath the header', () => {
   for (const fragment of ['', '#board', '#task-COURSE-1', '#team-overview', '#activity', '#settings', '#stats']) {
