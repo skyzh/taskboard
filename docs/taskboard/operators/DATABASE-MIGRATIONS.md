@@ -23,6 +23,22 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve ticket checklists
+
+Fresh service databases install `task_steps` inside the migration transaction.
+Startup and snapshot import reject a missing or incompatible checklist on an
+initialized ledger. Restore a verified backup if the table, keys or constraints
+are damaged. Never replace a missing checklist with an empty table.
+
+For a recognized four-, eight- or nine-column checklist, rehearse an explicit
+upgrade on a disposable copy before rollout. Check the release's target
+revision and fallback compatibility first. An explicit upgrade may include
+other pending migrations. Compare ticket IDs, positions, labels, completion
+and removal flags, outcomes, actors and timestamps by column name. Older
+upgrades can place `removed` before `outcome`. Confirm validation and a second
+startup preserve the rows. Snapshot import accepts the same historical
+layouts and copies existing values by name.
+
 ## Preserve project maintenance schedules
 
 On a fresh ledger, the migration transaction creates `project_maintenance`
