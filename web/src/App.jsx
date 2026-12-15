@@ -53,9 +53,9 @@ const blockerViewKey = 'tasks-board.blocker-view'
 
 function readBlockerView() {
   try {
-    return window.localStorage.getItem(blockerViewKey) === 'wait' ? 'wait' : 'impact'
+    return window.localStorage.getItem(blockerViewKey) === 'impact' ? 'impact' : 'wait'
   } catch {
-    return 'impact'
+    return 'wait'
   }
 }
 

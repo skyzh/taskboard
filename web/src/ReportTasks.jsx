@@ -4,10 +4,10 @@ import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
 import { ChevronRight, Info } from 'lucide-react'
 import ButtonTooltip from './ButtonTooltip.jsx'
-import Dropdown from './Dropdown.jsx'
+import OwnerPicker from './OwnerPicker.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import { TaskWaitAge } from './WaitAge.jsx'
-import { ActivityMark, Assignee, InlineProfile, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskLabel, taskState } from './shared.jsx'
+import { ActivityMark, Assignee, profileName, ResourceStatus, Status, TaskLink, eventHref, scheduleDetailHref, taskHref, taskLabel, taskState } from './shared.jsx'
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { scheduleCadence } from './Schedules.jsx'
 import { formatCalendarDate, useTimeZone } from './timeZone.js'
@@ -289,15 +289,7 @@ function TimelineFilters({ rows, filters, setFilters }) {
         </ButtonTooltip>
       </div>
     </div>
-    <Dropdown label="People and agents" summary={owners.length || 'All'}>
-      <button type="button" aria-pressed={!owners.length} onClick={() => select([])}>All</button>
-      {[...people].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, { name, profile }]) =>
-        <label key={id}>
-          <input type="checkbox" checked={owners.includes(id)}
-            onChange={event => select(event.target.checked ? [...owners, id] : owners.filter(value => value !== id))} />
-          <InlineProfile name={name} kind={profile?.kind} avatarUrl={profile?.avatar_url} />
-        </label>)}
-    </Dropdown>
+    <OwnerPicker people={people} owners={owners} select={select} />
     <button type="button" className="jump-to-now" onClick={() => {
       const marker = document.getElementById('timeline-now')
       marker?.focus({ preventScroll: true })
