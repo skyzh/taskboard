@@ -901,6 +901,8 @@
 .timeline-waits { padding-inline-start: calc(var(--rail) + .9rem); }
 .timeline-waits h2 { margin: .35rem 0 0; font-size: .875rem; }
 .timeline-waits button {
+  font-size: .82rem;
+  font-weight: normal;
   display: flex;
   position: relative;
   align-items: baseline;
@@ -921,8 +923,6 @@
 .timeline-waits button[aria-expanded="true"] svg { transform: rotate(90deg); }
 .timeline-waits .wait-action {
   color: var(--project-accent, var(--green));
-  font-size: .8125rem;
-  font-weight: normal;
   text-decoration: underline;
   text-underline-offset: .15em;
 }

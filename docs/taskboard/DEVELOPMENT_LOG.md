@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 06:00–12:00 UTC · Ongoing waits.** Up to three current waits appear without a heading. With more, use the compact count to expand or collapse the group. No settings, schedules or clients need changes.
+
 - **December 15, 06:00–12:00 UTC · Ongoing.** A filled dot marks In progress and a hollow dot marks Ready. Up to three recent Activity icons appear before the report time, newest on the right. Compare them with the ticket’s visible Activity. The unfinished task list includes these marks only on request. Existing clients, settings and schedules need no changes.
 
 - **December 15, 06:00–12:00 UTC · Ticket sources.** Open Ticket details to follow source links. To change a label, project writers can use [tasks link-reference](SHARED-BOARD.md#attach-a-conversation-to-sources) with the original URL for ordinary web links. Check the updated label in Sources. Existing links, watches, settings and schedules need no changes.
