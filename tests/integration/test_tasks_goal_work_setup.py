@@ -238,7 +238,10 @@ class GoalWorkSetupTest(TestCase):
             tickets = []
             for action, mode, time, _ in fixtures:
                 ticket = board.action(owner, "save-goal", {
-                    "kind": "dated", "summary": f"Check the sample at {time}",
+                    "kind": "dated", "summary": (
+                        "Monitor disk space only. Escalate below 50 GB." if time == "18:00" else
+                        f"Restore 50 GB free by {time}. The last two checks found 45 GB and 44 GB free."
+                    ),
                     "deadline": "2030-04-05", "initial_advance": mode,
                 })["ticket"]
                 board.action(owner, "save-goal-schedule", {
@@ -271,11 +274,17 @@ class GoalWorkSetupTest(TestCase):
                         prompt = overrides[key] if customized else run[field]["prompt"]
                         self.assertIn(prompt, inbox["next_step"])
                     self.assertEqual(inbox["next_step"].count(follow_up_lead), 1)
+                    for phrase in ("For monitoring-only Goals", "remains unmet across runs",
+                                   "measure its impact against the baseline", "concrete blocker",
+                                   "owner and next check"):
+                        self.assertEqual(inbox["next_step"].count(phrase), 1)
                     if len(expected) == 2:
                         self.assertIn("record that work in the same outcome", inbox["next_step"])
+                    status, output, errors = board.shared_cli(owner, "next", "--project", "T")
+                    self.assertEqual((status, errors), (0, ""))
+                    self.assertEqual(output.count("remains unmet across runs"), 1)
+                    self.assertEqual(output.count(follow_up_lead), 1)
                     if customized:
-                        status, output, errors = board.shared_cli(owner, "next", "--project", "T")
-                        self.assertEqual((status, errors), (0, ""))
                         for key, prompt in overrides.items():
                             self.assertEqual(prompt in output, key in expected)
                 data = {"ticket": ticket, "key": issued["key"]}

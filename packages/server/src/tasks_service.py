@@ -7961,6 +7961,8 @@ def create_app(
                 occurrence["goal_explore_prompt"] = agent_guidance.project_prompt(
                     connection, scope, tasks_guidance.GOAL_EXPLORE, legacy_key=legacy_key if standing_override else None,
                 )
+            prompt = occurrence[f"goal_{occurrence['kind']}_prompt"]
+            occurrence["goal_follow_up_guidance"] = tasks_guidance.missing_goal_guidance(prompt)
             items.append(occurrence)
         return items
 
@@ -8077,7 +8079,7 @@ def create_app(
                     result["standing_goal_guidance"] = goals.occurrence_guidance(goal_context, occurrences)
             if runs := board.actionable_goal_runs(owner, project=project, at=now):
                 result["goal_runs"] = [present_typed_goal_run(connection, owner, run) for run in runs]
-                result["goal_follow_up_guidance"] = tasks_guidance.GOAL_FOLLOW_UP_GUIDANCE
+                result["goal_follow_up_guidance"] = tasks_guidance.GOAL_OUTCOME_GUIDANCE
             if actor["kind"] == "agent":
                 result["inbox_follow_up"] = inbox_follow_up(connection, project, items[0] if items else None, standing, owner)
                 result.update(offered_work_prompt(connection, items[0] if items else None))

@@ -140,6 +140,8 @@ Pass `next_cursor` back unchanged with the same queue filters. New cursors retai
 
 ### Record Explore and scheduled Review
 
+For Advance, Review and Explore, compare the latest evidence with earlier runs. If an improvement target keeps falling short, take an authorized step and measure the change against the baseline. For example, report how much a smaller test fixture reduced peak disk use separately from any permanent space recovered. If you cannot act or measure the effect, name the blocker and the next check. Link an owned follow-up for that blocker. For monitoring-only Goals, follow the agreed checks and escalation rules. A routine observation alone needs no ticket.
+
 For an interval schedule, use `./tasks ticket-recurrence T-123 enable --cadence-hours 6 --next-at 2026-12-01T16:00:00Z`
 or choose **Fixed interval** in the goal's review schedule. The first UTC time
 anchors later slots. The newest due slot is offered after missed intervals, and
@@ -150,7 +152,7 @@ A goal ticket holds both Explore and scheduled Review. Explore is work on the go
 
 Scheduled Advance uses the project's **Goal advance** prompt. Scheduled Review uses **Goal review**. **Advance with Review** shows both prompts and records one outcome for the exact run, including the Review assessment. If another combined slot falls due, it keeps its own run key. Finish the oldest open run on that schedule before starting the next. A final Review still ends the schedule. A project manager can edit the prompts independently in **Settings → Agent prompts**.
 
-Before recording an Advance, Review, or combined outcome, search for each actionable follow-up or fix. Reuse an existing ticket or create one with an owner, evidence, and next action. Link it from the Goal and cite it in the outcome. When there are no actionable findings, record the outcome without creating a ticket.
+Before recording an Advance, Review, combined or Explore outcome, search for each actionable follow-up or fix. Reuse an existing ticket or create one with an owner, evidence, and next action. Link it from the Goal and cite it in the outcome. When there are no actionable findings, record the outcome without creating a ticket.
 
 On a Review, attach **On track** or **At risk** with an evidence-based reason and next action. The browser offers an assessment on Review completion. With an exact legacy Review occurrence from signed Inbox, use:
 

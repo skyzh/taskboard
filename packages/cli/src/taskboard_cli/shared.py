@@ -894,6 +894,7 @@ def inbox_guidance_lines(result):
 
 
 def goal_occurrence_lines(items):
+    shown = set()
     for item in items:
         label = "Explore" if item["kind"] == "explore" else "Scheduled Review"
         yield f"{item['ticket']} · {label} · {item['key']}"
@@ -907,6 +908,9 @@ def goal_occurrence_lines(items):
             yield f"  Goal exploration · {prompt['prompt']}"
         if prompt := item.get("goal_review_prompt"):
             yield f"  Goal review · {prompt['prompt']}"
+        if (guidance := item.get("goal_follow_up_guidance")) and guidance not in shown:
+            yield f"  {guidance}"
+            shown.add(guidance)
         if progress := item.get("review_progress"):
             yield f"  {progress['message']}"
 
