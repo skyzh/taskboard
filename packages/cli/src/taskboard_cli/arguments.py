@@ -594,9 +594,9 @@ def arguments(argv=None):
                         help="Exact Review Ready event ID when completing or retrying.")
     add_details_flag(review)
     add_link_flag(review)
-    tick = commands.add_parser("recurring-tick", help="Issue due recurring work as a project manager or ledger operator.")
-    tick.add_argument("--project", type=nonblank, help="Run a signed tick for a project you manage.")
-    tick.add_argument("--as-of", metavar="UTC", help="Required observation time for a ledger operator tick.")
+    tick = commands.add_parser("recurring-tick", help="Run recurring work and enabled self-diagnostics for a project or the whole board.")
+    tick.add_argument("--project", type=nonblank, help="Check only this managed project using server time, including its enabled self-diagnostics.")
+    tick.add_argument("--as-of", metavar="UTC", help="Observation time required for the offline board-wide tick.")
     tick.add_argument("--deferrals-only", action="store_true",
                       help="Release exact-time ticket deferrals without issuing recurring work.")
 

@@ -2675,11 +2675,11 @@ def save_task(db, args, links, *, committed_events=None):
                     result["project"] = project
                 elif released := release_due_deferrals(db, as_of):
                     result["released_deferrals"] = released
-            if project is None and not args.deferrals_only and tasks_storage.has_table(db, "board_settings"):
-                from taskboard_server import self_diagnostics
+                if tasks_storage.has_table(db, "board_settings"):
+                    from taskboard_server import self_diagnostics
 
-                if investigations := self_diagnostics.tick(db, as_of, touched_projects):
-                    result["diagnostics"] = investigations
+                    if investigations := self_diagnostics.tick(db, as_of, touched_projects, project=project):
+                        result["diagnostics"] = investigations
             for reference in result.get("released_deferrals", ()):
                 touched_projects.add(projects.identifier(reference)[0])
             import tasks_resources
@@ -2765,7 +2765,9 @@ def save_task(db, args, links, *, committed_events=None):
             or (args.command == "done" and getattr(args, "verification_attempt", None) is not None)
         )
         if not unchanged_allowed or db.total_changes != before_change:
-            if args.command == "recurring-tick" and revision_project is None:
+            if args.command == "recurring-tick":
+                if revision_project is not None:
+                    touched_projects.add(revision_project)
                 for project in sorted(touched_projects):
                     bump_revision(db, project)
             else:

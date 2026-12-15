@@ -1,14 +1,17 @@
 """Drive the project owner API and independent scheduler with no carrier."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
 import json
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import tasks_agent_delivery as delivery
 import tasks_core as ledger
 import tasks_projects as projects
+import tasks_ring1 as ring1
 from taskboard_server import self_diagnostics as diagnostics
 from tasks_storage import write
 import test_tasks_service as service
@@ -51,6 +54,64 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         with closing(self.f.connect()) as db:
             args = SimpleNamespace(command="recurring-tick", project=None, as_of=self.time(minute), deferrals_only=False)
             return json.loads(ledger.save_task(db, args, [])).get("diagnostics", [])
+
+    def grant_tick_access(self):
+        with closing(self.f.connect()) as db, write(db):
+            for project in ("T", "DEV"):
+                projects.set_owner(db, project, self.agent, True)
+
+    def project_tick(self, project="T"):
+        return self.f.action(self.writer, "recurring-tick", {"project": project}).get("diagnostics", [])
+
+    def test_project_tick_only_checks_its_enabled_source(self):
+        self.grant_tick_access()
+        self.create()
+        self.save()
+        with patch("tasks_core.timestamp", return_value=self.time(10)):
+            self.f.action(self.reader, "recurring-tick", {"project": "T"}, status=403)
+            with patch.object(diagnostics, "scan", wraps=diagnostics.scan) as scan:
+                self.assertEqual(self.project_tick("DEV"), [])
+                scan.assert_not_called()
+            self.assertEqual(self.project_tick(), ["DEV-1"])
+            self.assertEqual(self.project_tick(), [])
+            self.assertEqual(self.scan(10), [])
+
+    def test_project_tick_rechecks_destination_and_disabled_setting(self):
+        self.grant_tick_access()
+        self.create()
+        self.save(enabled=False)
+        with patch("tasks_core.timestamp", return_value=self.time(10)):
+            self.assertEqual(self.project_tick(), [])
+            self.save()
+            with closing(self.f.connect()) as db, write(db):
+                db.execute("UPDATE projects SET dri = ? WHERE prefix = 'DEV'", (self.replacement,))
+            self.assertEqual(self.project_tick(), [])
+
+    def test_project_tick_rechecks_private_boundary(self):
+        self.grant_tick_access()
+        self.create()
+        self.save()
+        with closing(self.f.connect()) as db, write(db):
+            ring1.mark_private(db, "DEV", [self.key, self.agent, self.other])
+        with patch("tasks_core.timestamp", return_value=self.time(10)):
+            self.assertEqual(self.project_tick(), [])
+            self.assertEqual(self.scan(10), [])
+
+    def test_concurrent_project_and_board_ticks_share_investigation(self):
+        self.grant_tick_access()
+        self.create()
+        self.save(open_limit=3)
+        gate = Barrier(2, timeout=10)
+
+        def run(project):
+            gate.wait()
+            return self.project_tick() if project else self.scan(10)
+
+        with patch("tasks_core.timestamp", return_value=self.time(10)), ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(run, (True, False)))
+        self.assertEqual(sorted(results), [[], ["DEV-1"]])
+        with closing(self.f.connect()) as db:
+            self.assertEqual(diagnostics.load(db, "T")["count"], 1)
 
     def test_grouped_offline_incident_escalates_once(self):
         self.assertFalse(self.f.call(self.owner, self.path).json["enabled"])
@@ -154,9 +215,7 @@ class DeliveryDiagnosticsTest(service.BackendTestCase):
         self.f.call(self.owner, self.path, method="PUT", json=self.options, status=403)
 
     def test_signed_settings_and_readback(self):
-        with closing(self.f.connect()) as db, write(db):
-            for project in ("T", "DEV"):
-                projects.set_owner(db, project, self.agent, True)
+        self.grant_tick_access()
         self.options.update(agent_scope="selected", selected_agents=[self.agent])
         request = {"project": "T", "settings": json.dumps(self.options)}
         self.f.action(self.reader, "set-project-self-diagnostics", request, status=403)

@@ -1,4 +1,4 @@
-"""Project-scoped delivery investigations issued by the independent board timer."""
+"""Project-scoped delivery investigations issued by project and board ticks."""
 
 from datetime import datetime, timedelta
 import json
@@ -229,10 +229,14 @@ def scan(db, source, saved, at, touched):
     return created
 
 
-def tick(db, at, touched):
+def tick(db, at, touched, *, project=None):
     lock = " FOR UPDATE" if isinstance(db, Postgres) else ""
-    rows = db.execute("SELECT key, value FROM board_settings WHERE key LIKE ? ORDER BY key" + lock,
-                      (PREFIX + "%",)).fetchall()
+    if project is None:
+        rows = db.execute("SELECT key, value FROM board_settings WHERE key LIKE ? ORDER BY key" + lock,
+                          (PREFIX + "%",)).fetchall()
+    else:
+        rows = db.execute("SELECT key, value FROM board_settings WHERE key = ?" + lock,
+                          (PREFIX + project,)).fetchall()
     tickets = []
     for row in rows:
         source = row["key"][len(PREFIX):]
