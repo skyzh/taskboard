@@ -3,7 +3,6 @@
 import re
 
 from tasks_storage import postgres_ddl
-from taskboard_server.migrations.settings import CREATE_SETTINGS
 
 
 OUTCOME = "CHECK (outcome IS NULL OR (checked = 0 AND outcome IN ('skipped', 'canceled')))"
@@ -124,6 +123,8 @@ def pre_priority(connection):
     """Recognize only the installed SQLite priority fixture, after settings validation."""
     if connection.dialect.name != "sqlite":
         return False
+    from taskboard_server.migrations.settings import CREATE_SETTINGS
+
     objects = connection.exec_driver_sql("""
         SELECT type, name, sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*'
     """).all()
