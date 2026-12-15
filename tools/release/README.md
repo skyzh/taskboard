@@ -820,7 +820,12 @@ remain distinct. Historical native labels stay intact. Delivery continues
 its own fresh presence checks because the directory cannot authorize a wake.
 
 Supply the fixed server and installation settings, client binding and roster
-used by the directory collector in the sender's private environment. Set
+used by the directory collector in the sender's private environment.
+Both collectors must share the same persistent `TASKS_RUNTIME_SCAN_DIR`
+on the same host and account (absolute path, mode 0700). Preserve its
+`directory-scans.sqlite` across restarts. Preview also claims a minute,
+so drain the prior scanner before preview and switch at a new UTC minute.
+A second attempt reports `already_claimed` before any network request. Set
 `TASKS_RUNTIME_ENROLLMENTS` to the authorized project and agent subject pairs
 for this sender only. Keep other projects on their existing schedule.
 Start in preview. Verify the private status file's `stats` receipt shows

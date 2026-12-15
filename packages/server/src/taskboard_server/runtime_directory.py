@@ -33,6 +33,27 @@ class DirectoryError(ValueError):
     """A fixed diagnostic that excludes provider documents and credentials."""
 
 
+class ScanAlreadyClaimed(DirectoryError):
+    """Another collector already owns this minute or a later one."""
+
+
+def _claim_scan(environ, server, slot):
+    # Both the operator and sender (including preview) use this private state.
+    # Commit before network I/O. A failed scan or rolled-back reading still consumes the slot.
+    root = Path(environ.get("TASKS_RUNTIME_SCAN_DIR", ""))
+    if not root.is_absolute() or not root.is_dir() or root.stat().st_mode & 0o077:
+        raise DirectoryError("Stats requires a shared private scan directory")
+    with closing(sqlite3.connect(root / "directory-scans.sqlite", timeout=0.25)) as claims:
+        with claims:
+            claims.execute("CREATE TABLE IF NOT EXISTS scans (server TEXT PRIMARY KEY, slot TEXT NOT NULL)")
+            changed = claims.execute("""
+                INSERT INTO scans (server, slot) VALUES (?, ?)
+                ON CONFLICT(server) DO UPDATE SET slot = excluded.slot WHERE scans.slot < excluded.slot
+            """, (server, runtime.timestamp(slot))).rowcount
+            if not changed:
+                raise ScanAlreadyClaimed("Stats directory minute already claimed")
+
+
 class CollectionWindowClosed(DirectoryError):
     """The worker has lost permission to write to this slot."""
 
@@ -149,6 +170,8 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
     if not enrollments:
         return None
 
+    started = _open_window(clock(), window)
+    _claim_scan(environ, server, started.astimezone(timezone.utc).replace(second=0, microsecond=0))
     if window is not None:
         _open_window(clock(), window)
     agents = _read_directory(environ, installation, server, transport)
@@ -233,9 +256,11 @@ def worker(database, slot, deadline, run_id):
         connection = (tasks_storage.Postgres(os.environ.get("TASKS_POSTGRES_DSN")) if database == "-"
                       else tasks_storage.open_sqlite(Path(database)))
         with closing(connection) as db:
-            counts = collect(db, os.environ, window=window, run_id=run_id) if live_board_url(db) else None
+            counts = collect(db, os.environ, clock=_now, window=window, run_id=run_id) if live_board_url(db) else None
     except CollectionWindowClosed:
         return {"status": "window_closed"}
+    except ScanAlreadyClaimed:
+        return {"status": "already_claimed"}
     except DirectoryError:
         return {"status": "directory_failed"}
     except errors:

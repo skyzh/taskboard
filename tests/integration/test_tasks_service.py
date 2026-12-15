@@ -1066,6 +1066,7 @@ class TasksServiceTest(BackendTestCase):
             )
 
         configuration = {
+            "TASKS_RUNTIME_SCAN_DIR": str(self.scratch),
             runtime_directory.INSTALLATION_SETTING: INSTALLATION, "TASKS_RAFT_SERVER_ID": SERVER,
             "TASKS_RAFT_CLIENT_ID": "fixture-client", "TASKS_RAFT_CLIENT_SECRET": "fixture-secret",
             "TASKS_RAFT_API_ORIGIN": "https://raft.example.test",
@@ -1131,6 +1132,24 @@ class TasksServiceTest(BackendTestCase):
         run(first, "--deferrals-only")
         run(first, enable=False)
         self.assertEqual(request_paths, [])
+        granted_groups = ["agent", "server"]
+        run("2026-11-27T17:58:15Z")
+        self.assertEqual(request_paths[-1], "/api/oauth/installation-token")
+        self.assertEqual(len(collection_results), 0)
+        granted_groups = ["agent"]
+        selected_installation = str(UUID(int=167))
+        run("2026-11-27T17:59:15Z")
+        self.assertEqual(request_paths[-1], "/api/oauth/installations/lookup")
+        self.assertEqual(len(collection_results), 0)
+        selected_installation = INSTALLATION
+        directory_status = 503
+        run("2026-11-27T18:00:15Z")
+        self.assertEqual(len(collection_results), 0)
+        requests_after_failure = list(request_paths)
+        run("2026-11-27T18:00:25Z")
+        self.assertEqual(request_paths, requests_after_failure)
+        directory_status = 200
+        request_paths.clear()
         run(first)
         self.assertEqual(request_paths, ["/api/oauth/installations/lookup", "/api/oauth/installation-token",
                                          "/api/app-installation/agents"])
@@ -1139,22 +1158,9 @@ class TasksServiceTest(BackendTestCase):
         })
         reply[0]["activity"] = "idle"
         run(first)
-        self.assertEqual(collection_results[-1]["already_sampled"], 3)
+        self.assertEqual(len(request_paths), 3)
+        self.assertEqual(len(collection_results), 1)
 
-        granted_groups = ["agent", "server"]
-        run(second)
-        self.assertEqual(request_paths[-1], "/api/oauth/installation-token")
-        self.assertEqual(len(collection_results), 2)
-        granted_groups = ["agent"]
-        selected_installation = str(UUID(int=167))
-        run(second)
-        self.assertEqual(request_paths[-1], "/api/oauth/installations/lookup")
-        self.assertEqual(len(collection_results), 2)
-        selected_installation = INSTALLATION
-        directory_status = 503
-        run(second)
-        self.assertEqual(len(collection_results), 2)
-        directory_status = 200
         reply[:] = [reply[1], {**reply[1], "activity": "active"}]
         run(second)
         self.assertEqual(collection_results[-1], {
@@ -1188,13 +1194,14 @@ class TasksServiceTest(BackendTestCase):
         # A response that finishes in a later minute may never publish there.
         start = (datetime.fromisoformat(third) + timedelta(minutes=1)).replace(second=0)
         cutoff = start.replace(second=40)
-        for readings in ((start.replace(second=15), start + timedelta(minutes=1)),
-                         (start.replace(second=15),) * 4 + (cutoff,)):
-            moments = iter(readings)
+        for count in (2, 5):
+            moments = iter([start.replace(second=15)] * count + [cutoff])
             with closing(open_board()) as db:
                 with self.assertRaises(runtime_directory.CollectionWindowClosed):
                     collect(db, configuration, transport=transport, clock=lambda: next(moments), window=(start, cutoff))
                 self.assertFalse(db.in_transaction)
+            start += timedelta(minutes=1)
+            cutoff += timedelta(minutes=1)
         with closing(open_board()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM runtime_observations").fetchone()[0], 5)
 

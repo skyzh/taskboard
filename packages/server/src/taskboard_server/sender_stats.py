@@ -54,8 +54,11 @@ def sample(ledger, server, *, transfer=None, environ=None, clock=directory._now,
     with closing(open_sqlite(ledger, write_existing=bool(transfer))) as db:
         if not live_board_url(db):
             raise directory.DirectoryError("Stats requires a live board binding")
-        counts = directory.collect(db, settings, transport=transport, clock=clock,
-                                   window=(slot, deadline), run_id=run_id, admission=admission)
+        try:
+            counts = directory.collect(db, settings, transport=transport, clock=clock,
+                                       window=(slot, deadline), run_id=run_id, admission=admission)
+        except directory.ScanAlreadyClaimed:
+            return {**receipt, "status": "already_claimed"}
     if counts is None:
         return {**receipt, "status": "disabled"}
     status = "preview" if "preview" in counts else "completed"

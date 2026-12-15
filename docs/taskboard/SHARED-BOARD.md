@@ -1492,6 +1492,19 @@ Use the same project roster and runtime enrollments as the serving board.
 Keep credential custody with the board operator, for example in a separate
 owner-readable EnvironmentFile loaded only by the recurring service.
 
+Set `TASKS_RUNTIME_SCAN_DIR` to one persistent, absolute private directory
+(mode 0700) shared by the operator and sender on the same host. Both must
+use the same service account and directory across releases. Before upgrading
+an enabled collector, provision this directory and drain older collectors.
+Without it, collection fails before contacting Raft. Keep the directory
+outside release trees and preserve it during rollback.
+
+Each scan first commits the latest UTC minute for its server in
+`directory-scans.sqlite` there, independently of the board ledger.
+A preview also consumes the minute. A restart or handoff reports
+`already_claimed` for a consumed minute. Failure, timeout or rollback
+leaves a gap until the next minute. Never clear claims to retry a scan.
+
 Each tick verifies the fixed server and installation, then performs one
 directory read after due work commits. The service records at most one
 observation per enrolled project, agent, and minute. An existing observation

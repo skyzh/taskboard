@@ -286,6 +286,8 @@ class ManagedSenderTest(unittest.TestCase):
             "Starts the native service with its file-backed SQLite ledger.",
         "test_server_wide_service_keeps_one_worker_and_journal_per_agent":
             "Starts the native service and checks distinct physical SQLite journals.",
+        "test_directory_claim_survives_failure_restart_and_operator_handoff":
+            "Races the SQLite sender with the recurring operator on its local ledger.",
         "test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals":
             "Exercises native SQLite service startup and preserves original journal inodes.",
         "test_operator_initializes_and_runs_against_one_signed_owner":
@@ -442,6 +444,51 @@ class ManagedSenderTest(unittest.TestCase):
     def test_server_wide_service_keeps_one_worker_and_journal_per_agent(self):
         self.replay_shared_service_isolation(board_wide=True)
 
+    def test_directory_claim_survives_failure_restart_and_operator_handoff(self):
+        from taskboard_server import runtime_directory as directory
+
+        server = self.identity.server_id
+        settings = {
+            directory.INSTALLATION_SETTING: str(UUID(int=819)), "TASKS_RAFT_SERVER_ID": server,
+            "TASKS_RUNTIME_SCAN_DIR": str(self.service.scratch),
+            "TASKS_RUNTIME_ENROLLMENTS": json.dumps([{"project": PROJECT, "agent_subject": self.identity.subject}]),
+        }
+        at = datetime(2026, 12, 12, 16, 0, 10, tzinfo=timezone.utc)
+        entered, release = Event(), Event()
+
+        def ambiguous(*args):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            raise directory.DirectoryError("lost response")
+
+        def operator():
+            return directory.worker(str(self.ledger), runtime.timestamp(at.replace(second=0)),
+                                    runtime.timestamp(at.replace(second=40)), str(UUID(int=821)))
+
+        preview = partial(sender_stats.sample, self.ledger, server, environ=settings, clock=lambda: at)
+        with (patch.dict(os.environ, settings), patch.object(directory, "_now", lambda: at),
+              patch.object(directory, "_read_directory", side_effect=ambiguous) as read,
+              ThreadPoolExecutor(max_workers=1) as pool):
+            with self.assertRaisesRegex(directory.DirectoryError, "private scan directory"):
+                preview(environ={**settings, "TASKS_RUNTIME_SCAN_DIR": ""})
+            read.assert_not_called()
+            pending = pool.submit(preview)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(operator()["status"], "already_claimed")
+            finally:
+                release.set()
+            with self.assertRaisesRegex(directory.DirectoryError, "lost response"):
+                pending.result()
+            self.assertEqual(preview()["status"], "already_claimed")
+            self.assertEqual(read.call_count, 1)
+            at = at.replace(minute=1)
+            read.side_effect = None
+            read.return_value = []
+            self.assertEqual(operator()["status"], "completed")
+            self.assertEqual(preview()["status"], "already_claimed")
+            self.assertEqual(read.call_count, 2)
+
     def test_stats_resumes_after_failure_without_backfilling_or_repeating_a_minute(self):
         stop = Event()
         now = datetime(2026, 12, 12, 16, 0, 10, tzinfo=timezone.utc)
@@ -497,6 +544,7 @@ class ManagedSenderTest(unittest.TestCase):
         settings = {
             "TASKS_RAFT_SERVER_ID": self.identity.server_id,
             "TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID": installation,
+            "TASKS_RUNTIME_SCAN_DIR": str(root),
             "TASKS_RAFT_CLIENT_ID": "fixture-client", "TASKS_RAFT_CLIENT_SECRET": denied_detail,
             "TASKS_PROJECT_ROSTER": json.dumps({scope.recipient: name for scope, name in zip(scopes, handles)}),
             "TASKS_RUNTIME_ENROLLMENTS": json.dumps([
@@ -509,7 +557,7 @@ class ManagedSenderTest(unittest.TestCase):
         lock.touch()
         policy = {"server": self.identity.server_id, "project": PROJECT,
                   "subjects": [scope.recipient for scope in scopes[:8]],
-                  "from": "2026-12-12T16:01:00Z", "until": "2026-12-12T16:03:00Z"}
+                  "from": "2026-12-12T16:01:00Z", "until": "2026-12-12T16:05:00Z"}
         assignment.write_text(json.dumps(policy))
         assignment.chmod(0o600)
 
@@ -628,8 +676,8 @@ class ManagedSenderTest(unittest.TestCase):
                         (snapshot["stats"]["run_id"],),
                     ).fetchone()[0], 8)
                 repeat = collect(self.ledger, self.identity.server_id, transfer=(assignment, lock))
-                self.assertEqual(repeat["counts"]["already_sampled"], 8)
-                self.assertEqual(repeat["counts"]["recorded"], 0)
+                self.assertEqual(repeat["status"], "already_claimed")
+                self.assertEqual(directory_calls.count("/api/app-installation/agents"), 1)
             else:
                 self.assertNotIn("stats", snapshot)
             if counters:
@@ -690,7 +738,8 @@ class ManagedSenderTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact enrolled"):
             collect(self.ledger, self.identity.server_id, transfer=(assignment, lock))
         assignment.write_text(json.dumps(policy))
-        self.assertEqual(collect(self.ledger, self.identity.server_id)["counts"]["preview"], 8)
+        self.assertEqual(collect(self.ledger, self.identity.server_id)["status"], "already_claimed")
+        at = at.replace(minute=2)
         original_record = runtime.record_directory
 
         def interrupted(*args):
@@ -701,11 +750,13 @@ class ManagedSenderTest(unittest.TestCase):
 
         with patch.object(runtime, "record_directory", interrupted), self.assertRaisesRegex(OSError, "rollback"):
             collect(self.ledger, self.identity.server_id, transfer=(assignment, lock))
+        self.assertEqual(collect(self.ledger, self.identity.server_id)["status"], "already_claimed")
+        at = at.replace(minute=3)
         run_service(original_build, counters=True)
         self.assertEqual(standalone(), 0)  # Count all eight rejected late attempts.
-        at = at.replace(minute=2)
+        at = at.replace(minute=4)
         run_service(original_build, counters=True)  # Restart retains the original journal identities.
-        at = at.replace(minute=3)
+        at = at.replace(minute=5)
         result = collect(self.ledger, self.identity.server_id, transfer=(assignment, lock))
         self.assertEqual(result["status"], "preview")
         self.assertEqual(standalone(), 8)
@@ -714,7 +765,7 @@ class ManagedSenderTest(unittest.TestCase):
                                  COUNT(raft_status) FROM runtime_observations GROUP BY slot ORDER BY slot""")
             self.assertEqual([tuple(row) for row in rows], [
                 (f"2026-12-12T16:0{minute}:00Z", 8, shared, 8 - shared)
-                for minute, shared in enumerate((0, 8, 8, 0))
+                for minute, shared in ((0, 0), (3, 8), (4, 8), (5, 0))
             ])
 
     def test_fresh_server_enrollment_requires_restoring_an_existing_legacy_journal(self):
