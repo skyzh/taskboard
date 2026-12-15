@@ -68,9 +68,11 @@ Goal work rows and confirm that deleting a source removes its watches. Verify
 a matching PostgreSQL import before switching stores.
 
 An unpatched 0019 server cannot reopen 0020. Install the bridge first. Its
-automatic startup, validation and explicit upgrade keep an existing 0019
-ledger on 0019. Fresh databases still use the migration head. Verify the
-selected serving build and 0019 stamp before considering a separate upgrade.
+startup and upgrade keep an existing 0019 ledger on 0019. The forward
+build also preserves 0019 during automatic startup and validation. Only
+an explicit upgrade advances that ledger to 0020. Fresh databases still
+use the migration head. Verify the serving bridge and 0019 stamp before
+approving the upgrade. Keep the upgrade out of ordinary rotation.
 Run the rollback check from stock to bridge and from bridge to the proposed
 upgrade. Repeat it whenever either build changes.
 

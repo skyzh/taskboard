@@ -1143,20 +1143,17 @@ def replay_release_watch_migration(test, board, restart, engine):
                                       "target_revision": migrations.ATTENTION_WAIT_LINKS})
     restart(schema_startup="validate-only")
     restart()
-    test.assertEqual(migrate(engine, apply=True)["applied_revision"], migrations.ATTENTION_WAIT_LINKS)
+    test.assertEqual(restart(schema_operation="check")["recorded_revision"], migrations.ATTENTION_WAIT_LINKS)
     test.assertFalse(inspect(engine).has_table("github_release_watches"))
 
-    # Simulate the later candidate, including a failed migration before a successful retry.
     with test.assertRaisesRegex(RuntimeError, "abort after migration"):
-        with migrations.migration(engine, apply=True) as (connection, _):
-            config, _ = migrations.migration_receipt(connection)
-            command.upgrade(config, RELEASE_WATCHES)
+        with migrations.migration(engine, apply=True, explicit_upgrade=True) as (_, report):
+            test.assertEqual(report["applied_revision"], RELEASE_WATCHES)
             raise RuntimeError("abort after migration")
     test.assertEqual(migrate(engine)["recorded_revision"], migrations.ATTENTION_WAIT_LINKS)
     test.assertFalse(inspect(engine).has_table("github_release_watches"))
-    with migrations.migration(engine, apply=True) as (connection, _):
-        config, _ = migrations.migration_receipt(connection)
-        command.upgrade(config, RELEASE_WATCHES)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], RELEASE_WATCHES)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], RELEASE_WATCHES)
     restart(schema_startup="validate-only")
     restart()
     with engine.begin() as connection:
