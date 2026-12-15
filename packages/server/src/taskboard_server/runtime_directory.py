@@ -2,8 +2,9 @@
 
 from base64 import b64encode
 from collections import Counter
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
+from fcntl import flock, LOCK_NB, LOCK_SH
 from http.client import HTTPException
 import json
 import os
@@ -17,6 +18,7 @@ from urllib.request import Request
 from uuid import uuid4
 
 from raft_auth import _base_url, _BEARER, _canonical_uuid, _RAFT_API_ORIGIN, _send
+from taskboard_server.ready_wake_operator import _private_file
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_runtime_observations as runtime
@@ -37,12 +39,25 @@ class ScanAlreadyClaimed(DirectoryError):
     """Another collector already owns this minute or a later one."""
 
 
-def _claim_scan(environ, server, slot):
-    # Both the operator and sender (including preview) use this private state.
-    # Commit before network I/O. A failed scan or rolled-back reading still consumes the slot.
-    root = Path(environ.get("TASKS_RUNTIME_SCAN_DIR", ""))
+def _scan_root(db, environ):
+    if isinstance(db, tasks_storage.Postgres):
+        # The file-backed delivery host cannot share a PostgreSQL board.
+        # Keep the original standalone operator unless a claim store is configured.
+        if not environ.get("TASKS_RUNTIME_SCAN_DIR"):
+            return None
+        root = Path(environ["TASKS_RUNTIME_SCAN_DIR"])
+    else:
+        # Both hosts derive the same state from the board, independent of release paths.
+        ledger = Path(db.execute("PRAGMA database_list").fetchone()[2])
+        root = ledger.parent / ".taskboard-stats"
+        root.mkdir(mode=0o700, exist_ok=True)
     if not root.is_absolute() or not root.is_dir() or root.stat().st_mode & 0o077:
-        raise DirectoryError("Stats requires a shared private scan directory")
+        raise DirectoryError("Stats requires a private scan directory")
+    return root
+
+
+def _claim_scan(root, server, slot):
+    # Commit before network I/O. A rolled-back reading still consumes the slot.
     with closing(sqlite3.connect(root / "directory-scans.sqlite", timeout=0.25)) as claims:
         with claims:
             claims.execute("CREATE TABLE IF NOT EXISTS scans (server TEXT PRIMARY KEY, slot TEXT NOT NULL)")
@@ -157,7 +172,50 @@ def _enrolled_owners(db, enrollments, roster, server):
                     yield project, subject, owner
 
 
-def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=None, admission=None):
+@contextmanager
+def _ownership(transfer, server, enrollments, slot):
+    """Read the operator's minute assignment under the existing release lock."""
+    assignment, release_lock = transfer
+    with release_lock.open("rb") as lock:
+        flock(lock, LOCK_SH | LOCK_NB)
+        with os.fdopen(_private_file(assignment), encoding="utf-8") as source:
+            policy = json.load(source)
+        if policy == {}:
+            yield False
+            return
+        if set(policy) != {"server", "project", "subjects", "from", "until"} or policy["server"] != server:
+            raise ValueError("Invalid Stats ownership")
+        subjects = policy["subjects"]
+        if (not isinstance(subjects, list) or not subjects or len(set(subjects)) != len(subjects)
+                or enrollments != {policy["project"]: frozenset(subjects)}):
+            raise ValueError("Stats ownership must match the exact enrolled project")
+        start, end = runtime.utc(policy["from"]), runtime.utc(policy["until"])
+        if start >= end or start.second or end.second or start.microsecond or end.microsecond:
+            raise ValueError("Use whole UTC minutes for Stats ownership")
+        yield start <= slot < end
+
+
+def _plan(root, server, enrolled, sender, transfer, slot):
+    # Only an explicit operator plan can delegate the ordinary feeds to the sender.
+    with os.fdopen(_private_file(root / f"{server}.json"), encoding="utf-8") as source:
+        plan = json.load(source)
+    if not isinstance(plan, dict) or set(plan) != {"stock", "pilot", "assignment", "release_lock"}:
+        raise DirectoryError("Invalid Stats plan")
+    stock, pilot = (runtime.configuration({"TASKS_RUNTIME_ENROLLMENTS": json.dumps(plan[key])})
+                    for key in ("stock", "pilot"))
+    paths = tuple(Path(plan[key]) for key in ("assignment", "release_lock"))
+    if len(pilot) != 1 or stock.keys() & pilot.keys() or not all(path.is_absolute() for path in paths):
+        raise DirectoryError("Invalid Stats project or transfer paths")
+    if sender:
+        if enrolled != stock | pilot or (stock and not transfer) or (transfer and tuple(transfer) != paths):
+            raise DirectoryError("Sender must cover the exact Stats plan and transfer")
+    elif enrolled != stock:
+        raise DirectoryError("Operator enrollments changed")
+    admission = nullcontext(False) if sender and not transfer else _ownership(paths, server, pilot, slot)
+    return stock, pilot, admission
+
+
+def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=None, sender=False, transfer=None):
     """Poll once outside the ledger transaction. Return only coverage counts."""
     installation = environ.get(INSTALLATION_SETTING)
     if not installation:
@@ -171,7 +229,19 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
         return None
 
     started = _open_window(clock(), window)
-    _claim_scan(environ, server, started.astimezone(timezone.utc).replace(second=0, microsecond=0))
+    slot = started.astimezone(timezone.utc).replace(second=0, microsecond=0)
+    root = _scan_root(db, environ)
+    stock, pilot, admission = enrollments, {}, None
+    if sender and root is None:
+        raise DirectoryError("Sender requires persistent scan state")
+    if root is not None:
+        try:
+            stock, pilot, admission = _plan(root, server, enrollments, sender, transfer, slot)
+        except (OSError, TypeError, ValueError):
+            if sender:
+                raise DirectoryError("Missing or incompatible shared Stats plan") from None
+            # Missing or invalid opt-in must never interrupt ordinary operator coverage.
+        _claim_scan(root, server, slot)
     if window is not None:
         _open_window(clock(), window)
     agents = _read_directory(environ, installation, server, transport)
@@ -180,12 +250,33 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
     rows = [row for row in agents if isinstance(row, dict) and _canonical_uuid(row.get("id"))]
     occurrences = Counter(row["id"] for row in rows)
     activities = {row["id"]: _activity(row) for row in rows if occurrences[row["id"]] == 1}
+
+    def project_counts(selected, gate):
+        return _record(db, selected, roster, server, activities, occurrences, observed_at, run_id,
+                       clock, window, gate)
+
+    # Stock commits first. Preview, a refused assignment or a failed pilot cannot undo it.
+    ordinary = project_counts(stock, nullcontext(True)) if stock else None
+    if not pilot:
+        return ordinary
+    try:
+        result = project_counts(pilot, admission)
+    except (OSError, ValueError, sqlite3.Error):
+        if not ordinary:
+            raise
+        return {**ordinary, "pilot": {"status": "failed"}}
+    if not sender:
+        return {**ordinary, "pilot": result}
+    return {**result, "stock": ordinary} if ordinary else result
+
+
+def _record(db, enrollments, roster, server, activities, occurrences, observed_at, run_id, clock, window, admission):
     configured = sum(map(len, enrollments.values()))
     counts = dict(eligible=0, missing=0, duplicate=0, recorded=0, already_sampled=0)
     if window is not None:
         _bound_writer(db, _open_window(clock(), window), window[1])
-    # The sender checks ownership after network I/O and holds it through transaction exit.
-    with (admission or nullcontext(True)) as publish, (
+    # Both hosts check ownership after network I/O and holds it through transaction exit.
+    with admission as publish, (
         tasks_storage.write(db) if publish else tasks_storage.read(db)
     ):
         if not publish:

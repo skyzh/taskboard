@@ -286,6 +286,8 @@ class ManagedSenderTest(unittest.TestCase):
             "Starts the native service with its file-backed SQLite ledger.",
         "test_server_wide_service_keeps_one_worker_and_journal_per_agent":
             "Starts the native service and checks distinct physical SQLite journals.",
+        "test_combined_scan_preserves_stock_on_rotation_transfer_and_rollback":
+            "Checks operator handoff to the bundled SQLite sender.",
         "test_directory_claim_survives_failure_restart_and_operator_handoff":
             "Races the SQLite sender with the recurring operator on its local ledger.",
         "test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals":
@@ -444,13 +446,105 @@ class ManagedSenderTest(unittest.TestCase):
     def test_server_wide_service_keeps_one_worker_and_journal_per_agent(self):
         self.replay_shared_service_isolation(board_wide=True)
 
+    def scan_plan(self, stock, pilot):
+        root = self.ledger.parent
+        state = root / ".taskboard-stats"
+        state.mkdir(mode=0o700, exist_ok=True)
+        plan = state / f"{self.identity.server_id}.json"
+        plan.write_text(json.dumps({"stock": stock, "pilot": pilot, "assignment": str(root / "minutes.json"),
+                                    "release_lock": str(root / "release.lock")}))
+        plan.chmod(0o600)
+
+    def test_combined_scan_preserves_stock_on_rotation_transfer_and_rollback(self):
+        from taskboard_server import runtime_directory as directory
+        from tasks_projects import register, set_owner
+
+        app = self.service.app(portal_reader=True)
+        owners, subjects = [], []
+        for i in range(16):
+            name = f"Reporter-{i}"
+            subject = str(UUID(int=500 + i))
+            self.service.provider.people[name] = {
+                **self.service.provider.people[RECIPIENT], "sub": subject,
+                "preferred_username": name.lower(), "name": name,
+            }
+            owners.append(self.service.login(app, name)[1])
+            subjects.append(subject)
+        with closing(open_sqlite(self.ledger)) as db, write(db):
+            register(db, "TINYLLM", "Tiny", owners[0])
+            for owner in owners[1:7]:
+                set_owner(db, "TINYLLM", owner, True)
+            register(db, "RAFTMCP", "MCP", owners[7])
+            mark_private(db, "RAFTMCP", [owners[7]])
+
+        stock = [{"project": "TINYLLM" if i < 7 else "RAFTMCP", "agent_subject": subjects[i]} for i in range(8)]
+        pilot = [{"project": PROJECT, "agent_subject": subject} for subject in subjects[8:]]
+        server = self.identity.server_id
+        settings = {
+            directory.INSTALLATION_SETTING: str(UUID(int=819)), "TASKS_RAFT_SERVER_ID": server,
+            "TASKS_PROJECT_ROSTER": json.dumps(dict(zip(subjects[8:], owners[8:]))),
+            "TASKS_RUNTIME_ENROLLMENTS": json.dumps(stock),
+        }
+        at = datetime(2026, 12, 12, 16, 0, 10, tzinfo=timezone.utc)
+        assignment = self.ledger.parent / "minutes.json"
+        lock = self.ledger.parent / "release.lock"
+        lock.touch()
+        assignment.write_text("{}")
+        assignment.chmod(0o600)
+
+        def operator():
+            return directory.worker(str(self.ledger), runtime.timestamp(at.replace(second=0)),
+                                    runtime.timestamp(at.replace(second=40)), str(UUID(int=821)))
+
+        def bundled(pairs):
+            return sender_stats.sample(self.ledger, server, transfer=(assignment, lock), clock=lambda: at,
+                                       environ={**settings, "TASKS_RUNTIME_ENROLLMENTS": json.dumps(pairs)})
+
+        rows = [{"id": subject, "status": "active", "activity": "idle"} for subject in subjects]
+        with (patch.dict(os.environ, settings, clear=True), patch.object(directory, "_now", lambda: at),
+              patch.object(directory, "_read_directory", return_value=rows) as scan):
+            # Unchanged operator environment before and after rotation.
+            self.assertEqual(operator()["counts"]["recorded"], 8)
+            self.assertEqual(operator()["status"], "already_claimed")
+            self.scan_plan(stock, pilot)
+            at = at.replace(minute=1)
+            with self.assertRaisesRegex(directory.DirectoryError, "Stats plan"):
+                bundled(pilot)
+            counts = operator()["counts"]
+            self.assertEqual((counts["recorded"], counts["pilot"]["preview"]), (8, 8))
+            self.assertEqual(bundled(stock + pilot)["status"], "already_claimed")
+            at = at.replace(minute=2)
+            assignment.write_text(json.dumps({"server": server, "project": PROJECT, "subjects": subjects[8:],
+                                              "from": "2026-12-12T16:02:00Z", "until": "2026-12-12T16:05:00Z"}))
+            counts = bundled(stock + pilot)["counts"]
+            self.assertEqual((counts["stock"]["recorded"], counts["recorded"]), (8, 8))
+            self.assertEqual(operator()["status"], "already_claimed")
+            at = at.replace(minute=3)
+            with lock.open("rb") as exclusive:
+                flock(exclusive, LOCK_EX | LOCK_NB)
+                failed = bundled(stock + pilot)
+                self.assertEqual((failed["status"], failed["counts"]["recorded"]), ("pilot_failed", 8))
+            at = at.replace(minute=4)
+            assignment.write_text("{}")
+            self.assertEqual(operator()["counts"]["pilot"]["preview"], 8)
+            at = at.replace(minute=5)
+            self.assertEqual(bundled(stock + pilot)["counts"]["stock"]["recorded"], 8)
+            at = at.replace(minute=6)
+            (self.ledger.parent / ".taskboard-stats" / f"{server}.json").unlink()
+            self.assertEqual(operator()["counts"]["recorded"], 8)
+            self.assertEqual(scan.call_count, 7)
+        with closing(open_sqlite(self.ledger)) as db:
+            saved = db.execute("SELECT slot, project, owner FROM runtime_observations").fetchall()
+        expected = {(runtime.timestamp(at.replace(minute=m, second=0)), pair["project"], owners[i])
+                    for m in range(7) for i, pair in enumerate(stock + pilot) if i < 8 or m == 2}
+        self.assertEqual({tuple(row) for row in saved}, expected)
+
     def test_directory_claim_survives_failure_restart_and_operator_handoff(self):
         from taskboard_server import runtime_directory as directory
 
         server = self.identity.server_id
         settings = {
             directory.INSTALLATION_SETTING: str(UUID(int=819)), "TASKS_RAFT_SERVER_ID": server,
-            "TASKS_RUNTIME_SCAN_DIR": str(self.service.scratch),
             "TASKS_RUNTIME_ENROLLMENTS": json.dumps([{"project": PROJECT, "agent_subject": self.identity.subject}]),
         }
         at = datetime(2026, 12, 12, 16, 0, 10, tzinfo=timezone.utc)
@@ -469,8 +563,9 @@ class ManagedSenderTest(unittest.TestCase):
         with (patch.dict(os.environ, settings), patch.object(directory, "_now", lambda: at),
               patch.object(directory, "_read_directory", side_effect=ambiguous) as read,
               ThreadPoolExecutor(max_workers=1) as pool):
-            with self.assertRaisesRegex(directory.DirectoryError, "private scan directory"):
-                preview(environ={**settings, "TASKS_RUNTIME_SCAN_DIR": ""})
+            with self.assertRaisesRegex(directory.DirectoryError, "Stats plan"):
+                preview()
+            self.scan_plan([], json.loads(settings["TASKS_RUNTIME_ENROLLMENTS"]))
             read.assert_not_called()
             pending = pool.submit(preview)
             try:
@@ -544,7 +639,6 @@ class ManagedSenderTest(unittest.TestCase):
         settings = {
             "TASKS_RAFT_SERVER_ID": self.identity.server_id,
             "TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID": installation,
-            "TASKS_RUNTIME_SCAN_DIR": str(root),
             "TASKS_RAFT_CLIENT_ID": "fixture-client", "TASKS_RAFT_CLIENT_SECRET": denied_detail,
             "TASKS_PROJECT_ROSTER": json.dumps({scope.recipient: name for scope, name in zip(scopes, handles)}),
             "TASKS_RUNTIME_ENROLLMENTS": json.dumps([
@@ -560,6 +654,7 @@ class ManagedSenderTest(unittest.TestCase):
                   "from": "2026-12-12T16:01:00Z", "until": "2026-12-12T16:05:00Z"}
         assignment.write_text(json.dumps(policy))
         assignment.chmod(0o600)
+        self.scan_plan([], json.loads(settings["TASKS_RUNTIME_ENROLLMENTS"]))
 
         def directory(request):
             with lock.open("rb") as free:
