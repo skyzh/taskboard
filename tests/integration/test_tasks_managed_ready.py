@@ -286,6 +286,8 @@ class ManagedSenderTest(unittest.TestCase):
             "Starts the native service with its file-backed SQLite ledger.",
         "test_server_wide_service_keeps_one_worker_and_journal_per_agent":
             "Starts the native service and checks distinct physical SQLite journals.",
+        "test_ordinary_scan_hands_the_full_roster_between_hosts":
+            "Checks shared minute claims on the SQLite sender ledger.",
         "test_combined_scan_preserves_stock_on_rotation_transfer_and_rollback":
             "Checks operator handoff to the bundled SQLite sender.",
         "test_directory_claim_survives_failure_restart_and_operator_handoff":
@@ -455,8 +457,7 @@ class ManagedSenderTest(unittest.TestCase):
                                     "release_lock": str(root / "release.lock")}))
         plan.chmod(0o600)
 
-    def test_combined_scan_preserves_stock_on_rotation_transfer_and_rollback(self):
-        from taskboard_server.due_work import tick
+    def directory_fixture(self):
         from taskboard_server import runtime_directory as directory
         from tasks_projects import register, set_owner
 
@@ -492,6 +493,76 @@ class ManagedSenderTest(unittest.TestCase):
         lock.touch()
         assignment.write_text("{}")
         assignment.chmod(0o600)
+
+        return owners, subjects, stock, pilot, settings, at, assignment, lock
+
+    def test_ordinary_scan_hands_the_full_roster_between_hosts(self):
+        from taskboard_server import runtime_directory as directory
+
+        owners, subjects, stock, extra, settings, at, assignment, lock = self.directory_fixture()
+        pairs = stock + extra
+        server = self.identity.server_id
+        transfer = (assignment, lock)
+        env = {**settings, "TASKS_RUNTIME_ENROLLMENTS": json.dumps(pairs)}
+        rows = [{"id": subject, "status": "active", "activity": "idle"} for subject in subjects]
+
+        def operator():
+            return directory.worker(str(self.ledger), runtime.timestamp(at.replace(second=0)),
+                                    runtime.timestamp(at.replace(second=40)), str(UUID(int=821)))
+
+        sender = partial(sender_stats.sample, self.ledger, server, clock=lambda: at, environ=env, transfer=transfer)
+        with (patch.dict(os.environ, env, clear=True), patch.object(directory, "_now", lambda: at),
+              patch.object(directory, "_read_directory", return_value=rows) as scan):
+            for invalid in ([], extra):
+                self.scan_plan(pairs, invalid)
+                with self.assertRaises(directory.DirectoryError):
+                    sender()
+            path = self.ledger.parent / ".taskboard-stats" / f"{server}.json"
+            plan = dict(ordinary=pairs, installation=settings[directory.INSTALLATION_SETTING],
+                        assignment=str(assignment), release_lock=str(lock))
+            path.write_text(json.dumps(plan))
+            for changed in (dict(transfer=None), dict(transfer=transfer[::-1]), dict(environ=settings),
+                            dict(environ={**env, directory.INSTALLATION_SETTING: str(UUID(int=820))})):
+                with self.assertRaises(directory.DirectoryError):
+                    sender(**changed)
+            with patch.dict(os.environ, settings):
+                self.assertEqual(operator()["status"], "directory_failed")
+            roster = json.loads(env["TASKS_PROJECT_ROSTER"])
+            del roster[subjects[-1]]
+            stale = {**env, "TASKS_PROJECT_ROSTER": json.dumps(roster)}
+            with patch.dict(os.environ, stale):
+                self.assertEqual(operator()["status"], "directory_failed")
+            scan.assert_not_called()
+            self.assertEqual(sender()["counts"]["recorded"], 16)
+            self.assertEqual(operator()["status"], "already_claimed")
+            at = at.replace(minute=1)
+            with self.assertRaises(directory.DirectoryError):
+                sender(environ=stale)
+            self.assertEqual(scan.call_count, 1)
+            self.assertEqual(operator()["counts"]["recorded"], 16)
+            self.assertEqual(sender()["status"], "already_claimed")
+            at = at.replace(minute=2)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda job: job(), [sender, operator]))
+            self.assertEqual(sorted(r["status"] for r in results), ["already_claimed", "completed"])
+            path.unlink()
+            with self.assertRaises(directory.DirectoryError):
+                sender()
+            self.assertEqual(operator()["status"], "already_claimed")
+            at = at.replace(minute=3)
+            self.assertEqual(operator()["counts"]["recorded"], 16)
+            self.assertEqual(scan.call_count, 4)
+        with closing(open_sqlite(self.ledger)) as db:
+            saved = db.execute("SELECT slot, project, owner FROM runtime_observations").fetchall()
+        expected = {(runtime.timestamp(at.replace(minute=m, second=0)), pair["project"], owners[i])
+                    for m in range(4) for i, pair in enumerate(pairs)}
+        self.assertEqual({tuple(row) for row in saved}, expected)
+
+    def test_combined_scan_preserves_stock_on_rotation_transfer_and_rollback(self):
+        from taskboard_server.due_work import tick
+        from taskboard_server import runtime_directory as directory
+        owners, subjects, stock, pilot, settings, at, assignment, lock = self.directory_fixture()
+        server = self.identity.server_id
 
         def operator():
             return directory.worker(str(self.ledger), runtime.timestamp(at.replace(second=0)),
