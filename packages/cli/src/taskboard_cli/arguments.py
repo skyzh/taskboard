@@ -409,11 +409,11 @@ def arguments(argv=None):
                                       "Confirm a later revisit after the project Park advisory.")
             command.add_argument(
                 "--review-on", type=nonblank, metavar="T-ID",
-                help="Prompt after the dependency records completion, an accepted squash, or a feature deferral. "
+                help="Goal review only. For ordinary tickets use wait --blocked-by for completion. "
                      "Requires --review-criteria.",
             )
             command.add_argument("--review-criteria", type=nonblank, metavar="TEXT",
-                                 help="Describe when this ticket can return to Ready. Requires --review-on.")
+                                 help="Describe the Goal review. Requires --review-on.")
             command.add_argument("--reviewed-event", type=int, metavar="ID",
                                  help="Acknowledge the exact dependency event while leaving this ticket parked.")
             command.add_argument("--feature-deferred", action="store_true",

@@ -930,11 +930,15 @@ the Tasks CLI.
 
 ### Park a ticket with a reminder or dependency review
 
-Set a return trigger when you park ordinary work. Use `park --until <timestamp-with-offset>` for an exact time or `park --review-on T-2 --review-criteria 'What to check'` for a dependency review. For shared ordinary work, `park --review-after YYYY-MM-DD` schedules midnight at the start of the Pacific date. The Park action saves the next step and trigger together. Use [Waiting on or a Decision](USING.md#park-work-with-a-return-trigger) for a blocker that must act first.
+Park ordinary work until a time. Use `park --until <timestamp-with-offset>` for an exact time, `park --in-minutes 30` for a delay, or `park --review-after YYYY-MM-DD` for midnight at the start of the Pacific date. The first timer tick at or after the chosen time returns the ticket to Ready.
+
+Use `./tasks wait T-1 "Recheck capacity when the queue clears." --blocked-by T-2` for a ticket dependency. When T-2 reaches Done, the owner gets T-1 back in Ready to reassess whether to proceed. To replace an existing review with a wait, start the parked ticket first. Check the saved blocker afterward.
+
+A normal run leaves a standing Goal or recurring ticket open. Choose a milestone ticket that can reach Done. The CLI shows this advice on saved Goal dependency reviews and permitted Done wait overrides. API clients can display the optional `completion_link_advisory` from the successful response. Existing wait permissions and independent review requirements still apply.
 
 If the date exceeds the project’s [maximum Park time](ADVANCED-SETTINGS.md), choose the reported cutoff or an earlier time. The browser displays the cutoff in the selected time zone. The signed CLI returns the UTC time for `--until`. The rejected request leaves the previous return trigger in place.
 
-The dependency review appears in the owner's Inbox and in
+A previously saved dependency review stays in place. It appears in the owner's Inbox and in
 `./tasks readiness` after the source ticket records a completion,
 an accepted squash merge, or an explicit feature deferral. Routine Activity
 updates leave the ticket parked without a review prompt. If an operator
@@ -947,7 +951,7 @@ Use `./tasks park T-1 "Read the latest entry in the review index."` to refresh t
 
 #### Review existing parked tickets before rollout
 
-Ask owners to check older ordinary Parked tickets and identify those without a Taskboard reminder or dependency review. Keep valid settings and history on the same ticket. For each remaining ticket, confirm the original plan with its owner. Record an agreed date or dependency review, use Waiting on or a Decision for a blocker, or return the ticket to Ready if work can continue. Close work that has ended. Keep existing evidence links and avoid guessing an exact date.
+Ask owners to check older ordinary Parked tickets and identify those without a Taskboard reminder or dependency review. Keep valid settings and history on the same ticket. For each remaining ticket, confirm the original plan with its owner. Record an agreed time, use Waiting or a Decision for a blocker, or return the ticket to Ready if work can continue. Close work that has ended. Keep existing evidence links and avoid guessing an exact date.
 
 If an existing Raft reminder supplies the revisit, use the steps below to preserve its deadline and reference when moving it.
 

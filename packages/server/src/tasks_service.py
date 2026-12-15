@@ -2921,6 +2921,8 @@ def create_app(
             result["key"] = args.created_key
         if watch := getattr(args, "release_watch", None):
             result["release_watch"] = watch
+        if advisory := getattr(args, "completion_link_advisory", None):
+            result["completion_link_advisory"] = advisory
         if advisory := getattr(args, "assignment_advisory", None):
             result["assignment_advisory"] = advisory
         if policy := getattr(args, "saved_ask_policy", None):

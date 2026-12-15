@@ -53,27 +53,23 @@ The executable reads and queues signals locally. The operator owns delivery and 
 
 ## Review a parked ticket after a dependency changes
 
-When parking a ticket, name the dependency and say what the owner should
-check. A merge batch can use its final tracking ticket as the dependency.
+For a new ticket dependency, use `./tasks wait T-42 'Check the release result.' --blocked-by T-17`.
+When the ticket returns to Ready, read the evidence and check whether work can proceed.
+
+For existing Parked dependency reviews, the owner's Inbox and `./tasks readiness`
+show a prompt after the source records Done, an accepted squash merge or an
+explicit feature deferral. A newer qualifying event updates the same prompt.
+Ordinary comments leave it unchanged. To record a feature deferral on the
+source, give that ticket its own return time.
 
 ```sh
-./tasks park T-42 'Wait for the final release check.' \
-  --review-on T-17 --review-criteria 'Verify the reviewed squash or a deferral with an owner.'
-./tasks readiness
+./tasks park T-17 'Revisit the optional check in the next batch.' --feature-deferred --review-after "$review_date"
 ```
 
-The owner's Inbox and the `readiness` command show a prompt after the
-dependency records an accepted merge, a completion, or a deliberate
-feature deferral. Register a return trigger for the deferred ticket itself.
-In this example, the next batch ticket prompts the review.
+Compare the event with the saved criteria. Use `unpark` if the work can
+proceed. Otherwise acknowledge the current event separately to keep the
+ticket Parked for later evidence. Existing schedules stay in place.
 
 ```sh
-./tasks park T-17 'Defer the optional check to the next batch.' \
-  --feature-deferred --review-on T-18 --review-criteria 'Check the next batch results.'
+./tasks park T-42 'The release still needs verification.' --reviewed-event "$event_id"
 ```
-
-A subsequent qualifying change updates the same prompt with the latest
-evidence. The owner uses `unpark` when the criteria are met, or repeats the
-park command with the criteria to wait for later evidence. Date and exact
-time reminders keep their usual behavior. The prompt follows the current
-ticket owner and uses the existing signed-in Inbox.
