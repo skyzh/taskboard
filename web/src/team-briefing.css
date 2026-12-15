@@ -26,11 +26,13 @@
   position: sticky;
   top: var(--app-header-height, 0px);
   z-index: 2;
-  margin-block-end: .6rem;
+  margin-block-end: calc(.6rem + var(--report-reserve, 0px));
   padding-block-start: .4rem;
   background: var(--paper);
 }
 .report-navigation .board-section-views { margin-block-end: 0; }
+/* The promoted picker already has a slot above the tabs. */
+.report-navigation:not([data-pinned]) .project-scope-bar { position: absolute; }
 .report-navigation[data-pinned] .project-scope-bar {
   flex: none;
   max-inline-size: min(24vw, 16rem);

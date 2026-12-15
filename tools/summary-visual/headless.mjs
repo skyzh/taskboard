@@ -15,6 +15,37 @@ const viewports = {
   wide: { ...phone, viewport: { ...phone.viewport, width: 768 } },
 }
 
+async function checkReportScroll(page) {
+  const positions = await page.locator('.report-navigation').evaluate(async row => {
+    const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    window.scrollTo(0, 0)
+    await settle()
+    const header = document.querySelector('.app-header')
+    const boundary = row.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+    window.scrollTo(0, Math.floor(boundary) - 5)
+    await settle()
+    const sample = () => ({
+      y: window.scrollY,
+      pinned: row.hasAttribute('data-pinned'),
+      content: row.nextElementSibling.getBoundingClientRect().top + window.scrollY,
+    })
+    const steps = [sample()]
+    for (const direction of [1, -1]) {
+      for (let step = 0; step < 10; step++) {
+        window.scrollBy(0, direction)
+        await settle()
+        steps.push(sample())
+      }
+    }
+    return steps
+  })
+  assert.deepEqual([positions[0].pinned, positions[10].pinned, positions[20].pinned], [false, true, false])
+  for (const [index, step] of positions.entries()) {
+    assert.equal(step.y, positions[0].y + Math.min(index, 20 - index), 'Scroll reversed at the sticky tabs')
+    assert.ok(Math.abs(step.content - positions[0].content) < 1, 'Reports shifted when the tabs changed height')
+  }
+}
+
 async function checkTimelineTimes(page, base, layout) {
   const now = Date.parse('2026-12-13T18:07:00Z')
   const at = minutes => new Date(now - minutes * 60_000).toISOString()
@@ -153,6 +184,7 @@ for (const engine of [chromium, webkit]) {
           await team.hover()
           assert.equal(await weight(), resting, 'Hover should preserve navigation label weight')
         }
+        await checkReportScroll(page)
         if (layout === 'compact') await checkTableKeyboard(page)
         await checkGoalAlignment(page, url, () => checkReportColumns(page, '.recent-goal-activity', layout))
         await checkNavbarSearch(page, layout)
