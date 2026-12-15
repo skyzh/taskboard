@@ -23,6 +23,24 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve notification choices
+
+Startup, schema checks and SQLite snapshot import validate existing notification
+preferences before preparing the writer or import destination. A private
+preference save for a surviving principal requires a matching row, even when the
+saved choice matches the default. This also catches a missing table when a
+recorded choice should still exist. Setup of older ledgers without that evidence
+is unchanged.
+
+If validation refuses the ledger, stop and preserve the source. Rehearse the
+upgrade on a separate verified backup with intact principals, preferences and
+audit history. Confirm the saved choices before restoring through the normal
+recovery process. Do not clear history or recreate rows from defaults.
+
+The audit event records the principal and omits the value. Without a surviving
+principal or audit record the check cannot prove that a missing choice was
+saved. It cannot detect a change from one valid value to the other.
+
 ## Preserve worker assignments
 
 Fresh service databases install `worker_runs` after `tasks` and before
