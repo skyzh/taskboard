@@ -107,10 +107,3 @@
 @media (max-width: 22rem) {
   .report-blockers:not([data-timeline]) .blocker-history dl { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }
 }
-@media (max-width: 30rem) {
-  .board-section-views[data-report-tabs]:has([data-report-tab="blockers"]) {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .board-section-views [data-report-tab] { justify-content: center; }
-}
