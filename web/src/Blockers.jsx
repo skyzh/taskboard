@@ -28,7 +28,7 @@ function WaitBar({ ticket, range }) {
   </>
 }
 
-function BlockerGroup({ group, project, impact, timeline }) {
+function BlockerGroup({ group, project, impact, timeline, attention }) {
   const count = group.affected_count
   const { prerequisites, range } = impact
   const released = group.tickets.filter(ticket => movesOnDone(ticket, prerequisites)).length
@@ -36,12 +36,16 @@ function BlockerGroup({ group, project, impact, timeline }) {
     <h2><Ticket id={group.blocker_id} title={group.title} project={project} /></h2>
     <div className="blocker-impact">
       <span>Next · {group.next_actor || 'Unassigned'}</span>
-      <span>{count} affected {count === 1 ? 'ticket' : 'tickets'}</span>
       {!timeline && released > 0 && group.tickets.every(ticket => ticket.release_on_done != null) &&
         <strong>{released} ready on completion</strong>}
-      {group.overdue_review_count > 0 && <strong className="blocker-overdue">
+    </div>
+    <div className="blocker-impact">
+      {attention && <strong>{group.planned_hold ? 'Planned hold · ranked last' : 'Attention'}</strong>}
+      <span>{count} affected {count === 1 ? 'ticket' : 'tickets'}</span>
+      {(group.overdue_review_count > 0 || attention) && <span className={group.overdue_review_count ? 'blocker-overdue' : undefined}>
         {group.overdue_review_count} overdue {group.overdue_review_count === 1 ? 'review' : 'reviews'}
-      </strong>}
+      </span>}
+      {attention && <span>{group.current_wait_seconds == null ? 'Current wait unknown' : 'Longest current wait ' + elapsed(group.current_wait_seconds)}</span>}
     </div>
     <ul role="list">
       {group.tickets.map(ticket => {
@@ -96,7 +100,7 @@ export default function Blockers({ project, revision, view }) {
         <p>Bars show current waits. Ticks mark last activity.</p>
         <div className="blocker-controls"><small>{impact.range ? elapsed(impact.range) + ' ago' : ''}</small><small>Now</small></div>
       </>}
-      {orderedBlockers(groups, sort).map(group => <BlockerGroup key={group.blocker_id} group={group} project={project} impact={impact} timeline={timeline} />)}
+      {orderedBlockers(groups, sort).map(group => <BlockerGroup key={group.blocker_id} group={group} project={project} impact={impact} timeline={timeline} attention={sort === 'attention'} />)}
     </>}
   </section>
 }
