@@ -111,6 +111,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
+from taskboard_server.migrations import checklist
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
@@ -392,7 +393,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute("UPDATE taskboard_writer SET schema_version = 1 WHERE id = 1")
     else:
         ledger.ensure_record_kind(db)
-        ledger.ensure_checklist_schema(db)
         watches.ensure_reference_schema(db)
         watches.ensure_watch_schema(db)
         workers.ensure_runtime_schema(db)
@@ -936,6 +936,7 @@ def create_app(
     def reference_schema(connection):
         connection.execute(CREATE_SETTINGS)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
+        connection.execute(checklist.CREATE)
         connection.execute(CREATE_QUEUE)
         connection.execute(DECISION_REMINDER_SCHEMA)
         for statement in RECHECK_TABLES.values():

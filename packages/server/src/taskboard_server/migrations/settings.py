@@ -46,9 +46,10 @@ def bootstrap_settings(connection, *, snapshot_import=False):
     # copy_snapshot checks the placeholder row before replacing it in this transaction.
     if (not tables or (snapshot_import and tables == {"projects"})) and not catalog.get_view_names():
         connection.exec_driver_sql(CREATE_SETTINGS)
-        return
+        return True
     require_settings(connection)
     if not {"tasks", "events"} <= tables:
         raise ValueError("Unrecognized Taskboard ledger. Review legacy provenance before adoption.")
     if connection.dialect.name == "postgresql" and "taskboard_writer" not in tables:
         raise ValueError("The PostgreSQL Taskboard writer is missing. Restore a verified backup.")
+    return False
