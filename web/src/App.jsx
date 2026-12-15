@@ -917,7 +917,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
               scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
           </ReportNavigation> : <>{scopeBar}{sectionViews}</>}
-          {showRequests && !reportsBlocked && <ReportRequests key={teamOverviewScope + ':' + session.data.actor.id}
+          {showRequests && !reportsBlocked && <ReportRequests key={'requests:' + teamOverviewScope + ':' + session.data.actor.id}
             page={sharedRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
           {view === 'reports' && !namedReports && assigneeView !== 'watching' && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>

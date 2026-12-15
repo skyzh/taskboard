@@ -120,6 +120,13 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     assert.equal(await row.locator('.needs-you-age time').count(), 1)
     assert.equal(await page.getByText('No assignees.').count(), 1)
     await checkStableControl(teamTab, before)
+
+    // Leaving Blockers must unmount the personal preview even when both use the same actor and scope.
+    await page.getByRole('navigation', { name: 'Reports views' }).getByRole('link', { name: 'Blockers', exact: true }).press('Enter')
+    await page.locator('.report-blockers').waitFor()
+    await row.press('Enter')
+    await page.waitForURL(url => url.pathname.includes('/tickets/'))
+    await questions.waitFor({ state: 'detached' })
   } finally {
     await needsYou.clear()
     await page.unroute(reportsRoute)

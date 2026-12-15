@@ -14,6 +14,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Reports.** Needs you stays visible on Reports → Tasks and remembers its collapsed state. Open a ticket to see only its own questions. Back returns to the list.
 
+- **December 15, 06:00–12:00 UTC · Needs you.** Leaving Blockers clears the old panel. Returning to Reports shows only current requests, and ticket details keep the ticket’s own question.
+
 ### Recurring work on Ongoing
 
 - **December 15, 06:00–12:00 UTC · Dependencies.** Ongoing shows completion-linked work at the next visible parent run. The run is a chance to review the work. It stays parked or waiting, and a separate recheck date stays visible. Open Ticket details for the Review after done condition.
