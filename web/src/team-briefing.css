@@ -113,6 +113,7 @@
 .request-brief { min-width: 0; container-type: inline-size; }
 .request-brief-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
 .request-brief-heading h2 { margin: 0; font-size: .95rem; }
+.request-brief-heading h3 { margin: .25rem 0; font-size: .875rem; }
 .request-brief-heading a { font-size: .8125rem; }
 .request-brief-heading button {
   display: inline-flex;

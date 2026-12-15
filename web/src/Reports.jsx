@@ -459,8 +459,8 @@ export function useReportPreview(project, revision, enabled, cacheScope) {
     { limit: 100, loadAll: true, keepErrorWhilePending: true, cacheScope })
 }
 
-function RequestList({ id, heading, title, count, inbox, status, children }) {
-  const key = `taskboard.reports.${id}.collapsed`
+function RequestBox({ summary, children }) {
+  const key = 'taskboard.reports.requests.collapsed'
   const [expanded, setExpanded] = useState(() => {
     try {
       return window.localStorage.getItem(key) !== 'true'
@@ -476,18 +476,27 @@ function RequestList({ id, heading, title, count, inbox, status, children }) {
       // Keep the current view usable when preferences cannot be saved.
     }
   }
-  return <>
+  return <section className="request-brief reports-needs-you" aria-labelledby="report-requests-title">
     <div className="request-brief-heading">
-      <h2 id={id} ref={heading} tabIndex={-1}>
-        <button type="button" aria-expanded={expanded} aria-controls={id + '-list'} onClick={toggle}>
+      <h2 id="report-requests-title">
+        <button type="button" aria-expanded={expanded} aria-controls="report-requests-body" onClick={toggle}>
           <ChevronRight aria-hidden="true" size={16} />
-          {title} · {count}
+          Requests{!expanded && summary && ` · ${summary}`}
         </button>
       </h2>
+    </div>
+    <div id="report-requests-body" hidden={!expanded}>{children}</div>
+  </section>
+}
+
+function RequestList({ id, heading, title, count, inbox, status, children }) {
+  return <>
+    <div className="request-brief-heading">
+      <h3 id={id} ref={heading} tabIndex={-1}>{title} · {count}</h3>
       <BoardLink href={inbox}>View all in Inbox</BoardLink>
     </div>
     {status}
-    <ul id={id + '-list'} hidden={!expanded} role="list">{children}</ul>
+    <ul role="list">{children}</ul>
   </>
 }
 
@@ -506,22 +515,37 @@ function RequestRow({ href, title, ticket, kind, choices, priority, requester, p
   </li>
 }
 
-export function ReportRequests({ page, project, revision, teamAsks, returnFocus, assigneeControl }) {
+export function ReportRequests({ page, project, revision, teamAsks, returnFocus, assigneeControl, elsewhere = 0 }) {
   const focus = useRef(null)
   const { heading, retry } = useSectionRetry(page, returnFocus || focus)
   const items = page.error ? null : page.data?.items
-  return <div className={teamAsks ? 'report-request-panels report-prompts' : 'report-prompts'} ref={focus} tabIndex={-1}>
-    {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-    {items?.length > 0 && <section className="request-brief reports-needs-you" aria-labelledby="report-question-title">
-      <RequestList id="report-question-title" heading={heading} title="Needs you" count={items.length}
-        inbox={projectHref('#inbox', project || 'all')}>
-        {items.map(item => <RequestRow key={item.id} href={needsYouHref(item, project)}
-          title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
-          choices={item.has_choices} priority={item.effective_priority}
-          requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
-      </RequestList>
-    </section>}
-    {teamAsks && <TeamAsksSection project={project} revision={revision} returnFocus={assigneeControl || focus} />}
+  const team = useLoadedPages(teamAsks ? '/notifications/team-asks' : null, {
+    ...(project ? { project } : { scope: 'all' }), state: 'open', count: 'true',
+  }, revision, { limit: 3, keepErrorWhilePending: true })
+  const teamCount = teamAsks && team.data?.items?.length ? team.data.actionable_count ?? team.data.items.length : 0
+  const teamFailure = teamAsks && (team.error ?? team.retryError)
+  const summary = [
+    items?.length && `${items.length} personal`,
+    teamCount && `${teamCount} team`,
+    elsewhere && `${elsewhere} elsewhere`,
+  ].filter(Boolean).join(' · ')
+  return <div className="report-prompts" ref={focus} tabIndex={-1}>
+    {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
+      <div className="report-request-panels">
+        {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
+        {items?.length > 0 && <section aria-labelledby="report-question-title">
+          <RequestList id="report-question-title" heading={heading} title="Needs you" count={items.length}
+            inbox={projectHref('#inbox', project || 'all')}>
+            {items.map(item => <RequestRow key={item.id} href={needsYouHref(item, project)}
+              title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
+              choices={item.has_choices} priority={item.effective_priority}
+              requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
+          </RequestList>
+        </section>}
+        {teamAsks && <TeamAsksSection page={team} project={project} returnFocus={assigneeControl || focus} />}
+      </div>
+      <OtherProjectRequests count={elsewhere} />
+    </RequestBox>}
   </div>
 }
 
@@ -607,6 +631,12 @@ function OtherProjectRequests({ count }) {
 class TeamAsksPanel extends React.Component {
   section = React.createRef()
 
+  componentWillUnmount() {
+    if (this.section.current?.contains(document.activeElement)) {
+      this.props.returnFocus.current?.focus({ preventScroll: true })
+    }
+  }
+
   getSnapshotBeforeUpdate(previousProps) {
     return !previousProps.hidden && this.props.hidden && this.section.current?.contains(document.activeElement)
   }
@@ -619,17 +649,15 @@ class TeamAsksPanel extends React.Component {
 
   render() {
     if (this.props.hidden) return null
-    return <section ref={this.section} className="request-brief reports-needs-you" aria-labelledby="reports-team-asks-title">
+    return <section ref={this.section} aria-labelledby="reports-team-asks-title">
       {this.props.children}
     </section>
   }
 }
 
-function TeamAsksSection({ project, revision, returnFocus }) {
-  const page = useLoadedPages('/notifications/team-asks', { ...(project ? { project } : { scope: 'all' }),
-    state: 'open', count: 'true' }, revision, { limit: 3, keepErrorWhilePending: true })
+function TeamAsksSection({ page, project, returnFocus }) {
   const items = page.data?.items
-  const { heading, retry } = useSectionRetry(page)
+  const { heading, retry } = useSectionRetry(page, returnFocus)
   const failure = page.error ?? page.retryError
   const populated = items?.length > 0
 
@@ -650,7 +678,7 @@ function TeamAsksSection({ project, revision, returnFocus }) {
   </TeamAsksPanel>
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked }) {
+function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && (!watching || sharedRequests))
   const [accessAttempt, checkAccess] = useState(0)
@@ -737,6 +765,11 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     onAccessBlocked(true)
     return () => onAccessBlocked(false)
   }, [blocked, onAccessBlocked])
+  useLayoutEffect(() => {
+    if (!onOtherRequests || blocked) return
+    onOtherRequests(otherProjectRequestCount || 0)
+    return () => onOtherRequests(0)
+  }, [blocked, onOtherRequests, otherProjectRequestCount])
   if (blocked) {
     return <ResourceStatus resource={{
       error: accessError || accessFailure?.error, pending: checkingAccess, retry: retryAccess,
@@ -745,10 +778,9 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
   if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
-      {!team && !watching && (showNeedsYou || teamAsks) &&
+      {!team && (showNeedsYou || (!watching && teamAsks) || otherProjectRequestCount > 0) &&
         <ReportRequests page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
-          teamAsks={teamAsks} returnFocus={heading} assigneeControl={assigneeControl} />}
-      <OtherProjectRequests count={otherProjectRequestCount} />
+          teamAsks={!watching && teamAsks} elsewhere={otherProjectRequestCount} returnFocus={heading} assigneeControl={assigneeControl} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
@@ -771,12 +803,12 @@ const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watc
 
 export default function Reports({
   revision, viewer, project, projects, assigneeView = 'active',
-  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked,
+  onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const presence = viewer?.kind === 'human' && presenceScope &&
     <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />
-  const reportProps = { revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked }
+  const reportProps = { revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])

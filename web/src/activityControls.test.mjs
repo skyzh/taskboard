@@ -903,7 +903,7 @@ test('Reports keeps due decisions, FYIs and asks in server order with a scoped I
   ] } }
   fixture.state = [true]
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
-  assert.match(html, /aria-expanded="true" aria-controls="report-question-title-list"/)
+  assert.match(html, /aria-expanded="true" aria-controls="report-requests-body"/)
   assert.doesNotMatch(html, /Is Friday okay/)
   assert.match(html, /data-request-kind="decision".*data-priority="high".*needs-you-age.*<time.*data-request-kind="ask"/)
   const loading = data => renderToStaticMarkup(React.createElement(ReportRequests, { page: { pending: true, data }, project: 'T' }))
@@ -981,6 +981,30 @@ test('Needs you reads only the selected project on the signed-in human’s own r
   }
 })
 
+test('Reports puts personal, team and other-project requests under one toggle', () => {
+  const path = '/notifications/team-asks'
+  const personal = { id: 'request:1', kind: 'request', ticket: 'T-1', title: 'Review the plan' }
+  const render = (items, teamAsks, elsewhere = 0) => renderToStaticMarkup(React.createElement(
+    ReportRequests, { page: { data: { items } }, project: 'T', teamAsks, elsewhere },
+  ))
+  try {
+    fixture.pages[path] = { data: { actionable_count: 9, items: [
+      { item: { id: 8, task_id: 2, task_key: 'T-2', task_title: 'Pick a date', sender: 'Sam' } },
+    ] } }
+    fixture.state = [true]
+    const mixed = render([personal], true, 3)
+    assert.equal(mixed.match(/aria-expanded=/g).length, 1)
+    assert.match(mixed, /id="report-requests-body".*Needs you · 1.*Review the plan.*Team asks · 9.*audience=team.*Pick a date.*3 requests in other projects/)
+    assert.doesNotMatch(render([personal], false), /Team asks|Pick a date/)
+    assert.match(render([], true), /report-requests-body.*Team asks · 9/)
+    fixture.pages[path] = { error: { status: 503, message: 'Offline' } }
+    assert.match(render([], true), /report-requests-body.*Team asks.*Retry/)
+    assert.doesNotMatch(render([], false), /report-requests-body|Retry/)
+  } finally {
+    delete fixture.pages[path]
+  }
+})
+
 test('Reports previews Needs you before the signed other-project notice', () => {
   const viewer = { id: 'raft:human:sample', name: 'Sam', kind: 'human' }
   const request = { id: 'request:2', kind: 'request', intent: 'ask', ticket: 'T-2', detail: 'Check the outline', requester: 'Avery' }
@@ -1009,7 +1033,8 @@ test('Reports previews Needs you before the signed other-project notice', () => 
     assert.match(elsewhereOnly, /You have 2 requests in other projects\./)
     assert.match(elsewhereOnly, /href="#reports-all"[^>]*>All projects/)
     assert.match(elsewhereOnly, /href="#inbox\?scope=all"[^>]*>Inbox/)
-    assert.doesNotMatch(elsewhereOnly, section)
+    assert.match(section.exec(elsewhereOnly)[1], notice)
+    assert.match(elsewhereOnly, /aria-controls="report-requests-body"/)
     assert.doesNotMatch(section.exec(render({ items: [request] }))[1], notice)
     assert.doesNotMatch(render({}), section)
     assert.doesNotMatch(render({ count: 2, viewer: null }), notice)
