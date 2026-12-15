@@ -4,6 +4,10 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+### Independent notification worker during fallback
+
+- **December 15, 00:00–06:00 UTC · Fallback verification.** The [disposable fallback rehearsal](../../tools/release/README.md#rehearse-an-explicit-fallback-on-sqlite-0020) now requires a private plan for the running notification worker. It checks the worker’s own release, process, scope roster and journal locks before and after web selection. A stale worker snapshot during failed publication leaves recovery partial. The roster digest and freshness limits need separate operator approval before live use. Ordinary deployment is unchanged.
+
 ### Worker ledger migration
 
 - **December 15, 00:00–06:00 UTC · Worker assignments.** Disposable SQLite and PostgreSQL replays preserved both complete worker layouts and review links across upgrade, rollback, retry and fallback. The portal now accepts the verified 15-field predecessor during explicit upgrade preflight. Ordinary validation stays strict. Hosted checks and independent review are pending. See [worker migration guidance](operators/DATABASE-MIGRATIONS.md#preserve-worker-assignments).

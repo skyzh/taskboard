@@ -13,7 +13,8 @@ from urllib.request import build_opener, ProxyHandler
 
 from deploy_hosted import save_running_release
 from local_queue import queue_lock
-from notification_worker import _matches, _private_json, _roster
+from fallback_worker import worker_matches
+from notification_worker import _private_json
 from operator_deploy import (
     checked_main_receipt, deployment_layout, incomplete_attended_recovery, read_operator_config, require_operator,
 )
@@ -81,17 +82,6 @@ def check_journals(config):
             raise ValueError("Reconcile the interrupted activation.")
 
 
-def worker_matches(worker, pin):
-    settings = _private_json(Path(worker["scope_config"]))
-    wide = settings.get("board_wide", False)
-    enrollment = _roster(settings["scopes"], board_wide=wide)
-    pid = int(subprocess.run(["systemctl", "--user", "show", "--value", "--property=MainPID", worker["unit"]],
-                             check=True, capture_output=True, text=True, timeout=5).stdout)
-    status = Path(worker["status"])
-    return (pid > 0 and _private_json(status)["commit"] == pin.commit
-            and _matches(status, pin.manifest, pid, enrollment, board_wide=wide))
-
-
 def routed(mount, endpoint):
     opener = build_opener(ProxyHandler({}), _NoRedirect())
     with opener.open(mount.rstrip("/") + endpoint, timeout=5) as response:
@@ -104,7 +94,7 @@ def identity(data):
     return {key: data[key] for key in FIELDS}
 
 
-def observe(config, layout, slots, pair, expected):
+def observe(config, layout, slots, pair, worker):
     # No failed probe may mask the other observations after a partial switch.
     def read(operation):
         try:
@@ -146,8 +136,7 @@ def observe(config, layout, slots, pair, expected):
         "health": read(lambda: routed(config["mount"], "/healthz")["status"] == "ok"),
         "revision": read(lambda: bool(SHA256.fullmatch(routed(config["mount"], "/api/v1/revision")["revision"]))),
         "release": read(lambda: identity(routed(config["mount"], "/api/v1/release"))),
-        "worker": read(lambda: worker_matches(config["notification_worker"], expected))
-                  if "notification_worker" in config else "unconfigured",
+        "worker": read(lambda: worker_matches(config, layout, worker)),
     }
 
 
@@ -157,7 +146,7 @@ def consistent(state, layout, pair, pin, receipt):
     return (state["selector"] == pin.port and state["current"] == str(layout.releases / pin.manifest)
             and state["metadata"] == {**expected, "manifest": pin.manifest}
             and state["release"] == expected and state["health"] and state["revision"]
-            and state["worker"] in (True, "unconfigured")
+            and state["worker"] is True
             and all(state["slots"][str(p.port)] == {"pid": p.pid, "pin": p.manifest, "health": True, "revision": True}
                     for p in pair))
 
@@ -168,7 +157,7 @@ def check_writer(layout):
         db.rollback()
 
 
-def select(config, source, target):
+def select(config, source, target, plan_path):
     require_operator(config)
     layout = deployment_layout(config)
     slots = ReleaseSlots(config["slots"], layout.database)
@@ -176,9 +165,12 @@ def select(config, source, target):
         raise ValueError("Use the configured pair of ports.")
     records = Path(config["ci_state"]) / "hosted-deployments"
     pair = source, target
-    stage = "preflight"
+    worker = None
+    stage = "worker_plan"
     with queue_lock(records), release_lock(layout):
         try:
+            worker = _private_json(plan_path)
+            stage = "preflight"
             if (not layout.current.is_symlink() or config.get("release_observations")
                     or source.pid == target.pid or source.manifest == target.manifest or source.commit == target.commit):
                 raise ValueError("Require distinct slots and reporting off.")
@@ -190,7 +182,7 @@ def select(config, source, target):
             if before[1]["base"] != target.manifest:
                 raise ValueError("Fallback is not the recorded predecessor.")
             stage = "source"
-            if not consistent(observe(config, layout, slots, pair, source), layout, pair, source, before):
+            if not consistent(observe(config, layout, slots, pair, worker), layout, pair, source, before):
                 raise ValueError("Reconcile the source and worker before switching.")
             stage = "writer"
             check_writer(layout)
@@ -204,8 +196,8 @@ def select(config, source, target):
             switched = stage in ("selector", "pointer", "metadata")
             return {"status": "partial" if switched else "failed",
                     "stage": stage, "error": type(error).__name__,
-                    "observed": observe(config, layout, slots, pair, target if switched else source)}
-        state = observe(config, layout, slots, pair, target)
+                    "observed": observe(config, layout, slots, pair, worker)}
+        state = observe(config, layout, slots, pair, worker)
         return {"status": "selected" if consistent(state, layout, pair, target, after) else "partial",
                 "stage": "verify", "observed": state}
 
@@ -213,11 +205,12 @@ def select(config, source, target):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--worker-plan", required=True, type=Path)
     for name in ("--source", "--fallback"):
         parser.add_argument(name, required=True, nargs=5, metavar=("COMMIT", "MANIFEST", "PORT", "UNIT", "PID"))
     args = parser.parse_args(argv)
     try:
-        result = select(read_operator_config(args.config), Pin.parse(args.source), Pin.parse(args.fallback))
+        result = select(read_operator_config(args.config), Pin.parse(args.source), Pin.parse(args.fallback), args.worker_plan)
     except (OSError, KeyError, TypeError, ValueError) as error:
         result = {"status": "refused", "stage": "configuration_or_lock", "error": type(error).__name__}
     print(json.dumps(result))
