@@ -930,19 +930,17 @@
 .timeline-time { grid-area: time; text-align: end; font-variant-numeric: tabular-nums; font-size: .8125rem; }
 .timeline-time small { display: block; font-size: .75rem; color: var(--muted); }
 .timeline-info { grid-area: info; display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .55rem; font-size: .82rem; }
-.timeline-next { margin-block-start: .25rem; font-size: .82rem; }
-.timeline-next summary { width: fit-content; padding-block: .25rem; color: var(--green); cursor: pointer; }
-.timeline-next ul { list-style: none; margin: 0; padding-inline-start: .75rem; border-inline-start: 1px solid var(--line); }
-.timeline-next li + li { margin-block-start: .55rem; }
-.timeline-next li > div { color: var(--muted); }
 .timeline-info .assignee a { color: var(--ink); }
-.timeline-next .status::before, .timeline-info .status::before { display: none; }
-.timeline-action { font-size: .77rem; color: var(--green); font-weight: var(--weight-emphasis); }
+.timeline-info .status::before { display: none; }
+.timeline-action { font-size: .77rem; color: var(--muted); font-weight: 400; }
+.timeline-action[data-done], .timeline-blocker { font-weight: var(--weight-emphasis); }
+.timeline-blocker, .timeline-blocker a { color: var(--status-waiting); }
+.timeline-blocker a { text-decoration: underline; }
 @media (max-width: 55rem) {
   .timeline { --clock: 7rem; }
-  .timeline-activity { margin-inline-end: .35rem; }
-  .timeline-activity svg { width: .75rem; height: .75rem; }
-  .timeline-relative, .timeline-age { display: block; }
+  .timeline-activity { display: none; }
+  .timeline-row[data-state="in_progress"] .timeline-time { display: flex; flex-direction: column; }
+  .timeline-age { display: block; order: 1; }
   .timeline-age > [aria-hidden] { display: none; }
   .timeline-row, .timeline-now { grid-template-columns: var(--clock) 1.8rem minmax(0, 1fr); }
   .timeline-row { grid-template-areas: "time rail info" "time rail heading"; row-gap: .16rem; }
@@ -958,6 +956,10 @@
 }
 
 .board-section-views [data-report-tab] { touch-action: pan-y; user-select: none; }
+@media (max-width: 40rem) {
+  .board-section-views[data-report-tabs] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .board-section-views [data-report-tab] { flex: none; touch-action: auto; }
+}
 .board-section-views [data-drop-target] { box-shadow: inset 0 -3px var(--green); }
 
 @media (prefers-reduced-motion: no-preference) {

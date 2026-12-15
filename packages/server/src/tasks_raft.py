@@ -599,8 +599,8 @@ _ACTIONS = {
         "request_key": "Stable optional key for an exact Decision send or redirect retry.",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
         "review_after": "Review day in YYYY-MM-DD. For ordinary work the date-only compatibility path schedules Pacific midnight.",
-        "review_on": "Goal review dependency only. For ordinary work use wait with blocked_by for completion.",
-        "review_criteria": "What to check when the dependency records a qualifying event.",
+        "review_on": "Retired. Omit this field. Use wait with blocked_by for dependencies.",
+        "review_criteria": "Retired. Omit this field. Use a timed Park for a later check.",
         "reviewed_event": "Exact pending dependency event reviewed by the owner while staying Parked.",
         "standing_pass": "With update, use complete for a finished Keep exploring pass. With park, use criterion-met.",
         "feature_deferred": "Use true when parking an explicitly deferred feature.",
@@ -903,6 +903,8 @@ def _invoke(name, action, dispatch):
         if name == "recurring-state" and unknown == {"note"} and data.get("change") in ("pause", "cancel"):
             return _error("UNKNOWN_PARAMETER", state_note_hint(data["change"]))
         return _error("UNKNOWN_PARAMETER", "Use the parameters declared for this action.")
+    if name == "advance-task" and data.keys() & {"review_on", "review_criteria"}:
+        return _error("INVALID_PARAMETERS", "Use Waiting for dependencies or Park with a future time.")
     missing = [key for key in action.required if data.get(key) is None]
     if missing:
         return _error("MISSING_PARAMETER", f"Supply the required parameters {', '.join(missing)}.")

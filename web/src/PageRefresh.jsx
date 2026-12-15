@@ -10,10 +10,10 @@ export function PageRefreshProvider({ children }) {
   </PageRefreshRegistration.Provider>
 }
 
-export default function PageRefreshAnnouncement({ loading }) {
+export default function PageRefreshAnnouncement({ loading, checking }) {
   const activity = useContext(PageActivity)
   const message = loading || activity.loading > 0 ? 'Loading this page…'
-    : activity.refreshing > 0 ? 'Refreshing this page…' : ''
+    : checking || activity.refreshing > 0 ? 'Refreshing this page…' : ''
   const [previousMessage, setPreviousMessage] = useState('')
   useLayoutEffect(() => {
     if (message) {

@@ -53,9 +53,9 @@ const blockerViewKey = 'tasks-board.blocker-view'
 
 function readBlockerView() {
   try {
-    return window.localStorage.getItem(blockerViewKey) === 'wait' ? 'wait' : 'impact'
+    return window.localStorage.getItem(blockerViewKey) === 'impact' ? 'impact' : 'wait'
   } catch {
-    return 'impact'
+    return 'wait'
   }
 }
 
@@ -222,7 +222,14 @@ function ReportNavigation({ picker, children }) {
     const project = picker && row.previousElementSibling.querySelector('.project-switcher')
     const style = document.documentElement.style
     function checkPin() {
-      row.toggleAttribute('data-pinned', row.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 1)
+      const pinned = row.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 1
+      if (pinned === row.hasAttribute('data-pinned')) return
+      // Prevent scroll anchoring from undoing the pin as the tabs shrink.
+      const top = window.scrollY
+      row.toggleAttribute('data-pinned', pinned)
+      if (pinned && row.getBoundingClientRect().top > header.getBoundingClientRect().bottom + 1) {
+        window.scrollTo(window.scrollX, top)
+      }
     }
     function measure() {
       checkPin()
@@ -873,7 +880,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   return (
     <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider>
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
-        {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} />}
+        {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} checking={connection.checking} />}
         <div className="masthead">
           <BoardBrand href={!preview ? scopedRoute(firstTab[2]) : reportsHref} branding={branding} />
           {headerPicker && <div className="header-project">{projectPicker}</div>}
@@ -999,9 +1006,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
-            : blockers ? verified
-              ? <Blockers view={blockerView} key={teamOverviewScope + ':' + session.data.actor.id} project={projectRead} revision={revision} />
-              : <p className="section-message" role="status">Sign in to see blockers.</p>
+            : blockers ? <Blockers view={blockerView} key={teamOverviewScope} project={projectRead} revision={revision} />
             : home ? <ReportTasks key={teamOverviewScope} project={projectRead} revision={revision}
                 traceConfig={verified && !preview ? session.data?.ongoing_trace : undefined} />
             : showWaitDependencies

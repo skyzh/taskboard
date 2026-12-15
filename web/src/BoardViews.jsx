@@ -49,7 +49,7 @@ export function useReportTabs(signed) {
       // The order still works for this session.
     }
   }
-  return { tabs: signed ? tabs : tabs.filter(([id]) => id !== 'watching' && id !== 'blockers'), move }
+  return { tabs: signed ? tabs : tabs.filter(([id]) => id !== 'watching'), move }
 }
 
 function useTabDrag(move) {
@@ -67,6 +67,8 @@ function useTabDrag(move) {
     onPointerDown(event) {
       if (!event.isPrimary || event.button !== 0) return
       suppressClick.current = false
+      const row = event.currentTarget.parentElement
+      if (event.pointerType === 'touch' && row.scrollWidth > row.clientWidth) return
       drag.current = { x: event.clientX, id }
       event.currentTarget.setPointerCapture(event.pointerId)
     },

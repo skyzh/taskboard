@@ -17,6 +17,7 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
   const runs = [...(schedules?.recurring || []), ...(schedules?.project_maintenance || []), schedules?.maintenance?.schedule]
     .filter(schedule => schedule?.state === 'active' && Number.isFinite(Date.parse(schedule.next_at)))
   const nextRuns = new Map(runs.filter(run => run.ticket).map(run => [run.ticket, run]))
+  const activeKeys = new Set(tasks.filter(task => task.state === 'ready' || task.state === 'in_progress').map(task => task.key))
   const parked = new Set()
   for (const task of tasks) {
     if (task.state === 'in_progress') {
@@ -37,10 +38,11 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
         parked.add(run)
         continue
       }
-      if (task.state === 'waiting' && !timed) {
+      const parent = completionParent(task)
+      if (task.state === 'waiting' && (!timed || (parent && activeKeys.has(parent)))) {
         const start = Date.parse(task.waiting_since)
         rows.push({ ...timedRow(task, 'task', 'Waiting', task.waiting_since), time: now,
-          waitStart: Number.isFinite(start) ? start : Infinity })
+          recheckAt: timed ? at : undefined, waitStart: Number.isFinite(start) ? start : Infinity })
       } else {
         const label = task.state === 'waiting' ? 'Recheck' : completionParent(task) ? 'Review after done' : timed ? 'Recheck once'
           : task.context?.readiness ? 'On change' : schedules ? 'No recheck' : 'Schedule unknown'
@@ -69,18 +71,27 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
     if (!['schedule', 'goal'].includes(row.kind) || !row.item.ticket) continue
     if (row.time < (byTicket.get(row.item.ticket)?.time ?? Infinity)) byTicket.set(row.item.ticket, row)
   }
+  // Select the earliest run by its actual date before pinning due reviews at Now.
+  for (const row of rows) {
+    if (row.kind === 'goal' && row.label === 'Goal review' && row.time <= now) {
+      row.dueReview = true
+      row.time = now
+    }
+  }
   for (const row of rows) {
     if (row.kind !== 'task') continue
     const parent = completionParent(row.item)
     const run = byTicket.get(parent)
     if (!run) continue
-    if (row.waitStart == null && Number.isFinite(row.time) && row.time !== run.time) row.recheckAt = row.at
+    if (row.waitStart == null && Number.isFinite(row.time)) row.recheckAt = row.at
+    if (Date.parse(row.recheckAt) === Date.parse(run.at)) delete row.recheckAt
     delete row.waitStart
     row.scheduledParent = parent
+    if (run.dueReview) row.dueReview = true
     row.time = run.time
     row.at = run.at
   }
-  const rank = row => row.waitStart != null ? 3 : row.kind !== 'task' ? 0
+  const rank = row => row.waitStart != null ? 3 : row.dueReview ? 2 : row.kind !== 'task' ? 0
     : row.item.state === 'ready' ? 2 : row.item.state === 'human_review' ? 1 : 0
   rows.sort((a, b) => {
     if (a.waitStart != null && b.waitStart != null) {
@@ -106,27 +117,6 @@ export function visibleTimeline(rows, now, { history, stale, owners }) {
     return false
   })
   return visible.concat(tail)
-}
-
-// Group after filtering so a hidden prerequisite cannot hide a visible ticket.
-export function groupUpNext(rows) {
-  const parents = new Map()
-  for (const row of rows) {
-    if (row.kind === 'task' && ['ready', 'in_progress'].includes(row.item.state)) {
-      parents.set(row.item.key, [])
-    }
-  }
-  return rows.filter(row => {
-    if (row.kind !== 'task' || row.scheduledParent || row.staleWait ||
-        !['waiting', 'parked'].includes(row.item.state)) return true
-    const children = parents.get(completionParent(row.item))
-    if (!children) return true
-    children.push(row)
-    return false
-  }).map(row => {
-    const upNext = row.kind === 'task' && parents.get(row.item.key)
-    return upNext?.length ? { ...row, upNext } : row
-  })
 }
 
 export function groupTimelineWaits(filtered, expanded) {
@@ -166,4 +156,12 @@ export function timelinePair(open, history, previous) {
     events.set(event.id, identity ?? 'event:' + event.id)
   }
   return { open, history, tasks, events, generation }
+}
+
+export function activitySlots(marks, now, page) {
+  const recent = marks.filter(mark => Date.parse(mark.at) >= now - 300_000)
+  if (recent.length <= 3) return recent
+  // Start with the newest three. Overlap the oldest page to keep all three slots occupied.
+  const start = Math.max(0, recent.length - 3 * (1 + page % Math.ceil(recent.length / 3)))
+  return recent.slice(start, start + 3)
 }

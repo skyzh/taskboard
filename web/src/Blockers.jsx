@@ -3,6 +3,7 @@ import { queryPath, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
 import { ResourceStatus, TaskLink, taskHref, useSectionRetry } from './shared.jsx'
 import { blockerImpact, elapsed, movesOnDone, orderedBlockers, waitScale } from './blockerOrder.js'
+import OwnerPicker from './OwnerPicker.jsx'
 import './blockers.css'
 
 const metrics = {
@@ -44,19 +45,19 @@ function History({ ticket, timeline }) {
   </div>
 }
 
-function BlockerGroup({ group, project, impact, scale, attention }) {
+function BlockerGroup({ group, visible, project, impact, scale, attention }) {
   const count = group.affected_count
   const { prerequisites } = impact
   const released = group.tickets.filter(ticket => movesOnDone(ticket, prerequisites)).length
   return <article className="blocker-group">
     <div className="blocker-heading">
       <h2><Ticket id={group.blocker_id} title={group.title} project={project} /></h2>
-      <strong>Attention {group.score}</strong>
+      <strong>Attention score <span data-score={group.tone}>{group.score}</span></strong>
     </div>
     <div className="blocker-impact">
       <span>Next · {group.next_actor || 'Unassigned'}</span>
       {group.planned_hold && <span>Planned hold · ranked last</span>}
-      <span>{count} affected {count === 1 ? 'ticket' : 'tickets'}</span>
+      <span>{visible.length < count && visible.length + ' of '}{count} affected {count === 1 ? 'ticket' : 'tickets'}</span>
       {released > 0 && group.tickets.every(ticket => ticket.release_on_done != null) &&
         <strong>{released} ready on completion</strong>}
       {(group.overdue_review_count > 0 || attention) && <span className={group.overdue_review_count ? 'blocker-overdue' : undefined}>
@@ -70,13 +71,13 @@ function BlockerGroup({ group, project, impact, scale, attention }) {
       <span>Now</span>
     </div></div>}
     <ul role="list">
-      {group.tickets.map(ticket => {
+      {visible.map(ticket => {
         const remaining = [...prerequisites.get(ticket.id)].filter(id => id !== group.blocker_id)
         return <li key={ticket.id}>
           <div className="blocker-ticket">
             {ticket.id !== group.blocker_id && <Ticket {...ticket} project={project} />}
             <div>
-              {ticket.planned_hold && !group.planned_hold && 'Planned hold · '}
+              {ticket.owner?.name || 'Unassigned'} · {ticket.planned_hold && !group.planned_hold && 'Planned hold · '}
               {remaining.length ? 'Still needs ' + remaining.join(', ') : movesOnDone(ticket, prerequisites)
                 ? 'Ready when ' + group.blocker_id + ' is done' : ticket.prerequisite_label || 'Release condition unknown'}
             </div>
@@ -93,7 +94,20 @@ export default function Blockers({ project, revision, view }) {
   const resource = useResource(queryPath('/reports/blockers', projectFilters(project)), revision)
   const { heading, retry } = useSectionRetry(resource)
   const [sort, setSort] = useState('attention')
+  const [owners, setOwners] = useState([])
   const groups = resource.data?.groups
+  const people = new Map()
+  const matches = new Set()
+  for (const group of groups ?? []) {
+    for (const ticket of group.tickets) {
+      const id = ticket.owner?.id ?? ''
+      people.set(id, { name: ticket.owner?.name || 'Unassigned' })
+      if (!owners.length || owners.includes(id)) matches.add(ticket.id)
+    }
+  }
+  for (const id of owners) {
+    if (!people.has(id)) people.set(id, { name: 'No current tickets' })
+  }
   const impact = blockerImpact(groups ?? [])
   const timeline = view === 'wait'
   const scale = timeline && waitScale(impact.range)
@@ -103,7 +117,8 @@ export default function Blockers({ project, revision, view }) {
     {groups?.length === 0 && <p role="status">No blocked tickets in this view.</p>}
     {groups?.length > 0 && <>
       <div className="blocker-controls">
-        <strong>{timeline ? 'Wait time' : 'Impact map'} · {impact.prerequisites.size} blocked</strong>
+        <strong>{timeline ? 'Wait time' : 'Impact map'} · {owners.length > 0 && matches.size + ' of '}{impact.prerequisites.size} blocked</strong>
+        <OwnerPicker people={people} owners={owners} select={setOwners} />
         <label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
           <option value="attention">Attention</option>
           {Object.entries(metrics).map(([field, label]) => <option key={field} value={field}>{label}</option>)}
@@ -113,7 +128,11 @@ export default function Blockers({ project, revision, view }) {
         <span>Current wait</span><span>Last activity</span>
         Log scale · Short waits get more space.
       </p>}
-      {orderedBlockers(groups, sort).map(group => <BlockerGroup key={group.blocker_id} group={group} project={project} impact={impact} scale={scale} attention={sort === 'attention'} />)}
+      {!matches.size && <p role="status">No blocked tickets match these owners.</p>}
+      {orderedBlockers(groups, sort).map(group => {
+        const visible = group.tickets.filter(ticket => matches.has(ticket.id))
+        return visible.length > 0 && <BlockerGroup visible={visible} key={group.blocker_id} group={group} project={project} impact={impact} scale={scale} attention={sort === 'attention'} />
+      })}
       <footer className="blocker-sort">
         <p>Attention ranks blockers by affected tickets, overdue reviews, then longest current wait. Planned holds always rank last.</p>
         <p>Scores start at 1 and add a point per lower-ranked blocker. Ties share a score. Duration sorts use the longest individual time. Sorting keeps scores and priorities unchanged.</p>

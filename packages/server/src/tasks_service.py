@@ -278,6 +278,8 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
         # SQLite receipt inventory explicitly uses the index installed by revision 0011.
         prepare_attention_dependents(db)
         goal_review_receipts.upgrade(db)
+        if not legacy_preview:
+            ledger.upgrade_completion_parks(db)
         if finish is not None:
             return finish(db)
 
@@ -368,7 +370,9 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
 def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
                      require_initial=False, finish=None, verify=None, snapshot_import=False, explicit_upgrade=False):
     def finish_postgres(connection):
-        prepare_attention_dependents(tasks_storage.Postgres(connection=connection))
+        db = tasks_storage.Postgres(connection=connection)
+        prepare_attention_dependents(db)
+        ledger.upgrade_completion_parks(db)
         if finish is not None:
             return finish(connection)
 
@@ -2308,7 +2312,7 @@ def create_app(
             result["routine_explore_paused"] = workflow_settings.routine_explore_paused(db(), project)
         if owns and result["goal"] and task["state"] not in ("done", "closed"):
             result["goal_review_prompt"] = agent_guidance.project_prompt(db(), project, tasks_guidance.GOAL_REVIEW)
-            with tasks_storage.read(db()) as connection:
+            with nullcontext(db()) if db().in_transaction else tasks_storage.read(db()) as connection:
                 result["goal_occurrences"] = presented_goal_occurrences(connection, key, project, ticket=task["key"])
         if key is not None and task["state"] in ("ready", "in_progress"):
             run = next((run for run in result["workers"]
@@ -2817,7 +2821,7 @@ def create_app(
                 or command == "link-source" and getattr(args, "kind", None) == "github"
             ):
                 raise RequestError("Use in-board reviews and notes for Ring 1 work.", 409)
-            for name in ("blocked_by", "prerequisite_ticket", "review_on", "related"):
+            for name in ("blocked_by", "prerequisite_ticket", "related"):
                 if reference := getattr(args, name, None):
                     require_same_ring(connection, project, reference_project(connection, reference))
             if command == "wait" and getattr(args, "forced_agent_wait", False):
@@ -4698,6 +4702,13 @@ def create_app(
             item["latest_review"] = None
         return present_goal_owner_profiles(connection, items)
 
+    def goal_listing(connection, project, principal, projection):
+        records = goal_outcomes.listing(connection, project, principal)
+        records.extend(goal_outcomes.ticket_only_listing(connection, project, principal))
+        return {"project": project, "items": present_goal_list(
+            connection, records, project, principal, projection,
+        )}
+
     @app.get("/api/v1/goals")
     def outcome_goals():
         current_actor(required=not portal_reader)
@@ -4706,11 +4717,7 @@ def create_app(
         project = project_scope(scope, use_default=False)
         def render(projection):
             with tasks_storage.read(db()) as connection:
-                records = goal_outcomes.listing(connection, project, principal)
-                records.extend(goal_outcomes.ticket_only_listing(connection, project, principal))
-                return {"project": project, "items": present_goal_list(
-                    connection, records, project, principal, projection,
-                )}
+                return goal_listing(connection, project, principal, projection)
 
         return compatible_answer_read(render) if principal is not None or portal_reader else render(None)
 
@@ -4761,6 +4768,14 @@ def create_app(
             signed = principal is not None
             evidence = partial(readings.goal_event_evidence, answer_projection=answer_projection)
             now = goal_outcomes.outcome_timestamp()
+            if g.get("external_agent"):
+                # The scheduling client needs the owned Goal and its clocks. A
+                # linked ticket or relationship can belong to another project.
+                if goal["owner"] != principal:
+                    raise NotFound()
+                result = goal_outcomes.presented(connection, goal, principal, now, detail=True, include_work=False)
+                include_goal_work_setup(connection, goal, principal, result)
+                return result
             result = goal_outcomes.presented(
                 connection, goal, principal, now, detail=True, event_evidence=evidence if signed else None,
             )
@@ -5300,7 +5315,8 @@ def create_app(
                 audit.record(connection, scope="private", actor=principal, operation="save-goal-work-setup",
                              record_type="goal", record_id=goal["goal_id"], at=ledger.timestamp())
                 ledger.bump_revision(connection, goal["project"])
-            result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
+            result = goal_outcomes.presented(connection, goal, principal, now, detail=True,
+                                             include_work=g.get("external_agent") is None)
             include_goal_work_setup(connection, goal, principal, result)
             response = {"goal": present_goal_owner_profiles(connection, [result])[0], "changed": changed,
                         **review_only_feedback(connection, goal, principal, now, schedules=result["schedules"],
@@ -5571,7 +5587,8 @@ def create_app(
             open_for_feedback=args.get("open_for_feedback") == "true",
             exclude_goals=args.get("exclude_goals") == "true",
             current_work=work == "all", unfinished=unfinished == "true",
-            include_activity_marks=unfinished == "true" and args.get("include_activity_marks") == "true",
+            include_activity_marks=unfinished == "true" and args.get("include_activity_marks") in ("true", "recent"),
+            recent_activity=args.get("include_activity_marks") == "recent",
             summary_personal_owner=actor["ledger_key"] if actor and actor["kind"] == "human" else None,
             watching_viewer=watcher, answer_projection=projection, **queue_page_args(args, state),
         ))
@@ -5946,7 +5963,7 @@ def create_app(
             "automation", "attention_request_id", "feedback_prompt_id", "details", "review_wait",
             "recheck_at", "recheck_local", "recheck_time_zone",
             "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "defer_minutes", "standing_pass",
-            "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
+            "feature_deferred", "label", "url", "force_delivery",
             "verification_attempt", "verification_revision", "verified_by", "remaining", "wait_attempt_id", "confirm_long_park",
             *TRANSITION_OVERRIDE_FIELDS,
         }, writing=True)
@@ -6097,19 +6114,11 @@ def create_app(
         reviewed_event = integer(data["reviewed_event"], "reviewed_event") if "reviewed_event" in data else None
         if reviewed_event is not None and command != "park":
             raise RequestError("Record a reviewed dependency event with Park.")
-        review_on = text(data, "review_on", optional=True, maximum=28)
-        review_criteria = writing_text(data, "review_criteria", optional=True)
         feature_deferred = str(data.get("feature_deferred", "false")).lower()
         if feature_deferred not in ("true", "false"):
             raise RequestError("feature_deferred must be true or false.")
-        if command != "park" and (
-            review_on is not None or review_criteria is not None or feature_deferred == "true"
-        ):
-            raise RequestError("Set dependency criteria or record a feature deferral when parking a ticket.")
-        if (review_on is None) != (review_criteria is None):
-            raise RequestError("Provide both the readiness dependency and the criteria.")
-        if review_on is not None:
-            task_number(review_on)
+        if command != "park" and feature_deferred == "true":
+            raise RequestError("Record a feature deferral when parking a ticket.")
         review = text(data, "review_after", optional=True, maximum=10)
         if review:
             try:
@@ -6120,15 +6129,14 @@ def create_app(
         if defer_until is not None and command not in ("park", "remind"):
             raise RequestError("Use Park or Remind to defer a task until an exact time.")
         return {
-            "review_after": review, "defer_until": defer_until, "review_on": review_on,
-            "review_criteria": review_criteria, "feature_deferred": feature_deferred == "true",
+            "review_after": review, "defer_until": defer_until, "feature_deferred": feature_deferred == "true",
             "reviewed_event": reviewed_event, "confirm_long_park": park_confirmation(data, command),
         }
 
     @app.post("/api/v1/tasks/<number>/parking")
     def task_parking(number):
         actor = current_actor(write=True)
-        data = json_body({"note", "review_after", "at", "time_zone", "review_on", "review_criteria",
+        data = json_body({"note", "review_after", "at", "time_zone",
                           "confirm_long_park", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         if "at" in data or "time_zone" in data:
             data["defer_until"] = local_defer_time(data)
@@ -6598,6 +6606,41 @@ def create_app(
         return compatible_answer_read(lambda projection: report_projection(
             args, actor, projection, summary=args.get("summary") == "true",
         ))
+
+    @app.get("/api/v1/reports/ongoing")
+    def report_ongoing():
+        actor = current_actor(required=not portal_reader)
+        owner = actor["ledger_key"] if actor else None
+        zone = time_zone_arg(request.args)
+
+        def render(projection):
+            # A completion between pages must not disappear from both open work and history.
+            with tasks_storage.read(db()) as connection:
+                project = project_scope(request.args)
+                board = query(connection)
+                items = []
+                before = None
+                while True:
+                    page = board.tasks(
+                        project=project, before=before, limit=100, exclude_goals=True, unfinished=True,
+                        include_activity_marks=True, recent_activity=True, answer_projection=projection,
+                        summary_personal_owner=owner if actor and actor["kind"] == "human" else None,
+                    )
+                    items.extend(page["items"])
+                    before = page["next_cursor"]
+                    if before is None:
+                        break
+                return {
+                    "tasks": {"items": items, "next_cursor": None},
+                    "goals": goal_listing(connection, project, actor_key(), projection),
+                    "schedules": board.schedules(project, owner, team=True),
+                    "outcomes": board.events(
+                        outcomes=True, project=project, time_zone=zone, newest_first=True, limit=10,
+                        answer_projection=projection,
+                    ),
+                }
+
+        return compatible_answer_read(render)
 
     @app.route("/api/v1/reports/ongoing-trace", methods=["GET", "POST"])
     def report_ongoing_trace():
@@ -9970,9 +10013,10 @@ def create_app(
                 watched = tasks_source_watches.configured(connection, task, ref, project_extensions.get(project, {}))
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
-            if watched["event"] != "ci-result" and "recheck_at" in wait:
+            github_ci = watched["provider"] == "github" and watched["event"] == "ci-result"
+            if not github_ci and "recheck_at" in wait:
                 raise RequestError("Only CI source watches accept a timed recheck.", 409)
-            if watched["event"] == "ci-result" and (not wait.get("recheck_at")
+            if github_ci and (not wait.get("recheck_at")
                     or watcher_config.read(connection, project)["settings"]["ci_mode"] != "summary"):
                 raise RequestError("A CI watch requires summary mode and a timed recheck.", 409)
         if release := wait.get("github_release"):
@@ -10254,7 +10298,7 @@ def create_app(
             raise RequestError("Use blocked_by for an exact prerequisite or the explicit peer request action.")
         parking = parking_fields(data, command)
         if "defer_minutes" in data:
-            if command != "park" or data.keys() & {"review_after", "defer_until", "review_on", "reviewed_event"}:
+            if command != "park" or data.keys() & {"review_after", "defer_until", "reviewed_event"}:
                 raise RequestError("Use defer_minutes only for Park without another return condition.")
             parking["defer_minutes"] = integer(data["defer_minutes"], "defer_minutes")
         reason = (text(data, "reason", optional=True, maximum=None) if decision_request_key
@@ -11979,8 +12023,6 @@ def create_app(
             if grant is None or not external_grant_enabled(grant["project"], grant["actions"]):
                 raise RequestError("A valid external agent credential is required.", 401)
             granted = grant["actions"].split(",")
-            if name not in granted:
-                raise RequestError("This action is outside the external agent grant.", 403)
             g.actor = profiles.get(db(), grant["principal"])
             if g.actor is None or g.actor["kind"] != "agent":
                 raise RequestError("A valid external agent credential is required.", 401)
@@ -11990,8 +12032,18 @@ def create_app(
             if not external_credential_allowed(db(), project, grant["principal"], grant["actions"], g.actor):
                 raise RequestError("This external enrollment is no longer eligible in its project.", 403)
 
+            linked_team = (grant["actions"] == external_agents.TEAM_ACTIONS_VALUE
+                           and g.actor["server_id"] == raft_config["server_id"])
+            if linked_team:
+                granted = sorted(set(granted) | external_agents.TEAM_PROJECT_ACTIONS)
+            if name not in granted:
+                raise RequestError("This action is outside the external agent grant.", 403)
+
             def dispatch_external(action, data):
-                if data.keys() - external_agents.ACTION_FIELDS[action]:
+                # invoke_action already checks the signed action manifest. Keep the
+                # narrower field contracts for pilots and assigned worker reviews.
+                project_action = linked_team and action in external_agents.TEAM_PROJECT_ACTIONS
+                if not project_action and data.keys() - external_agents.ACTION_FIELDS[action]:
                     raise RequestError("This parameter is outside the external agent pilot.", 403)
                 if action in github_wait_watcher.ACTIONS:
                     from tasks_github import merge_pull
@@ -12032,7 +12084,14 @@ def create_app(
                     if ticket_project != project or "-" not in requested:
                         raise RequestError("Use an explicit ticket reference in the enrolled project.", 403)
                     require_visible_task(db(), task_number(requested))
-                if action == "advance-task" and data.get("transition") not in ("start", "done"):
+                if project_action:
+                    if action in {"create-task", "field-guidance", "my-goal-occurrences", "my-goals"}:
+                        if "scope" in data:
+                            raise RequestError("Use the external agent's enrolled project.", 403)
+                        data["project"] = project
+                    if action == "advance-task" and data.get("transition") not in ledger.PROJECT_WRITER_TRANSITIONS:
+                        raise RequestError("Use an ordinary project work transition.", 403)
+                elif action == "advance-task" and data.get("transition") not in ("start", "done"):
                     raise RequestError("The external agent pilot supports Start and Done.", 403)
                 if action == external_agents.REVIEW_ACTION and data.get("transition") not in ("start", "report"):
                     raise RequestError("An enrolled reviewer can start or report their assigned reviews.", 403)
@@ -12096,6 +12155,7 @@ def create_app(
                         "actor": actor_profile(g.actor), "board": base + "/", "project": project,
                         "default_project": project, "actions": granted,
                         "authentication": "external-agent",
+                        **({"transitions": list(ledger.PROJECT_WRITER_TRANSITIONS)} if linked_team else {}),
                         **({"repository": github_wait_watcher.scope_repository(db(), project, grant["principal"],
                                                                                project_extensions)}
                            if grant["actions"] == github_wait_watcher.ENROLLMENT_VALUE else {}),

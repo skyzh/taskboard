@@ -4,7 +4,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import re
 
-from tasks_jira_changelog import changelog_events
+ADAPTERS = {}
 
 
 def configured_origin(config):
@@ -56,54 +56,31 @@ def normalize(url, criteria, rules):
         raise ValueError("Provide a source URL and a JSON object with an event.")
     if url.lower().startswith("https://github.com/"):
         return _github(url, criteria, rules.get("github-events"))
-    event = criteria["event"]
-    if event == "status" and criteria.keys() == {"event", "status"}:
-        status = criteria["status"]
-        if not isinstance(status, str) or not status or status.strip() != status or not status.isprintable():
-            raise ValueError("Name the exact Jira status.")
-        provider, pattern = "jira", r"/browse/[A-Z][A-Z0-9_]*-[1-9][0-9]*"
-    elif event in ("resolved", "acknowledged") and criteria.keys() == {"event"}:
-        provider, pattern = "pagerduty", r"/incidents/[A-Z0-9]+"
-    else:
-        raise ValueError("Choose a Jira status or PagerDuty incident event with its exact criteria.")
-    extension = provider + "-events"
-    origin = rules.get(extension)
-    if not origin or not re.fullmatch(re.escape(origin) + pattern, url):
-        raise ValueError("Use a source URL on the configured watcher origin.")
-    return {"provider": provider, "extension": extension, "url": url, **criteria}
+    matches = [name for name in ADAPTERS if (origin := rules.get(name + "-events"))
+               and url.startswith(origin + "/")]
+    if len(matches) != 1 or not criteria["event"].strip():
+        raise ValueError("Choose an event and a source on one configured watcher origin.")
+    provider = matches[0]
+    validate, _ = ADAPTERS[provider]
+    validate(url, criteria)
+    return {"provider": provider, "extension": provider + "-events", "url": url,
+            "event": criteria["event"], "criteria": criteria}
 
 
 def provider_event(provider, payload, rules):
-    """Normalize one trusted Jira history or PagerDuty event, keeping only matching fields and identity."""
-    if not isinstance(payload, dict):
-        raise ValueError("Provide a provider event object.")
+    """Revalidate a trusted reader's observation with the same criteria as registration."""
+    if provider not in ADAPTERS or provider + "-events" not in rules:
+        raise ValueError("Enable the registered source watcher for this project.")
+    _, decode = ADAPTERS[provider]
     try:
-        if provider == "jira":
-            issue = payload["issue"]
-            history, = changelog_events(issue["id"], [payload["changelog"]], max_events=1)
-            status, = [item for item in history.changes
-                       if item["fieldtype"] == "jira" and item.get("fieldId") == "status"]
-            if "self" in issue and not (isinstance(issue["self"], str)
-                                        and issue["self"].startswith(rules["jira-events"] + "/")):
-                raise ValueError("Wrong issue origin.")
-            url = rules["jira-events"] + "/browse/" + issue["key"]
-            condition = normalize(url, {"event": "status", "status": status["toString"]}, rules)
-            event_id, at = history.event_id, history.created
-        elif provider == "pagerduty":
-            event = payload["event"]
-            incident = event["data"]
-            event_id, at = event["id"], event["occurred_at"]
-            url = rules["pagerduty-events"] + "/incidents/" + incident["id"]
-            if (incident["html_url"] != url or event["event_type"] != "incident." + incident["status"]
-                    or not re.fullmatch(r"[A-Za-z0-9_-]+", event_id)):
-                raise ValueError("Inconsistent PagerDuty incident event.")
-            condition = normalize(url, {"event": incident["status"]}, rules)
-        else:
-            raise ValueError("Choose a Jira or PagerDuty watcher.")
-        timestamp = datetime.fromisoformat(at)
-        if timestamp.tzinfo is None:
-            raise ValueError("Include the event time zone.")
+        evidence = decode(payload)
+        target = normalize(evidence["url"], evidence["criteria"], rules)
+        event_id = evidence["event_id"]
+        timestamp = datetime.fromisoformat(evidence["at"])
+        if (target["provider"] != provider or timestamp.tzinfo is None
+                or not isinstance(event_id, str) or not event_id.strip()):
+            raise ValueError("Expected a matching provider, event identity and time zone.")
         utc = timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-        return {**condition, "event_id": event_id, "at": utc}
+        return {**target, "event_id": event_id, "at": utc}
     except (KeyError, TypeError, OverflowError, ValueError):
-        raise ValueError("Provide a valid event from a configured Jira or PagerDuty watcher.") from None
+        raise ValueError("Invalid event for this source watcher.") from None

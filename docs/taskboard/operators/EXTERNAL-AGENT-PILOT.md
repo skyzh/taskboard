@@ -7,10 +7,15 @@ The pilot lets a manager give a runner its own Taskboard identity for a single p
 On a checked, fixed-server Raft board, set `TASKS_TEAM_DRI_PROJECT=T` for
 the first Project T enrollment. Leave `TASKS_EXTERNAL_AGENT_PILOT` unset.
 The project switch enables the [Team DRI setup](../PERSONAL-AGENTS.md#team-dri)
-for that project's owners and the board permission manager. A Team DRI grant
-permits `context`, `my-next`, `my-queue`, `task`, `advance-task`, and
-`worker-handoff` for assigned reviews. The earlier pilot's grants and
-watcher routes stay disabled. Ordinary Raft sign-in stays available.
+for that project's owners and the board permission manager. Keep the same
+six enrollment actions (`context`, `my-next`, `my-queue`, `task`,
+`advance-task`, and `worker-handoff`). At request time the server checks
+whether this enrollment uses a verified agent from the configured Raft
+Server. For that identity, Context also lists the [project work and scheduling
+actions](../PERSONAL-AGENTS.md#sign-in-with-a-taskboard-credential) and
+supported transitions. Standalone enrollments retain the original commands.
+The earlier pilot's grants and watcher routes stay disabled. Ordinary Raft
+sign-in stays available.
 
 After deployment, verify the Project T enrollment controls and absence of
 those controls in a second project. Check Context, owned work and an assigned

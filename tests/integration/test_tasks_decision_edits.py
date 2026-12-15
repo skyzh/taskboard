@@ -200,6 +200,8 @@ class DecisionHttpFixture:
 
     def path(self, key, route):
         reference, _, _, answer = key
+        if route == "ongoing":
+            return "/api/v1/reports/ongoing?project=T"
         if route == "ticket":
             return f"/api/v1/tasks/{reference}"
         if route == "activity":
@@ -227,7 +229,7 @@ class DecisionHttpFixture:
 def replay_http_answer_edit(test, fixture):
     fixture.enable()
     authorize = answers.authorize_disclosure
-    for route in ("ticket", "activity", "history"):
+    for route in ("ongoing", "ticket", "activity", "history"):
         with test.subTest(route=route):
             key = fixture.decision()
             answer_id = key[3]
@@ -247,8 +249,8 @@ def replay_http_answer_edit(test, fixture):
             test.assertEqual(observations, [({answer_id: 1}, principal, False), ({answer_id: 2}, principal, True)])
             test.assertNotIn("Original HTTP", response.get_data(as_text=True))
             item = response.json
-            if route == "ticket":
-                task = item["task"]
+            if route in ("ticket", "ongoing"):
+                task = item["task"] if route == "ticket" else item["tasks"]["items"][0]
                 test.assertEqual((task["event_id"], task["state"], task["note"], task["context"]["choice"]),
                                  (answer_id, "ready", "JSON · Corrected HTTP answer.", "JSON"))
             elif route == "activity":

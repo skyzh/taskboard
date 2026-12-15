@@ -314,7 +314,7 @@ def arguments(argv=None):
         "redirect-decision": "Send an open decision to a new recipient and record the reason.",
         "withdraw-decision": "Withdraw an open decision and return the task to Ready with its next step.",
         "decide": "Use resolve-question for an assigned decision.",
-        "park": "Park a task with a reason, or refresh the reason on a parked task.",
+        "park": "Schedule a return time or refresh a Park reason. Use wait --blocked-by for ticket dependencies.",
         "unpark": "Return a parked task to Ready with its next step.",
         "transfer": "Hand off a ready or running task to a new owner.",
     }
@@ -425,15 +425,8 @@ def arguments(argv=None):
                                  help="Return the task to Ready at the given time with a UTC offset.")
             add_advisory_confirmation(command, "--confirm-long-park",
                                       "Confirm a later revisit after the project Park advisory.")
-            command.add_argument(
-                "--review-on", type=nonblank, metavar="T-ID",
-                help="Goal review only. For ordinary tickets use wait --blocked-by for completion. "
-                     "Requires --review-criteria.",
-            )
-            command.add_argument("--review-criteria", type=nonblank, metavar="TEXT",
-                                 help="Describe the Goal review. Requires --review-on.")
             command.add_argument("--reviewed-event", type=int, metavar="ID",
-                                 help="Acknowledge the exact dependency event while leaving this ticket parked.")
+                                 help="Acknowledge a legacy dependency event while leaving this ticket parked.")
             command.add_argument("--feature-deferred", action="store_true",
                                  help="Record an explicit feature deferral for dependent tickets.")
         if action == "transfer":
@@ -1274,7 +1267,7 @@ def arguments(argv=None):
     else:
         args.mode = "shared"
     if getattr(args, "defer_minutes", None) is not None:
-        if args.mode != "shared" or args.defer_minutes <= 0 or args.review_on or args.reviewed_event is not None:
+        if args.mode != "shared" or args.defer_minutes <= 0 or args.reviewed_event is not None:
             parser.error("--in-minutes requires a positive shared Park duration without a dependency review.")
     if args.command == "recurring-tick":
         if args.mode == "shared":
