@@ -824,7 +824,10 @@ def create_app(
         ended_ns = perf_counter_ns()
         if report_probe is not None and response.status_code == 200:
             if timing := g.pop("report_timing", None):
-                report_probe.accept(timing, ended_ns)
+                ordinal = report_probe.accept(timing, ended_ns)
+                if ordinal is not None:
+                    response.headers["Cache-Control"] = "no-store"
+                    response.headers["Taskboard-Sample-Ordinal"] = str(ordinal)
         if runtime_stage_probe is not None and response.status_code == 200:
             if timing := g.get("runtime_stage_timing"):
                 runtime_stage_probe.accept(timing, ended_ns)

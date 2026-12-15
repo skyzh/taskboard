@@ -57,6 +57,7 @@ class ReportAggregate(WorkerSample):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.attempts = 0
         self.scopes = {"T": empty_scope(), "all": empty_scope()}
         # Keep bounded, independently sorted durations. No request records or SQL text.
         self.durations = {key: {name: [] for name in (*CLOCKS, "cursor", "database", "app")}
@@ -84,12 +85,16 @@ class ReportAggregate(WorkerSample):
         self.read_release = incoming_commit
 
     def start(self, started_ns, scope):
-        if self.timer is not None and self.scopes[scope]["count"] < CAP and self.within_window():
-            return ReportTiming(started_ns, scope)
+        with self.lock:
+            if self.timer is not None and self.within_window():
+                # Count failures, in-flight reads and arrivals for a full scope until terminal.
+                self.attempts = min(self.attempts + 1, 2 * CAP + 1)
+                if self.scopes[scope]["count"] < CAP:
+                    return ReportTiming(started_ns, scope)
         return None
 
     def accept(self, timing, ended_ns):
-        terminal = None
+        terminal = ordinal = None
         with self.lock:
             scope = self.scopes[timing.scope]
             if self.timer is None or timing.done or scope["count"] >= CAP:
@@ -113,6 +118,7 @@ class ReportAggregate(WorkerSample):
                     for name, duration in clocks.items():
                         insort(self.durations[timing.scope][name], duration)
                 scope["count"] += 1
+                ordinal = sum(s["count"] for s in self.scopes.values())
                 for key, count in timing.calls.items():
                     scope["calls"][key] += count
                 for key, value in values.items():
@@ -125,12 +131,15 @@ class ReportAggregate(WorkerSample):
                 if all(item["count"] == CAP for item in self.scopes.values()):
                     terminal = self._finish("observation_limit")
         self._emit(terminal)
+        return ordinal
 
     def _finish(self, reason):
+        if reason == "observation_limit" and self.attempts != 2 * CAP:
+            reason = "extra_attempts"
         complete = {}
         for key, scope in self.scopes.items():
             scope["sql_count"] = len(self.durations[key]["database"])
-            complete[key] = scope["count"] == scope["sql_count"] == CAP
+            complete[key] = reason != "extra_attempts" and scope["count"] == scope["sql_count"] == CAP
         if reason == "observation_limit" and all(complete.values()):
             for key, metrics in self.durations.items():
                 self.scopes[key]["p95_ns"] = {name: values[P95_RANK - 1] for name, values in metrics.items()}

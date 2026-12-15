@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 18:00–24:00 UTC · Summary diagnostics.** After upgrading, operators using the [optional Summary sample](RUNTIME-STAGE-SAMPLE.md#public-reports-summary-window) must verify consecutive response numbers and a complete terminal aggregate. Leave sampling disabled outside approved windows. Ordinary API clients, saved settings, schedules and skills need no changes.
+
 - **December 15, 18:00–24:00 UTC · Ordinary Stats.** After upgrading both collectors, SQLite operators can [transfer the full roster](../../tools/release/README.md#transfer-ordinary-stats-without-a-pilot) without a pilot. Verify one scan and complete signed coverage before retiring the timer. Existing plans, schedules, skills and API clients need no changes.
 
 - **December 15, 18:00–24:00 UTC · Pi updates.** Checked deployments can update installed tools and selected user units alongside the managed sender. Disposable tests covered rollback and independent pins. [Rehearse the operator handoff](../../tools/release/README.md#update-installed-tools-with-checked-main) before opting in.
