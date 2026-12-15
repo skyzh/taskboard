@@ -330,12 +330,45 @@ def require_source_and_link_tables(tables):
             raise ValueError(f"Missing {table}. Restore a verified backup before startup, upgrade or import.")
 
 
+def check_reference_uniqueness(connection):
+    """Tickets may share a URL and label. Check unique keys, including table constraints."""
+    if connection.dialect.name == "sqlite":
+        conflict = connection.exec_driver_sql("""
+            SELECT 1
+            FROM pragma_index_list('task_references') AS idx
+            JOIN pragma_index_info(idx.name) AS col
+            WHERE idx."unique" AND NOT idx.partial
+            GROUP BY idx.name
+            HAVING count(*) = 2 AND min(col.name) = 'label' AND max(col.name) = 'url'
+        """).first()
+    else:
+        # indkey also lists INCLUDE columns after the key attributes.
+        conflict = connection.exec_driver_sql("""
+            SELECT 1
+            FROM pg_index AS idx
+            JOIN pg_attribute AS col ON col.attrelid = idx.indrelid
+              AND col.attnum IN (idx.indkey[0], idx.indkey[1])
+            WHERE idx.indrelid = to_regclass('task_references')
+              AND idx.indisunique AND idx.indnkeyatts = 2
+              AND idx.indpred IS NULL AND idx.indexprs IS NULL
+              AND col.attname IN ('url', 'label')
+            GROUP BY idx.indexrelid
+            HAVING count(*) = 2
+        """).first()
+    if conflict:
+        raise ValueError(
+            "A unique key on task_references (url, label) prevents tickets from sharing a link. "
+            "Review the conflicting index or constraint before retrying."
+        )
+
+
 def migration_receipt(connection):
     config = migration_config(connection, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
     recorded = MigrationContext.configure(connection, opts={"version_table": SCHEMA_REVISION_TABLE}).get_current_revision()
     if recorded is not None:
         if recorded in SOURCE_AND_LINK_REVISIONS:
             require_source_and_link_tables(inspect(connection).get_table_names())
+            check_reference_uniqueness(connection)
         require_milestones(connection)
         require_tags(connection)
         require_maintenance(connection)
