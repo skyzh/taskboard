@@ -149,6 +149,45 @@ pair after restarting the fallback. Keep the compatible binary on the current
 ledger if service rolls back. Restoring an earlier snapshot would lose later
 writes. A live switch requires separate release review and operator rehearsal.
 
+## Check a SQLite portal reader without server TOML
+
+For a slot running with `--portal-reader --websocket-revisions` and no
+`TASKS_SERVER_CONFIG`, use the target release root, the slot's Python
+interpreter with its WebSocket extra and the same serving environment.
+Confirm the absolute SQLite path against the slot command. A restored copy
+can have identical board bindings, so verify the file separately. Without
+Raft client credentials the portal skips the Raft server ID comparison
+even if the environment specifies a server ID. Rehearse
+on a disposable copy first. Keep the portal settings private.
+
+```sh
+"$py" -B tools/migrate_database.py --db "$db" --portal-reader check
+```
+
+This read-only check opens no listener. It validates the existing schema,
+board bindings and serving dependencies. Check the returned
+`recorded_revision`. An existing 0019 ledger can pass while still on 0019.
+A bare `--db` check skips service validation. If the service uses TOML,
+pass the actual file with `--config` as described below.
+
+Only after separate upgrade approval and verification of the fallback
+pair, use the same release and environment for the explicit operation.
+The command performs a read-only preflight before opening the writer.
+An ordinary check requires the full checklist layout. When the only
+issue is a recognized four-, eight- or nine-column checklist, the explicit
+upgrade can extend it after verifying the historical layout, rows and
+board bindings. Damaged or missing checklists still stop the operation.
+
+```sh
+"$py" -B tools/migrate_database.py --db "$db" --portal-reader upgrade
+"$py" -B tools/migrate_database.py --db "$db" --portal-reader check
+```
+
+For the release-watch upgrade, require `applied_revision` and the final
+`recorded_revision` to equal `0020_release_watches`. Stop on an error
+or mismatch and verify the ledger before any further action. Keep
+reporting off and retain all writes.
+
 ## Validate the schema at startup
 
 Automatic startup remains the default. For a single shared board, set the

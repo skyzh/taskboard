@@ -56,11 +56,14 @@ def reference_columns(prepare):
         return columns_by_table(reference.execute(SQLITE_COLUMNS))
 
 
-def validate_connection(connection, required, *, public_url, server_id, issuer):
+def validate_connection(connection, required, *, public_url, server_id, issuer, allow_legacy_checklist=False):
     postgres = connection.dialect.name == "postgresql"
     present = columns_by_table(connection.exec_driver_sql(POSTGRES_COLUMNS if postgres else SQLITE_COLUMNS))
-    _, report = revision_report(connection)
+    _, report = revision_report(connection, allow_legacy_checklist=allow_legacy_checklist)
     for table, columns in sorted(required.items()):
+        if table == "task_steps" and allow_legacy_checklist:
+            # revision_report already verified the exact supported layout and rows.
+            continue
         if table == "goal_outcome_work" and report["recognized_revision"] == GOAL_RELATIONSHIPS:
             continue
         if table not in present:
@@ -108,7 +111,7 @@ def validate_connection(connection, required, *, public_url, server_id, issuer):
     return report
 
 
-def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer):
+def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, allow_legacy_checklist=False):
     if not dsn and not path.is_file():
         raise ValueError(f"Taskboard ledger is missing. {UPGRADE}")
     required = reference_columns(prepare_reference)
@@ -118,7 +121,8 @@ def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer):
             connection.exec_driver_sql(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if dsn else "BEGIN"
             )
-            return validate_connection(connection, required, public_url=public_url, server_id=server_id, issuer=issuer)
+            return validate_connection(connection, required, public_url=public_url, server_id=server_id,
+                                       issuer=issuer, allow_legacy_checklist=allow_legacy_checklist)
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)
         if dsn and postgres_disconnected(underlying):

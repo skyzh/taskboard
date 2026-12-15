@@ -2446,6 +2446,91 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
         replay_merge_queue_index(self, self.board, restart, self.engine)
 
+    def test_sqlite_portal_operator_without_toml(self):
+        database = self.board.database
+        url = "https://example.test/tasks"
+        tasks_service.prepare(database, url + "/", None, initial_project=("T", "Example"))
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE github_release_watches")
+            stamp(connection, migrations.ATTENTION_WAIT_LINKS)
+        environment = {"TASKS_PUBLIC_URL": url, "TASKS_PORTAL_UPSTREAM_TOKEN": fixture.PORTAL_FIXTURE}
+
+        def run(operation, *extra, path=database, failure=None):
+            output, errors = StringIO(), StringIO()
+            args = ["--db", str(path), "--portal-reader", *extra, operation]
+            with redirect_stdout(output), redirect_stderr(errors):
+                if failure:
+                    with self.assertRaises(SystemExit) as caught:
+                        migrations.main(args)
+                    self.assertNotEqual(caught.exception.code, 0)
+                    self.assertIn(failure, errors.getvalue())
+                    if failure in ("ledger is missing", "live_url"):
+                        self.assertIn("Stop and verify the SQLite path and serving environment", errors.getvalue())
+                        self.assertNotIn("taskboard-migrate --config", errors.getvalue())
+                    return
+                self.assertEqual(migrations.main(args), 0)
+            return json.loads(output.getvalue())
+
+        with patch.dict(os.environ, environment, clear=True), patch("socket.socket.bind", side_effect=AssertionError):
+            with patch.object(tasks_service, "prepare", side_effect=AssertionError):
+                self.assertEqual(run("check")["recorded_revision"], migrations.ATTENTION_WAIT_LINKS)
+                with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit):
+                    migrations.main(["--postgres", "--portal-reader", "upgrade"])
+                self.assertIn("--config", errors.getvalue())
+                absent = database.with_name("missing.sqlite3")
+                run("upgrade", path=absent, failure="ledger is missing")
+                self.assertFalse(absent.exists())
+                run("upgrade", "--extension", "x", "--extension-scripts", ".", failure="extension")
+                with patch.dict(os.environ, TASKS_SERVER_CONFIG="unexpected.toml"):
+                    run("upgrade", failure="TASKS_SERVER_CONFIG")
+                with patch.dict(os.environ, TASKS_PUBLIC_URL="https://wrong.test/tasks"):
+                    run("upgrade", failure="live_url")
+                with patch.dict(os.environ, TASKS_PORTAL_UPSTREAM_TOKEN=""):
+                    run("upgrade", failure="TASKS_PORTAL_UPSTREAM_TOKEN")
+                with patch.dict("sys.modules", tasks_revision_socket=None):
+                    run("upgrade", failure="WebSocket extra")
+                self.assertFalse(inspect(self.engine).has_table("github_release_watches"))
+            self.assertEqual(run("upgrade")["applied_revision"], RELEASE_WATCHES)
+            self.assertEqual(run("check")["recorded_revision"], RELEASE_WATCHES)
+            self.assertTrue(inspect(self.engine).has_table("github_release_watches"))
+
+    def test_portal_upgrade_validates_historical_checklists_before_writing(self):
+        url = "https://example.test/tasks"
+        tasks_service.prepare(self.board.database, url + "/", None, initial_project=("T", "Fixture"))
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("INSERT INTO tasks(id, title, dri, brief) VALUES (1, 'Keep', 'Avery', 'Check')")
+        args = ["--db", str(self.board.database), "--portal-reader"]
+        environment = {"TASKS_PUBLIC_URL": url, "TASKS_PORTAL_UPSTREAM_TOKEN": fixture.PORTAL_FIXTURE}
+
+        def reject(operation, message):
+            with patch.object(tasks_service, "prepare", side_effect=AssertionError), redirect_stderr(StringIO()) as errors:
+                with self.assertRaises(SystemExit):
+                    migrations.main([*args, operation])
+                self.assertIn(message, errors.getvalue())
+
+        with patch.dict(os.environ, environment, clear=True), redirect_stdout(StringIO()):
+            for fields in (checklist.BASE, checklist.EIGHT, checklist.NINE):
+                with self.subTest(width=len(fields)):
+                    with self.engine.begin() as connection:
+                        connection.exec_driver_sql("DROP TABLE task_steps")
+                        connection.exec_driver_sql(checklist.definition(fields))
+                        connection.exec_driver_sql(
+                            "INSERT INTO task_steps(task_id, position, label, checked) VALUES (1, 1, 'Keep', 1)"
+                        )
+                    reject("check", checklist.LEGACY)
+                    with patch.dict(os.environ, TASKS_PUBLIC_URL="https://wrong.test/tasks"):
+                        reject("upgrade", "live_url")
+                    self.assertEqual(migrations.main([*args, "upgrade"]), 0)
+                    self.assertEqual(migrations.main([*args, "check"]), 0)
+                    self.assertEqual(len(inspect(self.engine).get_columns("task_steps")), 12)
+                    with self.engine.connect() as connection:
+                        self.assertEqual(connection.exec_driver_sql(
+                            "SELECT task_id, position, label, checked FROM task_steps"
+                        ).all(), [(1, 1, "Keep", 1)])
+            with self.engine.begin() as connection:
+                connection.exec_driver_sql("ALTER TABLE task_steps ADD COLUMN unexpected TEXT")
+            reject("upgrade", checklist.INVALID)
+
     def test_sqlite_release_watch_migration(self):
         def restart(**options):
             self.board.provider = fixture.FixtureRaft()

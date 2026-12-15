@@ -954,6 +954,10 @@ def create_app(
         def prepare_optional_features(connection):
             prepare_features(tasks_storage.Postgres(connection=connection) if dsn else connection)
 
+        if schema_operation == "check-upgrade":
+            # Explicit upgrade can extend a recognized historical checklist. Normal
+            # check, serving and post-upgrade validation still require the full layout.
+            return startup_schema.validate(path, dsn, reference_schema, allow_legacy_checklist=True, **bindings)
         if schema_operation == "check" or (schema_operation is None and schema_startup == "validate-only"):
             return startup_schema.validate(path, dsn, reference_schema, **bindings)
 

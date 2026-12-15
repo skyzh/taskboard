@@ -744,8 +744,8 @@ def schema_report(connection, config, recorded):
     }
 
 
-def revision_report(connection):
-    checklist.layout(connection)
+def revision_report(connection, *, allow_legacy_checklist=False):
+    checklist.layout(connection, allow_legacy=allow_legacy_checklist)
     config, recorded = migration_receipt(connection)
     return config, schema_report(connection, config, recorded)
 
@@ -881,17 +881,21 @@ def main(argv=None):
     ledger.add_argument("--db", type=Path, help="Path to an existing SQLite ledger.")
     ledger.add_argument("--postgres", action="store_true", help="Use TASKS_POSTGRES_DSN.")
     parser.add_argument("--config", type=Path, help="Use the shared server TOML and serving environment.")
-    parser.add_argument("--portal-reader", action="store_true", help="Match a configured portal-reader server.")
+    parser.add_argument("--portal-reader", action="store_true",
+                        help="Match a portal reader. Without --config, require SQLite and the WebSocket extra.")
     parser.add_argument("--extension", help="Name of a single schema extension.")
     parser.add_argument("--extension-scripts", type=Path, help="Path to the extension's Alembic directory.")
     parser.add_argument("operation", choices=("check", "upgrade"))
     args = parser.parse_args(argv)
     if (args.extension is None) != (args.extension_scripts is None):
         parser.error("--extension and --extension-scripts must be supplied together.")
-    if args.config is not None and args.extension is not None:
+    portal_without_toml = args.portal_reader and args.config is None
+    if (args.config is not None or args.portal_reader) and args.extension is not None:
         parser.error("Apply configured service preparation separately from extension migrations.")
-    if args.portal_reader and args.config is None:
-        parser.error("--portal-reader requires --config.")
+    if portal_without_toml and args.postgres:
+        parser.error("--portal-reader requires --config for PostgreSQL.")
+    if portal_without_toml and os.environ.get("TASKS_SERVER_CONFIG"):
+        parser.error("Pass the serving TOML with --config when TASKS_SERVER_CONFIG is set.")
     try:
         dsn = None
         path = None
@@ -902,11 +906,19 @@ def main(argv=None):
         else:
             path = args.db.expanduser().resolve()
 
-        if args.config is not None:
+        if args.config is not None or portal_without_toml:
             from tasks_service import serve
 
-            report = serve(path, "127.0.0.1", 0, local_readonly=False, portal_reader=args.portal_reader, postgres_dsn=dsn,
-                           server_config=args.config, schema_operation=args.operation)
+            def service_schema(operation):
+                return serve(path, "127.0.0.1", 0, local_readonly=False, portal_reader=args.portal_reader,
+                             websocket_revisions=portal_without_toml, postgres_dsn=dsn,
+                             server_config=args.config, schema_operation=operation)
+
+            # SQLite service preparation can initialize a ledger. Verify the existing
+            # portal and its board bindings read-only before opening a writer.
+            if portal_without_toml and args.operation == "upgrade":
+                service_schema("check-upgrade")
+            report = service_schema(args.operation)
         else:
             engine = postgres_engine(dsn) if dsn else sqlite_engine(path)
             try:
@@ -921,7 +933,12 @@ def main(argv=None):
     except ModuleNotFoundError:
         parser.exit(1, "Install the Taskboard PostgreSQL extra.\n")
     except (CommandError, OSError, RuntimeError, ValueError) as error:
-        parser.exit(1, f"Taskboard schema migration: {error}\n")
+        message = str(error)
+        if portal_without_toml:
+            from taskboard_server import startup_schema
+
+            message = message.replace(startup_schema.UPGRADE, "Stop and verify the SQLite path and serving environment.")
+        parser.exit(1, f"Taskboard schema migration: {message}\n")
 
     print(json.dumps(report, sort_keys=True))
     return 0
