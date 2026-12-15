@@ -278,6 +278,8 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
         # SQLite receipt inventory explicitly uses the index installed by revision 0011.
         prepare_attention_dependents(db)
         goal_review_receipts.upgrade(db)
+        if not legacy_preview:
+            ledger.upgrade_completion_parks(db)
         if finish is not None:
             return finish(db)
 
@@ -368,7 +370,9 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
 def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
                      require_initial=False, finish=None, verify=None, snapshot_import=False, explicit_upgrade=False):
     def finish_postgres(connection):
-        prepare_attention_dependents(tasks_storage.Postgres(connection=connection))
+        db = tasks_storage.Postgres(connection=connection)
+        prepare_attention_dependents(db)
+        ledger.upgrade_completion_parks(db)
         if finish is not None:
             return finish(connection)
 
@@ -2799,7 +2803,7 @@ def create_app(
                 or command == "link-source" and getattr(args, "kind", None) == "github"
             ):
                 raise RequestError("Use in-board reviews and notes for Ring 1 work.", 409)
-            for name in ("blocked_by", "prerequisite_ticket", "review_on", "related"):
+            for name in ("blocked_by", "prerequisite_ticket", "related"):
                 if reference := getattr(args, name, None):
                     require_same_ring(connection, project, reference_project(connection, reference))
             if command == "wait" and getattr(args, "forced_agent_wait", False):
@@ -5928,7 +5932,7 @@ def create_app(
             "automation", "attention_request_id", "feedback_prompt_id", "details", "review_wait",
             "recheck_at", "recheck_local", "recheck_time_zone",
             "steps", "started", "checked", "eta", "clear_eta", "review_after", "defer_until", "defer_minutes", "standing_pass",
-            "review_on", "review_criteria", "feature_deferred", "label", "url", "force_delivery",
+            "feature_deferred", "label", "url", "force_delivery",
             "verification_attempt", "verification_revision", "verified_by", "remaining", "wait_attempt_id", "confirm_long_park",
             *TRANSITION_OVERRIDE_FIELDS,
         }, writing=True)
@@ -6079,19 +6083,11 @@ def create_app(
         reviewed_event = integer(data["reviewed_event"], "reviewed_event") if "reviewed_event" in data else None
         if reviewed_event is not None and command != "park":
             raise RequestError("Record a reviewed dependency event with Park.")
-        review_on = text(data, "review_on", optional=True, maximum=28)
-        review_criteria = writing_text(data, "review_criteria", optional=True)
         feature_deferred = str(data.get("feature_deferred", "false")).lower()
         if feature_deferred not in ("true", "false"):
             raise RequestError("feature_deferred must be true or false.")
-        if command != "park" and (
-            review_on is not None or review_criteria is not None or feature_deferred == "true"
-        ):
-            raise RequestError("Set dependency criteria or record a feature deferral when parking a ticket.")
-        if (review_on is None) != (review_criteria is None):
-            raise RequestError("Provide both the readiness dependency and the criteria.")
-        if review_on is not None:
-            task_number(review_on)
+        if command != "park" and feature_deferred == "true":
+            raise RequestError("Record a feature deferral when parking a ticket.")
         review = text(data, "review_after", optional=True, maximum=10)
         if review:
             try:
@@ -6102,15 +6098,14 @@ def create_app(
         if defer_until is not None and command not in ("park", "remind"):
             raise RequestError("Use Park or Remind to defer a task until an exact time.")
         return {
-            "review_after": review, "defer_until": defer_until, "review_on": review_on,
-            "review_criteria": review_criteria, "feature_deferred": feature_deferred == "true",
+            "review_after": review, "defer_until": defer_until, "feature_deferred": feature_deferred == "true",
             "reviewed_event": reviewed_event, "confirm_long_park": park_confirmation(data, command),
         }
 
     @app.post("/api/v1/tasks/<number>/parking")
     def task_parking(number):
         actor = current_actor(write=True)
-        data = json_body({"note", "review_after", "at", "time_zone", "review_on", "review_criteria",
+        data = json_body({"note", "review_after", "at", "time_zone",
                           "confirm_long_park", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         if "at" in data or "time_zone" in data:
             data["defer_until"] = local_defer_time(data)
@@ -10232,7 +10227,7 @@ def create_app(
             raise RequestError("Use blocked_by for an exact prerequisite or the explicit peer request action.")
         parking = parking_fields(data, command)
         if "defer_minutes" in data:
-            if command != "park" or data.keys() & {"review_after", "defer_until", "review_on", "reviewed_event"}:
+            if command != "park" or data.keys() & {"review_after", "defer_until", "reviewed_event"}:
                 raise RequestError("Use defer_minutes only for Park without another return condition.")
             parking["defer_minutes"] = integer(data["defer_minutes"], "defer_minutes")
         reason = (text(data, "reason", optional=True, maximum=None) if decision_request_key

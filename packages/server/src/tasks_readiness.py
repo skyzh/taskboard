@@ -2,28 +2,6 @@
 
 import tasks_merges as merges
 import tasks_projects as projects
-import tasks_workflow_settings as workflow_settings
-from taskboard_client.work import check_text_length
-
-
-def register(db, task, dependency, criteria, *, force_text=False):
-    if dependency is None and criteria is None:
-        return None
-    if dependency is None or not isinstance(criteria, str) or not criteria.strip():
-        raise ValueError("Provide a dependency ticket and readiness criteria.")
-    recommendation = workflow_settings.writing_recommendation(db, projects.row_project(task))
-    check_text_length("review_criteria", criteria.strip(), force_text=force_text, recommendation=recommendation)
-    source_id = projects.resolve(db, dependency)
-    if source_id == task["id"]:
-        raise ValueError("Choose a separate dependency ticket.")
-    source = db.execute("SELECT * FROM tasks WHERE id = ?", (source_id,)).fetchone()
-    if source is None:
-        raise ValueError("The dependency ticket does not exist.")
-    after = db.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
-    return {
-        "source_id": source_id, "source_key": projects.row_reference(source),
-        "criteria": criteria.strip(), "after_event": after,
-    }
 
 
 def registered(db, task, review):

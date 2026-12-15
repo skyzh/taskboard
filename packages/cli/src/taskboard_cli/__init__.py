@@ -10,10 +10,6 @@ from .shared import feedback_lines, shared_command
 def main(argv=None):
     args = arguments(argv)
     try:
-        if args.command == "park" and (args.review_on is None) != (args.review_criteria is None):
-            if args.review_on is None:
-                raise ValueError("--review-criteria requires --review-on.")
-            raise ValueError("--review-on requires --review-criteria.")
         if args.mode == "shared":
             print(shared_command(args))
             return 0
