@@ -6,7 +6,7 @@ import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import (
-    SOURCE_INTAKE_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_intake_tables,
+    SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
 from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
@@ -116,8 +116,8 @@ def import_snapshot(path, dsn):
                    if SCHEMA_REVISION_TABLE in tables else None)
         if receipt and receipt[0] == RELEASE_WATCHES and "github_release_watches" not in tables:
             raise ValueError("Missing github_release_watches. Restore a verified backup before import.")
-        if receipt and receipt[0] in SOURCE_INTAKE_REVISIONS:
-            require_source_intake_tables(tables)
+        if receipt and receipt[0] in SOURCE_AND_LINK_REVISIONS:
+            require_source_and_link_tables(tables)
         modern = receipt and receipt[0] not in THROUGH_WATCHED_FYI
         require_sqlite_rechecks(source, tables, legacy=not modern)
         if "decision_reminders" in tables:

@@ -141,6 +141,32 @@ identical to a supported pre-priority ledger with only settings, tickets
 and events. Verify its origin against independent backup records before
 adoption. If the records are inconclusive, stop for operator review.
 
+### Preserve removed ticket links
+
+On `0019_attention_wait_links` and `0020_release_watches`, automatic startup,
+validation, explicit upgrade and SQLite snapshot import stop if
+`task_link_exclusions` is missing. Import stops before preparing PostgreSQL.
+Earlier builds can recreate the table empty and expose removed related
+tickets and sources from history. Do not use rollback or upgrade to repair
+this loss. An existing empty table is valid. These checks cannot distinguish
+it from prior row loss or detect loss while the server is running.
+
+Stop the rollout or import. Preserve the damaged ledger and its recovery
+logs intact. Do not create a replacement table, change the revision stamp
+or infer exclusion keys from Activity. On a disposable copy, verify the
+backup's board and server identity, revision, capture time and integrity
+against independent records. Compare saved exclusions by ticket, kind and
+target with trusted records. Check ticket and Knowledge reads as a public
+reader and a signed member. Confirm removed links stay hidden, unrelated
+links remain visible within scope and detached watches remain absent.
+
+Compare later writes against the preserved ledger and recovery logs.
+Never overwrite newer work. If the backup is missing, stale or unverifiable,
+or later writes need reconciliation, stop and escalate to the database
+operator for a recovery plan. Rehearse validation and startup on the copy.
+For import, retry with a verified closed snapshot and an empty disposable
+destination, then compare the exclusions and reads again before recovery.
+
 ### Release watches
 
 Revision `0020_release_watches` follows `0019_attention_wait_links`. It adds
