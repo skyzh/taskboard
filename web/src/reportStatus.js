@@ -74,6 +74,15 @@ export function visibleTimeline(rows, now, { history, stale, owners }) {
   return visible.concat(tail)
 }
 
+export function groupTimelineWaits(filtered, expanded) {
+  const waits = filtered.filter(row => row.waitStart != null && !row.staleWait)
+  const preview = waits.slice(0, 3)
+  const extra = waits.length - preview.length
+  const rows = expanded || !extra ? filtered
+    : filtered.filter(row => row.waitStart == null || row.staleWait || preview.includes(row))
+  return { rows, waits, extra }
+}
+
 // Progress IDs are ledger event IDs. A late response or temporarily missing
 // report must not lower the watermark and cause the next poll to replay it.
 export function advanceProgress(previous, report) {

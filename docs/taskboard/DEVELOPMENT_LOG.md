@@ -418,6 +418,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 
 ### Other changes
 
+- **December 15, 00:00–06:00 UTC · Ongoing.** Waiting on others shows the oldest three fresh untimed waits. Expand the group from its heading to see the rest. Signed browser checks covered keyboard focus and changes across the three-wait boundary. Timed checks and stale waits remain separate.
+
 - **December 13, 06:00–12:00 UTC · Operator tests.** The SQLite test now explicitly removes the notification table from its expected location before checking rejection and unchanged ledger bytes. All ten control audit tests passed locally. Verify protected CI before rollout.
 
 - **December 13, 06:00–12:00 UTC · Progression.** Show the next owner with a linked profile and avatar. Include creation and completed Explore events once, keeping scheduled reviews distinct. Phone and desktop checks covered photo fallback, owner links and evidence. Verify the deployed view after review.

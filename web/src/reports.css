@@ -895,7 +895,32 @@
 .timeline-now::after { content: ""; grid-column: 2 / -1; align-self: center; margin-inline-start: .65rem; border-top: 1px solid currentColor; }
 .timeline-waits { padding-inline-start: calc(var(--rail) + .9rem); }
 .timeline-waits h2 { margin: .35rem 0 0; font-size: .875rem; }
-.timeline-waits button { min-height: 2rem; font-size: .8125rem; }
+.timeline-waits button {
+  display: flex;
+  position: relative;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: .65rem;
+  text-align: start;
+  padding: .35rem 0;
+  border: 0;
+  background: transparent;
+}
+.timeline-waits svg {
+  position: absolute;
+  inset-inline-start: -1.4rem;
+  inset-block-start: .5rem;
+  width: 1rem;
+  height: 1rem;
+}
+.timeline-waits button[aria-expanded="true"] svg { transform: rotate(90deg); }
+.timeline-waits .wait-action {
+  color: var(--project-accent, var(--green));
+  font-size: .8125rem;
+  font-weight: normal;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
 .timeline-time { grid-area: time; text-align: end; font-variant-numeric: tabular-nums; font-size: .8125rem; }
 .timeline-time small { display: block; font-size: .75rem; color: var(--muted); }
 .timeline-info { grid-area: info; display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .55rem; font-size: .82rem; }
@@ -915,6 +940,7 @@
   .timeline-row { grid-template-areas: "rail time" "rail info" "rail heading"; }
   .timeline-time { text-align: start; }
   .timeline-waits { padding-inline-start: 1rem; }
+  .timeline-waits svg { inset-inline-start: -1.15rem; }
   .timeline-now { display: block; text-align: start; padding-inline-start: 1rem; }
 }
 

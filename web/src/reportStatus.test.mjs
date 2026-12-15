@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { advanceProgress, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { advanceProgress, groupTimelineWaits, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 const now = Date.parse('2026-12-13T07:00:00Z')
 const at = minutes => new Date(now + minutes * 60000).toISOString()
@@ -153,5 +153,21 @@ test('only untimed waits move to the stale tail at three hours, after filtering 
     assert.deepEqual(keys(time, false), ['T-2', 'T-3', 'T-4'])
     assert.deepEqual(keys(time, true), ['T-7', 'T-6', 'T-2', 'T-3', 'T-4', 'T-5', 'T-1'])
     assert.deepEqual(keys(time, true, ['Sam']), ['T-7', 'T-6', 'T-2', 'T-3', 'T-4', 'T-1'])
+  }
+})
+
+test('only fresh untimed waits beyond the oldest three need expansion', () => {
+  const waits = Array.from({ length: 5 }, (_, id) => ({ id, state: 'waiting', waiting_since: at(-id - 1) }))
+  const timed = { id: 6, state: 'waiting', context: { review_after: at(10) } }
+  const stale = { id: 7, state: 'waiting', waiting_since: at(-180) }
+  for (const count of [0, 1, 2, 3, 4, 5]) {
+    const tasks = waits.slice(0, count)
+    const filtered = visibleTimeline(timeline([...tasks, timed, stale], [], {}, now), now,
+      { history: true, stale: true, owners: [] })
+    const group = groupTimelineWaits(filtered, false)
+    assert.equal(group.extra, Math.max(0, count - 3))
+    assert.equal(group.waits.length, count)
+    assert.deepEqual(group.rows.map(row => row.item), [...tasks.reverse().slice(0, 3), timed, stale])
+    assert.equal(groupTimelineWaits(filtered, true).rows, filtered)
   }
 })
