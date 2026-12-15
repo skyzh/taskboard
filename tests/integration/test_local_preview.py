@@ -1,0 +1,131 @@
+"""Local preview serves a private, point-in-time SQLite backup."""
+
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from signal_ledger import add_ticket, fixture_ledger
+import tasks_profiles
+import tasks_service
+
+
+class LocalPreviewTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.path = self.root / "ledger #1.sqlite3"
+        self.scratch = self.root / "scratch"
+        self.scratch.mkdir()
+        self.enterContext(patch("tempfile.tempdir", str(self.scratch)))
+
+    def preview(self):
+        app = tasks_service.create_app(self.path, public_url="http://127.0.0.1", local_readonly=True)
+        self.addCleanup(app.extensions["local_preview"].cleanup)
+        return app
+
+    def seed(self, historical=True):
+        writer = fixture_ledger(self, self.path, historical=historical)
+        add_ticket(writer, "Preview", "Avery", "Original")
+        return writer
+
+    def test_mixed_and_versioned_ledgers_keep_rows_and_schema(self):
+        for historical in (True, False):
+            for mode in ("delete", "wal"):
+                with self.subTest(historical=historical, mode=mode):
+                    self.path = self.root / f"board #{historical}-{mode}.db"
+                    db = self.seed(historical)
+                    db.execute(tasks_profiles.SCHEMA)
+                    db.execute(tasks_service.NOTIFICATION_PREFERENCES)
+                    db.commit()
+                    self.assertEqual(db.execute("PRAGMA journal_mode=" + mode).fetchone()[0], mode)
+                    before = list(db.iterdump())
+                    db.close()
+                    original = self.path.read_bytes()
+                    app = self.preview()
+                    self.assertEqual(app.test_client().get("/api/v1/tasks/1").json["task"]["note"], "Original")
+                    app.extensions["local_preview"].cleanup()
+                    self.assertEqual(self.path.read_bytes(), original)
+                    with closing(sqlite3.connect(self.path)) as source:
+                        self.assertEqual(list(source.iterdump()), before)
+                    self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_committed_wal_visible_and_concurrent_commit_excluded(self):
+        writer = self.seed()
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("UPDATE events SET note='Committed'")
+        writer.execute("CREATE TABLE padding AS SELECT zeroblob(1048576) AS data")
+        writer.commit()
+        self.assertGreater(Path(f"{self.path}-wal").stat().st_size, 0)
+        original = self.path.read_bytes()
+        steps = []
+
+        class Reader(sqlite3.Connection):
+            def backup(self, target, *, pages, progress):
+                def interleave(status, left, total):
+                    if not steps and left:
+                        writer.execute("UPDATE events SET note='Later'")
+                        writer.commit()
+                        steps.append(left)
+                    progress(status, left, total)
+
+                super().backup(target, pages=pages, progress=interleave)
+
+        def open_reader(path, *, write_existing):
+            self.assertFalse(write_existing)
+            return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, factory=Reader)
+
+        with patch.object(tasks_service.tasks_storage, "open_sqlite", open_reader):
+            app = self.preview()
+        self.assertTrue(steps)
+        self.assertEqual(app.test_client().get("/api/v1/tasks/1").json["task"]["note"], "Committed")
+        self.assertEqual(writer.execute("SELECT note FROM events").fetchone()[0], "Later")
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_skeletal_profile_refused_and_cleaned(self):
+        writer = self.seed()
+        writer.execute("CREATE TABLE board_principals (ledger_key TEXT UNIQUE)")
+        writer.execute(tasks_service.NOTIFICATION_PREFERENCES)
+        writer.commit()
+        before = list(writer.iterdump())
+        with self.assertRaisesRegex(ValueError, "profile"):
+            self.preview()
+        self.assertEqual(list(writer.iterdump()), before)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_invalid_input_never_prepared(self):
+        with patch.object(tasks_service, "prepare") as prepare:
+            with self.assertRaises(ValueError):
+                self.preview()
+            self.assertFalse(self.path.exists())
+            for content in (b"", b"not a ledger"):
+                self.path.write_bytes(content)
+                with self.assertRaises((ValueError, sqlite3.DatabaseError)):
+                    self.preview()
+                self.assertEqual(self.path.read_bytes(), content)
+            prepare.assert_not_called()
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_interrupted_preparation_cleans_private_copy(self):
+        self.seed()
+        original = self.path.read_bytes()
+        with patch.object(tasks_service, "prepare", side_effect=KeyboardInterrupt) as prepare:
+            with self.assertRaises(KeyboardInterrupt):
+                self.preview()
+        self.assertTrue(prepare.call_args.args[0].is_relative_to(self.scratch))
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_two_previews_have_independent_lifetimes(self):
+        writer = self.seed()
+        first = self.preview()
+        writer.execute("UPDATE events SET note='Next'")
+        writer.commit()
+        second = self.preview()
+        self.assertEqual(first.test_client().get("/api/v1/tasks/1").json["task"]["note"], "Original")
+        first.extensions["local_preview"].cleanup()
+        self.assertEqual(second.test_client().get("/api/v1/tasks/1").json["task"]["note"], "Next")
+        second.extensions["local_preview"].cleanup()
+        self.assertEqual(list(self.scratch.iterdir()), [])

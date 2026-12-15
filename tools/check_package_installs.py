@@ -92,12 +92,25 @@ with sqlite3.connect(sys.argv[1]) as ledger:
                        brief="", step="Read installed assets.")
     tasks_core.add_task(ledger, ticket, [])
 """, database], cwd=directory, environment=environment)
+
+    def rows(path):
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            return (db.execute("SELECT * FROM tasks ORDER BY id").fetchall(),
+                    db.execute("SELECT * FROM events ORDER BY id").fetchall())
+
+    original = rows(database)
+    assert len(original[0]) == len(original[1]) == 1
+    seed = database.read_bytes()
+    scratch = directory / "scratch"
+    scratch.mkdir()
     with closing(socket.socket()) as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
     with subprocess.Popen(
         [server / "taskboard-serve", "--db", database, "--local-readonly", "--port", str(port)],
-        cwd=directory, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        cwd=directory, env={**environment, "TMPDIR": str(scratch)}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     ) as process:
         try:
             origin = f"http://127.0.0.1:{port}/"
@@ -112,6 +125,7 @@ with sqlite3.connect(sys.argv[1]) as ledger:
             else:
                 raise RuntimeError("The installed server did not start.")
             assert "Taskboard" in markup
+            assert len(list(scratch.glob("taskboard-preview-*"))) == 1
             for asset in re.findall(r'(?:href|src)="\./(assets/[^"]+)"', markup):
                 with urlopen(origin + asset, timeout=2) as response:
                     assert response.read(1)
@@ -123,10 +137,41 @@ with sqlite3.connect(sys.argv[1]) as ledger:
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=5)
+    assert not list(scratch.glob("taskboard-preview-*"))
+    assert database.read_bytes() == seed and rows(database) == original
+
+    # Migration needs service initialization. Keep the pre-service refusals
+    # separate from the recovery exercise on a second, closed seed.
+    for operation in ("check", "upgrade"):
+        refusal = subprocess.run([server / "taskboard-migrate", "--db", database, operation],
+                                 cwd=directory, env=environment, capture_output=True, text=True, timeout=15)
+        assert refusal.returncode == 1
+        assert refusal.stderr.strip() == "Taskboard schema migration: Initialize a Taskboard ledger before checking its schema."
+        assert database.read_bytes() == seed and rows(database) == original
+
+    database = directory / "recovery.sqlite3"
+    database.write_bytes(seed)
+    run([server / "python", "-I", "-c", """
+from pathlib import Path
+import sys
+import tasks_service
+tasks_service.prepare(Path(sys.argv[1]), "https://fixture.invalid/tasks/", None,
+                      initial_project=("T", "Taskboard"), require_initial=True)
+""", database], cwd=directory, environment=environment)
+    assert rows(database) == original
     checked = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
                   environment=environment, capture_output=True, text=True)
     assert json.loads(checked.stdout)["recorded_revision"] == "0020_release_watches"
+    def recovery_objects(db):
+        names = {row[0] for row in db.execute("SELECT name FROM sqlite_schema")}
+        columns = {row[1] for row in db.execute("PRAGMA table_info(board_principals)")}
+        expected = {"taskboard_schema_revision", "tasks_dri", "watched_fyi_receipts",
+                    "watched_fyi_preferences", "agent_api_usage", "recurring_review_runs",
+                    "recurring_review_tickets"}
+        return len(expected & names) + int("short_role" in columns)
+
     with closing(sqlite3.connect(database)) as ledger:
+        assert recovery_objects(ledger) == 8
         ledger.execute("DROP TABLE taskboard_schema_revision")
         ledger.execute("DROP INDEX tasks_dri")
         ledger.execute("DROP TABLE watched_fyi_receipts")
@@ -135,9 +180,16 @@ with sqlite3.connect(sys.argv[1]) as ledger:
         ledger.execute("DROP TABLE recurring_review_runs")
         ledger.execute("DROP TABLE recurring_review_tickets")
         ledger.execute("ALTER TABLE board_principals DROP COLUMN short_role")
+        assert recovery_objects(ledger) == 0
     upgraded = run([server / "taskboard-migrate", "--db", database, "upgrade"], cwd=directory,
                    environment=environment, capture_output=True, text=True)
     assert json.loads(upgraded.stdout)["applied_revision"] == "0020_release_watches"
+    recovered = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
+                    environment=environment, capture_output=True, text=True)
+    assert json.loads(recovered.stdout)["recorded_revision"] == "0020_release_watches"
+    assert rows(database) == original
+    with closing(sqlite3.connect(database)) as ledger:
+        assert recovery_objects(ledger) == 8
 
 
 if __name__ == "__main__":

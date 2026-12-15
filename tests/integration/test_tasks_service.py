@@ -16981,6 +16981,7 @@ class TasksServiceTest(BackendTestCase):
 
         local_origin = "http://127.0.0.1:18765"
         local = create_app(self.database, public_url=local_origin, local_readonly=True).test_client()
+        self.addCleanup(local.application.extensions["local_preview"].cleanup)
         detail = local.get("/api/v1/tasks/1", base_url=local_origin).get_json()["task"]
         route = f"/api/v1/local-evidence/{detail['event_id']}"
         chart = {"label": "Chart", "url": image.resolve().as_uri(), "unavailable": False, "preview_url": "." + route + "/0"}
@@ -17020,6 +17021,10 @@ class TasksServiceTest(BackendTestCase):
         save_task(db, Namespace(command="worker-start", run=1, handle="fixture-worker", by="Avery"), [])
         save_task(db, Namespace(command="worker-report", run=1, note="Chart reviewed.", by="Blake",
                                 result="completed"), [("Worker chart", image.resolve().as_uri())])
+        self.assertEqual(local.get("/api/v1/reports/pending?owner=Avery", base_url=local_origin).json["items"], [])
+        # Reopen the snapshot to see the later worker report.
+        local = create_app(self.database, public_url=local_origin, local_readonly=True).test_client()
+        self.addCleanup(local.application.extensions["local_preview"].cleanup)
         reports = local.get("/api/v1/reports/pending?owner=Avery", base_url=local_origin).get_json()
         report, = reports["items"]
         self.assertEqual(report["links"][0]["preview_url"], f"./api/v1/local-evidence/{report['event_id']}/0")
@@ -17046,6 +17051,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotIn("tasknote", self.call(avery, "/api/v1/tasks/1").json)
         self.call(avery, "/api/v1/tasks/1/tasknote", status=404)
         local = create_app(self.database, public_url="http://127.0.0.1:18765", local_readonly=True)
+        self.addCleanup(local.extensions["local_preview"].cleanup)
         reader = local.test_client()
         self.assertNotIn("tasknote", reader.get("/api/v1/tasks/1").json)
         self.assertEqual(reader.get("/api/v1/tasks/1/tasknote").status_code, 404)
@@ -17124,6 +17130,7 @@ class TasksServiceTest(BackendTestCase):
         owner, _ = self.login(app, "Avery")
         self.action(owner, "create-knowledge", {"project": "T", "title": "Sample note", "brief": "Use the installed page."})
         root_app = create_app(self.database, public_url="http://127.0.0.1", local_readonly=True, dist=dist)
+        self.addCleanup(root_app.extensions["local_preview"].cleanup)
         with closing(root_app.test_client().get("/knowledge/T-1")) as response:
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data, html.replace(b'href="./"', b'href="/"'))
@@ -20184,8 +20191,12 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.call(portal, path).json, {"links": [github, stamp]})
         self.assertEqual(self.call(manager, path, method="PUT", json={"stamp": ""}).json, {"links": [github]})
 
-        preview = create_app(self.scratch.joinpath("standalone.sqlite3"), public_url="http://127.0.0.1/tasks",
+        from signal_ledger import fixture_ledger
+        preview_path = self.scratch / "standalone.sqlite3"
+        fixture_ledger(self, preview_path, historical=True)
+        preview = create_app(preview_path, public_url="http://127.0.0.1/tasks",
                              local_readonly=True).test_client()
+        self.addCleanup(preview.application.extensions["local_preview"].cleanup)
         response = preview.get("/tasks" + path, base_url="http://127.0.0.1")
         self.assertEqual((response.status_code, response.json), (200, {"links": []}))
 
@@ -20211,8 +20222,12 @@ class TasksServiceTest(BackendTestCase):
         self.call(manager, path, method="PUT", json={"raft": url}, status=400)
         self.assertEqual(self.call(self.app(portal_reader=True).test_client(), path).json, {"links": [github, stamp]})
 
-        preview = create_app(self.scratch.joinpath("preview.sqlite3"), public_url="http://127.0.0.1/tasks",
+        from signal_ledger import fixture_ledger
+        preview_path = self.scratch / "preview.sqlite3"
+        fixture_ledger(self, preview_path, historical=True)
+        preview = create_app(preview_path, public_url="http://127.0.0.1/tasks",
                              local_readonly=True, public_raft_channel_urls=configured).test_client()
+        self.addCleanup(preview.application.extensions["local_preview"].cleanup)
         self.assertEqual(preview.get("/tasks" + path, base_url="http://127.0.0.1").get_json(), {"links": []})
 
     def test_summary_public_raft_link_requires_a_canonical_https_channel_url(self):
