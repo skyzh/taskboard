@@ -375,6 +375,51 @@ class TasksTest(unittest.TestCase):
                 ])
                 self.assertEqual(json.loads(invoke.call_args.kwargs["input"]), {**fields, **payload})
 
+    def test_source_watch_receipts_on_both_transports(self):
+        board = "https://board.example/tasks/"
+        context = {"actor": {"kind": "agent"}, "board": board}
+        url = "https://github.com/example/project/pull/27"
+        fields = {"id": "T-7", "label": "Change", "url": url}
+        saved = {"url": url, "event": "merged", "generation": 42}
+        for transport, flags in (("SharedBoard", ["--shared"]), ("DirectBoard", ["--url", board])):
+            for options, params, response in (
+                ([], {}, {}),
+                (["--watch", '{"event":"merged"}'], {"watch": {"event": "merged"}}, {"source_watch": saved}),
+                (["--unwatch"], {"watch": {"remove": True}}, {"source_watch": {"remove": True}}),
+                (["--release-condition", "eligible", "--release-action", "notify"],
+                 {"release_condition": "eligible", "release_action": "notify"}, {}),
+            ):
+                with (
+                    self.subTest(transport=transport, options=options), redirect_stdout(StringIO()) as output,
+                    patch.dict("os.environ", {}, clear=True),
+                    patch(f"taskboard_cli.shared.{transport}.invoke",
+                          side_effect=[context, {"receipt": "Saved", **response}]) as invoke,
+                ):
+                    self.assertEqual(main([*flags, "link-reference", "T-7", "Change", url, *options]), 0)
+                    invoke.assert_called_with("link-reference", {**fields, **params}, write=True)
+                    if "--watch" in options:
+                        self.assertIn(f"Source watch · merged · {url} · generation 42", output.getvalue())
+                        self.assertIn('propose-wait with "source_watch": ' + json.dumps({"url": url, "generation": 42}),
+                                      output.getvalue())
+                    else:
+                        self.assertNotIn("propose-wait", output.getvalue())
+
+    def test_source_watch_rejects_invalid_or_conflicting_options(self):
+        watch = ['--watch', '{"event":"merged"}']
+        for options in (
+            ["--watch", "{"], ["--watch", "[]"], ["--watch", "{}"], ["--watch", "null"],
+            ["--watch", '{"event":"merged","event":"closed"}'], [*watch, "--unwatch"],
+            [*watch, "--release-condition", "eligible"], ["--unwatch", "--release-action", "remove"],
+            [*watch, "--contains-change"],
+        ):
+            with (
+                self.subTest(options=options), redirect_stderr(StringIO()),
+                patch("taskboard_cli.shared.SharedBoard.invoke") as invoke, self.assertRaises(SystemExit) as failure,
+            ):
+                main(["--shared", "link-reference", "T-7", "Change", "https://example.test/", *options])
+            self.assertEqual(failure.exception.code, 2)
+            invoke.assert_not_called()
+
     def test_knowledge_assignment_prints_the_signed_advisory_with_the_receipt(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         receipt = {"receipt": "Knowledge maintenance DRI updated.", "knowledge_dri": "Sam"}

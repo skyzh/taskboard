@@ -1771,6 +1771,9 @@ def change_subscription(db, args, links):
                                       duplicate_reason=getattr(args, "duplicate_reason", None),
                                       visible_sources=getattr(args, "visible_sources", None))
 
+            if getattr(args, "watch", None) is not None:
+                import tasks_source_watches
+                return tasks_source_watches.save(db, task, args, link)
             if any(getattr(args, field, None) for field in ("release_condition", "release_action", "contains_change")):
                 import tasks_release_registration
                 return tasks_release_registration.save(db, task, args, link)
@@ -2075,6 +2078,9 @@ def remove_ticket_link(db, task, kind, selected, actor):
         audit_action = "related-remove"
         note = f"Removed {selected['key']} from Related tasks."
     else:
+        if selected.reference or selected.source_id is not None:
+            import tasks_source_watches
+            tasks_source_watches.remove(db, task, selected.url)
         if selected.reference:
             db.execute("DELETE FROM task_references WHERE task_id = ? AND url = ?", (number, selected.url))
         if selected.source_id is not None:

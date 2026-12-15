@@ -2919,6 +2919,8 @@ def create_app(
             result.update(run_id=f"W-{args.run}", status=args.run_status)
         if command == "add":
             result["key"] = args.created_key
+        if watch := getattr(args, "source_watch", None):
+            result["source_watch"] = watch
         if watch := getattr(args, "release_watch", None):
             result["release_watch"] = watch
         if advisory := getattr(args, "completion_link_advisory", None):
@@ -5855,11 +5857,17 @@ def create_app(
         return [item["source"] for item in visible_record_links(connection, links)]
 
     def save_reference(actor, number, data):
+        watch = data.get("watch")
+        if "watch" in data:
+            if not isinstance(watch, dict) or not watch:
+                raise RequestError("Provide a JSON object with the watch criteria.")
+            if data.keys() & {"release_condition", "release_action", "contains_change"}:
+                raise RequestError("Choose one watch format.")
         contains = str(data.get("contains_change", False)).lower()
         if contains not in ("true", "false"):
             raise RequestError("contains_change must be true or false.")
         return mutate(
-            "link-reference", actor, {}, id=number, project_extensions=project_extensions,
+            "link-reference", actor, {}, id=number, project_extensions=project_extensions, watch=watch,
             release_condition=text(data, "release_condition", optional=True, maximum=16),
             release_action=text(data, "release_action", optional=True, maximum=16), contains_change=contains == "true",
             label=text(data, "label", maximum=ledger.SOURCE_LABEL_LIMIT),
@@ -5871,7 +5879,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/references")
     def ticket_reference(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"label", "url", "icon", "duplicate_reason"}, writing=True)
+        data = json_body({"label", "url", "icon", "duplicate_reason", "watch"}, writing=True)
         return save_reference(actor, task_number(number), data)
 
     def remove_ticket_link(actor, number, data):
@@ -9847,11 +9855,17 @@ def create_app(
                 value = json.loads(value)
             except ValueError as error:
                 raise RequestError("Send a JSON object for the proposed wait.") from error
-        targets = ("blocked_by", "external_actor", "github", "github_release", "ticket_change")
+        targets = ("blocked_by", "external_actor", "github", "github_release", "ticket_change", "source_watch")
         fields = (*targets, "blocked_by_step", "blocked_by_step_label", "recheck_at", "note", "trigger")
         if not isinstance(value, dict) or value.keys() - set(fields) or sum(field in value for field in targets) != 1:
             raise RequestError("Choose a blocking ticket, watched ticket change, external actor, GitHub pull request or release watch.")
         wait = {field: text(value, field, maximum=160) for field in ("blocked_by", "external_actor") if field in value}
+        if "source_watch" in value:
+            ref = value["source_watch"]
+            if not isinstance(ref, dict) or ref.keys() != {"url", "generation"}:
+                raise RequestError("Provide the watched URL and generation.")
+            wait["source_watch"] = {"url": text(ref, "url", maximum=ledger.SOURCE_URL_LIMIT),
+                                    "generation": integer(ref["generation"], "generation")}
         if "github_release" in value:
             release = value["github_release"]
             if not isinstance(release, dict) or release.keys() != {"source_id", "condition", "repo", "target"}:
@@ -9913,7 +9927,7 @@ def create_app(
                 raise RequestError("Supply the checklist position with its expected label.")
             wait["blocked_by_step_label"] = text(value, "blocked_by_step_label", maximum=240)
         if "recheck_at" in value:
-            if "external_actor" not in wait and wait.get("github", {}).get("event") != "ci-result":
+            if "external_actor" not in wait and "source_watch" not in wait and wait.get("github", {}).get("event") != "ci-result":
                 raise RequestError("Use a dated recheck only for an explicit external wait or CI result.")
             try:
                 wait["recheck_at"] = ledger.defer_time(text(value, "recheck_at", maximum=32))["defer_until"]
@@ -9928,6 +9942,17 @@ def create_app(
     def wait_review_scope(connection, actor, task, reviewer, wait, links):
         project = projects.row_project(task)
         require_done_reviewer(connection, actor, reviewer, task, purpose="verify this wait")
+        if ref := wait.get("source_watch"):
+            import tasks_source_watches
+            try:
+                watched = tasks_source_watches.configured(connection, task, ref, project_extensions.get(project, {}))
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
+            if watched["event"] != "ci-result" and "recheck_at" in wait:
+                raise RequestError("Only CI source watches accept a timed recheck.", 409)
+            if watched["event"] == "ci-result" and (not wait.get("recheck_at")
+                    or watcher_config.read(connection, project)["settings"]["ci_mode"] != "summary"):
+                raise RequestError("A CI watch requires summary mode and a timed recheck.", 409)
         if release := wait.get("github_release"):
             rule = project_extensions.get(project, {}).get(extensions.EVENTS)
             if ring1.private(connection, project) or rule is None or rule.repository != release["repo"]:

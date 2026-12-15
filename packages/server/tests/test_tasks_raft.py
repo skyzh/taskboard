@@ -228,7 +228,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "edit-fyi": ("POST", "id request_id expected_revision reason", "url label force_text"),
             "fyi-revisions": ("GET", "id request_id", "before limit"),
             "link-github": ("POST", "id github_url", ""),
-            "link-reference": ("POST", "id label url", "icon duplicate_reason release_condition release_action contains_change"),
+            "link-reference": ("POST", "id label url", "icon duplicate_reason watch release_condition release_action contains_change"),
             "save-relationship": ("POST", "kind", "id goal_id target_id relationship_id"),
             "remove-relationship": ("POST", "relationship_id", "id goal_id"),
             "remove-ticket-link": ("POST", "id removal_key", ""),
@@ -302,6 +302,12 @@ class RaftActionRoutesTest(unittest.TestCase):
         result = self.post("set-profile", json={"photo_base64": "aW1hZ2UtZml4dHVyZQ=="})
         self.assertEqual(result.status_code, 200)
         self.assertEqual(self.calls[-1][1], {"photo_base64": "aW1hZ2UtZml4dHVyZQ=="})
+
+    def test_link_reference_forwards_source_watch_objects(self):
+        for watch in ({"event": "status", "status": "Done"}, {"remove": True}):
+            data = {"id": "T-7", "label": "Issue", "url": "https://example.test/browse/ABC-1", "watch": watch}
+            self.assertEqual(self.post("link-reference", json=data).status_code, 200)
+            self.assertEqual(self.calls[-1], ("link-reference", data, ""))
 
     def test_post_forwards_response_outcomes_and_closure_evidence(self):
         for reference, disposition, note in (

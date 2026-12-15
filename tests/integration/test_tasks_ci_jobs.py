@@ -164,7 +164,10 @@ class GitHubCIJobsTest(fixtures.BackendTestCase):
     def test_ci_result_wait_has_a_timed_fallback_without_success_evidence(self):
         self._ci_wait(None, None)
 
-    def _ci_wait(self, conclusion, outcome):
+    def test_attached_source_watch_uses_the_same_exact_ci_summary(self):
+        self._ci_wait("success", "passed", source_watch=True)
+
+    def _ci_wait(self, conclusion, outcome, *, source_watch=False):
         from tasks_github_extensions import _metadata_sources
 
         fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
@@ -204,6 +207,13 @@ class GitHubCIJobsTest(fixtures.BackendTestCase):
                 fixture.action(owner, "propose-wait", {
                     **proposal, "wait": {**proposal["wait"], "github": {**target, **invalid}},
                 }, status=status)
+            if source_watch:
+                saved = fixture.action(owner, "link-reference", {
+                    "id": "T-1", "label": "GitHub PR", "url": pull,
+                    "watch": {"event": "ci-result", "head_sha": head},
+                })["source_watch"]
+                del proposal["wait"]["github"]
+                proposal["wait"]["source_watch"] = {"url": pull, "generation": saved["generation"]}
             attempt = fixture.action(owner, "propose-wait", proposal)["attempt_id"]
             fixture.action(reviewer, "record-wait-verdict", {
                 "id": "T-1", "attempt_id": attempt, "verdict": "pass", "note": "Verified.", "url": pull,

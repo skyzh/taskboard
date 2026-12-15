@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Ongoing waits.** Up to three current waits appear without a heading. With more, use the compact count to expand or collapse the group. No settings, schedules or clients need changes.
 
+- **December 15, 06:00–12:00 UTC · Related sources.** Ticket owners can specify watcher criteria when attaching a link. A matching event returns a reviewed wait to Ready once. Tests cover GitHub, Jira and PagerDuty with disposable data. Jira and PagerDuty still require separately authorized readers.
+
 - **December 15, 06:00–12:00 UTC · Ongoing.** A filled dot marks In progress and a hollow dot marks Ready. Up to three recent Activity icons appear before the report time, newest on the right. Compare them with the ticket’s visible Activity. The unfinished task list includes these marks only on request. Existing clients, settings and schedules need no changes.
 
 - **December 15, 06:00–12:00 UTC · Park and Waiting.** Update agents and scripts to [park ordinary tickets until a time](SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review). Use `wait --blocked-by` for a ticket and reassess when it returns to Ready. Check for advice about standing Goals and recurring tickets in CLI or API receipts. Existing dependency reviews and schedules remain in place.

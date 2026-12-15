@@ -7,7 +7,10 @@ import tasks_ring1 as ring1
 
 
 SERVER = str(uuid5(NAMESPACE_URL, "taskboard:built-in-watchers"))
-NAMES = {"github-events": "GitHub", "stamp-reviews": "Stamp"}
+NAMES = {
+    "github-events": "GitHub", "stamp-reviews": "Stamp",
+    "jira-events": "Jira", "pagerduty-events": "PagerDuty",
+}
 
 
 def key(project, extension):

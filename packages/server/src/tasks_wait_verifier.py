@@ -43,6 +43,9 @@ def source_snapshot(task):
 
 
 def target_snapshot(db, task, wait, *, confirm_override=False):
+    if ref := wait.get("source_watch"):
+        import tasks_source_watches
+        return tasks_source_watches.snapshot(db, task, ref)
     if release := wait.get("github_release"):
         from tasks_release_registration import require_release_schema
 
@@ -169,6 +172,13 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
             field = "github_ci" if wait["github"]["event"] == "ci-result" else "github"
         context["external_wait"] = {"actor": "GitHub", field: saved["target"], "trigger": wait["trigger"]}
     on = "GitHub" if github else wait.get("external_actor")
+    if "source_watch" in wait:
+        target = saved["target"]
+        on = target["provider"]
+        context["external_wait"] = {"actor": on, "source_watch": target, "trigger": wait["trigger"]}
+        if target["provider"] == "github" and target["event"] in ("merged", "ci-result"):
+            field = "github_ci" if target["event"] == "ci-result" else "github"
+            context["external_wait"][field] = dict(target, pull=target["url"])
     if change := wait.get("ticket_change"):
         target = saved["target"]
         on = target["ticket"]
@@ -180,7 +190,7 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
                      blocked_by=wait.get("blocked_by"), blocked_by_step=wait.get("blocked_by_step"),
                      blocked_by_step_label=wait.get("blocked_by_step_label"),
                      force_delivery=False, force_reason=wait.get("force_reason"), recheck_at=wait.get("recheck_at"),
-                     reviewed_external_wait=github or "external_actor" in wait,
+                     reviewed_external_wait=github or "external_actor" in wait or "source_watch" in wait,
                      reviewed_wait_context=context, signed_wake_recovery=native_signed)
     receipt = ledger.change_task(db, args, [tuple(link) for link in saved["links"]])
     current = ledger.get_work_task(db, task["id"])
@@ -219,6 +229,16 @@ def release_github_wait(db, task, source_id, source_event, evidence, *, actor=No
     if task["state"] != "waiting" or not task["dri"] or evidence["at"] <= task["at"]:
         return
     wait = ledger.event_context(task).get("external_wait") or {}
+    if target := wait.get("source_watch"):
+        import tasks_source_watches
+        if target["event"] != "merged":
+            return tasks_source_watches.github_activity(db, task, target, source_id, evidence)
+        try:
+            if tasks_source_watches.snapshot(db, task, target) != target or not external_wait_proof(
+                    db, task, ledger.event_context(task)):
+                return
+        except ValueError:
+            return
     github = wait.get("github")
     project = projects.row_project(task)
     if not github or github["source_id"] != source_id or github["project"] != project or ring1.private(db, project):
