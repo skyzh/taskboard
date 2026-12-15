@@ -9948,9 +9948,10 @@ def create_app(
                 watched = tasks_source_watches.configured(connection, task, ref, project_extensions.get(project, {}))
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
-            if watched["event"] != "ci-result" and "recheck_at" in wait:
+            github_ci = watched["provider"] == "github" and watched["event"] == "ci-result"
+            if not github_ci and "recheck_at" in wait:
                 raise RequestError("Only CI source watches accept a timed recheck.", 409)
-            if watched["event"] == "ci-result" and (not wait.get("recheck_at")
+            if github_ci and (not wait.get("recheck_at")
                     or watcher_config.read(connection, project)["settings"]["ci_mode"] != "summary"):
                 raise RequestError("A CI watch requires summary mode and a timed recheck.", 409)
         if release := wait.get("github_release"):

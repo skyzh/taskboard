@@ -1,11 +1,31 @@
 """Signed source watches, independent approval and verified event delivery."""
 
 from contextlib import closing
+from unittest.mock import patch
+from urllib.parse import urlsplit
 from uuid import UUID
 
+from taskboard_server import watcher_identity
+import tasks_extensions
 from tasks_extensions import configuration
+import tasks_source_adapters
 from tasks_storage import write
 import test_tasks_service as fixtures
+
+
+def validate_build(url, criteria):
+    target = urlsplit(url)
+    if (target.query or target.fragment or not target.path.removeprefix("/runs/").isdigit()
+            or criteria.keys() != {"event", "lane"} or criteria["event"] != "finished"
+            or criteria["lane"] not in ("linux", "mac")):
+        raise ValueError("Choose a build run and a supported lane.")
+
+
+def decode_build(payload):
+    if not isinstance(payload, dict) or payload.get("kind") != "finished":
+        raise ValueError("Expected a finished build.")
+    return {"url": payload.get("run"), "criteria": {"event": payload["kind"], "lane": payload.get("lane")},
+            "event_id": payload.get("id"), "at": payload.get("time")}
 
 
 class SourceWatchTest(fixtures.BackendTestCase):
@@ -20,10 +40,13 @@ class SourceWatchTest(fixtures.BackendTestCase):
         self.addCleanup(fixture.doCleanups)
         self.fixture = fixture
         self.action = fixture.action
+        for registry in (tasks_extensions.REGISTRY, watcher_identity.NAMES, tasks_source_adapters.ADAPTERS):
+            self.enterContext(patch.dict(registry))
+        tasks_extensions.register_source_watcher("builds", "Builds", validate_build, decode_build)
         configured = configuration(
-            '{"T":{"github-events":{"repository":"example/board","activity":{"review-approved":{},"review-changes-requested":{}}},'
-            '"jira-events":{"origin":"https://example.atlassian.net"},'
-            '"pagerduty-events":{"origin":"https://example.pagerduty.com"}}}'
+            '{"T":{"github-events":{"repository":"example/board",'
+            '"activity":{"review-approved":{},"review-changes-requested":{}}},'
+            '"builds-events":{"origin":"https://builds.example.test"}}}'
         )
         self.rules = configured["T"]
         app = fixture.app(portal_reader=True, project_extensions=configured)
@@ -142,64 +165,69 @@ class SourceWatchTest(fixtures.BackendTestCase):
         self.assertEqual(self.current(second)["state"], "ready")
         self.assertEqual(self.current()["event_id"], passive)
 
-    def accept(self, payload):
-        from tasks_source_watches import accept_payload
+    def test_downstream_registration_preserves_json_types(self):
+        url = "https://builds.example.test/runs/17"
+        with patch.dict(tasks_source_adapters.ADAPTERS, {"builds": (lambda url, criteria: None, decode_build)}):
+            def register(value):
+                return self.link(self.owner, url=url, watch={"event": "finished", "filter": value})["source_watch"]
 
-        with closing(self.fixture.connect()) as db, write(db):
-            return accept_payload(db, "T", self.rules, self.provider.lower(), payload)
+            first = register(True)
+            second = register(1)
+            self.assertNotEqual(first["generation"], second["generation"])
+            self.assertIs(type(second["criteria"]["filter"]), int)
+            self.assertEqual(register(1)["generation"], second["generation"])
 
-    def check_payloads(self, watch, unrelated, matching):
-        saved = self.link(self.owner, watch=watch)["source_watch"]
-        wait_event = self.reviewed_wait(saved["generation"])
-        self.assertEqual(self.accept(unrelated), 0)
-        self.assertEqual(self.current()["event_id"], wait_event)
-        from tasks_source_watches import collect, pending
+    def watch_build(self):
+        self.url = "https://builds.example.test/runs/17"
+        self.provider = "Builds"
+        self.condition = "The Linux build finished."
+        saved = self.link(self.owner, watch={"event": "finished", "lane": "linux"})["source_watch"]
+        return self.reviewed_wait(saved["generation"])
 
+    def test_downstream_watch_matches_exact_run_and_custom_criteria_once(self):
+        from tasks_source_watches import accept_payload, collect, pending
+
+        wait_event = self.watch_build()
+        match = {"id": "complete", "kind": "finished", "lane": "linux", "run": self.url,
+                 "time": "2099-01-01T00:00:00Z"}
+        wrong_lane = {**match, "id": "other-lane", "lane": "mac"}
+        wrong_run = {**match, "id": "other-run", "run": "https://builds.example.test/runs/18"}
         with closing(self.fixture.connect()) as db:
-            provider = self.provider.lower()
-            self.assertEqual(pending(db, "T", {}, provider), [])
-            self.assertEqual(pending(db, "T", self.rules, provider), [self.url])
-            if provider == "jira":
-                other = {"issue": matching["issue"], "changelog": {
-                    **matching["changelog"], "id": "42",
-                    "items": [{"fieldtype": "jira", "field": "summary", "fieldId": "summary"}]}}
-            else:
-                other = {"event": {**matching["event"], "id": "trigger", "event_type": "incident.triggered",
-                                   "data": {**matching["event"]["data"], "status": "triggered"}}}
-            self.assertEqual(collect(db, "T", self.rules, provider, lambda url: [other, unrelated, matching]), 1)
-            self.assertEqual(pending(db, "T", self.rules, provider), [])
+            with write(db):
+                self.assertEqual(accept_payload(db, "OTHER", self.rules, "builds", match), 0)
+                for payload in (wrong_lane, wrong_run):
+                    self.assertEqual(accept_payload(db, "T", self.rules, "builds", payload), 0)
+            self.assertEqual(self.current()["event_id"], wait_event)
+            self.assertEqual(pending(db, "T", self.rules, "builds"), [self.url])
+            self.assertEqual(pending(db, "T", self.rules, "unknown"), [])
+            self.assertEqual(pending(db, "OTHER", self.rules, "builds"), [])
+
+            def read(url):
+                self.assertEqual(url, self.url)
+                return [{"kind": "queued"}, wrong_run, wrong_lane, match]
+
+            self.assertEqual(collect(db, "T", self.rules, "builds", read), 1)
+            self.assertEqual(pending(db, "T", self.rules, "builds"), [])
+            with write(db):
+                self.assertEqual(accept_payload(db, "T", self.rules, "builds", match), 0)
         resumed = self.current()
         self.assertEqual((resumed["state"], resumed["dri"]), ("ready", self.owner_id))
-        self.assertEqual(self.accept(matching), 0)
-        self.assertEqual(self.current()["event_id"], resumed["event_id"])
+        self.assertEqual(resumed["context"]["verified_source_watch"]["event_id"], match["id"])
 
-    def test_jira_watch_requires_the_requested_status(self):
-        self.url = "https://example.atlassian.net/browse/OPS-1"
-        self.provider = "Jira"
-        self.condition = "Issue reached Done."
+    def test_downstream_watch_rejects_unsupported_criteria_and_stops_reading_after_revocation(self):
+        from tasks_source_watches import collect, pending
 
-        def change(identifier, status):
-            return {"issue": {"id": "10001", "key": "OPS-1"}, "changelog": {
-                "id": identifier, "created": "2099-01-01T00:00:00Z",
-                "items": [{"field": "status", "fieldtype": "jira", "fieldId": "status",
-                           "fromString": "Open", "toString": status}],
-            }}
-
-        self.check_payloads({"event": "status", "status": "Done"}, change("1", "In Progress"), change("2", "Done"))
-
-    def test_pagerduty_watch_requires_the_exact_incident(self):
-        self.url = "https://example.pagerduty.com/incidents/P123"
-        self.provider = "PagerDuty"
-        self.condition = "Incident resolved."
-
-        def resolved(incident):
-            return {"event": {
-                "id": "event-" + incident, "event_type": "incident.resolved", "occurred_at": "2099-01-01T00:00:00Z",
-                "data": {"id": incident, "status": "resolved",
-                         "html_url": "https://example.pagerduty.com/incidents/" + incident},
-            }}
-
-        self.check_payloads({"event": "resolved"}, resolved("P456"), resolved("P123"))
+        url = "https://builds.example.test/runs/17"
+        self.link(self.owner, 409, url=url, watch={"event": "finished", "lane": "unknown"})
+        self.link(self.owner, 409, url="https://other.example.test/runs/17",
+                  watch={"event": "finished", "lane": "linux"})
+        wait_event = self.watch_build()
+        changed = configuration('{"T":{"builds-events":{"origin":"https://other.example.test"}}}')["T"]
+        with closing(self.fixture.connect()) as db:
+            for rules in ({}, changed):
+                self.assertEqual(pending(db, "T", rules, "builds"), [])
+                self.assertEqual(collect(db, "T", rules, "builds", self.fail), 0)
+        self.assertEqual(self.current()["event_id"], wait_event)
 
     def test_merge_ingestion(self):
         import tasks_github as github
