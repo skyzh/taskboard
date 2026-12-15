@@ -197,3 +197,21 @@ class JobHostTest(TestCase):
                 tasks_service.serve(self.board, "127.0.0.1", 9000, local_readonly=False)
             lifecycle.__enter__.assert_called_once()
             lifecycle.__exit__.assert_called_once()
+
+    def test_schema_operations_do_not_load_or_start_server_jobs(self):
+        self.board = self.root / "prepared"
+        self.plan["ledger"] = str(self.board)
+        self.write()
+        tasks_service.prepare(self.board, "https://fixture.invalid/", SERVER, legacy_preview=True)
+        os.environ.update(TASKS_JOB_PLAN=str(self.path), TASKS_PUBLIC_URL="https://fixture.invalid",
+                          TASKS_PORTAL_UPSTREAM_TOKEN="fixture", TASKS_RAFT_CLIENT_ID="app",
+                          TASKS_RAFT_CLIENT_SECRET="fixture")
+        with (patch.object(jobs, "load") as load, patch.object(jobs.Host, "running") as running,
+              patch("socket.socket") as listener):
+            for operation in ("upgrade", "check", "check-upgrade"):
+                with self.subTest(operation=operation):
+                    tasks_service.serve(self.board, "127.0.0.1", 9000, local_readonly=False,
+                                        schema_operation=operation)
+            load.assert_not_called()
+            running.assert_not_called()
+            listener.assert_not_called()

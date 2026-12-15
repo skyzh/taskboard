@@ -198,6 +198,24 @@ class FallbackTest(TestCase):
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone(),
                              ("0020_release_watches",))
 
+    def test_release_lookup_requires_both_readers_before_switch(self):
+        from taskboard_server.migrate import RELEASE_LOOKUP
+
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE taskboard_schema_revision SET version_num='offline_release_lookup'")
+        self.assertEqual(self.invoke()["stage"], "writer")
+        self.unchanged()
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE taskboard_schema_revision SET version_num=?", (RELEASE_LOOKUP,))
+            db.execute("DROP INDEX release_tasks_by_task")
+        self.assertEqual(self.invoke()["stage"], "receipts_and_ledger")
+        self.unchanged()
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("CREATE INDEX release_tasks_by_task ON release_tasks (task_id, batch_id)")
+        with patch.object(action, "checked_release", wraps=action.checked_release) as check:
+            self.invoke("selected")
+            self.assertEqual([call.args[-2].port for call in check.call_args_list], [4398, 4397])
+
     def test_retained_wake_audit_requires_the_index_before_switch(self):
         self.invoke("selected")
         with closing(sqlite3.connect(self.layout.database)) as db, db:

@@ -3070,6 +3070,36 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reference"):
             self.board.app()
 
+    def test_provisional_release_stamp_is_not_a_supported_revision(self):
+        self.board.app()
+        with self.engine.begin() as db:
+            stamp(db, "offline_release_lookup")
+        with self.assertRaisesRegex(ValueError, "recorded Taskboard revision"):
+            self.board.app()
+
+    def test_release_lookup_reader_retains_stamp_and_rejects_damage_before_preparation(self):
+        import tasks_storage_import
+
+        self.board.app()
+        with self.engine.begin() as db:
+            stamp(db, migrations.RELEASE_LOOKUP)
+        self.board.app()
+        self.assertEqual(migrate(self.engine, apply=True)["applied_revision"], migrations.RELEASE_LOOKUP)
+        for layout in (None, "batch_id, task_id"):
+            with self.subTest(layout=layout):
+                with self.engine.begin() as db:
+                    db.exec_driver_sql("DROP INDEX IF EXISTS release_tasks_by_task")
+                    if layout:
+                        db.exec_driver_sql(f"CREATE INDEX release_tasks_by_task ON release_tasks ({layout})")
+                before = self.board.database.read_bytes()
+                with self.assertRaisesRegex(ValueError, "release_tasks_by_task"):
+                    self.board.app()
+                with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+                    with self.assertRaisesRegex(ValueError, "release_tasks_by_task"):
+                        tasks_storage_import.import_snapshot(self.board.database, "unused")
+                    prepare.assert_not_called()
+                self.assertEqual(self.board.database.read_bytes(), before)
+
     def test_damaged_reference_lookup_stops_import_before_preparation(self):
         import tasks_storage_import
 
@@ -3091,7 +3121,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         import tasks_storage_import
 
         self.board.seed_ticket("Retain the source", dri="Avery", step="Check the revision.")
-        for revision in ("0023_future", "0022_future", "0021_other", WAKE_AUDIT):
+        for revision in ("offline_release_lookup", "0023_future", "0022_future", "0021_other", WAKE_AUDIT):
             with self.subTest(revision=revision):
                 with self.engine.begin() as db:
                     stamp(db, revision)
