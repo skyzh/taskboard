@@ -121,6 +121,31 @@ class StatsDiagnosticsTest(DiagnosticsFixture):
     def test_narrower_web_enrollment_cannot_confirm_timer_recovery(self):
         self.check_recovery_scope(signed=True)
 
+    def test_open_stats_ticket_records_each_recurrence_and_recovery_once(self):
+        import tasks_runtime_observations as runtime
+
+        self.monitor_pair()
+        self.save(agent_scope="selected", selected_agents=[self.agent], ready_minutes=30)
+        self.assertEqual(self.scan(0), ["DEV-1"])
+        for minute in (1, 6):
+            with closing(self.f.connect()) as db, write(db):
+                runtime.record(db, "T", self.agent, self.time(minute), "sample", "idle")
+            self.assertEqual(self.scan(minute), [])
+            self.assertEqual(self.scan(minute + 1), [])
+            if minute == 1:
+                with patch("tasks_core.timestamp", return_value=self.time(4)):
+                    self.assertEqual(self.project_tick(), [])
+                self.assertEqual(self.scan(5), [])
+        with closing(self.f.connect()) as db:
+            logs = [row[0] for row in db.execute(
+                "SELECT note FROM events WHERE task_id = ? AND action = 'log' ORDER BY id",
+                (projects.resolve(db, "DEV-1"),))]
+        self.assertEqual(len(logs), 3)
+        self.assertEqual(logs[0], logs[2])
+        self.assertIn("current again", logs[0])
+        self.assertIn("1 stale", logs[1])
+        self.assertNotIn(self.agent, logs[1])
+
     def test_stats_timer_uses_expected_enrollments_and_recovers_on_idle(self):
         import tasks_runtime_observations as runtime
 
@@ -147,8 +172,11 @@ class StatsDiagnosticsTest(DiagnosticsFixture):
             self.assertEqual(self.scan(20), [])
             self.f.action(self.reader, "advance-task", {"id": "DEV-1", "transition": "start", "note": "Verify."})
             self.f.action(self.reader, "advance-task", {"id": "DEV-1", "transition": "done", "note": "Checked."})
-            self.assertEqual(self.scan(21), ["DEV-2"])
+            self.assertEqual(self.scan(21), [])
+            with closing(self.f.connect()) as db, write(db):
+                runtime.record(db, "T", self.agent, self.time(22), "third", "idle")
             self.assertEqual(self.scan(22), [])
+            self.assertEqual(self.scan(25), ["DEV-2"])
             with closing(self.f.connect()) as db:
                 self.assertIn("1 stale", ledger.get_task(db, projects.resolve(db, "DEV-2"))["brief"])
 

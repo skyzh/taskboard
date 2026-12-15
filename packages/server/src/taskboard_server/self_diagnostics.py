@@ -219,7 +219,14 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
             continue
         affected = set(case.get("stats", []))
         pending.difference_update(affected)
-        if affected and affected <= fresh and not case.get("recovered"):
+        alerted.update(affected & gap)
+        if affected & gap and case.get("recovered"):
+            note = (f"Stats coverage dropped again. {len(affected & missing)} missing, "
+                    f"{len(affected & stale)} stale among affected reporters checked this tick.")
+            ledger.record(db, task["id"], "log", "Taskboard", task["state"], note, None, [], at=at)
+            case["recovered"] = False
+            touched.add(actual)
+        elif affected and affected <= fresh and not case.get("recovered"):
             ledger.record(db, task["id"], "log", "Taskboard", task["state"],
                           "Stats samples are current again for the affected reporters.", None, [], at=at)
             case["recovered"] = True

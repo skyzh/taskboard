@@ -1820,7 +1820,9 @@ two minutes is stale. Fresh idle and unknown readings count as received.
 Check the source project in Stats even if All has data. One investigation
 summarizes missing and stale counts without listing reporters. A tick records
 recovery on an open case only when it sees fresh samples from every affected
-reporter. Changing the selection alone cannot establish recovery. Close it after verifying recovery.
+reporter. Changing the selection alone cannot establish recovery.
+If coverage drops again while the ticket is open, Activity records the new
+outage and subsequent recovery on that ticket. Close it after verifying recovery.
 The same outage stays suppressed until fresh samples return.
 
 Related assignments for the same agent and symptom share one investigation.
