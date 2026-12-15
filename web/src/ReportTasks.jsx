@@ -97,9 +97,13 @@ function TimelineRow({ row, project, now }) {
 }
 
 // Keep the newest history that fits above the first actionable row.
-export function fitHistory(list) {
+export function fitHistory(list, resize = false, heldRow) {
   const history = list.querySelectorAll('[data-state="history"]:not([inert])')
-  for (const row of history) row.hidden = false
+  const hidden = new Set()
+  for (const row of history) {
+    if (row.hidden && (resize || row === heldRow)) hidden.add(row)
+    row.hidden = false
+  }
   const anchor = list.querySelector(':is([data-state="in_progress"], [data-state="human_review"]):not([inert])')
     || list.querySelector('.timeline-row:not([data-state="history"], [inert])')
   if (!anchor) return
@@ -107,8 +111,16 @@ export function fitHistory(list) {
   let top = list.getBoundingClientRect().top + window.scrollY + anchor.offsetTop
   const target = window.innerHeight * 0.58
   for (const row of history) {
-    if (top <= target || row.offsetTop >= anchor.offsetTop) break
+    if (row.offsetTop >= anchor.offsetTop) break
     if (row.contains(document.activeElement)) continue
+    if (top <= target) {
+      // Keep a resize decision across refreshes until the hidden row fits comfortably.
+      if (hidden.has(row) && target - top < 2) {
+        row.hidden = true
+        return row
+      }
+      break
+    }
     top -= row.offsetHeight
     row.hidden = true
   }
@@ -127,9 +139,11 @@ function visibleTop() {
 // focus, so the previous viewport cannot be inferred from the new layout.
 class TimelineList extends React.Component {
   list = React.createRef()
-  fit = () => fitHistory(this.list.current)
+  fit = (resize = false) => {
+    this.heldRow = fitHistory(this.list.current, resize, this.heldRow)
+  }
   resize = () => {
-    this.fit()
+    this.fit(true)
     this.props.onRefit?.()
   }
 
