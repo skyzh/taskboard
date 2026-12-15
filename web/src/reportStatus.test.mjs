@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { advanceProgress, groupTimelineWaits, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { advanceProgress, groupTimelineWaits, groupUpNext, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 const now = Date.parse('2026-12-13T07:00:00Z')
 const at = minutes => new Date(now + minutes * 60000).toISOString()
@@ -205,4 +205,30 @@ test('a completion dependency follows the next visible run and preserves an inde
   }
   assert.equal(timeline([parked], [], null, now)[0].at, at(8))
   assert.equal(timeline([wait], [], { recurring: [{ ...run, state: 'paused' }] }, now)[0].scheduledParent, undefined)
+})
+
+test('Up next uses only visible active parents and leaves scheduled and stale rows in place', () => {
+  const waiting = { key: 'T-2', state: 'waiting', dri: 'Sam', waiting_since: at(-5),
+    wait_trigger: { kind: 'done' }, blockers: { tickets: [{ key: 'T-1' }] } }
+  const parked = { key: 'T-3', state: 'parked', dri: 'Sam', context: { readiness: { source_key: 'T-1' } } }
+  for (const state of ['ready', 'in_progress']) {
+    const parent = { key: 'T-1', state, dri: 'Avery', at: at(-1) }
+    const rows = timeline([waiting, parked, parent], [], {}, now)
+    const [group] = groupUpNext(rows)
+    assert.equal(group.item, parent)
+    assert.deepEqual(group.upNext.map(row => row.item), [waiting, parked])
+    assert.equal(groupUpNext(rows).length, 1)
+    const run = { ticket: parent.key, state: 'active', next_at: at(10) }
+    const scheduled = groupUpNext(timeline([parent, waiting, parked], [], { recurring: [run] }, now))
+    assert.equal(scheduled.filter(row => row.scheduledParent === parent.key).length, 2)
+    assert.equal(scheduled.length, 4)
+    assert.ok(!scheduled.some(row => row.upNext))
+    const own = visibleTimeline(rows, now, { owners: ['Sam'] })
+    assert.deepEqual(groupUpNext(own), own)
+    for (const change of [{ scheduledParent: 'T-1' }, { staleWait: true },
+      { item: { ...waiting, wait_trigger: { kind: 'unavailable' } } }]) {
+      const kept = { ...rows.find(row => row.item === waiting), ...change }
+      assert.ok(groupUpNext([...rows.filter(row => row.item !== waiting), kept]).includes(kept))
+    }
+  }
 })

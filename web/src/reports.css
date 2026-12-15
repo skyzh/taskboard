@@ -929,8 +929,13 @@
 .timeline-time { grid-area: time; text-align: end; font-variant-numeric: tabular-nums; font-size: .8125rem; }
 .timeline-time small { display: block; font-size: .75rem; color: var(--muted); }
 .timeline-info { grid-area: info; display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .55rem; font-size: .82rem; }
+.timeline-next { margin-block-start: .25rem; font-size: .82rem; }
+.timeline-next summary { width: fit-content; padding-block: .25rem; color: var(--green); cursor: pointer; }
+.timeline-next ul { list-style: none; margin: 0; padding-inline-start: .75rem; border-inline-start: 1px solid var(--line); }
+.timeline-next li + li { margin-block-start: .55rem; }
+.timeline-next li > div { color: var(--muted); }
 .timeline-info .assignee a { color: var(--ink); }
-.timeline-info .status::before { display: none; }
+.timeline-next .status::before, .timeline-info .status::before { display: none; }
 .timeline-action { font-size: .77rem; color: var(--green); font-weight: var(--weight-emphasis); }
 @media (max-width: 55rem) {
   .timeline { --clock: 7rem; }

@@ -11,7 +11,7 @@ import { ActivityMark, Assignee, InlineProfile, profileName, ResourceStatus, Sta
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { scheduleCadence } from './Schedules.jsx'
 import { formatCalendarDate, useTimeZone } from './timeZone.js'
-import { advanceProgress, groupTimelineWaits, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { advanceProgress, groupTimelineWaits, groupUpNext, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 function useFreshProgress(report) {
   const latest = useRef(advanceProgress(null, report))
@@ -104,6 +104,23 @@ function TimelineRow({ row, project, now }) {
     <div className="task-row-heading">
       <TaskLink reference={reference} title={history ? item.task_title : item.title} detailHref={href} />
       <PriorityCue priority={item.priority} />
+      {row.upNext && <details className="timeline-next">
+        <summary>Up next · {row.upNext.length}</summary>
+        <ul>
+          {row.upNext.map(({ item: child, at: date, waitStart }) => <li key={child.key}>
+            <TaskLink reference={child.key} title={child.title}
+              detailHref={projectHref(taskHref(child.id, child.key), project || 'all')} />
+            <div>
+              <Assignee task={child} compact /> · {child.state === 'waiting' && Number.isFinite(waitStart)
+                ? <TaskWaitAge task={child} /> : <Status state={taskState(child)} />}
+              {child.state === 'parked' ? <> · Review after {item.key} is done</> : <> · Requires {item.key}</>}
+              {waitStart == null && date && <> · Recheck <time dateTime={date}>
+                {/^\d{4}-\d{2}-\d{2}$/.test(date) ? formatCalendarDate(date) : formatCompactTimestamp(date, now)}
+              </time></>}
+            </div>
+          </li>)}
+        </ul>
+      </details>}
     </div>
   </li>
 }
@@ -298,7 +315,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data, now, pair.history?.items)
   const [expanded, setExpanded] = useState(false)
   const filtered = visibleTimeline(allRows, now, filters)
-  const { rows, waits, extra } = groupTimelineWaits(filtered, expanded)
+  const { rows, waits, extra } = groupTimelineWaits(groupUpNext(filtered), expanded)
   useLayoutEffect(() => {
     if (trace) recordRows()
   })
