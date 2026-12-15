@@ -114,8 +114,7 @@ WORKER_START_RECEIPT_INDEX = (
     "CREATE INDEX IF NOT EXISTS events_task_worker_start ON events (task_id, id) WHERE "
     + WORKER_START_RECEIPT.format(event="")
 )
-SCHEMA = (
-    """
+CREATE_TASKS = """
     CREATE TABLE IF NOT EXISTS tasks (
         id INTEGER PRIMARY KEY,
         title TEXT NOT NULL,
@@ -125,7 +124,9 @@ SCHEMA = (
         eta TEXT,
         record_kind TEXT NOT NULL DEFAULT 'work' CHECK (record_kind IN ('work', 'knowledge'))
     )
-    """,
+    """
+PARENTS = (
+    CREATE_TASKS,
     """
     CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY,
@@ -141,7 +142,9 @@ SCHEMA = (
     )
     """,
     activity_deletions.SCHEMA,
-) + watches.SCHEMA + workers.SCHEMA + tasks_recurring.SCHEMA + peer_asks.SCHEMA
+) + watches.SCHEMA
+DEPENDENTS = tasks_recurring.SCHEMA + peer_asks.SCHEMA
+SCHEMA = PARENTS + workers.SCHEMA + DEPENDENTS
 CURRENT_TASKS = """
     SELECT tasks.id, tasks.title, {dri} AS dri, tasks.brief, {priority} AS priority, {eta} AS eta,
            {record_kind} AS record_kind,
@@ -2129,9 +2132,10 @@ def event_label(action, context=None):
 
 
 def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
-    for sql in SCHEMA:
+    for sql in (PARENTS + DEPENDENTS if versioned else SCHEMA):
         db.execute(sql)
-    workers.ensure_runtime_schema(db)
+    if not versioned:
+        workers.ensure_runtime_schema(db)
     watches.ensure_reference_schema(db)
     watches.ensure_watch_schema(db)
     if not has_event_context(db):

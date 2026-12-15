@@ -4,6 +4,10 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+### Worker ledger migration
+
+- **December 15, 00:00–06:00 UTC · Worker assignments.** Disposable SQLite and PostgreSQL replays preserved both complete worker layouts and review links across upgrade, rollback, retry and fallback. The portal now accepts the verified 15-field predecessor during explicit upgrade preflight. Ordinary validation stays strict. Hosted checks and independent review are pending. See [worker migration guidance](operators/DATABASE-MIGRATIONS.md#preserve-worker-assignments).
+
 ### Downstream actions
 
 - **December 15, 00:00–06:00 UTC · SQLite portal validation.** After updating the release tools, operators of revision-socket slots without server TOML can [check the existing ledger](operators/DATABASE-MIGRATIONS.md#check-a-sqlite-portal-reader-without-server-toml) with the slot interpreter. Verify the recorded revision before any separately approved upgrade. Startup and reporting settings stay unchanged.

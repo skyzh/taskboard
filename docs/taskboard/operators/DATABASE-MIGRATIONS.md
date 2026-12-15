@@ -23,6 +23,22 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve worker assignments
+
+Fresh service databases install `worker_runs` after `tasks` and before
+`peer_asks`. Both complete column orders are supported. Revision 0016
+continues to own the `worker_runs_task` index.
+
+Ordinary startup and validation require all 21 fields. For a verified
+15-field table, rehearse an explicit upgrade on a disposable copy. Check
+the target revision and fallback first because other migrations may run.
+The portal checks the historical layout and board bindings before taking
+the upgrade lock. The upgrade appends six nullable metadata fields.
+Snapshot import also accepts this layout and copies the fields by name.
+Compare worker IDs, task links, reports and peer review references before
+and after migration. Verify the next generated ID on the copy. Restore a
+verified backup for a missing table, partial metadata or damaged keys.
+
 ## Preserve ticket checklists
 
 Fresh service databases install `task_steps` inside the migration transaction.

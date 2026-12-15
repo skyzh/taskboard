@@ -26,7 +26,7 @@ from taskboard_server.migrate import (
     AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, PROFILE_BASELINE, RELATIONSHIP_KINDS,
     BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, RELEASE_WATCHES, EVENTS_TASK, REPORT_INDEXES, REVIEW_RECIPIENT, WATCHED_FYI, migrate, migrate_extension,
 )
-from taskboard_server.migrations import checklist
+from taskboard_server.migrations import checklist, worker_runs
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
 
@@ -2147,6 +2147,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             connection.exec_driver_sql(CREATE_SETTINGS)
             connection.exec_driver_sql("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, dri TEXT, brief TEXT)")
             connection.exec_driver_sql(checklist.CREATE)
+            connection.exec_driver_sql(worker_runs.CREATE)
             connection.exec_driver_sql("""
                 CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, action TEXT, actor TEXT,
                                      at TEXT, state TEXT, note TEXT, waiting_on TEXT, links TEXT, context TEXT)
@@ -2335,6 +2336,54 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 prepare.assert_not_called()
                 self.assertFalse(inspect(self.engine).has_table("task_steps"))
 
+    def test_worker_damage_stops_before_startup_or_import_even_without_reviews(self):
+        import tasks_storage_import
+
+        self.board.app(portal_reader=True)
+        for ddl in (None, worker_runs.CREATE.replace(" PRIMARY KEY", ""),
+                    worker_runs.CREATE.replace(" REFERENCES tasks (id)", ""),
+                    worker_runs.CREATE.replace("model TEXT,", "model INTEGER,"),
+                    worker_runs.definition(worker_runs.LEGACY + worker_runs.METADATA[:1])):
+            with self.subTest(ddl=ddl), self.engine.begin() as connection:
+                connection.exec_driver_sql("DROP TABLE IF EXISTS worker_runs")
+                if ddl:
+                    connection.exec_driver_sql(ddl)
+            with patch.object(migrations, "bootstrap_writer") as writer:
+                for options in ({}, {"schema_startup": "validate-only"}, {"schema_operation": "upgrade"}):
+                    self.board.provider = fixture.FixtureRaft()
+                    with self.assertRaisesRegex(ValueError, "worker_runs"):
+                        self.board.app(portal_reader=True, **options)
+                writer.assert_not_called()
+            with patch.object(tasks_storage_import, "prepare_postgres") as destination:
+                with self.assertRaisesRegex(ValueError, "worker_runs"):
+                    tasks_storage_import.import_snapshot(self.board.database, "unused")
+                destination.assert_not_called()
+
+    def test_worker_metadata_requires_explicit_upgrade_and_rolls_back(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        restart()
+        with self.engine.begin() as connection:
+            for field in worker_runs.METADATA:
+                connection.exec_driver_sql(f"ALTER TABLE worker_runs DROP COLUMN {field.split()[0]}")
+        with self.assertRaisesRegex(ValueError, "Legacy worker_runs"):
+            restart()
+        install = worker_runs.install
+
+        def abort(connection, width):
+            install(connection, width)
+            raise RuntimeError("after worker installation")
+
+        with patch.object(worker_runs, "install", abort), self.assertRaisesRegex(RuntimeError, "after worker"):
+            restart(schema_operation="upgrade")
+        self.assertEqual(len(inspect(self.engine).get_columns("worker_runs")), 15)
+        restart(schema_operation="upgrade")
+        restart(schema_startup="validate-only")
+        names = [column["name"] for column in inspect(self.engine).get_columns("worker_runs")]
+        self.assertEqual(names, [field.split()[0] for field in worker_runs.LEGACY + worker_runs.METADATA])
+
     def test_missing_checklist_stops_startup_and_import_before_preparation(self):
         import tasks_storage_import
 
@@ -2493,6 +2542,62 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             self.assertEqual(run("upgrade")["applied_revision"], RELEASE_WATCHES)
             self.assertEqual(run("check")["recorded_revision"], RELEASE_WATCHES)
             self.assertTrue(inspect(self.engine).has_table("github_release_watches"))
+
+    def test_portal_upgrade_checks_legacy_workers_before_preparation(self):
+        url = "https://example.test/tasks"
+        tasks_service.prepare(self.board.database, url + "/", None, initial_project=("T", "Fixture"))
+        args = ["--db", str(self.board.database), "--portal-reader"]
+        environment = {"TASKS_PUBLIC_URL": url, "TASKS_PORTAL_UPSTREAM_TOKEN": fixture.PORTAL_FIXTURE}
+        insert = """
+            INSERT INTO worker_runs (task_id, worker, role, brief, effort, status, assigned_at)
+            VALUES (1, 'Sam', 'review', 'Check', 'high', 'assigned', '2026-01-01')
+        """
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("INSERT INTO tasks(id, title, dri, brief) VALUES (1, 'Keep', 'Avery', 'Check')")
+            connection.exec_driver_sql(insert)
+            connection.exec_driver_sql("""
+                INSERT INTO peer_asks (task_id, source_task_id, requester, recipient, review_run_id)
+                VALUES (1, 1, 'Avery', 'Sam', 1)
+            """)
+
+        def reject(operation, message):
+            with patch.object(tasks_service, "prepare", side_effect=AssertionError), redirect_stderr(StringIO()) as errors:
+                with self.assertRaises(SystemExit):
+                    migrations.main([*args, operation])
+                self.assertIn(message, errors.getvalue())
+
+        install = worker_runs.install
+
+        def abort(connection, width):
+            install(connection, width)
+            raise RuntimeError("after worker installation")
+
+        with patch.dict(os.environ, environment, clear=True), redirect_stdout(StringIO()):
+            for combined in (False, True):
+                with self.subTest(combined=combined):
+                    with self.engine.begin() as connection:
+                        for field in worker_runs.METADATA:
+                            connection.exec_driver_sql(f"ALTER TABLE worker_runs DROP COLUMN {field.split()[0]}")
+                        if combined:
+                            connection.exec_driver_sql("DROP TABLE task_steps")
+                            connection.exec_driver_sql(checklist.CORE)
+                    reject("check", checklist.LEGACY if combined else "Legacy worker_runs")
+                    with patch.dict(os.environ, TASKS_PUBLIC_URL="https://wrong.test/tasks"):
+                        reject("upgrade", "live_url")
+                    with patch.object(worker_runs, "install", abort), redirect_stderr(StringIO()) as errors:
+                        with self.assertRaises(SystemExit):
+                            migrations.main([*args, "upgrade"])
+                        self.assertIn("after worker installation", errors.getvalue())
+                    self.assertEqual(len(inspect(self.engine).get_columns("worker_runs")), 15)
+                    self.assertEqual(migrations.main([*args, "upgrade"]), 0)
+                    self.assertEqual(migrations.main([*args, "check"]), 0)
+                    with self.engine.connect() as connection:
+                        self.assertEqual(connection.exec_driver_sql("SELECT review_run_id FROM peer_asks").all(), [(1,)])
+                        self.assertEqual(connection.exec_driver_sql("SELECT id, model FROM worker_runs").all(), [(1, None)])
+            with self.engine.begin() as connection:
+                self.assertEqual(connection.exec_driver_sql(insert + " RETURNING id").scalar(), 2)
+                connection.exec_driver_sql("ALTER TABLE worker_runs DROP COLUMN model")
+            reject("upgrade", worker_runs.INVALID)
 
     def test_portal_upgrade_validates_historical_checklists_before_writing(self):
         url = "https://example.test/tasks"
