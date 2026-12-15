@@ -50,7 +50,7 @@ class RaftActionRoutesTest(unittest.TestCase):
         self.assertEqual(manifest["context_check"], {"url": f"{ORIGIN}{ACTIONS}/context", "method": "GET"})
         self.assertNotIn("docs_url", manifest)
         expected = {
-            "context": ("GET", "", ""),
+            "context": ("GET", "", "cli_version"),
             "project-resources": ("GET", "project", ""),
             "resource-history": ("GET", "project key", "before limit"),
             "define-resource": ("POST", "project key title conditions max_minutes", "capacity per_dri_cap release_policy"),

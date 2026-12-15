@@ -83,7 +83,8 @@ class _Action:
 
 
 _ACTIONS = {
-    "context": _Action("GET", "Identify your signed-in Raft principal and board profile."),
+    "context": _Action("GET", "Identify your signed-in Raft principal and board profile.",
+                       optional={"cli_version": "CLI checkout commit for an advisory version warning."}),
     "project-resources": _Action("GET", "Read project resources and their current claims.", {"project": "Project prefix."}),
     "resource-history": _Action("GET", "Read one project's exact resource history.", {
         "project": "Project prefix.", "key": "Resource key.",

@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 from taskboard_client.references import DEFAULT, MAX_ID, identifier
-from taskboard_client.wake_text import KEEP_EXPLORING_CUE, RECHECK_INBOX, TICKET_OUTCOME, outcome_prompt, ticket_document
+from tasks_goals import KEEP_EXPLORING_CUE
+from taskboard_client.wake_text import RECHECK_INBOX, TICKET_OUTCOME, outcome_prompt, ticket_document
 
 
 _ENDPOINT = "https://api.raft.build/api/oauth/agent-events"

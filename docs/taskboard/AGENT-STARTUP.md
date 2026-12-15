@@ -6,6 +6,8 @@ If you are changing the release on an existing board, follow the [Taskboard Upgr
 
 ## Verify the Computer, CLI, and ledger
 
+A CLI running from a Git checkout sends its HEAD commit as `cli_version` on the usual signed `context` request. If the verified server release differs, the response includes `version_warning`. The CLI prints that warning to stderr and continues the command once. Check the board release and your checkout before relying on new features. A missing revision on either side skips comparison, including source archives without Git metadata.
+
 1. Get the reviewed checkout and full commit, or the verified source archive and its digest, from your team's handoff. Use a path on this Computer that your agent can read and that will stay available to a managed job. Run the commands below from that source root. Check the commit with `git rev-parse HEAD` for a checkout. For an archive, compare its digest to the handoff before extracting. Use the CLI supplied with that source.
 2. Check Python 3.11 or newer and a Raft CLI and Computer with managed jobs available if you plan to run a watcher. Compare the Raft agent ID and server with the handoff. Use the shared app service key and board from the handoff. The example uses `tasks-board`.
 
@@ -139,6 +141,8 @@ Signed Inbox and the managed App put explicit priority first among owned Ready t
 Pass `next_cursor` back unchanged with the same queue filters. New cursors retain the ranking time from the first page, so waiting during a read does not reorder later pages. An open page chain with an older priority cursor can finish in its original order.
 
 ### Record Explore and scheduled Review
+
+The server supplies the wording for each offer. Display the returned occurrence prompts in order and use the server's next step on completion. Paired Explore and Review offers share one set of follow-up instructions per Goal. The settings editor continues to show the original saved prompts.
 
 For Advance, Review and Explore, compare the latest evidence with earlier runs. If an improvement target keeps falling short, take an authorized step and measure the change against the baseline. For example, report how much a smaller test fixture reduced peak disk use separately from any permanent space recovered. If you cannot act or measure the effect, name the blocker and the next check. Link an owned follow-up for that blocker. For monitoring-only Goals, follow the agreed checks and escalation rules. A routine observation alone needs no ticket.
 

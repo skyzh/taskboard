@@ -83,7 +83,7 @@ import tasks_provider_collection as provider_collection
 import tasks_ring1 as ring1
 import tasks_peer_asks as peer_asks
 import tasks_postboards as postboards
-from tasks_release_info import release_info
+from tasks_release_info import cli_version_notice, release_info
 import tasks_recurring
 import tasks_review_clock_handoff as review_clock_handoff
 import tasks_releases as releases
@@ -110,7 +110,7 @@ from tasks_ui_routes import BoardPage, board_return_allowed
 
 
 from taskboard_client.connection import exact_person_id
-from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
+from taskboard_client.wake_text import INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
 from taskboard_server.migrations import checklist, notification_preferences
@@ -7961,9 +7961,8 @@ def create_app(
                 occurrence["goal_explore_prompt"] = agent_guidance.project_prompt(
                     connection, scope, tasks_guidance.GOAL_EXPLORE, legacy_key=legacy_key if standing_override else None,
                 )
-            prompt = occurrence[f"goal_{occurrence['kind']}_prompt"]
-            occurrence["goal_follow_up_guidance"] = tasks_guidance.missing_goal_guidance(prompt)
             items.append(occurrence)
+        tasks_guidance.compose_occurrence_prompts(items)
         return items
 
     def inbox_goals_lead(connection, owner, project, work):
@@ -8079,7 +8078,7 @@ def create_app(
                     result["standing_goal_guidance"] = goals.occurrence_guidance(goal_context, occurrences)
             if runs := board.actionable_goal_runs(owner, project=project, at=now):
                 result["goal_runs"] = [present_typed_goal_run(connection, owner, run) for run in runs]
-                result["goal_follow_up_guidance"] = tasks_guidance.GOAL_OUTCOME_GUIDANCE
+                result["goal_follow_up_guidance"] = goals.GOAL_OUTCOME_GUIDANCE
             if actor["kind"] == "agent":
                 result["inbox_follow_up"] = inbox_follow_up(connection, project, items[0] if items else None, standing, owner)
                 result.update(offered_work_prompt(connection, items[0] if items else None))
@@ -10649,7 +10648,7 @@ def create_app(
 
     def typed_goal_run_instruction(run):
         action = "complete-goal-run" if run.get("started_at") else "start-goal-run"
-        assessment = f"{GOAL_REVIEW_ASSESSMENT} " if run["action"] == "review" else ""
+        assessment = f"{goals.GOAL_REVIEW_ASSESSMENT} " if run["action"] == "review" else ""
         advance = ("Advance the Goal as part of this Review and record that work in the same outcome. "
                    if run.get("includes_advance") else "")
         progress = f"{run['review_progress']['message']} " if run.get("review_progress") else ""
@@ -10871,6 +10870,7 @@ def create_app(
             return project_directory(actor)
         if name == "context":
             context = {
+                **cli_version_notice(release_source, data.get("cli_version")),
                 "actor": actor_profile(actor), "board": base + "/",
                 "action_manifest": base + ACTION_MANIFEST_PATH,
                 "parking_protocol": ledger.PARKING_PROTOCOL_VERSION,
@@ -12216,6 +12216,7 @@ def create_app(
                         "actor": actor_profile(g.actor), "board": base + "/", "project": project,
                         "default_project": project, "actions": granted,
                         "authentication": "external-agent",
+                        **cli_version_notice(release_source, data.get("cli_version")),
                         **({"transitions": list(ledger.PROJECT_WRITER_TRANSITIONS)} if linked_team else {}),
                         **({"repository": github_wait_watcher.scope_repository(db(), project, grant["principal"],
                                                                                project_extensions)}

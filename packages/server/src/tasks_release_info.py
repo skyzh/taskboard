@@ -27,3 +27,15 @@ def release_info(source):
     except (OSError, KeyError, TypeError, ValueError):
         return unknown
     return data
+
+
+def cli_version_notice(source, revision):
+    if not revision or not GIT_COMMIT.fullmatch(revision):
+        return {}
+    server = release_info(source)["commit"]
+    if not server or revision == server:
+        return {}
+    return {"version_warning": (
+        f"Warning: Taskboard CLI version {revision[:12]} differs from server {server[:12]}. "
+        "Check the deployed revision if commands or guidance differ."
+    )}
