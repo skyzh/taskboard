@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef } from 'react'
+import { dropdownSearch } from './dropdownSearch.js'
 
 export function useDropdownPosition() {
   const popupId = useId()
@@ -50,7 +51,7 @@ export function useDropdownPosition() {
 export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder }) {
   const { popupId, trigger, popup, positionPopup } = useDropdownPosition()
 
-  const search = useRef({ text: '', at: 0 })
+  const search = useRef(null)
   // Keep the searchable name independent of optional content such as avatar initials.
   const selected = options?.find(([id]) => id === value)
   const name = selected?.[1] ?? placeholder
@@ -63,18 +64,18 @@ export default function Dropdown({ label, summary, children, options, value, onC
 
   function navigate(event) {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
-    const typing = options && event.key.length === 1 && event.key !== ' ' &&
+    const typing = options && event.key.length === 1 &&
       !event.ctrlKey && !event.metaKey && !event.altKey
     if (!typing && !keys.includes(event.key)) return
+    const nextSearch = typing ? dropdownSearch(options, search.current, event.key, Date.now()) : null
+    search.current = nextSearch
+    if (typing && !nextSearch) return
     event.preventDefault()
     const panel = popup.current
     if (!panel.matches(':popover-open')) panel.showPopover()
     const choices = [...panel.querySelectorAll('button:enabled, input:enabled')]
-    if (typing) {
-      const at = Date.now()
-      const text = (at - search.current.at < 750 ? search.current.text : '') + event.key.toLowerCase()
-      search.current = { text, at }
-      choices[options.findIndex(([, label]) => label.toLowerCase().startsWith(text))]?.focus()
+    if (nextSearch) {
+      choices[nextSearch.index]?.focus()
       return
     }
     const index = choices.indexOf(event.target)
@@ -90,7 +91,10 @@ export default function Dropdown({ label, summary, children, options, value, onC
       {options ? selected?.[2] ?? name : <>{label} · {summary}</>}
     </button>
     <fieldset ref={popup} id={popupId} popover="auto" className="queue-status-popup"
-      onBeforeToggle={event => { if (event.newState === 'open') positionPopup() }}
+      onBeforeToggle={event => {
+        if (event.newState === 'open') positionPopup()
+        else search.current = null
+      }}
       onKeyDown={navigate}>
       <legend className="visually-hidden">{label}</legend>
       {options ? options.map(([id, name, content]) => (
