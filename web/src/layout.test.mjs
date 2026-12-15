@@ -159,7 +159,7 @@ test('Reports keeps one Project control and stacks task jumps after the report t
   }
 })
 
-test('Needs you stays on Reports and is not requested on either Tasks route or ticket detail', () => {
+test('Needs you appears on Reports including Tasks and stays off the board and ticket detail', () => {
   const reads = []
   const signed = {
     readResource(path) {
@@ -173,9 +173,11 @@ test('Needs you stays on Reports and is not requested on either Tasks route or t
       return { data: { items: [{ id: 'request:1', kind: 'request', ticket: 'T-1', title: 'Choose the format' }] } }
     },
   }
-  assert.match(render('#reports?view=home&project=T', signed), /Choose the format/)
+  for (const route of ['#reports?view=home&project=T', '#team-overview?project=T', '#reports?view=tasks']) {
+    assert.match(render(route, signed), /Choose the format/, route)
+  }
   reads.length = 0
-  for (const route of ['#team-overview?project=T', '#reports?view=tasks', '#board', '#task-T-1']) {
+  for (const route of ['#board', '#task-T-1']) {
     assert.doesNotMatch(render(route, signed), /Choose the format|report-question-title/, route)
   }
   assert.deepEqual(reads, [])
