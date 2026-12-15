@@ -13,8 +13,10 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from legacy_parking import seed_legacy_park
 from signal_ledger import add_ticket, fixture_ledger, transition
-from tasks_core import event_context, get_task
+from tasks_core import defer_time, event_context, get_task
+from tasks_storage import write
 
 
 BOARD = "https://tasks.example.test/tasks"
@@ -146,9 +148,11 @@ class ReadySignalTest(unittest.TestCase):
         transition(self.db, "remind", 2, "Defer.", defer_until="2098-12-31T15:00:00-08:00")
         transition(self.db, "remind", 2, "Defer.", defer_until="2098-12-31T16:00:00-08:00")
         transition(self.db, "park", 3, "Revisit.", review_after="2098-12-31")
-        transition(self.db, "park", 4, "Wait for a sample.", defer_until="2099-01-01T00:00Z",
-                   review_on="T-1", review_criteria="Check the sample against the backlog.")
+        with write(self.db):
+            seed_legacy_park(self.db, "T-4", "T-1", "Wait for a sample.", "Check the sample against the backlog.",
+                             **defer_time("2099-01-01T00:00Z"))
         transition(self.db, "remind", 4, "Clear.")
+        self.assertEqual(event_context(get_task(self.db, 4))["readiness"]["source_key"], "T-1")
         self.assertEqual(event_context(get_task(self.db, 2))["defer_at"], "2098-12-31T16:00:00-08:00")
         self.assertEqual(self.read_signal("scan")["queued"], [])
         self.tick("2098-12-31T23:59:59Z")

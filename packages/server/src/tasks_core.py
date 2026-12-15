@@ -990,19 +990,28 @@ def wait_prerequisite_context(db, source, reference):
     return {"prerequisite_ticket": target["id"]}
 
 
-def done_wait_activity_guidance(db, blocker):
-    if blocker["state"] == "done":
+def completion_link_advisory(db, target, *, include_dated=False):
+    if target["state"] == "done":
         return None
-    number = blocker["id"]
-    if task_goal_kind(db, number):
-        description = "an open Goal"
-    elif (tasks_storage.has_table(db, "recurring_review_tickets")
-          and has_live_ticket_recurrence(db, number)):
-        description = "a recurring ticket with a saved schedule"
+    number = target["id"]
+    goal = task_goal_kind(db, number)
+    if goal == "standing":
+        description = "a standing Goal"
+    elif goal:
+        return f"{projects.row_reference(target)} is an open Goal." if include_dated else None
+    elif tasks_storage.has_table(db, "recurring_review_tickets") and has_live_ticket_recurrence(db, number):
+        description = "a recurring ticket"
     else:
         return None
-    return (f"{projects.row_reference(blocker)} is {description}. "
-            "Use a watched ticket activity condition to wait for a specific result.")
+    return (f"{projects.row_reference(target)} is {description}. "
+            "Finishing a run leaves it open. Link to a milestone ticket that can reach Done instead.")
+
+
+def done_wait_activity_guidance(db, blocker):
+    # The existing Done wait guard also covers open dated Goals.
+    if message := completion_link_advisory(db, blocker, include_dated=True):
+        return f"{message} Use a watched ticket activity condition to wait for a specific result."
+    return None
 
 
 def wait_details(db, task, args):
@@ -1064,6 +1073,7 @@ def wait_details(db, task, args):
             if not force_reason:
                 raise TransitionConfirmationRequired(guidance)
             context["wait_override_reason"] = force_reason
+            args.completion_link_advisory = completion_link_advisory(db, blocker)
     elif args.automation:
         return args.on, {"wait_kind": "automation"}
     else:
@@ -1574,11 +1584,18 @@ def change_task(db, args, links, *, automation=None):
             links = json.loads(activity_deletions.redact_handoff(db, task)["current_links"])
         if not context:
             context.update((field, current[field]) for field in PARKED_REMINDER_FIELDS if field in current)
+        if review_source and not goal_kind:
+            raise ValueError(
+                "Use Waiting for a ticket dependency. Park needs a time. "
+                "Use wait --blocked-by for completion, then reassess when the ticket returns to Ready."
+            )
         registration = reviewed_registration or readiness.register(
             db, task, review_source, review_criteria, force_text=getattr(args, "force_text", False),
         ) or current.get("readiness")
         if registration is not None:
             context["readiness"] = registration
+        if review_source:
+            args.completion_link_advisory = completion_link_advisory(db, get_task(db, registration["source_id"]))
         if reviewed_event is not None:
             context["reviewed_readiness_event"] = reviewed_event
         if feature_deferred:
@@ -1648,7 +1665,7 @@ def change_task(db, args, links, *, automation=None):
                         raise ParkAdvisoryConfirmationRequired(suggested)
         if (not goal_kind and not manages_backlog and not context.get("review_after") and not context.get("defer_until")
                 and not readiness.registered(db, task, context.get("readiness"))):
-            raise ValueError("Choose an exact future time or dependency review to park this ticket. Use Waiting on for a blocker.")
+            raise ValueError("Choose a future time to park this ticket. Use Waiting on for a blocker.")
     if args.command == "redirect-decision" and not human_wait:
         request = activity_deletions.redact_handoff(db, task)
         note = request["note"]

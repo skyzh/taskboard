@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 from PIL import Image
+from legacy_parking import seed_legacy_park
 from taskboard_cli import main as tasks_main
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
@@ -328,9 +329,8 @@ def replay_ticket_recurrence(test, fixture, app, open_board):
         "project": "COURSE", "title": "Check dependent sample", "step": "Wait for sample.",
     })["receipt"].split()[0]
     dependent_path = f"/api/v1/tasks/{dependent}"
-    fixture.call(owner, dependent_path + "/parking", method="POST", json={
-        "note": "Wait for the earlier sample.", "review_on": ticket, "review_criteria": "Wait for its outcome.",
-    })
+    with open_board() as db, write(db):
+        seed_legacy_park(db, dependent, ticket, "Wait for the earlier sample.", "Wait for its outcome.")
     before = fixture.call(owner, dependent_path).json
     test.assertNotIn("can_enable_recurrence", before)
     fixture.call(owner, dependent_path + "/recurrence", method="POST", json=enabled, status=409)

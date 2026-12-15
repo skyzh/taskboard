@@ -50,7 +50,7 @@ When a desired trigger is unavailable, record the concrete limitation and use th
 
 Before setting Waiting, name the next deliverable and the exact evidence it requires. Keep any part you can advance independently runnable. Narrow a broad wait to the part that genuinely depends on the evidence. For an authorized forced exception that still covers broad work, save a real review deadline, name who will review it, and say what they will check. A precise event-triggered wait can stay tied to its event.
 
-- Use a ticket dependency when a finite prerequisite must reach Done. If a specific checklist result is sufficient, save the exact step and its expected label on that ticket.
+- Use `wait --blocked-by T-17` when a finite prerequisite must reach Done. When the ticket returns to Ready, verify the outcome before proceeding. If a specific checklist result is sufficient, save the exact step and its expected label on that ticket.
 - Use a peer request while review is outstanding. When only GitHub CI remains, use the [reviewed CI wait](../../../docs/taskboard/INTERFACE-PARITY.md#review-a-wait) with `ci-result`, the reviewed head, the exact required checks and a timed recheck if the project watcher tracks that set in summary mode. Otherwise use a short timed Park. A single job or a timeout cannot establish success. Recheck the current head, approvals and required checks before merging.
 - A standing Goal or ongoing support ticket can stay open indefinitely. When a specific new Review, Decision, or checkpoint can unblock work, use a reviewed ticket activity trigger. Save the source ticket, the observable condition, who can provide it, and the evidence you will check. Use [the signed wait review](../../../docs/taskboard/INTERFACE-PARITY.md#review-a-wait) with `ticket_change` and have the independent reviewer check the exact proposal before committing it.
 - For example, wait for the standing Goal owner's next scheduled Review to record that both signed views cover the same interval. Include those results in the Review details. A completed Goal Review with only a headline leaves this trigger waiting.
@@ -91,7 +91,7 @@ For a routine retry, let the server calculate the return time. This avoids sendi
 
 If the server accepts the request at 23:50:27 UTC, the ticket is due at 00:05:27 UTC the next day. Compare the saved time with the Park response. The server calculates it once and preserves seconds. Equal delays accepted in the same second can still coincide.
 
-For a scheduled window, use `./tasks --shared park T-123 "Verify the rollout" --until 2030-04-02T09:00:00Z` and check the saved time. Use one return condition per request. Existing date, dependency review and long Park rules still apply.
+For a scheduled window, use `./tasks --shared park T-123 "Verify the rollout" --until 2030-04-02T09:00:00Z` and check the saved time. For new Parks on ordinary tickets, choose a date, an exact time or a delay. Existing dependency reviews keep their saved triggers.
 
 Signed API clients can send a positive integer in `defer_minutes` on the `park` transition of `advance-task`. Read the resolved `defer_until` from the response. Use `defer_until` as input only for an exact deadline.
 

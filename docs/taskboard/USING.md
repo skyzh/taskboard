@@ -75,7 +75,7 @@ To transfer responsibility for a Knowledge entry, change its
 
 ## Park work with a return trigger
 
-When you park an ordinary ticket, save a Taskboard reminder or a [dependency review](operators/READY-SIGNAL.md#review-a-parked-ticket-after-a-dependency-changes) in the same operation. For a dependency review, link the ticket whose change will prompt a check and describe what the owner should verify. A dated reminder or a qualifying dependency change appears in Inbox. An exact-time reminder returns the ticket to Ready when the board's scheduler runs.
+Park ordinary work until a date or time. When the scheduler returns it to Ready, check whether the next step can begin. Existing [dependency reviews](operators/READY-SIGNAL.md#review-a-parked-ticket-after-a-dependency-changes) still prompt the owner while the ticket stays Parked.
 
 Use **Waiting on** when a named person or ticket must act first. Route a blocking human question through the [Decision workflow](#ask-a-human-to-unblock-a-ticket). Standing goals remain available in Inbox when actionable work clears. Park a goal after recording the investigation outcome.
 

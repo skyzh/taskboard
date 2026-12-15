@@ -112,7 +112,7 @@ class IdleOfferTest(test_tasks_service.BackendTestCase):
         self.service.allow_long_parks("T")
         self.advance(self.avery, scheduled, "remind", defer_until="2099-11-23T09:00:00-08:00")
         parked = self.add(self.avery, "Evaluate an optional sample")
-        self.advance(self.avery, parked, "park", review_on=blocker, review_criteria="Review the optional sample.")
+        self.advance(self.avery, parked, "park", defer_until="2099-11-24T09:00:00-08:00")
         done = self.add(self.avery, "Check the final sample")
         self.advance(self.avery, done, "start")
         self.advance(self.avery, done, "done")
