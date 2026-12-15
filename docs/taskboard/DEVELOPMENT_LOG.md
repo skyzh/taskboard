@@ -29,7 +29,7 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Reports blockers
 
-- **December 15, 06:00–12:00 UTC · Reports.** Choose Impact map or Wait time in Settings → Appearance → Blockers view. Compare affected tickets with those ready on completion, or see when each wait started and when the ticket last changed. The browser remembers the choice.
+- **December 15, 06:00–12:00 UTC · Reports.** Choose Impact map or Wait time in Settings → Appearance → Blockers view. Compare affected tickets with those ready on completion, or see when each wait started and when the ticket last changed. The browser remembers the choice. With Sort by Attention, each group shows affected tickets, overdue reviews and the longest current wait. Planned holds rank last.
 
 ### Worker ledger migration
 
