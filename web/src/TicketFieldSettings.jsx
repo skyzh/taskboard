@@ -2,7 +2,11 @@ import React, { useState } from 'react'
 import { request, useResource } from './data.js'
 import { ResourceStatus } from './shared.jsx'
 
-const types = { duration: 'Duration', money: 'Money', decimal: 'Decimal', text: 'Text' }
+const types = { duration: 'Duration', money: 'Money', decimal: 'Decimal', text: 'Text', choice: 'Choice' }
+
+function choiceLabels(text) {
+  return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+}
 
 function DefinitionForm({ field, saving, onSave, onRemove }) {
   const [kind, setKind] = useState(field?.kind || 'duration')
@@ -13,6 +17,9 @@ function DefinitionForm({ field, saving, onSave, onRemove }) {
     const values = new FormData(event.currentTarget)
     const definition = { key: values.get('fieldKey'), kind, label: values.get('label'), prompt: values.get('prompt') }
     if (kind === 'duration' && values.get('workerSource')) definition.source = 'recorded_workers'
+    if (kind === 'choice') {
+      definition.choices = choiceLabels(values.get('choices'))
+    }
     onSave(definition)
   }
 
@@ -29,6 +36,18 @@ function DefinitionForm({ field, saving, onSave, onRemove }) {
           {Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
+      {kind === 'choice' && <label>Choices, one per line
+        <textarea name="choices" rows={4} disabled={saving} required
+          defaultValue={field?.choices?.join('\n') || ''}
+          placeholder={'Human request\nAgent follow-up\nAgent initiative'}
+          onChange={event => {
+            const choices = choiceLabels(event.target.value)
+            event.target.setCustomValidity(!choices.length || choices.length > 12 || choices.some(label => [...label].length > 64)
+              ? 'Enter 1 to 12 choices with up to 64 characters each.'
+              : new Set(choices).size !== choices.length ? 'Use each choice only once.' : '')
+          }} />
+        <small>Enter 1 to 12 distinct choices, up to 64 characters each. Use the field key origin to remind agents to choose a source when filing tickets.</small>
+      </label>}
       {kind === 'duration' && <label>
         <span><input name="workerSource" type="checkbox" disabled={saving}
           defaultChecked={field?.source === 'recorded_workers'} /> Use recorded worker time when available</span>
