@@ -101,3 +101,19 @@ test('telemetry failure stops the trace without retry or error propagation', asy
   t.mock.timers.tick(300)
   assert.equal(calls.length, 1)
 })
+
+test('history refits record visibility changes once within the same refresh', t => {
+  const calls = setup(t)
+  const trace = createOngoingTrace(config())
+  const history = { kind: 'history', item: { id: 20 } }
+  const ready = { kind: 'task', item: { id: 10 } }
+  trace.commit(1, filters, [ready])
+  for (const rows of [[ready], [history, ready], [history, ready], [ready]]) {
+    trace.commit(1, filters, rows, true)
+  }
+  t.mock.timers.tick(300)
+  const { events } = JSON.parse(calls[0].body)
+  assert.deepEqual(events.map(e => e.visible), [[1], [2, 1], [1]])
+  assert.deepEqual(events[1].added, [2])
+  assert.deepEqual(events[2].removed, [2])
+})
