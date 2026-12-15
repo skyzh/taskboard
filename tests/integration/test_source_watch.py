@@ -165,6 +165,18 @@ class SourceWatchTest(fixtures.BackendTestCase):
         self.assertEqual(self.current(second)["state"], "ready")
         self.assertEqual(self.current()["event_id"], passive)
 
+    def test_downstream_registration_preserves_json_types(self):
+        url = "https://builds.example.test/runs/17"
+        with patch.dict(tasks_source_adapters.ADAPTERS, {"builds": (lambda url, criteria: None, decode_build)}):
+            def register(value):
+                return self.link(self.owner, url=url, watch={"event": "finished", "filter": value})["source_watch"]
+
+            first = register(True)
+            second = register(1)
+            self.assertNotEqual(first["generation"], second["generation"])
+            self.assertIs(type(second["criteria"]["filter"]), int)
+            self.assertEqual(register(1)["generation"], second["generation"])
+
     def watch_build(self):
         self.url = "https://builds.example.test/runs/17"
         self.provider = "Builds"

@@ -14,6 +14,11 @@ from tasks_guidance import set_project_value
 from taskboard_server import watcher_identity, watcher_config
 
 
+def same_json(left, right):
+    # Python equality treats True and 1 as interchangeable. Watch criteria do not.
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
 def key(number, url):
     return f"source-watch:{number}:{sha256(url.encode()).hexdigest()}"
 
@@ -60,7 +65,7 @@ def save(db, task, args, link):
     storage = key(task["id"], url)
     saved = setting(db, storage)
     definition = dict(rule, project=project, owner=args.by, criteria=args.watch)
-    if not saved or definition != {k: v for k, v in saved.items() if k != "generation"}:
+    if not saved or not same_json(definition, {k: v for k, v in saved.items() if k != "generation"}):
         remove(db, task, url)
         generation = ledger.record(db, task["id"], "log", args.by, task["state"],
                                    "Registered a source watch.", None, [],
@@ -113,7 +118,7 @@ def release(db, task, target, event, event_id, at, metadata):
         return 0
     if target["provider"] != "github":
         if (metadata.get("provider") != target["provider"]
-                or json.dumps(target["criteria"], sort_keys=True) != json.dumps(metadata.get("criteria"), sort_keys=True)):
+                or not same_json(target["criteria"], metadata.get("criteria"))):
             return 0
     elif "state" in target and target["state"] != metadata.get("state"):
         return 0
