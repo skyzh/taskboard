@@ -1,7 +1,7 @@
 """Exercise the supported Taskboard migration against populated ledgers."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
@@ -80,6 +80,87 @@ def replay_settings_bootstrap(test, engine, prepare):
         connection.exec_driver_sql("ALTER TABLE saved_settings RENAME TO board_settings")
     prepare()
     test.assertEqual(snapshot(), original)
+
+
+def check_reference_keys(test, engine, restart, operator):
+    postgres = engine.dialect.name == "postgresql"
+
+    def snapshot():
+        with engine.connect() as connection:
+            catalog = """
+                SELECT indexname, indexdef FROM pg_indexes
+                WHERE schemaname = current_schema() AND tablename = 'task_references'
+                UNION ALL
+                SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+                WHERE conrelid = 'task_references'::regclass ORDER BY 1, 2
+            """ if postgres else """
+                SELECT name, sql FROM sqlite_schema WHERE tbl_name = 'task_references' ORDER BY name
+            """
+            return (
+                connection.exec_driver_sql(catalog).all(),
+                connection.exec_driver_sql("SELECT * FROM task_references ORDER BY task_id, url").all(),
+                connection.exec_driver_sql("SELECT * FROM task_link_exclusions ORDER BY task_id, kind, target").all(),
+                connection.exec_driver_sql("SELECT * FROM events ORDER BY id").all(),
+                connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
+            )
+
+    def refused():
+        before = snapshot()
+        for policy in ("validate-only", "auto"):
+            with test.assertRaisesRegex(ValueError, "task_references.*url.*label"):
+                restart(schema_startup=policy)
+            test.assertEqual(snapshot(), before)
+        for action in ("check", "upgrade"):
+            operator(action, ready=False)
+            test.assertEqual(snapshot(), before)
+
+    @contextmanager
+    def reference_index(definition):
+        with engine.begin() as connection:
+            connection.exec_driver_sql(f"CREATE UNIQUE INDEX custom_reference ON task_references {definition}")
+        try:
+            yield
+        finally:
+            with engine.begin() as connection:
+                connection.exec_driver_sql("DROP INDEX custom_reference")
+
+    conflicts = ["(url, label)", "(label, url)", "(label DESC, url)"]
+    controls = ["(url, label, task_id)", "(url, lower(label))", "(url, label) WHERE icon IS NOT NULL"]
+    if postgres:
+        conflicts.append("(url, label) INCLUDE (icon)")
+        controls.append("(task_id, url) INCLUDE (label)")
+    for key in conflicts:
+        with test.subTest(conflicting_key=key), reference_index(key):
+            refused()
+    for key in controls:
+        with test.subTest(allowed_key=key), reference_index(key):
+            operator("check")
+
+    # SQLite creates an implicit index for a table constraint and cannot add it in place.
+    with engine.begin() as connection:
+        if postgres:
+            connection.exec_driver_sql(
+                "ALTER TABLE task_references ADD CONSTRAINT shared_link UNIQUE (label, url) DEFERRABLE"
+            )
+        else:
+            connection.exec_driver_sql("ALTER TABLE task_references RENAME TO original_references")
+            connection.exec_driver_sql("""
+                CREATE TABLE task_references (
+                    task_id INTEGER NOT NULL REFERENCES tasks(id), url TEXT NOT NULL,
+                    label TEXT NOT NULL, icon TEXT, PRIMARY KEY (task_id, url), UNIQUE (label, url)
+                )
+            """)
+            connection.exec_driver_sql("INSERT INTO task_references SELECT * FROM original_references")
+    with test.subTest(reversed_constraint=True):
+        refused()
+    with engine.begin() as connection:
+        if postgres:
+            connection.exec_driver_sql("ALTER TABLE task_references DROP CONSTRAINT shared_link")
+        else:
+            connection.exec_driver_sql("DROP TABLE task_references")
+            connection.exec_driver_sql("ALTER TABLE original_references RENAME TO task_references")
+    operator("upgrade")
+    operator("check")
 
 
 def replay_validate_only_startup(test, board, restart, engine, *, postgres_dsn=None):
@@ -170,9 +251,12 @@ startup = "validate-only"
             with engine.begin() as connection:
                 connection.exec_driver_sql(f"ALTER TABLE saved_table RENAME TO {table}")
 
-    # Model an older native ledger, with a real persisted reference and no icon column.
     with engine.begin() as connection:
         connection.exec_driver_sql("INSERT INTO task_link_exclusions VALUES (1, 'github', 'example/course#7')")
+    check_reference_keys(test, engine, restart, operator)
+
+    # Model an older native ledger, with a real persisted reference and no icon column.
+    with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE task_references DROP COLUMN icon")
 
     def reference_state(connection):
@@ -254,6 +338,12 @@ startup = "validate-only"
     board.action(owner, "link-reference", {"id": "T-1", "url": source_url, "label": "Original reference", "icon": "slack"})
     sources = board.action(owner, "task", query_string={"id": "T-1"})["sources"]
     test.assertTrue(any(source["url"] == source_url and source["icon"] == "slack" for source in sources))
+
+    board.action(owner, "create-task", {"title": "Reuse the reference", "step": "Check the shared URL."})
+    board.action(owner, "link-reference", {"id": "T-2", "url": source_url, "label": "Original reference", "icon": "github"})
+    for ticket, icon in (("T-1", "slack"), ("T-2", "github")):
+        links = board.action(owner, "task", query_string={"id": ticket})["sources"]
+        test.assertIn((source_url, "Original reference", icon), [(x["url"], x["label"], x["icon"]) for x in links])
 
     with engine.begin() as connection:
         connection.exec_driver_sql("ALTER TABLE board_principals DROP COLUMN role")
