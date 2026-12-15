@@ -1,17 +1,23 @@
 function attention(a, b) {
-  return b.affected_count - a.affected_count
+  return Number(a.planned_hold) - Number(b.planned_hold)
+    || b.affected_count - a.affected_count
     || b.overdue_review_count - a.overdue_review_count
     || b.current_wait_seconds - a.current_wait_seconds
 }
 
 export function orderedBlockers(groups, sort) {
   const byDuration = (a, b) => b[sort] - a[sort]
-  return groups.map(group => ({
+  const ordered = groups.map(group => ({
     ...group,
     tickets: sort === 'attention' ? group.tickets : [...group.tickets].sort(byDuration),
-  })).sort((a, b) => Number(a.planned_hold) - Number(b.planned_hold)
-    || (sort === 'attention' ? 0 : byDuration(a.tickets[0], b.tickets[0]))
-    || attention(a, b))
+  })).sort(attention)
+  // One point plus the number of groups strictly below this one.
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const next = ordered[i + 1]
+    ordered[i].score = next && !attention(ordered[i], next) ? next.score : ordered.length - i
+  }
+  return sort === 'attention' ? ordered : ordered.sort((a, b) =>
+    Number(a.planned_hold) - Number(b.planned_hold) || byDuration(a.tickets[0], b.tickets[0]))
 }
 
 export function elapsed(seconds) {
