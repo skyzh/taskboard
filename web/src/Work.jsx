@@ -1,4 +1,3 @@
-import TicketSources from './TicketSources.jsx'
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
@@ -486,9 +485,14 @@ function ticketProperties({ task, goal, goal_health: goalHealth, recurrence, rec
   ].filter(Boolean)
 }
 
-function TicketReferences({ record, showRelated = true, onSourceChanged }) {
+function TicketReferences({ record, showRelated = true }) {
   return <>
-    <TicketSources record={record} onChanged={onSourceChanged} />
+    {!!record.sources.length && (
+      <details open>
+        <summary>Sources · {record.sources.length}</summary>
+        <EvidenceLinks links={record.sources} label="Sources" ticketSources />
+      </details>
+    )}
     {showRelated && !!record.related_tasks?.length && (
       <section aria-label="Related tasks">
         <h3>Related tasks</h3>
@@ -504,7 +508,7 @@ function TicketReferences({ record, showRelated = true, onSourceChanged }) {
   </>
 }
 
-function TicketContext({ record, task, state, wide, detailed, properties, showRelated, onSourceChanged }) {
+function TicketContext({ record, task, state, wide, detailed, properties, showRelated }) {
   const [open, setOpen] = useState(false)
   const rollout = record.rollout
   const content = (
@@ -522,7 +526,7 @@ function TicketContext({ record, task, state, wide, detailed, properties, showRe
         </dl>
       )}
       <RecordedActivity activity={record.last_activity} />
-      <TicketReferences record={record} showRelated={showRelated} onSourceChanged={onSourceChanged} />
+      <TicketReferences record={record} showRelated={showRelated} />
     </div>
   )
   if (!detailed) return <div className="ticket-context">{content}</div>
@@ -801,7 +805,6 @@ export function TaskDetail({ id, revision, session, onChanged,
   const backLabel = fromSearch ? 'Back to Search results'
     : fromDecision ? 'Return to Inbox' : knowledge ? 'Open in Brain' : 'Back to Tasks'
   const properties = task && !knowledge ? ticketProperties(record, state) : []
-  const canEditSource = signedIn && !preview && !showProgression && record?.can_add_reference === true
   const detailed = Boolean(record && !knowledge && (record.brief || record.checklist.length || record.sources.length
     || record.related_tasks?.length || record.goal?.tickets.length || state === 'human_review' || properties.length
     || record.ticket_fields?.fields?.length || record.rollout?.current))
@@ -816,7 +819,6 @@ export function TaskDetail({ id, revision, session, onChanged,
     : ticketDetailHref(task?.key || id, detailContext ?? context, allProjects ? undefined : scopeProject)
   const graphHref = canOpenGraph ? recordGraphHref(currentHref) : undefined
   const ticketContext = task && !knowledge && <TicketContext key={JSON.stringify([id, viewerId])} record={record} task={task} state={state}
-    onSourceChanged={canEditSource ? onChanged : undefined}
     wide={sidebar} detailed={showContext} properties={properties} showRelated={Boolean(showProgression)} />
   const heading = <>
       {!knowledge && (task || showPendingTicketNavigation(detail)) && (
