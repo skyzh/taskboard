@@ -1169,6 +1169,9 @@ def create_app(
         if "database" not in g:
             if postgres_runtime is not None:
                 connection = postgres_runtime.acquire()
+            elif report_probe is not None and g.get("report_timing") is not None:
+                from taskboard_server.summary_sql import factory
+                connection = tasks_storage.open_sqlite(database_path(), factory=factory(g.report_timing.sql))
             else:
                 connection = tasks_storage.Postgres(postgres_dsn) if postgres_dsn else connect(database_path())
             if marketplace and marketplace_marker(connection) != g.tenant_server:
@@ -6570,15 +6573,8 @@ def create_app(
         before = text(args, "before", optional=True, maximum=162 if view == "all" or personal_owner or watching else 160)
         limit = integer(args.get("limit", 10), "limit", maximum=20)
         board = query()
-        if (report_probe is not None and request.method == "GET" and request.endpoint == "report_overview"
-                and board.public_reader and summary and view == "active" and before is None and limit == 10
-                and project in (projects.DEFAULT, None) and not hide_requests and personal_owner is None
-                and all(k in ("summary", "view", "limit", "project", "scope") and len(args.getlist(k)) == 1
-                        for k in args)):
-            # Compatible reads can retry the entire render. Charge every attempt to one GET.
-            if "report_timing" not in g:
-                g.report_timing = report_probe.start(g.request_started_ns, project or "all")
-            board.report_timing = g.report_timing
+        if report_probe is not None and board.public_reader:
+            board.report_timing = g.get("report_timing")
         if watching:
             result = board.watching_reports(
                 actor["ledger_key"], project=project, before=before, limit=limit, hide_requests=hide_requests,
@@ -6602,6 +6598,12 @@ def create_app(
     def report_overview():
         args = request.args
         actor = current_actor(required=args.get("view") == "watching")
+        if (report_probe is not None and portal_reader and actor is None and request.method == "GET"
+                and not postgres_dsn and postgres_runtime is None and not marketplace and "database" not in g):
+            from taskboard_server.summary_sql import canonical
+            if canonical(args):
+                # Open before AnswerProjection can acquire the connection. Reuse on every retry.
+                g.report_timing = report_probe.start(g.request_started_ns, args.get("project", "all"))
         return compatible_answer_read(lambda projection: report_projection(
             args, actor, projection, summary=args.get("summary") == "true",
         ))

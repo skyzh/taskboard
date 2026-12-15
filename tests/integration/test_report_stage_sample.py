@@ -69,6 +69,7 @@ class ReportStageSampleTest(unittest.TestCase):
         def row(scope):
             timing = self.probe.start(0, scope)
             timing.calls["owner"] = 1
+            timing.sql = dict(open=2, execute=3, fetch=5)
             timing.elapsed.update(owner=25_000_000, rank=20_000_000, last=17_000_000, recent=18_000_000)
             return timing
 
@@ -110,6 +111,7 @@ class ReportStageSampleTest(unittest.TestCase):
                 with patch.object(tasks_service.decision_edits, "authorize_disclosure", return_value=False):
                     board.call(client, path, query_string=args, status=503)
             self.assertEqual(scope["count"], 2)
+            self.assertEqual(len(self.probe.durations[key]["database"]), 2)
             for name, count in calls.items():
                 self.assertEqual(scope["calls"][name], 4 * count)
                 self.assertEqual(scope["sums_ns"][name], 4 * count)
@@ -124,3 +126,83 @@ class ReportStageSampleTest(unittest.TestCase):
             board.call(client, path, query_string=baseline, method="HEAD")
         self.probe.stop()
         self.assertEqual(self.output()["stop_reason"], "worker_exit")
+
+    def test_sql_wall_coverage_and_public_parity(self):
+        from taskboard_server import summary_sql
+        board = fixtures.TasksServiceTest()
+        self.addCleanup(board.doCleanups)
+        board.setUp()
+        app = board.app(portal_reader=True, runtime_stage_probe=self.probe)
+        client = app.test_client()
+        stock = board.app(portal_reader=True).test_client()
+        member, _ = board.login(app, "Avery")
+        board.seed_ticket("PRIVATE", dri="Avery", step="Check.")
+        path = "/api/v1/reports"
+        base = dict(summary="true", view="active", limit="10")
+        with patch.object(summary_sql, "factory", side_effect=AssertionError):
+            board.call(member, path, query_string=dict(base, project="T"))
+            board.call(stock, path, query_string=dict(base, project="T"))
+            board.call(client, path, query_string=dict(base, project=["T", "T"]))
+            board.call(client, path, query_string=dict(base, scope="all", limit="20"))
+            board.call(client, path, query_string=dict(base, project="T", limit="010"))
+            self.assertEqual(self.probe.scopes["T"]["count"], 0)
+        for key, args in (("T", dict(base, project="T")), ("all", dict(base, scope="all"))):
+            expected = board.call(stock, path, query_string=args)
+            for _ in range(30):
+                response = board.call(client, path, query_string=args)
+                self.assertEqual(expected.get_json(), response.get_json())
+                self.assertRegex(response.headers["Server-Timing"], r"^app;dur=\d+$")
+        result = self.output()
+        for key in ("T", "all"):
+            scope = result["scopes"][key]
+            self.assertEqual(scope["sql_count"], 30)
+            self.assertLessEqual(scope["p95_ns"]["database"], scope["p95_ns"]["app"])
+            self.assertEqual(set(scope["p95_ns"]), {"open", "execute", "fetch", "cursor", "database", "app"})
+
+    def test_percentiles_use_per_request_sums(self):
+        for key in ("T", "all"):
+            for i in reversed(range(30)):
+                timing = self.probe.start(0, key)
+                timing.calls["owner"] = 1
+                timing.sql = dict(open=2, execute=i + 1, fetch=30 - i)
+                self.probe.accept(timing, 100 + i)
+        result = self.output()
+        for scope in result["scopes"].values():
+            self.assertEqual(scope["p95_ns"], dict(open=2, execute=29, fetch=29, cursor=31, database=33, app=128))
+
+    def test_sql_invalid(self):
+        timing = self.probe.start(0, "T")
+        timing.calls["owner"] = 1
+        timing.sql = dict(open=2, execute=3, fetch=5)
+        self.probe.accept(timing, 9)
+        result = self.output()
+        self.assertEqual(result["stop_reason"], "invalid")
+        self.assertNotIn("p95_ns", result["scopes"]["T"])
+
+    def test_cursor_iteration_and_fetch(self):
+        from taskboard_server import summary_sql
+        clock = dict.fromkeys(("open", "execute", "fetch"), 0)
+        with patch.object(summary_sql, "perf_counter_ns", side_effect=range(100)):
+            db = summary_sql.factory(clock)(":memory:")
+            self.addCleanup(db.close)
+            cur = db.execute("select 1 union all select 2 union all select 3")
+            self.assertEqual(cur.fetchone(), (1,))
+            self.assertEqual(cur.fetchmany(1), [(2,)])
+            self.assertEqual(list(cur), [(3,)])
+            self.assertEqual(db.cursor().execute("select 4").fetchall(), [(4,)])
+            self.assertEqual(clock, dict(open=1, execute=2, fetch=5))
+
+    def test_mixed_coverage_suppresses_both_percentiles(self):
+        for key in ("T", "all"):
+            for index in range(30):
+                timing = self.probe.start(0, key)
+                timing.calls["owner"] = 1
+                timing.sql = None
+                if key == "T" or index != 29:
+                    timing.sql = dict(open=2, execute=3, fetch=5)
+                self.probe.accept(timing, 15)
+        result = self.output()
+        for key, count in (("T", 30), ("all", 29)):
+            self.assertEqual(result["scopes"][key]["sql_count"], count)
+            self.assertNotIn("p95_ns", result["scopes"][key])
+        self.assertFalse(result["complete"]["all"])

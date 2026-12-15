@@ -183,9 +183,9 @@ class Postgres:
             raise
 
 
-def open_sqlite(path, *, write_existing=True):
+def open_sqlite(path, *, write_existing=True, factory=sqlite3.Connection):
     mode = "rw" if write_existing else "ro"
-    db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)
+    db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, factory=factory)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     return db
