@@ -353,14 +353,25 @@ Use `--unwatch` to keep the link and remove the ordinary source watch.
 | GitHub PR | `{"event":"review"}` | Enabled review activity. Optionally specify `state` as `approved` or `changes_requested` |
 | GitHub PR | `{"event":"ci-result","head_sha":"<40 lowercase hex digits>"}` | Tracked checks, summary mode and a dated `recheck_at` in the proposal |
 | GitHub PR or commit | `{"event":"eligible"}` or `{"event":"deployed"}` | Uses the separate release watch with action `resume`. Propose a `github_release` wait and remove with `--release-condition deployed --release-action remove` or the corresponding eligible condition |
-| Jira issue | `{"event":"status","status":"Done"}` | Exact status and configured /browse/ issue |
-| PagerDuty incident | `{"event":"resolved"}` or `{"event":"acknowledged"}` | Exact /incidents/ URL and incident identity |
 
-Configure each additional project extension independently, for example
-`"jira-events":{"origin":"https://example.atlassian.net"}` or
-`"pagerduty-events":{"origin":"https://example.pagerduty.com"}`.
-An authorized in-process reader calls `tasks_source_watches.collect(db, project, rules, provider, read)`
-with the parsed project rules and provider `jira` or `pagerduty`. The reader receives one URL per
-distinct reviewed target and returns trusted Jira issue/changelog pairs or PagerDuty event envelopes.
-It must authenticate the provider and supply stable IDs and timestamps with offsets.
-Configuration alone starts no network reader. No public event submission or credentials are required by the ticket owner.
+### Downstream watchers
+
+Downstream applications supply their own trusted validator, decoder and reader.
+Call `tasks_extensions.register_source_watcher("builds", "Builds", validate, decode)`
+once in each server and reader process before loading the project configuration.
+Enable that watcher only in the intended project with
+`"builds-events":{"origin":"https://builds.example.test"}`.
+Use one watcher per origin. Unknown extension names fail configuration.
+Remove any obsolete example extension settings before upgrading.
+
+- `validate(url, criteria)` checks the path and all supported JSON fields. Return
+  normally for valid criteria or raise `ValueError`. Include a nonempty `event`,
+  for example `{"event":"finished","lane":"linux"}`. Keep credentials out of criteria.
+- `decode(payload)` returns `url`, `criteria`, a stable string `event_id` and
+  an ISO 8601 `at` with a time zone. Raise `ValueError` for unrelated events.
+  Taskboard validates the decoded criteria again and matches the entire object.
+- Run `tasks_source_watches.collect(db, project, rules, "builds", read)` from
+  the trusted worker with that project's parsed rules. The worker supplies
+  `read(url)`, which authenticates the provider and returns its events.
+  Only current, independently reviewed waits are picked up. Each matching
+  ticket returns to Ready once. Project settings alone start no reader.

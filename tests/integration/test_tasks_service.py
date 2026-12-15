@@ -2103,6 +2103,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertTrue(items[direct]["release_on_done"])
         self.assertIsNone(items[direct]["prerequisite_label"])
         self.assertEqual(items[direct]["last_activity_seconds"], 47)
+        self.assertEqual(items[direct]["owner"], {"id": owner_id, "name": "Avery"})
         wait = int((instant - datetime.fromisoformat(details["started_at"])).total_seconds())
         self.assertEqual(items[direct]["current_wait_seconds"], wait)
         for key, label in [(named, "Peer acknowledgment"), (question, "Decision")]:
@@ -4017,38 +4018,24 @@ class TasksServiceTest(BackendTestCase):
 
         record_merge("submit", dependency_owner)
         record_merge("review", owner)
-        self.action(owner, "advance-task", {"id": "COURSE-1", "transition": "park",
-                    "note": "Wait.", "review_on": "COURSE-1", "review_criteria": "Review evidence."}, status=409)
-        self.action(owner, "advance-task", {"id": "COURSE-1", "transition": "park",
-                    "note": "Wait.", "review_on": "T-1"}, status=400)
-
-        for flag, value, missing in (
-            ("--review-on", "T-1", "--review-criteria"),
-            ("--review-criteria", "Review evidence.", "--review-on"),
-        ):
-            with self.subTest(flag=flag):
-                actions = []
-                code, output, errors = self.shared_cli(
-                    owner, "park", "COURSE-1", "Wait for the final change.", flag, value, actions=actions,
-                )
-                self.assertEqual((code, output, actions), (1, "", []))
-                self.assertIn(f"{flag} requires {missing}.", errors)
+        for field, value in (("review_on", "T-1"), ("review_criteria", "Review evidence.")):
+            self.action(owner, "advance-task", {
+                "id": "COURSE-1", "transition": "park", "note": "Wait.", field: value,
+            }, status=400)
 
         code, output, errors = self.shared_cli(owner, "park", "COURSE-3", "Pause without a dependency.")
         self.assertEqual((code, output), (1, ""))
         self.assertIn("Choose a future time", errors)
         self.assertEqual(self.action(owner, "task", query_string={"id": "COURSE-3"})["task"]["state"], "ready")
         reason = "Verify the final squash or an explicit deferral with an owner."
-        code, output, errors = self.shared_cli(
-            owner, "park", "COURSE-1", "Wait for the final change.", "--review-on", "T-1",
-            "--review-criteria", reason, "--review-after", "2099-11-22",
-        )
-        self.assertEqual((code, output), (1, ""))
-        self.assertIn("wait --blocked-by", errors)
-        rejected = self.action(owner, "advance-task", {"id": "COURSE-2", "transition": "park",
-                               "note": "Wait for the final change.", "review_on": "T-1",
-                               "review_criteria": reason}, status=409)
-        self.assertIn("Use Waiting", rejected["error"])
+        actions = []
+        with self.assertRaises(SystemExit) as raised:
+            self.shared_cli(owner, "park", "COURSE-1", "Wait for the final change.", "--review-on", "T-1",
+                            "--review-criteria", reason, "--review-after", "2099-11-22", actions=actions)
+        self.assertEqual((raised.exception.code, actions), (2, []))
+        self.action(owner, "advance-task", {"id": "COURSE-2", "transition": "park",
+                    "note": "Wait for the final change.", "review_on": "T-1",
+                    "review_criteria": reason}, status=400)
         for key in ("COURSE-1", "COURSE-2"):
             self.assertEqual(self.action(owner, "task", query_string={"id": key})["task"]["state"], "ready")
         with closing(self.connect()) as db, write(db):
@@ -6444,6 +6431,73 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(detail["goal"]["tickets"][0]["key"], "T-1")
             activity = self.call(avery, f"/api/v1/tasks/{reference}/activity").json["items"]
             self.assertIn("Goal reached.", [event["note"] for event in activity])
+
+    def test_ongoing_matches_visible_timeline_inputs_for_reader_and_owner(self):
+        from tasks_projects import register
+        from tasks_ring1 import mark_private
+
+        app = self.app(portal_reader=True)
+        owner, key = self.login(app, "Avery")
+        reader = app.test_client()
+        with closing(self.connect()) as db, transaction(db):
+            register(db, "LAB", "Private lab", key)
+            mark_private(db, "LAB", [key])
+        for project in ("T", "LAB"):
+            self.action(owner, "save-goal", {"kind": "standing", "project": project, "summary": f"{project} goal"})
+            self.action(owner, "create-task", {"project": project, "title": f"{project} task", "step": "Check."})
+        for index in range(11):
+            ticket = self.seed_ticket(f"Outcome {index}", dri=key, step="Check.")
+            with closing(self.connect()) as db, write(db):
+                number = resolve(db, ticket)
+                record(db, number, "start", key, "in_progress", "Check.", None, [])
+                record(db, number, "done", key, "done", "Checked.", None, [])
+
+        path = "/api/v1/reports/ongoing?"
+        self.call(reader, path + "project=LAB", status=404)
+        self.call(reader, path + "project=T&scope=all", status=400)
+        self.call(reader, path + "time_zone=invalid", status=400)
+        for client, scope, count in ((reader, "scope=all", 1), (owner, "scope=all", 2), (owner, "project=T", 1)):
+            with self.subTest(scope=scope, signed=client is owner):
+                result = self.call(client, path + scope + "&time_zone=UTC").json
+                self.assertEqual(len(result["tasks"]["items"]), count)
+                self.assertEqual(len(result["goals"]["items"]), count)
+                self.assertEqual(len(result["schedules"]["goal_reviews"]), count)
+                self.assertEqual(len(result["outcomes"]["items"]), 10)
+                for name, url in (
+                    ("tasks", "tasks?unfinished=true&exclude_goals=true&include_activity_marks=recent&limit=100"),
+                    ("goals", "goals"),
+                    ("schedules", "schedules?view=team"),
+                    ("outcomes", "outcomes?order=newest&limit=10&time_zone=UTC"),
+                ):
+                    separator = "&" if "?" in url else "?"
+                    self.assertEqual(result[name], self.call(client, f"/api/v1/{url}{separator}{scope}").json, name)
+
+    def test_ongoing_reads_all_pages_and_outcomes_before_concurrent_completion(self):
+        reader = self.app(portal_reader=True).test_client()
+        if not self.postgres_dsn:
+            with closing(self.connect()) as db:
+                db.execute("PRAGMA journal_mode=WAL")
+        for index in range(101):
+            self.seed_ticket(f"Open {index}", dri="Avery", step="Check.")
+        original = BoardQueries.tasks
+
+        def complete_first_ticket(board, **kwargs):
+            page = original(board, **kwargs)
+            if kwargs.get("before") is None:
+                with closing(self.connect()) as db, write(db):
+                    record(db, 1, "start", "Avery", "in_progress", "Check.", None, [])
+                    record(db, 1, "done", "Avery", "done", "Checked.", None, [])
+            return page
+
+        path = "/api/v1/reports/ongoing?project=T"
+        with patch.object(BoardQueries, "tasks", complete_first_ticket):
+            before = self.call(reader, path).json
+        self.assertEqual([row["id"] for row in before["tasks"]["items"]], list(range(101, 0, -1)))
+        self.assertIsNone(before["tasks"]["next_cursor"])
+        self.assertEqual(before["outcomes"]["items"], [])
+        after = self.call(reader, path).json
+        self.assertEqual(len(after["tasks"]["items"]), 100)
+        self.assertEqual([row["task_id"] for row in after["outcomes"]["items"]], [1])
 
     def test_team_schedules_show_and_edit_only_visible_active_goal_reviews(self):
         from tasks_projects import register
@@ -9820,28 +9874,28 @@ class TasksServiceTest(BackendTestCase):
             self.assertIn("leaves it open", advisory)
             self.assertIn("milestone ticket", advisory)
 
-        # Goals keep their existing review schedule and dependency support.
+        # A Goal also rejects dependency Park, even with a valid time.
         parked = self.action(owner, "save-goal", {
             "kind": "dated", "summary": "Review the release", "deadline": "2030-05-05",
         })["ticket"]
-        park = {"note": "Review the result.", "review_criteria": "Check delivery."}
-        code, output, error = self.shared_cli(owner, "park", parked, park["note"], "--review-on", "T-2",
-                                              "--review-criteria", park["review_criteria"])
-        self.assertEqual((code, error), (0, ""))
-        self.assertIn("Advisory · T-2 is a standing Goal", output)
-        path = f"/api/v1/tasks/{parked}/parking"
-        updated = self.call(owner, path, method="POST", json={**park, "review_on": "T-4"}).json
-        check_advisory(updated, "T-4")
-        self.assertIn("recurring ticket", updated["completion_link_advisory"])
-        edited = self.call(owner, path, method="POST", json={"note": "Review the next delivery."}).json
+        park = {"note": "Review the result.", "review_on": "T-4", "review_criteria": "Check delivery.",
+                "review_after": "2030-04-05"}
+        before = self.action(owner, "task", query_string={"id": parked})["task"]
+        path = f"/api/v1/tasks/{parked}"
+        self.call(owner, path + "/parking", method="POST", json=park, status=400)
+        self.call(owner, path + "/transition", method="POST", json={**park, "transition": "park"}, status=400)
+        self.action(owner, "advance-task", {**park, "id": parked, "transition": "park"}, status=400)
+        with closing(open_board()) as db, write(db):
+            with self.assertRaisesRegex(ValueError, "Use Waiting"):
+                change_task(db, Namespace(command="park", id=resolve(db, parked), by=owner_id, **park), [])
+        self.assertEqual(self.action(owner, "task", query_string={"id": parked})["task"]["event_id"],
+                         before["event_id"])
+        with closing(open_board()) as db, write(db):
+            seed_legacy_park(db, parked, park["review_on"], park["note"], park["review_criteria"])
+        edited = self.call(owner, path + "/parking", method="POST", json={"note": "Review the next delivery."}).json
         self.assertNotIn("completion_link_advisory", edited)
         saved = self.action(owner, "task", query_string={"id": parked})["task"]
         self.assertEqual(saved["context"]["readiness"]["source_key"], "T-4")
-        for target in ("T-3", "T-1"):
-            finite = self.action(owner, "advance-task", {
-                **park, "id": parked, "transition": "park", "review_on": target,
-            })
-            self.assertNotIn("completion_link_advisory", finite)
 
         reference = self.action(owner, "record-activity", {"id": parked, "note": "See T-2 for background."})
         self.assertNotIn("completion_link_advisory", reference)
@@ -12385,7 +12439,7 @@ class TasksServiceTest(BackendTestCase):
 
         criteria = "Read the published samples."
         invalid = {"note": "Review when samples are published.", "review_on": "T-2", "review_criteria": criteria}
-        self.assertIn("Use Waiting", park(avery, invalid, status=409)["error"])
+        park(avery, invalid, status=400)
         self.assertEqual(detail(), parked)
         with closing(self.connect()) as db, write(db):
             seed_legacy_park(db, "T-1", "T-2", invalid["note"], criteria, **parked["context"])
@@ -18530,6 +18584,24 @@ class TasksServiceTest(BackendTestCase):
                 self.assertNotIn("Sensitive", str(marks))
                 self.assertEqual([mark["action"] for mark in rows["T-2"]["activity_marks"]], ["log", "add", "start"])
                 self.assertNotIn("activity_marks", rows["T-3"])
+
+                recent = self.call(client, path + "&include_activity_marks=recent").json["items"]
+                by_key = {row["key"]: row.get("activity_marks", []) for row in recent}
+                expected = ["add", "start", "log", "log"] + (["log"] if client is owner else [])
+                self.assertEqual([mark["action"] for mark in by_key["T-1"]], expected)
+                self.assertEqual([mark["action"] for mark in by_key["T-2"]], ["add", "start"])
+                self.assertFalse(by_key["T-3"])
+                self.assertNotIn("Sensitive", str(by_key))
+                self.assertTrue(all(mark["at"] for mark in by_key["T-1"]))
+
+        with closing(self.connect()) as db, transaction(db):
+            for minutes in (4, 6):
+                event = record(db, 2, "log", key, "in_progress", "Imported", None, [], {})
+                when = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+                db.execute("UPDATE events SET backfill = TRUE, occurred_at = ? WHERE id = ?", (when, event))
+        refreshed = self.call(reader, "/api/v1/tasks?unfinished=true&project=T&include_activity_marks=recent")
+        second = next(row for row in refreshed.json["items"] if row["key"] == "T-2")
+        self.assertEqual([mark["action"] for mark in second["activity_marks"]], ["log", "add", "start"])
 
     def test_visible_owner_progress_across_task_controls(self):
         app = self.app(portal_reader=True)

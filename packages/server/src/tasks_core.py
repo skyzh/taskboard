@@ -1439,8 +1439,11 @@ def change_task(db, args, links, *, automation=None):
         previous = (*previous, "waiting")
     if args.command == "wait" and replacing_human_wait:
         previous = (*previous, "human_review")
-    review_source = getattr(args, "review_on", None)
-    review_criteria = getattr(args, "review_criteria", None)
+    if getattr(args, "review_on", None) is not None or getattr(args, "review_criteria", None) is not None:
+        raise ValueError(
+            "Use Waiting for a ticket dependency. Park needs a time. "
+            "Use wait --blocked-by for completion, then reassess when the ticket returns to Ready."
+        )
     feature_deferred = getattr(args, "feature_deferred", False)
     standing_pass = getattr(args, "standing_pass", None)
     goal_kind = task_goal_kind(db, args.id) if (
@@ -1502,7 +1505,7 @@ def change_task(db, args, links, *, automation=None):
     if reviewed_event is not None:
         if args.command != "park" or task["state"] != "parked" or args.by != task["dri"]:
             raise ValueError("Only the owner of a parked ticket can acknowledge dependency readiness.")
-        if any((review_source, review_criteria, feature_deferred, standing_pass,
+        if any((feature_deferred, standing_pass,
                 getattr(args, "review_after", None), getattr(args, "defer_until", None))):
             raise ValueError("Acknowledge dependency readiness separately from changing the schedule or dependency.")
         registration = event_context(task).get("readiness") or {}
@@ -1527,7 +1530,7 @@ def change_task(db, args, links, *, automation=None):
             if standing_pass == "complete" and args.command == "update" and goal_kind == "standing":
                 goal_pass_context["goal_pass_complete"] = True
             elif standing_pass == "criterion-met" and args.command == "park" and criterion:
-                if review_source or getattr(args, "review_after", None) or getattr(args, "defer_until", None) or feature_deferred:
+                if getattr(args, "review_after", None) or getattr(args, "defer_until", None) or feature_deferred:
                     raise ValueError("Use the saved goal Review schedule for the stopping criterion.")
                 review = goals.criterion_review_schedule(db, task["id"])
                 if review is None:
@@ -1616,23 +1619,14 @@ def change_task(db, args, links, *, automation=None):
     if args.command == "park":
         current = event_context(task) if task["state"] == "parked" else {}
         # Refreshing just the reason keeps the existing evidence in every client.
-        reason_only = task["state"] == "parked" and not (context or review_source or feature_deferred)
+        reason_only = task["state"] == "parked" and not (context or feature_deferred)
         if getattr(args, "keep_park_links", False) or (not links and (reason_only or reviewed_event is not None)):
             links = json.loads(activity_deletions.redact_handoff(db, task)["current_links"])
         if not context:
             context.update((field, current[field]) for field in PARKED_REMINDER_FIELDS if field in current)
-        if review_source and not goal_kind:
-            raise ValueError(
-                "Use Waiting for a ticket dependency. Park needs a time. "
-                "Use wait --blocked-by for completion, then reassess when the ticket returns to Ready."
-            )
-        registration = reviewed_registration or readiness.register(
-            db, task, review_source, review_criteria, force_text=getattr(args, "force_text", False),
-        ) or current.get("readiness")
+        registration = reviewed_registration or current.get("readiness")
         if registration is not None:
             context["readiness"] = registration
-        if review_source:
-            args.completion_link_advisory = completion_link_advisory(db, get_task(db, registration["source_id"]))
         if reviewed_event is not None:
             context["reviewed_readiness_event"] = reviewed_event
         if feature_deferred:
@@ -2639,6 +2633,39 @@ def adopt_recurring_review(db, args):
     audit.record(db, scope="private", actor=args.by, operation="recurring-adopt", record_type="recurrence",
                  record_id=f"R-{args.id}", at=now)
     return f"R-{args.id} · Reusable review enabled · {projects.for_task(db, linked)}"
+
+
+def upgrade_completion_parks(db):
+    """Replace active dependency reminders in the service preparation transaction."""
+    active = projects.cue_event_sql("tasks.project_prefix", "events.id")
+    rows = db.execute(current_tasks_sql(db) + f"""
+        WHERE events.state = 'parked' AND {active}
+          AND json_extract(events.context, '$.readiness.source_id') IS NOT NULL
+        ORDER BY events.id
+    """).fetchall()
+    if not rows:
+        return
+    at = timestamp()
+    timer = defer_time((datetime.fromisoformat(at) + timedelta(minutes=1)).isoformat())
+    changed = set()
+    for row in rows:
+        task = activity_deletions.redact_handoff(db, row)
+        previous = event_context(task)
+        context = {"replaced_readiness_event": task["event_id"]}
+        # A legacy date edit could keep both triggers. Respect the independent time.
+        for key in (*PARKED_REMINDER_FIELDS, "recurring", "recurrence_park_event", "recurring_next_step"):
+            if key in previous:
+                context[key] = previous[key]
+        if not (context.get("review_after") or context.get("defer_until")):
+            context.update(timer)
+        # A schedule conversion must not release claims or signal a feature deferral.
+        tasks_storage.insert_id(db, """
+            INSERT INTO events (task_id, action, actor, at, state, note, waiting_on, links, context)
+            VALUES (?, 'park', 'Taskboard', ?, 'parked', ?, ?, ?, ?)
+        """, (task["id"], at, task["note"], task["waiting_on"], task["current_links"], json.dumps(context)))
+        changed.add(task["project_prefix"])
+    for project in sorted(changed):
+        bump_revision(db, project)
 
 
 def release_due_deferrals(db, as_of):

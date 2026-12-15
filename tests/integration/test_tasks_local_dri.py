@@ -332,8 +332,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         action(manager, "create-task", {"project": "LAB", "title": "Restricted sample",
                                         "step": "Check this other dependency."})
         action(client, "advance-task", {
-            "id": "T-2", "transition": "park", "note": "Wait for another project.",
-            "review_on": "LAB-1", "review_criteria": "Wait for its outcome.",
+            "id": "T-2", "transition": "wait", "note": "Wait for another project.", "blocked_by": "LAB-1",
         }, headers=sender, status=404)
         self.assertEqual(action(client, "task-activity", query_string={"id": "T-2"}, headers=sender), original)
         self.assertIn("Ready for acknowledgment", action(client, "peer-ask", {
