@@ -321,20 +321,21 @@ def migration_config(connection, scripts, version_table):
     return config
 
 
-INTAKE_ERROR_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES)
+SOURCE_INTAKE_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES)
 
 
-def require_intake_errors(tables):
-    if "intake_errors" not in tables:
-        raise ValueError("Missing intake_errors. Restore a verified backup before startup or import.")
+def require_source_intake_tables(tables):
+    for table in ("intake_errors", "source_deliveries"):
+        if table not in tables:
+            raise ValueError(f"Missing {table}. Restore a verified backup before startup or import.")
 
 
 def migration_receipt(connection):
     config = migration_config(connection, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
     recorded = MigrationContext.configure(connection, opts={"version_table": SCHEMA_REVISION_TABLE}).get_current_revision()
     if recorded is not None:
-        if recorded in INTAKE_ERROR_REVISIONS:
-            require_intake_errors(inspect(connection).get_table_names())
+        if recorded in SOURCE_INTAKE_REVISIONS:
+            require_source_intake_tables(inspect(connection).get_table_names())
         require_milestones(connection)
         require_tags(connection)
         require_maintenance(connection)

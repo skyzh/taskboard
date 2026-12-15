@@ -1136,6 +1136,8 @@ def replay_stamped_intake_errors(test, restart, engine):
         test.assertEqual(db.exec_driver_sql("SELECT COUNT(*) FROM intake_errors").scalar(), 0)
         db.exec_driver_sql("""INSERT INTO sources (id, kind, source_key, target)
                               VALUES (1, 'github', 'example/tasks#1', 'test')""")
+        test.assertEqual(db.exec_driver_sql("SELECT COUNT(*) FROM source_deliveries").scalar(), 0)
+        db.exec_driver_sql("INSERT INTO source_deliveries VALUES (1, 'github:comment:1')")
         db.exec_driver_sql("""INSERT INTO intake_errors VALUES
                               (1, 'timeline', 'missing', '2026-11-19T15:00:00Z')""")
 
@@ -1144,18 +1146,23 @@ def replay_stamped_intake_errors(test, restart, engine):
             if revision == migrations.ATTENTION_WAIT_LINKS:
                 db.exec_driver_sql("DROP TABLE github_release_watches")
                 stamp(db, revision)
-            db.exec_driver_sql("ALTER TABLE intake_errors RENAME TO saved_errors")
-        for policy in ("auto", "validate-only"):
-            with test.subTest(revision=revision, policy=policy), patch.object(migrations, "bootstrap_settings") as bootstrap:
-                with test.assertRaisesRegex(ValueError, "intake_errors.*verified backup"):
-                    restart(schema_startup=policy)
-                bootstrap.assert_not_called()
-                test.assertFalse(inspect(engine).has_table("intake_errors"))
-        with engine.begin() as db:
-            db.exec_driver_sql("ALTER TABLE saved_errors RENAME TO intake_errors")
+        for table in ("intake_errors", "source_deliveries"):
+            with engine.begin() as db:
+                db.exec_driver_sql(f"ALTER TABLE {table} RENAME TO saved_table")
+            for policy in ("auto", "validate-only"):
+                with test.subTest(revision=revision, policy=policy, table=table):
+                    with patch.object(migrations, "bootstrap_settings") as bootstrap:
+                        with test.assertRaisesRegex(ValueError, f"{table}.*verified backup"):
+                            restart(schema_startup=policy)
+                        bootstrap.assert_not_called()
+                    test.assertFalse(inspect(engine).has_table(table))
+            with engine.begin() as db:
+                db.exec_driver_sql(f"ALTER TABLE saved_table RENAME TO {table}")
         restart()
         restart(schema_startup="validate-only")
         with engine.connect() as db:
+            test.assertEqual(db.exec_driver_sql("SELECT source_id, delivery_key FROM source_deliveries").all(),
+                             [(1, "github:comment:1")])
             test.assertEqual(db.exec_driver_sql("SELECT source_id, stage, error, at FROM intake_errors").all(),
                              [(1, "timeline", "missing", "2026-11-19T15:00:00Z")])
 
@@ -2799,11 +2806,17 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         replay_stamped_intake_errors(self, restart, self.engine)
 
     def test_missing_intake_errors_stops_import_before_destination(self):
+        self.check_missing_source_table_import("intake_errors")
+
+    def test_missing_source_deliveries_stops_import_before_destination(self):
+        self.check_missing_source_table_import("source_deliveries")
+
+    def check_missing_source_table_import(self, table):
         import tasks_storage_import
 
         self.board.seed_ticket("Linked ticket", dri="Avery", step="Check the source.")
         with self.engine.begin() as db:
-            db.exec_driver_sql("DROP TABLE intake_errors")
+            db.exec_driver_sql(f"DROP TABLE {table}")
         for revision in (RELEASE_WATCHES, migrations.ATTENTION_WAIT_LINKS):
             if revision == migrations.ATTENTION_WAIT_LINKS:
                 with self.engine.begin() as db:
@@ -2811,7 +2824,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                     stamp(db, revision)
             before = self.board.database.read_bytes()
             with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
-                with self.assertRaisesRegex(ValueError, "intake_errors.*verified backup"):
+                with self.assertRaisesRegex(ValueError, f"{table}.*verified backup"):
                     tasks_storage_import.import_snapshot(self.board.database, "unused")
                 prepare.assert_not_called()
             self.assertEqual(self.board.database.read_bytes(), before)
