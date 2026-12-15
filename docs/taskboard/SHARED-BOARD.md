@@ -852,6 +852,8 @@ Use `./tasks wait T-1 "Review after the export is complete." --blocked-by T-2` w
 
 In `./tasks next`, **Review waiting work** lists up to five of your waits for inspection. If a named agent can act, use a linked peer ask and follow the receipt's delivery guidance. If you can start a concrete preparation step now, use the displayed `resume --review-wait` command and record any approval still needed for the later step. An external event can stay parked with a date or explicit return trigger.
 
+If a started recurring Review still needs a dependency or decision when the next slot arrives, check **Review waiting work**. The owner gets one reminder for the open wait unless a recheck is already scheduled. Later ticks keep the same reminder. Record a checkpoint with the offered wait review key to clear it while leaving the blocker in place. Once the blocker clears, resume and complete the original Review. The next scheduled slot can then return the ticket to Ready.
+
 ### Check an ask before sending
 
 Set `TASKBOARD_PRE_SEND_ASK` to a JSON array of executable arguments in the

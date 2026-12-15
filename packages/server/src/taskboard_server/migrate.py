@@ -671,6 +671,8 @@ def require_release_watches(connection):
         if ({column["name"] for column in columns} == required
                 and {column["name"] for column in columns if column["nullable"]} == {"last_event_id"}
                 and catalog.get_pk_constraint(table)["constrained_columns"] == [*pair, "condition"]
+                and not catalog.get_unique_constraints(table)
+                and not any(index["unique"] for index in catalog.get_indexes(table))
                 and any(key["constrained_columns"] == pair and key["referred_table"] == "task_sources"
                         and key["referred_columns"] == pair and key["options"].get("ondelete") == "CASCADE"
                         for key in catalog.get_foreign_keys(table))):
@@ -738,8 +740,8 @@ def schema_report(connection, config, recorded):
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
-        # Compatibility only. Keep an already converted Goal store on its separate revision.
-        "target_revision": (GOAL_RELATIONSHIPS if recorded == GOAL_RELATIONSHIPS
+        # Bridge release. The serving predecessor must stay on 0019 until it can roll back 0020.
+        "target_revision": (recorded if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
                             else ScriptDirectory.from_config(config).get_current_head()),
     }
 

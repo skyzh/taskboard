@@ -21,6 +21,11 @@ def release_source(url, repository):
     raise ValueError("Use a GitHub pull request or full main commit URL in the project's configured repository.")
 
 
+def require_release_schema(db):
+    if not watches.has_table(db, "github_release_watches"):
+        raise ValueError("Release watches require the release watch schema upgrade.")
+
+
 def save(db, task, args, link):
     ledger.require_source_editor(db, task, args.by)
     if ledger.is_knowledge(task):
@@ -29,6 +34,7 @@ def save(db, task, args, link):
     rule = getattr(args, "project_extensions", {}).get(project, {}).get(extensions.EVENTS)
     if not rule or ring1.private(db, project):
         raise ValueError("GitHub release watches require a signed project with GitHub events enabled.")
+    require_release_schema(db)
     kind, key, url = release_source(args.url, rule.repository)
     action, condition = args.release_action, args.release_condition
     if action not in ("notify", "resume", "remove") or condition not in ("eligible", "deployed"):

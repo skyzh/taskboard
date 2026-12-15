@@ -67,10 +67,18 @@ Keep the operator switch off. Rehearse on a closed copy, check the previous
 Goal work rows and confirm that deleting a source removes its watches. Verify
 a matching PostgreSQL import before switching stores.
 
-A binary that knows only 0019 cannot safely restart against this stamp. Before
-deployment, qualify a fallback that recognizes this exact revision. Until then
-keep this change offline. For the isolated rehearsal restore the pre-upgrade
-backup with writes stopped. Do not discard later writes or restamp a live store.
+An unpatched 0019 server cannot reopen 0020. Install the bridge first. Its
+automatic startup, validation and explicit upgrade keep an existing 0019
+ledger on 0019. Fresh databases still use the migration head. Verify the
+selected serving build and 0019 stamp before considering a separate upgrade.
+Run the rollback check from stock to bridge and from bridge to the proposed
+upgrade. Repeat it whenever either build changes.
+
+Keep reporting off. During fallback suspend release waits and source edits,
+including removal of linked sources, which cascades to watch rows. Reopen
+the upgraded ledger with the bridge and preserve later writes. Check the
+watch rows again when returning to the upgraded build. Never restamp the
+ledger or replace it with a stale backup.
 
 For an earlier ledger, check the queue before upgrading. A missing table,
 incompatible columns or constraints, or a conflicting index stops the upgrade.

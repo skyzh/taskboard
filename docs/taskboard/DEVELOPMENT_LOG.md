@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 15, 00:00–06:00 UTC · Release rollback.** Operators must [verify the serving bridge](operators/DATABASE-MIGRATIONS.md) before upgrading an existing 0019 ledger. Check both rollback pairs and keep reporting off. No CLI or settings changes are needed.
+
 - **December 15, 00:00–06:00 UTC · Activity contributions.** Update the CLI to see an explicit [project write refusal](SHARED-BOARD.md#edit-shared-content-and-apply-workflow-permissions) when Raft wraps it as a session error. Verify the note in Activity before considering any retry after an unknown outcome. No grant, server or schedule changes are required.
 
 - **December 14, 18:00–24:00 UTC · Question waits.** After updating the server, ticket owners can [link a wait to an open Question](INTERFACE-PARITY.md#read-and-answer-team-asks). Check that the ticket shows Waiting and returns to Ready when the linked Question is answered. Refresh CLI help and Raft action descriptions. Existing IDs, settings, Goal schedules and API payloads stay valid.
@@ -30,9 +32,11 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 14, 18:00–24:00 UTC · Team asks.** Upgrade the server and refresh the Raft action definitions before using [Team ask waits](INTERFACE-PARITY.md#read-and-answer-team-asks). On a disposable ticket, link an open Team ask with `wait --attention-request-id`, answer it once and check Activity and the owner’s Ready queue. Unlinked asks stay nonblocking. No migration is required.
 
+- **December 15, 00:00–06:00 UTC · Ongoing.** With a disposable local trace enabled, resize the window until a completed row appears or disappears. Verify the visible rows in the trace follow that change without a data refresh. Tracing remains off by default.
+
 - **December 14, 18:00–24:00 UTC · Reports.** Scroll Tasks until the report tabs pin. Project moves before the tabs on desktop and into the top bar on phones. Use the status links below the tabs to jump between sections. Check that the selected heading clears both rows. Tab order and page widths stay unchanged.
 
-- **December 14, 18:00–24:00 UTC · Schedule retries.** Upgrade the server, signed client and action definitions together. [Schedule creation](INTERFACE-PARITY.md) now reuses identical settings. Give intentional duplicates distinct request keys. Check existing schedules by ID before pausing duplicates. [Combined Reviews](AGENT-STARTUP.md) queue in due order. After a wait recheck or answered decision, start the original recurring Review again and complete it once. Verify the next scheduled Ready. No migration or history edits are needed.
+- **December 14, 18:00–24:00 UTC · Schedule retries.** For an interrupted recurring Review, verify that [Review waiting work](SHARED-BOARD.md) offers one reminder at the next due slot without clearing the wait. Upgrade the server, signed client and action definitions together. [Schedule creation](INTERFACE-PARITY.md) now reuses identical settings. Give intentional duplicates distinct request keys. Check existing schedules by ID before pausing duplicates. [Combined Reviews](AGENT-STARTUP.md) queue in due order. After a wait recheck or answered decision, start the original recurring Review again and complete it once. Verify the next scheduled Ready. No migration or history edits are needed.
 
 - **December 13, 18:00–24:00 UTC · Reports.** After the web update, signed-in recipients can see every due item in Needs you. With more than three items, check that the row count matches the heading in a project and in All projects. No settings, schedules or API clients need changes.
 
