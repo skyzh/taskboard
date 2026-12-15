@@ -257,7 +257,7 @@
     inset-inline-end: 0;
   }
   .main-content:has(> .reports-summary) { padding-block-start: .55rem; }
-  .main-content:has(> .reports-summary) > :is(.project-scope-bar, .board-section-views, .report-navigation) { margin-block-end: .25rem; }
+  .main-content:has(> .reports-summary) > :is(.project-scope-bar, .board-section-views, .report-navigation) { margin-block-end: calc(.25rem + var(--report-reserve, 0px)); }
   .main-content:has(> :is(.reports-summary, .goal-activity)) > .project-scope-bar .project-switcher { overflow: clip; }
   .main-content:has(> :is(.reports-summary, .goal-activity)) > .project-scope-bar select:focus-visible { outline-offset: -2px; }
   .reports-summary > .reports-heading > .page-heading {

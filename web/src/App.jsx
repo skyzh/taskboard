@@ -214,36 +214,43 @@ function useFragment(preview) {
 
 const legacySections = [...teamTicketSections, { id: 'outcomes-title', title: 'Outcomes' }]
 
-function ReportNavigation({ picker, children }) {
+function ReportNavigation({ sections, picker, children }) {
   const navigation = useRef(null)
+  const hasPicker = Boolean(picker)
   useLayoutEffect(() => {
     const row = navigation.current
     const header = document.querySelector('.app-header')
     const style = document.documentElement.style
+    function shouldPin() {
+      return hasPicker || row.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 1
+    }
     function checkPin() {
-      const pinned = row.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 1
-      if (pinned === row.hasAttribute('data-pinned')) return
-      // Prevent scroll anchoring from undoing the pin as the tabs shrink.
-      const top = window.scrollY
-      row.toggleAttribute('data-pinned', pinned)
-      if (pinned && row.getBoundingClientRect().top > header.getBoundingClientRect().bottom + 1) {
-        window.scrollTo(window.scrollX, top)
-      }
+      if (shouldPin() !== row.hasAttribute('data-pinned')) measure()
     }
     function measure() {
-      checkPin()
-      style.setProperty('--report-navigation-height', `${row.getBoundingClientRect().height}px`)
+      // Decide before changing layout. Keep the expanded footprint in the
+      // document, but reserve only the visible sticky height for anchor jumps.
+      const pinned = shouldPin()
+      row.removeAttribute('data-pinned')
+      row.style.removeProperty('--report-reserve')
+      const expanded = row.getBoundingClientRect().height
+      // Keep the scroll range intact even during the compact layout read at the bottom.
+      if (pinned) row.style.setProperty('--report-reserve', `${expanded}px`)
+      row.toggleAttribute('data-pinned', pinned)
+      const height = row.getBoundingClientRect().height
+      row.style.setProperty('--report-reserve', `${expanded - height}px`)
+      style.setProperty('--report-navigation-height', `${height}px`)
     }
     measure()
     const resize = new ResizeObserver(measure)
-    for (const element of [header, row]) if (element) resize.observe(element)
+    for (const element of [header, row]) resize.observe(element)
     window.addEventListener('scroll', checkPin, { passive: true })
     return () => {
       window.removeEventListener('scroll', checkPin)
       resize.disconnect()
       style.removeProperty('--report-navigation-height')
     }
-  }, [])
+  }, [hasPicker, sections])
 
   return <div className="report-navigation" ref={navigation}>
     {picker}
@@ -961,7 +968,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             {scopeBar && <div className="report-project-slot" ref={scopeSlot}>
               {!promoted && scopeBar}
             </div>}
-            <ReportNavigation picker={!phone && promoted && scopeBar}>
+            <ReportNavigation sections={showTeamSections} picker={!phone && promoted && scopeBar}>
               {sectionViews}
               {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
                 scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
