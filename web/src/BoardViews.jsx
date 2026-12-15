@@ -49,7 +49,7 @@ export function useReportTabs(signed) {
       // The order still works for this session.
     }
   }
-  return { tabs: signed ? tabs : tabs.filter(([id]) => id !== 'watching' && id !== 'blockers'), move }
+  return { tabs: signed ? tabs : tabs.filter(([id]) => id !== 'watching'), move }
 }
 
 function useTabDrag(move) {

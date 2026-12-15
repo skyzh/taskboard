@@ -999,9 +999,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
-            : blockers ? verified
-              ? <Blockers view={blockerView} key={teamOverviewScope + ':' + session.data.actor.id} project={projectRead} revision={revision} />
-              : <p className="section-message" role="status">Sign in to see blockers.</p>
+            : blockers ? <Blockers view={blockerView} key={teamOverviewScope} project={projectRead} revision={revision} />
             : home ? <ReportTasks key={teamOverviewScope} project={projectRead} revision={revision}
                 traceConfig={verified && !preview ? session.data?.ongoing_trace : undefined} />
             : showWaitDependencies
