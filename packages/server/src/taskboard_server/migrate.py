@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
+from taskboard_server.migrations import checklist
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -217,13 +218,10 @@ def prepare_connection(connection, *, timing=None):
         )
 
 
-def bootstrap_ledger(connection, *, initialize, snapshot_import):
+def bootstrap_writer(connection, *, initialize):
     if connection.dialect.name == "sqlite":
-        if initialize:
-            bootstrap_settings(connection)
         return
     if initialize:
-        bootstrap_settings(connection, snapshot_import=snapshot_import)
         connection.exec_driver_sql("""
             CREATE TABLE IF NOT EXISTS taskboard_writer (
                 id SMALLINT PRIMARY KEY CHECK (id = 1),
@@ -746,7 +744,8 @@ def schema_report(connection, config, recorded):
     }
 
 
-def revision_report(connection):
+def revision_report(connection, *, allow_legacy_checklist=False):
+    checklist.layout(connection, allow_legacy=allow_legacy_checklist)
     config, recorded = migration_receipt(connection)
     return config, schema_report(connection, config, recorded)
 
@@ -756,7 +755,10 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
         prepare_connection(connection, timing=timing)
         config, current = migration_receipt(connection)
-        bootstrap_ledger(connection, initialize=prepare is not None, snapshot_import=snapshot_import)
+        initialized = prepare is not None and bootstrap_settings(connection, snapshot_import=snapshot_import)
+        new = current is None and prepare is not None and (initialized or checklist.pre_priority(connection))
+        width = 0 if new else checklist.layout(connection, allow_legacy=explicit_upgrade and apply)
+        bootstrap_writer(connection, initialize=prepare is not None)
         legacy = current not in WAIT_LINK_REVISIONS
         fresh = current is None and prepare is not None and initial_queue(connection)
         if legacy and not fresh and (current or apply):
@@ -779,6 +781,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
+        if apply and width != 12:
+            checklist.install(connection, width)
         with startup_phase(timing, "revision"):
             report = schema_report(connection, config, current)
             if apply and explicit_upgrade and current == ATTENTION_WAIT_LINKS:
@@ -913,7 +917,7 @@ def main(argv=None):
             # SQLite service preparation can initialize a ledger. Verify the existing
             # portal and its board bindings read-only before opening a writer.
             if portal_without_toml and args.operation == "upgrade":
-                service_schema("check")
+                service_schema("check-upgrade")
             report = service_schema(args.operation)
         else:
             engine = postgres_engine(dsn) if dsn else sqlite_engine(path)

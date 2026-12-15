@@ -30,7 +30,7 @@ import tasks_historical_activity as historical_activity
 from tasks_decision_edits import effective_handoff
 import tasks_maintenance as maintenance
 import tasks_workflow_settings as workflow_settings
-from taskboard_server.migrations import merge_queue, milestones, project_maintenance, task_tags as tag_schema
+from taskboard_server.migrations import checklist, merge_queue, milestones, project_maintenance, task_tags as tag_schema
 import tasks_merges as merges
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -85,7 +85,6 @@ CHECKLIST_LIFECYCLE_COLUMNS = (
     "started_at", "started_by", "completed_at", "completed_by", "outcome", "resolved_at", "resolved_by",
 )
 CHECKLIST_OUTCOMES = {"skip": "skipped", "cancel": "canceled"}
-CHECKLIST_OUTCOME_CHECK = "CHECK (outcome IS NULL OR (checked = 0 AND outcome IN ('skipped', 'canceled')))"
 CHECKLIST_ACTION_TEXT = {
     "add": "Added", "start": "Started", "complete": "Completed",
     "rename": "Renamed", "reopen": "Reopened", "remove": "Removed",
@@ -142,23 +141,6 @@ SCHEMA = (
     )
     """,
     activity_deletions.SCHEMA,
-    f"""
-    CREATE TABLE IF NOT EXISTS task_steps (
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        position INTEGER NOT NULL,
-        label TEXT NOT NULL,
-        checked INTEGER NOT NULL DEFAULT 0,
-        started_at TEXT,
-        started_by TEXT,
-        completed_at TEXT,
-        completed_by TEXT,
-        outcome TEXT {CHECKLIST_OUTCOME_CHECK},
-        resolved_at TEXT,
-        resolved_by TEXT,
-        removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
-        PRIMARY KEY (task_id, position)
-    )
-    """,
 ) + watches.SCHEMA + workers.SCHEMA + tasks_recurring.SCHEMA + peer_asks.SCHEMA
 CURRENT_TASKS = """
     SELECT tasks.id, tasks.title, {dri} AS dri, tasks.brief, {priority} AS priority, {eta} AS eta,
@@ -2169,7 +2151,9 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     if "eta" not in columns:
         db.execute("ALTER TABLE tasks ADD COLUMN eta TEXT")
     ensure_record_kind(db, columns)
-    ensure_checklist_schema(db)
+    if not versioned:
+        db.execute(checklist.CREATE)
+        ensure_checklist_schema(db)
     projects.ensure_schema(db, seed_legacy=seed_legacy_project)
     tasks_recurring.ensure_project_binding(db)
     if not versioned:
@@ -2192,12 +2176,9 @@ def ensure_record_kind(db, columns=None):
 
 def ensure_checklist_schema(db):
     step_columns = tasks_storage.table_columns(db, "task_steps")
-    for name in CHECKLIST_LIFECYCLE_COLUMNS:
-        if name not in step_columns:
-            check = f" {CHECKLIST_OUTCOME_CHECK}" if name == "outcome" else ""
-            db.execute(f"ALTER TABLE task_steps ADD COLUMN {name} TEXT{check}")
-    if "removed" not in step_columns:
-        db.execute("ALTER TABLE task_steps ADD COLUMN removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1))")
+    for field in checklist.ADDITIONS:
+        if field.split()[0] not in step_columns:
+            db.execute(f"ALTER TABLE task_steps ADD COLUMN {field}")
 
 
 def check_operator_schema(db):

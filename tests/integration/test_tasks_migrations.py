@@ -26,6 +26,7 @@ from taskboard_server.migrate import (
     AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, PROFILE_BASELINE, RELATIONSHIP_KINDS,
     BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, RELEASE_WATCHES, EVENTS_TASK, REPORT_INDEXES, REVIEW_RECIPIENT, WATCHED_FYI, migrate, migrate_extension,
 )
+from taskboard_server.migrations import checklist
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
 
@@ -1975,7 +1976,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
     def test_sqlite_startup_counts_failed_settings_bootstrap_as_locked(self):
         with patch.object(migrations, "perf_counter_ns", return_value=0) as clock:
-            def fail_bootstrap(connection):
+            def fail_bootstrap(connection, *, snapshot_import=False):
                 clock.return_value = 40_000_000
                 raise ValueError("invalid settings")
 
@@ -2145,6 +2146,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         with self.engine.begin() as connection:
             connection.exec_driver_sql(CREATE_SETTINGS)
             connection.exec_driver_sql("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, dri TEXT, brief TEXT)")
+            connection.exec_driver_sql(checklist.CREATE)
             connection.exec_driver_sql("""
                 CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, action TEXT, actor TEXT,
                                      at TEXT, state TEXT, note TEXT, waiting_on TEXT, links TEXT, context TEXT)
@@ -2220,6 +2222,173 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             return self.board.app(portal_reader=True, **options)
 
         replay_task_tags(self, self.board, restart, self.engine)
+
+    def test_pre_priority_checklist_rollback_retry_and_rejection(self):
+        from taskboard_server.migrations.settings import CREATE_SETTINGS
+
+        def open_board():
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True)
+
+        self.board.database.touch()
+        with self.engine.begin() as db:
+            db.exec_driver_sql(CREATE_SETTINGS)
+            db.exec_driver_sql("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, dri TEXT, brief TEXT)")
+            db.exec_driver_sql("""
+                CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, action TEXT, actor TEXT,
+                                     at TEXT, state TEXT, note TEXT, waiting_on TEXT, links TEXT)
+            """)
+            db.exec_driver_sql("INSERT INTO tasks VALUES (1, 'Existing work', 'Avery', '')")
+            db.exec_driver_sql("""
+                INSERT INTO events VALUES (1, 1, 'add', 'Avery', '2026-11-19T15:00:00Z', 'ready', 'Read.', NULL, '[]')
+            """)
+        def records():
+            with self.engine.connect() as db:
+                return (db.exec_driver_sql("SELECT id,title,dri,brief FROM tasks").all(),
+                        db.exec_driver_sql("SELECT id,task_id,action,actor,at,state,note,waiting_on,links FROM events").all())
+
+        original = records()
+        install = checklist.install
+
+        def abort(db, width):
+            install(db, width)
+            self.assertTrue(inspect(db).has_table("task_steps"))
+            raise RuntimeError("stop after checklist")
+
+        with patch.object(checklist, "install", abort), self.assertRaisesRegex(RuntimeError, "stop after checklist"):
+            open_board()
+        self.assertEqual(set(inspect(self.engine).get_table_names()), {"tasks", "events", "board_settings"})
+        self.assertEqual(records(), original)
+        open_board()
+        open_board()
+        self.assertEqual(records(), original)
+        with self.engine.begin() as db:
+            db.exec_driver_sql("DROP TABLE task_steps")
+        with self.assertRaisesRegex(ValueError, "task_steps"):
+            open_board()
+        self.assertFalse(inspect(self.engine).has_table("task_steps"))
+        self.assertEqual(records(), original)
+
+    def test_pre_priority_checklist_rejects_same_name_trigger_in_either_order(self):
+        from taskboard_server.migrations.settings import CREATE_SETTINGS
+
+        def snapshot():
+            with self.engine.connect() as db:
+                return (db.exec_driver_sql("SELECT * FROM sqlite_schema ORDER BY rowid").all(),
+                        db.exec_driver_sql("SELECT * FROM board_settings").all(),
+                        db.exec_driver_sql("SELECT * FROM tasks").all(),
+                        db.exec_driver_sql("SELECT * FROM events").all())
+
+        trigger = "CREATE TRIGGER tasks AFTER INSERT ON events BEGIN SELECT 1; END"
+        table = "CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, dri TEXT, brief TEXT)"
+        for first, second in ((trigger, table), (table, trigger)):
+            with self.subTest(first=first):
+                self.board.database = self.board.database.with_name(first.split()[1] + ".sqlite")
+                self.board.database.touch()
+                with self.engine.begin() as db:
+                    db.exec_driver_sql(CREATE_SETTINGS)
+                    db.exec_driver_sql("""
+                        CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, action TEXT, actor TEXT,
+                                             at TEXT, state TEXT, note TEXT, waiting_on TEXT, links TEXT)
+                    """)
+                    db.exec_driver_sql(first)
+                    db.exec_driver_sql(second)
+                    db.exec_driver_sql("INSERT INTO tasks VALUES (1, 'Existing work', 'Avery', '')")
+                    db.exec_driver_sql("""
+                        INSERT INTO events VALUES (1, 1, 'add', 'Avery', '2026-11-19T15:00:00Z',
+                                                   'ready', 'Read.', NULL, '[]')
+                    """)
+                original = snapshot()
+                self.board.provider = fixture.FixtureRaft()
+                with patch.object(tasks_service, "prepare_ledger", wraps=tasks_service.prepare_ledger) as prepare:
+                    with self.assertRaisesRegex(ValueError, "task_steps"):
+                        self.board.app(portal_reader=True)
+                    prepare.assert_not_called()
+                self.assertEqual(snapshot(), original)
+
+    def test_pre_priority_checklist_refuses_partial_and_later_shapes(self):
+        from taskboard_server.migrations.settings import CREATE_SETTINGS
+
+        for number, change in enumerate((
+            "DROP TABLE tasks", "DROP TABLE events", "DROP TABLE board_settings",
+            "ALTER TABLE tasks ADD COLUMN priority TEXT", "ALTER TABLE events ADD COLUMN context TEXT",
+            "ALTER TABLE tasks RENAME COLUMN title TO name", "CREATE TABLE extra (id INTEGER)",
+            "CREATE TABLE taskboard_schema_revision (version_num TEXT PRIMARY KEY)",
+            "CREATE VIEW old_tasks AS SELECT * FROM tasks",
+            "CREATE INDEX old_title ON tasks(title)",
+            "CREATE INDEX other_event ON events(at)",
+        )):
+            with self.subTest(change=change):
+                self.board.database = self.board.database.with_name(f"fixture-{number}.sqlite")
+                self.board.database.touch()
+                with self.engine.begin() as db:
+                    db.exec_driver_sql(CREATE_SETTINGS)
+                    db.exec_driver_sql("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, dri TEXT, brief TEXT)")
+                    db.exec_driver_sql("""
+                        CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, action TEXT, actor TEXT,
+                                             at TEXT, state TEXT, note TEXT, waiting_on TEXT, links TEXT)
+                    """)
+                    db.exec_driver_sql(change)
+                self.board.provider = fixture.FixtureRaft()
+                with patch.object(tasks_service, "prepare_ledger") as prepare, self.assertRaises(ValueError):
+                    self.board.app(portal_reader=True)
+                prepare.assert_not_called()
+                self.assertFalse(inspect(self.engine).has_table("task_steps"))
+
+    def test_missing_checklist_stops_startup_and_import_before_preparation(self):
+        import tasks_storage_import
+
+        self.board.app(portal_reader=True)
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE task_steps")
+        with patch.object(tasks_service, "prepare_ledger") as prepare:
+            self.board.provider = fixture.FixtureRaft()
+            with self.assertRaisesRegex(ValueError, "task_steps"):
+                self.board.app(portal_reader=True)
+            prepare.assert_not_called()
+        self.assertFalse(inspect(self.engine).has_table("task_steps"))
+        with patch.object(tasks_storage_import, "prepare_postgres") as destination:
+            with self.assertRaisesRegex(ValueError, "task_steps"):
+                tasks_storage_import.import_snapshot(self.board.database, "unused")
+            destination.assert_not_called()
+
+    def test_malformed_checklist_tokens_stop_before_writes(self):
+        import tasks_storage_import
+
+        self.board.app(portal_reader=True)
+        for label in ("label TEXTNOT NULL", "labelTEXT NOT NULL"):
+            with self.subTest(label=label), self.engine.begin() as connection:
+                connection.exec_driver_sql("DROP TABLE task_steps")
+                connection.exec_driver_sql(checklist.CREATE.replace("label TEXT NOT NULL", label))
+            with patch.object(migrations, "bootstrap_writer") as writer:
+                self.board.provider = fixture.FixtureRaft()
+                with self.assertRaisesRegex(ValueError, "task_steps"):
+                    self.board.app(portal_reader=True, schema_operation="upgrade")
+                writer.assert_not_called()
+            with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+                with self.assertRaisesRegex(ValueError, "task_steps"):
+                    tasks_storage_import.import_snapshot(self.board.database, "unused")
+                prepare.assert_not_called()
+
+    def test_checklist_upgrade_accepts_previous_release_order(self):
+        self.board.app(portal_reader=True)
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE task_steps")
+            # Layout in 40ce9e3d. The next release appended the outcome fields.
+            connection.exec_driver_sql("""
+                CREATE TABLE task_steps (
+                    task_id INTEGER NOT NULL REFERENCES tasks (id), position INTEGER NOT NULL,
+                    label TEXT NOT NULL, checked INTEGER NOT NULL DEFAULT 0,
+                    started_at TEXT, started_by TEXT, completed_at TEXT, completed_by TEXT,
+                    removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
+                    PRIMARY KEY (task_id, position)
+                )
+            """)
+        for options in ({"schema_operation": "upgrade"}, {}, {"schema_startup": "validate-only"}):
+            self.board.provider = fixture.FixtureRaft()
+            self.board.app(portal_reader=True, **options)
+            names = [field["name"] for field in inspect(self.engine).get_columns("task_steps")]
+            self.assertEqual(names[-4:], ["removed", "outcome", "resolved_at", "resolved_by"])
 
     def test_sqlite_missing_maintenance_stops_import_before_destination(self):
         import sqlite3
@@ -2324,6 +2493,43 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             self.assertEqual(run("upgrade")["applied_revision"], RELEASE_WATCHES)
             self.assertEqual(run("check")["recorded_revision"], RELEASE_WATCHES)
             self.assertTrue(inspect(self.engine).has_table("github_release_watches"))
+
+    def test_portal_upgrade_validates_historical_checklists_before_writing(self):
+        url = "https://example.test/tasks"
+        tasks_service.prepare(self.board.database, url + "/", None, initial_project=("T", "Fixture"))
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("INSERT INTO tasks(id, title, dri, brief) VALUES (1, 'Keep', 'Avery', 'Check')")
+        args = ["--db", str(self.board.database), "--portal-reader"]
+        environment = {"TASKS_PUBLIC_URL": url, "TASKS_PORTAL_UPSTREAM_TOKEN": fixture.PORTAL_FIXTURE}
+
+        def reject(operation, message):
+            with patch.object(tasks_service, "prepare", side_effect=AssertionError), redirect_stderr(StringIO()) as errors:
+                with self.assertRaises(SystemExit):
+                    migrations.main([*args, operation])
+                self.assertIn(message, errors.getvalue())
+
+        with patch.dict(os.environ, environment, clear=True), redirect_stdout(StringIO()):
+            for fields in (checklist.BASE, checklist.EIGHT, checklist.NINE):
+                with self.subTest(width=len(fields)):
+                    with self.engine.begin() as connection:
+                        connection.exec_driver_sql("DROP TABLE task_steps")
+                        connection.exec_driver_sql(checklist.definition(fields))
+                        connection.exec_driver_sql(
+                            "INSERT INTO task_steps(task_id, position, label, checked) VALUES (1, 1, 'Keep', 1)"
+                        )
+                    reject("check", checklist.LEGACY)
+                    with patch.dict(os.environ, TASKS_PUBLIC_URL="https://wrong.test/tasks"):
+                        reject("upgrade", "live_url")
+                    self.assertEqual(migrations.main([*args, "upgrade"]), 0)
+                    self.assertEqual(migrations.main([*args, "check"]), 0)
+                    self.assertEqual(len(inspect(self.engine).get_columns("task_steps")), 12)
+                    with self.engine.connect() as connection:
+                        self.assertEqual(connection.exec_driver_sql(
+                            "SELECT task_id, position, label, checked FROM task_steps"
+                        ).all(), [(1, 1, "Keep", 1)])
+            with self.engine.begin() as connection:
+                connection.exec_driver_sql("ALTER TABLE task_steps ADD COLUMN unexpected TEXT")
+            reject("upgrade", checklist.INVALID)
 
     def test_sqlite_release_watch_migration(self):
         def restart(**options):

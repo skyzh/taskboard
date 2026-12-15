@@ -6,7 +6,7 @@ import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI
-from taskboard_server.migrations import decision_reminders
+from taskboard_server.migrations import checklist, decision_reminders
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -102,6 +102,7 @@ def import_snapshot(path, dsn):
             raise ValueError("The source snapshot has incomplete attachment tables.")
         if source.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("The source snapshot contains a broken reference.")
+        checklist.sqlite_layout(source, allow_legacy=True)
         require_sqlite_settings(source)
         require_snapshot_queue(source, tables)
         require_sqlite_milestones(source)

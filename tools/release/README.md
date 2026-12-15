@@ -906,3 +906,39 @@ For All projects, send `scope=all` to the API and `--all` to the check. Add `--e
 Use `tasks --db PATH` for SQLite administration. Remove the redundant `--offline` argument from installed commands before switching to a CLI that omits it. The shorter invocation works on the previous release too. Keep the package manager’s offline build flags.
 
 Update the installed recurring and deferral service units and reload the service manager. Keep the same database, user, environment and schedules. Check the effective commands and successful exits on both ordinary timers. Update the release runner and compatibility fixture together. Verify project registration on a disposable fixture and check that the next ordinary deployment records its release event once.
+
+## Rehearse an explicit fallback on SQLite 0020
+
+Use `tools/release/select_fallback.py` separately from startup and rotation.
+The disposable rehearsal needs a private operator config, two running slots,
+normal checked-main receipts for both builds, and a 0020 copy that both builds
+can read. Retry receipts are outside this procedure. Keep release reporting
+off and suspend release waits and source edits for the fallback window.
+The action does not enforce those user-workflow pauses.
+
+Record each slot's full commit, manifest SHA-256, port, unit and current PID
+from the approved pair. The source must be selected and the fallback must be
+its recorded predecessor. Run once with the operator interpreter on the fixture.
+
+```sh
+"$operator_python" -E -B tools/release/select_fallback.py --config "$fixture_config" \
+  --source "$source_commit" "$source_manifest" "$source_port" "$source_unit" "$source_pid" \
+  --fallback "$prior_commit" "$prior_manifest" "$prior_port" "$prior_unit" "$prior_pid"
+```
+
+Keep the JSON output private. The hosted queue and release locks cover the
+checks, selector change, current symlink, publication of the predecessor's
+original build and deployment times, and final readback. SQLite checks can
+briefly contend with writers. The command never restores a backup, downgrades
+the ledger, starts a process in either slot, restarts the notification worker
+or retries selection.
+
+Only `selected` exits zero. A configuration or lock refusal precedes selection.
+A failed preflight leaves the selection alone. On `partial`, stop and reconcile
+the selector, current path, metadata, both release pins and PIDs, direct and
+routed health and revision, routed release identity and worker. A null check
+means the observation failed. The revision hash indicates board readiness.
+Use the routed release commit and timestamps for build identity. A standby
+may have no public identity until its metadata is published. A worker still
+on the old build requires separate reconciliation even when routing succeeded.
+Do not infer restoration or retry from a nonzero exit.
