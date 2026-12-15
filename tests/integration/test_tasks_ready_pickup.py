@@ -12,7 +12,7 @@ import tasks_notification_log as notifications
 import tasks_projects as projects
 from tasks_queries import BoardQueries
 import tasks_ring1 as ring1
-from tasks_storage import write
+from tasks_storage import Postgres, write
 import tasks_wake_members as members
 import test_tasks_service as fixtures
 
@@ -403,6 +403,10 @@ def replay_resumed_ready_order(test, board, app, connect):
     with patch("tasks_core.timestamp", return_value=now):
         change(owner_client, urgent, "start")
         change(owner_client, aged, "start")
+        # With statistics PostgreSQL can scan non-JSON settings before filtering keys.
+        with closing(connect()) as db:
+            if isinstance(db, Postgres):
+                db.execute("ANALYZE board_settings")
         wake = board.action(owner_client, "my-inbox-wake", query_string={"include_occurrences": "true"})["work"]
         test.assertEqual(wake["key"], parked)
         envelope = "taskboard-inbox-" + "a" * 64

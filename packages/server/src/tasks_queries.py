@@ -5385,11 +5385,15 @@ class BoardQueries:
     def active_exploration_sql(self, task):
         active_setup = ""
         if tasks_storage.has_table(self.db, "goal_outcomes"):
+            # Only the matching setup row is JSON. The planner may scan plain settings first.
+            matches = "setup.key = 'goal:' || goal.goal_id || ':work_setup'"
             active_setup = f"""AND NOT EXISTS (
                 SELECT 1 FROM goal_outcomes AS goal
-                JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
+                JOIN board_settings AS setup ON {matches}
                 WHERE goal.legacy_task_id = {task}.id AND goal.project = {task}.project_prefix
-                  AND COALESCE(json_extract(setup.value, '$.advance_mode'), '') <> 'idle'
+                  AND CASE WHEN {matches}
+                           THEN COALESCE(json_extract(setup.value, '$.advance_mode'), '') <> 'idle'
+                           ELSE FALSE END
             )"""
         return f"""EXISTS (
             SELECT 1 FROM board_settings AS exploration
