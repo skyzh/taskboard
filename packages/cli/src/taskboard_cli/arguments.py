@@ -486,6 +486,12 @@ def arguments(argv=None):
     activity_type.add_argument("--checkpoint", action="store_true", help="Record a Checkpoint without changing the current handoff.")
     activity_type.add_argument("--response-ref", type=nonblank,
                                help="With --disposition, cite ask:ID (attention request), decision:EVENT (answer) or feedback:EVENT.")
+    activity_type.add_argument(
+        "--human-request", type=nonblank, metavar="SOURCE_KEY",
+        help="As owner, attest that a human directly requested this outcome in a session or Raft. "
+             "Use a distinct opaque key (1–160 characters) per request and reuse it on retry. "
+             "Exclude status checks, reminders and private text. The server hashes the key.",
+    )
     log.add_argument("--disposition", choices=("action", "handoff", "decline"),
                      help="Use with --response-ref and explain the outcome in the note.")
     log.add_argument("--wait-review-key", help="Exact signed Inbox cue key when the wait remains open.")
@@ -1290,6 +1296,8 @@ def arguments(argv=None):
     if args.command == "wait" and args.wait_attempt is not None:
         if args.wait_attempt < 1:
             parser.error("Use --wait-attempt with a positive event ID.")
+    if args.command == "log" and args.human_request and len(args.human_request) > 160:
+        parser.error("Use at most 160 characters for --human-request.")
     if args.command == "log" and (args.response_ref or args.disposition):
         if not (args.response_ref and args.disposition):
             parser.error("Use --response-ref and --disposition together with log.")

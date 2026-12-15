@@ -162,6 +162,36 @@ class TasksTest(unittest.TestCase):
                 self.assertEqual(main(["--shared", *command]), 0)
                 invoke.assert_called_with(action, fields, write=True)
 
+    def test_human_request_uses_signed_activity_without_echoing_the_key(self):
+        url = "https://board.example/tasks/"
+        context = {"actor": {"kind": "agent"}, "board": url}
+        note = "The export was requested again."
+        for transport, flags in (("SharedBoard", ["--shared"]), ("DirectBoard", ["--url", url])):
+            for key in ("session:42", "x" * 160):
+                with (
+                    self.subTest(transport=transport, key=key), patch.dict("os.environ", {}, clear=True),
+                    patch(f"taskboard_cli.shared.{transport}.invoke",
+                          side_effect=[context, {"receipt": "Saved."}]) as invoke,
+                    redirect_stdout(StringIO()) as output,
+                ):
+                    self.assertEqual(main([*flags, "log", "T-8", note, "--human-request", key]), 0)
+                    invoke.assert_called_with("record-activity", {"id": "T-8", "note": note, "human_request": key},
+                                              write=True)
+                    self.assertNotIn(key, output.getvalue())
+
+    def test_human_request_rejects_invalid_keys_and_other_log_kinds_before_dispatch(self):
+        for flags in ([" "], ["x" * 161], ["key", "--decision"], ["key", "--checkpoint"],
+                      ["key", "--response-ref", "ask:4", "--disposition", "action"],
+                      ["key", "--wait-review-key", "cue"], ["key", "--disposition", "handoff"]):
+            with (
+                self.subTest(flags=flags), redirect_stderr(StringIO()),
+                patch("taskboard_cli.shared.SharedBoard.invoke") as invoke,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                main(["--shared", "log", "T-8", "Check the export.", "--human-request", *flags])
+            self.assertEqual(stopped.exception.code, 2)
+            invoke.assert_not_called()
+
     def test_response_requires_a_pair_on_shared_activity(self):
         pair = ("--response-ref", "ask:4", "--disposition", "handoff")
         for flags in (pair[:2], pair[2:], (*pair, "--decision"), (*pair, "--checkpoint"),

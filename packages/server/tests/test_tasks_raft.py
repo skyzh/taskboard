@@ -206,7 +206,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "move-task": ("POST", "id project", ""),
             "edit-checklist": ("POST", "id action", "position label"),
             "set-priority": ("POST", "id priority", ""),
-            "record-activity": ("POST", "id note", "details response_ref disposition url label force force_reason"),
+            "record-activity": ("POST", "id note", "details human_request response_ref disposition url label force force_reason"),
             "delete-activity": ("POST", "id event", ""),
             "backfill-activity": ("POST", "id kind note occurred_at source_url request_key",
                                   "source_author details url label force_text"),
@@ -308,6 +308,12 @@ class RaftActionRoutesTest(unittest.TestCase):
             data = {"id": "T-7", "label": "Issue", "url": "https://example.test/browse/ABC-1", "watch": watch}
             self.assertEqual(self.post("link-reference", json=data).status_code, 200)
             self.assertEqual(self.calls[-1], ("link-reference", data, ""))
+
+    def test_human_request_key_is_specific_to_ordinary_activity(self):
+        data = {"id": "T-49", "note": "The export was requested again.", "human_request": "session:42"}
+        self.assertEqual(self.post("record-activity", json=data).status_code, 200)
+        self.assertEqual(self.post("record-checkpoint", json=data).status_code, 400)
+        self.assertEqual(self.calls, [("record-activity", data, "")])
 
     def test_post_forwards_response_outcomes_and_closure_evidence(self):
         for reference, disposition, note in (

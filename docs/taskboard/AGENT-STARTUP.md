@@ -281,6 +281,18 @@ Over signed HTTP, discover `field-guidance`
 in the board's action manifest. The response includes the full text and a
 fictional example.
 
+When a human asks for the same open outcome, record each distinct request as the ticket owner.
+Use `./tasks --shared log T-42 "Requested the report export." --human-request SOURCE_KEY`
+or signed `record-activity` with `human_request`. Use an opaque stable key from the original
+message or session turn. Reuse it on retries. Verify the author and intent before recording.
+A request can come from any channel or session. Skip status checks, reminders and forwarded
+copies. Keep private details out of the note and include a source link only if the ticket
+audience can already see it.
+
+Taskboard stores a digest of the key. The second distinct request in an open cycle raises
+default Normal priority to High and sends the owner one Inbox update. The handoff, holds,
+and explicit priority choices stay in place. Ordinary Activity never counts by itself.
+
 Use `log --checkpoint` or signed `record-checkpoint`
 when you make a meaningful discovery, even while you keep working.
 It adds the reasoning and evidence to Activity and preserves the current

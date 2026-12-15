@@ -873,6 +873,38 @@ def change_tag(db, args):
     return f"{projects.row_reference(task)} · {label if changed else 'Tags unchanged'} · {tag}"
 
 
+def manual_priority(db, number):
+    return db.execute(
+        """SELECT 1 FROM events WHERE task_id = ?
+           AND json_extract(context, '$.audit.action') IN ('priority-change', 'priority-confirmed')""",
+        (number,),
+    ).fetchone()
+
+
+def human_request_context(db, task, actor, key):
+    """The current owner attests the request. Never infer intent from text or URLs."""
+    if is_knowledge(task) or task["dri"] != actor or task["display_state"] == "done":
+        raise ValueError("Only the owner of an open ticket can record a human request.")
+    if not isinstance(key, str) or not key.strip() or len(key) > 160:
+        raise ValueError("Provide a stable message or session request key.")
+    digest = sha256(key.strip().encode()).hexdigest()
+    number = task["id"]
+    if db.execute("""SELECT 1 FROM events WHERE task_id = ?
+                     AND json_extract(context, '$.human_request.digest') = ?""", (number, digest)).fetchone():
+        return None
+    request = {"digest": digest}
+    if task["priority"] != "normal" or manual_priority(db, number):
+        return request
+    earlier = db.execute(f"""SELECT id FROM events WHERE task_id = ?
+              AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ? AND action = 'reopen'), 0)
+              AND json_extract(context, '$.human_request.digest') IS NOT NULL
+              AND {activity_deletions.visible_sql(db)} ORDER BY id LIMIT 2""", (number, number)).fetchall()
+    if len(earlier) == 1:
+        request["first_event_id"] = earlier[0]["id"]
+        request["promoted"] = True
+    return request
+
+
 def change_priority(db, args):
     task = get_work_task(db, args.id)
     if task["dri"] != args.by:
@@ -886,6 +918,9 @@ def change_priority(db, args):
         record(db, args.id, "log", args.by, task["state"],
                f"Priority changed from {previous.capitalize()} to {label}.", None, [],
                {"audit": {"action": "priority-change", "previous": previous, "current": priority}})
+    elif priority == "normal" and not manual_priority(db, args.id):
+        record(db, args.id, "log", args.by, task["state"], "Kept priority at Normal.", None, [],
+               {"audit": {"action": "priority-confirmed"}})
     return f"{projects.row_reference(task)} · Priority {label}"
 
 
@@ -2111,6 +2146,8 @@ def current_summary(task):
 def event_label(action, context=None):
     if ack := (context or {}).get("response_acknowledgment"):
         return f"Owner acknowledged {ack['response_ref']} · {ack['disposition']}"
+    if request := (context or {}).get("human_request"):
+        return "Repeated request raised priority to High" if request.get("promoted") else "Human request recorded"
     if "ticket_feedback" in (context or {}):
         return "Feedback received"
     if "feedback_prompt" in (context or {}):
@@ -2750,11 +2787,22 @@ def save_task(db, args, links, *, committed_events=None):
                 context["watcher_measurements"] = measurements
             if acknowledge := getattr(args, "acknowledge_response", None):
                 context["response_acknowledgment"] = acknowledge(db, task, args)
-            merge_activity = not (checkpoint or decision or is_knowledge(task))
+            if getattr(args, "human_request", None) is not None:
+                request = human_request_context(db, task, args.by, args.human_request)
+                if request is None:
+                    return f"{projects.row_reference(task)} · Human request already recorded"
+                context["human_request"] = request
+            merge_activity = not (checkpoint or decision or is_knowledge(task) or "human_request" in context)
             if confirm := getattr(args, "confirm_peer_content", None):
                 if not (merge_activity and merges.merge_details(details) is not None):
                     context.update(confirm(db, task))
-            event_id = record(db, args.id, "log", args.by, task["state"], args.note, None, links, context)
+            promoted = context.get("human_request", {}).get("promoted")
+            note = f"Raised priority to High after a second human request. {args.note}" if promoted else args.note
+            event_id = record(db, args.id, "log", args.by, task["state"], note, None, links, context)
+            if promoted:
+                db.execute("UPDATE tasks SET priority = 'high' WHERE id = ?", (args.id,))
+                db.execute("INSERT INTO extension_notifications (event_id, recipient) VALUES (?, ?)",
+                           (event_id, task["dri"]))
             if merge_activity:
                 merges.apply_activity(db, task, args.by, event_id, details)
             output = f"{projects.row_reference(task)} · {event_label('log', context)}"

@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Ongoing dependencies.** Open Up next on a Ready or In progress ticket to see work that depends on it. A linked run keeps its scheduled placement. This changes the display only. No settings, schedules or API clients need changes.
 
+- **December 15, 06:00–12:00 UTC · Repeated human requests.** Owners can record requests from any channel or session with `log --human-request`. The second distinct request raises default priority to High once. Check owner notices and parked handoffs before rollout.
+
 - **December 15, 06:00–12:00 UTC · Ongoing waits.** Up to three current waits appear without a heading. With more, use the compact count to expand or collapse the group. No settings, schedules or clients need changes.
 
 - **December 15, 06:00–12:00 UTC · Related sources.** Ticket owners can specify watcher criteria when attaching a link. A matching event returns a reviewed wait to Ready once. Tests cover GitHub, Jira and PagerDuty with disposable data. Jira and PagerDuty still require separately authorized readers.

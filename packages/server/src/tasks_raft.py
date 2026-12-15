@@ -733,6 +733,9 @@ _ACTIONS = {
         **_TASK, "note": "Describe the contribution or explain the response outcome.",
     }, {
         "details": _DETAILS,
+        "human_request": ("As owner, attest to a distinct direct human request for this outcome in a session or Raft. "
+                          "Use an opaque key (1–160 characters) and reuse it on retry. The server hashes the key. "
+                          "Exclude status checks, reminders and private text."),
         "response_ref": ("With disposition, use ask:ID for the attention request, decision:EVENT for the "
                          "answer event, or feedback:EVENT for the Feedback event."),
         "disposition": "With response_ref, choose action, handoff, or decline. Explain the outcome in note.",
