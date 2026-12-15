@@ -571,6 +571,8 @@ def shared_write(board, args, *, context):
     elif command == "link-reference":
         action = "link-reference"
         data.update(id=task_ref(args.id), label=args.label, url=args.url)
+        if args.watch is not None:
+            data["watch"] = args.watch
         if args.release_condition or args.release_action or args.contains_change:
             if not args.release_condition or not args.release_action:
                 raise ValueError("Provide --release-condition and --release-action together.")
@@ -1739,6 +1741,10 @@ def shared_command(args):
                 if next_eligible := quota["next_eligible_at"]:
                     output += f" Next slot at {next_eligible}."
         guidance = result.get("next_step")
+        if command == "link-reference" and (watch := result.get("source_watch")) and not watch.get("remove"):
+            target = {"url": watch["url"], "generation": watch["generation"]}
+            output += f"\nSource watch · {watch['event']} · {watch['url']} · generation {watch['generation']}"
+            guidance = f'To wait for this event, use propose-wait with "source_watch": {json.dumps(target)}.'
         if command == "save-goal" and (ticket := result.get("ticket")):
             if not result.get("feedback") and (advisory := (result.get("work_setup") or {}).get("advisory")):
                 output += f"\n{advisory['message']}"

@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import date
+import json
 import os
 from pathlib import Path
 import re
@@ -69,6 +70,22 @@ def worker_run_id(value):
     except ValueError:
         pass
     raise argparse.ArgumentTypeError("use a worker run ID such as W-1")
+
+
+def source_watch(value):
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise argparse.ArgumentTypeError("Use each watch field only once.")
+        return fields
+
+    try:
+        watch = json.loads(value, object_pairs_hook=unique_fields)
+    except json.JSONDecodeError as error:
+        raise argparse.ArgumentTypeError("Provide a valid JSON object for --watch.") from error
+    if not isinstance(watch, dict) or not watch:
+        raise argparse.ArgumentTypeError("Provide a nonempty JSON object for --watch.")
+    return watch
 
 
 def removal_key(value):
@@ -1144,6 +1161,11 @@ def arguments(argv=None):
     reference.add_argument("--icon", choices=("github", "raft", "stamp", "slack", "taskboard", "link", "auto"),
                            help="Set the source icon. Use auto to clear. Omit to keep the saved icon.")
     reference.add_argument("--duplicate-reason", type=nonblank, help="Explain why both matching URLs are needed.")
+    watch = reference.add_mutually_exclusive_group()
+    watch.add_argument("--watch", type=source_watch, metavar="JSON",
+                       help='Watch a supported source event, for example {"event":"merged"}.')
+    watch.add_argument("--unwatch", dest="watch", action="store_const", const={"remove": True},
+                       help="Remove the source watch and keep the link.")
     reference.add_argument("--release-condition", choices=("eligible", "deployed"),
                            help="Watch this GitHub PR or full commit for a release condition.")
     reference.add_argument("--release-action", choices=("notify", "resume", "remove"),
@@ -1184,6 +1206,10 @@ def arguments(argv=None):
         add_advisory_confirmation(commands.choices[name], "--force-text",
                                   "Confirm saving text longer than the project's recommendation.")
     args = parser.parse_args(argv)
+    if args.command == "link-reference" and args.watch and (
+        args.release_condition or args.release_action or args.contains_change
+    ):
+        parser.error("Use --watch or --unwatch separately from release options.")
     if args.local_dri is not None:
         args.board_url = args.board_url or os.environ.get("TASKBOARD_URL")
         if not args.board_url or args.command in ("login", "logout", "publishing-instructions"):

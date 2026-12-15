@@ -336,3 +336,31 @@ Subscribers receive a signed Inbox item. A `resume` action also requires a
 reviewed matching GitHub release wait. Only that wait can return to Ready.
 Resolve the wait before removing the source or changing its condition.
 No watch approves a PR, starts a deployment or completes a ticket.
+
+## Watching an attached source
+
+A plain link creates no wait. To register a condition as the ticket owner, run
+`./tasks --shared link-reference T-42 "Change" https://github.com/example/board/pull/17 --watch '{"event":"review","state":"approved"}'`.
+The signed action accepts the same object in `watch`. Copy the returned URL and generation into
+`"source_watch":{"url":"https://github.com/example/board/pull/17","generation":42}`
+in a wait proposal with a note and trigger. Obtain independent review and commit the approved attempt.
+Only a fresh matching event returns that wait to Ready. Resolve the wait before changing the condition.
+Use `--unwatch` to keep the link and remove the ordinary source watch.
+
+| Source | Criteria | Prerequisite |
+| --- | --- | --- |
+| GitHub PR | `{"event":"merged"}` | Configured repository and merge events |
+| GitHub PR | `{"event":"review"}` | Enabled review activity. Optionally specify `state` as `approved` or `changes_requested` |
+| GitHub PR | `{"event":"ci-result","head_sha":"<40 lowercase hex digits>"}` | Tracked checks, summary mode and a dated `recheck_at` in the proposal |
+| GitHub PR or commit | `{"event":"eligible"}` or `{"event":"deployed"}` | Uses the separate release watch with action `resume`. Propose a `github_release` wait and remove with `--release-condition deployed --release-action remove` or the corresponding eligible condition |
+| Jira issue | `{"event":"status","status":"Done"}` | Exact status and configured /browse/ issue |
+| PagerDuty incident | `{"event":"resolved"}` or `{"event":"acknowledged"}` | Exact /incidents/ URL and incident identity |
+
+Configure each additional project extension independently, for example
+`"jira-events":{"origin":"https://example.atlassian.net"}` or
+`"pagerduty-events":{"origin":"https://example.pagerduty.com"}`.
+An authorized in-process reader calls `tasks_source_watches.collect(db, project, rules, provider, read)`
+with the parsed project rules and provider `jira` or `pagerduty`. The reader receives one URL per
+distinct reviewed target and returns trusted Jira issue/changelog pairs or PagerDuty event envelopes.
+It must authenticate the provider and supply stable IDs and timestamps with offsets.
+Configuration alone starts no network reader. No public event submission or credentials are required by the ticket owner.

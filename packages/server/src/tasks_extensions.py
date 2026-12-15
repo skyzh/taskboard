@@ -8,6 +8,7 @@ import re
 from taskboard_client.references import prefix
 from taskboard_server.watcher_config import FIRST_MANAGED_REVISION
 from tasks_github_ci import TrackedCheck
+from tasks_source_adapters import configured_origin
 
 from taskboard_server import watcher_identity
 import tasks_core as ledger
@@ -182,7 +183,10 @@ def _stamp_repository(value):
     return value.lower()
 
 
-REGISTRY = {STATUS: lambda value: value is True, EVENTS: _events, STAMP_REVIEWS: _stamp_repository}
+REGISTRY = {
+    STATUS: lambda value: value is True, EVENTS: _events, STAMP_REVIEWS: _stamp_repository,
+    "jira-events": configured_origin, "pagerduty-events": configured_origin,
+}
 
 
 def ensure_schema(db):
