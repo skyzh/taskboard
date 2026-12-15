@@ -1095,6 +1095,9 @@ test('ticket detail shows saved return paths without agent parking controls', ()
     assert.match(scheduled, /<dt>Review after done<\/dt><dd><a href="#task-2">/)
     assert.match(scheduled, /An accepted squash or explicit deferral also prompts review. Work does not restart automatically/)
     assert.doesNotMatch(scheduled, /Add a return path|Keep current return path|Clear reminder/)
+    const timed = detail({ ...parked, context: { defer_until: '2030-04-01T12:01:00Z' } }, null, viewer, true)
+    assert.match(timed, /<dt>Defer until<\/dt>/)
+    assert.doesNotMatch(timed, /Review after done|Dependency review|Edit parking|Park task/)
   }
 })
 
