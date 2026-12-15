@@ -9,8 +9,14 @@ const nativeStates = {
   error: 'Error',
 }
 
-const directoryStates = { busy: 'Busy', idle: 'Idle', unknown: 'Unknown', inactive: 'Inactive' }
-const states = { ...nativeStates, ...directoryStates }
+const mixedStates = {
+  ...nativeStates,
+  idle: 'Native Idle',
+  busy: 'Directory Busy',
+  'directory-idle': 'Directory Idle',
+  unknown: 'Directory Unknown',
+  inactive: 'Directory Inactive',
+}
 
 const activityPresence = {
   thinking: 'active',
@@ -19,12 +25,13 @@ const activityPresence = {
   offline: 'offline',
 }
 const legacyPresence = { working: 'active', idle: 'idle', unavailable: 'offline' }
-const statePriority = { unknown: 1, inactive: 2, offline: 3, error: 4, idle: 5, online: 6, busy: 7, active: 8 }
+const statePriority = { unknown: 1, inactive: 2, offline: 3, error: 4, idle: 5, 'directory-idle': 5, online: 6, busy: 7, active: 8 }
 
 function directoryPresence(interval) {
-  if (interval.readings?.length && Object.hasOwn(directoryStates, interval.directory_activity)) {
-    return interval.directory_activity
-  }
+  if (!interval.readings?.length) return
+  const activity = interval.directory_activity
+  if (activity === 'idle') return 'directory-idle'
+  if (activity === 'busy' || activity === 'unknown' || activity === 'inactive') return activity
 }
 
 function presence(interval) {
@@ -34,6 +41,13 @@ function presence(interval) {
     return interval.raft_status?.endsWith(': Idle') ? 'idle' : 'online'
   }
   return interval.raft_activity ? activityPresence[interval.raft_activity] : legacyPresence[interval.state]
+}
+
+function intervalLabel(interval, legend) {
+  if (!interval.readings?.length) return 'No reading'
+  const state = presence(interval)
+  if (state === 'idle' && !interval.raft_activity) return nativeStates.idle
+  return legend[state] ?? 'Unknown'
 }
 
 function chartBlocks(intervals, start, end, blockMilliseconds) {
@@ -91,7 +105,7 @@ export default function RuntimeTimeline({ timeline, bucketSeconds }) {
   const label = at => formatTimestamp(at, showDate)
   const empty = allProjects && timeline.projects.length === 0
   const hasDirectoryReadings = agents.some(agent => agent.intervals.some(directoryPresence))
-  const legend = hasDirectoryReadings ? states : nativeStates
+  const legend = hasDirectoryReadings ? mixedStates : nativeStates
   return (
     <section className="panel runtime-timeline" aria-labelledby="runtime-timeline-title">
       <h2 id="runtime-timeline-title">Agent working periods</h2>
@@ -103,6 +117,10 @@ export default function RuntimeTimeline({ timeline, bucketSeconds }) {
           {allProjects ? 'Each agent appears once across the projects you can see.'
             : 'Rows include each agent’s overall runtime, including time spent on other projects.'}
         </p>
+        {hasDirectoryReadings && <p className="stats-note">
+          Directory Idle describes the parent turn at the time of the scan. The agent may still be online.
+          It does not establish delivery eligibility or show whether child agents are active.
+        </p>}
         <ul className="runtime-legend" role="list">
           {Object.entries(legend).map(([state, name]) => (
             <li key={state}><span className="runtime-key"><span className={`runtime-state ${state}`} aria-hidden="true" /></span>{name}</li>
@@ -131,7 +149,7 @@ export default function RuntimeTimeline({ timeline, bucketSeconds }) {
                 <ul>
                   {agent.intervals.map(interval => (
                     <li key={interval.start_at}>
-                      {states[presence(interval)] ?? (interval.readings?.length ? 'Unknown' : 'No reading')} ·{' '}
+                      {intervalLabel(interval, legend)} ·{' '}
                       <time dateTime={interval.start_at}>{label(interval.start_at)}</time> to <time dateTime={interval.end_at}>{label(interval.end_at)}</time>
                       {interval.raft_status && <span> · {interval.raft_status}</span>}
                       <ReadingTimes readings={interval.readings || []} />
