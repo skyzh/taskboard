@@ -285,14 +285,12 @@ test('Ongoing distinguishes past decisions, pending handoffs and Ready work at N
     readResource(path) {
       if (path === '/session') return { data: { actor: { kind: 'portal' } } }
       if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
-      return {}
-    },
-    readPages(path) {
-      if (path === '/outcomes') return { data: { items: [
+      if (!path?.startsWith('/reports/ongoing?')) return {}
+      const outcomes = { items: [
         { id: 9, task_key: 'T-9', action: 'decide', task_title: 'Answered', actor: 'Sam', at: at(2) },
         { id: 8, task_key: 'T-8', action: 'done', task_title: 'Shipped', actor: 'Sam', at: at(4) },
-      ] } }
-      if (path === '/tasks') return { data: { items: [
+      ] }
+      const tasks = { items: [
         { id: 1, key: 'T-1', state: 'ready', title: 'Next task', dri: 'Sam', at: at(5) },
         { id: 2, key: 'T-2', state: 'human_review', title: 'Pending', dri: 'Sam', priority: 'high', at: at(3) },
         { id: 3, key: 'T-3', state: 'in_progress', title: 'Writing', dri: 'Sam', at: at(4),
@@ -301,8 +299,8 @@ test('Ongoing distinguishes past decisions, pending handoffs and Ready work at N
             { at: at(1), action: 'log', context: { checkpoint: true } },
             { at: at(1), action: 'log', context: { audit: { at: at(1), action: 'tag-add' } } },
           ] },
-      ] } }
-      return {}
+      ] }
+      return { data: { tasks, outcomes } }
     },
   })
   assert.match(markup, /data-done="true">Done<\/span>/)
@@ -323,9 +321,8 @@ test('Ongoing links the visible blocker without exposing a restricted prerequisi
     readResource(path) {
       if (path === '/session') return { data: { actor: { kind: 'portal' } } }
       if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
-      return {}
+      return path?.startsWith('/reports/ongoing?') ? { data: { tasks: { items } } } : {}
     },
-    readPages: path => path === '/tasks' ? { data: { items } } : {},
   })
   assert.match(markup, /Blocked by <a [^>]*href="[^"]*LAB-10[^"]*">LAB-10<\/a>/)
   assert.match(markup, /Prerequisite unavailable/)
@@ -342,9 +339,8 @@ test('Ongoing only labels waits that need a disclosure', () => {
       readResource(path) {
         if (path === '/session') return { data: { actor: { kind: 'portal' } } }
         if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
-        return {}
+        return path?.startsWith('/reports/ongoing?') ? { data: { tasks: { items } } } : {}
       },
-      readPages: path => path === '/tasks' ? { data: { items } } : {},
     })
     assert.equal(markup.includes('timeline-waits'), count > 3)
     assert.equal((markup.match(/data-wait="true"/g) || []).length, Math.min(count, 3))
@@ -359,26 +355,24 @@ test('Ongoing keeps cadence separate from the next date for every run by an owne
     readResource(path) {
       if (path === '/session') return { data: { actor: { kind: 'portal' } } }
       if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
-      if (path?.startsWith('/schedules')) return { data: { recurring: [
+      if (!path?.startsWith('/reports/ongoing?')) return {}
+      const schedules = { recurring: [
         { ...run, id: 'R-1', title: 'Weekly review', cadence_hours: 168 },
         { ...run, id: 'R-2', title: 'Check the build' },
         { ...run, id: 'R-16', ticket: 'T-2954', title: 'Daily performance review', cadence: 'daily' },
-      ] } }
-      if (path?.startsWith('/goals')) return { data: { items: [
+      ] }
+      const goals = { items: [
         { state: 'open', goal_id: 'G-1', owner: 'Sam', title: 'Release', schedules: [
           { ...run, action: 'review', cadence: 'daily' },
           { ...run, action: 'advance', cadence: 'interval', cadence_hours: 6 },
         ] },
-      ] } }
-      return {}
-    },
-    readPages(path) {
-      if (path === '/tasks') return { data: { items: [
+      ] }
+      const tasks = { items: [
         { id: 1, key: 'T-1', state: 'parked', title: 'One-off', dri: 'Sam', context: { defer_until: next } },
         { id: 2954, key: 'T-2954', state: 'parked', title: 'Daily performance review', dri: 'Sam' },
         { id: 2, key: 'T-2', state: 'parked', title: 'Event', dri: 'Sam', context: { readiness: {} } },
-      ] } }
-      return {}
+      ] }
+      return { data: { tasks, schedules, goals } }
     },
   })
   assert.match(markup, /Parked.*Recheck once.*One-off/s)
