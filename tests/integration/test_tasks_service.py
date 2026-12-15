@@ -2092,6 +2092,23 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual({(edges[key]["kind"], edges[key]["target"]) for key in (automation, request)}, {("legacy", None)})
         self.assertEqual(self.call(agent, f"/api/v1/tasks/{child}/dependency-edges").json["items"], [edges[named]])
         self.assertEqual(self.call(agent, f"/api/v1/tasks/{question}/dependency-edges").json["items"], [])
+        report = "/api/v1/reports/blockers?project=T"
+        logged_at = datetime.fromisoformat(details["activity"]["at"])
+        instant = logged_at + timedelta(seconds=47)
+        with patch("tasks_core.timestamp", return_value=instant.isoformat()):
+            groups = self.call(sam, report).json["groups"]
+        items = {item["id"]: item for group in groups for item in group["tickets"]}
+        self.assertEqual(list(items), [direct, named, question])
+        self.assertTrue(items[direct]["release_on_done"])
+        self.assertIsNone(items[direct]["prerequisite_label"])
+        self.assertEqual(items[direct]["last_activity_seconds"], 47)
+        wait = int((instant - datetime.fromisoformat(details["started_at"])).total_seconds())
+        self.assertEqual(items[direct]["current_wait_seconds"], wait)
+        for key, label in [(named, "Peer acknowledgment"), (question, "Decision")]:
+            self.assertFalse(items[key]["release_on_done"])
+            self.assertEqual(items[key]["prerequisite_label"], label)
+        self.assertNotIn(question, [item["id"] for group in self.call(anonymous, report).json["groups"]
+                                    for item in group["tickets"]])
         self.assertNotIn("Internal", json.dumps(browser))
         advance(blocker, "park", review_after="2030-01-01")
         after = {item["source"]["key"]: item for item in self.call(sam, route).json["items"]}
@@ -2144,6 +2161,10 @@ class TasksServiceTest(BackendTestCase):
         edges = self.action(owner, "dependency-edges", query_string={"project": "T"})["items"]
         edge = next(item for item in edges if item["source"]["key"] == dependent)
         self.assertEqual(edge["wait_trigger"], trigger)
+        groups = self.call(owner, "/api/v1/reports/blockers?project=T").json["groups"]
+        item = next(t for g in groups for t in g["tickets"] if t["id"] == dependent)
+        self.assertFalse(item["release_on_done"])
+        self.assertEqual(item["prerequisite_label"], f"Checklist step 1 · {gate}")
         advance(owner, replaced, "wait", blocked_by=source, blocked_by_step=1)
         advance(owner, replaced, "resume")
         advance(owner, replaced, "wait", blocked_by=source, blocked_by_step=2)
@@ -2277,6 +2298,8 @@ class TasksServiceTest(BackendTestCase):
                 group, = self.call(owner, route).json["groups"]
             self.assertEqual((group["blocker_id"], group["planned_hold"], group["overdue_review_count"]),
                              ("T-1", planned, overdue))
+            self.assertFalse(group["tickets"][0]["release_on_done"])
+            self.assertEqual(group["tickets"][0]["prerequisite_label"], "Scheduled review")
             self.assertEqual(group["tickets"][0]["review_at"], "2030-04-01T19:30:00Z")
         self.assertEqual(self.call(owner, "/api/v1/tasks/T-1").json["task"]["state"], "parked")
 
@@ -2318,6 +2341,18 @@ class TasksServiceTest(BackendTestCase):
         group, = self.call(member, blockers + "?scope=all").json["groups"]
         self.assertEqual((group["blocker_id"], group["affected_count"]), (private_target, 2))
         self.assertEqual({item["id"] for item in group["tickets"]}, {public, private_source})
+        releases = {t["id"]: t["release_on_done"] for t in group["tickets"]}
+        self.assertEqual(releases, {private_source: True, public: False})
+        with patch("tasks_core.wait_starts", side_effect=lambda db, rows: {rows[0]["id"]: rows[0]["at"]}):
+            mixed, = self.call(member, blockers + "?scope=all").json["groups"]
+        known, unknown = mixed["tickets"]
+        self.assertIsInstance(known["current_wait_seconds"], int)
+        self.assertIsNone(unknown["current_wait_seconds"])
+        self.assertTrue(unknown["partial_history"])
+        self.assertEqual(mixed["current_wait_seconds"], known["current_wait_seconds"])
+        with patch("tasks_core.wait_starts", return_value={}):
+            partial, = self.call(member, blockers + "?scope=all").json["groups"]
+        self.assertIsNone(partial["current_wait_seconds"])
         self.assertEqual(self.call(member, blockers + "?project=LAB").json["groups"][0]["affected_count"], 1)
         self.call(outsider, "/api/v1/projects/LAB/dependency-edges", status=404)
         self.action(outsider, "dependency-edges", query_string={"project": "LAB"}, status=404)
