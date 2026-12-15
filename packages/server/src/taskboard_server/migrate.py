@@ -408,6 +408,23 @@ def install_retirements(connection):
     require_retirements(connection)
 
 
+WATCH_INDEX = "CREATE INDEX task_watches_watcher ON task_watches (watcher, task_id)"
+
+
+def watch_index_missing(connection, *, allow_missing=False):
+    expected = WATCH_INDEX if connection.dialect.name == "sqlite" else "btree (watcher, task_id)"
+    actual = index_definition(connection, "task_watches", "task_watches_watcher")
+    if actual == expected:
+        return False
+    if actual is None and allow_missing:
+        # Index names are shared across tables in the same schema.
+        lookup = ("SELECT name FROM sqlite_schema WHERE name = 'task_watches_watcher' COLLATE NOCASE"
+                  if connection.dialect.name == "sqlite" else "SELECT to_regclass('task_watches_watcher')")
+        if connection.exec_driver_sql(lookup).scalar() is None:
+            return True
+    raise ValueError("Expected task_watches_watcher on (watcher, task_id). Check the definition before upgrading.")
+
+
 def require_merge_queue_index(connection):
     expected = (
         SQLITE_INDEX if connection.dialect.name == "sqlite" else "btree (task_id, submission_event_id DESC)"
@@ -745,6 +762,7 @@ def schema_report(connection, config, recorded):
 
 
 def revision_report(connection, *, upgrade_preflight=False):
+    watch_index_missing(connection, allow_missing=upgrade_preflight)
     checklist.layout(connection, allow_legacy=upgrade_preflight)
     worker_runs.layout(connection, allow_legacy=upgrade_preflight)
     notification_preferences.require(connection)
@@ -757,6 +775,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
         prepare_connection(connection, timing=timing)
         config, current = migration_receipt(connection)
+        install_watch_index = watch_index_missing(connection, allow_missing=explicit_upgrade or current is None)
         initialized = prepare is not None and bootstrap_settings(connection, snapshot_import=snapshot_import)
         new = current is None and prepare is not None and (initialized or checklist.pre_priority(connection))
         width = 0 if new else checklist.layout(connection, allow_legacy=explicit_upgrade and apply)
@@ -787,6 +806,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
+        if apply and install_watch_index:
+            connection.exec_driver_sql(WATCH_INDEX)
         if apply and width != 12:
             checklist.install(connection, width)
         with startup_phase(timing, "revision"):

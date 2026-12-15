@@ -351,7 +351,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     notification_log.ensure_schema(db)
     wake_members.ensure_schema(db)
     wake_plan_receipts.ensure_schema(db)
-    db.execute("CREATE INDEX IF NOT EXISTS task_watches_watcher ON task_watches (watcher, task_id)")
     pinned = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
     if pinned and server_id and pinned["value"] != server_id:
         raise ValueError("The task ledger is already bound to another Raft Server.")

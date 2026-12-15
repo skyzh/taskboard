@@ -43,6 +43,15 @@ saved. It cannot detect a change from one valid value to the other.
 
 ## Preserve worker assignments
 
+Fresh ledgers install `task_watches_watcher` on `task_watches (watcher, task_id)`
+during migration. Before switching versions, check the active ledger and fallback.
+If only the index is absent on a stamped ledger, back up the database, run the
+explicit schema upgrade and repeat validation before serving traffic. Automatic
+startup and validation stop on a missing index. A conflicting name or definition
+also stops explicit upgrade before preparation. Inspect the owning table and
+definition and escalate for a reviewed repair. Preserve watch rows and the
+existing revision marker.
+
 Fresh service databases install `worker_runs` after `tasks` and before
 `peer_asks`. Both complete column orders are supported. Revision 0016
 continues to own the `worker_runs_task` index.

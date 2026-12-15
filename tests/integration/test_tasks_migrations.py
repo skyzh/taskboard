@@ -2448,6 +2448,42 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                     tasks_storage_import.import_snapshot(self.board.database, "unused")
                 destination.assert_not_called()
 
+    def test_watch_index_repair_checks_ownership_and_rolls_back(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        def indexes():
+            return {item["name"] for item in inspect(self.engine).get_indexes("task_watches")}
+
+        restart()
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP INDEX task_watches_watcher")
+        for target in ("tasks (title)", "task_watches (task_id, watcher)"):
+            with self.engine.begin() as connection:
+                connection.exec_driver_sql(f"CREATE INDEX task_watches_watcher ON {target}")
+            with patch.object(migrations, "bootstrap_settings") as prepare:
+                with self.assertRaisesRegex(ValueError, "task_watches_watcher"):
+                    restart(schema_operation="upgrade")
+                prepare.assert_not_called()
+            with self.engine.begin() as connection:
+                connection.exec_driver_sql("DROP INDEX task_watches_watcher")
+        for policy in ("auto", "validate-only"):
+            with self.assertRaisesRegex(ValueError, "task_watches_watcher"):
+                restart(schema_startup=policy)
+
+        def abort(connection, *args):
+            self.assertIn("task_watches_watcher", {item["name"] for item in inspect(connection).get_indexes("task_watches")})
+            raise RuntimeError("after watch index")
+
+        with patch.object(migrations, "schema_report", side_effect=abort):
+            with self.assertRaisesRegex(RuntimeError, "after watch index"):
+                restart(schema_operation="upgrade")
+        self.assertNotIn("task_watches_watcher", indexes())
+        restart(schema_operation="upgrade")
+        restart(schema_startup="validate-only")
+        self.assertIn("task_watches_watcher", indexes())
+
     def test_worker_metadata_requires_explicit_upgrade_and_rolls_back(self):
         def restart(**options):
             self.board.provider = fixture.FixtureRaft()
