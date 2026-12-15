@@ -7,6 +7,7 @@ import re
 from taskboard_server import local_dri
 from taskboard_client.work import PEER_ASK as COMMAND, PEER_ASK_TRANSITIONS as TRANSITIONS
 
+import tasks_activity_deletions as activity_deletions
 import tasks_projects as projects
 from tasks_wake_subscriptions import OWNED_READY, has_subscription
 import workers
@@ -632,8 +633,17 @@ def submit_result(db, args, links, ask, task, *, stamp_verdict=None, manual_revi
 
     reference = projects.row_reference(task)
     if ask["result_event_id"]:
-        previous = db.execute("SELECT actor, note FROM events WHERE id = ?", (ask["result_event_id"],)).fetchone()
-        if previous["actor"] == args.by and previous["note"] == args.note:
+        previous = db.execute(
+            f"SELECT actor, note, links FROM events WHERE id = ? AND {activity_deletions.visible_sql(db)}",
+            (ask["result_event_id"],),
+        ).fetchone()
+        if previous and previous["actor"] == args.by and previous["note"] == args.note:
+            if links and json.loads(previous["links"]) != [list(link) for link in links]:
+                message = "The peer result is unchanged. This retry did not save the submitted evidence."
+                if not ledger.work_ticket_locked(task):
+                    message += (f" Check Activity on {reference}. If the evidence is missing and you have permission, "
+                                f'add a separate note with ./tasks --shared log {reference} "Note" --link "Label" URL.')
+                raise ValueError(message)
             return f"{reference} · Peer result already recorded"
         raise ValueError("A peer result was already recorded. Read the request before continuing.")
     if task["dri"] != args.by:

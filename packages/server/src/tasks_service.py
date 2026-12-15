@@ -2363,7 +2363,7 @@ def create_app(
         recurring_park = ledger.parked_for_recurrence(db(), task, project)
         started_review = (live_recurrence and task["state"] in ("ready", "in_progress")
                           and ledger.has_started_ticket_review(db(), stored))
-        block_review_start = started_review and not ledger.can_resume_maintenance_review(db(), stored)
+        block_review_start = started_review and not ledger.can_resume_started_review(stored)
         transition_actions = [
             step for step in ledger.PROJECT_WRITER_TRANSITIONS
             if step not in ("park", "remind") and (step != "done" or not live_recurrence)
@@ -2661,7 +2661,16 @@ def create_app(
                     "edit", "tag", "checklist", "priority", "log", "unassign", "reassign",
                     "link-source", "link-reference", "delegate",
                 ):
-                    require_ticket_editable(ledger.get_task(connection, args.id))
+                    task = ledger.get_task(connection, args.id)
+                    # The acknowledgment callback checks ownership and the outstanding
+                    # response in this transaction. Keep other Activity writes locked.
+                    done_ack = (command == "log" and task["display_state"] == "done"
+                                and fields.get("acknowledge_response") is done_evidence.acknowledge
+                                and fields["response_ref"].startswith(("ask:", "decision:"))
+                                and fields.get("watcher_measurements") is None
+                                and merges.merge_details(fields.get("details")) is None)
+                    if not done_ack:
+                        require_ticket_editable(task)
                 if project is not None and (
                     command == "ticket-recurrence" and args.change != "complete"
                     or command == peer_asks.COMMAND and args.change == "create"
@@ -2730,16 +2739,23 @@ def create_app(
             if command in ("assign-human", "redirect-decision") or fields.get("human_wait"):
                 require_ring_member(connection, project, args.on)
             if (request_id := getattr(args, "attention_request_id", None)) is not None:
-                # Only an owner can explicitly make their own Team ask blocking.
                 task = ledger.get_work_task(connection, args.id)
-                if (args.by != task["dri"] or not can_author_team_ask(connection, actor, project)
-                        or not connection.execute(f"""
-                            SELECT 1 FROM attention_requests AS ask
-                            WHERE id = ? AND task_id = ? AND sender = ? AND {team_ask_scope("ask", "?")}
-                              AND handled_at IS NULL AND canceled_at IS NULL
-                        """, (request_id, args.id, args.by, project)).fetchone()):
-                    raise RequestError("Use a Question assigned to the human or link your open Team ask on this ticket.")
-                args.team_ask_wait = True
+                request = connection.execute(f"""
+                    SELECT task_id, recipient FROM attention_requests AS request
+                    WHERE id = ? AND handled_at IS NULL AND canceled_at IS NULL AND (
+                        (task_id = ? AND sender = ? AND {team_ask_scope("request", "?")})
+                        OR (recipient <> '' AND {ask_policy.ASK_REQUEST}
+                            AND (unblocks_task_id = ? OR (unblocks_task_id IS NULL AND task_id = ? AND sender = ?)))
+                    )
+                """, (request_id, args.id, args.by, project, args.id, args.id, args.by)).fetchone()
+                if (args.by != task["dri"] or request is None
+                        or (not request["recipient"] and not can_author_team_ask(connection, actor, project))):
+                    raise RequestError("Use a Question assigned to the human or link an open request for this ticket.")
+                if request["recipient"]:
+                    require_same_ring(connection, project, require_visible_task(connection, request["task_id"]))
+                    require_ring_member(connection, project, request["recipient"])
+                else:
+                    args.team_ask_wait = True
             if (review_run := getattr(args, "review_run", None)) is not None:
                 row = connection.execute("SELECT task_id FROM worker_runs WHERE id = ?", (review_run,)).fetchone()
                 if row is not None:
@@ -5136,6 +5152,9 @@ def create_app(
             return {**receipt, **signed_goal_reference(connection, goal, ticket)}
 
     def save_outcome_schedule(principal, goal_id, schedule_id, data, *, signed=False, ticket=None):
+        request_key = text(data, "request_key", optional=True, maximum=120)
+        if schedule_id is not None and request_key is not None:
+            raise RequestError("Use request_key only to create a schedule.")
         action, state, cadence = (text(data, field, maximum=10) for field in ("action", "state", "cadence"))
         if action not in ("advance", "review") or state not in ("active", "paused", "canceled"):
             raise RequestError("Choose an Advance or Review schedule with a supported state.")
@@ -5167,7 +5186,9 @@ def create_app(
                 raise RequestError("This Goal has returned to ordinary work.", 409)
             try:
                 goal = materialized_outcome_goal(connection, goal, principal)
-                saved_id, changed = goal_outcomes.save_schedule(connection, goal["goal_id"], schedule_id, config, now)
+                saved_id, changed = goal_outcomes.save_schedule(
+                    connection, goal["goal_id"], schedule_id, config, now, request_key=request_key, reuse=True,
+                )
                 if action == "review":
                     changed = goal_work_setup.attach_initial_review(connection, goal, saved_id, now) or changed
             except LookupError as error:
@@ -5185,6 +5206,7 @@ def create_app(
                     raise NotFound()
                 return {**signed_goal_reference(connection, goal, ticket), "schedule_id": saved_id,
                         "schedule": schedule, "changed": changed,
+                        **({"reused": True} if schedule_id is None and not changed else {}),
                         **review_only_feedback(connection, goal, principal, now, schedules=schedules)}
             result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
             return {"goal": present_goal_owner_profiles(connection, [result])[0],
@@ -5197,7 +5219,7 @@ def create_app(
     def write_outcome_schedule(goal_id=None, schedule_id=None, ticket=None):
         principal = current_actor(required=True, write=True)["ledger_key"]
         data = json_body({"action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
-                          "anchor_at", "stop_after", "prompt"})
+                          "anchor_at", "stop_after", "prompt", "request_key"})
         return save_outcome_schedule(principal, goal_id, schedule_id, data, ticket=ticket)
 
     def save_goal_work_setup(principal, goal_id, data, *, ticket=None):
@@ -10446,6 +10468,7 @@ def create_app(
         items = [{
             "kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck",
             **({"title": "Feedback recheck due", "recheck": ask} if ask["kind"] == "feedback" else {}),
+            **({"title": "Goal decision answered", "recheck": ask} if ask["kind"] == "goal_answer" else {}),
             **({"title": "Watched PR conflict", "recheck": ask} if ask["kind"] == "conflict" else {}),
             **({"title": "Watched release update", "recheck": ask} if ask["kind"] == "release" else {}),
         } for ask in asks]
@@ -10826,7 +10849,7 @@ def create_app(
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
+                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release|goal_answer):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
                 kind, identifier, reminder = cue.groups()
@@ -10947,6 +10970,8 @@ def create_app(
                         result["goal_runs"] = list(goal_runs.values())
                 if ask:
                     instruction = "Open the due ask and check its current outcome."
+                    if ask["kind"] == "goal_answer":
+                        instruction = "Open the Goal decision answer and check what can proceed."
                     if ask["kind"] == "feedback":
                         instruction = "Open the exact feedback and decide what needs follow-up."
                     if ask["kind"] == "release":

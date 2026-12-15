@@ -912,6 +912,7 @@ def recheck_lines(recheck):
     when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
     label = {
         "feedback": "Feedback recheck due", "conflict": "Watched PR conflict", "release": "Watched release update",
+        "goal_answer": "Goal decision answered",
     }.get(recheck.get("kind"), "Ask recheck due")
     return (
         f"{recheck['ticket']} · {label} · {when}",
@@ -940,7 +941,7 @@ def other_inbox_lines(result, url):
             continue
         if kind == "ask_recheck":
             recheck = item.get("recheck") or {}
-            if recheck.get("kind") in ("feedback", "conflict", "release"):
+            if recheck.get("kind") in ("feedback", "conflict", "release", "goal_answer"):
                 if recheck["cue_key"] != ask.get("cue_key"):
                     lines.extend(f"  {line}" for line in recheck_lines(recheck))
                 continue
@@ -1561,7 +1562,7 @@ def shared_command(args):
         return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "save-goal-schedule":
         fields = (
-            "schedule_id", "action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
+            "schedule_id", "request_key", "action", "state", "cadence", "time_zone", "local_time", "cadence_hours",
             "anchor_at", "stop_after", "prompt",
         )
         data = {field: getattr(args, field) for field in fields if getattr(args, field) is not None}

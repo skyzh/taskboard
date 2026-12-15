@@ -47,6 +47,8 @@ The ticket owner records one Activity entry for each response. Describe what cha
 
 Signed `record-activity` takes `response_ref` and `disposition` together with the note. Reading a response or posting an ordinary note leaves it outstanding. Inspect `context.response_acknowledgment` in Activity to verify each link.
 
+The current owner can acknowledge an outstanding Question or Decision answer after the ticket reaches Done. Use the same `ask:` or `decision:` reference and disposition. The ticket stays Done and the original completion evidence remains intact. Check Activity before retrying. The exception excludes Feedback, ordinary updates and Closed tickets.
+
 Verify the saved Done or Closed event in Activity or read `task.context.done_evidence` with `./tasks --shared show T-123 --json`. After a lost reply, inspect the saved event before retrying.
 
 ## Configure Park and Waiting reviews

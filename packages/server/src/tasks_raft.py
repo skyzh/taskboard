@@ -295,7 +295,8 @@ _ACTIONS = {
     }, {
         "ticket": "Canonical Goal ticket. Supply one Goal reference.",
         "goal_id": "Historical Goal outcome ID. Supply one Goal reference.",
-        "schedule_id": "Exact schedule ID from goal-outcome. Omit to create a new schedule.",
+        "schedule_id": "Exact ID to edit. Omit to reuse an identical schedule or create one.",
+        "request_key": "Reuse a key for retries. Use a new key for a distinct schedule with identical settings.",
         "local_time": "HH:MM for a daily schedule.",
         "cadence_hours": "Whole positive hours for an interval schedule.",
         "anchor_at": "Interval anchor timestamp with a UTC offset and whole seconds.",
@@ -587,7 +588,7 @@ _ACTIONS = {
         "blocked_by_step": "Exact checklist position on the blocking ticket. A verified check releases the wait.",
         "blocked_by_step_label": "Expected label of the numbered checklist step, to detect a change before saving.",
         "prerequisite_ticket": "Legacy named-wait field. Submit the exact prerequisite as blocked_by.",
-        "attention_request_id": "Link your open Team ask on this ticket. Use assign-human for a blocking Person Question.",
+        "attention_request_id": "Link an open Question for this ticket or your own Team ask. Use assign-human for a blocking Person Question.",
         "automation": "Legacy automation label. An external wait requires force and recheck_at.",
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
         "options": "Decision choices encoded as a JSON array of strings.",

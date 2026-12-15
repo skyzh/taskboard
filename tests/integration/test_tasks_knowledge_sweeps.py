@@ -716,6 +716,34 @@ def replay_exact_knowledge_stage_reconcile(test, board, app, open_board):
     def assign(entry, actor):
         action(manager, "knowledge-assign", {"id": entry, "dri": actor} if actor else {"id": entry})
 
+    # Source numbering must not decide whether old evidence restores a superseded brief.
+    with open_board() as db, write(db):
+        projects.register(db, "DOC", "Documentation", manager_id)
+    for reverse in (True, False):
+        record = new_entry("DOC", f"Preserve the latest decision {reverse}")
+        sources = [new_source("DOC", f"Check decision {reverse} {i}") for i in range(2)]
+        first, newer = reversed(sources) if reverse else sources
+        older = stage(record, *first, "Intermediate brief.")
+        accepted = new_source("DOC", "Independently confirm the intermediate brief")
+        confirmation = stage(record, *accepted, "Intermediate brief.")
+        version = review(manager, record, confirmation)["entry_revision"]
+        reconcile(manager, record, confirmation, version)
+        stage(record, *newer, "Final decision.")
+        stale = review(manager, record, older)["entry_revision"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda client: action(client, "knowledge-reconcile", {"project": "DOC"}),
+                                    (manager, colleague)))
+        test.assertEqual(detail(record)["brief"], "Final decision.")
+        applied = [row for result in results for row in result["applied"] if row["entry"] == record]
+        test.assertEqual([row["source_event_id"] for row in applied], [newer[1]])
+        test.assertTrue(any(row["source"] == first[0] and "changed" in row["reason"]
+                            for result in results for row in result["unresolved"]))
+        reconcile(manager, record, older, stale, 409)
+        events = action(manager, "task-activity", query_string={"id": record})["items"]
+        links = {link["url"].split("#")[-1] for event in events for link in event.get("links", [])}
+        for proof in (accepted[1], newer[1]):
+            test.assertIn(f"event-{proof}-log", links)
+
     entry = new_entry("OPS", "Maintain the exact proposal")
     assign(entry, maintainer_id)
     source, evidence = new_source("OPS", "Verify one specific time")

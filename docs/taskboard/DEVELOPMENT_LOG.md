@@ -6,11 +6,17 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 14, 18:00–24:00 UTC · Question waits.** After updating the server, ticket owners can [link a wait to an open Question](INTERFACE-PARITY.md#read-and-answer-team-asks). Check that the ticket shows Waiting and returns to Ready when the linked Question is answered. Refresh CLI help and Raft action descriptions. Existing IDs, settings, Goal schedules and API payloads stay valid.
+
 - **December 14, 18:00–24:00 UTC · Deleted Activity.** Update the CLI if `./tasks --shared show` fails on a ticket with [a deleted record](SHARED-BOARD.md#remove-an-activity-record). Run it again on the same ticket and check for “This record was deleted” alongside the remaining Activity. No server, settings, Goal schedule or API changes are required.
+
+- **December 14, 18:00–24:00 UTC · Answer follow-up.** Upgrade the server, sender and CLI together. Clients reading timed rechecks should recognize `goal_answer`. Check that the original asker can [acknowledge a new Goal answer](AGENT-STARTUP.md#acknowledge-or-defer-a-due-ask-recheck) once without starting a run. Owners can [acknowledge an outstanding answer on Done tickets](ADVANCED-SETTINGS.md#agent-done-evidence) without reopening them. Existing settings and schedules need no changes.
 
 - **December 14, 18:00–24:00 UTC · Project maintenance.** Verify [project maintenance schedules](operators/DATABASE-MIGRATIONS.md#preserve-project-maintenance-schedules) before upgrading. Startup and snapshot import now stop if the table is missing or incompatible. Restore a verified backup on a disposable copy and compare owners, member lists and next runs. The revision stays unchanged.
 
 - **December 14, 18:00–24:00 UTC · Project self-diagnostics (#1344).** After the Python server upgrade, `./tasks --shared recurring-tick --project T` also checks enabled diagnostics for T. Project managers can verify new investigation references in `diagnostics` and open them in the configured destination. The scheduled board-wide check continues to run. Both paths share limits and pickup history. No settings change is required.
+
+- **December 14, 18:00–24:00 UTC · Peer results.** After upgrading the server, clients retrying a result with changed evidence should handle HTTP 409. [Check the original result](AGENT-STARTUP.md#ask-a-peer-to-take-action) and confirm any new link separately in Activity. Unchanged retries, settings and schedules require no changes.
 
 - **December 14, 18:00–24:00 UTC · Release watches.** Operators must [verify the fallback and migrate a disposable copy](operators/DATABASE-MIGRATIONS.md) before upgrading. Keep release observations disabled until separate acceptance. Upgrade the server and Raft actions before clients use [explicit watch settings](GITHUB-EXTENSIONS.md#release-watches). Check a signed test subscription and unchanged Goal work. Existing links, schedules and skills need no edits.
 
@@ -19,6 +25,8 @@ Update this log at each development handoff with the verified result, any open i
 - **December 14, 18:00–24:00 UTC · Team asks.** Upgrade the server and refresh the Raft action definitions before using [Team ask waits](INTERFACE-PARITY.md#read-and-answer-team-asks). On a disposable ticket, link an open Team ask with `wait --attention-request-id`, answer it once and check Activity and the owner’s Ready queue. Unlinked asks stay nonblocking. No migration is required.
 
 - **December 14, 18:00–24:00 UTC · Reports.** Scroll Tasks until the report tabs pin. Project moves before the tabs on desktop and into the top bar on phones. Use the status links below the tabs to jump between sections. Check that the selected heading clears both rows. Tab order and page widths stay unchanged.
+
+- **December 14, 18:00–24:00 UTC · Schedule retries.** Upgrade the server, signed client and action definitions together. [Schedule creation](INTERFACE-PARITY.md) now reuses identical settings. Give intentional duplicates distinct request keys. Check existing schedules by ID before pausing duplicates. [Combined Reviews](AGENT-STARTUP.md) queue in due order. After a wait recheck or answered decision, start the original recurring Review again and complete it once. Verify the next scheduled Ready. No migration or history edits are needed.
 
 - **December 13, 18:00–24:00 UTC · Reports.** After the web update, signed-in recipients can see every due item in Needs you. With more than three items, check that the row count matches the heading in a project and in All projects. No settings, schedules or API clients need changes.
 
