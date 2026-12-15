@@ -818,12 +818,6 @@
   .reports-heading .report-assignee-views > button { padding-inline: .25rem; }
 }
 
-@media (width > 86rem) {
-  .main-content:has(> .ongoing) { width: calc(100% - 4rem); }
-  .main-content:has(> .ongoing) > .report-navigation { padding-inline: calc((100% - 82rem) / 2); }
-  .main-content:has(> .ongoing) > :not(.ongoing, .report-navigation),
-  .ongoing > :is(.timeline-filters, [role="status"]) { max-width: 82rem; margin-inline: auto; }
-}
 .timeline { position: relative; container-type: inline-size; --clock: 14rem; --rail: calc(var(--clock) + .9rem); margin: 0; }
 .timeline-row, .timeline-now {
   position: relative;
