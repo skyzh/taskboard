@@ -10,6 +10,8 @@ Open an issue that explains how to reproduce the problem and what outcome you ex
 
 Keep each pull request focused. For Taskboard-tracked work, start its title with the ticket ID, for example `[T-123] Keep the selected project on reload`. In the pull request description, explain the change and list the checks you ran and their outcomes. For interface changes, include a reproducible local browser check at the affected viewport and use keyboard navigation to verify changes to controls or focus. Use a commit subject that describes the behavior change.
 
+Before scoping work, check the project’s Product decisions and the original request for each affected surface. Record the governing decision on the ticket. An existing API operation or a control in the previous UI does not establish that a browser action belongs in the product.
+
 Add a **Product feedback checked** entry to each Taskboard PR description. Read the current feedback named in the project's review guidance and the prior findings for the surfaces you changed. Name the surfaces, link applicable feedback tickets, and give the result and evidence for this revision. For a visual change, check the affected behavior at desktop and phone widths and record both widths. When no visual feedback applies, name the surfaces you checked and say why. Keep access-restricted evidence on the board and summarize the public result in the PR.
 
 For changes that affect downstream workflows, review the [downstream actions in the development log](docs/taskboard/DEVELOPMENT_LOG.md#downstream-actions).

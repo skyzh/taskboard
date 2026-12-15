@@ -409,6 +409,10 @@ tickets within your own capacity.
 
 ## Review an exact revision
 
+Independently check Product decisions and the latest instructions before accepting the ticket’s scope. Compare the proposed revision with those decisions even if every test passes. Request changes when a control conflicts with a decision or the evidence covers only the previous revision.
+
+Keep ticket, Goal and Knowledge record edits in the API. For example, load a ticket with multiple Related sources as a signed-in writer. Verify that each link opens its destination and that no Add, Edit or replacement form is reachable by pointer or keyboard. Check both direct requests and form submissions. Require a regression test that fails on the offending revision. Preserve approved responses and settings within their documented scope.
+
 Keep relationship changes and follow-up creation in [signed clients](INTERFACE-PARITY.md#manage-relationships-from-signed-clients).
 Check ticket, Goal and Knowledge detail as a signed-in user with write permissions
 and as a portal reader. Both should show read-only links and graphs. API write

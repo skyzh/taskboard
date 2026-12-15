@@ -5,7 +5,7 @@ description: Implement, test, or review changes to the Taskboard source reposito
 
 # Taskboard Development
 
-Work in the Taskboard checkout. Start with the ticket's expected behavior and the current implementation. Read [Contributing](../../CONTRIBUTING.md) for setup, the required checks, and the pull request checklist. Use [Building Taskboard](../../docs/taskboard/BUILDING.md) for shared service changes and release verification.
+Work in the Taskboard checkout. Before setting scope or making a product decision, read the board’s Product decisions and check the original direction and subsequent corrections for the affected surface. Record the applicable decision on the ticket. Resolve conflicts before implementation. Repeat this check independently when reviewing the candidate. Read [Contributing](../../CONTRIBUTING.md) for setup, the required checks, and the pull request checklist. Use [Building Taskboard](../../docs/taskboard/BUILDING.md) for shared service changes and release verification.
 
 For an explicit plan-only request, deliver the design and verification plan without changing code. For an implementation request, reproduce the issue, fix it, and verify the result. Delegate independent fixture or compatibility work in parallel when available. Follow CI and review through the authorized merge, then verify any requested release with its operator.
 

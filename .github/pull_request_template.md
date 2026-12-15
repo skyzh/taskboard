@@ -4,7 +4,7 @@
 
 ## Product feedback checked
 
-<!-- Name the surfaces, applicable feedback tickets and results for this revision. Explain any gaps or why no case applies. Keep restricted evidence on the authorized board. -->
+<!-- Name the surfaces, governing product decisions, applicable feedback tickets and results for this revision. For record views, report which actions a signed-in writer can reach on populated data and the regression check for prohibited edits. Explain any gaps or why no case applies. Keep restricted evidence on the authorized board. -->
 
 ### Frontend critique
 
