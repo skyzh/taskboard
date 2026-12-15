@@ -154,6 +154,11 @@ export function watchFrontendBuild(onUpdateAvailable, { interval = 5_000 } = {})
 
 export const BOARD_SYNC_STALE_MS = 120_000
 
+export function revisionInterval(reportTab, fastRefresh) {
+  if (fastRefresh) return 5_000
+  return ['summary', 'team-overview', 'home'].includes(reportTab) ? 10_000 : 60_000
+}
+
 export function watchBoardRevision(onChange, onStatus, { websocket = false, interval = 5_000 } = {}) {
   let previous
   let confirmedAt = -Infinity

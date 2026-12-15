@@ -35,12 +35,58 @@
 .project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher {
   position: fixed;
   z-index: 4;
-  inset-block-start: calc(var(--app-header-height) + .4rem + (2.75rem - var(--page-picker-height)) / 2);
+  inset-block-start: var(--app-header-height);
   max-inline-size: min(24vw, 16rem);
 }
 .report-navigation .section-index { width: 100%; }
 .report-navigation .section-index a:focus-visible { outline-offset: -3px; }
-.report-navigation[data-pinned] { box-shadow: 0 1px var(--line); }
+/* Keep the two navigation landmarks independently scrollable on narrow screens. */
+.report-navigation:not([data-pinned]) .section-index a[aria-current] { box-shadow: none; }
+.report-navigation[data-pinned] {
+  display: flex;
+  align-items: center;
+  padding-block-start: 0;
+  box-shadow: 0 1px var(--line);
+}
+.report-navigation[data-pinned] .board-section-views[data-report-tabs] {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  justify-content: flex-start;
+  min-inline-size: 0;
+}
+.report-navigation[data-pinned] nav { scrollbar-width: thin; }
+.report-navigation[data-pinned] .section-index {
+  flex: 1 0 50%;
+  order: 2;
+  width: auto;
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+}
+.report-navigation[data-pinned]:has(.section-index)::before {
+  content: "";
+  order: 1;
+  flex: none;
+  height: 1.15rem;
+  margin-inline: .5rem;
+  border-inline-start: 1px solid var(--muted);
+}
+.report-navigation[data-pinned] :is(.board-section-views, .section-index) a {
+  flex: none;
+  min-height: 2.125rem;
+  white-space: nowrap;
+  outline-offset: -3px;
+  touch-action: auto;
+}
+.project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher .queue-status-trigger {
+  border: 0;
+  background-color: #fff;
+  color: var(--ink);
+}
+:root[data-color-scheme="dark"] .project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher .queue-status-trigger {
+  background-color: #000;
+}
 .report-navigation[data-pinned] .board-section-views a[aria-current] {
   border-radius: 0;
   color: var(--green);
@@ -48,8 +94,13 @@
   box-shadow: inset 0 -2px currentColor;
 }
 @media (width > 40rem) {
-  .project-scope-bar + .report-navigation[data-pinned] .board-section-views {
+  .project-scope-bar + .report-navigation[data-pinned] {
     padding-inline-start: calc(var(--report-project-width) + .8rem);
+  }
+  .project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher .queue-status-trigger {
+    min-block-size: 2.125rem;
+    block-size: max(2.125rem, 1lh);
+    padding-block: 0;
   }
 }
 @media (width <= 40rem) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import { DemoUnavailable } from './DemoControl.jsx'
+import { revealLink } from './sectionIndex.js'
 import { projectHref } from './projectScope.js'
 
 const sectionChildren = {
@@ -106,10 +107,16 @@ export function BoardSectionViews({ reportTabs, current, child, reportsHref, pro
   const drag = useTabDrag(reportTabs?.move)
   const tasks = current === 'board'
   useEffect(() => {
-    if (!tasks) return
     const row = navigation.current
-    const active = row?.querySelector('[aria-current]')
-    if (active) revealLink(row, active)
+    if (!row) return
+    function reveal() {
+      const active = row.querySelector('a:focus') || row.querySelector('[aria-current]')
+      if (active) revealLink(row, active)
+    }
+    reveal()
+    const resize = new ResizeObserver(reveal)
+    resize.observe(row)
+    return () => resize.disconnect()
   }, [tasks, child, sharedProjectViewsAvailable])
   const sortable = Boolean(reportTabs) && current === 'reports'
   const items = sortable ? reportTabs.tabs : sectionChildren[current]
@@ -117,10 +124,10 @@ export function BoardSectionViews({ reportTabs, current, child, reportsHref, pro
   if (!links) return null
   return (
     <nav ref={navigation} data-report-tabs={sortable || undefined} className={`board-section-views${tasks ? ' tasks-section-views' : ''}`} aria-label={`${sectionNames[current]} views`}
-      onFocus={tasks ? event => {
+      onFocus={event => {
         const link = event.target.closest('a')
         if (link) revealLink(event.currentTarget, link)
-      } : undefined}>
+      }}>
       {links.map(([id, label, route, access], index) => {
         const scope = access === 'project'
           ? (projectScope === 'all' ? defaultProject : projectScope || project)
@@ -133,13 +140,6 @@ export function BoardSectionViews({ reportTabs, current, child, reportsHref, pro
       })}
     </nav>
   )
-}
-
-function revealLink(row, link) {
-  const rowBounds = row.getBoundingClientRect()
-  const linkBounds = link.getBoundingClientRect()
-  if (linkBounds.left < rowBounds.left) row.scrollLeft += linkBounds.left - rowBounds.left
-  else if (linkBounds.right > rowBounds.right) row.scrollLeft += linkBounds.right - rowBounds.right
 }
 
 export default function BoardViews({ current, child, reportsHref, projectScope, showNotifications, preview = false }) {
