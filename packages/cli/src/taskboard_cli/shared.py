@@ -17,6 +17,7 @@ from taskboard_client import references as projects
 from taskboard_client import work as ledger
 from taskboard_client.merge_details import merge_details
 from taskboard_client.wake_text import (
+    GOAL_CORRECTION, GOAL_FOLLOW_UP_GUIDANCE,
     EXPLORE_DEFERRAL_GUIDANCE, GOAL_OCCURRENCE_COMPLETION, GOAL_REVIEW_COMPLETION, KEEP_EXPLORING_CUE, RECHECK_INBOX,
 )
 from taskboard_client.work import PEER_ASK
@@ -894,7 +895,21 @@ def inbox_guidance_lines(result):
 
 
 def goal_occurrence_lines(items):
-    shown = set()
+    # Keep saved prompts verbatim. Print shared rules once across all offered occurrences.
+    shared = (GOAL_CORRECTION, GOAL_FOLLOW_UP_GUIDANCE)
+    fields = (("goal_explore_prompt", "Goal exploration"), ("goal_review_prompt", "Goal review"))
+    saved = " ".join(prompt["prompt"] for item in items for key, _ in fields
+                     if (prompt := item.get(key)) and prompt.get("source") != "default")
+    shown = {section for section in shared if section in saved}
+
+    def render(text):
+        for section in shared:
+            if section in text:
+                if section in shown:
+                    text = text.replace(section, "").replace("  ", " ").strip()
+                shown.add(section)
+        return text
+
     for item in items:
         label = "Explore" if item["kind"] == "explore" else "Scheduled Review"
         yield f"{item['ticket']} · {label} · {item['key']}"
@@ -904,13 +919,12 @@ def goal_occurrence_lines(items):
             yield f"  Automatic goal notices paused until {pause['until']} · {pause['reason']}"
         if criterion := item.get("stopping_criterion"):
             yield f"  Stop condition · {criterion}"
-        if prompt := item.get("goal_explore_prompt"):
-            yield f"  Goal exploration · {prompt['prompt']}"
-        if prompt := item.get("goal_review_prompt"):
-            yield f"  Goal review · {prompt['prompt']}"
-        if (guidance := item.get("goal_follow_up_guidance")) and guidance not in shown:
+        for key, title in fields:
+            if prompt := item.get(key):
+                text = render(prompt["prompt"]) if prompt.get("source") == "default" else prompt["prompt"]
+                yield f"  {title} · {text}"
+        if guidance := render(item.get("goal_follow_up_guidance") or ""):
             yield f"  {guidance}"
-            shown.add(guidance)
         if progress := item.get("review_progress"):
             yield f"  {progress['message']}"
 

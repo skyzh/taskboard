@@ -11205,6 +11205,13 @@ class TasksServiceTest(BackendTestCase):
             offers = self.action(owner, "my-goal-occurrences")["items"]
             self.assertEqual([(item["kind"], item["ticket"]) for item in offers],
                              [("explore", ticket), ("review", ticket)])
+            for command in ("next", "goal-occurrences"):
+                code, output, error = self.shared_cli(owner, command, "--project", "T")
+                self.assertEqual((code, error), (0, ""))
+                self.assertEqual(output.count("remains unmet across runs"), 1)
+                self.assertEqual(output.count("Link each ticket from the Goal"), 1)
+                for item in offers:
+                    self.assertIn(item["key"], output)
             for item in offers:
                 prompt = item[f"goal_{item['kind']}_prompt"]["prompt"]
                 self.assertIn("For monitoring-only Goals", prompt)

@@ -7,6 +7,7 @@ from textwrap import dedent
 from taskboard_client.wake_text import (
     EXPLORE_DEFERRAL_GUIDANCE,
     APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, DIRECT_WORK_REASON, EXECUTION_DELEGATION, FOLLOW_THROUGH,
+    GOAL_CORRECTION, GOAL_FOLLOW_UP_GUIDANCE, GOAL_FOLLOW_UP_LEAD, GOAL_OUTCOME_GUIDANCE,
     GOAL_OUTCOME, KEEP_EXPLORING_CUE, REVIEW_OUTCOME, SHARED_DRI_BRIEF, SUBAGENT_REPORT,
     app_delivery_text, outcome_prompt,
 )
@@ -178,34 +179,6 @@ INBOX_FOLLOW_UP = "inbox-follow-up"
 GOAL_ADVANCE = "goal-advance"
 GOAL_REVIEW = "goal-review"
 GOAL_EXPLORE = "goal-explore"
-GOAL_CORRECTION = (
-    "For monitoring-only Goals, stay within the agreed checks and escalation rules. "
-    "For other Goals, if an improvement target remains unmet across runs, "
-    "take an authorized corrective action "
-    "and measure its impact against the baseline. Another reading alone is insufficient. "
-    "If action or measurement is blocked, record the concrete blocker and link a follow-up "
-    "with an owner and next check."
-)
-GOAL_FOLLOW_UP_LEAD = "Before recording the outcome, search for an existing ticket for each actionable follow-up or fix."
-GOAL_FOLLOW_UP_GUIDANCE = (
-    f"{GOAL_FOLLOW_UP_LEAD} "
-    "Reuse it or create a focused ticket with an owner, evidence, and next action. "
-    "Link each ticket from the Goal and cite it in the outcome. "
-    "If there are no actionable follow-ups, record the outcome without creating a ticket."
-)
-GOAL_OUTCOME_GUIDANCE = f"{GOAL_CORRECTION} {GOAL_FOLLOW_UP_GUIDANCE}"
-
-
-def missing_goal_guidance(*prompts):
-    text = " ".join(prompt["prompt"] for prompt in prompts)
-    missing = []
-    if GOAL_CORRECTION not in text:
-        missing.append(GOAL_CORRECTION)
-    if GOAL_FOLLOW_UP_LEAD not in text:
-        missing.append(GOAL_FOLLOW_UP_GUIDANCE)
-    return " ".join(missing)
-
-
 APP_DELIVERY = "app-delivery"
 READY_PICKUP = "ready-pickup"
 STALLED_FOLLOW_UP = "stalled-follow-up"
@@ -433,6 +406,16 @@ def guidance_source(name, project, board):
     if name in project:
         return "project"
     return "board" if name in board else "default"
+
+
+def missing_goal_guidance(*prompts):
+    text = " ".join(prompt["prompt"] for prompt in prompts)
+    missing = []
+    if GOAL_CORRECTION not in text:
+        missing.append(GOAL_CORRECTION)
+    if GOAL_FOLLOW_UP_LEAD not in text:
+        missing.append(GOAL_FOLLOW_UP_GUIDANCE)
+    return " ".join(missing)
 
 
 class AgentGuidance:
