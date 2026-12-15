@@ -49,6 +49,7 @@ import {
   browserTimeZone, createTimeZoneFormatters, readTimeZonePreference, saveTimeZonePreference, TimeZoneContext, useTimeZone,
 } from './timeZone.js'
 
+const projectPickerTrigger = '.project-switcher .queue-status-trigger'
 const blockerViewKey = 'tasks-board.blocker-view'
 
 function readBlockerView() {
@@ -843,15 +844,19 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           : projectHref(route, value, { replace: true }))
       }} />
   )
+  const restorePickerFocus = useRef(false)
   const [phone, setPhone] = useState(() => globalThis.matchMedia?.('(max-width: 40rem)').matches)
   useEffect(() => {
     const media = window.matchMedia('(max-width: 40rem)')
-    const sync = () => setPhone(media.matches)
+    const sync = () => {
+      // A pinned picker changes parents at the phone breakpoint, just as it does on scroll.
+      restorePickerFocus.current = document.activeElement?.matches(projectPickerTrigger)
+      setPhone(media.matches)
+    }
     media.addEventListener('change', sync)
     return () => media.removeEventListener('change', sync)
   }, [])
   const scopeSlot = useRef(null)
-  const restorePickerFocus = useRef(false)
   const [promoted, setPromoted] = useState(false)
   const promotePicker = activeTab === 'reports' && !preview && !detailView
     && Boolean(projectPicker) && !unavailableProjectView && !scopePending && !projectUnavailable
@@ -865,7 +870,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       if (document.querySelector('.project-switcher :popover-open')) return
       const next = slot.getBoundingClientRect().bottom <= appHeader.current.getBoundingClientRect().bottom
       if (next === promoted) return
-      restorePickerFocus.current = document.activeElement?.matches('.project-switcher .queue-status-trigger')
+      restorePickerFocus.current = document.activeElement?.matches(projectPickerTrigger)
       setPromoted(next)
     }
     const resize = new ResizeObserver(update)
@@ -882,10 +887,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   }, [promotePicker, activeChild, promoted])
   useLayoutEffect(() => {
     if (restorePickerFocus.current && promotePicker) {
-      document.querySelector('.project-switcher .queue-status-trigger')?.focus({ preventScroll: true })
+      document.querySelector(projectPickerTrigger)?.focus({ preventScroll: true })
     }
     restorePickerFocus.current = false
-  }, [promoted, promotePicker])
+  }, [phone, promoted, promotePicker])
   const headerPicker = phone && promotePicker && promoted
   const scopeBar = projectPicker && !unavailableProjectView && (
     <div className="project-scope-bar" data-section={activeTab}>
