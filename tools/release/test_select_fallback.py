@@ -151,7 +151,7 @@ class FallbackTest(TestCase):
             self.assertEqual(rows(), watches)
             self.assertEqual(db.execute("SELECT title FROM tasks WHERE id=2").fetchone()[0], "During")
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
-                             "0020_release_watches")
+                             "0021_reference_lookup")
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.invoke()
         self.assertEqual(self.case.slots.selected(), 4397)
@@ -190,13 +190,13 @@ class FallbackTest(TestCase):
         self.invoke()
         self.unchanged()
 
-    def test_two_compatible_slots_retain_the_future_lookup(self):
+    def test_two_compatible_slots_retain_the_previous_revision(self):
         with closing(sqlite3.connect(self.layout.database)) as db, db:
-            db.execute("UPDATE taskboard_schema_revision SET version_num='0021_reference_lookup'")
+            db.execute("UPDATE taskboard_schema_revision SET version_num='0020_release_watches'")
         self.invoke("selected")
         with closing(sqlite3.connect(self.layout.database)) as db:
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone(),
-                             ("0021_reference_lookup",))
+                             ("0020_release_watches",))
 
     def test_missing_retained_lookup_stops_before_switch(self):
         with closing(sqlite3.connect(self.layout.database)) as db, db:
@@ -213,7 +213,7 @@ class FallbackTest(TestCase):
             if str(self.fallback) in str(args[0]):
                 report = json.loads(result.stdout)
                 for field in fields:
-                    report[field] = "0021_reference_lookup"
+                    report[field] = "0020_release_watches"
                 result.stdout = json.dumps(report)
             return result
 

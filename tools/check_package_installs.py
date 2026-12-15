@@ -161,7 +161,7 @@ tasks_service.prepare(Path(sys.argv[1]), "https://fixture.invalid/tasks/", None,
     assert rows(database) == original
     checked = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
                   environment=environment, capture_output=True, text=True)
-    assert json.loads(checked.stdout)["recorded_revision"] == "0020_release_watches"
+    assert json.loads(checked.stdout)["recorded_revision"] == "0021_reference_lookup"
     def recovery_objects(db):
         names = {row[0] for row in db.execute("SELECT name FROM sqlite_schema")}
         columns = {row[1] for row in db.execute("PRAGMA table_info(board_principals)")}
@@ -183,10 +183,10 @@ tasks_service.prepare(Path(sys.argv[1]), "https://fixture.invalid/tasks/", None,
         assert recovery_objects(ledger) == 0
     upgraded = run([server / "taskboard-migrate", "--db", database, "upgrade"], cwd=directory,
                    environment=environment, capture_output=True, text=True)
-    assert json.loads(upgraded.stdout)["applied_revision"] == "0020_release_watches"
+    assert json.loads(upgraded.stdout)["applied_revision"] == "0021_reference_lookup"
     recovered = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
                     environment=environment, capture_output=True, text=True)
-    assert json.loads(recovered.stdout)["recorded_revision"] == "0020_release_watches"
+    assert json.loads(recovered.stdout)["recorded_revision"] == "0021_reference_lookup"
     assert rows(database) == original
     with closing(sqlite3.connect(database)) as ledger:
         assert recovery_objects(ledger) == 8

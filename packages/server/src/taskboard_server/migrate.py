@@ -55,7 +55,6 @@ TASKNOTE_SNAPSHOTS = "0017_tasknote_snapshots"
 ATTENTION_INDEXES = "0018_attention_indexes"
 ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
 RELEASE_WATCHES = "0020_release_watches"
-# Read compatibility only. The bridge never stamps or installs this revision.
 REFERENCE_LOOKUP = "0021_reference_lookup"
 WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, REFERENCE_LOOKUP)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
@@ -66,7 +65,7 @@ IMPORT_REVISIONS = (
     *THROUGH_WATCHED_FYI[1:], EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION,
     REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE,
     CORE_INDEXES, TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, RELEASE_WATCHES,
-    GOAL_RELATIONSHIPS,
+    GOAL_RELATIONSHIPS, REFERENCE_LOOKUP,
 )
 RETIREMENT_EVENT = """SELECT 1 FROM events WHERE context LIKE '%"recurrence_disabled"%' LIMIT 1"""
 IDENTITY = ["server_id", "kind", "subject"]
@@ -338,17 +337,20 @@ def require_source_and_link_tables(tables):
             raise ValueError(f"Missing {table}. Restore a verified backup before startup, upgrade or import.")
 
 
+SQLITE_REFERENCE_CONFLICT = """
+SELECT 1
+FROM pragma_index_list('task_references') AS idx
+JOIN pragma_index_info(idx.name) AS col
+WHERE idx."unique" AND NOT idx.partial
+GROUP BY idx.name
+HAVING count(*) = 2 AND min(col.name) = 'label' AND max(col.name) = 'url'
+"""
+
+
 def check_reference_uniqueness(connection):
     """Tickets may share a URL and label. Check unique keys, including table constraints."""
     if connection.dialect.name == "sqlite":
-        conflict = connection.exec_driver_sql("""
-            SELECT 1
-            FROM pragma_index_list('task_references') AS idx
-            JOIN pragma_index_info(idx.name) AS col
-            WHERE idx."unique" AND NOT idx.partial
-            GROUP BY idx.name
-            HAVING count(*) = 2 AND min(col.name) = 'label' AND max(col.name) = 'url'
-        """).first()
+        conflict = connection.exec_driver_sql(SQLITE_REFERENCE_CONFLICT).first()
     else:
         # indkey also lists INCLUDE columns after the key attributes.
         conflict = connection.exec_driver_sql("""
@@ -370,19 +372,22 @@ def check_reference_uniqueness(connection):
         )
 
 
-def require_reference_lookup(connection):
+SQLITE_REFERENCE_LOOKUP = """
+SELECT 1 FROM pragma_index_list('task_references') AS idx
+JOIN pragma_index_xinfo(idx.name) AS col
+WHERE NOT idx."unique" AND NOT idx.partial AND col."key"
+GROUP BY idx.name
+HAVING count(*) = 2 AND sum(col."desc") = 0
+  AND min(col.coll = 'BINARY' COLLATE NOCASE) = 1
+  AND max(CASE WHEN col.seqno = 0 THEN col.name END) = 'url'
+  AND max(CASE WHEN col.seqno = 1 THEN col.name END) = 'task_id'
+"""
+
+
+def has_reference_lookup(connection):
     """An equivalent index may have a different name on an adopted ledger."""
     if connection.dialect.name == "sqlite":
-        match = connection.exec_driver_sql("""
-            SELECT 1 FROM pragma_index_list('task_references') AS idx
-            JOIN pragma_index_xinfo(idx.name) AS col
-            WHERE NOT idx."unique" AND NOT idx.partial AND col."key"
-            GROUP BY idx.name
-            HAVING count(*) = 2 AND sum(col."desc") = 0
-              AND min(col.coll = 'BINARY' COLLATE NOCASE) = 1
-              AND max(CASE WHEN col.seqno = 0 THEN col.name END) = 'url'
-              AND max(CASE WHEN col.seqno = 1 THEN col.name END) = 'task_id'
-        """).first()
+        match = connection.exec_driver_sql(SQLITE_REFERENCE_LOOKUP).first()
     else:
         match = connection.exec_driver_sql("""
             SELECT 1 FROM pg_index AS idx
@@ -400,7 +405,11 @@ def require_reference_lookup(connection):
               AND idx.indcollation[expected.pos] = col.attcollation
             GROUP BY idx.indexrelid HAVING count(*) = 2
         """).first()
-    if not match:
+    return match is not None
+
+
+def require_reference_lookup(connection):
+    if not has_reference_lookup(connection):
         raise ValueError("0021_reference_lookup requires a full nonunique task_references (url, task_id) index.")
 
 
@@ -411,6 +420,8 @@ def migration_receipt(connection):
         if recorded in SOURCE_AND_LINK_REVISIONS:
             require_source_and_link_tables(inspect(connection).get_table_names())
             check_reference_uniqueness(connection)
+            if recorded == REFERENCE_LOOKUP:
+                require_reference_lookup(connection)
         require_milestones(connection)
         require_tags(connection)
         require_maintenance(connection)
@@ -834,8 +845,6 @@ def schema_report(connection, config, recorded):
             recognized = ATTENTION_WAIT_LINKS
         if recorded in (RELEASE_WATCHES, REFERENCE_LOOKUP):
             require_release_watches(connection)
-            if recorded == REFERENCE_LOOKUP:
-                require_reference_lookup(connection)
             recognized = recorded
         if recorded == GOAL_RELATIONSHIPS:
             require_goal_relationships(connection)
@@ -843,8 +852,8 @@ def schema_report(connection, config, recorded):
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
-        # Normal startup and validation must preserve a serving 0019 ledger.
-        "target_revision": (recorded if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS, REFERENCE_LOOKUP)
+        # Only explicit upgrade advances a serving 0019 or 0020 ledger.
+        "target_revision": (recorded if recorded in WAIT_LINK_REVISIONS
                             else ScriptDirectory.from_config(config).get_current_head()),
     }
 
@@ -863,16 +872,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
         prepare_connection(connection, timing=timing)
         config, current = migration_receipt(connection)
-        if current == REFERENCE_LOOKUP:
-            # Never run legacy preparation, even on explicit upgrade. It could mask a missing lookup.
-            if snapshot_import:
-                raise ValueError("Cannot import into a retained reference lookup ledger.")
-            bootstrap_writer(connection, initialize=False)
-            _, report = revision_report(connection)
-            if report["recognized_revision"] != current:
-                raise ValueError("The retained Taskboard revision does not match the recognized schema.")
-            yield connection, {**report, "applied_revision": current} if apply else report
-            return
         install_watch_index = watch_index_missing(connection, allow_missing=explicit_upgrade or current is None)
         initialized = prepare is not None and bootstrap_settings(connection, snapshot_import=snapshot_import)
         new = current is None and prepare is not None and (initialized or checklist.pre_priority(connection))
@@ -910,8 +909,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             checklist.install(connection, width)
         with startup_phase(timing, "revision"):
             report = schema_report(connection, config, current)
-            if apply and explicit_upgrade and current == ATTENTION_WAIT_LINKS:
-                report["target_revision"] = RELEASE_WATCHES
+            if apply and explicit_upgrade and current in (ATTENTION_WAIT_LINKS, RELEASE_WATCHES):
+                report["target_revision"] = REFERENCE_LOOKUP
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
@@ -985,14 +984,10 @@ def migrate_extension(engine, name, scripts, *, apply=False):
 
 
 def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None, snapshot_import=False,
-                        explicit_upgrade=False, verify_retained=None):
+                        explicit_upgrade=False):
     try:
         with migration(engine, apply=True, prepare=prepare, timing=timing,
                        snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade) as (connection, report):
-            if report["recorded_revision"] == REFERENCE_LOOKUP:
-                if verify_retained is None:
-                    raise ValueError("Use configured startup to verify the retained reference lookup ledger.")
-                return verify_retained(connection)
             result = finish(connection.connection.driver_connection) if finish is not None else None
             return verify(connection) if verify is not None else result
     except SQLAlchemyError as error:
