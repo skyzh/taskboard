@@ -48,3 +48,23 @@ export function blockerImpact(groups) {
 export function movesOnDone(ticket, prerequisites) {
   return ticket.release_on_done === true && prerequisites.get(ticket.id).size === 1
 }
+
+// A ten-second offset keeps zero at the origin and gives short waits room
+// even alongside months-old holds. Both marks use the same report-wide scale.
+export function waitScale(range) {
+  const project = seconds => Math.log1p(seconds / 10)
+  const extent = project(range)
+  const fraction = seconds => extent ? project(seconds) / extent : 0
+  const ticks = []
+  // Reserve a quarter of the track for the longest label on a narrow screen.
+  let previous = 0
+  for (const seconds of [1, 5, 10, 30, 60, 300, 600, 3600, 21600, 86400, 604800, 2592000, 31536000]) {
+    const at = fraction(seconds)
+    if (at > .75) break
+    if (at - previous >= .18) {
+      ticks.push(seconds)
+      previous = at
+    }
+  }
+  return { ticks, position: seconds => fraction(seconds) * 100 + '%' }
+}
