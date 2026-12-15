@@ -932,13 +932,49 @@ of the web receipts. Use the worker’s own checked release `directory`,
 `manifest`, `commit`, service `unit`, `pid`, monotonic `start_us` and
 `invocation_id`. Pin the absolute `scope_config` and `status` paths,
 `scope_sha256` of the scope file, expected `enrolled` count and positive
-integer age limits `max_status_seconds` and `max_scope_seconds`. The fixture's
-age limits are test inputs only. Keep the same plan through selection.
+integer age limits `max_status_seconds`, `max_scope_seconds` and
+`max_runtime_seconds`. The fixture's age limits are test inputs only.
+Keep the same plan through selection.
 
 The worker check compares the loaded unit pin, process, original receipt,
 manifest, fresh board-wide roster and each journal lock owner. It reads
-lock identities without opening journal contents. A missing plan or
-unverifiable worker blocks selection even when the deploy configuration
+lock identities and opens each configured sender journal read-only. Each
+owner must have exactly one runtime record showing a running process for
+the pinned worker and current enrollment. The snapshot must explicitly report no pending work. An accepted
+delivery is healthy only if no unresolved send, batch, recovery, backlog
+episode or pending goal receipt remains.
+
+#### Proposed quiet window for the disposable rehearsal
+
+The command samples separate stores. An attempt can start after its journal
+was read during final verification. Even a `selected` result can therefore
+coexist with pending work. The release locks do not stop sender activity.
+
+1. Before preflight, the operator must establish control over new submissions,
+   enrollment edits and worker changes, including restarts and automatic
+   rotation. Keep the worker running so it can finish outstanding work and
+   refresh its evidence. If any source can still admit work or the operator
+   cannot maintain control, **do not select**.
+2. With those controls held, confirm the approved worker identity, roster,
+   lock owners and freshness bounds. Confirm that existing attempts have
+   settled across every journal and the ledger. Keep reporting off and
+   release waits and source edits suspended. Stop on any discrepancy.
+3. Keep controls in place during selection and through independent final
+   reconciliation. Re-read the selector, current pointer, release metadata,
+   routed health and both slot identities. Independently re-read the pinned
+   worker, roster, locks, each owner's runtime and enrollment, status file,
+   journal attempts, batches, recovery, backlog and pending goal receipts.
+   Compare fresh reads to the approved plan and intended predecessor.
+4. If control lapses or evidence is missing, stale or inconsistent after a
+   switch, treat the outcome as partial even if the command reported success.
+   Keep remaining controls in place, record the observed state and escalate
+   for operator reconciliation. Do not retry automatically. Only release the
+   window after the operator confirms the independent checks.
+
+This procedure requires separate operator approval. The command cannot
+establish a quiet window or guarantee a drain.
+
+A missing plan or unverifiable worker blocks selection even when the deploy configuration
 omits automatic worker refresh. This prototype covers active board-wide
 scopes only. It does not change ordinary deployment or restart the sender.
 

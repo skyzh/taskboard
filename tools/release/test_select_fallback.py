@@ -1,7 +1,7 @@
 """Run the standalone selection CLI against disposable operator files."""
 
 from contextlib import closing, redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
 import os
@@ -291,25 +291,48 @@ class FallbackTest(TestCase):
         self.worker_receipt = self.results / f"release-main-{commit}.json"
         write_json(self.worker_receipt, dict(commit=commit, candidate=digest, active=digest, status="released",
                                              release_id=self.worker_receipt.stem, at=AT))
+        from test_tasks_service import BASE, ORIGIN, SERVER
+        from taskboard_server import managed_ready, inbox_batch, ready_backlog_state
+
         scopes, rows, self.locks = [], [], []
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.executemany("INSERT OR REPLACE INTO board_settings VALUES (?, ?)",
+                           [("live_url", ORIGIN + BASE), ("raft_server_id", SERVER)])
         for number in range(17):
             recipient = f"fictional-{number}"
             state = root / f"journal-{number}"
+            owner = f"owner-{number}"
+            with closing(sqlite3.connect(self.layout.database)) as db, db:
+                db.execute("INSERT INTO board_principals(server_id, kind, subject, ledger_key) VALUES (?, 'agent', ?, ?)",
+                           (SERVER, recipient, owner))
+                db.execute("""INSERT INTO agent_delivery_runtime
+                              (owner, enrollment_revision, revision, mode, state, observed_at)
+                              VALUES (?, 0, ?, 'raft_app', 'running', ?)""",
+                           (owner, commit, datetime.now(timezone.utc).isoformat()))
+            with closing(sqlite3.connect(state)) as journal, journal:
+                journal.execute(managed_ready._SCHEMA)
+                journal.execute(inbox_batch._SCHEMA)
+                journal.execute(inbox_batch._SCHEMA.replace("inbox_batch", "inbox_recovery_pending", 1))
+                journal.execute(ready_backlog_state._SCHEMA)
+                journal.execute("""INSERT INTO sender
+                    (singleton, ledger, board, server, recipient, owner, app, subscription, through_event)
+                    VALUES (1, ?, ?, ?, ?, ?, 'fixture-client', 0, 0)""",
+                    (str(self.layout.database), ORIGIN + BASE, SERVER, recipient, owner))
             state.with_suffix(".lock").touch()
             major, minor, inode = worker.lock_key(state)
             self.locks.append(f"{number}: FLOCK ADVISORY WRITE 99 {major:x}:{minor:x}:{inode} 0 EOF")
             scopes.append(dict(recipient=recipient, state=str(state), client="fixture-client", secret="fixture-file"))
-            rows.append(dict(recipient=recipient, scope="board", status="idle" if number < 15 else "awaiting_idle",
+            rows.append(dict(recipient=recipient, scope="board", pending=False, status="idle" if number < 15 else "awaiting_idle",
                              observed_at=datetime.now(timezone.utc).isoformat()))
         self.scopes = root / "scopes"
         self.status = root / "status"
-        write_json(self.scopes, dict(board_wide=True, ledger=str(self.layout.database), scopes=scopes))
+        write_json(self.scopes, dict(board_wide=True, server=SERVER, ledger=str(self.layout.database), scopes=scopes))
         self.snapshot = dict(pid=99, commit=commit, manifest=digest, enrolled=17, active=17, scopes=rows)
         write_json(self.status, self.snapshot)
         self.plan = dict(unit="fixture.service", pid=99, start_us=12345, invocation_id="1" * 32,
                          directory=str(directory), manifest=digest, commit=commit, enrolled=17,
                          status=str(self.status), scope_config=str(self.scopes), scope_sha256=file_hash(self.scopes),
-                         max_status_seconds=60, max_scope_seconds=90)
+                         max_status_seconds=60, max_scope_seconds=90, max_runtime_seconds=60)
         self.plan_path = root / "worker-plan"
         write_json(self.plan_path, self.plan)
         self.args.extend(["--worker-plan", str(self.plan_path)])
@@ -321,6 +344,123 @@ class FallbackTest(TestCase):
         self.process = self.enterContext(patch.object(worker, "process", return_value=(
             Path(self.case.settings["python"]).resolve(), [*map(os.fsencode, command), b""])))
         self.enterContext(patch.object(worker, "lock_table", side_effect=lambda: "\n".join(self.locks)))
+
+    def test_accepted_is_healthy_only_with_settled_journals_and_fresh_runtime(self):
+        now = datetime.now(timezone.utc)
+        rows = self.snapshot["scopes"]
+        for row in rows:
+            row.update(status="idle", observed_at=(now - timedelta(seconds=30)).isoformat())
+        rows[0]["status"] = "accepted"
+        self.plan.update(max_status_seconds=5, max_scope_seconds=30, max_runtime_seconds=60)
+        write_json(self.plan_path, self.plan)
+        write_json(self.status, self.snapshot)
+        os.utime(self.status, (now.timestamp() - 5,) * 2)
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE agent_delivery_runtime SET observed_at = ?", ((now - timedelta(seconds=60)).isoformat(),))
+        with patch.object(worker, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            self.assertTrue(self.invoke("selected")["observed"]["worker"])
+
+    def test_runtime_must_cover_every_enrolled_owner(self):
+        def matches():
+            return worker.worker_matches(self.config, self.layout, self.plan)
+
+        for limit in (None, False, 0, -1):
+            with patch.dict(self.plan, max_runtime_seconds=limit):
+                self.assertFalse(matches())
+        with closing(sqlite3.connect(self.layout.database)) as db:
+            for change in ("observed_at='2001-01-01T00:00:00Z'", "observed_at='2099-01-01T00:00:00Z'",
+                           "state='stopped'", "revision='wrong'", "mode='off'", "enrollment_revision=1"):
+                with self.subTest(change=change), db:
+                    db.execute(f"UPDATE agent_delivery_runtime SET {change} WHERE owner='owner-16'")
+                self.assertFalse(matches())
+                with db:
+                    db.execute("""UPDATE agent_delivery_runtime SET observed_at=?, state='running', revision=?,
+                                  mode='raft_app', enrollment_revision=0 WHERE owner='owner-16'""",
+                               (datetime.now(timezone.utc).isoformat(), self.plan["commit"]))
+            with db:
+                db.execute("INSERT INTO goal_wake_receipts VALUES ('owner-16','fixture',1,'pending',1,0,0,0,'now')")
+            self.assertFalse(matches())
+            with db:
+                db.execute("DELETE FROM goal_wake_receipts")
+                db.execute("DELETE FROM agent_delivery_runtime WHERE owner='owner-16'")
+            self.invoke()
+            self.unchanged()
+
+    def test_duplicate_runtime_blocks_even_if_only_one_row_is_healthy(self):
+        # Simulate a damaged copy without the normal owner primary key.
+        with closing(sqlite3.connect(self.layout.database)) as db:
+            with db:
+                db.execute("CREATE TABLE damaged AS SELECT * FROM agent_delivery_runtime")
+                db.execute("DROP TABLE agent_delivery_runtime")
+                db.execute("ALTER TABLE damaged RENAME TO agent_delivery_runtime")
+                duplicate = db.execute("""INSERT INTO agent_delivery_runtime
+                    SELECT * FROM agent_delivery_runtime WHERE owner='owner-16'""").lastrowid
+            self.assertFalse(worker.worker_matches(self.config, self.layout, self.plan))
+            with db:
+                db.execute("UPDATE agent_delivery_runtime SET revision='old' WHERE rowid=?", (duplicate,))
+            self.invoke()
+            self.unchanged()
+
+    def test_unresolved_journal_blocks_even_with_idle_snapshot(self):
+        path = json.loads(self.scopes.read_text())["scopes"][0]["state"]
+        with closing(sqlite3.connect(path)) as db:
+            for table in ("inbox_batch", "inbox_recovery_pending"):
+                with db:
+                    db.execute(f"""INSERT INTO {table} (singleton,event_key,document,members,ledger_tip,first_attempt)
+                                   VALUES (1,'event',X'00','[]',0,0)""")
+                self.assertFalse(worker.worker_matches(self.config, self.layout, self.plan))
+                with db:
+                    db.execute(f"DELETE FROM {table}")
+            with db:
+                db.execute("INSERT INTO ready_backlog_episodes VALUES ('T',1,1,X'00',0,0)")
+            self.assertFalse(worker.worker_matches(self.config, self.layout, self.plan))
+            with db:
+                db.execute("UPDATE ready_backlog_episodes SET accepted=1")
+            self.assertTrue(worker.worker_matches(self.config, self.layout, self.plan))
+            with db:
+                db.execute("UPDATE sender SET owner='owner-1'")
+            self.assertFalse(worker.worker_matches(self.config, self.layout, self.plan))
+            with db:
+                db.execute("UPDATE sender SET owner='owner-0', attempt_event=4")
+            self.invoke()
+            self.unchanged()
+        Path(path).unlink()
+        self.assertIsNone(self.invoke()["observed"]["worker"])
+        self.unchanged()
+        self.assertFalse(Path(path).exists())
+
+    def test_late_attempt_requires_independent_reconciliation(self):
+        original = worker.settled_journal
+        first = json.loads(self.scopes.read_text())["scopes"][0]["state"]
+
+        def late_attempt(scope, binding):
+            settled = original(scope, binding)
+            if scope["state"] == first and self.case.slots.selected() == 4397:
+                with closing(sqlite3.connect(first)) as db, db:
+                    db.execute("UPDATE sender SET attempt_event=123")
+            return settled
+
+        with patch.object(worker, "settled_journal", side_effect=late_attempt):
+            self.assertTrue(self.invoke("selected")["observed"]["worker"])
+        with closing(sqlite3.connect(first)) as db:
+            self.assertEqual(db.execute("SELECT attempt_event FROM sender").fetchone(), (123,))
+        self.assertFalse(worker.worker_matches(self.config, self.layout, self.plan))
+
+    def test_new_attempt_after_switch_is_partial(self):
+        original = action.switch_current
+
+        def submit(*args):
+            original(*args)
+            path = json.loads(self.scopes.read_text())["scopes"][0]["state"]
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE sender SET attempt_event=1")
+
+        with patch.object(action, "switch_current", side_effect=submit):
+            state = self.invoke("partial")["observed"]
+        self.assertIs(state["worker"], False)
+        self.assertEqual(state["selector"], 4397)
+        self.assertEqual(state["metadata"]["manifest"], self.fallback.name)
 
     def test_third_pin_unchanged_and_checked_under_both_locks(self):
         observations = []

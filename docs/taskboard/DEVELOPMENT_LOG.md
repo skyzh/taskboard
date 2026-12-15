@@ -4,6 +4,10 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+### Runtime and pending work during fallback
+
+- **December 15, 00:00–06:00 UTC · Offline rehearsal.** The fallback prototype checks each sender journal and the current runtime for every enrolled owner. A late attempt can escape the final sample. The [proposed quiet window](../../tools/release/README.md#proposed-quiet-window-for-the-disposable-rehearsal) requires operator control before preflight through independent reconciliation. Operator review is pending. Live use remains disabled.
+
 ### Independent notification worker during fallback
 
 - **December 15, 00:00–06:00 UTC · Fallback verification.** The [disposable fallback rehearsal](../../tools/release/README.md#rehearse-an-explicit-fallback-on-sqlite-0020) now requires a private plan for the running notification worker. It checks the worker’s own release, process, scope roster and journal locks before and after web selection. A stale worker snapshot during failed publication leaves recovery partial. The roster digest and freshness limits need separate operator approval before live use. Ordinary deployment is unchanged.

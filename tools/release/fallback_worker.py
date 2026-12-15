@@ -1,10 +1,12 @@
 """Read-only evidence for an independently pinned board-wide sender."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import stat
 import subprocess
 
@@ -93,6 +95,66 @@ def fresh_status(path, seconds):
     return data
 
 
+def read_only(path):
+    return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)
+
+
+def settled_journal(scope, binding):
+    with closing(read_only(Path(scope["state"]))) as state:
+        state.execute("BEGIN")
+        saved = state.execute(
+            "SELECT singleton, ledger, board, server, recipient, owner, app, attempt_event, stopped FROM sender"
+        ).fetchall()
+        if saved != [(1, *binding, None, None)]:
+            return False
+        return state.execute("""
+            SELECT 1 FROM inbox_batch
+            UNION ALL SELECT 1 FROM inbox_recovery_pending
+            UNION ALL SELECT 1 FROM ready_backlog_episodes WHERE active = 1 AND accepted = 0
+            LIMIT 1
+        """).fetchone() is None
+
+
+def settled_runtime(database, settings, plan):
+    """Read one ledger snapshot and each journal separately. The sender can still advance."""
+    limit = plan.get("max_runtime_seconds")
+    if type(limit) is not int or limit <= 0:
+        return False
+    server = settings["server"]
+    with closing(read_only(database)) as db:
+        db.execute("BEGIN")
+        board = dict(db.execute("SELECT key, value FROM board_settings WHERE key IN ('live_url', 'raft_server_id')"))
+        if server != board["raft_server_id"] or not board["live_url"]:
+            return False
+        owners = set()
+        for scope in settings["scopes"]:
+            recipient = scope["recipient"]
+            rows = db.execute("""
+                SELECT p.ledger_key, r.observed_at
+                FROM board_principals p
+                LEFT JOIN agent_delivery_enrollments e ON e.owner = p.ledger_key
+                JOIN agent_delivery_runtime r ON r.owner = p.ledger_key
+                WHERE p.server_id = ? AND p.kind = 'agent' AND p.subject = ?
+                  AND (SELECT COUNT(*) FROM agent_delivery_runtime WHERE owner = p.ledger_key) = 1
+                  AND COALESCE(e.mechanism, 'raft_app') = 'raft_app'
+                  AND r.enrollment_revision = COALESCE(e.revision, 0)
+                  AND r.mode = 'raft_app' AND r.state = 'running' AND r.revision = ?
+                  AND NOT EXISTS (SELECT 1 FROM goal_wake_receipts g
+                                  WHERE g.recipient = p.ledger_key AND g.acceptance = 'pending')
+            """, (server, recipient, plan["commit"])).fetchall()
+            if len(rows) != 1:
+                return False
+            owner, observed = rows[0]
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(observed)
+            if owner in owners or not 0 <= age.total_seconds() <= limit:
+                return False
+            owners.add(owner)
+            binding = (str(database), board["live_url"].rstrip("/"), server, recipient, owner, scope["client"])
+            if not settled_journal(scope, binding):
+                return False
+    return True
+
+
 def worker_matches(config, layout, plan):
     """Compare the same private plan before and after routing. Return no roster or paths."""
     if not plan or type(plan["max_scope_seconds"]) is not int or plan["max_scope_seconds"] <= 0:
@@ -130,9 +192,11 @@ def worker_matches(config, layout, plan):
         return False
     now = datetime.now(timezone.utc)
     for row in rows:
-        if (row["scope"] != "board" or row["status"] not in {"idle", "awaiting_idle", "accepted", "already_accepted"}
+        if (row["scope"] != "board" or row.get("pending") is not False
+                or row["status"] not in {"idle", "awaiting_idle", "accepted", "already_accepted"}
                 or not 0 <= (now - datetime.fromisoformat(row["observed_at"])).total_seconds()
                 <= plan["max_scope_seconds"]):
             return False
     keys = {lock_key(scope["state"]) for scope in scopes}
-    return len(keys) == count and keys <= held_locks(plan["pid"]) and identity_matches(plan, python, clients)
+    return (len(keys) == count and keys <= held_locks(plan["pid"])
+            and settled_runtime(layout.database, settings, plan) and identity_matches(plan, python, clients))
