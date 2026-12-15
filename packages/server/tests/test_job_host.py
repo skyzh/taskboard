@@ -23,7 +23,7 @@ class JobHostTest(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.board = self.root / "board"
         with closing(sqlite3.connect(self.board)) as db, db:
             db.execute("CREATE TABLE board_settings (key TEXT PRIMARY KEY, value TEXT)")
