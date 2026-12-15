@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 06:00–12:00 UTC · Frontend review.** Authors and reviewers should refresh the [development skill](../../skills/taskboard-development/SKILL.md) and check the [review schedule](../../CONTRIBUTING.md#critique-the-rendered-interface). Keep phone and desktop Playwright evidence on every frontend PR. Inspect screenshots immediately for reported visual bugs and risky navigation changes. Verify other changed components in one daily pass. No client, settings or Goal changes are required.
+
 - **December 15, 06:00–12:00 UTC · Ongoing dependencies.** Open Up next on a Ready or In progress ticket to see work that depends on it. A linked run keeps its scheduled placement. This changes the display only. No settings, schedules or API clients need changes.
 
 - **December 15, 06:00–12:00 UTC · Ongoing waits.** Up to three current waits appear without a heading. With more, use the compact count to expand or collapse the group. No settings, schedules or clients need changes.
