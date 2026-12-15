@@ -46,6 +46,10 @@ class VirtualTicketCueTest(fixtures.BackendTestCase):
             waiting = create(avery, "Prepare the sample")
             advance(avery, waiting, "start")
             advance(avery, waiting, "wait", blocked_by=blocker)
+            self.assertEqual(wake_items(), ())
+            self.assertNotIn("wait_review", board.action(avery, "my-next"))
+            # A later park is a change even within the same clock second.
+            advance(blake, blocker, "park", defer_until="2026-11-29T05:30:00Z")
             inbox = board.action(avery, "my-next")
             candidate, = inbox["wait_review"]
             item, = wake_items()
