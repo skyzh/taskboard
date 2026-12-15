@@ -89,6 +89,27 @@ async function checkTimelineTimes(page, base, layout) {
   }
 }
 
+async function checkPickerFocus(page, base) {
+  await page.route(url => url.pathname.endsWith('/api/v1/projects'), route => route.fulfill({ json: {
+    items: [{ prefix: 'T', title: 'Taskboard' }, { prefix: 'D', title: 'Design' }],
+  } }))
+  await page.setViewportSize({ width: 390, height: 500 })
+  await page.goto(base + '?picker=1#reports?project=T')
+  await page.locator('.report-current-work').first().waitFor()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  const picker = page.locator('.project-switcher .queue-status-trigger')
+  await page.locator('.report-project-slot .project-switcher').waitFor()
+  await picker.focus()
+  await page.evaluate(() => window.scrollTo(0, 180))
+  for (const width of [390, 1100, 390]) {
+    await page.setViewportSize({ width, height: 500 })
+    const parent = width === 390 ? '.header-project' : '.report-navigation'
+    await page.locator(parent + ' .project-switcher').waitFor()
+    assert.equal(await picker.count(), 1)
+    assert.ok(await picker.evaluate(node => node === document.activeElement), `Picker lost focus at ${width}px`)
+  }
+}
+
 async function checkReportColumns(page, sidebar, layout) {
   const panel = page.locator(sidebar)
   await panel.getByRole('link').first().waitFor({ timeout: 5000 })
@@ -188,7 +209,10 @@ for (const engine of [chromium, webkit]) {
         if (layout === 'compact') await checkTableKeyboard(page)
         await checkGoalAlignment(page, url, () => checkReportColumns(page, '.recent-goal-activity', layout))
         await checkNavbarSearch(page, layout)
-        if (layout !== 'wide') await checkTimelineTimes(page, url, layout)
+        if (layout !== 'wide') {
+          await checkTimelineTimes(page, url, layout)
+          await checkPickerFocus(page, url)
+        }
       } finally {
         await page.close()
       }
