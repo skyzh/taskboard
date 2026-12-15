@@ -588,7 +588,7 @@ _ACTIONS = {
         "blocked_by_step": "Exact checklist position on the blocking ticket. A verified check releases the wait.",
         "blocked_by_step_label": "Expected label of the numbered checklist step, to detect a change before saving.",
         "prerequisite_ticket": "Legacy named-wait field. Submit the exact prerequisite as blocked_by.",
-        "attention_request_id": "Link your open Team ask on this ticket. Use assign-human for a blocking Person Question.",
+        "attention_request_id": "Link an open Question for this ticket or your own Team ask. Use assign-human for a blocking Person Question.",
         "automation": "Legacy automation label. An external wait requires force and recheck_at.",
         "review_wait": "Exact wait event for an owner resuming concrete preparation from Inbox review.",
         "options": "Decision choices encoded as a JSON array of strings.",

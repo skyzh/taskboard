@@ -367,7 +367,7 @@ def arguments(argv=None):
                                  help="Shared: require the linked step to still have this label.")
             dependency.add_argument(
                 "--attention-request-id", type=int, metavar="ID",
-                help="Shared: wait for your open Team ask on this ticket. Use assign-human for a blocking human decision.",
+                help="Shared: wait for an open Question linked to this ticket or your own Team ask. Use assign-human for a blocking human decision.",
             )
             command.add_argument(
                 "--automation", action="store_true", help=argparse.SUPPRESS,

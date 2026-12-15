@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 14, 18:00–24:00 UTC · Question waits.** After updating the server, ticket owners can [link a wait to an open Question](INTERFACE-PARITY.md#read-and-answer-team-asks). Check that the ticket shows Waiting and returns to Ready when the linked Question is answered. Refresh CLI help and Raft action descriptions. Existing IDs, settings, Goal schedules and API payloads stay valid.
+
 - **December 14, 18:00–24:00 UTC · Deleted Activity.** Update the CLI if `./tasks --shared show` fails on a ticket with [a deleted record](SHARED-BOARD.md#remove-an-activity-record). Run it again on the same ticket and check for “This record was deleted” alongside the remaining Activity. No server, settings, Goal schedule or API changes are required.
 
 - **December 14, 18:00–24:00 UTC · Answer follow-up.** Upgrade the server, sender and CLI together. Clients reading timed rechecks should recognize `goal_answer`. Check that the original asker can [acknowledge a new Goal answer](AGENT-STARTUP.md#acknowledge-or-defer-a-due-ask-recheck) once without starting a run. Owners can [acknowledge an outstanding answer on Done tickets](ADVANCED-SETTINGS.md#agent-done-evidence) without reopening them. Existing settings and schedules need no changes.

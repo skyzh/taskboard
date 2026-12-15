@@ -13884,7 +13884,8 @@ class TasksServiceTest(BackendTestCase):
         self.assertIn("Use a Question assigned to the human", error)
         linked_at = "2026-11-20T08:00:00Z"
         with patch("tasks_core.timestamp", return_value=linked_at):
-            self.seed_legacy_request_wait(2, blake_id, request["id"], "Wait for the signed-in check.")
+            code, _, error = self.shared_cli(blake, "wait", "T-2", "Wait for the signed-in check.", *link)
+            self.assertEqual((code, error), (0, ""))
         with closing(self.connect()) as db, transaction(db):
             db.execute("UPDATE attention_wait_links SET started_event_id = NULL WHERE request_id = ?", (request["id"],))
         viewer = app.test_client()
