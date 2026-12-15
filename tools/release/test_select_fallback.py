@@ -378,6 +378,26 @@ class FallbackTest(TestCase):
         self.assertEqual(json.loads(self.status.read_text()), self.snapshot)
         self.assertEqual(json.loads(self.plan_path.read_text()), self.plan)
 
+    def test_scheduled_pin_requires_matching_process_and_fresh_full_tick(self):
+        self.config["notification_worker"] = {key: self.plan[key] for key in ("unit", "scope_config", "status")}
+        self.config["notification_worker"]["scheduled_work"] = True
+
+        def matches():
+            return worker.worker_matches(self.config, self.layout, self.plan)
+
+        self.assertFalse(matches())
+        self.process.return_value[1].insert(-1, b"--scheduled-work")
+        self.assertFalse(matches())
+        full = {"status": "completed", "slot": datetime.now(timezone.utc).isoformat()}
+        jobs = {"full": full, "deferrals": {"status": "completed"}}
+        self.snapshot["scheduled_work"] = jobs
+        write_json(self.status, self.snapshot)
+        self.assertTrue(matches())
+        for record, changes in ((full, {"slot": "2000-01-01T00:00:00Z"}), (jobs["deferrals"], {"status": "failed"})):
+            with patch.dict(record, changes):
+                write_json(self.status, self.snapshot)
+                self.assertFalse(matches())
+
     def test_process_and_status_must_match_independent_pin(self):
         def matches():
             return worker.worker_matches(self.config, self.layout, self.plan)

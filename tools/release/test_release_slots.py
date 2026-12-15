@@ -1,6 +1,7 @@
 """Rehearse the release controller with a disposable ledger and port selector."""
 
 from contextlib import closing
+from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -269,6 +270,62 @@ class ReleaseSlotsTest(unittest.TestCase):
             python, "-B", str(self.layout.current / "tasks_managed_ready.py"), "run-service",
             "--config", str(scope_config), "--status", str(status),
         ])
+
+    def test_scheduled_work_uses_the_serving_ledger_and_only_explicit_stats_transfer(self):
+        root = self.layout.current.parent
+        scopes, status = root / "scopes", root / "status"
+        scope = {"board_wide": True, "ledger": str(self.layout.database)}
+        write_json(scopes, scope)
+        worker = {"unit": "worker.service", "scope_config": str(scopes), "status": str(status), "scheduled_work": True}
+        config = {"notification_worker": worker, "slots": self.settings}
+        launch = Mock()
+        transfer = [str(root / "assignment"), str(self.layout.lock)]
+
+        def command():
+            launch.reset_mock()
+            exec_notification_worker(config, self.layout, scopes, status, exec_worker=launch)
+            return launch.call_args.args[1][8:]
+
+        self.assertEqual(command(), ["--scheduled-work"])
+        with patch.dict(worker, scheduled_work=False):
+            self.assertEqual(command(), [])
+        with patch.dict(worker, stats_transfer=transfer):
+            self.assertEqual(command(), ["--scheduled-work", "--shared-stats", "--stats-transfer", *transfer])
+        for changes in ({"scheduled_work": "yes"}, {"scheduled_work": False, "stats_transfer": transfer},
+                        {"stats_transfer": ["relative", transfer[1]]}, {"stats_transfer": transfer[::-1]},
+                        {"stats_transfer": [transfer[0]]}, {"status": str(root / "other")}):
+            with self.subTest(changes=changes), patch.dict(worker, changes), self.assertRaises(ValueError):
+                command()
+            launch.assert_not_called()
+        for changes in ({"board_wide": False}, {"ledger": str(self.selector)}):
+            write_json(scopes, {**scope, **changes})
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "serving ledger"):
+                command()
+            launch.assert_not_called()
+
+    def test_scheduled_worker_rollback_checks_full_tick_without_waiting_for_a_stats_write(self):
+        root = self.layout.current.parent
+        scopes, status = root / "scopes", root / "status"
+        write_json(scopes, {"board_wide": True, "scopes": [{"recipient": "fixture"}]})
+        schedule = ("--scheduled-work", "--shared-stats", "--stats-transfer", str(root / "policy"), str(self.layout.lock))
+        restarts = []
+
+        def restart():
+            current = self.layout.current.resolve()
+            restarts.append(current)
+            full = {"status": "failed" if current == self.candidate else "completed",
+                    "slot": datetime.now(timezone.utc).isoformat()}
+            write_json(status, {"manifest": current.name, "pid": 321, "enrolled": 1, "active": 1,
+                                "scopes": [{"recipient": "fixture", "scope": "board", "status": "running"}],
+                                "scheduled_work": {"full": full, "deferrals": {"status": "starting"}},
+                                "stats": {"status": "starting"}})
+
+        smoke = checked_worker(self.smoke, "worker.service", status, scopes, restart, schedule=schedule,
+                               run=Mock(return_value=CompletedProcess([], 0, stdout="321")), pause=lambda _: None)
+        result = self.release(smoke=smoke)
+        self.assertEqual((result["status"], result["active"]), ("rolled_back", self.base))
+        self.assertIsNone(result["rollback_failure"])
+        self.assertEqual(restarts, [self.candidate, self.previous])
 
     def test_notification_launch_copies_only_the_verified_selected_slot_credential(self):
         config = {"slots": self.settings,
@@ -641,6 +698,28 @@ class ReleaseSlotsTest(unittest.TestCase):
                 self.assertEqual([event[0] for event in self.events], ["direct", "mounted"])
                 self.assertEqual((self.slots.selected(), self.layout.current.resolve()), (PRIOR_PORT, self.previous))
         self.pair_check.assert_not_called()
+
+    def test_boot_launches_combined_worker_after_slot_restore(self):
+        self.release()
+        self.processes.clear()
+        self.slots.restore_selected(self.layout)
+        root = self.layout.current.parent
+        scopes, status = root / "scopes", root / "status"
+        write_json(scopes, {"board_wide": True, "ledger": str(self.layout.database)})
+        transfer = [str(root / "assignment"), str(self.layout.lock)]
+        worker = {"unit": "worker.service", "scope_config": str(scopes), "status": str(status),
+                  "scheduled_work": True, "stats_transfer": transfer}
+        config = {"slots": self.settings, "notification_worker": worker,
+                  "notification_slot_credential": {"client_env": "FIXTURE_CLIENT", "secret_env": "FIXTURE_VALUE"}}
+        launch = Mock()
+        environment = Mock(return_value=b"FIXTURE_CLIENT=fixture-client\0FIXTURE_VALUE=fixture-value\0")
+        exec_notification_worker(config, self.layout, scopes, status, exec_worker=launch,
+                                 run=self.systemd, read_environment=environment)
+        command = launch.call_args.args[1]
+        self.assertEqual(Path(command[2]).parent.resolve(), self.candidate)
+        self.assertEqual(command[8:-1], ["--scheduled-work", "--shared-stats", "--stats-transfer", *transfer,
+                                        "--slot-credential", "fixture-client"])
+        self.assertNotIn("fixture-value", command)
 
     def test_boot_restores_selected_release_even_after_interrupted_pointer_update(self):
         self.release()

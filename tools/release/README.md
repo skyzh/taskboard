@@ -795,6 +795,98 @@ Compare the PID to the unit’s `MainPID` and the manifest to the checked mounte
 release. Verify each transferred scope’s existing subscription and state paths
 and match a naturally delivered cue with the recipient’s signed outcome.
 
+#### Run scheduled work with delivery
+
+Use one board-wide SQLite sender for scheduled work. It runs the full
+recurring transaction at startup and each UTC minute, including Goal Reviews,
+ordinary recurrence, diagnostics and deferrals. At second 30 it releases
+deferrals again. If the full transaction fails, the worker tries deferrals
+separately and retries full work at the next minute. Restart reads the
+persisted due identities. It does not need a timer to replay missed seconds.
+A second service using the same resolved ledger cannot acquire its scheduling
+lock. Keep the lock file beside the ledger, including during rollback.
+
+Delivery polls every ten seconds. At a scheduling boundary each poll allows
+up to one second for the new work to commit, then continues with available
+work. A slow transaction can therefore move a cue to a later poll. A Raft
+outage can prevent delivery while local issuance continues. Check the signed
+Inbox, delivery history and actual Start separately. Manual operator ticks,
+signed project ticks and local session watchers remain available.
+
+**Prepare the handoff**
+
+1. Rehearse on a disposable copy. Save the existing unit files, enablement,
+   environment and operator configuration. Verify the selected release and
+   rollback target support the new options before enabling them. Upgrade
+   the operator scripts and the notification unit together. Keep the web
+   slots, deployment and recovery jobs, host logging and CI outside the app.
+   Do not give the worker release credentials.
+2. In the existing `notification_worker` object retain `unit`, absolute
+   `scope_config` and absolute `status` paths. Set `scheduled_work` to
+   `true` for cutover. The scope file must set `board_wide` to `true`
+   and identify the same SQLite ledger as the serving slots. A deployment
+   using only `release_observation_worker` needs a separately approved move
+   to managed restart before using these settings. Use the same
+   private directories, service account and enrolled journals. For an
+   installed server wheel, pass `--scheduled-work` to
+   `taskboard_server.managed_ready_service.command` with the checked
+   release directory and the normal service arguments.
+3. Copy the existing diagnostic enrollment and roster settings to the
+   operator's private `~/.config/taskboard/scheduled-work.env` when used.
+   The full job never calls the Stats directory. If the old recurring timer
+   owns any Stats feeds, keep it until the combined collector is approved
+   and ready to take **all** of them. Rehearse with the complete project
+   enrollment union, installation binding and roster. For that handoff set
+   `notification_worker.stats_transfer` to an array containing the absolute
+   assignment path and the configured release lock path, in that order.
+   This selects `--shared-stats --stats-transfer ASSIGNMENT RELEASE_LOCK`.
+   Stage the [shared scan plan](#host-stats-with-delivery) beside the ledger
+   with matching paths. Leave the pilot assignment empty until authorized.
+   Verify ordinary feeds continue through a claimed minute before retiring
+   their previous scheduler. A pilot-only assignment cannot replace stock collection. Verify each
+   project after the release lock is free. A successful service restart
+   alone does not establish Stats coverage.
+
+**Switch and verify**
+
+At the approved boundary, disable both legacy timers and let their running
+oneshots finish. On a new installation omit the legacy commands. Confirm
+there is no downstream cron job or second sender. Install the prepared
+configuration, reload the user manager, enable the unit for boot and restart
+it even if an older sender was running.
+
+```sh
+systemctl --user disable --now taskboard-recurring-tick.timer taskboard-deferral-tick.timer
+systemctl --user is-active taskboard-recurring-tick.service taskboard-deferral-tick.service
+# Continue only after both oneshots are inactive.
+systemctl --user daemon-reload
+systemctl --user enable taskboard-notifications.service
+systemctl --user restart taskboard-notifications.service
+systemctl --user is-enabled taskboard-notifications.service
+systemctl --user is-active taskboard-notifications.service
+```
+
+Verify the user manager starts at boot, including after a reboot without
+interactive login. Match the checked revision, PID and enrolled scopes in
+the private status file. Require `scheduled_work.full.status` to be
+`completed` with a UTC `slot` no older than 90 seconds. Check that the
+slot advances and that `scheduled_work.deferrals` completes at the next
+half-minute. Verify one due Review in signed Inbox, a due parked ticket,
+a delivery receipt and the same journal identities across a restart. Confirm
+that no second Review appeared. Retain the old units until verified.
+
+**Roll back**
+
+Stop the bundled worker and wait for it to exit. Return any Stats assignment
+under the release lock, preserving the shared plan and minute history.
+Remove both opt-ins before selecting a worker that predates them. Restore the
+saved operator configuration, environment and units, reload the user manager
+and restart the prior sender. Restore the previous timers and collector only
+for work they owned. Check the next full tick, deferral, Stats and delivery
+receipts. If a downstream recurring timer ran only every half hour, correct
+its cadence to one minute before relying on it for Reviews. Preserve the
+ledger and journals throughout.
+
 #### Host Stats with delivery
 
 The server package exports `taskboard_server.managed_ready_service.command`
@@ -812,7 +904,7 @@ PYTHONPATH=packages/server/src:packages/client/src python examples/shared_sender
 The equivalent managed command adds `--shared-stats` to
 `tasks_managed_ready.py run-service`. Existing senders without that flag
 continue with delivery alone. Both hosts verify the Raft server before starting
-the workers. The SQLite sender retains the 10-second delivery interval and
+delivery and Stats. The SQLite sender retains the 10-second delivery interval and
 all existing journal and authorization checks. One additional thread reads
 the installation directory once per UTC minute on a separate connection.
 Directory Busy combines Working and Thinking. Idle, Unknown and Inactive

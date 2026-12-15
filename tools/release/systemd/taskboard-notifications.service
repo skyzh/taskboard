@@ -1,5 +1,5 @@
 [Unit]
-Description=Deliver signed Taskboard Inbox cues
+Description=Deliver signed Taskboard Inbox cues and run enabled scheduled work
 Requires=taskboard-slot-restore.service
 After=taskboard-slot-restore.service
 
@@ -8,6 +8,7 @@ Type=simple
 UMask=0077
 RuntimeDirectory=taskboard-notifications
 RuntimeDirectoryMode=0700
+EnvironmentFile=-%h/.config/taskboard/scheduled-work.env
 ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/operator_deploy.py --config %h/.config/taskboard/deploy.json --run-notification-worker %h/.config/taskboard/notifications.json %t/taskboard-notifications/status.json
 Restart=on-failure
 RestartSec=10s

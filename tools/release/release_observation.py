@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from fallback_worker import worker_matches
 from github_main import repository_path
-from notification_worker import _private_json, _roster, _STOPPED
+from notification_worker import _private_json, _roster, _STOPPED, schedule_matches, schedule_args
 from operator_deploy import checked_main_receipt
 from publish_release_wait import read_mount_status
 from release_plan import release_lock, write_json
@@ -159,6 +159,8 @@ def observe_deployment(config, layout, records, active):
             board_wide = scopes.get("board_wide", False)
             enrollment = _roster(scopes["scopes"], board_wide=board_wide)
             status = _private_json(Path(worker["status"]))
+            if not schedule_matches(status, schedule_args(config, layout)):
+                raise ValueError("Wait for a healthy notification scheduler on the serving ledger.")
             pid = subprocess.run(["systemctl", "--user", "show", "--value", "--property=MainPID", worker["unit"]],
                                  capture_output=True, text=True, check=True, timeout=5)
             observation = deployed(selection, outcome, active=metadata,

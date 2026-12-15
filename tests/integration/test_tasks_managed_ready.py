@@ -456,6 +456,7 @@ class ManagedSenderTest(unittest.TestCase):
         plan.chmod(0o600)
 
     def test_combined_scan_preserves_stock_on_rotation_transfer_and_rollback(self):
+        from taskboard_server.due_work import tick
         from taskboard_server import runtime_directory as directory
         from tasks_projects import register, set_owner
 
@@ -514,6 +515,13 @@ class ManagedSenderTest(unittest.TestCase):
             self.assertEqual((counts["recorded"], counts["pilot"]["preview"]), (8, 8))
             self.assertEqual(bundled(stock + pilot)["status"], "already_claimed")
             at = at.replace(minute=2)
+            # In the bundled service issuance precedes delivery. It must not
+            # consume the collector's minute or contact the directory itself.
+            with patch("tasks_core._collect_operator_stats") as scan_hook:
+                tick(self.ledger, runtime.timestamp(at))
+                tick(self.ledger, runtime.timestamp(at), deferrals_only=True)
+                scan_hook.assert_not_called()
+            self.assertEqual(scan.call_count, 2)
             assignment.write_text(json.dumps({"server": server, "project": PROJECT, "subjects": subjects[8:],
                                               "from": "2026-12-12T16:02:00Z", "until": "2026-12-12T16:05:00Z"}))
             counts = bundled(stock + pilot)["counts"]
@@ -692,6 +700,7 @@ class ManagedSenderTest(unittest.TestCase):
             host = runpy.run_path(str(ROOT / "examples" / "shared_sender.py"))
             with patch.object(sender_stats, "run", partial(sender_stats.run, collect=sampler, clock=lambda: at)):
                 self.assertEqual(host["main"]([str(release), "--config", str(config), "--status", str(status),
+                                               "--scheduled-work",
                                                "--stats-transfer", str(assignment), str(lock)]), 0)
 
         def run_service(build, *, identity_timeout=False, counters=False, failure=False):
@@ -776,6 +785,7 @@ class ManagedSenderTest(unittest.TestCase):
             else:
                 self.assertNotIn("stats", snapshot)
             if counters:
+                self.assertEqual(snapshot["scheduled_work"]["full"]["status"], "completed")
                 values = snapshot["scheduler_counts"]
                 self.assertEqual(set(values), {"monotonic_ns", "parent_cpu_ns", "events"})
                 self.assertEqual(values["events"].get("iterations"), 17, snapshot["scopes"][0])

@@ -8,7 +8,7 @@ import shlex
 import stat
 import subprocess
 
-from notification_worker import _private_json, _roster
+from notification_worker import _private_json, _roster, schedule_matches, schedule_args
 from operator_deploy import checked_main_receipt
 from queue_provenance import SHA256
 from release_plan import verify_manifest
@@ -30,7 +30,7 @@ def process(pid):
     return (directory / "exe").resolve(strict=True), (directory / "cmdline").read_bytes().split(b"\0")
 
 
-def identity_matches(plan, python, clients):
+def identity_matches(plan, python, clients, *, schedule=()):
     props = service(plan["unit"])
     pid = plan["pid"]
     if (type(pid) is not int or pid <= 0 or props["ActiveState"] != "active"
@@ -48,6 +48,7 @@ def identity_matches(plan, python, clients):
     exe, args = process(pid)
     entry = Path(plan["directory"]) / "tasks_managed_ready.py"
     expected = [python, "-B", entry, "run-service", "--config", plan["scope_config"], "--status", plan["status"]]
+    expected.extend(schedule)
     # /proc terminates each argument with NUL. Remove only the final separator.
     if exe != Path(python).resolve(strict=True) or not args or args[-1] != b"":
         return False
@@ -100,6 +101,7 @@ def worker_matches(config, layout, plan, *, after=None):
     configured = config.get("notification_worker")
     if configured is not None and any(configured[key] != plan[key] for key in ("unit", "status", "scope_config")):
         return False
+    schedule = schedule_args(config, layout)
     directory = Path(plan["directory"])
     digest, commit = plan["manifest"], plan["commit"]
     python = config["slots"]["python"]
@@ -107,7 +109,8 @@ def worker_matches(config, layout, plan, *, after=None):
     settings = _private_json(scope_file, expected_sha256=plan["scope_sha256"])
     clients = {scope["client"] for scope in settings["scopes"] if scope["secret"] is None}
     if (not directory.is_absolute() or directory.resolve(strict=True) != directory
-            or not SHA256.fullmatch(digest) or not identity_matches(plan, python, clients)):
+            or not SHA256.fullmatch(digest)
+            or not identity_matches(plan, python, clients, schedule=schedule)):
         return False
     receipt = checked_main_receipt(config, commit)
     outcome = _private_json(receipt)
@@ -119,6 +122,8 @@ def worker_matches(config, layout, plan, *, after=None):
             or metadata["deployed_at"] != outcome["at"]):
         return False
     status = fresh_status(Path(plan["status"]), plan["max_status_seconds"])
+    if not schedule_matches(status, schedule):
+        return False
     scopes, rows = settings["scopes"], status["scopes"]
     count = plan["enrolled"]
     if (not scope_file.is_absolute() or not Path(plan["status"]).is_absolute()
@@ -136,4 +141,5 @@ def worker_matches(config, layout, plan, *, after=None):
                 or (after is not None and observed <= after)):
             return False
     keys = {lock_key(scope["state"]) for scope in scopes}
-    return len(keys) == count and keys <= held_locks(plan["pid"]) and identity_matches(plan, python, clients)
+    return len(keys) == count and keys <= held_locks(plan["pid"]) and identity_matches(
+        plan, python, clients, schedule=schedule)
