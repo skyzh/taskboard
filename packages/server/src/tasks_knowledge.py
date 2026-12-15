@@ -928,6 +928,9 @@ def reconcile(db, project, actor, base, *, dri=None, writer=False):
             settled.append((row, item, reopened))
         current = note["brief"]
         candidates = {row["proposed_brief"] for row, _, reopened in settled if not reopened and row["base_brief"] == current}
+        # A proposal from an older baseline can agree with the current brief.
+        # Reapplying it alongside a replacement would restore the old text in source-ID order.
+        replacing = len(candidates) == 1 and current not in candidates
         keep_entry = is_maintained(db, note)
         for row, item, _ in settled:
             proposal = row["proposed_brief"]
@@ -936,6 +939,8 @@ def reconcile(db, project, actor, base, *, dri=None, writer=False):
                 conflict = "The entry is no longer a maintained decision."
             else:
                 conflict = stage_conflict(note, row)
+                if conflict is None and replacing and proposal == current:
+                    conflict = "The current brief changed after staging."
                 if conflict is None and proposal != current and len(candidates) > 1:
                     conflict = "Settled sources propose different replacements."
             if conflict:
