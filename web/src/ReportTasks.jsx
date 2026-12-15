@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createOngoingTrace } from './ongoingTrace.js'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
-import { Info } from 'lucide-react'
+import { ChevronRight, Info } from 'lucide-react'
 import ButtonTooltip from './ButtonTooltip.jsx'
 import Dropdown from './Dropdown.jsx'
 import PriorityCue from './PriorityCue.jsx'
@@ -11,7 +11,7 @@ import { ActivityMark, Assignee, InlineProfile, profileName, ResourceStatus, Sta
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { scheduleCadence } from './Schedules.jsx'
 import { formatCalendarDate, useTimeZone } from './timeZone.js'
-import { advanceProgress, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { advanceProgress, groupTimelineWaits, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 function useFreshProgress(report) {
   const latest = useRef(advanceProgress(null, report))
@@ -161,10 +161,19 @@ class TimelineList extends React.Component {
     const focus = document.activeElement
     const rect = list.contains(focus) && focus.getBoundingClientRect()
     const visible = rect && rect.bottom > visibleTop() && rect.top < window.innerHeight
-    return { positions: rowPositions(list), focus: visible ? focus : null }
+    return {
+      positions: rowPositions(list), focus: visible ? focus : null,
+      waitToggle: list.contains(focus) && focus.matches('.timeline-waits button'),
+    }
   }
 
-  componentDidUpdate(_props, _state, { positions, focus }) {
+  componentDidUpdate(_props, _state, { positions, focus, waitToggle }) {
+    // When a refresh removes the disclosure, keep the keyboard at the group.
+    if (waitToggle && !this.list.current.querySelector('.timeline-waits button')) {
+      const list = this.list.current
+      const target = list.querySelector('.timeline-waits [data-wait-heading]') || list.querySelector('#timeline-now')
+      target.focus()
+    }
     this.fit()
     if (focus && focus === document.activeElement) {
       const { top, bottom } = focus.getBoundingClientRect()
@@ -277,8 +286,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data || {}, now, pair.history?.items)
   const [expanded, setExpanded] = useState(false)
   const filtered = visibleTimeline(allRows, now, filters)
-  const waits = filtered.filter(row => row.waitStart != null && !row.staleWait)
-  const rows = expanded ? filtered : filtered.filter(row => row.waitStart == null || row.staleWait || row === waits[0])
+  const { rows, waits, extra } = groupTimelineWaits(filtered, expanded)
   useLayoutEffect(() => {
     if (trace) recordRows()
   })
@@ -301,16 +309,16 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   // Keep each ticket at the same list depth so a resolved wait keeps its focused link.
   if (waits.length) {
     const first = rows.indexOf(waits[0])
+    const label = <>Waiting on others · {waits.length}</>
     entries.splice(first, 0, <li key="waiting" className="timeline-waits">
-      <h2>Waiting on others · {waits.length}</h2>
+      <h2 data-wait-heading="" tabIndex={-1}>
+        {extra ? <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          <ChevronRight aria-hidden="true" />
+          <span>{label}</span>
+          <span className="wait-action">{expanded ? 'Collapse' : `Expand · ${extra} more`}</span>
+        </button> : label}
+      </h2>
     </li>)
-    if (waits.length > 1) {
-      entries.splice(first + 2, 0, <li key="toggle-waits" className="timeline-waits">
-        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-          {expanded ? 'Show less' : 'Show ' + (waits.length - 1) + ' more'}
-        </button>
-      </li>)
-    }
   }
   entries.splice(pivot < 0 ? rows.length : pivot, 0,
     <li key="now" className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>)
