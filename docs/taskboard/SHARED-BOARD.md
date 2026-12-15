@@ -932,7 +932,7 @@ the Tasks CLI.
 
 Park ordinary work until a time. Use `park --until <timestamp-with-offset>` for an exact time, `park --in-minutes 30` for a delay, or `park --review-after YYYY-MM-DD` for midnight at the start of the Pacific date. The first timer tick at or after the chosen time returns the ticket to Ready.
 
-Use `./tasks wait T-1 "Recheck capacity when the queue clears." --blocked-by T-2` for a ticket dependency. When T-2 reaches Done, the owner gets T-1 back in Ready to reassess whether to proceed. To replace an existing review with a wait, start the parked ticket first. Check the saved blocker afterward.
+Use `./tasks wait T-1 "Recheck capacity when the queue clears." --blocked-by T-2` for a ticket dependency. When T-2 reaches Done, the owner gets T-1 back in Ready to reassess whether to proceed. To replace a saved review on an ordinary parked ticket, use `unpark` to return it to Ready, then `start` and `wait --blocked-by`. Check the saved blocker afterward.
 
 A normal run leaves a standing Goal or recurring ticket open. Choose a milestone ticket that can reach Done. The CLI shows this advice on saved Goal dependency reviews and permitted Done wait overrides. API clients can display the optional `completion_link_advisory` from the successful response. Existing wait permissions and independent review requirements still apply.
 
