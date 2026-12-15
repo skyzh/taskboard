@@ -19,18 +19,15 @@ async function checkTimelineTimes(page, base, layout) {
   const now = Date.parse('2026-12-13T18:07:00Z')
   const at = minutes => new Date(now - minutes * 60_000).toISOString()
   await page.addInitScript(value => { Date.now = () => value }, now)
-  await page.route(url => url.pathname.endsWith('/api/v1/tasks'), route => route.fulfill({ json: {
-    items: [0, 6, 59, 1500].map((minutes, i) => ({
+  await page.route(url => url.pathname.endsWith('/api/v1/reports/ongoing'), route => route.fulfill({ json: {
+    tasks: { items: [0, 6, 59, 1500].map((minutes, i) => ({
       id: i + 1, key: 'T-' + (i + 1), title: 'Review the sample', state: 'in_progress', dri: 'Avery',
       at: at(minutes), reported_progress: { at: at(minutes) },
-    })),
+    })) },
+    outcomes: { items: [{ id: 22, task_key: 'T-5', task_title: 'Check the sample', actor: 'Avery', action: 'done', at: at(8) }] },
+    goals: { items: [] },
+    schedules: { recurring: [] },
   } }))
-  await page.route(url => url.pathname.endsWith('/api/v1/outcomes'), route => route.fulfill({ json: {
-    items: [{ id: 22, task_key: 'T-5', task_title: 'Check the sample', actor: 'Avery', action: 'done', at: at(8) }],
-  } }))
-  for (const path of ['/goals', '/schedules']) {
-    await page.route(url => url.pathname.endsWith('/api/v1' + path), route => route.fulfill({ json: { items: [] } }))
-  }
   await page.goto(base + '#reports?project=T&view=home')
   await page.getByLabel('Show stale').check()
   const active = page.locator('.timeline-row[data-state="in_progress"]')

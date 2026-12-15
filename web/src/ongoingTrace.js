@@ -106,6 +106,12 @@ export function createOngoingTrace(config) {
     visible = next
   }
 
-  return { tasks: reader('tasks'), outcomes: reader('outcomes'), goals: reader('goals'),
-    schedules: reader('schedules'), commit, stop }
+  // Keep per-source aliases for the four sections of the same response.
+  function report(generation) {
+    const reads = Object.values(sources).map(source => [source, reader(source)(generation)])
+    return (phase, data) => {
+      for (const [source, read] of reads) read?.(phase, data?.[source])
+    }
+  }
+  return { report, commit, stop }
 }
