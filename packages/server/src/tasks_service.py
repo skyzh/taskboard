@@ -10431,8 +10431,9 @@ def create_app(
             at = pending_merge_time(connection, number, source, commit)
             if at is None:
                 return {"receipt": f"{reference} · Pull request merge already recorded"}
+        release_proof = {}
         try:
-            at = at or verified_merge(connection, source, item, commit, github_reader)
+            at = at or verified_merge(connection, source, item, commit, github_reader, release_proof=release_proof)
         except RefreshDeferred as error:
             raise RequestError("GitHub verification is deferred by the shared request budget.", 503) from error
         except LookupError as error:
@@ -10446,7 +10447,9 @@ def create_app(
             actions = rule.merge if rule and rule.repository == repository(item) else None
             recorded = record_pull_merge(connection, number, source, item, commit, at,
                                          actions or extensions.Actions(), release_wait=actions is not None,
-                                         watcher=None if actions is not None else actor["ledger_key"])
+                                         watcher=None if actions is not None else actor["ledger_key"],
+                                         release_proof=release_proof if rule and rule.repository == repository(item)
+                                         and release_proof.get("source_id") == source else None)
             if recorded:
                 ledger.bump_revision(connection)
             elif not extensions.already_recorded(connection, number, source, f"merged:{commit}"):

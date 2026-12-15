@@ -558,7 +558,7 @@ def merge_pull(target):
     return item
 
 
-def verified_merge(db, source_id, item, expected, client):
+def verified_merge(db, source_id, item, expected, client, *, release_proof=None):
     saved = db.execute(
         "SELECT merged_at FROM github_source_status WHERE source_id = ? AND state = 'merged' AND merge_commit = ?",
         (source_id, expected),
@@ -568,12 +568,30 @@ def verified_merge(db, source_id, item, expected, client):
     if client is None:
         raise LookupError("GitHub fetching is disabled and this merge has no saved confirmation.")
     try:
-        _, commit, at = snapshot(item, client.read_metadata(item))
+        metadata = client.read_metadata(item)
+        _, commit, at = snapshot(item, metadata)
     except _ReadError as error:
         raise LookupError(f"GitHub could not confirm the merge ({error}).") from error
     if commit != expected:
         raise ValueError("GitHub has not confirmed this pull request with that merge SHA.")
+    if release_proof is not None:
+        release_proof.update(_release_proof(source_id, item, metadata, at))
     return at
+
+
+def _release_proof(source_id, item, metadata, at):
+    # Timestamp after the provider read. The polling start and the saved
+    # status alone cannot attest either completion time or the target branch.
+    base = metadata.get("base")
+    repo = base.get("repo") if isinstance(base, dict) else None
+    checked = tasks_core.timestamp()
+    if (isinstance(repo, dict) and isinstance(repo.get("full_name"), str)
+            and repo["full_name"].lower() == repository(item) and base.get("ref") == "main"
+            and type(metadata.get("number")) is int and metadata["number"] == int(item.number)
+            and metadata.get("state") == "closed" and metadata.get("merged") is True
+            and metadata.get("merged_at") == at and at <= checked):
+        return {"source_id": source_id, "base": "main", "checked_at": checked}
+    return {}
 
 
 def pull_merge_evidence(item, commit, at):
@@ -594,8 +612,12 @@ def pending_merge_time(db, task_id, source_id, commit):
     return row["provider_at"] if row else None
 
 
-def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, release_wait=True, defer_merge_notification=False, watcher=None):
-    return extensions.record(db, task_id, source_id, f"merged:{commit}", pull_merge_evidence(item, commit, at),
+def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, release_wait=True, defer_merge_notification=False,
+                      watcher=None, release_proof=None):
+    evidence = pull_merge_evidence(item, commit, at)
+    if release_proof:
+        evidence["context"]["verified_release_merge"] = release_proof
+    return extensions.record(db, task_id, source_id, f"merged:{commit}", evidence,
                              actions, release_wait=release_wait, defer_merge_notification=defer_merge_notification, watcher=watcher)
 
 
@@ -609,7 +631,8 @@ def observe_metadata(db, source, item, metadata, settings, checked_at, *, update
     for number, config in settings.items():
         rule = config.get(extensions.EVENTS)
         if rule and rule.merge is not None and rule.repository == repository(item):
-            record_pull_merge(db, number, source["id"], item, commit, merged_at, rule.merge)
+            record_pull_merge(db, number, source["id"], item, commit, merged_at, rule.merge,
+                              release_proof=_release_proof(source["id"], item, metadata, merged_at))
             recorded.add(number)
     return recorded
 
