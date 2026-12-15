@@ -44,11 +44,12 @@ def save(db, task, args, link):
         return "No matching source watch. Use --release-condition and --release-action remove for a release watch."
     rule = normalize(args.url, args.watch, args.project_extensions.get(project, {}))
     url = rule["url"]
-    if rule["event"] in ("eligible", "deployed"):
+    if rule["provider"] == "github" and rule["event"] in ("eligible", "deployed"):
         import tasks_release_registration
         args.release_condition, args.release_action = rule["event"], "resume"
         return tasks_release_registration.save(db, task, args, link)
-    if rule["event"] == "ci-result" and watcher_config.read(db, project)["settings"]["ci_mode"] != "summary":
+    if (rule["provider"] == "github" and rule["event"] == "ci-result"
+            and watcher_config.read(db, project)["settings"]["ci_mode"] != "summary"):
         raise ValueError("Enable the project's GitHub CI summary first.")
     if not watcher_identity.eligible(db, project, watcher_identity.key(project, rule["extension"])):
         raise ValueError("The watcher is unavailable for this project.")
@@ -110,7 +111,11 @@ def release(db, task, target, event, event_id, at, metadata):
             or not watcher_identity.eligible(db, project, task["dri"]) or ring1.private(db, project)
             or datetime.fromisoformat(at) <= datetime.fromisoformat(task["at"])):
         return 0
-    if any(target[field] != metadata.get(field) for field in ("state", "status") if field in target):
+    if target["provider"] != "github":
+        if (metadata.get("provider") != target["provider"]
+                or json.dumps(target["criteria"], sort_keys=True) != json.dumps(metadata.get("criteria"), sort_keys=True)):
+            return 0
+    elif "state" in target and target["state"] != metadata.get("state"):
         return 0
     actor = watcher_identity.resolve(db, project, target["extension"])
     if not actor:
@@ -131,7 +136,7 @@ def release(db, task, target, event, event_id, at, metadata):
 
 def deliver(db, project, rules, url, event, *, event_id, at, metadata=None):
     """Trusted adapter entry point within the caller's writer transaction."""
-    if event == "ci-result":
+    if event == "ci-result" and canonical(url).startswith("https://github.com/"):
         raise ValueError("Use the verified GitHub CI summary for this wait.")
     if not isinstance(event_id, str) or not event_id.strip() or not datetime.fromisoformat(at).tzinfo:
         raise ValueError("A provider ID and timestamp with offset are required.")
@@ -184,7 +189,9 @@ def github_activity(db, task, target, source_id, evidence):
 
 def pending(db, project, rules, provider):
     """Only expose reviewed, active targets to the configured in-process reader."""
-    if provider not in ("jira", "pagerduty") or provider + "-events" not in rules:
+    from tasks_source_adapters import ADAPTERS
+
+    if provider not in ADAPTERS or provider + "-events" not in rules:
         return []
     urls = set()
     for task in db.execute("SELECT * FROM (" + ledger.current_tasks_sql(db) +

@@ -8,7 +8,7 @@ import re
 from taskboard_client.references import prefix
 from taskboard_server.watcher_config import FIRST_MANAGED_REVISION
 from tasks_github_ci import TrackedCheck
-from tasks_source_adapters import configured_origin
+from tasks_source_adapters import ADAPTERS, configured_origin
 
 from taskboard_server import watcher_identity
 import tasks_core as ledger
@@ -185,8 +185,20 @@ def _stamp_repository(value):
 
 REGISTRY = {
     STATUS: lambda value: value is True, EVENTS: _events, STAMP_REVIEWS: _stamp_repository,
-    "jira-events": configured_origin, "pagerduty-events": configured_origin,
 }
+
+
+def register_source_watcher(provider, label, validate, decode):
+    """Register trusted downstream code before loading project configuration."""
+    if (not isinstance(provider, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", provider)
+            or not isinstance(label, str) or not label.strip() or not callable(validate) or not callable(decode)):
+        raise ValueError("Provide a watcher name, display label, validator and decoder.")
+    extension = provider + "-events"
+    if extension in REGISTRY or provider in ADAPTERS:
+        raise ValueError("This watcher is already registered.")
+    REGISTRY[extension] = configured_origin
+    watcher_identity.NAMES[extension] = label
+    ADAPTERS[provider] = validate, decode
 
 
 def ensure_schema(db):
@@ -209,7 +221,7 @@ def configuration(raw):
         for project, extensions in document.items():
             project = prefix(project)
             if project in parsed or not isinstance(extensions, dict) or extensions.keys() - REGISTRY.keys():
-                raise ValueError("Configure each project once and choose bundled extensions.")
+                raise ValueError("Configure each project once and choose registered extensions.")
             if STATUS in extensions and type(extensions[STATUS]) is not bool:
                 raise ValueError("Use true or false to enable or disable GitHub status.")
             parsed[project] = {key: REGISTRY[key](value) for key, value in extensions.items()}
