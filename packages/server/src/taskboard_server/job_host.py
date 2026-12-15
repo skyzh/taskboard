@@ -1,15 +1,17 @@
 """Opt-in placement for board-wide jobs in a web worker or a single watcher."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from functools import partial
 import json
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import sys
 from threading import Event, Thread
 
 import tasks_runtime_observations as runtime
+from tasks_storage import open_sqlite
 from taskboard_server import managed_ready_service as service, runtime_directory, sender_stats
 from taskboard_server.paths import CHECKOUT, PACKAGE
 from taskboard_server.ready_wake_operator import _Parser, _private_file, _uuid
@@ -31,6 +33,20 @@ def _path(value):
     if not isinstance(value, str) or not Path(value).is_absolute():
         raise ValueError("Job paths must be absolute.")
     return Path(value)
+
+
+def _check_binding(ledger, server):
+    # Scheduling starts independently of Raft I/O. Never initialize or repin a ledger here.
+    try:
+        with closing(open_sqlite(ledger, write_existing=False)) as db:
+            bindings = dict(db.execute(
+                "SELECT key, value FROM board_settings "
+                "WHERE key IN ('raft_server_id', 'marketplace_server_id', 'oidc_issuer')"
+            ))
+    except sqlite3.Error as error:
+        raise ValueError("Cannot read the board binding.") from error
+    if bindings != {"raft_server_id": server}:
+        raise ValueError("Jobs require an existing fixed Raft board matching the plan.")
 
 
 def load(path, host, *, database=None, raft=None, credential=None):
@@ -71,6 +87,7 @@ def load(path, host, *, database=None, raft=None, credential=None):
         if host == "watcher":
             raise ValueError("No jobs are assigned to the watcher.")
         return None
+    _check_binding(ledger, server)
     scopes, secret = [], None
     if "delivery" in selected:
         board, identity, name, scopes = service._config(_path(plan["scope_config"]))

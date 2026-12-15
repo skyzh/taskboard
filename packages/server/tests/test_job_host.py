@@ -1,8 +1,9 @@
 """Exercise both job hosts without contacting Raft or starting a listener."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import json
 import os
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -24,7 +25,9 @@ class JobHostTest(TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.board = self.root / "board"
-        self.board.touch()
+        with closing(sqlite3.connect(self.board)) as db, db:
+            db.execute("CREATE TABLE board_settings (key TEXT PRIMARY KEY, value TEXT)")
+            db.execute("INSERT INTO board_settings VALUES ('raft_server_id', ?)", (SERVER,))
         self.path = self.root / "plan"
         self.plan = dict(ledger=str(self.board), server=SERVER, slug="test",
                          default="server", jobs={"schedule": "default"})
@@ -94,6 +97,23 @@ class JobHostTest(TestCase):
         self.path.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "private"):
             self.load()
+
+    def test_only_fixed_boards_can_host_jobs(self):
+        self.all_jobs()
+        for marker in ("marketplace_server_id", "oidc_issuer"):
+            with closing(sqlite3.connect(self.board)) as db, db:
+                db.execute("INSERT INTO board_settings VALUES (?, ?)", (marker, SERVER))
+            for host in jobs.HOSTS:
+                self.plan["default"] = host
+                self.write()
+                with self.assertRaisesRegex(ValueError, "fixed Raft board"):
+                    self.load(host)
+            with closing(sqlite3.connect(self.board)) as db, db:
+                db.execute("DELETE FROM board_settings WHERE key = ?", (marker,))
+        self.board.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "Cannot read"):
+            self.load("watcher")
+        self.assertEqual(self.board.stat().st_size, 0)
 
     def test_split_host_needs_only_local_bindings(self):
         self.all_jobs()

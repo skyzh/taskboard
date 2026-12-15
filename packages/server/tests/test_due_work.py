@@ -109,7 +109,7 @@ class DueWorkTest(TestCase):
         self.assertEqual(due, DUE)
 
     def test_host_switch_preserves_one_signed_review_and_skips_raft_for_schedule(self):
-        server = "00000000-0000-4000-8000-000000000001"
+        server = fixture.SERVER
         path = self.board.scratch / "plan"
         ledger = self.board.database
         for owner, at in (("watcher", SETUP), ("server", DUE), ("watcher", RESTART)):
@@ -135,3 +135,19 @@ class DueWorkTest(TestCase):
                     (key, due), = self.reviews()
                     self.assertEqual(due, DUE)
                     self.assertEqual(self.board.action(self.owner, "my-next")["work"]["goal_run"]["key"], key)
+
+    def test_watcher_rejects_wrong_or_missing_pin_before_due_review(self):
+        path = self.board.scratch / "plan"
+        with (patch("tasks_core.timestamp", return_value=DUE),
+              patch.object(job_host.service, "_verify_raft_server") as verify):
+            for server in ("00000000-0000-4000-8000-000000000001", fixture.SERVER):
+                if server == fixture.SERVER:
+                    with closing(self.board.connect()) as db, db:
+                        db.execute("DELETE FROM board_settings WHERE key = 'raft_server_id'")
+                path.write_text(json.dumps(dict(default="watcher", jobs={"schedule": "default"},
+                                                ledger=str(self.board.database), server=server, slug="fixture")))
+                path.chmod(0o600)
+                with self.assertRaisesRegex(ValueError, "fixed Raft board"):
+                    job_host.load(path, "watcher")
+                self.assertEqual(self.reviews(), [])
+                verify.assert_not_called()

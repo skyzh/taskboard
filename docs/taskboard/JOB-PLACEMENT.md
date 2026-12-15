@@ -14,7 +14,10 @@ Never launch them alongside another owner of the same work.
 
 ## Configure one board
 
-Initialize the schema first. Use absolute paths and the same ledger on one
+Initialize the schema and bind the board through normal Raft server setup
+first. Both hosts read the stored server ID before starting any jobs. A
+missing or different ID, Marketplace marker or OpenID issuer prevents startup.
+The runner never creates a binding. Use absolute paths and the same ledger on one
 machine with local file locking. Keep the JSON plan in a writable private
 directory (0700) and the file private (0600), owned by the service account.
 For example, to run only scheduled work in the server, save this as
