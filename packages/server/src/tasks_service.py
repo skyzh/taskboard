@@ -395,7 +395,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         ledger.ensure_record_kind(db)
         watches.ensure_reference_schema(db)
         watches.ensure_watch_schema(db)
-        workers.ensure_runtime_schema(db)
         historical_activity.ensure_schema(db, versioned=True)
         db.execute(activity_deletions.SCHEMA)
         profiles.ensure_principals(db, versioned=True)
@@ -936,6 +935,7 @@ def create_app(
     def reference_schema(connection):
         connection.execute(CREATE_SETTINGS)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
+        connection.execute(workers.SCHEMA[0])
         connection.execute(checklist.CREATE)
         connection.execute(CREATE_QUEUE)
         connection.execute(DECISION_REMINDER_SCHEMA)
@@ -955,9 +955,9 @@ def create_app(
             prepare_features(tasks_storage.Postgres(connection=connection) if dsn else connection)
 
         if schema_operation == "check-upgrade":
-            # Explicit upgrade can extend a recognized historical checklist. Normal
+            # Explicit upgrade can extend verified checklist and worker layouts. Normal
             # check, serving and post-upgrade validation still require the full layout.
-            return startup_schema.validate(path, dsn, reference_schema, allow_legacy_checklist=True, **bindings)
+            return startup_schema.validate(path, dsn, reference_schema, upgrade_preflight=True, **bindings)
         if schema_operation == "check" or (schema_operation is None and schema_startup == "validate-only"):
             return startup_schema.validate(path, dsn, reference_schema, **bindings)
 

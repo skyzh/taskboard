@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import checklist
+from taskboard_server.migrations import checklist, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -744,8 +744,9 @@ def schema_report(connection, config, recorded):
     }
 
 
-def revision_report(connection, *, allow_legacy_checklist=False):
-    checklist.layout(connection, allow_legacy=allow_legacy_checklist)
+def revision_report(connection, *, upgrade_preflight=False):
+    checklist.layout(connection, allow_legacy=upgrade_preflight)
+    worker_runs.layout(connection, allow_legacy=upgrade_preflight)
     config, recorded = migration_receipt(connection)
     return config, schema_report(connection, config, recorded)
 
@@ -758,6 +759,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         initialized = prepare is not None and bootstrap_settings(connection, snapshot_import=snapshot_import)
         new = current is None and prepare is not None and (initialized or checklist.pre_priority(connection))
         width = 0 if new else checklist.layout(connection, allow_legacy=explicit_upgrade and apply)
+        runs = 0 if new else worker_runs.layout(connection, allow_legacy=explicit_upgrade and apply)
         bootstrap_writer(connection, initialize=prepare is not None)
         legacy = current not in WAIT_LINK_REVISIONS
         fresh = current is None and prepare is not None and initial_queue(connection)
@@ -775,6 +777,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             require_queue_uniqueness(connection)
             if not has_index and apply and not explicit_upgrade:
                 require_merge_queue_index(connection)
+        if apply and runs != len(worker_runs.CURRENT):
+            worker_runs.install(connection, runs)
         if prepare is not None:
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
             if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, *WAIT_LINK_REVISIONS):

@@ -11,6 +11,7 @@ from taskboard_client.references import DEFAULT
 from taskboard_server.migrate import (
     GOAL_RELATIONSHIPS, postgres_engine, revision_report, sqlite_engine,
 )
+from taskboard_server.migrations import worker_runs
 from tasks_storage import PostgresUnavailable, postgres_disconnected
 
 
@@ -56,14 +57,17 @@ def reference_columns(prepare):
         return columns_by_table(reference.execute(SQLITE_COLUMNS))
 
 
-def validate_connection(connection, required, *, public_url, server_id, issuer, allow_legacy_checklist=False):
+def validate_connection(connection, required, *, public_url, server_id, issuer, upgrade_preflight=False):
     postgres = connection.dialect.name == "postgresql"
     present = columns_by_table(connection.exec_driver_sql(POSTGRES_COLUMNS if postgres else SQLITE_COLUMNS))
-    _, report = revision_report(connection, allow_legacy_checklist=allow_legacy_checklist)
+    _, report = revision_report(connection, upgrade_preflight=upgrade_preflight)
     for table, columns in sorted(required.items()):
-        if table == "task_steps" and allow_legacy_checklist:
+        if table == "task_steps" and upgrade_preflight:
             # revision_report already verified the exact supported layout and rows.
             continue
+        if table == "worker_runs" and upgrade_preflight:
+            # Only the exact historical layout can lack these columns after revision_report.
+            columns = columns - {field.split()[0] for field in worker_runs.METADATA}
         if table == "goal_outcome_work" and report["recognized_revision"] == GOAL_RELATIONSHIPS:
             continue
         if table not in present:
@@ -111,7 +115,7 @@ def validate_connection(connection, required, *, public_url, server_id, issuer, 
     return report
 
 
-def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, allow_legacy_checklist=False):
+def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upgrade_preflight=False):
     if not dsn and not path.is_file():
         raise ValueError(f"Taskboard ledger is missing. {UPGRADE}")
     required = reference_columns(prepare_reference)
@@ -122,7 +126,7 @@ def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, all
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if dsn else "BEGIN"
             )
             return validate_connection(connection, required, public_url=public_url, server_id=server_id,
-                                       issuer=issuer, allow_legacy_checklist=allow_legacy_checklist)
+                                       issuer=issuer, upgrade_preflight=upgrade_preflight)
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)
         if dsn and postgres_disconnected(underlying):

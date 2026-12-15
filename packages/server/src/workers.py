@@ -6,38 +6,14 @@ from urllib.parse import urlsplit
 
 from taskboard_client.work import WORKER_RUNTIME_FIELDS
 
+from taskboard_server.migrations import worker_runs
 import tasks_storage
 
 from watches import has_table
 
 
-SCHEMA = (
-    """
-    CREATE TABLE IF NOT EXISTS worker_runs (
-        id INTEGER PRIMARY KEY,
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        worker TEXT NOT NULL,
-        role TEXT NOT NULL,
-        brief TEXT NOT NULL,
-        effort TEXT NOT NULL,
-        status TEXT NOT NULL,
-        handle TEXT,
-        result TEXT,
-        report TEXT,
-        disposition TEXT,
-        planned_model TEXT,
-        planned_runtime TEXT,
-        model TEXT,
-        runtime TEXT,
-        session_id TEXT,
-        session_url TEXT,
-        assigned_at TEXT NOT NULL,
-        started_at TEXT,
-        reported_at TEXT,
-        finalized_at TEXT
-    )
-    """,
-)
+SCHEMA = (worker_runs.CREATE,)
+
 
 def ensure_runtime_schema(db):
     columns = tasks_storage.table_columns(db, "worker_runs")
