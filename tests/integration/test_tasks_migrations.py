@@ -3012,6 +3012,32 @@ class VersionedProfileMigrationTest(unittest.TestCase):
     def test_missing_link_exclusions_stops_import_before_destination(self):
         self.check_missing_source_table_import("task_link_exclusions")
 
+    def test_retained_wake_audit_requires_both_lookups_without_advancing(self):
+        self.board.app()
+        self.assertEqual(migrate(self.engine)["recorded_revision"], REFERENCE_LOOKUP)
+        with self.engine.begin() as db:
+            stamp(db, migrations.WAKE_AUDIT)
+        for layout in (None, "actor, operation, id, record_type", "operation, actor, id"):
+            with self.subTest(layout=layout), self.engine.begin() as db:
+                db.exec_driver_sql("DROP INDEX IF EXISTS audit_events_wake")
+                if layout:
+                    db.exec_driver_sql(f"CREATE INDEX audit_events_wake ON audit_events ({layout})")
+            with self.assertRaisesRegex(ValueError, "audit_events_wake"):
+                self.board.app()
+        with self.engine.begin() as db:
+            db.exec_driver_sql("DROP INDEX audit_events_wake")
+            db.exec_driver_sql("CREATE INDEX audit_events_wake ON audit_events (operation, actor, id, record_type)")
+        self.board.app()
+        self.assertEqual(migrate(self.engine, apply=True), {
+            key: migrations.WAKE_AUDIT for key in (
+                "recorded_revision", "recognized_revision", "target_revision", "applied_revision"
+            )
+        })
+        with self.engine.begin() as db:
+            db.exec_driver_sql("DROP INDEX task_references_url")
+        with self.assertRaisesRegex(ValueError, "reference"):
+            self.board.app()
+
     def test_damaged_reference_lookup_stops_import_before_preparation(self):
         import tasks_storage_import
 
@@ -3033,7 +3059,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         import tasks_storage_import
 
         self.board.seed_ticket("Retain the source", dri="Avery", step="Check the revision.")
-        for revision in ("0022_future", "0021_other", REFERENCE_LOOKUP):
+        for revision in (migrations.WAKE_AUDIT, "0022_future", "0021_other", REFERENCE_LOOKUP):
             with self.subTest(revision=revision):
                 with self.engine.begin() as db:
                     stamp(db, revision)

@@ -198,6 +198,15 @@ class FallbackTest(TestCase):
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone(),
                              ("0020_release_watches",))
 
+    def test_retained_wake_audit_requires_the_index_before_switch(self):
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE taskboard_schema_revision SET version_num='0022_wake_audit'")
+            db.execute("CREATE INDEX audit_events_wake ON audit_events (operation, actor, id, record_type)")
+        self.invoke("selected")
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("DROP INDEX audit_events_wake")
+        self.assertEqual(self.invoke()["stage"], "receipts_and_ledger")
+
     def test_missing_retained_lookup_stops_before_switch(self):
         with closing(sqlite3.connect(self.layout.database)) as db, db:
             db.execute("UPDATE taskboard_schema_revision SET version_num='0021_reference_lookup'")
