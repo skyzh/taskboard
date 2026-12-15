@@ -84,6 +84,24 @@ function render(fragment, { welcomeHidden, briefing, tabOrder, readResource, rea
   }
 }
 
+test('public readers can reach populated Blockers from Reports and direct links', () => {
+  for (const route of ['#reports?project=T&view=blockers', '#reports-all?view=blockers']) {
+    const markup = render(route, { readResource(path) {
+      if (path === '/session') return { data: { actor: null } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+      if (path?.startsWith('/reports/blockers')) return { data: { groups: [{
+        blocker_id: 'T-1', title: 'Approve export', affected_count: 1,
+        tickets: [{ id: 'T-2', title: 'Publish report' }],
+      }] } }
+      return {}
+    } })
+    assert.match(markup, /<span>Blockers<\/span>/)
+    assert.match(markup, /Approve export/)
+    assert.match(markup, /Publish report/)
+    assert.doesNotMatch(markup, /<span>Watching<\/span>/)
+  }
+})
+
 test('only Ongoing, Reports Tasks and Team use ten-second revision checks', t => {
   const key = Symbol.for('tasks.layout.interval')
   let interval
