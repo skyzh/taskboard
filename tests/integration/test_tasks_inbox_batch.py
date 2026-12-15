@@ -1978,6 +1978,79 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertIsNotNone(worker["started_at"])
         self.assertEqual(json.loads(self.history(key)["members"]), [item])
 
+    def test_parked_goal_answer_notifies_original_asker_once(self):
+        fixture = self.fixture
+        board = fixture.board
+        app = fixture.service.app(portal_reader=True)
+        human, human_id = fixture.service.login(app, "Sam")
+        other, other_id = fixture.service.login(app, "Blake")
+        ticket = board.invoke("save-goal", {"kind": "standing", "summary": "Review exports"}, write=True)["ticket"]
+        board.invoke("advance-task", {"id": ticket, "transition": "start", "note": "Check exports."}, write=True)
+        board.invoke("advance-task", {"id": ticket, "transition": "assign-human", "on": human_id,
+                                      "note": "Which format?", "selection_mode": "single",
+                                      "options": '["JSON", "CSV"]'}, write=True)
+        request_id = fixture.service.task_event(board.client, ticket)["event"]
+        board.invoke("transfer-goal-owner", {"ticket": ticket, "owner": other_id, "expected_owner": fixture.owner,
+                                             "note": "Hand over exports."}, write=True)
+        before = board.invoke("goal-outcome", {"ticket": ticket})["runs"]
+        path = f"/api/v1/tasks/{ticket}/decision/resolve"
+        answer = {"request_id": request_id, "choice": "CSV", "note": "Private format detail."}
+        for _ in range(2):
+            fixture.service.call(human, path, method="POST", json=answer)
+        current = board.invoke("task", {"id": ticket})["task"]
+        self.assertEqual((current["state"], current["dri"]), ("parked", other_id))
+        self.assertEqual(before, board.invoke("goal-outcome", {"ticket": ticket})["runs"])
+        query = {"scope": "all", "timed_ask_rechecks": "true"}
+        cue = board.invoke("my-next", query)["ask_recheck"]
+        self.assertEqual((cue["kind"], cue["request_id"], cue["ticket"]), ("goal_answer", current["event_id"], ticket))
+        self.assertIn("Private format detail.", cue["question"])
+        self.assertIn(f"#event-{current['event_id']}-log", cue["source_url"])
+        output = shared_next(board, managed.BOARD, {}, {"name": fixture.owner}, timed_ask_rechecks=True)
+        self.assertEqual(output.count("Goal decision answered"), 1)
+        self.assertIn("CSV · Private format detail.", output)
+        exact = {"cue_key": cue["cue_key"]}
+        self.assertNotIn("ask_recheck", fixture.service.action(other, "my-next", query_string=query))
+        self.assertEqual(fixture.service.action(other, "my-requested-asks", query_string=exact)["items"], [])
+        fixture.service.action(human, "my-next", query_string=query, status=403)
+        fixture.service.action(other, "acknowledge-ask-recheck", exact, status=404)
+        self.established_idle()
+        status, key = self.poll(30)
+        self.assertEqual(status, "accepted")
+        self.assertEqual([entry["key"] for entry in json.loads(self.history(key)["members"])], [cue["cue_key"]])
+        summary = fixture.provider.accepted[key]["summary"]
+        self.assertIn("Goal decision answered", summary)
+        self.assertIn(f"/activity/events/{current['event_id']}", summary)
+        self.assertNotIn("Private format detail.", summary)
+        self.assertEqual(self.poll(40), ("idle", None))
+        board.invoke("acknowledge-ask-recheck", exact, write=True)
+        self.assertNotIn("ask_recheck", board.invoke("my-next", query))
+        self.assertEqual(before, board.invoke("goal-outcome", {"ticket": ticket})["runs"])
+
+    def test_goal_answer_preserves_active_run_without_extra_recheck(self):
+        fixture, board = self.fixture, self.fixture.board
+        human, human_id = fixture.service.login(fixture.service.app(portal_reader=True), "Sam")
+        ticket = board.invoke("save-goal", {"kind": "standing", "summary": "Review exports"}, write=True)["ticket"]
+        fixture.service.call(board.client, f"/api/v1/tasks/{ticket}/goal/schedules", method="POST", json={
+            "action": "review", "state": "active", "cadence": "interval", "time_zone": "UTC",
+            "cadence_hours": 1, "anchor_at": self.stamp(10),
+        })
+        fixture.now = self.origin + 10
+        with closing(fixture.service.connect()) as db, write(db):
+            run, = outcomes.record_due(db, self.stamp(10), recorded_at=self.stamp(10), project="T")
+        board.invoke("start-goal-run", {"ticket": ticket, "key": run["key"]}, write=True)
+        board.invoke("advance-task", {"id": ticket, "transition": "start", "note": "Check exports."}, write=True)
+        board.invoke("advance-task", {"id": ticket, "transition": "assign-human", "on": human_id,
+                                      "note": "Which format?", "selection_mode": "single",
+                                      "options": '["JSON", "CSV"]'}, write=True)
+        request_id = fixture.service.task_event(board.client, ticket)["event"]
+        before = board.invoke("goal-outcome", {"ticket": ticket})["runs"]
+        fixture.service.call(human, f"/api/v1/tasks/{ticket}/decision", method="POST",
+                             json={"request_id": request_id, "choice": "CSV"})
+        result = board.invoke("my-next", {"timed_ask_rechecks": "true"})
+        self.assertNotIn("ask_recheck", result)
+        self.assertEqual(result["goal_runs"][0]["key"], run["key"])
+        self.assertEqual(before, board.invoke("goal-outcome", {"ticket": ticket})["runs"])
+
     def test_due_ask_and_timed_goal_keep_their_exact_envelope_members(self):
         fixture = self.fixture
         self.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()

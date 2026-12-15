@@ -2661,7 +2661,16 @@ def create_app(
                     "edit", "tag", "checklist", "priority", "log", "unassign", "reassign",
                     "link-source", "link-reference", "delegate",
                 ):
-                    require_ticket_editable(ledger.get_task(connection, args.id))
+                    task = ledger.get_task(connection, args.id)
+                    # The acknowledgment callback checks ownership and the outstanding
+                    # response in this transaction. Keep other Activity writes locked.
+                    done_ack = (command == "log" and task["display_state"] == "done"
+                                and fields.get("acknowledge_response") is done_evidence.acknowledge
+                                and fields["response_ref"].startswith(("ask:", "decision:"))
+                                and fields.get("watcher_measurements") is None
+                                and merges.merge_details(fields.get("details")) is None)
+                    if not done_ack:
+                        require_ticket_editable(task)
                 if project is not None and (
                     command == "ticket-recurrence" and args.change != "complete"
                     or command == peer_asks.COMMAND and args.change == "create"
@@ -10452,6 +10461,7 @@ def create_app(
         items = [{
             "kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck",
             **({"title": "Feedback recheck due", "recheck": ask} if ask["kind"] == "feedback" else {}),
+            **({"title": "Goal decision answered", "recheck": ask} if ask["kind"] == "goal_answer" else {}),
             **({"title": "Watched PR conflict", "recheck": ask} if ask["kind"] == "conflict" else {}),
             **({"title": "Watched release update", "recheck": ask} if ask["kind"] == "release" else {}),
         } for ask in asks]
@@ -10832,7 +10842,7 @@ def create_app(
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
+                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release|goal_answer):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
                 kind, identifier, reminder = cue.groups()
@@ -10953,6 +10963,8 @@ def create_app(
                         result["goal_runs"] = list(goal_runs.values())
                 if ask:
                     instruction = "Open the due ask and check its current outcome."
+                    if ask["kind"] == "goal_answer":
+                        instruction = "Open the Goal decision answer and check what can proceed."
                     if ask["kind"] == "feedback":
                         instruction = "Open the exact feedback and decide what needs follow-up."
                     if ask["kind"] == "release":
