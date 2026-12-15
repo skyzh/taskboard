@@ -39,6 +39,7 @@ webpush = [
 ]
 
 [project.scripts]
+taskboard-jobs = "taskboard_server.job_host:command"
 taskboard-serve = "taskboard_server:main"
 taskboard-migrate = "taskboard_server.migrate:main"
 taskboard-extensions = "taskboard_server.extension_tick:main"

@@ -1,5 +1,6 @@
 """Optional revision-only socket for the portal reader."""
 
+from contextlib import ExitStack
 from time import monotonic
 
 from flask import request
@@ -32,7 +33,7 @@ def register_revision_socket(app, origin, authorize, read_revision):
                 return
 
 
-def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=None):
+def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=None, jobs=None):
     socket_fd = listener.detach()
 
     class Application(BaseApplication):
@@ -45,9 +46,24 @@ def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=No
             if witness is not None:
                 self.cfg.set("when_ready", witness.begin)
                 self.cfg.set("on_exit", witness.end)
+            if runtime_stage_probe is not None or jobs:
+                self.cfg.set("post_worker_init", self.start_worker)
+                self.cfg.set("worker_exit", self.stop_worker)
+
+        @staticmethod
+        def start_worker(worker):
             if runtime_stage_probe is not None:
-                self.cfg.set("post_worker_init", lambda worker: runtime_stage_probe.arm(app.logger))
-                self.cfg.set("worker_exit", lambda server, worker: runtime_stage_probe.stop())
+                runtime_stage_probe.arm(app.logger)
+            if jobs:
+                worker.board_jobs = ExitStack()
+                worker.board_jobs.enter_context(jobs.running())
+
+        @staticmethod
+        def stop_worker(server, worker):
+            if getattr(worker, "board_jobs", None):
+                worker.board_jobs.close()
+            if runtime_stage_probe is not None:
+                runtime_stage_probe.stop()
 
         def load(self):
             return app

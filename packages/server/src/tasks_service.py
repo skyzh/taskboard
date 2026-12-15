@@ -12405,7 +12405,14 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((host, port))
         github, project_extensions = github_settings(os.environ, raft_sign_in=bool(config), marketplace=marketplace)
-        if local_readonly and current_thread() is main_thread():
+        jobs = None
+        if schema_operation is None and os.environ.get("TASKS_JOB_PLAN"):
+            from taskboard_server import job_host
+
+            if local_readonly or marketplace or postgres_dsn:
+                raise ValueError("Job placement requires a fixed shared SQLite board.")
+            jobs = job_host.load(os.environ["TASKS_JOB_PLAN"], "server", database=database, raft=config)
+        if (local_readonly or (jobs and not websocket_revisions)) and current_thread() is main_thread():
             def terminate(signum, frame):
                 raise SystemExit(128 + signum)
 
@@ -12477,7 +12484,9 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             app.wsgi_app = witness.wrap(app.wsgi_app)
         print(f"Taskboard at {url.rstrip('/')}/", flush=True)
         if websocket_revisions:
-            serve_revision_socket(app, listener, witness=witness, runtime_stage_probe=stage_probe)
+            serve_revision_socket(app, listener, witness=witness, runtime_stage_probe=stage_probe, jobs=jobs)
         else:
+            if jobs:
+                shutdown.enter_context(jobs.running())
             with witness.serving() if witness is not None else nullcontext():
                 run_wsgi(app, sockets=[listener], max_request_body_size=profiles.MAX_AVATAR_BYTES * 2)

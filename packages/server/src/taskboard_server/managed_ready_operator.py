@@ -188,6 +188,10 @@ def _run_pilot(sender, stop, event_id):
 
 def main(argv=None, *, transport=http_json):
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "run-jobs":
+        from taskboard_server.job_host import command
+
+        return command(argv[1:])
     if argv and argv[0] == "run-service":
         from taskboard_server.managed_ready_service import command
 

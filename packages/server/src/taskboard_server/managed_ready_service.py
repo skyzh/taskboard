@@ -403,21 +403,22 @@ def _read_slot_credential(scopes, credential):
 
 
 def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, transport=http_json,
-          stats=None, scheduled_work=None):
+          stats=None, scheduled_work=None, planned=False):
     timing_recipient = os.environ.get("TASKBOARD_SENDER_TIMING_RECIPIENT")
     timed_scope = None
-    if timing_recipient:
+    if timing_recipient and scopes:
         matches = [scope for scope in scopes if scope.recipient == timing_recipient]
         if len(matches) != 1:
             raise ValueError("Sender timing requires exactly one enrolled recipient.")
         timed_scope = matches[0]
-    manifest = sha256((release / "SHA256SUMS").read_bytes()).hexdigest()
+    sums = release / "SHA256SUMS"
+    manifest = None if planned and not sums.exists() else sha256(sums.read_bytes()).hexdigest()
     build = None
 
     def read_build():
         # A normal checked deployment writes the release receipt after worker health passes.
         nonlocal build
-        if build is None:
+        if build is None and manifest is not None:
             build = release_info(release)["commit"]
         return build
 
@@ -444,7 +445,7 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             latest_stats = stats_status
             rows = [{"project": project, "recipient": recipient, **value}
                     for (project, recipient), value in progress.items()]
-        if scopes[0].board_wide:
+        if scopes and scopes[0].board_wide:
             for row in rows:
                 row["scope"] = "board"
         _write_status(path, {
@@ -464,16 +465,22 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             pool.submit(scheduled_work.run, stop)
         # Every scope uses this service's Raft context. Verify it once while
         # keeping recipient resolution, grant checks and Idle polling per scope.
-        try:
-            _verify_raft_server(server, slug)
-        except (OSError, SubprocessError, ValueError, KeyError, TypeError) as error:
-            reason = "raft_identity_timeout" if isinstance(error, TimeoutExpired) else "raft_identity_check_failed"
-            for scope in scopes:
-                report(scope, "failed", reason=reason)
-            if stats:
-                report_stats({"status": "identity_failed"})
-            snapshot()
-        else:
+        identity_verified = False
+        while scopes or stats:
+            try:
+                _verify_raft_server(server, slug)
+                identity_verified = True
+                break
+            except (OSError, SubprocessError, ValueError, KeyError, TypeError) as error:
+                reason = "raft_identity_timeout" if isinstance(error, TimeoutExpired) else "raft_identity_check_failed"
+                for scope in scopes:
+                    report(scope, "failed", reason=reason)
+                if stats:
+                    report_stats({"status": "identity_failed"})
+                snapshot()
+                if not planned or stop.wait(30):
+                    break
+        if identity_verified:
             # A lone scope costs less to poll directly. Keep diagnostic timing
             # comparable with the full legacy poll.
             schedule = SenderSchedule(_POLL_SECONDS, counts=counts) if shared else None
