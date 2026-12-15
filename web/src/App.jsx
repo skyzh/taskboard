@@ -756,6 +756,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   }[activeChild]
   const reportPage = !preview && ['reports', 'team-overview'].includes(view) && activeTab === 'reports' && !detailView
   const showRequests = reportPage && verified && !projectsPending && !projectUnavailable && !scopePending && !unavailableProjectView
+  const [otherRequests, setOtherRequests] = useState(0)
   const [reportsBlocked, setReportsBlocked] = useState(false)
   useLayoutEffect(() => {
     // Removing the personal preview can slide a focused heading under the sticky tabs.
@@ -980,7 +981,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             </ReportNavigation>
           </> : <>{scopeBar}{sectionViews}</>}
           {showRequests && !reportsBlocked && <ReportRequests key={'requests:' + teamOverviewScope + ':' + session.data.actor.id}
-            page={sharedRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
+            page={sharedRequests} elsewhere={otherRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
           {view === 'reports' && !namedReports && assigneeView !== 'watching' && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
               <div>
@@ -1069,7 +1070,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
-                <Reports team={reportPage} onAccessBlocked={setReportsBlocked} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
+                <Reports team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
                   reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),

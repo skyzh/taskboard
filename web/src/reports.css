@@ -43,7 +43,7 @@
   white-space: nowrap;
 }
 .report-request-panels { display: flex; align-items: flex-start; gap: .85rem; }
-.report-request-panels > .reports-needs-you { flex: 1; min-inline-size: 0; }
+.report-request-panels > section { flex: 1; min-inline-size: 0; container-type: inline-size; }
 @media (max-width: 54rem) {
   .report-request-panels { display: block; }
 }
