@@ -30,6 +30,28 @@ Use the [Team practices templates](references/team-practices.md) and the [shared
 
 Run each create only for an absent record. Read the returned ID before placement. Read back the project, area, and index after each step. If a create succeeded but placement failed or the response was uncertain, search the project and reuse the existing ID before retrying. When an entry stays in another area, link it from the index with a verified board Knowledge URL such as `#knowledge?entry=OPS-7` on the board's actual base URL. Carry forward the existing brief and links when editing an index.
 
+## Create nested Brain directories
+
+A Brain directory is a Knowledge area with its own index. List the project's paths with `./tasks --shared knowledge-areas --project "$project"`. Reuse existing indexes. If a path is under review, check its status before proceeding. Only a project writer should create or place entries.
+
+For example, in a disposable project with no matching entries, create each parent before its child. Run one pair at a time. Set `engineering`, `storage`, `latency` and `entry` to the IDs returned by the corresponding `knowledge-add` commands before running each placement.
+
+```sh
+./tasks --shared knowledge-add Engineering --project "$project" --brief 'Engineering guides by topic.'
+./tasks --shared knowledge-place "$engineering" Engineering --index
+
+./tasks --shared knowledge-add Storage --project "$project" --brief 'Storage guides and measurements.'
+./tasks --shared knowledge-place "$storage" Engineering/Storage --index
+
+./tasks --shared knowledge-add Latency --project "$project" --brief 'Latency measurement procedures.'
+./tasks --shared knowledge-place "$latency" Engineering/Storage/Latency --index
+
+./tasks --shared knowledge-add 'Measure tail latency' --project "$project" --brief 'Record the workload and p95.'
+./tasks --shared knowledge-place "$entry" Engineering/Storage/Latency
+```
+
+Run `knowledge-areas` again and check all three paths and index IDs. If a parent is missing, create its index and retry placement with the existing child ID. The ordinary entry belongs inside the last folder. Find it in Brain or with `./tasks --shared search 'Measure tail latency' --project "$project"`, then read it with `./tasks --shared show "$entry"`. Copy the entry's Knowledge link, such as `#knowledge?entry=OPS-4` on your board. The ID stays stable when placement changes. The link grants no extra access.
+
 ## Choose a Knowledge sweep
 
 - **Per DRI.** Have each participating DRI review their assigned entries. A project writer can set a maintenance DRI on an entry with `./tasks knowledge-assign "$entry" --dri "$identity"`, or clear it with `--clear`. Keep existing assignments unless the project requests a change. Leave entries unassigned when ownership is unnecessary and agree who will handle any unassigned work.

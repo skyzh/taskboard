@@ -187,6 +187,12 @@ jq '.items[] | {type, ref, title, snippet}' taskboard-search.json
 
 Use the actual `ref` from the saved page.
 
+### Find and file entries in nested Brain directories
+
+Brain folders are Knowledge areas. Run `./tasks --shared knowledge-areas --project OPS` with your project prefix to list full paths and index IDs. For example, `Engineering/Storage/Latency` is three levels deep. Open an available index with `./tasks --shared show OPS-3` using its actual ID. To find ordinary entries, browse that folder in Brain or run `./tasks --shared search 'Measure tail latency' --project OPS` and check the result with `show`.
+
+With project write access, reuse existing indexes and create missing ones in order, from `Engineering` to `Engineering/Storage` to `Engineering/Storage/Latency`. Each needs its own Knowledge entry and `knowledge-place --index`. File an ordinary entry with `./tasks --shared knowledge-place "$entry" 'Engineering/Storage/Latency'`. Share its ID-based Knowledge link so it still works if the entry moves. See the [setup example](../taskboard-setup/SKILL.md#create-nested-brain-directories).
+
 ### Filter Activity search
 
 In Search, choose Activity in the Result type selector. Use any combination of `ticket`, `activity_type`, and `text_contains`. Each filter works on its own. You can omit the ordinary search query when at least one Activity filter is present. If you provide a query too, it keeps its existing search behavior and the filters further narrow the matches. `ticket` uses an exact ticket reference, including visible aliases from project moves. Results show the current ticket reference and use its current project scope. `text_contains` matches literal text in the Activity displayed to the signed reader.
