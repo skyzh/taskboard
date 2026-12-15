@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activitySlots, advanceProgress, groupTimelineWaits, groupUpNext, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { activitySlots, advanceProgress, groupTimelineWaits, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 const now = Date.parse('2026-12-13T07:00:00Z')
 const at = minutes => new Date(now + minutes * 60000).toISOString()
@@ -207,30 +207,41 @@ test('a completion dependency follows the next visible run and preserves an inde
   assert.equal(timeline([wait], [], { recurring: [{ ...run, state: 'paused' }] }, now)[0].scheduledParent, undefined)
 })
 
-test('Up next uses only visible active parents and leaves scheduled and stale rows in place', () => {
-  const waiting = { key: 'T-2', state: 'waiting', dri: 'Sam', waiting_since: at(-5),
-    wait_trigger: { kind: 'done' }, blockers: { tickets: [{ key: 'T-1' }] } }
-  const parked = { key: 'T-3', state: 'parked', dri: 'Sam', context: { readiness: { source_key: 'T-1' } } }
-  for (const state of ['ready', 'in_progress']) {
-    const parent = { key: 'T-1', state, dri: 'Avery', at: at(-1) }
-    const rows = timeline([waiting, parked, parent], [], {}, now)
-    const [group] = groupUpNext(rows)
-    assert.equal(group.item, parent)
-    assert.deepEqual(group.upNext.map(row => row.item), [waiting, parked])
-    assert.equal(groupUpNext(rows).length, 1)
-    const run = { ticket: parent.key, state: 'active', next_at: at(10) }
-    const scheduled = groupUpNext(timeline([parent, waiting, parked], [], { recurring: [run] }, now))
-    assert.equal(scheduled.filter(row => row.scheduledParent === parent.key).length, 2)
-    assert.equal(scheduled.length, 4)
-    assert.ok(!scheduled.some(row => row.upNext))
-    const own = visibleTimeline(rows, now, { owners: ['Sam'] })
-    assert.deepEqual(groupUpNext(own), own)
-    for (const change of [{ scheduledParent: 'T-1' }, { staleWait: true },
-      { item: { ...waiting, wait_trigger: { kind: 'unavailable' } } }]) {
-      const kept = { ...rows.find(row => row.item === waiting), ...change }
-      assert.ok(groupUpNext([...rows.filter(row => row.item !== waiting), kept]).includes(kept))
-    }
-  }
+test('Up next keeps waits in one list even with visible prerequisites', () => {
+  const parents = [{ key: 'T-1', state: 'ready' }, { key: 'T-2', state: 'in_progress', at: at(-1) }]
+  const waits = Array.from({ length: 4 }, (_, i) => ({
+    key: 'T-' + (3 + i), state: 'waiting', waiting_since: at(-5 + i), dri: 'Sam',
+    wait_trigger: { kind: 'done' }, blockers: { tickets: [parents[i % 2]] },
+  }))
+  waits[0].context = { review_after: at(25) }
+  const rows = timeline([...parents, ...waits], [], {}, now)
+  assert.equal(rows.find(row => row.item === waits[0]).recheckAt, at(25))
+  const scheduled = timeline([...parents, ...waits], [], { recurring: [
+    { ticket: 'T-1', state: 'active', next_at: at(25) },
+  ] }, now)
+  assert.equal(groupTimelineWaits(scheduled, false).waits.length, 2)
+  assert.equal(scheduled.find(row => row.item === waits[0]).recheckAt, undefined)
+  assert.deepEqual(groupTimelineWaits(rows, false).waits.map(row => row.item), waits)
+  assert.equal(groupTimelineWaits(rows, false).rows.length, 5)
+  assert.equal(groupTimelineWaits(rows, true).rows.length, 6)
+  const filtered = visibleTimeline(rows, now, { owners: ['Sam'] })
+  assert.deepEqual(groupTimelineWaits(filtered, true).rows.map(row => row.item), waits)
+})
+
+test('due first and recurring reviews stay at Now with Ready and keep their original dates', () => {
+  const goal = { state: 'open', first_review_at: at(-50), ticket: 'T-1' }
+  const scheduled = { state: 'open', schedules: [
+    { state: 'active', action: 'review', next_at: at(0) },
+    { state: 'active', action: 'review', next_at: at(5) },
+    { state: 'active', action: 'advance', next_at: at(-10) },
+  ] }
+  const rows = timeline([{ state: 'ready' }, { state: 'in_progress', at: at(-1) },
+    { state: 'waiting', wait_trigger: { kind: 'done' }, blockers: { tickets: [{ key: goal.ticket }] } },
+    { state: 'waiting', waiting_since: at(-2) }], [goal, scheduled], {}, now)
+  assert.deepEqual(rows.map(row => row.time), [-10, -1, 0, 0, 0, 0, 0, 5].map(n => Date.parse(at(n))))
+  assert.deepEqual(rows.filter(row => row.dueReview).map(row => row.at), [at(-50), at(0), at(-50)])
+  assert.equal(rows[5].scheduledParent, goal.ticket)
+  assert.equal(rows[6].waitStart, Date.parse(at(-2)))
 })
 
 test('Ongoing cycles only the latest five minutes in chronological groups of three', () => {
