@@ -2759,7 +2759,16 @@ def save_task(db, args, links, *, committed_events=None):
                 if tasks_storage.has_table(db, "board_settings"):
                     from taskboard_server import self_diagnostics
 
-                    if investigations := self_diagnostics.tick(db, as_of, touched_projects, project=project):
+                    enrollments = getattr(args, "runtime_enrollments", {})
+                    roster = getattr(args, "resource_roster", None)
+                    if project is None and os.environ.get("TASKS_DIAGNOSTIC_ENROLLMENTS"):
+                        enrollments = runtime_observations.configuration({
+                            "TASKS_RUNTIME_ENROLLMENTS": os.environ["TASKS_DIAGNOSTIC_ENROLLMENTS"],
+                        })
+                        roster = projects.parse_roster(os.environ.get("TASKS_PROJECT_ROSTER"))
+                    if investigations := self_diagnostics.tick(
+                        db, as_of, touched_projects, project=project, enrollments=enrollments, roster=roster,
+                    ):
                         result["diagnostics"] = investigations
             for reference in result.get("released_deferrals", ()):
                 touched_projects.add(projects.identifier(reference)[0])

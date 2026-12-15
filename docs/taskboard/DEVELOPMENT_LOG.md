@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 12:00–18:00 UTC · Stats monitoring.** After the server upgrade, enabled [self-diagnostics](SHARED-BOARD.md#delivery-self-diagnostics) check enrolled Stats reporters on project ticks. Operators should supply the web coverage list separately to the ordinary timer and verify the next tick against the project's Stats readings. Existing destinations and disabled settings stay unchanged.
+
 - **December 15, 06:00–12:00 UTC · Source errors.** Operators upgrading 0019 or 0020 should [verify the backup](operators/DATABASE-MIGRATIONS.md#recover-missing-source-errors) if startup or import reports a missing `intake_errors` table. Check the restored source errors on an isolated copy before retrying. Valid empty tables need no action.
 
 - **December 15, 06:00–12:00 UTC · Project icons.** After rollout, project managers can [upload or replace an icon](SHARED-BOARD.md#set-a-project-icon). Update the CLI and confirm the signed action is available before using `set-project-icon`. Verify the returned URL in `projects --json`. Existing clients can ignore the new fields. No settings or schedules need migration.
