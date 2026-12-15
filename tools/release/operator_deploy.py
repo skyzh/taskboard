@@ -1,6 +1,7 @@
 """Apply approved Taskboard app jobs through an already authorized service owner."""
 
 import argparse
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from functools import partial
 from hashlib import sha256
@@ -20,7 +21,7 @@ from notification_worker import checked_worker, exec_notification_worker, schedu
 from publish_receipt import publish_outcome, release_event, signed_in_service
 from queue_provenance import GIT_COMMIT, ticket_number
 from release_plan import (
-    attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, run_release, verify_manifest,
+    attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, release_locked, run_release, verify_manifest,
 )
 from release_slots import ReleaseSlots
 from stage_transfer import extract_transfer
@@ -212,7 +213,7 @@ def read_main_state(config, layout, commit, *, attempt=None):
 
 
 def receive_checked_main(config, layout, commit, candidate, base, source, verify, restart, healthy, *,
-                         slots=None, attempt=None, preflight=None):
+                         slots=None, attempt=None, preflight=None, bind_health=None, update_installed=False):
     if any(re.fullmatch("[0-9a-f]{64}", digest) is None for digest in (candidate, base)):
         raise ValueError("Provide full candidate and active-base digests.")
     if attempt is not None and preflight is None:
@@ -226,7 +227,7 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
     with TemporaryDirectory(prefix=".transfer-", dir=queue) as staging:
         artifact = Path(staging)
         extract_transfer(source, artifact, candidate)
-        with queue_lock(queue):
+        with queue_lock(queue), ExitStack() as locks:
             original = retry_origin(config, commit) if attempt is not None else None
             if original is not None and (original["candidate"], original["base"]) != (candidate, base):
                 raise ReleaseRejected("A checked retry requires the original artifact and active base.")
@@ -244,6 +245,16 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                     and (activation["candidate"], activation["base"]) != (candidate, base)):
                 raise ReleaseRejected("Reconcile the attended Pi activation with its original candidate and base.",
                                       "activation_unreconciled")
+            saved = activation["execution"].get("operator_config_sha256") if activation else None
+            installed = None
+            if saved or update_installed:
+                identity = sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+                if activation and (saved != identity or (activation["candidate"], activation["base"]) != (candidate, base)):
+                    raise ReleaseRejected("Recover the installed update with the original settings and release.")
+            if bind_health:
+                healthy, installed = bind_health(bool(saved) or (update_installed and activation is None))
+            if (saved or update_installed) and installed is None:
+                raise ReleaseRejected("Use the installed operator to recover the original checked update.")
             started = datetime.now(timezone.utc)
             stage = "fixtures"
             try:
@@ -252,9 +263,23 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                 job["checks"] = checked_results(job, reports)
                 job["execution"] = {"checks": reports, "started_at": started.isoformat()}
                 stage = "deployment"
-                result = run_release(layout, artifact, job, restart, healthy, journal,
-                                     require_review=False, slots=slots, preflight=preflight)
+                if installed is not None:
+                    job["execution"]["operator_config_sha256"] = identity
+                    locks.enter_context(release_lock(layout))
+                    if preflight is not None:
+                        preflight()
+                    installed.prepare(activation is not None)
+                    result = release_locked(layout, artifact, job, restart, healthy, journal,
+                                            require_review=False, slots=slots)
+                    if result["status"] == "released":
+                        result["installed_update"] = {**installed.changed, "manifest": candidate,
+                                                      "worker": "pinned" if installed.pin else "managed"}
+                else:
+                    result = run_release(layout, artifact, job, restart, healthy, journal,
+                                         require_review=False, slots=slots, preflight=preflight)
             except ReleaseRejected as error:
+                if saved:
+                    raise
                 result = {"ticket": ticket, "candidate": candidate, "status": "rejected",
                           "reason_code": stage if error.code == "invalid_entry" else error.code,
                           "reason": str(error)}
@@ -268,6 +293,8 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
             if incomplete_attended_recovery(result) and attended_activation(journal):
                 output = receipt.with_name(f"{receipt.stem}.attended-failure-{uuid4().hex}.json")
             write_json(output, result)
+            if installed is not None and result["status"] == "released":
+                installed.finish()
             return result
 
 
@@ -287,7 +314,7 @@ def project_checked_main(config, layout, commit, activity_url, python, run, *, a
 
 def run_config(config, record, run=subprocess.run, *, checked_main=None, candidate=None, base=None,
                activity_url=None, read_state=False, source=None, restore_selected_slot=False,
-               attempt=None, preflight=None, decision_answer=None, report=None):
+               attempt=None, preflight=None, decision_answer=None, report=None, update_installed=False):
     require_operator(config)
     layout = deployment_layout(config)
     python = config.get("python", sys.executable)
@@ -315,17 +342,33 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
     package, pin = config["checks_package"], config["checks_manifest"]
     verify = fixture_verifier(package, pin, python, config["suites"])
     restart = service_restart(config["unit"], run)
-    healthy = mounted_verifier(layout, package, pin, python, config["mount"], config.get("avatars", ()), run,
+    mounted = mounted_verifier(layout, package, pin, python, config["mount"], config.get("avatars", ()), run,
                                slots=slots)
-    if "notification_worker" in config:
-        worker = config["notification_worker"]
-        schedule = schedule_args(config, layout)
-        worker_restart = service_restart(worker["unit"], run)
-        healthy = checked_worker(healthy, worker["unit"], worker["status"], worker["scope_config"], worker_restart,
-                                 schedule=schedule, run=run)
+
+    def bind_health(enabled):
+        healthy, installed = mounted, None
+        if enabled:
+            from installed_update import InstalledUpdate
+
+            if not checked_main or slots is None or not ("notification_worker" in config or "release_observation_worker" in config):
+                raise ReleaseRejected("Automatic operator updates require checked slots and a managed or pinned worker.")
+            installed = InstalledUpdate(config, layout, candidate, base, run)
+            if installed.operator != Path(__file__).resolve().parents[2]:
+                raise ReleaseRejected("The configured operator must be the running installed package.")
+            healthy = installed.wrap(mounted)
+        if "notification_worker" in config:
+            worker = config["notification_worker"]
+            schedule = schedule_args(config, layout)
+            worker_restart = service_restart(worker["unit"], run)
+            healthy = checked_worker(healthy, worker["unit"], worker["status"], worker["scope_config"], worker_restart,
+                                     schedule=schedule, run=run)
+        return healthy, installed
+
     if checked_main is not None:
-        return receive_checked_main(config, layout, checked_main, candidate, base, source, verify, restart, healthy,
-                                    slots=slots, attempt=attempt, preflight=preflight)
+        return receive_checked_main(config, layout, checked_main, candidate, base, source, verify, restart, mounted,
+                                    slots=slots, attempt=attempt, preflight=preflight, bind_health=bind_health,
+                                    update_installed=update_installed)
+    healthy, _ = bind_health(False)
     return drain_queue(config["queue"], layout, config["artifacts"], verify, restart, healthy, record,
                        partial(apply_app, slots=slots))
 

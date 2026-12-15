@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 18:00–24:00 UTC · Pi updates.** Checked deployments can update installed tools and selected user units alongside the managed sender. Disposable tests covered rollback and independent pins. [Rehearse the operator handoff](../../tools/release/README.md#update-installed-tools-with-checked-main) before opting in.
+
 - **December 15, 18:00–24:00 UTC · Scheduled work.** A board-wide SQLite sender can issue Goal Reviews every minute and release deferrals every 30 seconds. [Rehearse the handoff](../../tools/release/README.md#run-scheduled-work-with-delivery) before enabling it. Keep the previous timers until their Stats coverage and rollback path are accounted for.
 
 - **December 15, 18:00–24:00 UTC · Sender CPU.** The [sender audit index](operators/DATABASE-MIGRATIONS.md#sender-audit-history) reduced parent CPU time by about 40% in a local replay with matching delivery and pickup across 34 pairs. Child CPU was nearly unchanged. Rehearse both upgrades separately before rollout and measure the live sender afterward.
