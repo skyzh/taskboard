@@ -1090,7 +1090,12 @@ def feedback_lines(feedback):
 
 TEAM_DRI_COMMANDS = {
     "context": "context", "list": "my-queue", "next": "my-next", "show": "task",
-    "start": "advance-task", "done": "advance-task",
+    **dict.fromkeys(ledger.PROJECT_WRITER_TRANSITIONS, "advance-task"),
+    "add": "create-task", "log": "record-activity", "field-guidance": "field-guidance",
+    "set-ticket-field": "set-ticket-field",
+    "ticket-recurrence": "ticket-recurrence", "goal-review-time": "set-goal-review-time",
+    "save-goal-schedule": "save-goal-schedule", "save-goal-work-setup": "save-goal-work-setup",
+    "goal-outcome": "goal-outcome", "goal-occurrences": "my-goal-occurrences", "goals": "my-goals",
     "worker-start": "worker-handoff", "worker-report": "worker-handoff",
 }
 
@@ -1108,14 +1113,22 @@ def team_dri_command(board, args):
     if actor.get("kind") != "agent" or board_url(url) != board.base:
         raise ValueError("Taskboard did not verify a Team DRI on the selected board.")
     project = context["project"]
-    allowed = {name for name, action in TEAM_DRI_COMMANDS.items() if action in context["actions"]}
+    transitions = context.get("transitions", ("start", "done"))
+    allowed = {name for name, action in TEAM_DRI_COMMANDS.items() if action in context["actions"]
+               and (action != "advance-task" or name in transitions)}
     if command == "capabilities":
         return f"Team DRI · {project}\nCommands: " + ", ".join(sorted(allowed | {"capabilities", "login", "logout"}))
     if command not in allowed:
         raise ValueError("This command is outside the Team DRI enrollment grant.")
-    assert_actor(getattr(args, "dri", None) or getattr(args, "by", None), actor)
+    assert_actor(getattr(args, "dri", None), actor)
+    assert_actor(getattr(args, "by", None), actor)
     if command == "context":
         return f"Team DRI · {actor['name']} · {project} · {url}\nActor ID · {actor['id']}"
+    board.project_transitions = "transitions" in context
+    if command not in ("start", "done", "worker-start", "worker-report", "show", "next", "list"):
+        if command == "log" and not (args.checkpoint or args.decision):
+            merge_details((args.details or "").strip())
+        return run_shared_action(board, args, context)
     if command in ("start", "done", "worker-start", "worker-report"):
         result = shared_write(board, args, context=context)
         lines = [f"Committed · {result['receipt']}"]
@@ -1259,6 +1272,12 @@ def shared_command(args):
         if context.get("attachments_enabled") is False:
             raise ValueError("Attachments are disabled on this board. Ask the board operator to enable them before transferring files.")
         return attachments.transfer(board, args)
+    return run_shared_action(board, args, context, local_dri=local_dri)
+
+
+def run_shared_action(board, args, context, *, local_dri=None):
+    command = args.command
+    actor, url = context["actor"], context["board"]
     prompts = context.get("cli_guidance", {})
     if command == "requested-asks":
         params = {key: value for key, value in {

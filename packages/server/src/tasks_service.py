@@ -2312,7 +2312,7 @@ def create_app(
             result["routine_explore_paused"] = workflow_settings.routine_explore_paused(db(), project)
         if owns and result["goal"] and task["state"] not in ("done", "closed"):
             result["goal_review_prompt"] = agent_guidance.project_prompt(db(), project, tasks_guidance.GOAL_REVIEW)
-            with tasks_storage.read(db()) as connection:
+            with nullcontext(db()) if db().in_transaction else tasks_storage.read(db()) as connection:
                 result["goal_occurrences"] = presented_goal_occurrences(connection, key, project, ticket=task["key"])
         if key is not None and task["state"] in ("ready", "in_progress"):
             run = next((run for run in result["workers"]
@@ -4750,6 +4750,14 @@ def create_app(
             signed = principal is not None
             evidence = partial(readings.goal_event_evidence, answer_projection=answer_projection)
             now = goal_outcomes.outcome_timestamp()
+            if g.get("external_agent"):
+                # The scheduling client needs the owned Goal and its clocks. A
+                # linked ticket or relationship can belong to another project.
+                if goal["owner"] != principal:
+                    raise NotFound()
+                result = goal_outcomes.presented(connection, goal, principal, now, detail=True, include_work=False)
+                include_goal_work_setup(connection, goal, principal, result)
+                return result
             result = goal_outcomes.presented(
                 connection, goal, principal, now, detail=True, event_evidence=evidence if signed else None,
             )
@@ -5289,7 +5297,8 @@ def create_app(
                 audit.record(connection, scope="private", actor=principal, operation="save-goal-work-setup",
                              record_type="goal", record_id=goal["goal_id"], at=ledger.timestamp())
                 ledger.bump_revision(connection, goal["project"])
-            result = goal_outcomes.presented(connection, goal, principal, now, detail=True)
+            result = goal_outcomes.presented(connection, goal, principal, now, detail=True,
+                                             include_work=g.get("external_agent") is None)
             include_goal_work_setup(connection, goal, principal, result)
             response = {"goal": present_goal_owner_profiles(connection, [result])[0], "changed": changed,
                         **review_only_feedback(connection, goal, principal, now, schedules=result["schedules"],
@@ -11996,8 +12005,6 @@ def create_app(
             if grant is None or not external_grant_enabled(grant["project"], grant["actions"]):
                 raise RequestError("A valid external agent credential is required.", 401)
             granted = grant["actions"].split(",")
-            if name not in granted:
-                raise RequestError("This action is outside the external agent grant.", 403)
             g.actor = profiles.get(db(), grant["principal"])
             if g.actor is None or g.actor["kind"] != "agent":
                 raise RequestError("A valid external agent credential is required.", 401)
@@ -12007,8 +12014,18 @@ def create_app(
             if not external_credential_allowed(db(), project, grant["principal"], grant["actions"], g.actor):
                 raise RequestError("This external enrollment is no longer eligible in its project.", 403)
 
+            linked_team = (grant["actions"] == external_agents.TEAM_ACTIONS_VALUE
+                           and g.actor["server_id"] == raft_config["server_id"])
+            if linked_team:
+                granted = sorted(set(granted) | external_agents.TEAM_PROJECT_ACTIONS)
+            if name not in granted:
+                raise RequestError("This action is outside the external agent grant.", 403)
+
             def dispatch_external(action, data):
-                if data.keys() - external_agents.ACTION_FIELDS[action]:
+                # invoke_action already checks the signed action manifest. Keep the
+                # narrower field contracts for pilots and assigned worker reviews.
+                project_action = linked_team and action in external_agents.TEAM_PROJECT_ACTIONS
+                if not project_action and data.keys() - external_agents.ACTION_FIELDS[action]:
                     raise RequestError("This parameter is outside the external agent pilot.", 403)
                 if action in github_wait_watcher.ACTIONS:
                     from tasks_github import merge_pull
@@ -12049,7 +12066,14 @@ def create_app(
                     if ticket_project != project or "-" not in requested:
                         raise RequestError("Use an explicit ticket reference in the enrolled project.", 403)
                     require_visible_task(db(), task_number(requested))
-                if action == "advance-task" and data.get("transition") not in ("start", "done"):
+                if project_action:
+                    if action in {"create-task", "field-guidance", "my-goal-occurrences", "my-goals"}:
+                        if "scope" in data:
+                            raise RequestError("Use the external agent's enrolled project.", 403)
+                        data["project"] = project
+                    if action == "advance-task" and data.get("transition") not in ledger.PROJECT_WRITER_TRANSITIONS:
+                        raise RequestError("Use an ordinary project work transition.", 403)
+                elif action == "advance-task" and data.get("transition") not in ("start", "done"):
                     raise RequestError("The external agent pilot supports Start and Done.", 403)
                 if action == external_agents.REVIEW_ACTION and data.get("transition") not in ("start", "report"):
                     raise RequestError("An enrolled reviewer can start or report their assigned reviews.", 403)
@@ -12113,6 +12137,7 @@ def create_app(
                         "actor": actor_profile(g.actor), "board": base + "/", "project": project,
                         "default_project": project, "actions": granted,
                         "authentication": "external-agent",
+                        **({"transitions": list(ledger.PROJECT_WRITER_TRANSITIONS)} if linked_team else {}),
                         **({"repository": github_wait_watcher.scope_repository(db(), project, grant["principal"],
                                                                                project_extensions)}
                            if grant["actions"] == github_wait_watcher.ENROLLMENT_VALUE else {}),

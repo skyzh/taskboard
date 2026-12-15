@@ -18,6 +18,13 @@ EXTENSION_HEALTH_FIELDS = {"sequence": "Positive report sequence.", "events_repo
 REVIEW_ACTION = "worker-handoff"
 TEAM_ACTIONS = frozenset({"context", "my-next", "my-queue", "task", "advance-task", REVIEW_ACTION})
 TEAM_ACTIONS_VALUE = ",".join(sorted(TEAM_ACTIONS))
+# Keep the enrollment marker stable. Only a verified Team DRI using its
+# existing Raft identity can use the ordinary project work contract.
+TEAM_PROJECT_ACTIONS = frozenset({
+    "create-task", "field-guidance", "set-ticket-field", "record-activity", "record-decision", "record-checkpoint",
+    "ticket-recurrence", "set-goal-review-time", "save-goal-schedule", "save-goal-work-setup",
+    "goal-outcome", "my-goal-occurrences", "my-goals", "advance-task",
+})
 ACTION_FIELDS = {
     "context": frozenset(),
     "my-next": frozenset({"project"}),

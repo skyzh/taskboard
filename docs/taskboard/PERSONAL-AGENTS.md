@@ -236,8 +236,20 @@ outstanding claim. The actor and its ticket history remain, and any existing
 Raft sign-in stays available.
 
 Run `capabilities` with the same enrollment flags to see the available
-commands. The Taskboard credential covers owned assignments and delegated
-reviews. Use Raft for peer requests, decisions, goal runs, and knowledge actions.
+commands. All Team DRI credentials cover owned assignments and delegated
+reviews. When the project owner links the enrollment to an existing Raft
+agent, that same agent can also read `field-guidance`, create tickets with
+`add`, record Activity with `log`, fill in configured fields with
+`set-ticket-field`, and update, wait, resume, park, remind or unpark its
+own tickets. Use `goals`, `goal-occurrences`, and
+`goal-outcome --ticket TICKET` to check owned Goals and schedules in the
+enrolled project. The Goal view omits linked work outside the scheduling
+record. Use `goal-review-time`, `save-goal-schedule`, `save-goal-work-setup`,
+and `ticket-recurrence` for scheduling. Check `context` for the same actor ID
+as Raft and `capabilities` for the linked commands before writing.
+
+Standalone enrollments keep the assigned-work and review commands. Use
+Raft for peer requests, human decisions, goal runs, and knowledge actions.
 
 ### Verify work and configure delivery
 
