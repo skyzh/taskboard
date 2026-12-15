@@ -1140,7 +1140,7 @@ class RecurringFixtureTest(unittest.TestCase):
         fixture.call(manager, "/api/v1/tasks/LAB-4", status=404)
 
     def test_started_review_resumes_after_wait_recheck_or_answer(self):
-        for interrupt in ("wait", "decision"):
+        for interrupt in ("wait", "decision", "dependency"):
             with self.subTest(interrupt=interrupt):
                 self.recover_started_review(interrupt)
 
@@ -1151,12 +1151,28 @@ class RecurringFixtureTest(unittest.TestCase):
         with closing(fixture.connect()) as db, write(db):
             tasks_projects.set_owner(db, "T", owner_key, True)
         human, human_key = fixture.login(app, "Sam")
+        peer, _ = fixture.login(app, "Blake")
         with patch("tasks_core.timestamp", return_value=ZERO):
             ticket = fixture.action(owner, "recurring-add", {
                 "project": "T", "key": "sample", "title": "Review sample", "step": "Read the sample.",
                 "cadence_hours": 4, "next_at": FOUR,
             })["ticket"]
         path = f"/api/v1/tasks/{ticket}"
+
+        def wakes(at, observed=None):
+            from taskboard_server.inbox_batch import select_batch_members
+
+            with closing(fixture.connect()) as db:
+                _, items, _, _, _ = select_batch_members(
+                    db, "https://example.test/tasks", owner_key, "T", at,
+                    observed=lambda kind, key: key == observed, allows_ready=lambda event: True,
+                )
+                return [item.key for item in items if item.kind == "wait-review" and item.ticket == ticket]
+
+        def reminders(client, at):
+            with patch("tasks_core.timestamp", return_value=at):
+                return [item for item in fixture.action(client, "my-next", query_string={"project": "T"})
+                        .get("wait_review", []) if item["key"] == ticket and item.get("due_at")]
 
         def tick(at):
             with patch("tasks_core.timestamp", return_value=at):
@@ -1169,33 +1185,64 @@ class RecurringFixtureTest(unittest.TestCase):
         original = fixture.call(owner, path).json["task"]["event_id"]
         with patch("tasks_core.timestamp", return_value="2026-11-20T04:05:00Z"):
             start()
-            if interrupt == "wait":
+            if interrupt == "dependency":
+                fixture.action(peer, "create-task", {"title": "Check input", "step": "Verify."})
+                fixture.action(owner, "advance-task", {
+                    "id": ticket, "transition": "wait", "blocked_by": "T-2", "note": "Need the input.",
+                })
+            elif interrupt == "wait":
                 fixture.action(owner, "advance-task", {
                     "id": ticket, "transition": "wait", "on": "Vendor support", "note": "Check reply.",
-                    "force": True, "force_reason": "Vendor replies outside this project.", "recheck_at": EIGHT,
+                    "force": True, "force_reason": "Vendor replies outside this project.", "recheck_at": TWELVE,
                 })
             else:
                 fixture.action(owner, "advance-task", {
                     "id": ticket, "transition": "assign-human", "note": "Continue?", "on": human_key,
                     "options": '["Continue"]',
                 })
+        self.assertEqual(reminders(owner, "2026-11-20T07:59:59Z"), [])
         self.assertEqual(tick(EIGHT), 0)
-        with patch("tasks_core.timestamp", return_value="2026-11-20T08:05:00Z"):
+        self.assertEqual(tick(EIGHT), 0)
+        self.assertEqual(reminders(peer, EIGHT), [])
+        if interrupt == "wait":
+            self.assertEqual(reminders(owner, EIGHT), [])
+        else:
+            reminder, = reminders(owner, EIGHT)
+            self.assertEqual(reminder["due_at"], EIGHT)
+            self.assertEqual(wakes(EIGHT), [reminder["cue_key"]])
+            self.assertFalse(reminder["may_resume"])
+            self.assertEqual(tick(TWELVE), 0)
+            self.assertEqual(reminders(owner, TWELVE), [reminder])
+            self.assertEqual(wakes(TWELVE, reminder["cue_key"]), [])
+            if interrupt == "dependency":
+                with patch("tasks_core.timestamp", return_value=TWELVE):
+                    fixture.action(owner, "record-checkpoint", {
+                        "id": ticket, "wait_review_key": reminder["cue_key"], "note": "Still waiting for input.",
+                    })
+                self.assertEqual(reminders(owner, TWELVE), [])
+        with patch("tasks_core.timestamp", return_value="2026-11-20T12:05:00Z"):
             if interrupt == "wait":
                 with closing(fixture.connect()) as db, write(db):
-                    self.assertEqual(tasks_core.release_due_deferrals(db, EIGHT), [ticket])
+                    self.assertEqual(tasks_core.release_due_deferrals(db, TWELVE), [ticket])
+            elif interrupt == "dependency":
+                self.assertEqual(fixture.call(owner, path).json["task"]["state"], "waiting")
+                for step in ("start", "done"):
+                    fixture.action(peer, "advance-task", {"id": "T-2", "transition": step, "note": "Verified.",
+                                   **({"verified_by": "Input checked.", "remaining": "None"} if step == "done" else {})})
             else:
                 question = fixture.call(owner, path).json["task"]["event_id"]
                 fixture.call(human, path + "/decision", method="POST", json={
                     "request_id": question, "selected_choices": ["Continue"], "note": "Confirmed.",
                 })
+            self.assertEqual(reminders(owner, "2026-11-20T12:05:00Z"), [])
             self.assertIn("start", fixture.call(owner, path).json["transition_actions"])
             start()
             self.assertEqual(fixture.call(owner, path).json["recurrence"]["review_ready_event_id"], original)
             result = {"change": "complete", "note": "Checked.", "review_ready_event_id": original}
             for _ in range(2):
                 fixture.call(owner, path + "/recurrence", method="POST", json=result)
-        self.assertEqual((tick(TWELVE), tick(TWELVE)), (1, 0))
+        following = "2026-11-20T16:00:00Z"
+        self.assertEqual((tick(following), tick(following)), (1, 0))
         self.assertNotEqual(fixture.call(owner, path).json["task"]["event_id"], original)
 
     def test_started_review_survives_legacy_park_and_exact_retry(self):
