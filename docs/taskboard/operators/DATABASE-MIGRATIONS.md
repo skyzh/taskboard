@@ -120,6 +120,29 @@ The original SQLite layout with only settings, pre-priority tickets and events
 without context can also initialize the queue. Once events can record merge
 activity, a missing queue requires backup recovery. Extra unique indexes that
 could block subsequent submissions stop the upgrade.
+
+### Recover missing source errors
+
+On revisions `0019_attention_wait_links` and `0020_release_watches`, startup,
+validation and SQLite snapshot import require the `intake_errors` table.
+An empty table is valid. A missing table leaves the latest source failures
+unknown. Stop the rollout or import and preserve the affected database.
+Do not create an empty replacement or change the revision stamp.
+
+Check the backup's board identity, revision, capture time and integrity on
+an isolated copy. Verify the source links and the expected error rows by
+source ID, stage, message and timestamp. Check for writes since the backup
+before choosing a recovery point. Rehearse startup and validation on the
+copy. For an import, retry with a closed verified snapshot and a disposable
+empty destination. Compare the resulting rows before approving recovery.
+
+Existing legacy adoption rules still apply. A partial restore can look
+identical to a supported pre-priority ledger with only settings, tickets
+and events. Verify its origin against independent backup records before
+adoption. If the records are inconclusive, stop for operator review.
+
+### Release watches
+
 Revision `0020_release_watches` follows `0019_attention_wait_links`. It adds
 `github_release_watches` with a cascading reference to the ticket and source.
 Keep the operator switch off. Rehearse on a closed copy, check the previous
