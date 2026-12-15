@@ -44,6 +44,9 @@ def source_snapshot(task):
 
 def target_snapshot(db, task, wait, *, confirm_override=False):
     if release := wait.get("github_release"):
+        from tasks_release_registration import require_release_schema
+
+        require_release_schema(db)
         target = release["target"]
         kind, path = ("github", "pull") if isinstance(target, int) else ("github_commit", "commit")
         url = f"https://github.com/{release['repo']}/{path}/{target}"

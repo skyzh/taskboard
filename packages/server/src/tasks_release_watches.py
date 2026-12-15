@@ -7,7 +7,7 @@ from taskboard_server import watcher_identity
 import tasks_core as ledger
 import tasks_extensions as extensions
 import tasks_projects as projects
-from tasks_release_registration import release_source
+from tasks_release_registration import release_source, require_release_schema
 import tasks_ring1 as ring1
 import tasks_wait_verifier as verifier
 
@@ -67,6 +67,7 @@ def _matches(row, item, at):
 
 def apply(db, config, item):
     at = _validate(item)
+    require_release_schema(db)
     repo, condition, commit, attempt = (item[k] for k in ("repo", "condition", "commit", "attempt"))
     result = {"recorded": 0, "resumed": 0}
     rows = db.execute("""

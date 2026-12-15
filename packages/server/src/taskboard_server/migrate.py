@@ -738,8 +738,8 @@ def schema_report(connection, config, recorded):
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
-        # Compatibility only. Keep an already converted Goal store on its separate revision.
-        "target_revision": (GOAL_RELATIONSHIPS if recorded == GOAL_RELATIONSHIPS
+        # Bridge release. The serving predecessor must stay on 0019 until it can roll back 0020.
+        "target_revision": (recorded if recorded in (ATTENTION_WAIT_LINKS, GOAL_RELATIONSHIPS)
                             else ScriptDirectory.from_config(config).get_current_head()),
     }
 
