@@ -847,9 +847,10 @@
 .timeline-dot { display: grid; place-items: center; height: 1rem; color: var(--green); }
 .timeline-dot::before {
   content: "";
-  width: .56rem;
-  height: .56rem;
-  border: 2px solid currentColor;
+  box-sizing: border-box;
+  width: .5rem;
+  height: .5rem;
+  border: 1px solid currentColor;
   border-radius: 50%;
 }
 .timeline-row[data-state="in_progress"] .timeline-dot::before { background: currentColor; }
