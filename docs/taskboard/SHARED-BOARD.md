@@ -1492,6 +1492,21 @@ Use the same project roster and runtime enrollments as the serving board.
 Keep credential custody with the board operator, for example in a separate
 owner-readable EnvironmentFile loaded only by the recurring service.
 
+The SQLite operator needs no new settings. Both hosts use the persistent
+`.taskboard-stats` directory beside the ledger (mode 0700), independent of
+the active release. The service account must be able to create it. Preserve
+its `directory-scans.sqlite` across rotation and rollback. The PostgreSQL
+operator runs alone and retains its existing behavior unless an absolute
+private `TASKS_RUNTIME_SCAN_DIR` is configured for claims.
+
+With claims enabled, the collector commits the latest UTC minute for its
+server before contacting Raft. A restart or handoff reports `already_claimed`
+for a consumed minute. Never clear claims to retry a failed or ambiguous
+read. Drain older binaries before switching and keep them stopped through
+the last consumed minute on rollback. For an optional shared scan, follow
+the combined enrollment and assignment procedure in `tools/release/README.md`.
+Ordinary enrollments continue independently of pilot publication.
+
 Each tick verifies the fixed server and installation, then performs one
 directory read after due work commits. The service records at most one
 observation per enrolled project, agent, and minute. An existing observation

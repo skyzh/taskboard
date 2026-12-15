@@ -1,39 +1,13 @@
 """One in-process Stats reader for a verified Taskboard sender."""
 
-from contextlib import closing, contextmanager, nullcontext
-from fcntl import flock, LOCK_NB, LOCK_SH
+from contextlib import closing
 from functools import partial
-import json
 import os
 from uuid import uuid4
 
 from taskboard_server import runtime_directory as directory
-from taskboard_server.ready_wake_operator import _private_file
 import tasks_runtime_observations as runtime
 from tasks_storage import open_sqlite
-
-
-@contextmanager
-def _ownership(transfer, server, settings, slot):
-    """Read the operator's minute assignment under the existing release lock."""
-    assignment, release_lock = transfer
-    with release_lock.open("rb") as lock:
-        flock(lock, LOCK_SH | LOCK_NB)
-        with os.fdopen(_private_file(assignment), encoding="utf-8") as source:
-            policy = json.load(source)
-        if policy == {}:
-            yield False
-            return
-        if set(policy) != {"server", "project", "subjects", "from", "until"} or policy["server"] != server:
-            raise ValueError("Invalid Stats ownership")
-        subjects = policy["subjects"]
-        if (not isinstance(subjects, list) or not subjects or len(set(subjects)) != len(subjects)
-                or runtime.configuration(settings) != {policy["project"]: frozenset(subjects)}):
-            raise ValueError("Stats ownership must match the exact enrolled project")
-        start, end = runtime.utc(policy["from"]), runtime.utc(policy["until"])
-        if start >= end or start.second or end.second or start.microsecond or end.microsecond:
-            raise ValueError("Use whole UTC minutes for Stats ownership")
-        yield start <= slot < end
 
 
 def sample(ledger, server, *, transfer=None, environ=None, clock=directory._now, transport=directory._send):
@@ -50,14 +24,18 @@ def sample(ledger, server, *, transfer=None, environ=None, clock=directory._now,
     receipt = {"slot": runtime.timestamp(slot), "run_id": run_id}
     if started >= deadline:
         return {**receipt, "status": "window_closed"}
-    admission = _ownership(transfer, server, settings, slot) if transfer else nullcontext(False)
     with closing(open_sqlite(ledger, write_existing=bool(transfer))) as db:
         if not live_board_url(db):
             raise directory.DirectoryError("Stats requires a live board binding")
-        counts = directory.collect(db, settings, transport=transport, clock=clock,
-                                   window=(slot, deadline), run_id=run_id, admission=admission)
+        try:
+            counts = directory.collect(db, settings, transport=transport, clock=clock,
+                                       window=(slot, deadline), run_id=run_id, sender=True, transfer=transfer)
+        except directory.ScanAlreadyClaimed:
+            return {**receipt, "status": "already_claimed"}
     if counts is None:
         return {**receipt, "status": "disabled"}
+    if counts.get("pilot", {}).get("status") == "failed":
+        return {**receipt, "status": "pilot_failed", "counts": counts}
     status = "preview" if "preview" in counts else "completed"
     return {**receipt, "status": status, "counts": counts}
 

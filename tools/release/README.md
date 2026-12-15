@@ -820,13 +820,37 @@ remain distinct. Historical native labels stay intact. Delivery continues
 its own fresh presence checks because the directory cannot authorize a wake.
 
 Supply the fixed server and installation settings, client binding and roster
-used by the directory collector in the sender's private environment. Set
-`TASKS_RUNTIME_ENROLLMENTS` to the authorized project and agent subject pairs
-for this sender only. Keep other projects on their existing schedule.
-Start in preview. Verify the private status file's `stats` receipt shows
-`preview`, matching configured, eligible and preview totals, zero missing
-or duplicate subjects and zero recorded rows. Verify delivery separately.
-Failed scans leave a gap and retry at the next minute.
+used by the directory collector in the sender's private environment.
+On SQLite, the recurring operator works without additional settings.
+It and the bundled sender use the same ledger, host, service account and
+persistent `.taskboard-stats` directory beside the ledger (mode 0700).
+Preserve `directory-scans.sqlite` across releases. Drain older binaries
+before switching. They ignore claims, so restart them only in an unclaimed
+minute on rollback.
+
+To authorize a combined scan, place a private mode 0600 JSON file named
+`<server-uuid>.json` in that directory. Its four fields are:
+
+- `stock` lists the operator's exact existing project and agent pairs in
+  `TASKS_RUNTIME_ENROLLMENTS` format. Use an empty array only on a board
+  without existing feeds.
+- `pilot` lists the pairs for one additional project in the same format.
+- `assignment` and `release_lock` are the absolute paths described below.
+
+Keep the operator's enrollment list unchanged. Set the sender's list to
+the exact union, with the same roster and installation. With existing feeds,
+supply both transfer paths even for pilot preview. A partial sender, missing
+plan or mismatched paths cannot claim a minute. Check the plan against
+current operator settings before delegating and drain the sender before
+changing stock enrollments. The bundled sender can run alone after handoff.
+
+The winning host reads once. Existing feeds commit first, including during
+pilot preview. The operator keeps ordinary counts at the top level with a
+`pilot` breakdown. The sender reports pilot counts with a `stock` breakdown.
+On pilot failure after ordinary commit, ordinary counts remain at the top
+level with `pilot.status` set to `failed`. Check all stock receipts and
+zero pilot writes in preview. Verify delivery separately. A second attempt
+returns `already_claimed` even after failure. Never retry the same minute.
 
 For a separately approved handover, start in advance with
 `--stats-transfer ASSIGNMENT RELEASE_LOCK` and an operator-owned mode 0600
