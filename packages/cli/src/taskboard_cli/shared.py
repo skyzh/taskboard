@@ -1,5 +1,6 @@
 """Run commands against the shared Taskboard."""
 
+from base64 import b64encode
 import json
 import os
 from pathlib import Path
@@ -56,7 +57,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
-    "confirm-blocker", "create-project", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
+    "confirm-blocker", "create-project", "set-project-icon", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
     "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
     "add", "transfer", "log", "delete-activity", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
@@ -1353,6 +1354,16 @@ def run_shared_action(board, args, context, *, local_dri=None):
         return json.dumps(board.invoke("api-usage-report", params), ensure_ascii=False)
     if command == "agent-usage":
         return json.dumps(board.invoke("agent-usage-report"), ensure_ascii=False)
+    if command == "set-project-icon":
+        limit = 90 * 1024
+        with args.file.open("rb") as stream:
+            icon = stream.read(limit + 1)
+        if not icon or len(icon) > limit:
+            raise ValueError("Choose a PNG, JPEG, or WebP image up to 90 KiB.")
+        result = board.invoke(command, {
+            "project": args.project, "icon_base64": b64encode(icon).decode("ascii"),
+        }, write=True)
+        return result["receipt"]
     if command == "project-access":
         edit = args.change != "show"
         if edit != (args.principal is not None):

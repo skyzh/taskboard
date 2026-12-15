@@ -62,6 +62,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "list-projects": ("GET", "", ""),
             "dependency-edges": ("GET", "project", ""),
             "hourly-alert-inventory": ("GET", "project scope", "before limit ticket"),
+            "set-project-icon": ("POST", "project icon_base64", ""),
             "project-owners": ("GET", "project", ""),
             "set-project-owner": ("POST", "project principal allowed", ""),
             "ring1-members": ("GET", "project", ""),
