@@ -550,6 +550,8 @@ class AgentGuidance:
             if transition == "wait" and (data.get("recheck_at") or data.get("recheck_local")):
                 return ("At the saved time, Taskboard can return this wait to Ready for a recheck. "
                         "An automatic wake needs a configured and eligible delivery path.")
+            if transition == "wait" and data.get("feedback_prompt_id"):
+                return "The next new Feedback response returns this ticket to Ready. Changing or disabling the prompt also ends the wait."
             if transition == "wait" and not (data.get("blocked_by") or data.get("attention_request_id")):
                 return (f"{self['advance-wait']} This wait schedules no timed wake. "
                         "For a review at a specific time, use a parked ticket with an exact-time reminder.")

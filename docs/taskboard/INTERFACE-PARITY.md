@@ -523,6 +523,31 @@ The signed `advance-task` action accepts `attention_request_id` with
 Ready only if it is still waiting on that exact request. Sending a Team ask
 alone leaves the ticket unchanged.
 
+### Wait for the next Feedback response
+
+Enable Feedback to invite comments while work continues. If the next response
+is a prerequisite, the ticket owner can separately choose **Waiting**. Read
+the current prompt ID from `set-feedback` or `show`. Replace 85 with that ID.
+
+```sh
+tasks --shared set-feedback LAB-42 --enable --question 'Which example needs work?'
+tasks --shared show LAB-42
+tasks --shared wait LAB-42 'Review the next example suggestion.' --feedback-prompt-id 85
+tasks --shared show LAB-42
+```
+
+The signed `set-ticket-feedback` result includes `prompt_id` for an enabled
+prompt. The signed `task` result exposes the same ID as `feedback.prompt_id`.
+Pass it as `feedback_prompt_id` to `advance-task` with `transition=wait`.
+Choose only one wait target. Taskboard rejects an outdated prompt ID.
+
+Check that the ticket is **Waiting**. The first new response accepted after
+the wait appears in Activity and returns the ticket to **Ready** once for its
+owner. Earlier responses, retries and answers to other requests leave the
+wait in place. Replacing or disabling the prompt also returns the ticket to
+**Ready** so the owner can reassess. These actions leave other blockers and
+Goal schedules in place.
+
 ### Ask priority
 
 On the shared board, use `--priority high|normal|low` with `raise-attention`

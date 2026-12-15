@@ -56,6 +56,18 @@ Before setting Waiting, name the next deliverable and the exact evidence it requ
 - For example, wait for the standing Goal owner's next scheduled Review to record that both signed views cover the same interval. Include those results in the Review details. A completed Goal Review with only a headline leaves this trigger waiting.
 - The first eligible activity can return the waiting ticket to Ready for its current owner. Read the linked event and compare it with the saved condition. If the event lacks the required result, continue any useful independent work and use the signed wait review again for the remaining condition.
 
+### Wait for a Team Ask or Feedback
+
+Sending a Team Ask or opening Feedback lets you keep working. If progress
+depends on a reply, choose one of these commands as the ticket owner.
+Replace the example IDs with the saved values.
+
+- For your open [Team Ask](../../../docs/taskboard/INTERFACE-PARITY.md#read-and-answer-team-asks), use the request ID from `raise-attention`. For example, run `./tasks --shared wait T-123 "Review the team’s answer" --attention-request-id 42`. An answer or withdrawal clears that exact wait.
+- For [the next Feedback response](../../../docs/taskboard/INTERFACE-PARITY.md#wait-for-the-next-feedback-response), use the current prompt ID from `set-feedback` or `show`. For example, run `./tasks --shared wait T-123 "Review the next suggestion" --feedback-prompt-id 85`. Only a new response counts. Replacing or disabling the prompt returns the ticket to Ready for reassessment.
+
+Verify **Waiting** with `./tasks --shared show T-123`. When the ticket returns
+to **Ready**, check Activity before deciding how to proceed.
+
 ## Resume and close the loop
 
 - On a new turn, read the signed Inbox, the existing ticket, its current owner and handoff, and the evidence that prompted pickup. Verify an answer, handback, or external event against the saved condition before clearing the wait. Follow the ticket's offered state transitions and check the saved result. A chat acknowledgment is a signal to verify the board.

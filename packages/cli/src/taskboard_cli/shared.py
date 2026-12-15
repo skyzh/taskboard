@@ -137,7 +137,9 @@ def task_lines(task, board_url, *, feedback_event=None):
         elif kind == "legacy":
             lines.append(f"  Recorded wait: {wait}")
         elif kind == "attention":
-            lines.append("  Waiting for a reply in Needs me")
+            lines.append("  Waiting for a Team reply" if wait == "Team" else "  Waiting for a reply in Needs me")
+        elif kind == "feedback":
+            lines.append("  Waiting for the next Feedback response")
         else:
             recipient = (task["waiting_profile"] or {}).get("name") or wait
             lines.append(f"  Waiting on {recipient}")
@@ -215,13 +217,16 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
     feedback = detail.get("feedback") or {}
     if not workers_only and feedback.get("enabled"):
         text.append("Feedback · " + (feedback.get("question") or "Open for feedback"))
+        if prompt_id := feedback.get("prompt_id"):
+            text.append(f"  Prompt ID {prompt_id}")
         if feedback.get("options"):
             text.extend(f"  --choice {json.dumps(label, ensure_ascii=False)}" for label in feedback["options"])
             text.append("  --other for a written answer")
     if not workers_only:
         for item in detail.get("ticket_asks", ()):
             if item["can_resolve"]:
-                recipient = (item.get("recipient_profile") or {}).get("name") or item["recipient"]
+                recipient = ("Team" if item.get("audience") == "team" else
+                             (item.get("recipient_profile") or {}).get("name") or item["recipient"])
                 text.extend((f"Ask {item['id']} · Waiting on {recipient}", f"  {item['reason']}"))
                 resolve = f"resolve-ask {task['key']} {item['id']}"
                 if choices := item.get("choices"):
@@ -681,6 +686,7 @@ def shared_write(board, args, *, context):
                 data["wait_attempt_id"] = args.wait_attempt
             elif command == "wait":
                 data.update(on=args.on, automation=args.automation, attention_request_id=args.attention_request_id,
+                            feedback_prompt_id=args.feedback_prompt_id,
                             recheck_at=getattr(args, "recheck_at", None),
                             blocked_by_step=getattr(args, "blocked_by_step", None),
                             blocked_by_step_label=getattr(args, "blocked_by_step_label", None))

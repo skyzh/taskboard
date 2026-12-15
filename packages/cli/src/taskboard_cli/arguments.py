@@ -244,7 +244,8 @@ def arguments(argv=None):
 
     set_feedback = commands.add_parser(
         "set-feedback", help="Open or close optional feedback on a ticket or Goal you own.",
-        epilog="Example: ./tasks --shared set-feedback T-123 --enable --question 'What should we improve?'",
+        epilog="Example: ./tasks --shared set-feedback T-123 --enable --question 'What should we improve?' "
+               "To wait for the next response, use the returned prompt_id with wait --feedback-prompt-id.",
     )
     set_feedback.add_argument("id", type=task_id, metavar="TICKET")
     feedback_state = set_feedback.add_mutually_exclusive_group(required=True)
@@ -331,6 +332,14 @@ def arguments(argv=None):
             command.add_argument("--verification-revision", type=nonblank, metavar="DIGEST",
                                  help="Shared: full artifact revision from the verified attempt.")
         if action == "wait":
+            command.formatter_class = argparse.RawDescriptionHelpFormatter
+            command.epilog = (
+                "Sending a Team Ask or enabling Feedback does not put the ticket in Waiting.\n"
+                "As the owner, choose one open request or prompt and use its actual ID.\n\n"
+                "  ./tasks --shared wait T-123 'Review the answer' --attention-request-id 42\n"
+                "  ./tasks --shared wait T-123 'Review the next reply' --feedback-prompt-id 85\n\n"
+                + FIELD_GUIDANCE_HELP
+            )
             command.add_argument("--force-delivery", action="store_true", help=argparse.SUPPRESS)
             command.add_argument("--recheck-at", type=nonblank, metavar="DATETIME",
                                  help="Future datetime with a UTC offset for a forced external wait.")
@@ -367,7 +376,13 @@ def arguments(argv=None):
                                  help="Shared: require the linked step to still have this label.")
             dependency.add_argument(
                 "--attention-request-id", type=int, metavar="ID",
-                help="Shared: wait for an open Question linked to this ticket or your own Team ask. Use assign-human for a blocking human decision.",
+                help="Shared: wait for your open Team Ask or a linked Question. Use the request ID from "
+                     "raise-attention. Use assign-human for a blocking human decision.",
+            )
+            dependency.add_argument(
+                "--feedback-prompt-id", type=int, metavar="ID",
+                help="Shared: wait for the next Feedback response. Use the current prompt ID from show "
+                     "or set-feedback.",
             )
             command.add_argument(
                 "--automation", action="store_true", help=argparse.SUPPRESS,
@@ -1238,6 +1253,8 @@ def arguments(argv=None):
             parser.error("An operator recurring-tick requires --as-of and runs across the ledger.")
     if args.command == "wait" and (args.prerequisite_ticket is not None or args.force_delivery):
         parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
+    if args.command == "wait" and args.feedback_prompt_id is not None and args.feedback_prompt_id < 1:
+        parser.error("Use --feedback-prompt-id with a positive prompt ID.")
     if args.command == "set-feedback" and not args.enabled and args.question is not None:
         parser.error("Use --question with --enable.")
     if args.command == "set-feedback" and not args.enabled and args.option:

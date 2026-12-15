@@ -221,6 +221,39 @@ class TasksTest(unittest.TestCase):
         self.assertIn("use the exact removal_key from signed ticket details", error.getvalue())
         invoke.assert_not_called()
 
+    def test_wait_uses_one_open_feedback_prompt_or_team_request(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        task = {"id": 7, "key": "T-7", "dri_profile": None, "dri": "Avery", "state": "waiting", "title": "Review",
+                "note": "Review the response."}
+        team = {"id": 42, "audience": "team", "can_resolve": True, "reason": "Which sample?"}
+        detail = {"brief": "", "checklist": [], "workers": [], "ticket_asks": [team],
+                  "feedback": {"enabled": True, "prompt_id": 85}}
+        for flag, field, identifier, kind, target, expected in (
+            ("--feedback-prompt-id", "feedback_prompt_id", 85, "feedback", "Feedback", "the next Feedback response"),
+            ("--attention-request-id", "attention_request_id", 42, "attention", "Team", "a Team reply"),
+        ):
+            saved = {**detail, "task": {**task, "wait_kind": kind, "waiting_on": target}}
+            with (self.subTest(flag=flag), redirect_stdout(StringIO()) as output, patch.dict("os.environ", {}, clear=True),
+                  patch("taskboard_cli.shared.SharedBoard.invoke",
+                        side_effect=[context, {"receipt": "Waiting"}, context, saved, {"items": []}]) as invoke):
+                self.assertEqual(main(["--shared", "wait", "T-7", task["note"], flag, str(identifier)]), 0)
+                invoke.assert_called_with("advance-task", {"id": "T-7", "transition": "wait", "note": task["note"],
+                                                          "automation": False, field: identifier}, write=True)
+                self.assertEqual(main(["--shared", "show", "T-7"]), 0)
+                self.assertIn("Ask 42 · Waiting on Team", output.getvalue())
+                self.assertIn("Prompt ID 85", output.getvalue())
+                self.assertIn(f"Waiting for {expected}", output.getvalue())
+
+    def test_feedback_wait_rejects_invalid_or_competing_targets_before_writing(self):
+        for flags in (["0"], ["42", "--attention-request-id", "85"], ["42", "--blocked-by", "T-5"]):
+            with (
+                self.subTest(flags=flags), redirect_stderr(StringIO()),
+                patch("taskboard_cli.shared.SharedBoard.invoke") as invoke, self.assertRaises(SystemExit) as stopped,
+            ):
+                main(["--shared", "wait", "T-7", "Check replies.", "--feedback-prompt-id", *flags])
+            self.assertEqual(stopped.exception.code, 2)
+            invoke.assert_not_called()
+
     def test_feedback_modes_use_the_signed_action(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         for command, flags, action, fields in (
