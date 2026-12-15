@@ -97,13 +97,14 @@ function TimelineRow({ row, project, now }) {
 }
 
 // Keep the newest history that fits above the first actionable row.
-function fitHistory(list) {
+export function fitHistory(list) {
   const history = list.querySelectorAll('[data-state="history"]:not([inert])')
   for (const row of history) row.hidden = false
   const anchor = list.querySelector(':is([data-state="in_progress"], [data-state="human_review"]):not([inert])')
     || list.querySelector('.timeline-row:not([data-state="history"], [inert])')
   if (!anchor) return
-  let top = anchor.getBoundingClientRect().top + window.scrollY
+  // The positioned list is the offset parent. A moving row’s transform changes its viewport rect.
+  let top = list.getBoundingClientRect().top + window.scrollY + anchor.offsetTop
   const target = window.innerHeight * 0.58
   for (const row of history) {
     if (top <= target || row.offsetTop >= anchor.offsetTop) break

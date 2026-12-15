@@ -35,6 +35,31 @@ before(async () => {
 })
 after(() => vite?.close())
 
+test('Ongoing fits history against the resting row during a refresh animation', async t => {
+  const { fitHistory } = await vite.ssrLoadModule('/src/ReportTasks.jsx')
+  t.after(() => {
+    delete globalThis.window
+    delete globalThis.document
+  })
+  globalThis.window = { innerHeight: 904, scrollY: 100 }
+  globalThis.document = { activeElement: null }
+  const done = { offsetTop: 0, offsetHeight: 58, contains: () => false }
+  const ready = { offsetTop: 86, getBoundingClientRect: () => ({ top: 433 }) }
+  const list = {
+    querySelectorAll: () => [done],
+    querySelector: () => ready,
+    getBoundingClientRect: () => ({ top: 337 }),
+  }
+  fitHistory(list)
+  assert.equal(done.hidden, false)
+  window.innerHeight = 900
+  fitHistory(list)
+  assert.equal(done.hidden, true)
+  done.contains = () => true
+  fitHistory(list)
+  assert.equal(done.hidden, false)
+})
+
 test('Watching places the work status and Unwatch action beside the assignee name and role', () => {
   const entry = {
     owner: 'Avery', profile: { name: 'Avery', short_role: 'Support Lead' },
