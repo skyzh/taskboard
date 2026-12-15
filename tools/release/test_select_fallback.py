@@ -151,7 +151,7 @@ class FallbackTest(TestCase):
             self.assertEqual(rows(), watches)
             self.assertEqual(db.execute("SELECT title FROM tasks WHERE id=2").fetchone()[0], "During")
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
-                             "0021_reference_lookup")
+                             "0022_wake_audit")
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.invoke()
         self.assertEqual(self.case.slots.selected(), 4397)
@@ -199,9 +199,6 @@ class FallbackTest(TestCase):
                              ("0020_release_watches",))
 
     def test_retained_wake_audit_requires_the_index_before_switch(self):
-        with closing(sqlite3.connect(self.layout.database)) as db, db:
-            db.execute("UPDATE taskboard_schema_revision SET version_num='0022_wake_audit'")
-            db.execute("CREATE INDEX audit_events_wake ON audit_events (operation, actor, id, record_type)")
         self.invoke("selected")
         with closing(sqlite3.connect(self.layout.database)) as db, db:
             db.execute("DROP INDEX audit_events_wake")

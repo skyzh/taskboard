@@ -6,7 +6,7 @@ import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import (
-    REFERENCE_LOOKUP, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
+    REFERENCE_REVISIONS, WAKE_AUDIT, SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
 from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, worker_runs
@@ -118,11 +118,18 @@ def import_snapshot(path, dsn):
         if len(receipts) > 1 or (receipts and receipts[0][0] not in IMPORT_REVISIONS):
             raise ValueError("Unsupported or conflicting Taskboard snapshot revision. Use a matching importer.")
         receipt = receipts[0] if receipts else None
-        if receipt and receipt[0] in (RELEASE_WATCHES, REFERENCE_LOOKUP) and "github_release_watches" not in tables:
+        if receipt and receipt[0] in (RELEASE_WATCHES, *REFERENCE_REVISIONS) and "github_release_watches" not in tables:
             raise ValueError("Missing github_release_watches. Restore a verified backup before import.")
         if receipt and receipt[0] in SOURCE_AND_LINK_REVISIONS:
             require_source_and_link_tables(tables)
-        lookup = bool(receipt and receipt[0] == REFERENCE_LOOKUP)
+        lookup = bool(receipt and receipt[0] in REFERENCE_REVISIONS)
+        wake_audit = bool(receipt and receipt[0] == WAKE_AUDIT)
+        if wake_audit:
+            index = source.execute(
+                "SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name='audit_events' AND name='audit_events_wake'"
+            ).fetchone()
+            if not index or " ".join(index[0].split()) != SQLITE_WAKE_AUDIT:
+                raise ValueError("Missing or invalid audit_events_wake index in snapshot.")
         if lookup and source.execute(SQLITE_REFERENCE_CONFLICT).fetchone():
             raise ValueError("Conflicting unique reference key in snapshot. Restore a verified backup before import.")
         if lookup and not source.execute(SQLITE_REFERENCE_LOOKUP).fetchone():
@@ -141,14 +148,17 @@ def import_snapshot(path, dsn):
         settings = dict(source.execute("SELECT key, value FROM board_settings"))
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
+        revisions = (WAKE_AUDIT,) if wake_audit else REFERENCE_REVISIONS if lookup else ()
         return prepare_postgres(dsn, None, None, snapshot_import=True, explicit_upgrade=lookup,
-                                finish=partial(copy_snapshot, source, tables, settings, lookup))
+                                finish=partial(copy_snapshot, source, tables, settings, revisions))
 
 
-def copy_snapshot(source, tables, settings, lookup, connection):
+def copy_snapshot(source, tables, settings, revisions, connection):
     destination = Postgres(connection=connection)
-    if lookup and destination.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()[0] != REFERENCE_LOOKUP:
-        raise ValueError("Import requires a matching reference lookup revision.")
+    if revisions:
+        revision = destination.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()[0]
+        if revision not in revisions:
+            raise ValueError("Import requires the snapshot’s reference and audit indexes on the destination.")
     if goal_work.uses_relationships(source) != goal_work.uses_relationships(destination):
         raise ValueError("Import requires matching Goal contribution stores.")
     if destination.execute("SELECT COUNT(*) FROM board_settings").fetchone()[0]:

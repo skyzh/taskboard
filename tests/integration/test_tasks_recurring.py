@@ -22,7 +22,7 @@ from legacy_parking import seed_legacy_park
 from taskboard_cli import main as tasks_main
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, REFERENCE_LOOKUP, migrate, postgres_engine
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, WAKE_AUDIT, migrate, postgres_engine
 from taskboard_server.ready_wake import ReadyWakeEventChanged, launch_ready_wake
 import tasks_core
 import tasks_maintenance
@@ -726,7 +726,7 @@ def replay_reusable_upgrade(test, fixture, restart, open_board, engine):
         db.execute("DROP TABLE recurring_review_tickets")
         db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (PROFILE_SHORT_ROLE,))
     test.assertEqual(migrate(engine)["recognized_revision"], PROFILE_SHORT_ROLE)
-    test.assertEqual(migrate(engine, apply=True)["applied_revision"], REFERENCE_LOOKUP)
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], WAKE_AUDIT)
 
     app = restart()
     manager, _ = fixture.login(app, "Avery")
