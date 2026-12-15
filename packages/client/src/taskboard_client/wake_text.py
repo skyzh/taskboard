@@ -118,6 +118,22 @@ TICKET_OUTCOME = (
     "Use a Question for human decisions. Park when a known time changes readiness."
 )
 REVIEW_OUTCOME = "Return the signed review verdict, or record the blocker and who can act or when to recheck."
+GOAL_CORRECTION = (
+    "For monitoring-only Goals, stay within the agreed checks and escalation rules. "
+    "For other Goals, if an improvement target remains unmet across runs, "
+    "take an authorized corrective action "
+    "and measure its impact against the baseline. Another reading alone is insufficient. "
+    "If action or measurement is blocked, record the concrete blocker and link a follow-up "
+    "with an owner and next check."
+)
+GOAL_FOLLOW_UP_LEAD = "Before recording the outcome, search for an existing ticket for each actionable follow-up or fix."
+GOAL_FOLLOW_UP_GUIDANCE = (
+    f"{GOAL_FOLLOW_UP_LEAD} "
+    "Reuse it or create a focused ticket with an owner, evidence, and next action. "
+    "Link each ticket from the Goal and cite it in the outcome. "
+    "If there are no actionable follow-ups, record the outcome without creating a ticket."
+)
+GOAL_OUTCOME_GUIDANCE = f"{GOAL_CORRECTION} {GOAL_FOLLOW_UP_GUIDANCE}"
 GOAL_OUTCOME = (
     "Record the goal outcome and evidence. Follow its saved exploration mode and stop condition. "
     "If the goal specifies a next Explore time, use its signed scheduling control when available. "

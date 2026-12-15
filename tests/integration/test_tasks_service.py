@@ -11172,6 +11172,13 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual((code, error), (0, ""))
             self.assertIn(guidance, output)
             self.assertIn(explore_guidance, output)
+            for item in (explore, review):
+                self.assertIn("remains unmet across runs", item["goal_follow_up_guidance"])
+            code, listed, error = self.shared_cli(agent, "goal-occurrences", "--project", "T")
+            self.assertEqual((code, error), (0, ""))
+            for text in (output, listed):
+                self.assertEqual(text.count("remains unmet across runs"), 1)
+                self.assertEqual(text.count("search for an existing ticket for each actionable follow-up"), 1)
             self.action(agent, "advance-task", {"id": goal, "transition": "start", "note": "Read the latest handoff."})
             self.assertEqual(next_work()["goal_review_prompt"], expected)
             self.assertIn("Read the latest handoff.", str(self.action(agent, "task", query_string={"id": goal})))
@@ -11198,6 +11205,19 @@ class TasksServiceTest(BackendTestCase):
             offers = self.action(owner, "my-goal-occurrences")["items"]
             self.assertEqual([(item["kind"], item["ticket"]) for item in offers],
                              [("explore", ticket), ("review", ticket)])
+            for command in ("next", "goal-occurrences"):
+                code, output, error = self.shared_cli(owner, command, "--project", "T")
+                self.assertEqual((code, error), (0, ""))
+                self.assertEqual(output.count("remains unmet across runs"), 1)
+                self.assertEqual(output.count("Link each ticket from the Goal"), 1)
+                for item in offers:
+                    self.assertIn(item["key"], output)
+            for item in offers:
+                prompt = item[f"goal_{item['kind']}_prompt"]["prompt"]
+                self.assertIn("For monitoring-only Goals", prompt)
+                self.assertIn("remains unmet across runs", prompt)
+                self.assertIn("Link each ticket from the Goal", prompt)
+                self.assertFalse(item.get("goal_follow_up_guidance"))
             self.assertIn("Otherwise record the intended time in the handoff.",
                           offers[0]["goal_explore_prompt"]["prompt"])
             self.assertIn("Preserve the review schedule and deadline.",

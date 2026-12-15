@@ -7,6 +7,7 @@ from textwrap import dedent
 from taskboard_client.wake_text import (
     EXPLORE_DEFERRAL_GUIDANCE,
     APP_DELIVERY_GUIDANCE, APP_DELIVERY_PROMPT_LIMIT, DIRECT_WORK_REASON, EXECUTION_DELEGATION, FOLLOW_THROUGH,
+    GOAL_CORRECTION, GOAL_FOLLOW_UP_GUIDANCE, GOAL_FOLLOW_UP_LEAD, GOAL_OUTCOME_GUIDANCE,
     GOAL_OUTCOME, KEEP_EXPLORING_CUE, REVIEW_OUTCOME, SHARED_DRI_BRIEF, SUBAGENT_REPORT,
     app_delivery_text, outcome_prompt,
 )
@@ -178,13 +179,6 @@ INBOX_FOLLOW_UP = "inbox-follow-up"
 GOAL_ADVANCE = "goal-advance"
 GOAL_REVIEW = "goal-review"
 GOAL_EXPLORE = "goal-explore"
-GOAL_FOLLOW_UP_LEAD = "Before recording the outcome, search for an existing ticket for each actionable follow-up or fix."
-GOAL_FOLLOW_UP_GUIDANCE = (
-    f"{GOAL_FOLLOW_UP_LEAD} "
-    "Reuse it or create a focused ticket with an owner, evidence, and next action. "
-    "Link each ticket from the Goal and cite it in the outcome. "
-    "If there are no actionable follow-ups, record the outcome without creating a ticket."
-)
 APP_DELIVERY = "app-delivery"
 READY_PICKUP = "ready-pickup"
 STALLED_FOLLOW_UP = "stalled-follow-up"
@@ -250,13 +244,14 @@ _PROMPTS = {
     GOAL_EXPLORE: {
         "prompt": (
             "Finish higher-priority work in signed Inbox first. Complete the offered Explore occurrence. "
-            f"{outcome_prompt(GOAL_OUTCOME)} {KEEP_EXPLORING_CUE}"
+            f"{GOAL_OUTCOME_GUIDANCE} {outcome_prompt(GOAL_OUTCOME)} {KEEP_EXPLORING_CUE}"
         ),
     },
     GOAL_ADVANCE: {
         "prompt": (
             "Open the offered Goal and choose the next action that helps meet its completion check. "
-            "Complete that action and verify the result. Link any remaining work to its owner and return trigger. "
+            "For a recurring shortfall in an improvement Goal, choose a change within scope and measure its effect. "
+            "Complete the action and verify the result. Link any remaining work to its owner and return trigger. "
             "Continue authorized work while the run permits."
         ),
     },
@@ -266,7 +261,7 @@ _PROMPTS = {
             "Open the offered goal and compare its completion check, deadline, evidence, and remaining work. "
             "During daily review, compare recent decisions and Feedback with delivered behavior. "
             "Trace missed requirements to their sources and assign each gap a check and an owner. "
-            f"{GOAL_FOLLOW_UP_GUIDANCE} "
+            f"{GOAL_OUTCOME_GUIDANCE} "
             "Complete the exact Review with an On track or At risk assessment, reason, and next action. "
             "Name the next owner and link the evidence. Pending Done means an overdue Goal still needs its first Review. "
             "If work remains, record the blocker and next action. If the goal meets its completion check, "
@@ -413,6 +408,16 @@ def guidance_source(name, project, board):
     return "board" if name in board else "default"
 
 
+def missing_goal_guidance(*prompts):
+    text = " ".join(prompt["prompt"] for prompt in prompts)
+    missing = []
+    if GOAL_CORRECTION not in text:
+        missing.append(GOAL_CORRECTION)
+    if GOAL_FOLLOW_UP_LEAD not in text:
+        missing.append(GOAL_FOLLOW_UP_GUIDANCE)
+    return " ".join(missing)
+
+
 class AgentGuidance:
     def __init__(self, overrides=None, cli=None, fields=None, *, prompts=None):
         self.overrides = overrides or {}
@@ -489,9 +494,7 @@ class AgentGuidance:
             prompts["goal_review_prompt"] = {
                 "project": project, **self.effective_prompt(GOAL_REVIEW, project_prompts),
             }
-        # Existing Review prompts can already include the shared follow-up rule.
-        explains_follow_up = any(GOAL_FOLLOW_UP_LEAD in item["prompt"] for item in prompts.values())
-        return {**prompts, "goal_follow_up_guidance": "" if explains_follow_up else GOAL_FOLLOW_UP_GUIDANCE}
+        return {**prompts, "goal_follow_up_guidance": missing_goal_guidance(*prompts.values())}
 
     def next_step(self, name, data, result):
         if result.get("next_cursor") is not None:
