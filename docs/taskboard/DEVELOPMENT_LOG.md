@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Frontend review.** Authors and reviewers should refresh the [development skill](../../skills/taskboard-development/SKILL.md) and check the [review schedule](../../CONTRIBUTING.md#critique-the-rendered-interface). Keep phone and desktop Playwright evidence on every frontend PR. Inspect screenshots immediately for reported visual bugs and risky navigation changes. Verify other changed components in one daily pass. No client, settings or Goal changes are required.
 
+- **December 15, 06:00–12:00 UTC · Reports navigation.** On phones, swipe across the six tabs to reach the last view. An overflowing row scrolls on touch. Keyboard and mouse reordering remain available.
+
 - **December 15, 06:00–12:00 UTC · Ongoing dependencies.** Current waits share one Up next section. Expand it when more than three are waiting. Scheduled dependencies keep their placement. Due Goal reviews stay at Now alongside Ready and show elapsed time, such as Due 5m ago, beside a clock icon. Schedule labels use muted text and Blocked by uses Waiting amber. No schedule, settings or API changes.
 
 - **December 15, 06:00–12:00 UTC · Repeated human requests.** Owners can record requests from any channel or session with `log --human-request`. The second distinct request raises default priority to High once. Check owner notices and parked handoffs before rollout.
