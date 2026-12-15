@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 18:00–24:00 UTC · Sender CPU.** The [sender audit index](operators/DATABASE-MIGRATIONS.md#sender-audit-history) reduced parent CPU time by about 40% in a local replay with matching delivery and pickup across 34 pairs. Child CPU was nearly unchanged. Rehearse both upgrades separately before rollout and measure the live sender afterward.
+
 - **December 15, 18:00–24:00 UTC · Goal follow-ups.** After upgrading the server and CLI, agents should check the next [Goal offer](AGENT-STARTUP.md#record-explore-and-scheduled-review) for guidance on recurring shortfalls. Clients rendering custom prompts should also show any nonempty `goal_follow_up_guidance` on each occurrence or run. Saved prompts, schedules and skills need no edits.
 
 - **December 15, 12:00–18:00 UTC · Stats monitoring.** After the server upgrade, enabled [self-diagnostics](SHARED-BOARD.md#delivery-self-diagnostics) check enrolled Stats reporters on project ticks. Operators should supply the web coverage list separately to the ordinary timer and verify the next tick against the project's Stats readings. Existing destinations and disabled settings stay unchanged.

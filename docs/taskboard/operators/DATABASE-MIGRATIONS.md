@@ -174,6 +174,25 @@ validation and the data and visibility checks. For import, retry only from
 a verified closed snapshot into a confirmed empty disposable destination.
 Repeat the same checks there before approving recovery.
 
+### Sender audit history
+
+Automatic startup and validation retain 0019, 0020 and 0021. Fresh ledgers
+include both indexes. For existing ledgers, rehearse each step separately
+on a closed copy with a verified backup.
+
+1. An explicit upgrade from 0019 or 0020 stops at `0021_reference_lookup`.
+   Verify the reference lookup and check that the serving and fallback builds
+   can open the ledger. Stop here until the next upgrade is approved.
+2. Before advancing from 0021, verify both builds can read `0022_wake_audit`.
+   Measure index build time and disk use on the copy. An explicit upgrade
+   from 0021 creates `audit_events_wake` on `audit_events` in the same
+   transaction as the revision change. Verify the nonunique index covers
+   `operation`, `actor`, `id`, `record_type` in that order.
+3. Reopen the copy with both builds. Check wake acceptance, signed recovery
+   and subsequent writes across fallback. Keep the upgraded ledger during
+   fallback. A reader that predates 0022 support cannot open it. If either
+   index fails validation, stop and preserve the ledger for recovery.
+
 ### Release watches
 
 Revision `0020_release_watches` follows `0019_attention_wait_links`. It adds
@@ -184,8 +203,8 @@ a matching PostgreSQL import before switching stores.
 
 An unpatched 0019 server cannot reopen 0020. Install the bridge first. Its
 startup and upgrade keep an existing 0019 ledger on 0019. The forward
-build also preserves 0019 during automatic startup and validation. Only
-an explicit upgrade advances that ledger to 0020. Fresh databases still
+build also preserves 0019 during automatic startup and validation. The original
+0020 upgrade added release watches. Current upgrades follow the steps above. Fresh databases still
 use the migration head. Verify the serving bridge and 0019 stamp before
 approving the upgrade. Keep the upgrade out of ordinary rotation.
 Run the rollback check from stock to bridge and from bridge to the proposed

@@ -67,7 +67,7 @@ IMPORT_REVISIONS = (
     *THROUGH_WATCHED_FYI[1:], EVENTS_TASK_CURRENT, TASKS_DRI, RELATIONSHIP_KINDS, EVENTS_ACTION,
     REVIEW_RECIPIENT, EVENTS_TASK, REPORT_INDEXES, BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE,
     CORE_INDEXES, TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, ATTENTION_WAIT_LINKS, RELEASE_WATCHES,
-    GOAL_RELATIONSHIPS, REFERENCE_LOOKUP,
+    GOAL_RELATIONSHIPS, *REFERENCE_REVISIONS,
 )
 RETIREMENT_EVENT = """SELECT 1 FROM events WHERE context LIKE '%"recurrence_disabled"%' LIMIT 1"""
 IDENTITY = ["server_id", "kind", "subject"]
@@ -458,11 +458,15 @@ def index_definition(connection, table, name, *, unique=False):
     return definition.partition(" USING ")[2] if definition else None
 
 
+WAKE_AUDIT_COLUMNS = "(operation, actor, id, record_type)"
+SQLITE_WAKE_AUDIT = f"CREATE INDEX audit_events_wake ON audit_events {WAKE_AUDIT_COLUMNS}"
+
+
 def require_wake_audit(connection):
     name = "audit_events_wake"
-    prefix = f"CREATE INDEX {name} ON audit_events" if connection.dialect.name == "sqlite" else "btree"
+    expected = SQLITE_WAKE_AUDIT if connection.dialect.name == "sqlite" else f"btree {WAKE_AUDIT_COLUMNS}"
     definition = index_definition(connection, "audit_events", name)
-    if " ".join((definition or "").split()) != f"{prefix} (operation, actor, id, record_type)":
+    if " ".join((definition or "").split()) != expected:
         raise ValueError("Taskboard revision 0022 requires the exact audit_events_wake index.")
 
 
@@ -864,7 +868,7 @@ def schema_report(connection, config, recorded):
     return {
         "recorded_revision": recorded,
         "recognized_revision": recognized,
-        # Only explicit upgrade advances a serving 0019 or 0020 ledger.
+        # Retain serving revisions until an explicit upgrade.
         "target_revision": (recorded if recorded in WAIT_LINK_REVISIONS
                             else ScriptDirectory.from_config(config).get_current_head()),
     }
@@ -923,6 +927,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             report = schema_report(connection, config, current)
             if apply and explicit_upgrade and current in (ATTENTION_WAIT_LINKS, RELEASE_WATCHES):
                 report["target_revision"] = REFERENCE_LOOKUP
+            elif apply and explicit_upgrade and current == REFERENCE_LOOKUP:
+                # Keep a separate operator step between the two retained revisions.
+                report["target_revision"] = WAKE_AUDIT
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
