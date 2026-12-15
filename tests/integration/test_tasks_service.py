@@ -6758,6 +6758,8 @@ class TasksServiceTest(BackendTestCase):
 
     def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
         from taskboard_server.migrations.checklist import CREATE as CHECKLIST
+        from taskboard_server.migrations.notification_preferences import CREATE as PREFERENCES
+        from tasks_profiles import SCHEMA as PRINCIPALS
         from taskboard_server.migrations.merge_queue import CREATE_INDEX, CREATE_QUEUE
         from taskboard_server.migrations.milestones import SCHEMA as MILESTONES
         from taskboard_server.migrations.project_maintenance import SCHEMA as MAINTENANCE
@@ -6767,6 +6769,8 @@ class TasksServiceTest(BackendTestCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute(CREATE_SETTINGS)
             # Include the original tables now installed separately from core startup.
+            db.execute(PRINCIPALS)
+            db.execute(PREFERENCES)
             for statement in (*SCHEMA, CHECKLIST, MILESTONES, TAGS, MAINTENANCE, CREATE_QUEUE, CREATE_INDEX):
                 db.execute(statement)
             db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Original task', 'Avery', '')")

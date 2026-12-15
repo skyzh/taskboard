@@ -14,6 +14,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 15, 00:00–06:00 UTC · Notification preferences.** After updating, operators should [recover a verified ledger](operators/DATABASE-MIGRATIONS.md#preserve-notification-preferences) if startup or import rejects damaged preferences. Disposable checks preserved explicit choices through upgrade, rollback and import. Users with no saved choice continue to use the configured default.
+
 - **December 15, 00:00–06:00 UTC · SQLite portal validation.** After updating the release tools, operators of revision-socket slots without server TOML can [check the existing ledger](operators/DATABASE-MIGRATIONS.md#check-a-sqlite-portal-reader-without-server-toml) with the slot interpreter. Verify the recorded revision before any separately approved upgrade. Startup and reporting settings stay unchanged.
 
 - **December 15, 00:00–06:00 UTC · Explicit fallback.** Operators can [rehearse selection of a running predecessor](../../tools/release/README.md#rehearse-an-explicit-fallback-on-sqlite-0020) on disposable SQLite 0020 data. Verified that writes and watches survive selection and that partial failures report the observed routing. Review worker reconciliation before any live use. Ordinary rotation and startup are unchanged.

@@ -23,6 +23,21 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve notification preferences
+
+Before upgrading or importing a shared ledger, retain a verified backup.
+A missing preference row normally uses the configured default. An explicit
+choice must survive even when it matches that default today.
+
+If validation reports incompatible `notification_preferences`, stop and
+recover a verified copy of the ledger. Check the principal references,
+the zero or one values and any recorded preference writes without a matching
+row. Creating an empty table or substituting defaults can undo opt-outs.
+The audit history identifies who saved a choice but omits the value. It
+cannot reveal a change between two valid values or loss of both the choice
+and its audit history. Compare with a trusted backup when investigating
+either kind of loss.
+
 ## Preserve worker assignments
 
 Fresh service databases install `worker_runs` after `tasks` and before
