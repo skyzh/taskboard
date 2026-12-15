@@ -156,7 +156,7 @@ def check_writer(layout):
         db.execute("BEGIN IMMEDIATE")
         rows = db.execute("SELECT version_num FROM taskboard_schema_revision").fetchall()
         db.rollback()
-    if rows not in ([("0020_release_watches",)], [("0021_reference_lookup",)]):
+    if rows not in ([("0020_release_watches",)], [("0021_reference_lookup",)], [("0022_wake_audit",)]):
         raise ValueError("Unsupported retained ledger revision.")
     return rows[0][0]
 

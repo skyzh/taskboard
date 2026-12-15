@@ -56,7 +56,9 @@ ATTENTION_INDEXES = "0018_attention_indexes"
 ATTENTION_WAIT_LINKS = "0019_attention_wait_links"
 RELEASE_WATCHES = "0020_release_watches"
 REFERENCE_LOOKUP = "0021_reference_lookup"
-WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, REFERENCE_LOOKUP)
+WAKE_AUDIT = "0022_wake_audit"
+REFERENCE_REVISIONS = (REFERENCE_LOOKUP, WAKE_AUDIT)
+WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, *REFERENCE_REVISIONS)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
 THROUGH_WATCHED_FYI = (
     None, PROFILE_BASELINE, PROFILE_SHORT_ROLE, RECURRING_REVIEW_TICKETS, AGENT_API_USAGE, WATCHED_FYI,
@@ -328,7 +330,7 @@ def migration_config(connection, scripts, version_table):
     return config
 
 
-SOURCE_AND_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, REFERENCE_LOOKUP)
+SOURCE_AND_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, *REFERENCE_REVISIONS)
 
 
 def require_source_and_link_tables(tables):
@@ -420,7 +422,7 @@ def migration_receipt(connection):
         if recorded in SOURCE_AND_LINK_REVISIONS:
             require_source_and_link_tables(inspect(connection).get_table_names())
             check_reference_uniqueness(connection)
-            if recorded == REFERENCE_LOOKUP:
+            if recorded in REFERENCE_REVISIONS:
                 require_reference_lookup(connection)
         require_milestones(connection)
         require_tags(connection)
@@ -429,6 +431,8 @@ def migration_receipt(connection):
     if recorded in WAIT_LINK_REVISIONS:
         require_merge_queue_index(connection)
         require_queue_uniqueness(connection)
+    if recorded == WAKE_AUDIT:
+        require_wake_audit(connection)
     if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
         check_reminders(connection)
@@ -452,6 +456,14 @@ def index_definition(connection, table, name, *, unique=False):
           AND indexes.indisvalid AND indexes.indisready AND indexes.indisunique = :unique_index
     """), parameters).scalar()
     return definition.partition(" USING ")[2] if definition else None
+
+
+def require_wake_audit(connection):
+    name = "audit_events_wake"
+    prefix = f"CREATE INDEX {name} ON audit_events" if connection.dialect.name == "sqlite" else "btree"
+    definition = index_definition(connection, "audit_events", name)
+    if " ".join((definition or "").split()) != f"{prefix} (operation, actor, id, record_type)":
+        raise ValueError("Taskboard revision 0022 requires the exact audit_events_wake index.")
 
 
 def require_retirements(connection):
@@ -843,7 +855,7 @@ def schema_report(connection, config, recorded):
         if recorded in WAIT_LINK_REVISIONS:
             require_wait_links(connection)
             recognized = ATTENTION_WAIT_LINKS
-        if recorded in (RELEASE_WATCHES, REFERENCE_LOOKUP):
+        if recorded in (RELEASE_WATCHES, *REFERENCE_REVISIONS):
             require_release_watches(connection)
             recognized = recorded
         if recorded == GOAL_RELATIONSHIPS:
