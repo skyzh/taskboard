@@ -873,7 +873,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   return (
     <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider>
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
-        {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} />}
+        {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} checking={connection.checking} />}
         <div className="masthead">
           <BoardBrand href={!preview ? scopedRoute(firstTab[2]) : reportsHref} branding={branding} />
           {headerPicker && <div className="header-project">{projectPicker}</div>}

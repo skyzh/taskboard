@@ -44,9 +44,10 @@ test('Ongoing fits history against the resting row during a refresh animation', 
   globalThis.window = { innerHeight: 904, scrollY: 100 }
   globalThis.document = { activeElement: null }
   const done = { offsetTop: 0, offsetHeight: 58, contains: () => false }
+  const newest = { ...done, offsetTop: 60 }
   const ready = { offsetTop: 86, getBoundingClientRect: () => ({ top: 433 }) }
   const list = {
-    querySelectorAll: () => [done],
+    querySelectorAll: () => [done, newest],
     querySelector: () => ready,
     getBoundingClientRect: () => ({ top: 337 }),
   }
@@ -55,6 +56,9 @@ test('Ongoing fits history against the resting row during a refresh animation', 
   window.innerHeight = 900
   fitHistory(list)
   assert.equal(done.hidden, true)
+  window.innerHeight = 600
+  fitHistory(list)
+  assert.equal(newest.hidden, false)
   done.contains = () => true
   fitHistory(list)
   assert.equal(done.hidden, false)
@@ -70,7 +74,7 @@ test('Ongoing waits for two spare pixels only when revealing history on resize',
   globalThis.document = { activeElement: null }
   const history = { offsetTop: 0, offsetHeight: 58, contains: () => false }
   const list = {
-    querySelectorAll: () => [history],
+    querySelectorAll: () => [history, { ...history, offsetTop: 60 }],
     querySelector: () => ({ offsetTop: 86 }),
     getBoundingClientRect: () => ({ top: 437 }),
   }
