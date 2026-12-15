@@ -108,6 +108,27 @@ export function visibleTimeline(rows, now, { history, stale, owners }) {
   return visible.concat(tail)
 }
 
+// Group after filtering so a hidden prerequisite cannot hide a visible ticket.
+export function groupUpNext(rows) {
+  const parents = new Map()
+  for (const row of rows) {
+    if (row.kind === 'task' && ['ready', 'in_progress'].includes(row.item.state)) {
+      parents.set(row.item.key, [])
+    }
+  }
+  return rows.filter(row => {
+    if (row.kind !== 'task' || row.scheduledParent || row.staleWait ||
+        !['waiting', 'parked'].includes(row.item.state)) return true
+    const children = parents.get(completionParent(row.item))
+    if (!children) return true
+    children.push(row)
+    return false
+  }).map(row => {
+    const upNext = row.kind === 'task' && parents.get(row.item.key)
+    return upNext?.length ? { ...row, upNext } : row
+  })
+}
+
 export function groupTimelineWaits(filtered, expanded) {
   const waits = filtered.filter(row => row.waitStart != null && !row.staleWait)
   const preview = waits.slice(0, 3)
