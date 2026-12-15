@@ -9,7 +9,8 @@ from uuid import UUID
 import tasks_goal_outcomes as outcomes
 import tasks_projects as projects
 import tasks_ring1 as ring1
-from tasks_storage import write
+from tasks_queries import BoardQueries
+from tasks_storage import Postgres, write
 from tasks_workflow_settings import DEFAULTS, with_legacy_fields
 import test_tasks_service as fixtures
 
@@ -337,6 +338,31 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             next_work = action(self.reader, "my-next", query_string=scope)["work"]
             self.assertEqual((next_work["key"], next_work["kind"]), (ticket, "in_progress"))
             self.assertEqual(action(self.reader, "my-ticket-cues", query_string=scope)["items"][0]["ticket"], ticket)
+
+    def test_paused_exploration_after_settings_analysis(self):
+        self.save(routine_explore_paused=True)
+        action = self.board.action
+        with patch("tasks_core.timestamp", return_value="2030-04-01T16:00:00Z"):
+            ticket = action(self.reader, "save-goal", {
+                "kind": "standing", "summary": "Check active exploration.",
+                "keep_exploring": True, "stopping_criterion": "Finish the sample.",
+            })["ticket"]
+            action(self.reader, "advance-task", {"id": ticket, "transition": "start", "note": "Check the sample."})
+            for mode in ("idle", "interval"):
+                setup = {"ticket": ticket, "advance_owner": "agent", "advance_mode": mode,
+                         "review": {"local_time": "20:00", "time_zone": "UTC"}}
+                if mode == "interval":
+                    setup["advance_schedule"] = {"cadence_hours": 1, "anchor_at": "2030-04-01T17:00:00Z"}
+                action(self.reader, "save-goal-work-setup", setup)
+                with closing(self.board.connect()) as db:
+                    if isinstance(db, Postgres):
+                        db.execute("ANALYZE board_settings")
+                action(self.reader, "my-inbox-wake", query_string={"include_occurrences": "true"})
+                with closing(self.board.connect()) as db:
+                    query = BoardQueries(db, fixtures.ORIGIN + fixtures.BASE, principal=self.reader_key)
+                    paused = query.paused_exploration_sql("t")
+                    row = db.execute(f"SELECT {paused} AS paused FROM tasks AS t WHERE t.id = 1").fetchone()
+                    self.assertEqual(bool(row["paused"]), mode == "idle")
 
     def test_hourly_inventory_applies_advanced_grace_at_the_exact_boundary(self):
         args = {"project": "T"}

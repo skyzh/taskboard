@@ -75,10 +75,15 @@ def routine_explore_paused(db, project):
 
 
 def routine_explore_paused_sql(project):
+    # Keep the key lookup indexable. PostgreSQL can reorder WHERE predicates,
+    # so guard extraction separately from plain text settings like default_project.
+    matches = f"settings.key = 'project:' || {project} || ':advanced_settings'"
     return f"""EXISTS (
         SELECT 1 FROM board_settings AS settings
-        WHERE settings.key = 'project:' || {project} || ':advanced_settings'
-          AND CAST(json_extract(settings.value, '$.settings.{ROUTINE_EXPLORE_PAUSED}') AS TEXT) IN ('1', 'true')
+        WHERE {matches}
+          AND CASE WHEN {matches}
+                   THEN CAST(json_extract(settings.value, '$.settings.{ROUTINE_EXPLORE_PAUSED}') AS TEXT) IN ('1', 'true')
+                   ELSE FALSE END
     )"""
 
 
