@@ -15392,8 +15392,38 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([(row["action"], row["actor"]) for row in review_history[:2]],
                          [("log", raft_id), ("log", raft_id)])
         self.assertIn("Reviewed via token.", review_history[0]["note"])
-        self.call(owner, f"{api}/{attached['id']}", method="DELETE")
-        action(rotated, "context", status=401)
+        goal = self.action(raft_agent, "save-goal", {
+            "kind": "standing", "summary": "Review release health.", "project": "T",
+        })["ticket"]
+        self.assertEqual(action(rotated, "task", query={"id": goal})["task"]["key"], goal)
+        guidance = self.action(raft_agent, "field-guidance", query_string={"project": "T"})
+        self.assertEqual(action(rotated, "field-guidance")["prompts"], guidance["prompts"])
+        creation = {"title": "Check the handoff", "step": "Read the evidence."}
+        for project in ("ALT", "LAB"):
+            action(rotated, "create-task", payload={**creation, "project": project}, status=403)
+            action(rotated, "field-guidance", query={"project": project}, status=403)
+        action(rotated, "record-activity", payload={"id": other_ticket, "note": "Wrong actor."}, status=403)
+        action(rotated, "create-project", payload={}, status=403)
+        action(rotated, "advance-task", payload={
+            "id": ticket, "transition": "assign-human", "note": "Decision.", "on": manager_id,
+        }, status=403)
+        with patch("tasks_core.timestamp", return_value="2099-01-01T00:00:00Z"):
+            action(rotated, "create-task", payload=creation, status=401)
+        foreign = self.action(raft_agent, "save-goal", {
+            "kind": "standing", "summary": "Other project.", "project": "ALT",
+        })["ticket"]
+        action(rotated, "goal-outcome", query={"ticket": foreign}, status=404)
+        action(rotated, "create-task", payload={**creation, "origin_ticket": foreign}, status=404)
+        action(rotated, "set-goal-review-time", payload={"id": foreign, "time": "09:00"}, status=403)
+        self.assertEqual([item["ticket"] for item in action(rotated, "my-goals")["standing_goals"]], [goal])
+        self.call(owner, "/api/v1/projects/T/ticket-fields", method="PUT", json={"fields": [
+            {"key": "origin", "label": "Origin", "kind": "text", "prompt": "Record the request source."},
+        ]})
+        field = {"field": "origin", "method": "measured", "value": "Human request", "coverage": "complete",
+                 "basis": "Original request.", "url": "https://example.test/source"}
+        action(rotated, "set-ticket-field", payload={"id": foreign, **field}, status=403)
+        action(rotated, "configure-ticket-fields", payload={"project": "T", "fields": "[]"}, status=403)
+        linked_claim = self.call(owner, f"{api}/{attached['id']}/claim", method="POST").json
 
         def open_http(req, *, timeout):
             parts = urlsplit(req.full_url)
@@ -15410,7 +15440,7 @@ class TasksServiceTest(BackendTestCase):
 
         def cli(*args, stdin="", status=0):
             with patch("sys.stdin", StringIO(stdin)), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
-                code = tasks_main(["--url", ORIGIN + BASE, "--team-dri", standalone["id"], *args])
+                code = tasks_main(["--url", ORIGIN + BASE, "--team-dri", selected["id"], *args])
             output = out.getvalue() + err.getvalue()
             self.assertEqual(code, status, output)
             self.assertNotIn("tbea_", output)
@@ -15419,7 +15449,45 @@ class TasksServiceTest(BackendTestCase):
         with (TemporaryDirectory() as config, patch.dict(os.environ, {"XDG_CONFIG_HOME": config}, clear=True),
               patch("taskboard_client.direct.build_opener", return_value=Mock(open=open_http)),
               patch("taskboard_cli.shared.SharedBoard", side_effect=AssertionError("Unexpected Raft transport"))):
+            selected = attached
+            cli("login", "--claim-stdin", stdin=linked_claim["claim"] + "\n")
+            self.assertIn("unpark", cli("capabilities"))
+            self.assertIn("set-ticket-field", cli("capabilities"))
+            saved = json.loads(cli("set-ticket-field", ticket, field["field"], "--method", field["method"],
+                                   "--value", field["value"], "--coverage", field["coverage"],
+                                   "--basis", field["basis"], "--url", field["url"]))
+            repeated = self.action(raft_agent, "set-ticket-field", {"id": ticket, **field})
+            self.assertEqual(saved["event_id"], repeated["event_id"])
+            self.assertEqual(saved["field"], repeated["field"])
+            self.assertIn("T · Writing guidance", cli("field-guidance", "--project", "T"))
+            self.assertIn(goal, cli("show", goal))
+            cli("goal-review-time", goal, "--at", "09:00")
+            self.assertEqual(self.action(raft_agent, "my-goals")["review_times"][goal], "09:00")
+            schedule = json.loads(cli("save-goal-schedule", "--ticket", goal, "--action", "review", "--state", "active",
+                                      "--cadence", "daily", "--time-zone", "UTC", "--local-time", "10:00"))
+            outcome = json.loads(cli("goal-outcome", "--ticket", goal))
+            self.assertNotIn("linked_work", outcome)
+            self.assertIn(schedule["schedule_id"], [item["schedule_id"] for item in outcome["schedules"]])
+            cli("ticket-recurrence", goal, "move", "--schedule-id", schedule["schedule_id"],
+                "--next-at", "2099-01-01T10:00:00Z")
+            cli("add", creation["title"], "--step", creation["step"], "--dri", raft_id, "--by", other_id, status=1)
+            created = cli("add", creation["title"], "--step", creation["step"]).split()[2]
+            self.assertEqual(self.action(raft_agent, "task", query_string={"id": created})["task"]["dri"], raft_id)
+            cli("start", created, "Start work.", "--checklist-step", "Confirm owner.")
+            cli("log", created, "Owner confirmed.", "--checkpoint")
+            cli("park", created, "Recheck after lunch.", "--in-minutes", "15")
+            cli("unpark", created, "Continue.")
+            history = self.call(manager, f"/api/v1/tasks/{created}/activity").json["items"]
+            self.assertEqual([(item["action"], item["actor"]) for item in history],
+                             [(change, raft_id) for change in ("unpark", "park", "log", "start", "log", "add")])
+            self.call(owner, f"{api}/{attached['id']}", method="DELETE")
+            cli("add", "Revoked.", "--step", "No write.", status=1)
+            action(rotated, "context", status=401)
+            selected = standalone
             self.assertIn("Signed in as Team DRI", cli("login", "--claim-stdin", stdin=standalone["claim"] + "\n"))
+            self.assertNotIn("unpark", cli("capabilities"))
+            self.assertNotIn("set-ticket-field", cli("capabilities"))
+            cli("add", "Outside the standalone grant.", "--step", "No write.", status=1)
             context = cli("context")
             self.assertIn("Team DRI · Standalone Team DRI · T", context)
             self.assertIn(f"Actor ID · {standalone['principal']}", context)
@@ -15449,6 +15517,7 @@ class TasksServiceTest(BackendTestCase):
         private = enroll(name="Restricted Team DRI", ring1=True)
         restricted = exchange(private)
         self.assertEqual(action(restricted, "context")["project"], "T")
+        action(restricted, "create-task", payload=creation, status=403)
         pending = self.call(manager, f"{api}/{private['id']}/claim", method="POST").json
         self.call(manager, "/api/v1/projects/T/ring1", method="PUT", json={
             "principal": private["principal"], "allowed": False,

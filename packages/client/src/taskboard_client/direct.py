@@ -229,6 +229,7 @@ class TeamBoard(DirectBoard):
     """Send Team DRI actions with the selected board's enrollment session."""
 
     action_prefix = "/api/v1/external-agents/actions/"
+    project_transitions = False
     authentication_error = "Sign in with a fresh enrollment claim using `login --claim-stdin` for this Team DRI."
 
     def __init__(self, base, enrollment_id, *, opener=None):
@@ -278,6 +279,6 @@ class TeamBoard(DirectBoard):
         prefix, action = self.action_prefix, urlsplit(path).path
         if not action.startswith(prefix) or not re.fullmatch(r"[a-z][a-z0-9-]*", action.removeprefix(prefix)):
             raise ValueError("Use this Team DRI's signed action endpoint.")
-        if action == prefix + "advance-task" and body and body.keys() - TEAM_ADVANCE_FIELDS:
+        if not self.project_transitions and action == prefix + "advance-task" and body and body.keys() - TEAM_ADVANCE_FIELDS:
             raise ValueError("For Team DRI Start and Done, use a ticket, a note, and optional --details or --force-text.")
         return super().api(path, method, body)
