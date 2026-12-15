@@ -1245,6 +1245,58 @@ class RecurringFixtureTest(unittest.TestCase):
         self.assertEqual((tick(following), tick(following)), (1, 0))
         self.assertNotEqual(fixture.call(owner, path).json["task"]["event_id"], original)
 
+    def test_started_review_after_peer_handback(self):
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                self.review_after_peer_handback(resume)
+
+    def review_after_peer_handback(self, resume):
+        fixture = self.signed_board()
+        app = fixture.app(portal_reader=True)
+        owner, key = fixture.login(app, "Avery")
+        peer, recipient = fixture.login(app, "Blake")
+        with closing(fixture.connect()) as db, write(db):
+            tasks_projects.set_owner(db, "T", key, True)
+        with patch("tasks_core.timestamp", return_value=ZERO):
+            ticket = fixture.action(owner, "recurring-add", {
+                "project": "T", "key": "sample", "title": "Review sample", "step": "Read the sample.",
+                "cadence_hours": 4, "next_at": FOUR,
+            })["ticket"]
+        path = f"/api/v1/tasks/{ticket}"
+        start = {"id": ticket, "transition": "start", "note": "Read the sample."}
+        with patch("tasks_core.timestamp", return_value=FOUR):
+            fixture.action(owner, "recurring-tick", {"project": "T"})
+            original = fixture.call(owner, path).json["task"]["event_id"]
+            fixture.action(owner, "advance-task", start)
+            request = fixture.action(owner, "peer-ask", {
+                "id": ticket, "transition": "create", "recipient": recipient, "note": "Verify the sample.",
+                "force_delivery": True, "force_delivery_reason": "Deliver the fixture request.",
+            })["receipt"].split()[0]
+            fixture.action(peer, "advance-task", {**start, "id": request})
+            fixture.action(peer, "peer-ask", {"id": request, "transition": "result", "note": "Verified."})
+            result = {"change": "complete", "note": "Checked.", "review_ready_event_id": original}
+            fixture.call(owner, path + "/recurrence", method="POST", json=result, status=409)
+        with patch("tasks_core.timestamp", return_value=EIGHT):
+            self.assertEqual(fixture.action(owner, "recurring-tick", {"project": "T"})["issued"], 0)
+            fixture.action(owner, "peer-ask", {"id": request, "transition": "acknowledge", "note": "Accepted."})
+            ready = fixture.call(owner, path).json
+            self.assertEqual(ready["task"]["state"], "ready")
+            if resume:
+                fixture.action(owner, "advance-task", start)
+                self.assertIn("start", ready["transition_actions"])
+            else:
+                fixture.call(owner, path + "/recurrence", method="POST", json={"change": "complete", "note": "Checked."},
+                             status=409)
+                fixture.call(owner, path + "/recurrence", method="POST",
+                             json={**result, "review_ready_event_id": original + 1}, status=409)
+            for _ in range(2):
+                fixture.call(owner, path + "/recurrence", method="POST", json=result)
+            self.assertEqual(ready["recurrence"]["review_ready_event_id"], original)
+            self.assertEqual(fixture.call(owner, path).json["task"]["state"], "parked")
+        with patch("tasks_core.timestamp", return_value=TWELVE):
+            for count in (1, 0):
+                self.assertEqual(fixture.action(owner, "recurring-tick", {"project": "T"})["issued"], count)
+
     def test_started_review_survives_legacy_park_and_exact_retry(self):
         fixture = self.signed_board()
         app = fixture.app(portal_reader=True)

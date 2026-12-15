@@ -1378,7 +1378,10 @@ that ticket to Ready. An existing Ready or In progress ticket stays in its
 current state, and the scheduler records the skipped slot. Waiting and
 terminal tickets keep their status. A repeat tick leaves the due run unchanged.
 Use the signed completion command to record the outcome of a started Review.
-Park and ordinary reminders are unavailable while the Review is open. If an
+Park and ordinary reminders are unavailable while the Review is open.
+When a peer handback returns the ticket to Ready, the owner can start it
+again to continue the same Review or complete it directly with the original
+Review Ready event ID. The handback event ID cannot replace that ID. If an
 older version parked a started Review whose occurrence is still current, its
 owner can complete it without starting again. In signed CLI, read
 `review_ready_event_id` from `./tasks --shared recurring-show --ticket OPS-42`

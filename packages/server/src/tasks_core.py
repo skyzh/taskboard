@@ -2403,6 +2403,8 @@ def has_started_ticket_review(db, task):
 
 
 def can_resume_started_review(task):
+    if tasks_recurring.ready_after_peer_handback(task):
+        return True
     if task["state"] != "ready":
         return False
     action = task["current_action"]

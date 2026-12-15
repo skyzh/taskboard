@@ -143,10 +143,15 @@ def started_review_for_task(run, task):
             and run["ready_event_id"] < task["event_id"])
 
 
+def ready_after_peer_handback(task):
+    return (task["state"] == "ready" and task["current_action"] == "update"
+            and bool(json.loads(task["context"]).get("peer_ask_ticket")))
+
+
 def completable_review(run, task):
     if not started_review_for_task(run, task):
         return False
-    if task["state"] == "in_progress":
+    if task["state"] == "in_progress" or ready_after_peer_handback(task):
         return True
     if task["state"] == "parked":
         return task["current_action"] in ("park", "update")
