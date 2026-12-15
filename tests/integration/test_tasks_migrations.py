@@ -1162,6 +1162,12 @@ def replay_release_watch_migration(test, board, restart, engine):
     with engine.begin() as connection:
         test.assertEqual(connection.exec_driver_sql("SELECT goal_id, task_id FROM goal_outcome_work").all(),
                          [("native", 1)])
+        connection.exec_driver_sql("CREATE UNIQUE INDEX broken_watch ON github_release_watches(task_id)")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "github_release_watches"):
+            restart(schema_startup=policy)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX broken_watch")
         stamp(connection, "0021_unknown")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "recognized schema"):
