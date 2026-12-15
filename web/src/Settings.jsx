@@ -88,7 +88,7 @@ export default function Settings(props) {
 }
 
 function SettingsContent({
-  session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
+  blockerView, chooseBlockerView, session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
   revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
@@ -110,6 +110,12 @@ function SettingsContent({
     ['appearance', 'Appearance',
       <AppearanceSettings theme={theme} accent={accent} projects={projects}
         onProjectChange={value => navigateSection('appearance', value)} timeZonePreference={timeZonePreference} chooseTimeZone={chooseTimeZone}>
+        {canEdit && <label className="settings-preference">Blockers view
+          <select value={blockerView} onChange={event => chooseBlockerView(event.target.value)}>
+            <option value="impact">Impact map</option>
+            <option value="wait">Wait time</option>
+          </select>
+        </label>}
         <label className="settings-preference settings-welcome-banner">
           <input type="checkbox" checked={showWelcomeBanner}
             onChange={event => chooseWelcomeBanner(event.currentTarget.checked)} />

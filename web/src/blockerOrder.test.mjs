@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { elapsed, orderedBlockers } from './blockerOrder.js'
+import { blockerImpact, elapsed, movesOnDone, orderedBlockers } from './blockerOrder.js'
 
 test('attention prioritizes impact, then overdue reviews and current wait, with planned holds last', () => {
   const groups = [
@@ -19,4 +19,19 @@ test('duration sorts groups and tickets without mutating server order', () => {
   assert.deepEqual(ordered.map(group => group.tickets[0].wait_seconds), [5, 3])
   assert.equal(groups[1].tickets[0].wait_seconds, 1)
   assert.deepEqual([null, 0, 60, 3660, 90000].map(elapsed), ['Unknown', '0s', '1m', '1h 1m', '1d 1h'])
+})
+
+test('shared prerequisites affect one ticket without independently releasing it', () => {
+  const shared = { id: 'T-1', release_on_done: true, current_wait_seconds: 60 }
+  const direct = { id: 'T-2', release_on_done: true, last_activity_seconds: 90 }
+  const legacy = { id: 'T-3', current_wait_seconds: null }
+  const { prerequisites, range } = blockerImpact([
+    { blocker_id: 'T-4', tickets: [shared, direct, legacy] },
+    { blocker_id: 'T-5', tickets: [shared] },
+  ])
+  assert.equal(prerequisites.size, 3)
+  assert.equal(range, 90)
+  assert.equal(movesOnDone(shared, prerequisites), false)
+  assert.equal(movesOnDone(direct, prerequisites), true)
+  assert.equal(movesOnDone(legacy, prerequisites), false)
 })

@@ -24,3 +24,21 @@ export function elapsed(seconds) {
     ? [hours, minutes % 60, 'h', 'm'] : [Math.floor(hours / 24), hours % 24, 'd', 'h']
   return whole + unit + (rest ? ' ' + rest + subunit : '')
 }
+
+// Count each ticket once. An affected ticket need not become Ready on completion.
+export function blockerImpact(groups) {
+  const prerequisites = new Map()
+  let range = 0
+  for (const group of groups) {
+    for (const ticket of group.tickets) {
+      if (!prerequisites.has(ticket.id)) prerequisites.set(ticket.id, new Set())
+      prerequisites.get(ticket.id).add(group.blocker_id)
+      range = Math.max(range, ticket.current_wait_seconds ?? 0, ticket.last_activity_seconds ?? 0)
+    }
+  }
+  return { prerequisites, range }
+}
+
+export function movesOnDone(ticket, prerequisites) {
+  return ticket.release_on_done === true && prerequisites.get(ticket.id).size === 1
+}
