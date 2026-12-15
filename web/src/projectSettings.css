@@ -1,3 +1,7 @@
+.project-icon { margin-inline-end: .3rem; vertical-align: middle; object-fit: contain; }
+.project-settings-list li > div { min-inline-size: 0; max-inline-size: 100%; }
+.project-settings-list input[type="file"] { max-inline-size: 100%; min-inline-size: 0; }
+
 .project-settings-list {
   list-style: none;
   margin: .75rem 0;
@@ -32,3 +36,7 @@
 .project-lifecycle-dialog::backdrop { background: #0006; }
 .project-lifecycle-dialog h3 { margin: 0; }
 .project-lifecycle-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+@media (max-width: 26rem) {
+  .header-project .project-icon { width: .75rem; height: .75rem; margin-inline-end: .125rem; }
+}
