@@ -15,7 +15,7 @@ from uuid import uuid4
 import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_projects as projects
-from tasks_queries import REMINDER_DEFERRED, pacific_day
+from tasks_queries import REMINDER_DEFERRED, pacific_day, team_ask_scope
 import tasks_ring1 as ring1
 import tasks_storage
 import tasks_watch_delivery as watch_delivery
@@ -168,11 +168,12 @@ def remove_enrollment(db, value):
     db.execute("DELETE FROM browser_push_subscriptions WHERE enrollment = ?", (value,))
 
 
-def pending_attention(db, ticket, ask_id):
-    return db.execute("""
-        SELECT recipient, reason, intent FROM attention_requests WHERE id = ? AND task_id = ?
+def pending_attention(db, ticket, ask_id, project):
+    return db.execute(f"""
+        SELECT recipient, sender, reason, intent, raised_at FROM attention_requests AS ask
+        WHERE id = ? AND task_id = ? AND (recipient <> '' OR ({team_ask_scope("ask", "?")}))
         AND handled_at IS NULL AND canceled_at IS NULL AND remind_on IS NULL
-    """, (ask_id, ticket)).fetchone()
+    """, (ask_id, ticket, project)).fetchone()
 
 
 def is_current_decision(task, ask_id):
@@ -203,11 +204,18 @@ def watched_event(db, owner, ticket, event):
     """, (event, ticket, owner, owner, owner, owner, pacific_day(now), now)).fetchone()
 
 
-def direct_notification(db, kind, ticket, ask_id, task):
+def direct_notification(db, kind, ticket, ask_id, task, *, owner=None):
     if kind == "decision" and is_current_decision(task, ask_id):
         note = "" if activity_deletions.contains(db, ask_id) else task["note"]
         return task["waiting_on"], "question", note
-    if kind == "attention" and (ask := pending_attention(db, ticket, ask_id)) is not None:
+    project = projects.row_project(task)
+    if kind == "attention" and (ask := pending_attention(db, ticket, ask_id, project)) is not None:
+        if not projects.current_cue(db, project, ask["raised_at"]):
+            return None, None, None
+        if ask["recipient"] == "" and owner is not None:
+            if owner == ask["sender"] or ring1.dri_removed(db, project, owner):
+                return None, None, None
+            return owner, "question", ask["reason"]
         return ask["recipient"], ("fyi" if ask["intent"] == "fyi" else "question"), ask["reason"]
     return None, None, None
 
@@ -216,17 +224,12 @@ def pending_notification(db, kind, ticket, ask_id, owner, task):
     if task is None:
         return None, None, False
     project = projects.row_project(task)
-    if kind == "attention":
-        request = db.execute("SELECT raised_at FROM attention_requests WHERE id = ?", (ask_id,)).fetchone()
-        current = request is not None and projects.current_cue(db, project, request["raised_at"])
-    else:
-        current = projects.current_cue(db, project, None, event=ask_id)
-    if not current:
+    if kind != "attention" and not projects.current_cue(db, project, None, event=ask_id):
         return None, None, False
     if kind == "watched":
         event = watched_event(db, owner, ticket, ask_id)
         return ("watched", event["note"], event["goal_completion"]) if event is not None else (None, None, False)
-    recipient, category, content = direct_notification(db, kind, ticket, ask_id, task)
+    recipient, category, content = direct_notification(db, kind, ticket, ask_id, task, owner=owner)
     return (category, content, False) if recipient == owner else (None, None, False)
 
 
@@ -392,12 +395,19 @@ class Delivery:
                 """, (ticket, ask_id, expires_at)).fetchall()
             else:
                 recipient, category, _ = direct_notification(db, kind, ticket, ask_id, task)
-                if not recipient:
+                if recipient is None:
                     return
-                rows = db.execute("""
-                    SELECT * FROM browser_push_subscriptions WHERE recipient = ?
-                    AND (expires_at IS NULL OR expires_at > ?)
-                """, (recipient, expires_at)).fetchall()
+                # A scoped Team request has an empty recipient. Recheck each human
+                # at receipt claim and display, including project access and sender.
+                if kind == "attention" and recipient == "":
+                    rows = db.execute("""
+                        SELECT * FROM browser_push_subscriptions WHERE expires_at IS NULL OR expires_at > ?
+                    """, (expires_at,)).fetchall()
+                else:
+                    rows = db.execute("""
+                        SELECT * FROM browser_push_subscriptions WHERE recipient = ?
+                        AND (expires_at IS NULL OR expires_at > ?)
+                    """, (recipient, expires_at)).fetchall()
             for row in rows:
                 if categories(row)[category]:
                     self.deliver_subscription(db, row, kind, ticket, ask_id)

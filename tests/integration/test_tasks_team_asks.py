@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import test_tasks_service as service
 from tasks_browser_push import Configuration
@@ -112,7 +112,11 @@ class TeamAsksTest(service.BackendTestCase):
             ask = self.send(ticket, {
                 "kind": "ask", "audience": "team", "reason": "What did you check?", "request_key": "sample-checks",
             })
-            push.assert_not_called()
+            task_id = question["task_id"]
+            self.assertEqual(push.call_args_list, [
+                call("attention", task_id, question["id"]), call("attention", task_id, ask["id"]),
+            ])
+            push.reset_mock()
             person = self.send(ticket, {
                 "kind": "attention", "recipient": self.human_id, "reason": "Which personal sample?",
                 "options": ["Small", "Large"], "selection_mode": "single", "request_key": "personal-sample",

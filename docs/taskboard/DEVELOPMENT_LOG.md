@@ -83,6 +83,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 15, 18:00–24:00 UTC · Team Ask alerts.** After the server update, browsers with Questions enabled also receive [Team requests](INTERFACE-PARITY.md#read-and-answer-team-asks). Check the existing Questions preference and open an alert on a test ticket to verify the request link. No settings migration is needed.
+
 - **December 15, 00:00–06:00 UTC · SQLite portal validation.** After updating the release tools, operators of revision-socket slots without server TOML can [check the existing ledger](operators/DATABASE-MIGRATIONS.md#check-a-sqlite-portal-reader-without-server-toml) with the slot interpreter. Verify the recorded revision before any separately approved upgrade. Startup and reporting settings stay unchanged.
 
 - **December 15, 00:00–06:00 UTC · Explicit fallback.** Operators can [rehearse selection of a running predecessor](../../tools/release/README.md#rehearse-an-explicit-fallback-on-sqlite-0020) on disposable SQLite 0020 data. Verified that writes and watches survive selection and that partial failures report the observed routing. Review worker reconciliation before any live use. Ordinary rotation and startup are unchanged.
