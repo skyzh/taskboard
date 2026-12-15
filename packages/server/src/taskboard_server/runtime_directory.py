@@ -195,10 +195,28 @@ def _ownership(transfer, server, enrollments, slot):
         yield start <= slot < end
 
 
-def _plan(root, server, enrolled, sender, transfer, slot):
+class _OrdinaryPlanError(DirectoryError):
+    """Neither host may consume a minute under a mismatched ordinary plan."""
+
+
+def _plan(root, server, enrolled, sender, transfer, slot, installation):
     # Only an explicit operator plan can delegate the ordinary feeds to the sender.
     with os.fdopen(_private_file(root / f"{server}.json"), encoding="utf-8") as source:
         plan = json.load(source)
+    if isinstance(plan, dict) and "ordinary" in plan:
+        try:
+            if set(plan) != {"ordinary", "installation", "assignment", "release_lock"}:
+                raise ValueError
+            stock = runtime.configuration({"TASKS_RUNTIME_ENROLLMENTS": json.dumps(plan["ordinary"])})
+            paths = tuple(Path(plan[key]) for key in ("assignment", "release_lock"))
+            if (not stock or stock != enrolled or sum(map(len, stock.values())) != len(plan["ordinary"])
+                    or plan["installation"] != installation or not all(path.is_absolute() for path in paths)
+                    or paths[0] == paths[1] or (sender and tuple(transfer or ()) != paths)):
+                raise ValueError
+        except (TypeError, ValueError):
+            raise _OrdinaryPlanError("Incompatible ordinary Stats plan") from None
+        # All pairs are ordinary. No pilot assignment can add or expire a feed.
+        return stock, {}, None
     if not isinstance(plan, dict) or set(plan) != {"stock", "pilot", "assignment", "release_lock"}:
         raise DirectoryError("Invalid Stats plan")
     stock, pilot = (runtime.configuration({"TASKS_RUNTIME_ENROLLMENTS": json.dumps(plan[key])})
@@ -236,7 +254,9 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
         raise DirectoryError("Sender requires persistent scan state")
     if root is not None:
         try:
-            stock, pilot, admission = _plan(root, server, enrollments, sender, transfer, slot)
+            stock, pilot, admission = _plan(root, server, enrollments, sender, transfer, slot, installation)
+        except _OrdinaryPlanError:
+            raise
         except (OSError, TypeError, ValueError):
             if sender:
                 raise DirectoryError("Missing or incompatible shared Stats plan") from None

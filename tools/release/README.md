@@ -993,6 +993,30 @@ Preserve `directory-scans.sqlite` across releases. Drain older binaries
 before switching. They ignore claims, so restart them only in an unclaimed
 minute on rollback.
 
+### Transfer ordinary Stats without a pilot
+
+For an approved SQLite handoff, drain the current collector. In the private
+scan directory, install a mode 0600 `<server-uuid>.json` with exactly these
+four fields:
+
+- `ordinary` is the full nonempty array from `TASKS_RUNTIME_ENROLLMENTS`,
+  with each project and agent pair listed once.
+- `installation` is the fixed `TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID`.
+- `assignment` and `release_lock` are distinct absolute paths matching the
+  sender's two transfer arguments in order. Keep the assignment empty
+  (`{}`). Ordinary feeds never consult a pilot window.
+
+Both hosts must have the same enrollments, installation and roster.
+Start only the chosen collector. Verify one claim, one directory read and
+one row per expected pair in the first full minute. Compare the signed
+project and All views with their permitted rosters. All ordinary rows share
+one transaction. If coverage drops or a write fails, drain the sender,
+restore the prior plan (or remove the opt-in file if absent before) and
+resume the previous timer with its original settings at the next unclaimed
+minute. Preserve the claims database. Never backfill a failed slot.
+
+### Add a bounded pilot
+
 To authorize a combined scan, place a private mode 0600 JSON file named
 `<server-uuid>.json` in that directory. Its four fields are:
 
