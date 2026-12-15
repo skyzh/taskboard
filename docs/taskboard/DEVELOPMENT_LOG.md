@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 15, 00:00–06:00 UTC · Reports.** Switch from Ongoing to Tasks inside Reports. The personal Needs you list now disappears there. Open a ticket to answer its own question, then return to Ongoing to see remaining requests.
+
 ### Independent notification worker during fallback
 
 - **December 15, 00:00–06:00 UTC · Fallback verification.** The [disposable fallback rehearsal](../../tools/release/README.md#rehearse-an-explicit-fallback-on-sqlite-0020) now requires a private plan for the running notification worker. It checks the worker’s own release, process, scope roster and journal locks before and after web selection. A stale worker snapshot during failed publication leaves recovery partial. The roster digest and freshness limits need separate operator approval before live use. Ordinary deployment is unchanged.
