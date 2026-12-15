@@ -897,7 +897,8 @@ def human_request_context(db, task, actor, key):
     if task["priority"] != "normal" or manual_priority(db, number):
         return request
     earlier = db.execute(f"""SELECT id FROM events WHERE task_id = ?
-              AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ? AND action = 'reopen'), 0)
+              AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ? AND action = 'transfer'
+                                 AND json_extract(context, '$.ownership_action') = 'reopen'), 0)
               AND json_extract(context, '$.human_request.recorded') IS NOT NULL
               AND {activity_deletions.visible_sql(db)} ORDER BY id LIMIT 2""", (number, number)).fetchall()
     if len(earlier) == 1:

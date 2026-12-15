@@ -99,3 +99,15 @@ class RepeatRequestsTest(fixtures.BackendTestCase):
         self.log(self.session)
         self.log(self.raft)
         self.assertEqual(self.current()["priority"], "normal")
+
+    def test_reopen_requires_two_new_requests(self):
+        self.log(self.session)
+        self.action(self.owner, "close-task", {"id": self.ticket, "reason": "Export canceled."})
+        self.action(self.owner, "change-ownership", {
+            "id": self.ticket, "action": "reopen", "reason": "Resume the export.",
+        })
+        self.log(self.session)
+        self.log(self.raft)
+        self.assertEqual(self.current()["priority"], "normal")
+        self.log("session:later")
+        self.assertEqual(self.current()["priority"], "high")
