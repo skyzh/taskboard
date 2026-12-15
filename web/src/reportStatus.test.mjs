@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activitySlots, advanceProgress, groupTimelineWaits, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { activitySlots, advanceProgress, groupTimelineRows, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 const now = Date.parse('2026-12-13T07:00:00Z')
 const at = minutes => new Date(now + minutes * 60000).toISOString()
@@ -164,11 +164,10 @@ test('only fresh untimed waits beyond the oldest three need expansion', () => {
     const tasks = waits.slice(0, count)
     const filtered = visibleTimeline(timeline([...tasks, timed, stale], [], {}, now), now,
       { history: true, stale: true, owners: [] })
-    const group = groupTimelineWaits(filtered, false)
-    assert.equal(group.extra, Math.max(0, count - 3))
+    const group = groupTimelineRows(filtered, false)
     assert.equal(group.waits.length, count)
     assert.deepEqual(group.rows.map(row => row.item), [...tasks.reverse().slice(0, 3), timed, stale])
-    assert.equal(groupTimelineWaits(filtered, true).rows, filtered)
+    assert.equal(groupTimelineRows(filtered, true).rows, filtered)
   }
 })
 
@@ -213,19 +212,17 @@ test('Up next keeps waits in one list even with visible prerequisites', () => {
     key: 'T-' + (3 + i), state: 'waiting', waiting_since: at(-5 + i), dri: 'Sam',
     wait_trigger: { kind: 'done' }, blockers: { tickets: [parents[i % 2]] },
   }))
-  waits[0].context = { review_after: at(25) }
   const rows = timeline([...parents, ...waits], [], {}, now)
-  assert.equal(rows.find(row => row.item === waits[0]).recheckAt, at(25))
   const scheduled = timeline([...parents, ...waits], [], { recurring: [
     { ticket: 'T-1', state: 'active', next_at: at(25) },
   ] }, now)
-  assert.equal(groupTimelineWaits(scheduled, false).waits.length, 2)
+  assert.equal(groupTimelineRows(scheduled, false).waits.length, 2)
   assert.equal(scheduled.find(row => row.item === waits[0]).recheckAt, undefined)
-  assert.deepEqual(groupTimelineWaits(rows, false).waits.map(row => row.item), waits)
-  assert.equal(groupTimelineWaits(rows, false).rows.length, 5)
-  assert.equal(groupTimelineWaits(rows, true).rows.length, 6)
+  assert.deepEqual(groupTimelineRows(rows, false).waits.map(row => row.item), waits)
+  assert.equal(groupTimelineRows(rows, false).rows.length, 5)
+  assert.equal(groupTimelineRows(rows, true).rows.length, 6)
   const filtered = visibleTimeline(rows, now, { owners: ['Sam'] })
-  assert.deepEqual(groupTimelineWaits(filtered, true).rows.map(row => row.item), waits)
+  assert.deepEqual(groupTimelineRows(filtered, true).rows.map(row => row.item), waits)
 })
 
 test('due first and recurring reviews stay at Now with Ready and keep their original dates', () => {
@@ -250,4 +247,27 @@ test('Ongoing cycles only the latest five minutes in chronological groups of thr
   assert.deepEqual([0, 1, 2, 3].map(page), [[5, 6, 7], [2, 3, 4], [1, 2, 3], [5, 6, 7]])
   assert.deepEqual(activitySlots(marks.slice(0, 3), now, 1), marks.slice(1, 3))
   assert.deepEqual(activitySlots(marks, now + 300_001, 0), [])
+})
+
+test('Ready and Up next each preview three after filtering, leaving due reviews visible', () => {
+  const goals = [{ state: 'open', first_review_at: at(-60) }]
+  const waiting = Array.from({ length: 5 }, (_, id) => ({ state: 'waiting', waiting_since: at(-id) }))
+  for (const count of [0, 1, 3, 4, 12]) {
+    const ready = Array.from({ length: count }, (_, id) => ({
+      key: 'T-' + id, state: 'ready', dri: id % 2 ? 'Sam' : 'Avery', at: at(-id),
+    }))
+    const all = timeline([...ready, ...waiting, { state: 'in_progress', at: at(-1) }], goals, {}, now)
+    for (const showReady of [false, true]) for (const showWaits of [false, true]) {
+      const group = groupTimelineRows(all, showWaits, showReady)
+      assert.deepEqual(group.ready.map(r => r.item), ready)
+      assert.deepEqual(group.rows.filter(r => r.item.state === 'ready').map(r => r.item),
+        showReady ? ready : ready.slice(0, 3))
+      assert.equal(group.rows.filter(r => r.waitStart != null).length, showWaits ? 5 : 3)
+      assert.equal(group.rows.filter(r => r.dueReview).length, 1)
+      assert.equal(group.rows[0].item.state, 'in_progress')
+    }
+    const own = visibleTimeline(all, now, { owners: ['Sam'] })
+    assert.deepEqual(groupTimelineRows(own, false, false).rows.map(r => r.item),
+      ready.filter(t => t.dri === 'Sam').slice(0, 3))
+  }
 })

@@ -12,7 +12,7 @@ import { ActivityMark, Assignee, profileName, ResourceStatus, Status, TaskLink, 
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { scheduleCadence } from './Schedules.jsx'
 import { formatCalendarDate, useTimeZone } from './timeZone.js'
-import { activitySlots, advanceProgress, groupTimelineWaits, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { activitySlots, advanceProgress, groupTimelineRows, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 function useFreshProgress(report) {
   const latest = useRef(advanceProgress(null, report))
@@ -104,7 +104,7 @@ function TimelineRow({ row, project, now }) {
       : item.ticket ? goalTicketHref(item.ticket, project) : goalsHref(project, item.goal_id)
   const owner = history ? { dri: item.actor, dri_profile: item.actor_profile }
     : task ? item : { key: item.ticket, dri: item.owner, dri_profile: item.owner_profile }
-  return <li className="timeline-row" data-state={task ? item.state : kind} data-wait={waiting && !row.staleWait || undefined}>
+  return <li className="timeline-row" data-ticket-key={task ? item.key : undefined} data-state={task ? item.state : kind} data-wait={waiting && !row.staleWait || undefined}>
     {active || ready
       ? <span className="activity-mark timeline-dot" role="img" aria-label={active ? 'In progress' : 'Ready'} />
       : <ActivityMark event={{ action, label }} />}
@@ -207,17 +207,23 @@ class TimelineList extends React.Component {
     const focus = document.activeElement
     const rect = list.contains(focus) && focus.getBoundingClientRect()
     const visible = rect && rect.bottom > visibleTop() && rect.top < window.innerHeight
+    const key = list.contains(focus) && focus.closest('[data-ticket-key]')?.dataset.ticketKey
+    const hidden = key && Array.from(this.props.hidden).find(row => row.item.key === key)
     return {
+      hiddenGroup: hidden && hidden.item.state,
       positions: rowPositions(list), focus: visible ? focus : null,
-      waitToggle: list.contains(focus) && focus.matches('.timeline-waits button'),
+      toggle: list.contains(focus) && focus.dataset.timelineGroup,
     }
   }
 
-  componentDidUpdate(previous, _state, { positions, focus, waitToggle }) {
+  componentDidUpdate(previous, _state, { positions, focus, toggle, hiddenGroup }) {
+    // A state change can put the focused link beyond another group's preview.
+    if (hiddenGroup) this.list.current.querySelector(`[data-timeline-group=${hiddenGroup}]`).focus()
     // When a refresh removes the disclosure, keep the keyboard at the group.
-    if (waitToggle && !this.list.current.querySelector('.timeline-waits button')) {
+    if (toggle && !this.list.current.querySelector(`[data-timeline-group=${toggle}]`)) {
       const list = this.list.current
-      const target = list.querySelector('[data-wait]:not([inert]) .task-row-heading a') || list.querySelector('#timeline-now')
+      const group = toggle === 'ready' ? '[data-state=ready]' : '[data-wait]'
+      const target = list.querySelector(group + ':not([inert]) .task-row-heading a') || list.querySelector('#timeline-now')
       target.focus()
     }
     // A status message or a changing preview above the list must not evict
@@ -324,9 +330,10 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   }
   const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
   const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data, now, pair.history?.items)
-  const [expanded, setExpanded] = useState(false)
+  const [waitsExpanded, setWaitsExpanded] = useState(false)
+  const [readyExpanded, setReadyExpanded] = useState(false)
   const filtered = visibleTimeline(allRows, now, filters)
-  const { rows, waits, extra } = groupTimelineWaits(filtered, expanded)
+  const { rows, waits, ready, hidden } = groupTimelineRows(filtered, waitsExpanded, readyExpanded)
   useLayoutEffect(() => {
     if (trace) recordRows()
   })
@@ -351,19 +358,22 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     </li>)
   }
   // Keep each ticket at the same list depth so a resolved wait keeps its focused link.
-  if (extra) {
-    const first = rows.indexOf(waits[0])
-    const label = <>Up next · {waits.length}</>
-    entries.splice(first, 0, <li key="waiting" className="timeline-waits">
+  // Insert from the last group backwards so indices still refer to the rows.
+  function insertGroup(id, label, group, expanded, setExpanded) {
+    const extra = group.length - 3
+    if (extra <= 0) return
+    entries.splice(rows.indexOf(group[0]), 0, <li key={id} className="timeline-waits">
       <h2>
-        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+        <button type="button" data-timeline-group={id} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
           <ChevronRight aria-hidden="true" />
-          <span>{label}</span>
+          <span>{label} · {group.length}</span>
           <span className="wait-action">{expanded ? 'Collapse' : `Expand · ${extra} more`}</span>
         </button>
       </h2>
     </li>)
   }
+  insertGroup('waiting', 'Up next', waits, waitsExpanded, setWaitsExpanded)
+  insertGroup('ready', 'Ready', ready, readyExpanded, setReadyExpanded)
   entries.splice(pivot < 0 ? rows.length : pivot, 0,
     <li key="now" className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>)
   return <section ref={section} className="reports ongoing" aria-labelledby="reports">
@@ -375,7 +385,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     <ResourceStatus resource={history} label="outcomes" />
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
     <ActivityRotation enabled={rows.some(row => row.item.activity_marks?.length > 3)}>
-      {rows.length > 0 && <TimelineList hasWork={hasWork} historyKeys={historyKeys} onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
+      {rows.length > 0 && <TimelineList hidden={hidden} hasWork={hasWork} historyKeys={historyKeys} onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
     </ActivityRotation>
   </section>
 }

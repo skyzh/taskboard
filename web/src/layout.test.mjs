@@ -332,12 +332,16 @@ test('Ongoing links the visible blocker without exposing a restricted prerequisi
   assert.doesNotMatch(markup, /LAB-11/)
 })
 
-test('Ongoing only labels waits that need a disclosure', () => {
+test('Ongoing only labels Ready and Up next when they need independent disclosures', () => {
   const at = new Date(Date.now() - 60_000).toISOString()
   for (const count of [0, 1, 2, 3, 4, 5]) {
     const items = Array.from({ length: count }, (_, id) => ({
       id, key: `T-${id + 1}`, title: `Wait ${id}`, dri: 'Sam', state: 'waiting', at, waiting_since: at,
     }))
+    const readyCount = 5 - count
+    for (let i = 0; i < readyCount; i++) {
+      items.push({ id: i + 20, key: 'T-' + (i + 20), title: 'Ready item', dri: 'Sam', state: 'ready', at })
+    }
     const markup = render('#reports?view=home', {
       readResource(path) {
         if (path === '/session') return { data: { actor: { kind: 'portal' } } }
@@ -346,7 +350,10 @@ test('Ongoing only labels waits that need a disclosure', () => {
       },
       readPages: path => path === '/tasks' ? { data: { items } } : {},
     })
-    assert.equal(markup.includes('timeline-waits'), count > 3)
+    assert.equal(markup.includes('data-timeline-group="waiting"'), count > 3)
+    assert.equal(markup.includes('data-timeline-group="ready"'), readyCount > 3)
+    assert.equal((markup.match(/data-state="ready"/g) || []).length, Math.min(readyCount, 3))
+    if (readyCount > 3) assert.ok(markup.includes(`Expand · ${readyCount - 3} more`))
     assert.equal((markup.match(/data-wait="true"/g) || []).length, Math.min(count, 3))
     if (count > 3) assert.ok(markup.includes(`Expand · ${count - 3} more`))
   }

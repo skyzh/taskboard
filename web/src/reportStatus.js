@@ -17,7 +17,6 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
   const runs = [...(schedules?.recurring || []), ...(schedules?.project_maintenance || []), schedules?.maintenance?.schedule]
     .filter(schedule => schedule?.state === 'active' && Number.isFinite(Date.parse(schedule.next_at)))
   const nextRuns = new Map(runs.filter(run => run.ticket).map(run => [run.ticket, run]))
-  const activeKeys = new Set(tasks.filter(task => task.state === 'ready' || task.state === 'in_progress').map(task => task.key))
   const parked = new Set()
   for (const task of tasks) {
     if (task.state === 'in_progress') {
@@ -38,11 +37,10 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
         parked.add(run)
         continue
       }
-      const parent = completionParent(task)
-      if (task.state === 'waiting' && (!timed || (parent && activeKeys.has(parent)))) {
+      if (task.state === 'waiting' && !timed) {
         const start = Date.parse(task.waiting_since)
         rows.push({ ...timedRow(task, 'task', 'Waiting', task.waiting_since), time: now,
-          recheckAt: timed ? at : undefined, waitStart: Number.isFinite(start) ? start : Infinity })
+          waitStart: Number.isFinite(start) ? start : Infinity })
       } else {
         const label = task.state === 'waiting' ? 'Recheck' : completionParent(task) ? 'Review after done' : timed ? 'Recheck once'
           : task.context?.readiness ? 'On change' : schedules ? 'No recheck' : 'Schedule unknown'
@@ -119,13 +117,15 @@ export function visibleTimeline(rows, now, { history, stale, owners }) {
   return visible.concat(tail)
 }
 
-export function groupTimelineWaits(filtered, expanded) {
+export function groupTimelineRows(filtered, waitsExpanded, readyExpanded) {
   const waits = filtered.filter(row => row.waitStart != null && !row.staleWait)
-  const preview = waits.slice(0, 3)
-  const extra = waits.length - preview.length
-  const rows = expanded || !extra ? filtered
-    : filtered.filter(row => row.waitStart == null || row.staleWait || preview.includes(row))
-  return { rows, waits, extra }
+  const ready = filtered.filter(row => row.kind === 'task' && row.item.state === 'ready')
+  const hidden = new Set([
+    ...(!waitsExpanded ? waits.slice(3) : []),
+    ...(!readyExpanded ? ready.slice(3) : []),
+  ])
+  const rows = hidden.size ? filtered.filter(row => !hidden.has(row)) : filtered
+  return { rows, waits, ready, hidden }
 }
 
 // Progress IDs are ledger event IDs. A late response or temporarily missing
