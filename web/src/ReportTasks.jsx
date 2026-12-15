@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createOngoingTrace } from './ongoingTrace.js'
-import { queryPath, useLoadedPages, useResource } from './data.js'
+import { queryPath, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
 import { ChevronRight, Info } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
@@ -315,21 +315,17 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const section = useRef(null)
   const now = useReportNow()
   const scope = projectFilters(project)
-  const open = useLoadedPages('/tasks', { ...scope, exclude_goals: 'true', unfinished: 'true', include_activity_marks: 'recent' }, revision,
-    { loadAll: true, limit: 100, trace: trace?.tasks })
-  const goals = useResource(queryPath('/goals', scope), revision, { trace: trace?.goals })
-  const schedules = useResource(queryPath('/schedules', { ...scope, view: 'team' }), revision, { trace: trace?.schedules })
   const { timeZone } = useTimeZone()
-  const history = useLoadedPages('/outcomes', { ...scope, order: 'newest', time_zone: timeZone }, revision, { limit: 10, trace: trace?.outcomes })
-  // The two responses can arrive in either order. Never unmount a focused
-  // ticket between its removal from open work and its appearance in history.
-  const [pair, setPair] = useState(() => timelinePair(open.data, history.data))
-  const refreshing = (open.pending || history.pending) && open.data && history.data && pair.open && pair.history
-  if (!refreshing && (pair.open !== open.data || pair.history !== history.data)) {
-    setPair(timelinePair(open.data, history.data, pair))
+  const report = useResource(queryPath('/reports/ongoing', { ...scope, time_zone: timeZone }), revision,
+    { trace: trace?.report })
+  const { tasks, outcomes, goals, schedules } = report.data ?? {}
+  // Keep the focused link mounted when an open ticket becomes an outcome.
+  const [pair, setPair] = useState(() => timelinePair(tasks, outcomes))
+  if (pair.open !== tasks || pair.history !== outcomes) {
+    setPair(timelinePair(tasks, outcomes, pair))
   }
   const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
-  const allRows = timeline(pair.open?.items || [], goals.data?.items || [], schedules.data, now, pair.history?.items)
+  const allRows = timeline(pair.open?.items || [], goals?.items || [], schedules, now, pair.history?.items)
   const [waitsExpanded, setWaitsExpanded] = useState(false)
   const [readyExpanded, setReadyExpanded] = useState(false)
   const filtered = visibleTimeline(allRows, now, filters)
@@ -379,11 +375,8 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   return <section ref={section} className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
     <TimelineFilters rows={allRows} filters={filters} setFilters={setFilters} />
-    <ResourceStatus resource={open} label="open tasks" />
-    <ResourceStatus resource={goals} label="goals" />
-    <ResourceStatus resource={schedules} label="schedules" />
-    <ResourceStatus resource={history} label="outcomes" />
-    {open.data && goals.data && schedules.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
+    <ResourceStatus resource={report} label="ongoing work" />
+    {report.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
     <ActivityRotation enabled={rows.some(row => row.item.activity_marks?.length > 3)}>
       {rows.length > 0 && <TimelineList hidden={hidden} hasWork={hasWork} historyKeys={historyKeys} onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
     </ActivityRotation>
