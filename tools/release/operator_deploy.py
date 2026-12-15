@@ -299,6 +299,8 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
         return read_main_state(config, layout, checked_main, attempt=attempt)
     if activity_url is not None:
         return project_checked_main(config, layout, checked_main, activity_url, python, run, attempt=attempt)
+    if "notification_worker" in config and "release_observation_worker" in config:
+        raise ValueError("Choose managed worker restart or independent worker observation.")
     slot_options = {}
     if report is not None:
         if (decision_answer or attempt or "slots" not in config or preflight is None

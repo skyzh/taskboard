@@ -444,10 +444,11 @@ result or activation journal to determine the active release.
 The normal `--newest-checked-main` timer can report release conditions to
 the serving board. First verify that `current/tasks` supports the local
 `release-observation` command, the operator uses the same store and
-`TASKS_PROJECT_EXTENSIONS` as the service, and the checked
-`notification_worker` is configured. Set `"release_observations": true`
-in the private operator configuration to enable it. Remove that key to
-stop reporting. The switch grants no release permission.
+`TASKS_PROJECT_EXTENSIONS` as the service, and the operator has one sender
+configuration. By default, `notification_worker` must match the serving
+commit and manifest. Reporting is off unless the private operator
+configuration sets `"release_observations": true`. The switch grants no
+release permission.
 
 Eligibility uses the selected protected push, including its required check
 run IDs. Containment covers only older commits in the selector's first-parent
@@ -459,6 +460,25 @@ Until those agree it keeps the pending observation in
 The timer retries deployment evidence without redeploying. An observation
 error logs the failing step and exception type and leaves the operator's
 release decision unchanged. There is no separate poller or historical replay.
+
+#### Verify an independently pinned sender on a disposable fixture
+
+Keep reporting off. The optional `release_observation_worker` setting
+selects a read-only verifier and cannot coexist with `notification_worker`,
+which restarts the service during a release. This setting does not enable
+reporting, start a sender or change enrollment.
+
+For a fixture, use an object with `plan` set to the absolute path of the
+[private sender plan](#rehearse-an-explicit-fallback-on-sqlite-0020) and
+`sha256` set to the full lowercase SHA-256 of those exact file bytes. Use
+the sender's own checked artifact and process identity. The verifier checks
+the service, process, release receipt, manifest, ledger, scope file and
+journal locks against the pin. All 17 board-wide scopes must report a
+successful tick strictly after the verified web deployment and within the
+plan's freshness limits. A missing file, changed identity or incomplete
+tick leaves the observation pending. The release identity in a successful
+observation still comes from the web release. The sender plan and roster
+stay private.
 
 ### Share the hosted GitHub REST allowance
 

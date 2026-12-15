@@ -11,7 +11,7 @@ import subprocess
 from notification_worker import _private_json, _roster
 from operator_deploy import checked_main_receipt
 from queue_provenance import SHA256
-from release_plan import file_hash, verify_manifest
+from release_plan import verify_manifest
 from tasks_release_info import release_info
 
 
@@ -93,7 +93,7 @@ def fresh_status(path, seconds):
     return data
 
 
-def worker_matches(config, layout, plan):
+def worker_matches(config, layout, plan, *, after=None):
     """Compare the same private plan before and after routing. Return no roster or paths."""
     if not plan or type(plan["max_scope_seconds"]) is not int or plan["max_scope_seconds"] <= 0:
         return False
@@ -104,7 +104,7 @@ def worker_matches(config, layout, plan):
     digest, commit = plan["manifest"], plan["commit"]
     python = config["slots"]["python"]
     scope_file = Path(plan["scope_config"])
-    settings = _private_json(scope_file)
+    settings = _private_json(scope_file, expected_sha256=plan["scope_sha256"])
     clients = {scope["client"] for scope in settings["scopes"] if scope["secret"] is None}
     if (not directory.is_absolute() or directory.resolve(strict=True) != directory
             or not SHA256.fullmatch(digest) or not identity_matches(plan, python, clients)):
@@ -122,7 +122,7 @@ def worker_matches(config, layout, plan):
     scopes, rows = settings["scopes"], status["scopes"]
     count = plan["enrolled"]
     if (not scope_file.is_absolute() or not Path(plan["status"]).is_absolute()
-            or file_hash(scope_file) != plan["scope_sha256"] or settings["board_wide"] is not True
+            or not SHA256.fullmatch(plan["scope_sha256"]) or settings["board_wide"] is not True
             or Path(settings["ledger"]).resolve(strict=True) != layout.database
             or status["pid"] != plan["pid"] or status["manifest"] != digest or status["commit"] != commit
             or not 0 < count == len(scopes) == status["enrolled"] == status["active"] == len(rows)
@@ -130,9 +130,10 @@ def worker_matches(config, layout, plan):
         return False
     now = datetime.now(timezone.utc)
     for row in rows:
+        observed = datetime.fromisoformat(row["observed_at"])
         if (row["scope"] != "board" or row["status"] not in {"idle", "awaiting_idle", "accepted", "already_accepted"}
-                or not 0 <= (now - datetime.fromisoformat(row["observed_at"])).total_seconds()
-                <= plan["max_scope_seconds"]):
+                or not 0 <= (now - observed).total_seconds() <= plan["max_scope_seconds"]
+                or (after is not None and observed <= after)):
             return False
     keys = {lock_key(scope["state"]) for scope in scopes}
     return len(keys) == count and keys <= held_locks(plan["pid"]) and identity_matches(plan, python, clients)
