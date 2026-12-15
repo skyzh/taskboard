@@ -2726,6 +2726,24 @@ def create_app(
             if project is None:
                 return
             require_visible_project(connection, project)
+            if command == "add" and (data.get("origin") is not None or actor["kind"] == "agent"):
+                field = next((item for item in ticket_fields.definitions(connection, project)
+                              if item["key"] == "origin" and item["kind"] == "choice"), None)
+                if data.get("origin") is not None:
+                    if field is None:
+                        raise RequestError("This project has no origin choice field.")
+                    try:
+                        args.origin_value = ticket_fields.validate_value(
+                            field, data["origin"], "declared", None, None, "Selected by the ticket creator.",
+                        )
+                    except ValueError as error:
+                        raise RequestError(str(error)) from error
+                elif field:
+                    pickup_guidance["origin_advisory"] = (
+                        f"{field['label']} is unset. {field['prompt']} "
+                        "Use set-ticket-field with field origin, method declared and a basis. "
+                        f"Choices: {', '.join(field['choices'])}."
+                    )
             if command == "add" and "origin_ticket" in data:
                 origin = text(data, "origin_ticket", maximum=32)
                 if "-" not in origin:
@@ -3156,7 +3174,7 @@ def create_app(
                 )
             except ValueError as error:
                 raise RequestError(str(error)) from error
-            if method != "unknown" and not links:
+            if method in ("measured", "estimated") and not links:
                 raise RequestError("Link the ticket-level evidence for this value.")
             prior = ticket_fields.saved_values(connection, number, project=project).get((key, field["kind"]))
             if (prior is not None and all(prior[name] == item for name, item in value.items())
@@ -5696,7 +5714,7 @@ def create_app(
     @app.post("/api/v1/tasks")
     def create_browser_ticket():
         actor = current_actor(write=True, required=True)
-        data = json_body({"project", "title", "brief", "step", "origin_ticket"}, writing=True)
+        data = json_body({"project", "title", "brief", "step", "origin", "origin_ticket"}, writing=True)
         if not project_writer_in_scope(actor, project_filter(data, use_default=True)):
             raise RequestError("You do not have permission to create tickets in this project.", 403)
         return create_owned_ticket(actor, data)

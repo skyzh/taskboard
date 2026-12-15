@@ -163,6 +163,7 @@ def arguments(argv=None):
     add.add_argument("--by", type=nonblank, help="Verify the signed-in creator.")
     add.add_argument("--brief", type=nonblank)
     add.add_argument("--step", required=True, type=nonblank, help="First step for the owner.")
+    add.add_argument("--origin", type=nonblank, help="Project origin choice from field-guidance.")
     add.add_argument("--origin-ticket", type=task_id, help="Explicit source ticket for a follow-up. Creates no wait.")
     add_link_flag(add)
 
@@ -514,7 +515,7 @@ def arguments(argv=None):
     ticket_field = commands.add_parser("set-ticket-field", help="Record a configured ticket field on the signed shared board.")
     ticket_field.add_argument("id", type=task_id, help="Ticket key.")
     ticket_field.add_argument("field", help="Configured field key from field-guidance.")
-    ticket_field.add_argument("--method", required=True, help="Measured, estimated, or unknown (lowercase).")
+    ticket_field.add_argument("--method", required=True, help="Measured, estimated, declared (choice fields), or unknown (lowercase).")
     ticket_field.add_argument("--basis", required=True, help="Source or estimation basis.")
     ticket_field.add_argument("--value", help="Typed value as text. Omit for unknown.")
     ticket_field.add_argument("--currency", help="Three-letter currency code for money.")

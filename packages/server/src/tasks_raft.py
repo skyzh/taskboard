@@ -447,6 +447,7 @@ _ACTIONS = {
         "title": "Short, actionable task title. Read field-guidance for the project’s wording and example.",
         "step": "First step for the owner.",
     }, {"brief": "Background and scope of the work.", "origin_ticket": "Optional originating ticket key.",
+        "origin": "Optional project origin choice from field-guidance. Independent of origin_ticket.",
         **_PROJECT, **_EVIDENCE, **_TEXT_OVERRIDE}),
     "knowledge-areas": _Action("GET", "List knowledge area indexes on the signed-in board.", optional=_PROJECT | {
         "tree": "Use true to include folder counts and paths with an unavailable index.",
@@ -696,7 +697,7 @@ _ACTIONS = {
     }),
     "set-ticket-field": _Action("POST", "Record a configured ticket field with ticket-linked evidence.", {
         **_TASK, "field": "A configured field key from field-guidance.",
-        "method": "measured, estimated, or unknown.", "basis": "Source or estimation basis.",
+        "method": "measured, estimated, declared (choice fields), or unknown.", "basis": "Source or estimation basis.",
     }, _EVIDENCE | {"value": "Typed value as text. Use whole seconds for duration.",
                     "currency": "Three-letter currency for money.", "coverage": "complete or partial."}),
     "set-rollout-status": _Action("POST", "Record or resolve a staged rollout on its release ticket.", {

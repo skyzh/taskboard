@@ -461,6 +461,8 @@ def shared_write(board, args, *, context):
     elif command == "add":
         action = "create-task"
         data.update(title=ledger.task_title(args.title), step=args.step, brief=args.brief, project=args.project)
+        if args.origin is not None:
+            data["origin"] = args.origin
         if args.origin_ticket is not None:
             data["origin_ticket"] = task_ref(args.origin_ticket)
     elif command in ("save-relationship", "remove-relationship"):
@@ -1497,7 +1499,11 @@ def run_shared_action(board, args, context, *, local_dri=None):
             lines.extend(("", "Project ticket fields"))
             for item in configured:
                 lines.extend((f"{item['label']} · {item['key']} · {item['kind']}", item["prompt"]))
-            lines.append("Use the signed set-ticket-field action with evidence and coverage.")
+                if choices := item.get("choices"):
+                    label = "Add with --origin" if item["key"] == "origin" else "Choices"
+                    lines.append(f"{label} · {', '.join(choices)}")
+            lines.append("Use the signed set-ticket-field action with a basis. "
+                         "Include evidence and coverage for measured or estimated values.")
         return "\n".join(lines)
     if command in {"wake-subscriptions", "wake-subscribe", "wake-unsubscribe"}:
         data = {"project": projects.prefix(args.project)} if args.project else {}
@@ -1725,6 +1731,8 @@ def run_shared_action(board, args, context, *, local_dri=None):
             output += f" · Deferred until {result['defer_until']}"
         if feedback := result.get("feedback"):
             output = "\n".join((output, *feedback_lines(feedback)))
+        if advisory := result.get("origin_advisory"):
+            output += f"\nAdvisory · {advisory}"
         if advisory := result.get("completion_link_advisory"):
             output += f"\nAdvisory · {advisory}"
         if command == PEER_ASK and (advisory := result.get("peer_review_advisory")):
