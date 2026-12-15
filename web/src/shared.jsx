@@ -98,7 +98,7 @@ export function pullActivityKind(event) {
   if ((!githubLog && event.action !== 'source-event') || context?.source_kind !== 'github') return null
   if (context.event_kind?.startsWith('review-')) return 'pull-review'
   const source = event.links?.[0]?.url
-  if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*\/?$/.test(source)) return null
+  if (!context.pull_source && !/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*\/?$/.test(source)) return null
   if (context.event_kind === 'opened') return 'pull-opened'
   if (context.event_kind === 'merged') return 'pull-merged'
   if (context.event_kind === 'closed' && context.pull_closed_without_merge === true) return 'pull-closed'
