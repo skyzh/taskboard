@@ -30,7 +30,7 @@ def process(pid):
     return (directory / "exe").resolve(strict=True), (directory / "cmdline").read_bytes().split(b"\0")
 
 
-def identity_matches(plan, python):
+def identity_matches(plan, python, clients):
     props = service(plan["unit"])
     pid = plan["pid"]
     if (type(pid) is not int or pid <= 0 or props["ActiveState"] != "active"
@@ -47,8 +47,18 @@ def identity_matches(plan, python):
         return False
     exe, args = process(pid)
     entry = Path(plan["directory"]) / "tasks_managed_ready.py"
-    expected = [entry, "run-service", "--config", plan["scope_config"], "--status", plan["status"]]
-    return exe == Path(python).resolve(strict=True) and args[1:8] == [b"-B", *map(os.fsencode, expected)]
+    expected = [python, "-B", entry, "run-service", "--config", plan["scope_config"], "--status", plan["status"]]
+    # /proc terminates each argument with NUL. Remove only the final separator.
+    if exe != Path(python).resolve(strict=True) or not args or args[-1] != b"":
+        return False
+    argv = args[:-1]
+    if clients:
+        if len(clients) != 1 or not argv or not re.fullmatch(rb"[1-9][0-9]{0,9}", argv[-1]):
+            return False
+        if not 3 <= int(argv[-1]) < 2**31:
+            return False
+        expected.extend(["--slot-credential", next(iter(clients)), argv[-1]])
+    return argv == list(map(os.fsencode, expected))
 
 
 def lock_table():
@@ -93,8 +103,11 @@ def worker_matches(config, layout, plan):
     directory = Path(plan["directory"])
     digest, commit = plan["manifest"], plan["commit"]
     python = config["slots"]["python"]
+    scope_file = Path(plan["scope_config"])
+    settings = _private_json(scope_file)
+    clients = {scope["client"] for scope in settings["scopes"] if scope["secret"] is None}
     if (not directory.is_absolute() or directory.resolve(strict=True) != directory
-            or not SHA256.fullmatch(digest) or not identity_matches(plan, python)):
+            or not SHA256.fullmatch(digest) or not identity_matches(plan, python, clients)):
         return False
     receipt = checked_main_receipt(config, commit)
     outcome = _private_json(receipt)
@@ -105,8 +118,6 @@ def worker_matches(config, layout, plan):
             or metadata["commit"] != commit
             or metadata["deployed_at"] != outcome["at"]):
         return False
-    scope_file = Path(plan["scope_config"])
-    settings = _private_json(scope_file)
     status = fresh_status(Path(plan["status"]), plan["max_status_seconds"])
     scopes, rows = settings["scopes"], status["scopes"]
     count = plan["enrolled"]
@@ -124,4 +135,4 @@ def worker_matches(config, layout, plan):
                 <= plan["max_scope_seconds"]):
             return False
     keys = {lock_key(scope["state"]) for scope in scopes}
-    return len(keys) == count and keys <= held_locks(plan["pid"]) and identity_matches(plan, python)
+    return len(keys) == count and keys <= held_locks(plan["pid"]) and identity_matches(plan, python, clients)

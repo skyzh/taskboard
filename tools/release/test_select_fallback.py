@@ -298,7 +298,7 @@ class FallbackTest(TestCase):
             state.with_suffix(".lock").touch()
             major, minor, inode = worker.lock_key(state)
             self.locks.append(f"{number}: FLOCK ADVISORY WRITE 99 {major:x}:{minor:x}:{inode} 0 EOF")
-            scopes.append(dict(recipient=recipient, state=str(state)))
+            scopes.append(dict(recipient=recipient, state=str(state), client="fixture-client", secret="fixture-file"))
             rows.append(dict(recipient=recipient, scope="board", status="idle" if number < 15 else "awaiting_idle",
                              observed_at=datetime.now(timezone.utc).isoformat()))
         self.scopes = root / "scopes"
@@ -317,9 +317,9 @@ class FallbackTest(TestCase):
                           InvocationID="1" * 32, NeedDaemonReload="no",
                           ExecStart=f"{{ argv[]=python operator --notification-worker-pin {directory} {digest} {commit} ; }}")
         self.enterContext(patch.object(worker, "service", return_value=self.props))
-        command = ["python", "-B", script, "run-service", "--config", self.scopes, "--status", self.status]
+        command = [self.case.settings["python"], "-B", script, "run-service", "--config", self.scopes, "--status", self.status]
         self.process = self.enterContext(patch.object(worker, "process", return_value=(
-            Path(self.case.settings["python"]).resolve(), list(map(os.fsencode, command)))))
+            Path(self.case.settings["python"]).resolve(), [*map(os.fsencode, command), b""])))
         self.enterContext(patch.object(worker, "lock_table", side_effect=lambda: "\n".join(self.locks)))
 
     def test_third_pin_unchanged_and_checked_under_both_locks(self):
@@ -458,3 +458,47 @@ class FallbackTest(TestCase):
         self.locks.append(held.replace(": FLOCK", ": -> FLOCK"))
         self.assertIs(self.invoke()["observed"]["worker"], False)
         self.unchanged()
+
+    def test_overriding_worker_arguments_block_selection(self):
+        exe, command = self.process.return_value
+        extra = [b"--config", b"/private/override", b"--status", b"/private/alternate"]
+        self.process.return_value = exe, command[:-1] + extra + [b""]
+        result = self.invoke()
+        self.assertIs(result["observed"]["worker"], False)
+        self.assertNotIn("/private/override", json.dumps(result))
+        self.unchanged()
+
+    def test_only_the_configured_slot_credential_suffix_is_allowed(self):
+        exe, command = self.process.return_value
+        suffix = [b"--slot-credential", b"fixture-client", b"9"]
+        python = self.case.settings["python"]
+        for extra in ([b""], [b"--shared-stats"], [b"--status", b"other"], suffix):
+            self.process.return_value = exe, command[:-1] + extra + [b""]
+            self.assertFalse(worker.identity_matches(self.plan, python, set()))
+        scopes = json.loads(self.scopes.read_text())
+        scopes["scopes"][0]["secret"] = None
+        write_json(self.scopes, scopes)
+        write_json(self.plan_path, {**self.plan, "scope_sha256": file_hash(self.scopes)})
+        for extra in ([], suffix[:-1], suffix * 2, suffix + [b"--config", b"other"],
+                      [suffix[0], b"other", b"9"], *[suffix[:-1] + [fd] for fd in (b"2", b"03", b"2147483648", b"x")]):
+            self.process.return_value = exe, command[:-1] + extra + [b""]
+            self.assertFalse(worker.identity_matches(self.plan, python, {"fixture-client"}))
+        self.process.return_value = exe, command[:-1] + suffix + [b""]
+        result = self.invoke("selected")
+        self.assertNotIn("fixture-client", json.dumps(result))
+
+    def test_worker_override_during_failed_publication_reports_partial(self):
+        def interrupt(*args):
+            exe, command = self.process.return_value
+            self.process.return_value = exe, command[:-1] + [b"--status", b"private-override", b""]
+            raise OSError("publication failed")
+
+        with patch.object(action, "save_running_release", side_effect=interrupt):
+            result = self.invoke("partial")
+        self.assertNotIn("private-override", json.dumps(result))
+        state = result["observed"]
+        self.assertIs(state["worker"], False)
+        self.assertEqual(state["selector"], 4397)
+        self.assertEqual(state["current"], str(self.fallback))
+        self.assertEqual(state["metadata"]["manifest"], self.source.name)
+        self.assertTrue(state["health"] and state["revision"])
