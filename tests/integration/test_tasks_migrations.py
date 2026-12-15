@@ -26,7 +26,7 @@ from taskboard_server.migrate import (
     AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, PROFILE_BASELINE, RELATIONSHIP_KINDS,
     BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, RELEASE_WATCHES, EVENTS_TASK, REPORT_INDEXES, REVIEW_RECIPIENT, WATCHED_FYI, migrate, migrate_extension,
 )
-from taskboard_server.migrations import checklist, worker_runs
+from taskboard_server.migrations import checklist, notification_preferences, worker_runs
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
 
@@ -2264,6 +2264,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         open_board()
         self.assertEqual(records(), original)
         with self.engine.begin() as db:
+            self.assertEqual(db.exec_driver_sql("SELECT * FROM notification_preferences").all(), [])
             db.exec_driver_sql("DROP TABLE task_steps")
         with self.assertRaisesRegex(ValueError, "task_steps"):
             open_board()
@@ -2335,6 +2336,94 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                     self.board.app(portal_reader=True)
                 prepare.assert_not_called()
                 self.assertFalse(inspect(self.engine).has_table("task_steps"))
+
+    def test_audited_preference_cannot_silently_revert_to_default(self):
+        import tasks_storage_import
+
+        default = self.board.provider.people["Sam"]["sub"]
+        app = self.board.app(portal_reader=True, creation_default_subject=default)
+        client, _ = self.board.login(app, "Sam")
+        path = "/api/v1/notifications/preferences"
+        self.assertTrue(self.board.call(client, path).json["task_creations"])
+        self.assertFalse(self.board.call(client, path, method="POST", json={"task_creations": False})
+                         .json["task_creations"])
+        with self.engine.begin() as db:
+            self.assertEqual(db.exec_driver_sql("DELETE FROM notification_preferences WHERE task_creations=0").rowcount, 1)
+        for loss in ("row", "table"):
+            if loss == "table":
+                with self.engine.begin() as db:
+                    db.exec_driver_sql("DROP TABLE notification_preferences")
+            with self.subTest(loss=loss):
+                with patch.object(migrations, "bootstrap_writer") as writer:
+                    for options in ({}, {}, {"schema_startup": "validate-only"}, {"schema_operation": "upgrade"}):
+                        self.board.provider = fixture.FixtureRaft()
+                        with self.assertRaisesRegex(ValueError, "notification_preferences"):
+                            self.board.app(portal_reader=True, **options)
+                    writer.assert_not_called()
+                with patch.object(tasks_storage_import, "prepare_postgres") as destination:
+                    with self.assertRaisesRegex(ValueError, "notification_preferences"):
+                        tasks_storage_import.import_snapshot(self.board.database, "unused")
+                    destination.assert_not_called()
+
+    def test_unrelated_audit_history_does_not_require_preferences(self):
+        app = self.board.app(portal_reader=True)
+        client, key = self.board.login(app, "Sam")
+        self.board.call(client, "/api/v1/notifications/preferences", method="POST",
+                        json={"task_creations": "invalid"}, status=400)
+        with self.engine.begin() as db:
+            db.exec_driver_sql("DROP TABLE notification_preferences")
+            operation = "set-notification-preferences"
+            record = "notification_preferences"
+            for event in (
+                ("private", key, operation, record, "other"),
+                ("private", "other", operation, record, key),
+                ("operator", key, operation, record, key),
+                ("private", key, operation, "other", key),
+                ("private", key, "failed", record, key),
+                ("private", "removed", operation, record, "removed"),
+            ):
+                db.exec_driver_sql("""
+                    INSERT INTO audit_events (scope, actor, operation, record_type, record_id, at)
+                    VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z')
+                """, event)
+        for _ in range(2):
+            self.board.provider = fixture.FixtureRaft()
+            self.board.app(portal_reader=True)
+
+    def test_preferences_reject_damage_before_startup_or_import(self):
+        import sqlite3
+        import tasks_storage_import
+
+        self.board.app(portal_reader=True)
+        create = notification_preferences.CREATE
+        for ddl, row in (
+            ("CREATE TABLE notification_preferences (principal TEXT PRIMARY KEY)", None),
+            (create.replace(" PRIMARY KEY", ""), None),
+            (create.replace(" REFERENCES board_principals (ledger_key)", ""), None),
+            (create.replace(" NOT NULL", ""), None),
+            (create.replace("0, 1", "0, 1, 2"), None),
+            (create, (None, 0)), (create, ("missing", 1)), (create, ("known", 2)),
+        ):
+            with self.subTest(ddl=ddl, row=row):
+                with closing(sqlite3.connect(self.board.database)) as db, db:
+                    db.execute("PRAGMA foreign_keys=OFF")
+                    db.execute("PRAGMA ignore_check_constraints=ON")
+                    db.execute("DROP TABLE IF EXISTS notification_preferences")
+                    db.execute(ddl)
+                    if row:
+                        db.execute("INSERT OR IGNORE INTO board_principals (server_id, kind, subject, ledger_key)"
+                                   " VALUES ('fixture', 'human', 'sample', 'known')")
+                        db.execute("INSERT INTO notification_preferences VALUES (?, ?)", row)
+                with patch.object(migrations, "bootstrap_writer") as writer:
+                    for options in ({}, {"schema_startup": "validate-only"}, {"schema_operation": "upgrade"}):
+                        self.board.provider = fixture.FixtureRaft()
+                        with self.assertRaisesRegex(ValueError, "notification_preferences"):
+                            self.board.app(portal_reader=True, **options)
+                    writer.assert_not_called()
+                with patch.object(tasks_storage_import, "prepare_postgres") as destination:
+                    with self.assertRaisesRegex(ValueError, "notification_preferences"):
+                        tasks_storage_import.import_snapshot(self.board.database, "unused")
+                    destination.assert_not_called()
 
     def test_worker_damage_stops_before_startup_or_import_even_without_reviews(self):
         import tasks_storage_import

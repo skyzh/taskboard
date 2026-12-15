@@ -111,7 +111,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import GOAL_REVIEW_ASSESSMENT, INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
-from taskboard_server.migrations import checklist
+from taskboard_server.migrations import checklist, notification_preferences
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
@@ -197,12 +197,7 @@ RESOURCE_FIELDS = {
 }
 
 
-NOTIFICATION_PREFERENCES = """
-    CREATE TABLE IF NOT EXISTS notification_preferences (
-        principal TEXT PRIMARY KEY REFERENCES board_principals (ledger_key),
-        task_creations INTEGER NOT NULL CHECK (task_creations IN (0, 1))
-    )
-"""
+NOTIFICATION_PREFERENCES = notification_preferences.CREATE
 
 
 class WaitCycleConflict(RequestError):
