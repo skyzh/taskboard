@@ -1140,23 +1140,44 @@ def replay_release_watch_migration(test, board, restart, engine):
         connection.exec_driver_sql("INSERT INTO goal_outcome_work (goal_id, task_id) VALUES ('native', 1)")
     test.assertEqual(migrate(engine), {"recognized_revision": migrations.ATTENTION_WAIT_LINKS,
                                       "recorded_revision": migrations.ATTENTION_WAIT_LINKS,
-                                      "target_revision": RELEASE_WATCHES})
-    with test.assertRaisesRegex(ValueError, "pending migrations"):
-        restart(schema_startup="validate-only")
+                                      "target_revision": migrations.ATTENTION_WAIT_LINKS})
+    restart(schema_startup="validate-only")
+    restart()
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], migrations.ATTENTION_WAIT_LINKS)
+    test.assertFalse(inspect(engine).has_table("github_release_watches"))
+
+    # Simulate the later candidate, including a failed migration before a successful retry.
     with test.assertRaisesRegex(RuntimeError, "abort after migration"):
-        with migrations.migration(engine, apply=True):
+        with migrations.migration(engine, apply=True) as (connection, _):
+            config, _ = migrations.migration_receipt(connection)
+            command.upgrade(config, RELEASE_WATCHES)
             raise RuntimeError("abort after migration")
     test.assertEqual(migrate(engine)["recorded_revision"], migrations.ATTENTION_WAIT_LINKS)
     test.assertFalse(inspect(engine).has_table("github_release_watches"))
-    test.assertEqual(migrate(engine, apply=True)["applied_revision"], RELEASE_WATCHES)
+    with migrations.migration(engine, apply=True) as (connection, _):
+        config, _ = migrations.migration_receipt(connection)
+        command.upgrade(config, RELEASE_WATCHES)
     restart(schema_startup="validate-only")
     restart()
     with engine.begin() as connection:
         test.assertEqual(connection.exec_driver_sql("SELECT goal_id, task_id FROM goal_outcome_work").all(),
                          [("native", 1)])
+        connection.exec_driver_sql("CREATE UNIQUE INDEX broken_watch ON github_release_watches(task_id)")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "github_release_watches"):
+            restart(schema_startup=policy)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX broken_watch")
+        stamp(connection, "0021_unknown")
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "recognized schema"):
+            restart(schema_startup=policy)
+    with engine.begin() as connection:
+        stamp(connection, RELEASE_WATCHES)
         connection.exec_driver_sql("DROP TABLE github_release_watches")
-    with test.assertRaisesRegex(ValueError, "github_release_watches"):
-        restart()
+    for policy in ("auto", "validate-only"):
+        with test.assertRaisesRegex(ValueError, "github_release_watches"):
+            restart(schema_startup=policy)
 
 
 def replay_wait_link_compatibility(test, board, restart, engine):
