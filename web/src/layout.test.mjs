@@ -159,6 +159,28 @@ test('Reports keeps one Project control and stacks task jumps after the report t
   }
 })
 
+test('Needs you stays on Reports and is not requested on either Tasks route or ticket detail', () => {
+  const reads = []
+  const signed = {
+    readResource(path) {
+      if (path === '/session') return { data: { actor: { kind: 'human', name: 'Sam', id: 'sam' } } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+      return {}
+    },
+    readPages(path) {
+      if (path !== '/notifications/needs-you') return {}
+      reads.push(path)
+      return { data: { items: [{ id: 'request:1', kind: 'request', ticket: 'T-1', title: 'Choose the format' }] } }
+    },
+  }
+  assert.match(render('#reports?view=home&project=T', signed), /Choose the format/)
+  reads.length = 0
+  for (const route of ['#team-overview?project=T', '#reports?view=tasks', '#board', '#task-T-1']) {
+    assert.doesNotMatch(render(route, signed), /Choose the format|report-question-title/, route)
+  }
+  assert.deepEqual(reads, [])
+})
+
 test('Team overview counts every visible ticket and links capped sections to filtered Tasks', () => {
   const reads = {}
   const counts = { in_progress: 3, ready: 5, waiting: 202, parked: 0, human_review: 1, done: 145, closed: 105 }
