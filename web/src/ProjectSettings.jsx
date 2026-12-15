@@ -3,6 +3,7 @@ import { BoardLink } from './BoardNavigation.jsx'
 import { request, useResource } from './data.js'
 import SegmentedControl from './SegmentedControl.jsx'
 import { ResourceStatus } from './shared.jsx'
+import { ProjectIcon } from './ProjectPicker.jsx'
 import './projectSettings.css'
 
 const permissionPath = '/admin/project-creation'
@@ -150,6 +151,54 @@ function ProjectLifecycleDialog({ project, onClose, onChanged }) {
   )
 }
 
+function IconUpload({ project, reload }) {
+  const [file, setFile] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!file || saving) return
+    const form = event.currentTarget
+    setSaving(true)
+    setError('')
+    try {
+      const body = new FormData()
+      body.append('icon', file)
+      await request(`/projects/${encodeURIComponent(project.prefix)}/icon`, { body })
+      form.reset()
+      setFile(null)
+      setSaved(true)
+      reload()
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <details>
+    <summary>{project.icon_url ? 'Replace icon' : 'Add icon'}</summary>
+    <form className="ownership-form" onSubmit={submit} data-reload-blocked={saving || Boolean(file)}>
+      <label>Icon for {project.title}
+        <input type="file" accept="image/png,image/jpeg,image/webp" disabled={saving} required
+          onChange={event => {
+            const next = event.target.files[0]
+            const tooLarge = next?.size > 1024 * 1024
+            setSaved(false)
+            setError(tooLarge ? 'Choose an image up to 1 MiB.' : '')
+            setFile(tooLarge ? null : next)
+          }} />
+      </label>
+      <small>PNG, JPEG or WebP. Up to 1 MiB and 4096 pixels per side.</small>
+      <button disabled={saving || !file}>{saving ? 'Uploading…' : 'Save icon'}</button>
+      {error && <p role="alert">{error}</p>}
+      {saved && <p role="status">Icon saved.</p>}
+    </form>
+  </details>
+}
+
 export default function ProjectSettings({ active, activeProjects = {}, canEdit, revision, onProjectCreated }) {
   const [view, setView] = useState('active')
   const [selected, setSelected] = useState(null)
@@ -188,8 +237,11 @@ export default function ProjectSettings({ active, activeProjects = {}, canEdit, 
             const action = archived ? 'Restore' : 'Archive'
             return <li key={project.prefix}>
               <div>
+                <ProjectIcon project={project} />
                 <BoardLink href={archived ? `#activity?project=${prefix}` : `#project=${prefix}`}>{project.title}</BoardLink>
                 {' '}<span className="report-note">{project.prefix}</span>
+                {canEdit && !archived && project.can_manage_icon &&
+                  <IconUpload project={project} reload={activeProjects.retry} />}
                 {canEdit && archived && project.can_manage_ring1 && (
                   <BoardLink className="project-settings-access" href={`#settings?section=permissions&project=${prefix}`}>
                     Manage Ring 1 access
