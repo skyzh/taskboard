@@ -247,6 +247,27 @@ Each new conflict adds one Work Log entry per linked ticket and an Inbox update 
 
 ## Record a verified merge
 
+The linked reader uses GitHub REST `2026-03-10`. Before rollout, verify that
+the configured reader can read the repository’s pull requests and
+[issue timelines](https://docs.github.com/en/rest/issues/timeline#list-timeline-events-for-an-issue).
+The timeline accepts Issues read or Pull requests read. Verify the actual
+reader’s access even if the same repository is publicly visible.
+
+Merge verification supports squash-only repositories. Confirm that setting
+before enabling merge actions because the timeline can omit the merge method.
+Taskboard matches the repository and pull number to the closed, merged pull
+and requires one `merged` event in the fetched timeline pages. Its commit URL
+must match the repository and full SHA, and its timestamp must exactly match
+`merged_at`. Missing, ambiguous or inconsistent evidence leaves the merge
+unverified. A merged status alone cannot release a wait.
+
+Activity collection reuses its timeline pages. A merged pull read without
+Activity can add up to three requests of 20 events each, covering the first
+page, the last page and, if needed, its predecessor. Scheduled collection
+charges each extra page to the existing budget and reserves the first CI
+read when enabled. If the source budget runs out mid-timeline, the webhook
+stays pending and CI can still record results for the pull head.
+
 For a ticket you own or watch, first attach the pull request as a GitHub source. Then run `tasks record-merge TICKET PR_URL MERGE_SHA` with the GitHub or Stamp pull request URL and the full landed merge SHA. Taskboard checks the saved GitHub merge receipt or reads the exact pull request from GitHub. Activity shows **Pull request merged** with the merge icon and the GitHub link.
 
 The command and automatic GitHub refresh share one receipt per ticket and merge. The project's configured merge rules apply to a newly recorded receipt. For the signed HTTP action, send `id`, `merge_url`, and `merge_commit` to `fetch-github`. Use `log` for notes, including notes that reference an open pull request. HTTP 424 means Taskboard could not verify the merge and wrote no receipt. If the connection drops before you get a response, check the ticket’s Activity before retrying.

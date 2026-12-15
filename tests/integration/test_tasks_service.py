@@ -33,6 +33,7 @@ from postgres_fixture import disposable_schema
 from raft_auth import Identity
 from taskboard_server import personal_agents, personal_codex, site_branding
 from taskboard_server.ready_wake import WakeRecipient, launch_ready_wake
+from github_merge_fixture import merged_event, merged_pull
 from tasks_github import GitHubReader
 from tasks_notification_log import WAKE_SCHEMA, observed_time, outbox_receipt
 from legacy_parking import seed_legacy_park
@@ -2587,7 +2588,8 @@ class TasksServiceTest(BackendTestCase):
             return f"https://github.com/example/board/pull/{number}"
 
         def merge(number, when):
-            metadata[number] = {"state": "closed", "merged": True, "merged_at": when, "merge_commit_sha": commit}
+            metadata[number] = merged_pull(number, when)
+            timeline[number].append(merged_event(commit, when))
 
         def comment(number, event, when):
             timeline[number].append({"id": event, "event": "commented", "created_at": when,
@@ -22178,7 +22180,7 @@ class TasksServiceTest(BackendTestCase):
         def transport(request):
             path = urlsplit(request.full_url).path
             paths.append(path)
-            return provider_status, {}, metadata if path == "/repos/example/board/pulls/17" else []
+            return provider_status, {}, metadata if path == "/repos/example/board/pulls/17" else [merged_event(commit, at)]
 
         reader = GitHubReader(transport=transport)
         configured = configuration('{"T":{"github-events":{"repository":"example/board"}}}')
@@ -22196,9 +22198,9 @@ class TasksServiceTest(BackendTestCase):
         self.action(blake, "fetch-github", report, status=403)
         self.assertEqual(paths, [])
         self.action(avery, "fetch-github", report, status=409)
-        metadata.update(state="closed", merged=True, merge_commit_sha=commit, merged_at=at)
+        metadata.update(merged_pull(17, at))
         self.action(avery, "fetch-github", {**report, "merge_commit": "b" * 40}, status=409)
-        self.assertEqual(paths, ["/repos/example/board/pulls/17"] * 2)
+        self.assertEqual(paths, ["/repos/example/board/pulls/17"] * 2 + ["/repos/example/board/issues/17/timeline"])
 
         provider_status = 429
         rejected = self.action(avery, "fetch-github", report, status=424)
@@ -22224,7 +22226,7 @@ class TasksServiceTest(BackendTestCase):
         code, output, errors = self.shared_cli(avery, *args)
         self.assertEqual((code, errors), (0, ""))
         self.assertIn("T-1 · Pull request merge already recorded", output)
-        self.assertEqual(paths, ["/repos/example/board/pulls/17"])
+        self.assertEqual(paths, ["/repos/example/board/pulls/17", "/repos/example/board/issues/17/timeline"])
         self.assertEqual(self.action(avery, "task-activity", query_string={"id": "T-1"})["items"], events)
         self.assertEqual(merge["context"]["merge_commit"], commit)
         self.assertEqual([link["url"] for link in merge["links"]], [pull])
@@ -22272,8 +22274,10 @@ class TasksServiceTest(BackendTestCase):
         merged_at = "2026-11-19T10:00:00Z"
         deployed_at = "2026-11-20T10:00:00Z"
         metadata = {
-            "pulls/1": {"state": "closed", "merged": True, "merge_commit_sha": first, "merged_at": merged_at},
-            "pulls/2": {"state": "closed", "merged": True, "merge_commit_sha": second, "merged_at": merged_at},
+            "pulls/1": merged_pull(1, merged_at),
+            "issues/1/timeline?per_page=20&page=1": [merged_event(first, merged_at)],
+            "pulls/2": merged_pull(2, merged_at),
+            "issues/2/timeline?per_page=20&page=1": [merged_event(second, merged_at)],
             "pulls/3": {"state": "closed", "merged": False},
             "pulls/4": {"state": "open", "draft": True, "merged": False},
             "issues/5": {"state": "open"},
@@ -22365,7 +22369,8 @@ class TasksServiceTest(BackendTestCase):
                          ["done", "log", "log"])
         self.assertEqual(reads.count(f"compare/{first}...{second}?per_page=1"), 1)
 
-        metadata["pulls/3"].update(merged=True, merge_commit_sha=third, merged_at=merged_at)
+        metadata["pulls/3"] = merged_pull(3, merged_at)
+        metadata["issues/3/timeline?per_page=20&page=1"] = [merged_event(third, merged_at)]
         metadata.pop("issues/5")
         pin(active, sha256(manifest).hexdigest())
         report = tick()
@@ -22390,8 +22395,10 @@ class TasksServiceTest(BackendTestCase):
             path = urlsplit(request.full_url).path
             if "/pulls/" in path:
                 number = int(path.rsplit("/", 1)[1])
-                return (200, {}, {"state": "closed", "merged": True,
-                                  "merge_commit_sha": f"{number:040x}", "merged_at": merged_at})
+                return 200, {}, merged_pull(number, merged_at)
+            if path.endswith("/timeline"):
+                number = int(path.split("/")[-2])
+                return 200, {}, [merged_event(f"{number:040x}", merged_at)]
             merge, active = path.rsplit("/", 1)[1].split("...")
             number = int(merge, 16)
             compared.append((number, active))
@@ -22581,12 +22588,14 @@ class TasksServiceTest(BackendTestCase):
             if len(paths) > 60:
                 return 403, {"X-RateLimit-Remaining": "0"}, None
             if path.endswith(("/timeline", "/reviews", "/comments")):
+                if path.endswith("/timeline") and request.full_url.endswith("page=3"):
+                    number = int(path.split("/")[-2])
+                    return 200, {}, [merged_event(f"{number:040x}", merged_at)]
                 return 200, {"Link": f'<https://api.github.com{path}?page=3>; rel="last"'}, []
             if "/pulls/" in path:
                 number = int(path.rsplit("/", 1)[1])
                 observed_sources.append(number)
-                return 200, {}, {"state": "closed", "merged": True,
-                                 "merge_commit_sha": f"{number:040x}", "merged_at": merged_at}
+                return 200, {}, merged_pull(number, merged_at)
             merged = path.rsplit("/", 1)[1].split("...")[0]
             number = int(merged, 16)
             compared.append(number)

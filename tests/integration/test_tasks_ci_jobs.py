@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from tasks_extensions import configuration
+from github_merge_fixture import merged_event, merged_pull
 from tasks_github import GitHubReader, RefreshDeferred
 from tasks_github_extensions import refresh
 from tasks_projects import register
@@ -126,8 +127,9 @@ class GitHubCIJobsTest(fixtures.BackendTestCase):
             requests.append(url)
             root = "https://api.github.com/repos/example/board/"
             if url == root + "pulls/4":
-                return 200, {}, {"state": "closed", "merged": True, "merge_commit_sha": "b" * 40,
-                                 "merged_at": at, "head": {"sha": head}}
+                return 200, {}, merged_pull(4, at, head={"sha": head})
+            if url == root + "issues/4/timeline?per_page=20&page=1":
+                return 200, {}, [merged_event("b" * 40, at)]
             self.assertEqual(url, root + f"commits/{head}/check-runs?filter=all&per_page=100")
             return 200, {}, {"check_runs": [{
                 "id": 1, "name": "Portable checks", "status": "completed", "conclusion": "success",
@@ -139,7 +141,7 @@ class GitHubCIJobsTest(fixtures.BackendTestCase):
             reader = GitHubReader(transport=read)
             self.assertEqual(refresh(db, reader, configured, board_url=fixtures.ORIGIN + fixtures.BASE),
                              {"sources": 1, "activity": 1, "deployments": 0, "errors": []})
-            self.assertEqual(len(requests), 2)
+            self.assertEqual(len(requests), 3)
             self.assertEqual(refresh(db, reader, configured, board_url=fixtures.ORIGIN + fixtures.BASE)["activity"], 0)
 
         for ticket, event_kind in (("T-1", "ci-job"), ("COURSE-1", "pull-merged")):

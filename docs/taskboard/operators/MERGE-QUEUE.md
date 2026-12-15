@@ -74,4 +74,8 @@ For a shared SQLite board, an authorized operator can add `--record-project-log`
 before `pending` and `ack`. Pending offers and confirmed sends then appear in
 the project log when the sender runs those commands. [Project notification log](../NOTIFICATION-LOG.md)
 
-A hosted adapter can use a pull request closing event to request verification. Read the exact linked repository and pull request number, confirm the PR was merged, and record the provider’s final `merge_commit_sha` for each linked ticket. Reuse the ticket and landed commit as the delivery key. The final SHA on the merged PR is the source of truth because the same field can identify a temporary test merge before the PR lands. [GitHub pull request API](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)
+A hosted adapter can use a pull request closing event to request
+[verified merge evidence](../GITHUB-EXTENSIONS.md#record-a-verified-merge).
+For a squash merge, match the exact linked pull and its merge time to the
+timeline event before recording its landed commit. Reuse the ticket and
+landed commit as the delivery key. Never substitute a temporary test merge.

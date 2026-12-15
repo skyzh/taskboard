@@ -22,8 +22,6 @@ import watches
 
 _API_ORIGIN = "https://api.github.com"
 _API_VERSION = "2026-03-10"
-# The newer PR metadata response omits the landed merge commit SHA.
-_PULL_METADATA_API_VERSION = "2022-11-28"
 _STAMP_PULL = re.compile(r"https://stamp\.build/(?:s/[A-Za-z0-9][A-Za-z0-9_-]*/)?github/(.+)")
 _PAGE_SIZE = 20
 _MAX_RECENT_PAGE_READS = 3
@@ -82,10 +80,10 @@ class RefreshDeferred(RuntimeError):
         self.retry_at = retry_at
 
 
-def github_request(path, *, token=None, api_version=_API_VERSION):
+def github_request(path, *, token=None):
     request = Request(f"{_API_ORIGIN}{path}", method="GET", headers={
         "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": api_version,
+        "X-GitHub-Api-Version": _API_VERSION,
         "User-Agent": "raft-tasks-board",
     })
     if token is not None:
@@ -281,6 +279,20 @@ def activity_read_bound(item, *, issue_status, review_comments):
     )
 
 
+def _squash_commit(item, metadata, merges):
+    """Bind one timeline receipt to the exact merged pull on a squash-only repository."""
+    if len(merges) != 1:
+        raise _ReadError("github_merge_unverified")
+    event, at = merges[0], _time(metadata.get("merged_at"))
+    commit, url = event.get("commit_id"), event.get("commit_url")
+    if (not at or metadata["merged_at"] != at or event.get("created_at") != at
+            or not isinstance(commit, str) or not extensions.COMMIT.fullmatch(commit)
+            or not isinstance(url, str) or url.lower() != f"{_API_ORIGIN}{item.repo_path}/commits/{commit}".lower()
+            or any(row.get("merge_method", "squash") != "squash" for row in (metadata, event))):
+        raise _ReadError("github_merge_unverified")
+    return commit
+
+
 def _ci_head(metadata):
     head = metadata.get("head")
     sha = head.get("sha") if isinstance(head, dict) else None
@@ -325,9 +337,9 @@ class GitHubReader:
         self._transport = transport or _send
         self._token = token
 
-    def _get(self, path, expected, *, api_version=_API_VERSION):
+    def _get(self, path, expected):
         try:
-            status, headers, document = self._transport(github_request(path, token=self._token, api_version=api_version))
+            status, headers, document = self._transport(github_request(path, token=self._token))
         except RefreshDeferred:
             raise
         except Exception:
@@ -353,8 +365,17 @@ class GitHubReader:
         headers, entries = self._get(f"{path}?{query}", list)
         return headers, entries[:_PAGE_SIZE]
 
-    def _recent(self, path):
-        headers, first = self._page(path, 1)
+    def _recent(self, path, *, merges=None, before_page=None):
+        def read(number):
+            if before_page is not None:
+                before_page()
+            headers, documents = self._page(path, number)
+            if merges is not None:
+                # Retain proof from every fetched page, independently of the Activity display limit.
+                merges.extend(row for row in documents if isinstance(row, dict) and row.get("event") == "merged")
+            return headers, documents
+
+        headers, first = read(1)
         link = headers.get("link", "")
         last = re.search(r'<([^>]+)>\s*;\s*rel="last"', link)
         if last is None:
@@ -373,24 +394,42 @@ class GitHubReader:
         if page == 1:
             return first, None
         try:
-            _, recent = self._page(path, page)
+            _, recent = read(page)
         except _ReadError as error:
             return first, str(error)
         if len(recent) < _PAGE_SIZE:
             try:
-                previous = first if page == 2 else self._page(path, page - 1)[1]
+                previous = first if page == 2 else read(page - 1)[1]
             except _ReadError as error:
                 return recent, str(error)
             recent = (previous + recent)[-_PAGE_SIZE:]
         return recent, None
 
-    def read_metadata(self, item):
+    def read_metadata(self, item, *, merges=None, before_page=None):
         endpoint = "pulls" if item.kind == "pull" else "issues"
-        api_version = _PULL_METADATA_API_VERSION if item.kind == "pull" else _API_VERSION
-        _, metadata = self._get(f"{item.repo_path}/{endpoint}/{item.number}", dict, api_version=api_version)
+        _, metadata = self._get(f"{item.repo_path}/{endpoint}/{item.number}", dict)
         if metadata.get("state") not in ("open", "closed"):
             raise _ReadError("invalid_github_response")
-        return metadata
+        if item.kind != "pull" or metadata["state"] != "closed" or metadata.get("merged") is not True:
+            return metadata
+        base = metadata.get("base")
+        repo = base.get("repo") if isinstance(base, dict) else None
+        full_name = repo.get("full_name") if isinstance(repo, dict) else None
+        if (type(metadata.get("number")) is not int or str(metadata["number"]) != item.number
+                or not isinstance(full_name, str) or full_name.lower() != repository(item)):
+            raise _ReadError("invalid_github_pull_identity")
+        # A timeline failure must not discard the PR head required by CI.
+        try:
+            if merges is None:
+                merges = []
+                _, warning = self._recent(f"{item.repo_path}/issues/{item.number}/timeline",
+                                          merges=merges, before_page=before_page)
+                if warning:
+                    raise _ReadError(warning)
+            commit = _squash_commit(item, metadata, merges)
+        except _ReadError as error:
+            return {**metadata, "_verified_commit": None, "_merge_error": str(error)}
+        return {**metadata, "_verified_commit": commit, "_merge_error": None}
 
     def _ci_page(self, item, sha, number=1):
         route = f"{item.repo_path}/commits/{sha}/check-runs"
@@ -461,12 +500,12 @@ class GitHubReader:
 
     def _read_item(self, item, *, issue_status=False, review_comments=False, read_metadata=None):
         read_metadata = read_metadata or self.read_metadata
-        updates, errors = {}, []
+        updates, errors, merges = {}, [], []
         opening = None
         opening_key = f"github:pull-opened:{item.number}"
         for stage, path in _item_activity_paths(item, review_comments):
             try:
-                documents, warning = self._recent(path)
+                documents, warning = self._recent(path, merges=merges if stage == "timeline" else None)
             except _ReadError as error:
                 documents, warning = (), str(error)
             if warning is not None:
@@ -487,7 +526,10 @@ class GitHubReader:
         rate_limited = bool(errors and errors[-1][1] == "github_rate_limited")
         if not rate_limited and item.kind == "pull":
             try:
-                metadata = read_metadata(item)
+                timeline_failed = any(stage == "timeline" for stage, _ in errors)
+                metadata = read_metadata(item, merges=[] if timeline_failed else merges)
+                if metadata.get("_merge_error") and not timeline_failed:
+                    errors.append(("merge", metadata["_merge_error"]))
                 review_state = _pull_state(metadata)
                 opened_at = _time(metadata.get("created_at"))
                 if opened_at and opening is None:
@@ -538,7 +580,7 @@ def snapshot(item, metadata):
         return "closed", None, None
     if metadata.get("merged") is not True:
         return None, None, None
-    commit, at = metadata.get("merge_commit_sha"), _time(metadata.get("merged_at"))
+    commit, at = metadata.get("_verified_commit"), _time(metadata.get("merged_at"))
     if not isinstance(commit, str) or not extensions.COMMIT.fullmatch(commit) or at is None:
         return "merged", None, None
     return "merged", commit, at
@@ -568,7 +610,10 @@ def verified_merge(db, source_id, item, expected, client):
     if client is None:
         raise LookupError("GitHub fetching is disabled and this merge has no saved confirmation.")
     try:
-        _, commit, at = snapshot(item, client.read_metadata(item))
+        metadata = client.read_metadata(item)
+        if metadata.get("_merge_error"):
+            raise _ReadError(metadata["_merge_error"])
+        _, commit, at = snapshot(item, metadata)
     except _ReadError as error:
         raise LookupError(f"GitHub could not confirm the merge ({error}).") from error
     if commit != expected:
@@ -647,6 +692,8 @@ def report_source_success(db, configured, projects, item, metadata, errors, *, u
             required.add("reviews")
         if is_pull and "review_comment" in rule.activity:
             required.add("review_comments")
+        if uses_metadata and status == "merged":
+            required.update(("merge", "timeline"))
         if reads_ci:
             required.add("checks")
         if not failed.intersection(required):

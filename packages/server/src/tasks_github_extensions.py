@@ -152,18 +152,30 @@ def _read_observations(item, reader, settings, remaining, *, read_ci, observe_co
         require_reads(total)
     read_started_ns = None
 
-    def read_metadata(source):
+    def reserve_timeline_page():
+        nonlocal bound
+        # Activity reads already include timeline pages. Only a metadata-only
+        # source needs additional requests, keeping room for its CI read.
+        if bound + int(read_ci) >= remaining:
+            raise _ReadError("github_merge_page_limit")
+        if require_reads is not None:
+            require_reads(1 + int(read_ci))
+        bound += 1
+
+    def read_metadata(source, *, merges=None):
         nonlocal read_started_ns
         if observe_conflicts:
             read_started_ns = time_ns()
-        return reader.read_metadata(source)
+        return reader.read_metadata(source, merges=merges, before_page=reserve_timeline_page)
 
     if rules:
         observation = reader._read_item(item, issue_status=issue_status, review_comments=review_comments,
                                         read_metadata=read_metadata)
     else:
         try:
-            observation = (), None, (), read_metadata(item)
+            metadata = read_metadata(item)
+            errors = (("merge", metadata["_merge_error"]),) if metadata.get("_merge_error") else ()
+            observation = (), None, errors, metadata
         except _ReadError as error:
             observation = (), None, (("status", str(error)),), None
     return bound, observation, read_started_ns
@@ -360,7 +372,7 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             current = linked_projects(db, source["id"], scope)
             settings = {number: scope[prefix] for number, prefix in current.items()}
             # First-page receipts can commit while the throttled cue remains eligible for retry.
-            if extra_deferred is None and not rate_limited:
+            if extra_deferred is None and not rate_limited and ("merge", "github_merge_page_limit") not in errors:
                 for cue in cues:
                     webhooks.acknowledge(db, cue)
             # Keep the ordinary poll's priority based on its own attempts.

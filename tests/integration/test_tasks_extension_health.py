@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import test_tasks_service as fixtures
 from taskboard_server.external_agents import REPORT_EXTENSION_HEALTH
 from tasks_extensions import EVENTS, STATUS, STAMP_REVIEWS, configuration
+from github_merge_fixture import merged_event, merged_pull
 from tasks_github import GitHubReader, RefreshDeferred, ingest_linked_github
 from tasks_github_extensions import refresh
 from tasks_projects import register, resolve
@@ -33,6 +34,8 @@ DEPLOYMENT_CONFIGURATION = configuration('''{
     "T": {"github-events": {"repository": "example/board", "merge": false,
           "deployment": {"provider": "github", "environment": "production"}}}
 }''')
+TIMELINE_API = "https://api.github.com/repos/example/board/issues/4/timeline?per_page=20&page=1"
+MERGED_AT = "2030-04-01T16:00:00Z"
 PULL_API = "https://api.github.com/repos/example/board/pulls/4"
 
 
@@ -159,6 +162,8 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
 
     def transport(request):
         reads.append(request.full_url)
+        if request.full_url == TIMELINE_API:
+            return 200, {}, [merged_event("d" * 40, MERGED_AT)]
         return provider_result
 
     def github_tick(**options):
@@ -184,9 +189,7 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
     test.assertEqual(reads, ["https://api.github.com/repos/example/board/pulls/4"])
     test.assertEqual(health("QUIET"), {EVENTS: expected(EVENTS)})
 
-    provider_result = (200, {}, {
-        "state": "closed", "merged": True, "merge_commit_sha": "d" * 40, "merged_at": "2030-04-01T16:00:00Z",
-    })
+    provider_result = (200, {}, merged_pull(4, MERGED_AT))
     evidence = "c" * 32
     stamp_reader.approvals.return_value = [Approval(
         evidence, f"https://stamp.build/s/fixture/github/example/board/pull/4/approvals/{evidence}/evidence",
@@ -204,7 +207,7 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
                 EVENTS: expected(EVENTS, 2, at, "current"),
                 STAMP_REVIEWS: expected(STAMP_REVIEWS, 2, at, "current"),
             })
-    test.assertEqual(len(reads), 3)
+    test.assertEqual(len(reads), 5)
 
     provider_result = (503, {}, {})
     stamp_reader.approvals.side_effect = RuntimeError("synthetic private diagnostic")
@@ -213,9 +216,9 @@ def replay_health(test, fixture, app, open_board, stamp_reader):
             raise RefreshDeferred("fixture_budget")
 
         test.assertEqual(github_tick(require_reads=defer)["deferred"]["reason"], "fixture_budget")
-        test.assertEqual(len(reads), 3)
+        test.assertEqual(len(reads), 5)
         test.assertTrue(github_tick()["errors"])
-        test.assertEqual(len(reads), 4)
+        test.assertEqual(len(reads), 6)
         fixture.call(manager, STAMP_PATH, method="POST", json={"pull": PULL}, status=502)
         test.assertEqual(fixture.call(manager, STAMP_PATH).json["state"], "failing")
         test.assertEqual(health(), {
@@ -275,8 +278,9 @@ def manual_reader():
     def transport(request):
         reads.append(request.full_url)
         if request.full_url == PULL_API:
-            return 200, {}, {"state": "closed", "merged": True, "merge_commit_sha": "d" * 40,
-                             "merged_at": "2030-04-01T16:00:00Z"}
+            return 200, {}, merged_pull(4, MERGED_AT)
+        if request.full_url == TIMELINE_API:
+            return 200, {}, [merged_event("d" * 40, MERGED_AT)]
         return 200, {}, []
 
     return GitHubReader(transport=transport), reads
@@ -313,8 +317,8 @@ def replay_deployment_health(test, fixture, app, open_board):
     statuses = "https://api.github.com/repos/example/board/deployments/1/statuses?per_page=1"
     merged = "a" * 40
     responses = {
-        PULL_API: (200, {}, {"state": "closed", "merged": True, "merge_commit_sha": merged,
-                             "merged_at": "2030-04-01T16:00:00Z"}),
+        PULL_API: (200, {}, merged_pull(4, MERGED_AT)),
+        TIMELINE_API: (200, {}, [merged_event(merged, MERGED_AT)]),
         deployments: (200, {}, [{"id": 1, "sha": merged, "environment": "production"}]),
         statuses: (200, {}, [{"state": "success", "environment": "production",
                              "created_at": "2030-04-01T16:10:00Z"}]),
@@ -336,18 +340,18 @@ def replay_deployment_health(test, fixture, app, open_board):
         return result, health
 
     first = "2030-04-01T17:00:00Z"
-    result, health = tick(first, [PULL_API, deployments, statuses])
+    result, health = tick(first, [PULL_API, TIMELINE_API, deployments, statuses])
     test.assertEqual((result["deployments"], result["errors"]), (1, []))
     test.assertEqual((health["last_report_at"], health["events_accepted"], health["state"]), (first, 1, "current"))
 
     responses[deployments] = (503, {}, {})
-    failed, health = tick("2030-04-01T18:15:00Z", [PULL_API, deployments])
+    failed, health = tick("2030-04-01T18:15:00Z", [PULL_API, TIMELINE_API, deployments])
     test.assertEqual(failed["errors"], [{"project": "T", "error": "github_unavailable"}])
     test.assertEqual((health["last_report_at"], health["events_accepted"], health["state"]), (first, 1, "stale"))
 
     responses[deployments] = (200, {}, [])
     recovered = "2030-04-01T18:30:00Z"
-    result, health = tick(recovered, [PULL_API, deployments])
+    result, health = tick(recovered, [PULL_API, TIMELINE_API, deployments])
     test.assertEqual((result["deployments"], result["errors"]), (0, []))
     test.assertEqual((health["last_report_at"], health["events_accepted"], health["state"]), (recovered, 1, "current"))
 
