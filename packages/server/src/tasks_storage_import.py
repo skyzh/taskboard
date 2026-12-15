@@ -6,7 +6,7 @@ import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import (
-    SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
+    IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
 from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
@@ -112,8 +112,11 @@ def import_snapshot(path, dsn):
         require_sqlite_milestones(source)
         require_sqlite_tags(source)
         require_sqlite_maintenance(source)
-        receipt = (source.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()
-                   if SCHEMA_REVISION_TABLE in tables else None)
+        receipts = (source.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchall()
+                    if SCHEMA_REVISION_TABLE in tables else [])
+        if len(receipts) > 1 or (receipts and receipts[0][0] not in IMPORT_REVISIONS):
+            raise ValueError("Unsupported or conflicting Taskboard snapshot revision. Use a matching importer.")
+        receipt = receipts[0] if receipts else None
         if receipt and receipt[0] == RELEASE_WATCHES and "github_release_watches" not in tables:
             raise ValueError("Missing github_release_watches. Restore a verified backup before import.")
         if receipt and receipt[0] in SOURCE_AND_LINK_REVISIONS:

@@ -190,6 +190,38 @@ class FallbackTest(TestCase):
         self.invoke()
         self.unchanged()
 
+    def test_two_compatible_slots_retain_the_future_lookup(self):
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE taskboard_schema_revision SET version_num='0021_reference_lookup'")
+        self.invoke("selected")
+        with closing(sqlite3.connect(self.layout.database)) as db:
+            self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone(),
+                             ("0021_reference_lookup",))
+
+    def test_missing_retained_lookup_stops_before_switch(self):
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE taskboard_schema_revision SET version_num='0021_reference_lookup'")
+            db.execute("DROP INDEX task_references_url")
+        self.assertEqual(self.invoke()["stage"], "receipts_and_ledger")
+        self.unchanged()
+
+    def test_slot_checks_must_agree_with_the_retained_stamp(self):
+        run = action.subprocess.run
+
+        def mismatched(*args, **kwargs):
+            result = run(*args, **kwargs)
+            if str(self.fallback) in str(args[0]):
+                report = json.loads(result.stdout)
+                for field in fields:
+                    report[field] = "0021_reference_lookup"
+                result.stdout = json.dumps(report)
+            return result
+
+        for fields in (("target_revision",), ("target_revision", "recognized_revision", "recorded_revision")):
+            with self.subTest(fields=fields), patch.object(action.subprocess, "run", side_effect=mismatched):
+                self.assertEqual(self.invoke()["stage"], "receipts_and_ledger")
+                self.unchanged()
+
     def test_rejects_reporting_and_wrong_schema(self):
         self.config["release_observations"] = True
         self.invoke()
