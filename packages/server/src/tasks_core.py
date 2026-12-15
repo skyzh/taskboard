@@ -889,15 +889,16 @@ def human_request_context(db, task, actor, key):
         raise ValueError("Provide a stable message or session request key.")
     digest = sha256(key.strip().encode()).hexdigest()
     number = task["id"]
-    if db.execute("""SELECT 1 FROM events WHERE task_id = ?
-                     AND json_extract(context, '$.human_request.digest') = ?""", (number, digest)).fetchone():
+    # Keep idempotency keys out of all shared Activity and Inbox projections.
+    if not db.execute("""INSERT INTO board_settings (key, value) VALUES (?, '1')
+                         ON CONFLICT DO NOTHING""", (f"human-request:{number}:{digest}",)).rowcount:
         return None
-    request = {"digest": digest}
+    request = {"recorded": True}
     if task["priority"] != "normal" or manual_priority(db, number):
         return request
     earlier = db.execute(f"""SELECT id FROM events WHERE task_id = ?
               AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ? AND action = 'reopen'), 0)
-              AND json_extract(context, '$.human_request.digest') IS NOT NULL
+              AND json_extract(context, '$.human_request.recorded') IS NOT NULL
               AND {activity_deletions.visible_sql(db)} ORDER BY id LIMIT 2""", (number, number)).fetchall()
     if len(earlier) == 1:
         request["first_event_id"] = earlier[0]["id"]

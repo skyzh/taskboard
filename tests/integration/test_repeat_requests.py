@@ -1,5 +1,7 @@
 """Signed human request logs and automatic priority changes on an isolated board."""
 
+from hashlib import sha256
+
 import test_tasks_service as fixtures
 
 
@@ -88,6 +90,9 @@ class RepeatRequestsTest(fixtures.BackendTestCase):
         self.assertIn("Raised priority to High", updates[0]["item"]["note"])
         self.assertNotIn(self.session, str(self.history()))
         self.assertNotIn(self.raft, str(self.history()))
+        peer = self.action(self.peer, "task-activity", query_string={"id": self.ticket})["items"]
+        for key in (self.raft, self.session):
+            self.assertNotIn(sha256(key.encode()).hexdigest(), str(peer))
 
     def test_manually_confirmed_normal_is_an_override(self):
         self.action(self.owner, "set-priority", {"id": self.ticket, "priority": "normal"})
