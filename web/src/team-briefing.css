@@ -103,14 +103,6 @@
     padding-block: 0;
   }
 }
-@media (width <= 40rem) {
-  .project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher {
-    inset-block-start: 0;
-    inset-inline-start: 2.9rem;
-    max-inline-size: calc(var(--report-brand-width) - 2rem);
-  }
-  .app-header:has(+ main .project-scope-bar + .report-navigation[data-pinned]) .brand-copy { clip-path: inset(50%); }
-}
 @media (max-width: 26rem) {
   .report-navigation .board-section-views[data-report-tabs] { column-gap: 0; justify-content: space-between; }
   .report-navigation .board-section-views[data-report-tabs] a {

@@ -148,6 +148,7 @@ main [id] { scroll-margin-top: .8rem; }
 .main-content > :is(.panel, .workspace, .feed-section) + :is(.panel, .workspace, .feed-section) { margin-top: 1.5rem; }
 .app-header { position: sticky; top: 0; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); }
 .page-loading-strip {
+  z-index: 1;
   position: fixed;
   inset: 0 0 auto;
   block-size: 2px;
@@ -1885,6 +1886,15 @@ p.ticket-heading-kind { margin: .25rem 0; }
 @media (max-width: 40rem) {
   .masthead, .section-index, .main-content, .appbar-connection, .site-credit-footer { width: calc(100% - 1.8rem); }
   .masthead { min-height: 0; grid-template-columns: minmax(0, 1fr) auto fit-content(49%); gap: 0 .45rem; }
+  .masthead:has(.header-project) { grid-template-columns: fit-content(38%) minmax(0, 1fr) auto auto; }
+  .header-project { grid-area: 1 / 2; min-width: 0; }
+  .header-project .queue-status-trigger { font-size: .8rem; padding-block: 0; padding-inline-start: .45rem; }
+  .header-project .queue-status-trigger::before { content: "Project"; display: block; font-size: .7rem; color: var(--muted); }
+  .masthead:has(.header-project) .task-search-toggle { grid-column: 3; }
+  .masthead:has(.header-project) .account { grid-column: 4; max-inline-size: 4rem; }
+  .masthead:has(.header-project) .profile-name:has(.inline-avatar) .profile-label { display: none; }
+  .masthead:has(.header-project) .profile-name > .inline-avatar { margin-inline-end: 0; }
+  .header-project .queue-status-trigger > span { display: block; overflow: hidden; text-overflow: ellipsis; }
   .brand { grid-column: 1; grid-row: 1; min-height: 2.75rem; max-inline-size: 100%; }
   .account { grid-column: 3; grid-row: 1; max-width: 100%; }
   .account-with-tour { flex-wrap: wrap; justify-content: flex-end; }

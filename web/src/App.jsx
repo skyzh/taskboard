@@ -219,7 +219,6 @@ function ReportNavigation({ picker, children }) {
   useLayoutEffect(() => {
     const row = navigation.current
     const header = document.querySelector('.app-header')
-    const brand = header.querySelector('.brand')
     const project = picker && row.previousElementSibling.querySelector('.project-switcher')
     const style = document.documentElement.style
     function checkPin() {
@@ -229,13 +228,12 @@ function ReportNavigation({ picker, children }) {
       checkPin()
       style.setProperty('--report-navigation-height', `${row.getBoundingClientRect().height}px`)
       if (project) {
-        project.style.setProperty('--report-brand-width', `${brand.getBoundingClientRect().width}px`)
         row.style.setProperty('--report-project-width', `${project.getBoundingClientRect().width}px`)
       }
     }
     measure()
     const resize = new ResizeObserver(measure)
-    for (const element of [header, brand, row, project]) if (element) resize.observe(element)
+    for (const element of [header, row, project]) if (element) resize.observe(element)
     window.addEventListener('scroll', checkPin, { passive: true })
     return () => {
       window.removeEventListener('scroll', checkPin)
@@ -845,7 +843,15 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           : projectHref(route, value, { replace: true }))
       }} />
   )
-  const scopeBar = projectPicker && !unavailableProjectView && (
+  const [phone, setPhone] = useState(() => globalThis.matchMedia?.('(max-width: 40rem)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 40rem)')
+    const sync = () => setPhone(media.matches)
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+  const headerPicker = phone && projectPicker && !unavailableProjectView
+  const scopeBar = !phone && projectPicker && !unavailableProjectView && (
     <div className="project-scope-bar" data-section={activeTab}>{projectPicker}</div>
   )
   const sectionViews = !detailView && <BoardSectionViews reportTabs={preview ? undefined : reportTabs}
@@ -870,6 +876,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
         {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} />}
         <div className="masthead">
           <BoardBrand href={!preview ? scopedRoute(firstTab[2]) : reportsHref} branding={branding} />
+          {headerPicker && <div className="header-project">{projectPicker}</div>}
           <BoardViews current={activeTab} child={activeChild} reportsHref={!preview ? scopedRoute(firstTab[2]) : reportsHref} projectScope={navigationScope}
             showNotifications={verified || session.data?.sign_in_available} />
           <TaskSearch query={search} fragment={fragment} typed={!preview}
