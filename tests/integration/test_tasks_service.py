@@ -4875,14 +4875,19 @@ class TasksServiceTest(BackendTestCase):
                     with closing(self.connect(write_existing=False)) as db:
                         local = BoardQueries(db, ORIGIN + BASE, principal=owner_id)
                         expected = {field: value for field, value in signed.items() if field != "next_step"}
-                        self.assertEqual(local.inbox_wake_occurrences(owner_id, project=None, wake_at=wake_at), expected)
+                        actual = local.inbox_wake_occurrences(owner_id, project=None, wake_at=wake_at)
+                        if stalled := local.stalled_wake_context(owner_id, project=None, wake_at=wake_at):
+                            actual["stalled_context"] = stalled
+                        self.assertEqual(actual, expected)
                 return signed
 
             self.assertNotIn("occurrences", self.action(owner, "my-goal-cues"))
             keys = ["explore:T-1:2030-04-01", "review:T-1:2030-04-01"]
             self.assertEqual([item["key"] for item in offered()["occurrences"]], keys)
             self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Explore the sample."})
-            work = inbox()["work"]
+            started = inbox()
+            self.assertEqual(started["stalled_context"], {"tickets": ["T-1"], "more": False})
+            work = started["work"]
             self.assertEqual((work["kind"], work["key"]), ("in_progress", "T-1"))
             self.assertEqual(inbox(occurrences=False)["work"]["source_event"], work["source_event"])
             self.assertEqual(offered()["occurrences"], [])
