@@ -1130,6 +1130,36 @@ def replay_merge_queue_index(test, board, restart, engine):
             test.assertFalse(inspect(connection).has_table("merge_candidates"))
 
 
+def replay_stamped_intake_errors(test, restart, engine):
+    restart()
+    with engine.begin() as db:
+        test.assertEqual(db.exec_driver_sql("SELECT COUNT(*) FROM intake_errors").scalar(), 0)
+        db.exec_driver_sql("""INSERT INTO sources (id, kind, source_key, target)
+                              VALUES (1, 'github', 'example/tasks#1', 'test')""")
+        db.exec_driver_sql("""INSERT INTO intake_errors VALUES
+                              (1, 'timeline', 'missing', '2026-11-19T15:00:00Z')""")
+
+    for revision in (RELEASE_WATCHES, migrations.ATTENTION_WAIT_LINKS):
+        with engine.begin() as db:
+            if revision == migrations.ATTENTION_WAIT_LINKS:
+                db.exec_driver_sql("DROP TABLE github_release_watches")
+                stamp(db, revision)
+            db.exec_driver_sql("ALTER TABLE intake_errors RENAME TO saved_errors")
+        for policy in ("auto", "validate-only"):
+            with test.subTest(revision=revision, policy=policy), patch.object(migrations, "bootstrap_settings") as bootstrap:
+                with test.assertRaisesRegex(ValueError, "intake_errors.*verified backup"):
+                    restart(schema_startup=policy)
+                bootstrap.assert_not_called()
+                test.assertFalse(inspect(engine).has_table("intake_errors"))
+        with engine.begin() as db:
+            db.exec_driver_sql("ALTER TABLE saved_errors RENAME TO intake_errors")
+        restart()
+        restart(schema_startup="validate-only")
+        with engine.connect() as db:
+            test.assertEqual(db.exec_driver_sql("SELECT source_id, stage, error, at FROM intake_errors").all(),
+                             [(1, "timeline", "missing", "2026-11-19T15:00:00Z")])
+
+
 def replay_release_watch_migration(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Keep the Goal", "step": "Check the watch."})
@@ -2760,6 +2790,31 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             with self.engine.begin() as connection:
                 connection.exec_driver_sql("ALTER TABLE task_steps ADD COLUMN unexpected TEXT")
             reject("upgrade", checklist.INVALID)
+
+    def test_sqlite_stamped_intake_errors(self):
+        def restart(**options):
+            self.board.provider = fixture.FixtureRaft()
+            return self.board.app(portal_reader=True, **options)
+
+        replay_stamped_intake_errors(self, restart, self.engine)
+
+    def test_missing_intake_errors_stops_import_before_destination(self):
+        import tasks_storage_import
+
+        self.board.seed_ticket("Linked ticket", dri="Avery", step="Check the source.")
+        with self.engine.begin() as db:
+            db.exec_driver_sql("DROP TABLE intake_errors")
+        for revision in (RELEASE_WATCHES, migrations.ATTENTION_WAIT_LINKS):
+            if revision == migrations.ATTENTION_WAIT_LINKS:
+                with self.engine.begin() as db:
+                    db.exec_driver_sql("DROP TABLE github_release_watches")
+                    stamp(db, revision)
+            before = self.board.database.read_bytes()
+            with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+                with self.assertRaisesRegex(ValueError, "intake_errors.*verified backup"):
+                    tasks_storage_import.import_snapshot(self.board.database, "unused")
+                prepare.assert_not_called()
+            self.assertEqual(self.board.database.read_bytes(), before)
 
     def test_sqlite_release_watch_migration(self):
         def restart(**options):
