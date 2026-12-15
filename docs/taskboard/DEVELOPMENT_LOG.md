@@ -16,7 +16,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Release watches.** Operators can verify an independently pinned sender after all 17 scopes report fresh successful ticks. Disposable tests rejected reduced enrollment and stale ticks. Reporting remains off pending operator acceptance.
 
-- **December 15, 06:00–12:00 UTC · Ongoing.** A filled dot marks In progress and a hollow dot marks Ready. Up to three recent Activity icons appear before the report time, newest on the right. Compare them with the ticket’s visible Activity. The unfinished task list includes these marks only on request. Existing clients, settings and schedules need no changes.
+- **December 15, 06:00–12:00 UTC · Ongoing.** A filled dot marks In progress and a hollow dot marks Ready. Desktop cycles visible Activity from the last five minutes through three slots. Reduced motion keeps the newest three. Phones show time above report age and hide the icons. Compare them with the ticket’s visible Activity. The unfinished task list accepts `include_activity_marks=recent` for this window. The existing `true` option still returns the last three. Existing clients, settings and schedules need no changes.
 
 - **December 15, 06:00–12:00 UTC · Park and Waiting.** Update agents and scripts to [park ordinary tickets until a time](SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review). Use `wait --blocked-by` for a ticket and reassess when it returns to Ready. Check for advice about standing Goals and recurring tickets in CLI or API receipts. Existing dependency reviews and schedules remain in place.
 

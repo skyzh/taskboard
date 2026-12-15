@@ -279,9 +279,9 @@ test('Ongoing distinguishes past decisions, pending handoffs and Ready work at N
         { id: 2, key: 'T-2', state: 'human_review', title: 'Pending', dri: 'Sam', priority: 'high', at: at(3) },
         { id: 3, key: 'T-3', state: 'in_progress', title: 'Writing', dri: 'Sam', at: at(4),
           reported_progress: { id: 43, at: at(1) }, activity_marks: [
-            { action: 'start', label: 'Started' },
-            { action: 'log', context: { checkpoint: true } },
-            { action: 'log', context: { audit: { action: 'tag-add' } } },
+            { at: at(1), action: 'start', label: 'Started' },
+            { at: at(1), action: 'log', context: { checkpoint: true } },
+            { at: at(1), action: 'log', context: { audit: { at: at(1), action: 'tag-add' } } },
           ] },
       ] } }
       return {}

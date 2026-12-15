@@ -11,7 +11,7 @@ import { ActivityMark, Assignee, InlineProfile, profileName, ResourceStatus, Sta
 import { relativeAge, useReportNow } from './ReportTime.jsx'
 import { scheduleCadence } from './Schedules.jsx'
 import { formatCalendarDate, useTimeZone } from './timeZone.js'
-import { advanceProgress, groupTimelineWaits, groupUpNext, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { activitySlots, advanceProgress, groupTimelineWaits, groupUpNext, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 function useFreshProgress(report) {
   const latest = useRef(advanceProgress(null, report))
@@ -49,6 +49,40 @@ function waitTarget(task) {
   return task.waiting_on ? 'Waiting on ' + profileName(task.waiting_on, task.waiting_profile) : 'Waiting'
 }
 
+const ActivityPage = React.createContext(0)
+
+// One local clock for all visible strips. Changing the page never refetches the timeline.
+function ActivityRotation({ enabled, children }) {
+  const [page, setPage] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    const motion = window.matchMedia('(width > 55rem) and (prefers-reduced-motion: no-preference)')
+    let timer
+    function sync() {
+      window.clearInterval(timer)
+      setPage(0)
+      if (motion.matches && !document.hidden) timer = window.setInterval(() => setPage(n => n + 1), 3000)
+    }
+    sync()
+    motion.addEventListener('change', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      window.clearInterval(timer)
+      motion.removeEventListener('change', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [enabled])
+  return <ActivityPage.Provider value={enabled ? page : 0}>{children}</ActivityPage.Provider>
+}
+
+function RecentActivity({ marks, now }) {
+  const page = React.useContext(ActivityPage)
+  const visible = activitySlots(marks, now, page)
+  return visible.length > 0 && <span className="timeline-activity" role="group" aria-label="Recent activity, oldest first">
+    {visible.map((event, index) => <ActivityMark key={index} event={event} />)}
+  </span>
+}
+
 function TimelineRow({ row, project, now }) {
   const { formatCompactTimestamp, formatDay, formatTimestamp } = useTimeZone()
   const { item, kind, at, time, label } = row
@@ -74,11 +108,7 @@ function TimelineRow({ row, project, now }) {
     <div className="timeline-time" data-fresh={fresh || undefined}>
       {fresh && <span className="visually-hidden">New progress. </span>}
       {(ready || active) && Number.isFinite(Date.parse(at)) && <span className="timeline-age" title={formatTimestamp(at)}>
-        {active && !!item.activity_marks?.length && (
-          <span className="timeline-activity" role="group" aria-label="Recent activity, oldest first">
-            {item.activity_marks.map((event, index) => <ActivityMark key={index} event={event} />)}
-          </span>
-        )}
+        {active && item.activity_marks && <RecentActivity marks={item.activity_marks} now={now} />}
         <span className={active && formatDay(at) !== formatDay(now) ? 'visually-hidden' : 'timeline-source'}>{label} </span>
         <span className="timeline-relative">{relativeAge(at, now)}</span>
         <span aria-hidden="true"> · </span>
@@ -298,7 +328,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const section = useRef(null)
   const now = useReportNow()
   const scope = projectFilters(project)
-  const open = useLoadedPages('/tasks', { ...scope, exclude_goals: 'true', unfinished: 'true', include_activity_marks: 'true' }, revision,
+  const open = useLoadedPages('/tasks', { ...scope, exclude_goals: 'true', unfinished: 'true', include_activity_marks: 'recent' }, revision,
     { loadAll: true, limit: 100, trace: trace?.tasks })
   const goals = useResource(queryPath('/goals', scope), revision, { trace: trace?.goals })
   const schedules = useResource(queryPath('/schedules', { ...scope, view: 'team' }), revision, { trace: trace?.schedules })
@@ -361,6 +391,8 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     <ResourceStatus resource={schedules} label="schedules" />
     <ResourceStatus resource={history} label="outcomes" />
     {open.data && goals.data && schedules.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
-    {rows.length > 0 && <TimelineList onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
+    <ActivityRotation enabled={rows.some(row => row.item.activity_marks?.length > 3)}>
+      {rows.length > 0 && <TimelineList onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
+    </ActivityRotation>
   </section>
 }

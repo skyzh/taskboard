@@ -18462,6 +18462,24 @@ class TasksServiceTest(BackendTestCase):
                 self.assertEqual([mark["action"] for mark in rows["T-2"]["activity_marks"]], ["log", "add", "start"])
                 self.assertNotIn("activity_marks", rows["T-3"])
 
+                recent = self.call(client, path + "&include_activity_marks=recent").json["items"]
+                by_key = {row["key"]: row.get("activity_marks", []) for row in recent}
+                expected = ["add", "start", "log", "log"] + (["log"] if client is owner else [])
+                self.assertEqual([mark["action"] for mark in by_key["T-1"]], expected)
+                self.assertEqual([mark["action"] for mark in by_key["T-2"]], ["add", "start"])
+                self.assertFalse(by_key["T-3"])
+                self.assertNotIn("Sensitive", str(by_key))
+                self.assertTrue(all(mark["at"] for mark in by_key["T-1"]))
+
+        with closing(self.connect()) as db, transaction(db):
+            for minutes in (4, 6):
+                event = record(db, 2, "log", key, "in_progress", "Imported", None, [], {})
+                when = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+                db.execute("UPDATE events SET backfill = TRUE, occurred_at = ? WHERE id = ?", (when, event))
+        refreshed = self.call(reader, "/api/v1/tasks?unfinished=true&project=T&include_activity_marks=recent")
+        second = next(row for row in refreshed.json["items"] if row["key"] == "T-2")
+        self.assertEqual([mark["action"] for mark in second["activity_marks"]], ["log", "add", "start"])
+
     def test_visible_owner_progress_across_task_controls(self):
         app = self.app(portal_reader=True)
         owner, key = self.login(app, "Avery")

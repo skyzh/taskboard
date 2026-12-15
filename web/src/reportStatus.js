@@ -167,3 +167,11 @@ export function timelinePair(open, history, previous) {
   }
   return { open, history, tasks, events, generation }
 }
+
+export function activitySlots(marks, now, page) {
+  const recent = marks.filter(mark => Date.parse(mark.at) >= now - 300_000)
+  if (recent.length <= 3) return recent
+  // Start with the newest three. Overlap the oldest page to keep all three slots occupied.
+  const start = Math.max(0, recent.length - 3 * (1 + page % Math.ceil(recent.length / 3)))
+  return recent.slice(start, start + 3)
+}

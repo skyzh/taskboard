@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { advanceProgress, groupTimelineWaits, groupUpNext, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
+import { activitySlots, advanceProgress, groupTimelineWaits, groupUpNext, timeline, timelinePair, visibleTimeline } from './reportStatus.js'
 
 const now = Date.parse('2026-12-13T07:00:00Z')
 const at = minutes => new Date(now + minutes * 60000).toISOString()
@@ -231,4 +231,12 @@ test('Up next uses only visible active parents and leaves scheduled and stale ro
       assert.ok(groupUpNext([...rows.filter(row => row.item !== waiting), kept]).includes(kept))
     }
   }
+})
+
+test('Ongoing cycles only the latest five minutes in chronological groups of three', () => {
+  const marks = [-6, -5, -4, -3, -2, -1, -1, 0].map((minute, id) => ({ at: at(minute), id }))
+  const page = n => activitySlots(marks, now, n).map(mark => mark.id)
+  assert.deepEqual([0, 1, 2, 3].map(page), [[5, 6, 7], [2, 3, 4], [1, 2, 3], [5, 6, 7]])
+  assert.deepEqual(activitySlots(marks.slice(0, 3), now, 1), marks.slice(1, 3))
+  assert.deepEqual(activitySlots(marks, now + 300_001, 0), [])
 })

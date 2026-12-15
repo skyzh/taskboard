@@ -940,9 +940,9 @@
 .timeline-action { font-size: .77rem; color: var(--green); font-weight: var(--weight-emphasis); }
 @media (max-width: 55rem) {
   .timeline { --clock: 7rem; }
-  .timeline-activity { margin-inline-end: .35rem; }
-  .timeline-activity svg { width: .75rem; height: .75rem; }
-  .timeline-relative, .timeline-age { display: block; }
+  .timeline-activity { display: none; }
+  .timeline-row[data-state="in_progress"] .timeline-time { display: flex; flex-direction: column; }
+  .timeline-age { display: block; order: 1; }
   .timeline-age > [aria-hidden] { display: none; }
   .timeline-row, .timeline-now { grid-template-columns: var(--clock) 1.8rem minmax(0, 1fr); }
   .timeline-row { grid-template-areas: "time rail info" "time rail heading"; row-gap: .16rem; }
