@@ -877,7 +877,8 @@ def main(argv=None):
     ledger.add_argument("--db", type=Path, help="Path to an existing SQLite ledger.")
     ledger.add_argument("--postgres", action="store_true", help="Use TASKS_POSTGRES_DSN.")
     parser.add_argument("--config", type=Path, help="Use the shared server TOML and serving environment.")
-    parser.add_argument("--portal-reader", action="store_true", help="Match a portal reader. Without --config, require SQLite and the WebSocket extra.")
+    parser.add_argument("--portal-reader", action="store_true",
+                        help="Match a portal reader. Without --config, require SQLite and the WebSocket extra.")
     parser.add_argument("--extension", help="Name of a single schema extension.")
     parser.add_argument("--extension-scripts", type=Path, help="Path to the extension's Alembic directory.")
     parser.add_argument("operation", choices=("check", "upgrade"))
@@ -928,7 +929,12 @@ def main(argv=None):
     except ModuleNotFoundError:
         parser.exit(1, "Install the Taskboard PostgreSQL extra.\n")
     except (CommandError, OSError, RuntimeError, ValueError) as error:
-        parser.exit(1, f"Taskboard schema migration: {error}\n")
+        message = str(error)
+        if portal_without_toml:
+            from taskboard_server import startup_schema
+
+            message = message.replace(startup_schema.UPGRADE, "Stop and verify the SQLite path and serving environment.")
+        parser.exit(1, f"Taskboard schema migration: {message}\n")
 
     print(json.dumps(report, sort_keys=True))
     return 0

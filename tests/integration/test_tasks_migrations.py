@@ -2295,6 +2295,9 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                         migrations.main(args)
                     self.assertNotEqual(caught.exception.code, 0)
                     self.assertIn(failure, errors.getvalue())
+                    if failure in ("ledger is missing", "live_url"):
+                        self.assertIn("Stop and verify the SQLite path and serving environment", errors.getvalue())
+                        self.assertNotIn("taskboard-migrate --config", errors.getvalue())
                     return
                 self.assertEqual(migrations.main(args), 0)
             return json.loads(output.getvalue())
