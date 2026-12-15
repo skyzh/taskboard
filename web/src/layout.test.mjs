@@ -191,7 +191,7 @@ test('Reports keeps one Project control and stacks task jumps after the report t
   } }
   const tasks = render('#team-overview?project=T', signed)
   assert.equal((tasks.match(/class="project-switcher embedded-picker"/g) || []).length, 1)
-  assert.match(tasks, /<main .*class="project-scope-bar".*class="report-navigation"><nav [^>]*data-report-tabs.*?<\/nav><nav class="section-index"/)
+  assert.match(tasks, /<main .*class="report-project-slot"><div class="project-scope-bar".*class="report-navigation"><nav [^>]*data-report-tabs.*?<\/nav><nav class="section-index"/)
   assert.match(tasks, /class="visually-hidden"><h1 id="team-overview">Tasks<\/h1>/)
   for (const [view, title] of [['all', 'Team'], ['watching', 'Watching'], ['goals', 'Goals'], ['home', 'Ongoing']]) {
     const html = render(`#reports?project=T&view=${view}`, signed)

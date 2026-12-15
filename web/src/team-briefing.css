@@ -31,12 +31,10 @@
   background: var(--paper);
 }
 .report-navigation .board-section-views { margin-block-end: 0; }
-.project-scope-bar:has(+ .report-navigation[data-pinned]) { min-block-size: var(--page-picker-height); }
-.project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher {
-  position: fixed;
-  z-index: 4;
-  inset-block-start: var(--app-header-height);
+.report-navigation[data-pinned] .project-scope-bar {
+  flex: none;
   max-inline-size: min(24vw, 16rem);
+  margin: 0 .8rem 0 0;
 }
 .report-navigation .section-index { width: 100%; }
 .report-navigation .section-index a:focus-visible { outline-offset: -3px; }
@@ -79,12 +77,12 @@
   outline-offset: -3px;
   touch-action: auto;
 }
-.project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher .queue-status-trigger {
+.report-navigation[data-pinned] .project-switcher .queue-status-trigger {
   border: 0;
   background-color: #fff;
   color: var(--ink);
 }
-:root[data-color-scheme="dark"] .project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher .queue-status-trigger {
+:root[data-color-scheme="dark"] .report-navigation[data-pinned] .project-switcher .queue-status-trigger {
   background-color: #000;
 }
 .report-navigation[data-pinned] .board-section-views a[aria-current] {
@@ -94,10 +92,7 @@
   box-shadow: inset 0 -2px currentColor;
 }
 @media (width > 40rem) {
-  .project-scope-bar + .report-navigation[data-pinned] {
-    padding-inline-start: calc(var(--report-project-width) + .8rem);
-  }
-  .project-scope-bar:has(+ .report-navigation[data-pinned]) .project-switcher .queue-status-trigger {
+  .report-navigation[data-pinned] .project-switcher .queue-status-trigger {
     min-block-size: 2.125rem;
     block-size: max(2.125rem, 1lh);
     padding-block: 0;
