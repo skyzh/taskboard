@@ -18,6 +18,7 @@ from tasks_github import (
 )
 from tasks_github_ci_delivery import deliver_ci
 from tasks_release_info import release_info
+import tasks_release_proofs as proofs
 import tasks_storage
 from taskboard_server import watcher_identity
 
@@ -300,6 +301,7 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                              and watcher_settings[prefix]["settings"]["report_conflicts"]
                              and rule.repository == repository(item)]
         budget = remaining_reads if project is None else remaining_webhook_reads
+        watched = proofs.watched(db, source["id"], item, selected, scope)
         observation = _read_observations(item, reader, settings, budget, read_ci=read_ci,
                                          observe_conflicts=bool(conflict_projects), require_reads=require_reads)
         if observation is None:
@@ -364,6 +366,7 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                 for cue in cues:
                     webhooks.acknowledge(db, cue)
             # Keep the ordinary poll's priority based on its own attempts.
+            proofs.capture(db, source["id"], item, metadata, watched, current, scope)
             merged = observe_metadata(db, source, item, metadata, settings, checked_at, update_status=project is None)
             result["activity"] += save_updates(
                 db, source, item, updates, settings, activity_rules(settings, item),

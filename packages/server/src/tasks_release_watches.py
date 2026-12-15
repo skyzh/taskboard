@@ -9,6 +9,8 @@ import tasks_extensions as extensions
 import tasks_projects as projects
 from tasks_release_registration import release_source, require_release_schema
 import tasks_ring1 as ring1
+import tasks_release_proofs
+import tasks_storage
 import tasks_wait_verifier as verifier
 
 
@@ -42,7 +44,98 @@ def _validate(item):
     return at
 
 
-def _matches(row, item, at):
+def _registration(project, row):
+    generation = row["generation"] if "generation" in row.keys() else None
+    if type(generation) is not int or generation <= 0:
+        return None
+    return project, row["source_id"], row["task_id"], row["condition"], generation
+
+
+def _merge_receipts(db, rows):
+    # Restrict each batch to the projects and sources of the current watches.
+    # Compare relational IDs in SQL and check the decoded integer in Python.
+    projects_by_source = {}
+    for row in rows:
+        if row["kind"] == "github":
+            projects_by_source.setdefault(row["project_prefix"], {})[row["source_id"]] = row["target"]
+    proofs = {}
+    capture = projects_by_source and tasks_storage.has_table(db, "github_release_proofs")
+    for project, targets in projects_by_source.items():
+        sources = list(targets)
+        for start in range(0, len(sources), 500):
+            batch = sources[start:start + 500]
+            marks = ", ".join("?" for _ in batch)
+            if capture:
+                for p in tasks_release_proofs.receipts(db, project, batch, marks):
+                    source = p["source_id"]
+                    if p["target"] != targets[source].lower().rstrip("/"):
+                        continue
+                    marker = {"source_id": source, "base": p["base_ref"], "checked_at": p["accepted_at"]}
+                    context = {"merge_commit": p["merge_commit"], "provider_at": p["merged_at"],
+                               "verified_release_merge": marker}
+                    proofs.setdefault((project, source), []).append(
+                        (context, p["accepted_at"], _registration(p["project"], p)))
+            receipts = db.execute(f"""
+                SELECT ts.source_id, e.context, e.at FROM task_sources ts
+                JOIN tasks t ON t.id = ts.task_id
+                JOIN extension_deliveries d ON d.task_id = ts.task_id AND d.source_id = ts.source_id
+                JOIN events e ON e.task_id = ts.task_id AND e.action = 'log'
+                WHERE t.project_prefix = ? AND ts.source_id IN ({marks})
+                  AND json_extract(e.context, '$.extension') = 'github-events'
+                  AND json_extract(e.context, '$.github_event') = 'pull-merged'
+                  AND d.observation = 'merged:' || json_extract(e.context, '$.merge_commit')
+            """, (project, *batch))
+            for receipt in receipts:
+                source = receipt["source_id"]
+                context = ledger.event_context(receipt)
+                # Legacy events have no marker. Keep every marked receipt
+                # for this source so a valid sibling cannot mask a bad one.
+                if ("verified_release_merge" in context
+                        and context.get("github_source") == targets[source].lower().rstrip("/")):
+                    proofs.setdefault((project, source), []).append((context, receipt["at"], None))
+    return proofs
+
+
+def _merge_revision(row, receipts, at):
+    identity = None
+    timely = False
+    try:
+        expected = _registration(row["project_prefix"], row)
+        if expected is None:
+            return None
+        for context, saved, registration in receipts:
+            proof = context["verified_release_merge"]
+            revision = context.get("merge_commit")
+            if (not isinstance(proof, dict) or type(proof.get("source_id")) is not int
+                    or proof["source_id"] != row["source_id"] or proof.get("base") != "main"
+                    or not isinstance(revision, str) or not extensions.COMMIT.fullmatch(revision)):
+                return None
+            merged_at = context.get("provider_at")
+            merged = _time(merged_at)
+            checked = _time(proof.get("checked_at"))
+            recorded = _time(saved)
+            if not merged <= checked <= recorded:
+                return None
+            if identity is not None and identity != (revision, merged_at):
+                return None
+            identity = revision, merged_at
+            # Only the relational capture can authorize. Activity, even with
+            # a generation in its JSON, contributes conflict evidence only.
+            timely |= recorded <= at and registration == expected
+        if not timely:
+            return None
+        # A pre-merge open snapshot is expected. Never override contrary merge evidence.
+        if (row["merge_commit"] not in (None, revision) or row["merged_at"] not in (None, merged_at)
+                or (row["state"] not in (None, "merged")
+                    and (not row["checked_at"] or _time(row["checked_at"]) >= merged))):
+            return None
+    except ValueError:
+        # A bad stored timestamp invalidates this source, not the whole selection.
+        return None
+    return revision
+
+
+def _matches(row, item, at, receipts):
     if row["created_at"] and at <= _time(row["created_at"]):
         return
     if row["previous"]:
@@ -56,9 +149,7 @@ def _matches(row, item, at):
     if kind != row["kind"]:
         return
     if kind == "github":
-        if row["state"] != "merged" or not row["merged_at"] or at < _time(row["merged_at"]):
-            return
-        revision, target = row["merge_commit"], int(key.split("#")[-1])
+        revision, target = _merge_revision(row, receipts, at), int(key.split("#")[-1])
     else:
         revision = target = key.split("@")[-1]
     if revision == item["commit"] or (row["contains_change"] and revision in item["ancestors"]):
@@ -71,14 +162,17 @@ def apply(db, config, item):
     repo, condition, commit, attempt = (item[k] for k in ("repo", "condition", "commit", "attempt"))
     result = {"recorded": 0, "resumed": 0}
     rows = db.execute("""
-        SELECT w.*, s.target, s.kind, g.state, g.merge_commit, g.merged_at, e.context AS previous
+        SELECT w.*, t.project_prefix, s.target, s.kind, g.state, g.checked_at, g.merge_commit, g.merged_at, e.context AS previous
         FROM github_release_watches w JOIN sources s ON s.id = w.source_id
+        JOIN tasks t ON t.id = w.task_id
         LEFT JOIN github_source_status g ON g.source_id = s.id
         LEFT JOIN events e ON e.id = w.last_event_id
         WHERE w.condition = ? AND LOWER(s.target) LIKE ?
     """, (condition, f"https://github.com/{repo.lower()}/%")).fetchall()
+    proofs = _merge_receipts(db, rows)
     for row in rows:
-        target = _matches(row, item, at)
+        key = (row["project_prefix"], row["source_id"])
+        target = _matches(row, item, at, proofs.get(key, ()))
         if not target:
             continue
         task_id, source, generation = (row[k] for k in ("task_id", "source_id", "generation"))

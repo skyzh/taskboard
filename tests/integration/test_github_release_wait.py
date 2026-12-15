@@ -13,13 +13,13 @@ import test_tasks_service as fixtures
 
 
 class ReleaseWaitTest(fixtures.BackendTestCase):
-    def setUp(self):
+    def setUp(self, *, reader=None, settings=None):
         fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.fixture = fixture
         config = configuration(json.dumps({"T": {"github-events": {"repository": "example/board"}}}))
-        app = fixture.app(portal_reader=True, project_extensions=config)
+        app = fixture.app(reader, portal_reader=True, project_extensions=settings or config)
         self.owner, _ = fixture.login(app, "Avery")
         self.reviewer, self.reviewer_id = fixture.login(app, "Blake")
         fixture.action(self.owner, "create-task", {"title": "Check the release", "step": "Prepare."})
