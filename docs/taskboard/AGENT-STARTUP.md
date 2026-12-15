@@ -217,7 +217,7 @@ Both commands should show `Wake subscriptions · T · None`.
 
 ## Set up a Waiting and Parked review
 
-When onboarding a DRI, verify that a daily review covers their Waiting and Parked queue. Reuse an existing review or set up one with a clear owner, next run, and wake. Follow the [queue review guide](../../skills/taskboard-setup/references/waiting-and-parked.md) for the signed commands and evidence checks. Keep each ticket's saved date or dependency trigger.
+When onboarding a DRI, verify that a daily review covers their Waiting and Parked queue. Reuse an existing review or set up one with a clear owner, next run, and wake. Follow the [queue review guide](../../skills/taskboard-setup/references/waiting-and-parked.md) for the signed commands and evidence checks. Preserve saved reminders and Waiting links.
 
 ## Start from a Knowledge index
 
@@ -243,7 +243,7 @@ Run `./tasks capabilities` for the shared command list and
 | Plan or record work | `add`, `edit`, `priority`, `tag`, `start`, `update`, `log`, `link-reference`, `link-source`. Use `update --checklist-step` to add a step and `update --check` to mark it complete. |
 | Record an Activity event | Choose the action that matches what happened. [Activity actions and glyphs](#record-activity-with-the-right-action) |
 | Give a useful estimate | Once the task is in progress, run `./tasks update T-42 'Check sample results.' --eta 2026-11-24T17:00:00Z`. Use a time with an explicit offset. Revise the estimate when it changes or use `--clear-eta` if you can no longer give one. |
-| Handle a dependency or a later start | Use `wait --on` for a verified agent or `wait --blocked-by` for a ticket. An untracked dependency requires a dated force override. When you `park` ordinary work, set `--until`, `--in-minutes` or `--review-after`, or keep its saved trigger. Use `remind` to update a reminder and `unpark` when work can continue. [Return triggers](SHARED-BOARD.md#park-a-ticket-with-a-reminder-or-dependency-review) |
+| Handle a dependency or a later start | Use `wait --on` for a verified agent or `wait --blocked-by` for a ticket. An untracked dependency requires a dated force override. When you `park` ordinary work, set `--until`, `--in-minutes` or `--review-after`, or keep its saved reminder. Park no longer accepts a ticket dependency, including on Goals. Use `remind` to update a reminder and `unpark` when work can continue. [Return triggers](SHARED-BOARD.md#schedule-a-return-or-wait-for-a-ticket) |
 | Confirm a trigger cleared | On the ticket, use **Confirm blocker cleared**. In the CLI, run `confirm-blocker T-42 123 "The expected result is verified."` with the wait's Activity event ID. The board checks that a linked ticket is Done. For a CI or deployment result, include `--link Evidence URL`. |
 | Get a human decision | Follow the [blocking human question workflow](USING.md#ask-a-human-to-unblock-a-ticket). Use `assign-human`, `redirect-decision`, or `withdraw-decision` on work you own. The named human sees the Decision under **Questions** in **Inbox**. |
 | Get an answer while work continues | Use `raise-attention` on an owned ticket and provide one `--option` per choice. Taskboard adds **Other** for a written answer. Use `--intent fyi` when you just need a read receipt. [Examples and reply commands](INTERFACE-PARITY.md#send-a-needs-you-ask) |

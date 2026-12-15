@@ -598,8 +598,6 @@ _ACTIONS = {
         "request_key": "Stable optional key for an exact Decision send or redirect retry.",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
         "review_after": "Review day in YYYY-MM-DD. For ordinary work the date-only compatibility path schedules Pacific midnight.",
-        "review_on": "Goal review dependency only. For ordinary work use wait with blocked_by for completion.",
-        "review_criteria": "What to check when the dependency records a qualifying event.",
         "reviewed_event": "Exact pending dependency event reviewed by the owner while staying Parked.",
         "standing_pass": "With update, use complete for a finished Keep exploring pass. With park, use criterion-met.",
         "feature_deferred": "Use true when parking an explicitly deferred feature.",

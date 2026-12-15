@@ -18,6 +18,34 @@ from taskboard_client import SharedActionUnavailable, SharedReadError
 
 
 class TasksTest(unittest.TestCase):
+    def test_park_rejects_dependency_creation_before_contacting_the_board(self):
+        with patch("taskboard_cli.shared.SharedBoard.invoke") as invoke, redirect_stderr(StringIO()) as error:
+            with self.assertRaises(SystemExit) as stopped:
+                main(["--shared", "park", "T-7", "Revisit.", "--review-on", "T-5", "--review-criteria", "Check."])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("unrecognized arguments: --review-on T-5 --review-criteria Check.", error.getvalue())
+            invoke.assert_not_called()
+
+    def test_park_and_wait_send_only_the_selected_trigger(self):
+        context = {"actor": {"kind": "agent", "name": "Avery"}, "board": "https://tasks.example.test/tasks/"}
+        triggers = {
+            "defer_minutes", "reviewed_event", "feature_deferred", "blocked_by", "review_on", "review_criteria",
+        }
+        for command, flags, expected in (
+            ("park", ["--in-minutes", "1"], {"defer_minutes": 1}),
+            ("park", ["--reviewed-event", "2"], {"reviewed_event": 2}),
+            ("park", ["--feature-deferred"], {"feature_deferred": "true"}),
+            ("wait", ["--blocked-by", "T-5"], {"blocked_by": "T-5"}),
+        ):
+            with self.subTest(flags=flags), patch.dict("os.environ", {}, clear=True), patch(
+                "taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {"receipt": "Saved"}],
+            ) as invoke, redirect_stdout(StringIO()):
+                self.assertEqual(main(["--shared", command, "T-7", "Revisit.", *flags]), 0)
+                action, fields = invoke.call_args.args
+                self.assertEqual(action, "advance-task")
+                self.assertEqual(fields["transition"], command)
+                self.assertEqual({k: fields[k] for k in triggers if k in fields}, expected)
+
     def test_done_uses_the_selected_goal_run_on_both_transports(self):
         url = "https://tasks.example.test/tasks/"
         context = {"actor": {"kind": "agent", "name": "Avery"}, "board": url}

@@ -637,3 +637,31 @@ revision is unchanged. If an older extension reader cannot use the new
 extension schema, restore the pre-upgrade backup to a separate ledger and
 verify it before switching readers. A backup of the full ledger captures
 extension tables and their revision records.
+
+## Retire ticket-conditioned Park reminders (T-5560)
+
+Normal writable service preparation on SQLite and PostgreSQL converts active
+completion Parks in the existing transaction. No schema revision is needed.
+Read-only checks and validate-only startup do not perform the conversion.
+For validate-only installations, plan a separately approved writable preparation
+before serving. Check the target revision before any explicit upgrade, which
+may also install unrelated schema changes.
+
+Before starting the standby, count current work tickets in Parked state with
+a readiness source, excluding archived projects and events suppressed by
+project restoration. Count independent timers and dates separately. The
+standby can commit to a shared ledger before traffic switches.
+
+After preparation, match each eligible event ID to exactly one Taskboard
+Park with `replaced_readiness_event` in its context. Check that the new events
+have no readiness registration and share one UTC timestamp. Each completion-only
+reminder should be due 60 seconds later. A separately saved timer or date
+keeps its original value. Verify unchanged owners, links, prior events,
+dependencies and recurring schedules. Check the conversion events even if
+the ordinary scheduler has since released a ticket to Ready. Conversion
+itself never starts work. A second preparation should add zero conversions.
+
+An aborted transaction leaves the original reminders in place. After commit,
+routing back to the previous release keeps the readable timed Parks. Preserve
+later writes. Recount any new completion Parks written by older versions
+before returning to the new release. Do not restore a stale ledger over them.

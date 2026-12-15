@@ -4017,38 +4017,24 @@ class TasksServiceTest(BackendTestCase):
 
         record_merge("submit", dependency_owner)
         record_merge("review", owner)
-        self.action(owner, "advance-task", {"id": "COURSE-1", "transition": "park",
-                    "note": "Wait.", "review_on": "COURSE-1", "review_criteria": "Review evidence."}, status=409)
-        self.action(owner, "advance-task", {"id": "COURSE-1", "transition": "park",
-                    "note": "Wait.", "review_on": "T-1"}, status=400)
-
-        for flag, value, missing in (
-            ("--review-on", "T-1", "--review-criteria"),
-            ("--review-criteria", "Review evidence.", "--review-on"),
-        ):
-            with self.subTest(flag=flag):
-                actions = []
-                code, output, errors = self.shared_cli(
-                    owner, "park", "COURSE-1", "Wait for the final change.", flag, value, actions=actions,
-                )
-                self.assertEqual((code, output, actions), (1, "", []))
-                self.assertIn(f"{flag} requires {missing}.", errors)
+        for field, value in (("review_on", "T-1"), ("review_criteria", "Review evidence.")):
+            self.action(owner, "advance-task", {
+                "id": "COURSE-1", "transition": "park", "note": "Wait.", field: value,
+            }, status=400)
 
         code, output, errors = self.shared_cli(owner, "park", "COURSE-3", "Pause without a dependency.")
         self.assertEqual((code, output), (1, ""))
         self.assertIn("Choose a future time", errors)
         self.assertEqual(self.action(owner, "task", query_string={"id": "COURSE-3"})["task"]["state"], "ready")
         reason = "Verify the final squash or an explicit deferral with an owner."
-        code, output, errors = self.shared_cli(
-            owner, "park", "COURSE-1", "Wait for the final change.", "--review-on", "T-1",
-            "--review-criteria", reason, "--review-after", "2099-11-22",
-        )
-        self.assertEqual((code, output), (1, ""))
-        self.assertIn("wait --blocked-by", errors)
-        rejected = self.action(owner, "advance-task", {"id": "COURSE-2", "transition": "park",
-                               "note": "Wait for the final change.", "review_on": "T-1",
-                               "review_criteria": reason}, status=409)
-        self.assertIn("Use Waiting", rejected["error"])
+        actions = []
+        with self.assertRaises(SystemExit) as raised:
+            self.shared_cli(owner, "park", "COURSE-1", "Wait for the final change.", "--review-on", "T-1",
+                            "--review-criteria", reason, "--review-after", "2099-11-22", actions=actions)
+        self.assertEqual((raised.exception.code, actions), (2, []))
+        self.action(owner, "advance-task", {"id": "COURSE-2", "transition": "park",
+                    "note": "Wait for the final change.", "review_on": "T-1",
+                    "review_criteria": reason}, status=400)
         for key in ("COURSE-1", "COURSE-2"):
             self.assertEqual(self.action(owner, "task", query_string={"id": key})["task"]["state"], "ready")
         with closing(self.connect()) as db, write(db):
@@ -9820,28 +9806,28 @@ class TasksServiceTest(BackendTestCase):
             self.assertIn("leaves it open", advisory)
             self.assertIn("milestone ticket", advisory)
 
-        # Goals keep their existing review schedule and dependency support.
+        # A Goal also rejects dependency Park, even with a valid time.
         parked = self.action(owner, "save-goal", {
             "kind": "dated", "summary": "Review the release", "deadline": "2030-05-05",
         })["ticket"]
-        park = {"note": "Review the result.", "review_criteria": "Check delivery."}
-        code, output, error = self.shared_cli(owner, "park", parked, park["note"], "--review-on", "T-2",
-                                              "--review-criteria", park["review_criteria"])
-        self.assertEqual((code, error), (0, ""))
-        self.assertIn("Advisory · T-2 is a standing Goal", output)
-        path = f"/api/v1/tasks/{parked}/parking"
-        updated = self.call(owner, path, method="POST", json={**park, "review_on": "T-4"}).json
-        check_advisory(updated, "T-4")
-        self.assertIn("recurring ticket", updated["completion_link_advisory"])
-        edited = self.call(owner, path, method="POST", json={"note": "Review the next delivery."}).json
+        park = {"note": "Review the result.", "review_on": "T-4", "review_criteria": "Check delivery.",
+                "review_after": "2030-04-05"}
+        before = self.action(owner, "task", query_string={"id": parked})["task"]
+        path = f"/api/v1/tasks/{parked}"
+        self.call(owner, path + "/parking", method="POST", json=park, status=400)
+        self.call(owner, path + "/transition", method="POST", json={**park, "transition": "park"}, status=400)
+        self.action(owner, "advance-task", {**park, "id": parked, "transition": "park"}, status=400)
+        with closing(open_board()) as db, write(db):
+            with self.assertRaisesRegex(ValueError, "Use Waiting"):
+                change_task(db, Namespace(command="park", id=resolve(db, parked), by=owner_id, **park), [])
+        self.assertEqual(self.action(owner, "task", query_string={"id": parked})["task"]["event_id"],
+                         before["event_id"])
+        with closing(open_board()) as db, write(db):
+            seed_legacy_park(db, parked, park["review_on"], park["note"], park["review_criteria"])
+        edited = self.call(owner, path + "/parking", method="POST", json={"note": "Review the next delivery."}).json
         self.assertNotIn("completion_link_advisory", edited)
         saved = self.action(owner, "task", query_string={"id": parked})["task"]
         self.assertEqual(saved["context"]["readiness"]["source_key"], "T-4")
-        for target in ("T-3", "T-1"):
-            finite = self.action(owner, "advance-task", {
-                **park, "id": parked, "transition": "park", "review_on": target,
-            })
-            self.assertNotIn("completion_link_advisory", finite)
 
         reference = self.action(owner, "record-activity", {"id": parked, "note": "See T-2 for background."})
         self.assertNotIn("completion_link_advisory", reference)
@@ -12385,7 +12371,7 @@ class TasksServiceTest(BackendTestCase):
 
         criteria = "Read the published samples."
         invalid = {"note": "Review when samples are published.", "review_on": "T-2", "review_criteria": criteria}
-        self.assertIn("Use Waiting", park(avery, invalid, status=409)["error"])
+        park(avery, invalid, status=400)
         self.assertEqual(detail(), parked)
         with closing(self.connect()) as db, write(db):
             seed_legacy_park(db, "T-1", "T-2", invalid["note"], criteria, **parked["context"])

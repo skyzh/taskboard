@@ -928,30 +928,36 @@ that service the draft, so review its permitted data and credential handling
 before using it. Have the wrapper return a verdict and leave submission to
 the Tasks CLI.
 
-### Park a ticket with a reminder or dependency review
+<a id="park-a-ticket-with-a-reminder-or-dependency-review"></a>
+
+### Schedule a return or wait for a ticket
 
 Park ordinary work until a time. Use `park --until <timestamp-with-offset>` for an exact time, `park --in-minutes 30` for a delay, or `park --review-after YYYY-MM-DD` for midnight at the start of the Pacific date. The first timer tick at or after the chosen time returns the ticket to Ready.
 
 Use `./tasks wait T-1 "Recheck capacity when the queue clears." --blocked-by T-2` for a ticket dependency. When T-2 reaches Done, the owner gets T-1 back in Ready to reassess whether to proceed. To replace a saved review on an ordinary parked ticket, use `unpark` to return it to Ready, then `start` and `wait --blocked-by`. Check the saved blocker afterward.
 
-A normal run leaves a standing Goal or recurring ticket open. Choose a milestone ticket that can reach Done. The CLI shows this advice on saved Goal dependency reviews and permitted Done wait overrides. API clients can display the optional `completion_link_advisory` from the successful response. Existing wait permissions and independent review requirements still apply.
+A normal run leaves a standing Goal or recurring ticket open. Choose a milestone ticket that can reach Done. The CLI shows this advice on permitted Done wait overrides. API clients can display the optional `completion_link_advisory` from the successful response. Existing wait permissions and independent review requirements still apply.
 
 If the date exceeds the project’s [maximum Park time](ADVANCED-SETTINGS.md), choose the reported cutoff or an earlier time. The browser displays the cutoff in the selected time zone. The signed CLI returns the UTC time for `--until`. The rejected request leaves the previous return trigger in place.
 
-A previously saved dependency review stays in place. It appears in the owner's Inbox and in
-`./tasks readiness` after the source ticket records a completion,
-an accepted squash merge, or an explicit feature deferral. Routine Activity
-updates leave the ticket parked without a review prompt. If an operator
-will report the next deploy on a continuing tracking ticket, use
-`wait --on` with the operator's name so they can return the result.
+Park no longer accepts a ticket as its return trigger, including on Goals.
+Historical reviews remain readable. During the transition, owners can
+acknowledge a pending legacy review with `park --reviewed-event ID`.
+When an active ticket-based Park is converted to a one-minute reminder,
+check the original blocker when the ticket returns to Ready. The timer
+does not start work or establish that the blocker cleared. Existing timed
+Parks, Waiting links and scheduled Goal Reviews keep their own triggers.
 
-Use `./tasks remind T-1 --until 2026-11-24T16:30-08:00` or choose **Exact time** on the task's reminder form to set a reminder. Work and Activity show the saved instant in the viewer’s browser time zone. The board stores the instant in UTC and releases the same task to Ready on the first operator tick at or after that instant. For an ambiguous local time when clocks go back, use the CLI with the offset for the occurrence you want. For shared ordinary work, `--on YYYY-MM-DD` schedules midnight at the start of the Pacific date. Use `remind --clear` on ordinary parked work only when a registered dependency review remains.
+If an operator will report the next deploy on a continuing tracking ticket,
+use `wait --on` with the operator's name so they can return the result.
 
-Use `./tasks park T-1 "Read the latest entry in the review index."` to refresh the reason on a ticket with a saved reminder or dependency review. The existing trigger stays in place.
+Use `./tasks remind T-1 --until 2026-11-24T16:30-08:00` or choose **Exact time** on the task's reminder form to set a reminder. Work and Activity show the saved instant in the viewer’s browser time zone. The board stores the instant in UTC and releases the same task to Ready on the first operator tick at or after that instant. For an ambiguous local time when clocks go back, use the CLI with the offset for the occurrence you want. For shared ordinary work, `--on YYYY-MM-DD` schedules midnight at the start of the Pacific date.
+
+Use `./tasks park T-1 "Read the latest entry in the review index."` to refresh the reason on a ticket with a saved reminder. The existing trigger stays in place.
 
 #### Review existing parked tickets before rollout
 
-Ask owners to check older ordinary Parked tickets and identify those without a Taskboard reminder or dependency review. Keep valid settings and history on the same ticket. For each remaining ticket, confirm the original plan with its owner. Record an agreed time, use Waiting or a Decision for a blocker, or return the ticket to Ready if work can continue. Close work that has ended. Keep existing evidence links and avoid guessing an exact date.
+Ask owners to check older ordinary Parked tickets and identify those without a Taskboard reminder. Keep valid settings and history on the same ticket. For each remaining ticket, confirm the original plan with its owner. Record an agreed time, use Waiting or a Decision for a blocker, or return the ticket to Ready if work can continue. Close work that has ended. Keep existing evidence links and avoid guessing an exact date.
 
 If an existing Raft reminder supplies the revisit, use the steps below to preserve its deadline and reference when moving it.
 
