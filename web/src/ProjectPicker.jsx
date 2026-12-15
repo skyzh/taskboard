@@ -10,7 +10,14 @@ export default function ProjectPicker({ projects, value, allProjects, onChange }
   const options = projects.map(project => [project.prefix, project.title, <span><ProjectIcon project={project} />{project.title}</span>])
   if (allProjects) options.unshift(['all', 'All projects', <span>All projects</span>])
   return (
-    <div className="project-switcher embedded-picker">
+    <div className="project-switcher embedded-picker" onKeyDown={event => {
+      if (event.key !== 'Tab') return
+      const picker = event.currentTarget
+      // Let Tab choose its native destination before dismissing the popover.
+      requestAnimationFrame(() => {
+        if (!picker.contains(document.activeElement)) picker.querySelector(':popover-open')?.hidePopover()
+      })
+    }}>
       <Dropdown label="Project" value={value} placeholder="Choose project" options={options} onChange={onChange} />
     </div>
   )
