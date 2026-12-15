@@ -67,7 +67,7 @@ function TimelineRow({ row, project, now }) {
       : item.ticket ? goalTicketHref(item.ticket, project) : goalsHref(project, item.goal_id)
   const owner = history ? { dri: item.actor, dri_profile: item.actor_profile }
     : task ? item : { key: item.ticket, dri: item.owner, dri_profile: item.owner_profile }
-  return <li className="timeline-row" data-state={task ? item.state : kind}>
+  return <li className="timeline-row" data-state={task ? item.state : kind} data-wait={waiting && !row.staleWait || undefined}>
     {active || ready
       ? <span className="activity-mark timeline-dot" role="img" aria-label={active ? 'In progress' : 'Ready'} />
       : <ActivityMark event={{ action, label }} />}
@@ -178,7 +178,7 @@ class TimelineList extends React.Component {
     // When a refresh removes the disclosure, keep the keyboard at the group.
     if (waitToggle && !this.list.current.querySelector('.timeline-waits button')) {
       const list = this.list.current
-      const target = list.querySelector('.timeline-waits [data-wait-heading]') || list.querySelector('#timeline-now')
+      const target = list.querySelector('[data-wait]:not([inert]) .task-row-heading a') || list.querySelector('#timeline-now')
       target.focus()
     }
     this.fit()
@@ -314,16 +314,16 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     </li>)
   }
   // Keep each ticket at the same list depth so a resolved wait keeps its focused link.
-  if (waits.length) {
+  if (extra) {
     const first = rows.indexOf(waits[0])
     const label = <>Waiting on others · {waits.length}</>
     entries.splice(first, 0, <li key="waiting" className="timeline-waits">
-      <h2 data-wait-heading="" tabIndex={-1}>
-        {extra ? <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      <h2>
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
           <ChevronRight aria-hidden="true" />
           <span>{label}</span>
           <span className="wait-action">{expanded ? 'Collapse' : `Expand · ${extra} more`}</span>
-        </button> : label}
+        </button>
       </h2>
     </li>)
   }
