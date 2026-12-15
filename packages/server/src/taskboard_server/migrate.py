@@ -944,6 +944,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             elif apply and explicit_upgrade and current == REFERENCE_LOOKUP:
                 # Keep a separate operator step between the two retained revisions.
                 report["target_revision"] = WAKE_AUDIT
+            elif apply and explicit_upgrade and current == WAKE_AUDIT:
+                report["target_revision"] = RELEASE_LOOKUP
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS

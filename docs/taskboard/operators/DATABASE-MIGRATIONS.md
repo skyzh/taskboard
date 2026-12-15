@@ -193,6 +193,27 @@ on a closed copy with a verified backup.
    fallback. A reader that predates 0022 support cannot open it. If either
    index fails validation, stop and preserve the ledger for recovery.
 
+### Release history lookup
+
+Fresh ledgers include `0023_release_lookup`. Automatic startup and validation
+retain `0022_wake_audit`. An explicit upgrade from 0022 adopts the existing
+nonunique `release_tasks_by_task` index on `release_tasks (task_id, batch_id)`
+or creates it if absent. A conflicting definition stops the upgrade.
+A ledger already at 0023 must have the exact index.
+
+Before advancing, verify the installed fallback selector and two distinct
+checked releases that support 0023. Confirm that the fallback is the recorded
+predecessor of the serving release. Rehearse on a closed copy of a verified
+backup. Run each release’s own check against the same upgraded copy. Verify
+release history, public reads within scope and signed writes across fallback.
+A fresh import alone cannot establish that both releases can reopen the ledger.
+
+If the upgrade fails, preserve the ledger and verify the revision, index
+and release rows before retrying. If selection stops partway through,
+reconcile the serving and fallback pins with the actual route and managed
+services first. For recovery, restore a verified backup separately and
+account for all later writes. Never rewrite the revision stamp.
+
 ### Release watches
 
 Revision `0020_release_watches` follows `0019_attention_wait_links`. It adds

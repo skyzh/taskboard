@@ -41,7 +41,6 @@ SCHEMA = (
         PRIMARY KEY (batch_id, task_id)
     )
     """,
-    "CREATE INDEX IF NOT EXISTS release_tasks_by_task ON release_tasks (task_id, batch_id)",
     """
     CREATE TABLE IF NOT EXISTS release_changelogs (
         batch_id INTEGER PRIMARY KEY REFERENCES release_batches (id),
@@ -62,9 +61,11 @@ _CURRENT = """
 """
 
 
-def ensure_schema(db):
+def ensure_schema(db, *, versioned=False):
     for sql in SCHEMA:
         db.execute(sql)
+    if not versioned:
+        db.execute("CREATE INDEX IF NOT EXISTS release_tasks_by_task ON release_tasks (task_id, batch_id)")
     columns = tasks_storage.table_columns(db, "release_events")
     if "activity_task_id" not in columns:
         db.execute("ALTER TABLE release_events ADD COLUMN activity_task_id INTEGER REFERENCES tasks (id)")
