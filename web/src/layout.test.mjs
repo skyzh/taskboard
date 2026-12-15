@@ -323,6 +323,7 @@ test('Ongoing keeps cadence separate from the next date for every run by an owne
       if (path?.startsWith('/schedules')) return { data: { recurring: [
         { ...run, id: 'R-1', title: 'Weekly review', cadence_hours: 168 },
         { ...run, id: 'R-2', title: 'Check the build' },
+        { ...run, id: 'R-16', ticket: 'T-2954', title: 'Daily performance review', cadence: 'daily' },
       ] } }
       if (path?.startsWith('/goals')) return { data: { items: [
         { state: 'open', goal_id: 'G-1', owner: 'Sam', title: 'Release', schedules: [
@@ -335,6 +336,7 @@ test('Ongoing keeps cadence separate from the next date for every run by an owne
     readPages(path) {
       if (path === '/tasks') return { data: { items: [
         { id: 1, key: 'T-1', state: 'parked', title: 'One-off', dri: 'Sam', context: { defer_until: next } },
+        { id: 2954, key: 'T-2954', state: 'parked', title: 'Daily performance review', dri: 'Sam' },
         { id: 2, key: 'T-2', state: 'parked', title: 'Event', dri: 'Sam', context: { readiness: {} } },
       ] } }
       return {}
@@ -346,6 +348,8 @@ test('Ongoing keeps cadence separate from the next date for every run by an owne
   assert.match(markup, /Goal advance · Every 6 hours/)
   assert.match(markup, /Runs every 7 days.*Weekly review/s)
   assert.match(markup, /Scheduled run.*Check the build/s)
+  assert.match(markup, /Runs daily.*Daily performance review/s)
+  assert.doesNotMatch(markup, /No recheck/)
   assert.doesNotMatch(markup, /Next scheduled|Runs every Tuesday/)
 })
 

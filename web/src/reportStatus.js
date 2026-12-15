@@ -7,6 +7,10 @@ function timedRow(item, kind, label, at, schedule) {
 export function timeline(tasks, goals, schedules, now, outcomes = []) {
   const rows = outcomes.slice(0, 10).map(event =>
     timedRow(event, 'history', event.action === 'done' ? 'Done' : 'Decided', event.at))
+  const runs = [...(schedules?.recurring || []), ...(schedules?.project_maintenance || []), schedules?.maintenance?.schedule]
+    .filter(schedule => schedule?.state === 'active' && Number.isFinite(Date.parse(schedule.next_at)))
+  const nextRuns = new Map(runs.filter(run => run.ticket).map(run => [run.ticket, run]))
+  const parked = new Set()
   for (const task of tasks) {
     if (task.state === 'in_progress') {
       const reported = task.reported_progress?.at
@@ -19,13 +23,20 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
     } else if (['waiting', 'parked'].includes(task.state)) {
       const at = task.context?.defer_until || task.context?.review_after
       const timed = Number.isFinite(Date.parse(at))
+      // The visible schedule already supplies the ticket link, cadence and next run.
+      const run = nextRuns.get(task.key)
+      if (task.state === 'parked' && run &&
+        (timed ? Date.parse(run.next_at) === Date.parse(at) : !task.context?.readiness)) {
+        parked.add(run)
+        continue
+      }
       if (task.state === 'waiting' && !timed) {
         const start = Date.parse(task.waiting_since)
         rows.push({ ...timedRow(task, 'task', 'Waiting', task.waiting_since), time: now,
           waitStart: Number.isFinite(start) ? start : Infinity })
       } else {
         const label = task.state === 'waiting' ? 'Recheck' : timed ? 'Recheck once'
-          : task.context?.readiness ? 'On change' : 'No recheck'
+          : task.context?.readiness ? 'On change' : schedules ? 'No recheck' : 'Schedule unknown'
         rows.push(timedRow(task, 'task', label, at))
       }
     }
@@ -40,11 +51,10 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
       rows.push(timedRow(goal, 'goal', schedule.action === 'review' ? 'Goal review' : 'Goal advance', schedule.next_at, schedule))
     }
   }
-  const maintenance = schedules.maintenance?.schedule
-  for (const schedule of [...(schedules.recurring || []), ...(schedules.project_maintenance || []), maintenance]) {
-    if (schedule?.state === 'active' && schedule.next_at) {
-      rows.push(timedRow(schedule, 'schedule', 'Scheduled run', schedule.next_at, schedule))
-    }
+  for (const run of runs) {
+    const row = timedRow(run, 'schedule', 'Scheduled run', run.next_at, run)
+    if (parked.has(run)) row.parkedKey = run.ticket
+    rows.push(row)
   }
   const rank = row => row.waitStart != null ? 3 : row.kind !== 'task' ? 0
     : row.item.state === 'ready' ? 2 : row.item.state === 'human_review' ? 1 : 0

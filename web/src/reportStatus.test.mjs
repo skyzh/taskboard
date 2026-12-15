@@ -171,3 +171,20 @@ test('only fresh untimed waits beyond the oldest three need expansion', () => {
     assert.equal(groupTimelineWaits(filtered, true).rows, filtered)
   }
 })
+
+test('a visible recurring run replaces only the redundant parked row for the same ticket', () => {
+  const task = { key: 'T-2954', state: 'parked' }
+  const run = { id: 'R-16', ticket: task.key, state: 'active', next_at: at(60) }
+  const rows = (context, changes) => timeline([{ ...task, context }], [], { recurring: [{ ...run, ...changes }] }, now)
+  assert.deepEqual(rows().map(row => [row.label, row.at]), [['Scheduled run', at(60)]])
+  assert.equal(rows()[0].parkedKey, task.key)
+  assert.equal(rows({ review_after: at(30) })[1].parkedKey, undefined)
+  assert.equal(rows({ defer_until: at(60) }).length, 1)
+  assert.deepEqual(rows({ review_after: at(30) }).map(row => row.label), ['Recheck once', 'Scheduled run'])
+  assert.deepEqual(rows({ readiness: {} }).map(row => row.label), ['Scheduled run', 'On change'])
+  for (const changes of [{ state: 'paused' }, { state: 'canceled' }, { next_at: null }]) {
+    assert.deepEqual(rows({}, changes).map(row => row.label), ['No recheck'])
+  }
+  assert.equal(timeline([task], [], undefined, now)[0].label, 'Schedule unknown')
+  assert.equal(rows({}, { ticket: 'LAB-2954' }).length, 2)
+})
