@@ -344,6 +344,79 @@ reconcile its existing activation journal before retrying. Use the
 existing reviewed recovery path to retry a terminal failed release after
 fixing the cause.
 
+## Update installed tools with checked main
+
+The existing operator can opt in after a separate, reviewed handoff. Only
+hosted deployments with verified GitHub checks and two slots can update
+installed files. Git-only deployments, transfers from other machines and
+manual queue jobs keep their existing behavior. No web request can select a
+directory or unit. Leave the setting absent to keep manual tool updates.
+
+For the first handoff, keep the verified full archive and an independent
+recovery copy. With the timer quiesced and both queue and release locks held,
+stage a real, operator-owned directory on the same filesystem. Use the
+reviewed archive's `tools/release` scripts, unit templates, README and
+supported runner pin, `tools/checkout.py` and Python sources under
+`packages/{cli,client,server}/src`. Preserve the separately reviewed
+`tools/release/checks` if installed there. Keep configuration, build checkout,
+state, credentials, Node, browser dependencies and private checks outside
+this directory. Run both launcher help checks in this guide with bytecode disabled
+and rehearse a second build from this directory before authorizing the timer.
+The installed launcher must run from this exact path, separate from `current`.
+
+Add this field to the private operator configuration, substituting real
+absolute paths and listing only the existing packaged units under management.
+
+```json
+{
+  "operator_update": {
+    "directory": "/home/example/.local/share/taskboard/operator",
+    "unit_directory": "/home/example/.config/systemd/user",
+    "units": ["taskboard-deploy.service", "taskboard-deploy.timer",
+              "taskboard-notifications.service", "taskboard-slot-restore.service"]
+  }
+}
+```
+
+Before enrollment, compare each unit with its template and retain local
+settings in separate drop-ins or environment files. Enrolling a unit authorizes
+replacement of its entire main file. Exclude local and generated slot units.
+Record unit enablement, effective commands, timer deadlines including hourly
+CI, selector, current release, checks digest, worker PID and all 17 journal
+and lock identities. Keep persistent Stats claims outside the exchange.
+Preserve existing holds. To retain an independent sender, keep its verified
+`release_observation_worker` plan and pin. Its unit is excluded and its
+process and locks must match before and after the switch. Moving to managed
+`notification_worker` requires its own approved handoff.
+
+Rehearse these checks on disposable Linux slots before the first live update.
+
+1. Hold each lock in turn. Confirm no installed bytes change. Release both
+   and exercise a checked deployment. After mounted health passes, the
+   operator exchanges verified directories atomically, reloads the user
+   manager only for changed units and rejects schedule edits. No timer is
+   enabled or restarted. Compare deadlines, drop-ins and enablement again.
+2. Check the private receipt's `installed_update` against the checked manifest,
+   selected slot, served commit and installed files. Check the managed
+   worker's new MainPID, matching manifest, enrollment, fresh ticks and sole
+   ownership of all original locks. Replay a cue and verify one delivery.
+   Confirm a repeated receipt causes no restart. Rehearse boot restoration
+   and the next ordinary timer run.
+3. Force a reload failure and a worker health failure separately. Require the
+   prior selector, pointer, tool hashes, unit bytes, check and worker pins,
+   mounted health and sender health before accepting rollback. Keep any
+   scanner predating persistent claims stopped through a consumed minute.
+   Wait for an unclaimed minute before restarting that legacy scanner.
+4. On interruption, stop further deployments and inspect the activation
+   journal, sibling `.operator.update/pins.json` and user unit directory's
+   `.taskboard-units.json`. Preserve both trees. Under the original operator
+   recovery procedure replay only the same checked inputs and settings.
+   If success was already recorded before cleanup, verify the active hashes,
+   loaded units and health against the saved receipt under both locks before
+   calling `operator_units.finish(unit_directory)` and
+   `operator_files.finish(operator_directory)` with the corresponding Paths.
+   Escalate inconsistent pins or failed recovery before resuming the timer.
+
 ## Run protected GitHub main deployments on Pi
 
 Install the reviewed launcher and the [user service](systemd/taskboard-deploy.service)

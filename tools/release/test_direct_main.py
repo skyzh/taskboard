@@ -543,7 +543,10 @@ class MainReleaseTest(unittest.TestCase):
         restarts, transfers = [], []
         fail_except = None
 
-        def operate(config, record, *, checked_main, read_state=False, candidate=None, base=None, source=None):
+        self.config["operator_update"] = {}
+        def operate(config, record, *, checked_main, read_state=False, candidate=None, base=None, source=None,
+                    update_installed=False):
+            self.assertEqual(update_installed, not read_state)
             if read_state:
                 return read_main_state(config, layout, checked_main)
             transfers.append((checked_main, candidate, base))

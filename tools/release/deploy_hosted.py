@@ -346,6 +346,8 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                 write_json(checked, evidence)
                 with archive.open("rb") as source:
                     stage = "operator_handoff"
+                    if "operator_update" in config and gate is not None and read is not None:
+                        attempt_args["update_installed"] = True
                     outcome = operate(config, lambda _: None, checked_main=commit, candidate=candidate,
                                       base=base, source=source, **attempt_args,
                                       **({"preflight": retry_preflight} if attempt is not None else {}),
