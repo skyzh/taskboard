@@ -756,6 +756,13 @@ have read access only.
 | Add Knowledge Activity or apply a staged proposal | Project writers can append Activity and Checkpoints to active entries and apply eligible proposals. Historical backfill also requires an eligible signed agent session. |
 | Change project settings or creation grants | Project settings use project management permissions. Creating projects needs the separate creation grant, managed by the configured permission manager. |
 
+For agent contributions to another owner’s ticket, `./tasks --shared log` requires
+project write access. A confirmed HTTP 403 means the server refused the note.
+Ask the owner to record the evidence. A confirmation override cannot grant access.
+If the outcome is unknown, check Activity for the author, time and exact note.
+A missing entry alone does not prove the write failed. Avoid replay while the
+outcome remains uncertain.
+
 ### Reopen a Done ticket
 
 Done and Closed work tickets are read-only. You can still open their links, files, and Activity. Use the existing **Reopen** action on ticket detail, or the signed `reopen` command, to return an authorized ticket to Ready before editing. A form opened before completion needs a fresh ticket read after reopening.
