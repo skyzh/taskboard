@@ -48,13 +48,14 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
          "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
-         "project-extension-health", "reports-summary", "dependency-edges", "project-resources", "resource-history",
+         "project-extension-health", "reporting-lines", "reports-summary", "dependency-edges", "project-resources", "resource-history",
          "stats-runtime-coverage", "dri-postboard", "dri-postboard-history",
          "goal-occurrences", "goal-outcome", "goal-reviews", "ready-wake-history", "wait-verification",
          "reminder-list", "requested-asks", "shared-asks", "team-asks", "sent-requests", "decision-delivery", "fyi-revisions", "my-activity",
          ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
+    "set-reporting-line",
     "confirm-blocker", "create-project", "set-project-icon", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
     "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
@@ -1433,7 +1434,14 @@ def run_shared_action(board, args, context, *, local_dri=None):
         return with_guidance(summary, prompts.get(
             "raft-channel", "Use Raft for shared coordination when a verified channel is configured.",
         ))
-    if command in {"project-watcher-config", "project-extension-health", "dependency-edges", "project-resources"}:
+    if command == "set-reporting-line":
+        params = {"project": projects.prefix(args.project), "agent": args.agent}
+        if args.clear:
+            params["clear"] = "true"
+        else:
+            params["reports_to"] = args.reports_to
+        return json.dumps(board.invoke(command, params, write=True), ensure_ascii=False)
+    if command in {"reporting-lines", "project-watcher-config", "project-extension-health", "dependency-edges", "project-resources"}:
         return json.dumps(board.invoke(command, {"project": projects.prefix(args.project)}), ensure_ascii=False)
     if command == "resource-history":
         params = {"project": projects.prefix(args.project), "key": args.key, "limit": args.limit, "before": args.before}
