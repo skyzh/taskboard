@@ -25,3 +25,10 @@
   .highlight-grid article { grid-column:1; }
   .highlights :is(button,select) { min-height:2.75rem; }
 }
+.highlight-grid article:not(:has(fieldset)) { font-size:.875rem; }
+.highlight-grid article:not(:has(fieldset)) :is(h2,h3) { font-size:1rem; }
+.highlight-grid .report-task .task-row-heading, .highlight-grid .goal-row-heading { font-size:.875rem; }
+.highlight-grid .owner-links { display:flex; gap:.35rem .7rem; flex-wrap:wrap; }
+.highlight-grid :is(.goal-summary-row,.report-task,.report-outcome) { min-width:0; grid-template-columns:minmax(0,1fr); }
+.highlight-grid .task-row.report-task-summary { grid-template-areas:none; }
+.highlight-grid .task-row.report-task-summary > * { grid-area:auto; }

@@ -71,7 +71,7 @@ function ReportPeerRequester({ ask }) {
 }
 
 export function TaskRow({ task, owner = true, selected = false, report = false, ownReport = false, revision,
-  compactQueue = false, searchQuery, publicPreview = false, projectLabel, showStatus = true, profileReady = false, actions, detailHref }) {
+  compactQueue = false, searchQuery, publicPreview = false, projectLabel, hideUnknownProgress = false, showStatus = true, profileReady = false, actions, detailHref }) {
   const [showChecklist, setShowChecklist] = useState(false)
   const checklistId = `row-checklist-${task.id}`
   const reportSummary = report === 'summary'
@@ -86,7 +86,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   const showLeadingStatus = showStatus && (reportSummary || currentWork)
   const dependency = task.wait_trigger || task.waiting_on || task.blockers
   const activityAt = task.last_activity_at || task.at
-  const showReportedProgress = !publicPreview && (state === 'in_progress'
+  const showReportedProgress = !publicPreview && (!hideUnknownProgress || (task.reported_progress?.id && task.reported_progress.at)) && (state === 'in_progress'
     || (reportSummary && task.reported_progress !== undefined))
   const progressReport = task.reported_progress
   const detailNote = detailedReport && (cue ? cue.details : task.note)

@@ -894,6 +894,36 @@ test('Highlights renders shared text and unavailable blocks without exposing an 
   }
 })
 
+test('Highlights keeps full remaining counts, scoped links and goal evidence on repeated cards', async () => {
+  const Highlights = (await vite.ssrLoadModule('/src/Highlights.jsx')).default
+  const pages = Symbol.for('tasks.layout.pages')
+  const blocks = ['intro', 'recent', 'recent', 'ticket', 'goal', 'goals'].map((type, id) => ({
+    type, id: String(id), width: 1, dri: 'Avery', ticket: type === 'ticket' ? 'T-8' : 'T-9',
+  }))
+  const goal = { ticket: 'T-9', owner: 'Avery', title: 'Ship', state: 'open', description: 'Release notes',
+    health_status: 'at_risk', assessment: { reason: 'Needs testing', next_action: 'Check deployment', at: '2026-12-15T10:00:00Z', event_id: 42 } }
+  const tasks = [1, 2, 3].map(id => ({ id, key: 'T-' + id, title: 'Work ' + id, state: 'in_progress', dri: 'Avery' }))
+  globalThis[pages] = path => path ? { data: { items: [{ owner: 'Avery', tasks, task_count: 14, recent_outcomes: [] }] } } : {}
+  globalThis[resourceFixture] = path => ({ data: {
+    '/projects/T/highlights': { blocks, editable: true },
+    '/reporting-lines?project=T': { items: [{ key: 'Avery', profile: { name: 'Avery', kind: 'agent' } }] },
+    '/tasks/T-8': { task: { id: 8, title: 'Archived', state: 'done', context: { closure: {} } } },
+    '/tasks/T-9/goal': { goal }, '/goals?project=T': { items: [goal] },
+    '/reports/goal-activity?project=T': { items: [] },
+  }[path] })
+  try {
+    const html = renderToStaticMarkup(React.createElement(Highlights, { project: 'T', human: true }))
+    assert.doesNotMatch(html, /<button|Last reported unknown|Show all/)
+    assert.equal(html.match(/href="#dri=Avery&amp;project=T">More \(11\)/g)?.length, 2)
+    assert.match(html, /Tasks<.*Goals<.*Outcomes<.*Activity</)
+    assert.match(html, /Closed.*Archived/)
+    assert.match(html, /At risk.*Needs testing.*Release notes.*Check deployment/)
+  } finally {
+    delete globalThis[pages]
+    delete globalThis[resourceFixture]
+  }
+})
+
 test('Inbox segments preserve order, show the next priority and expose a return at the end', async () => {
   const { InboxPreview } = await vite.ssrLoadModule('/src/InboxPreview.jsx')
   const render = rows => renderToStaticMarkup(React.createElement(InboxPreview, { rows, current: rows[0], next: rows[1], returnHref: '#inbox' }))
