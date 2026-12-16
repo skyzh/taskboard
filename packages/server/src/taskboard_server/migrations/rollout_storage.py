@@ -1,7 +1,5 @@
 """Verify existing rollout storage before preparation can recreate a lost table."""
 
-from sqlalchemy import inspect
-
 from tasks_storage import SCHEMA_REVISION_TABLE
 from taskboard_server.migrations.checklist import tokens
 from tasks_rollouts import SCHEMA
@@ -13,13 +11,12 @@ INVALID = (
 )
 
 
-def standalone_cli(connection):
+def standalone_cli(tables, *, preview=False):
     """Standalone CLI seeds lack service storage until their first service preparation."""
-    if connection.dialect.name != "sqlite":
+    if not preview and "board_principals" in tables:
         return False
-    tables = set(inspect(connection).get_table_names())
     return {"board_settings", "tasks", "events", "task_steps", "merge_candidates"} <= tables and tables.isdisjoint({
-        SCHEMA_REVISION_TABLE, "attention_requests", "ticket_rollouts", "agent_api_usage", "board_principals",
+        SCHEMA_REVISION_TABLE, "attention_requests", "ticket_rollouts", "agent_api_usage", "attention_wait_links",
     })
 
 

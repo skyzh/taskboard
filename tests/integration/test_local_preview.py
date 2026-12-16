@@ -59,6 +59,16 @@ class LocalPreviewTest(unittest.TestCase):
             self.preview()
         self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def test_service_preview_without_revision_still_rejects_missing_rollouts(self):
+        writer = self.seed(historical=False)
+        writer.execute("PRAGMA foreign_keys=OFF")
+        for table in ("taskboard_schema_revision", "attention_requests", "ticket_rollouts"):
+            writer.execute(f"DROP TABLE {table}")
+        writer.commit()
+        with self.assertRaisesRegex(ValueError, "ticket_rollouts"):
+            self.preview()
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
     def test_committed_wal_visible_and_concurrent_commit_excluded(self):
         writer = self.seed()
         writer.execute("PRAGMA journal_mode=WAL")

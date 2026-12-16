@@ -2548,24 +2548,18 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                         db.exec_driver_sql("SELECT id,task_id,action,actor,at,state,note,waiting_on,links FROM events").all())
 
         original = records()
-        with self.assertRaisesRegex(ValueError, "ticket_rollouts"):
+        install = checklist.install
+
+        def abort(db, width):
+            install(db, width)
+            self.assertTrue(inspect(db).has_table("task_steps"))
+            raise RuntimeError("stop after checklist")
+
+        with patch.object(checklist, "install", abort), self.assertRaisesRegex(RuntimeError, "stop after checklist"):
             open_board()
-        self.assertEqual(records(), original)
         self.assertEqual(set(inspect(self.engine).get_table_names()), {"tasks", "events", "board_settings"})
-        # Simulate the previous release only for this known pre-rollout fixture.
-        with patch("taskboard_server.migrations.rollout_storage.require"):
-            install = checklist.install
-
-            def abort(db, width):
-                install(db, width)
-                self.assertTrue(inspect(db).has_table("task_steps"))
-                raise RuntimeError("stop after checklist")
-
-            with patch.object(checklist, "install", abort), self.assertRaisesRegex(RuntimeError, "stop after checklist"):
-                open_board()
-            self.assertEqual(set(inspect(self.engine).get_table_names()), {"tasks", "events", "board_settings"})
-            self.assertEqual(records(), original)
-            open_board()
+        self.assertEqual(records(), original)
+        open_board()
         open_board()
         self.assertEqual(records(), original)
         with self.engine.begin() as db:

@@ -113,7 +113,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
-from taskboard_server.migrations import checklist, notification_preferences
+from taskboard_server.migrations import checklist, notification_preferences, rollout_storage
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
@@ -568,9 +568,8 @@ def preview_snapshot(source, directory):
                 raise ValueError("The local preview snapshot failed SQLite validation.")
             # A standalone CLI ledger has never installed service tables.
             # Bootstrap only its disposable preview, never the source ledger.
-            if not any(tasks_storage.has_table(copy, table) for table in (
-                tasks_storage.SCHEMA_REVISION_TABLE, "attention_requests", "ticket_rollouts",
-            )):
+            tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            if rollout_storage.standalone_cli(tables, preview=True):
                 copy.execute(rollouts.SCHEMA)
     return snapshot
 
