@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import checklist, notification_preferences, worker_runs
+from taskboard_server.migrations import checklist, notification_preferences, rollout_storage, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -906,6 +906,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     checklist.layout(connection, allow_legacy=upgrade_preflight)
     worker_runs.layout(connection, allow_legacy=upgrade_preflight)
     notification_preferences.require(connection)
+    rollout_storage.require(connection)
     config, recorded = migration_receipt(connection)
     return config, schema_report(connection, config, recorded)
 
@@ -921,6 +922,10 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         width = 0 if new else checklist.layout(connection, allow_legacy=explicit_upgrade and apply)
         runs = 0 if new else worker_runs.layout(connection, allow_legacy=explicit_upgrade and apply)
         notification_preferences.require(connection)
+        standalone = (current is None and connection.dialect.name == "sqlite"
+                      and rollout_storage.standalone_cli(connection))
+        if not new and not standalone:
+            rollout_storage.require(connection)
         bootstrap_writer(connection, initialize=prepare is not None)
         legacy = current not in WAIT_LINK_REVISIONS
         fresh = current is None and prepare is not None and initial_queue(connection)

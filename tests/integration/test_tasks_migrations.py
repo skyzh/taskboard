@@ -1598,6 +1598,15 @@ def replay_attention_migration(test, board, restart, engine):
         for table in ("attention_wait_links", "attention_fyi_revisions", "ticket_rollouts", "attention_requests"):
             connection.exec_driver_sql(f"DROP TABLE {table}")
         stamp(connection, migrations.TASKNOTE_SNAPSHOTS)
+    with test.assertRaisesRegex(ValueError, "ticket_rollouts"):
+        migrate(engine, apply=True)
+    # Restore both dependencies from the known empty fixture before upgrade.
+    from tasks_storage import postgres_ddl
+    from tasks_rollouts import SCHEMA
+    from taskboard_server.migrations.attention import ATTENTION_SCHEMA
+    with engine.begin() as connection:
+        for ddl in (ATTENTION_SCHEMA, SCHEMA):
+            connection.exec_driver_sql(postgres_ddl(ddl) if engine.dialect.name == "postgresql" else ddl)
     test.assertEqual(migrate(engine, apply=True)["applied_revision"], revision)
     restart(schema_startup="auto")
     with engine.begin() as connection:
@@ -2440,6 +2449,8 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, action TEXT, actor TEXT,
                                      at TEXT, state TEXT, note TEXT, waiting_on TEXT, links TEXT, context TEXT)
             """)
+            from tasks_rollouts import SCHEMA
+            connection.exec_driver_sql(SCHEMA)
         with self.assertRaisesRegex(ValueError, "merge_candidates.*verified backup"):
             self.board.app()
         self.assertFalse(inspect(self.engine).has_table("merge_candidates"))

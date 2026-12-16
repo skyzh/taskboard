@@ -10,7 +10,7 @@ from taskboard_server.migrate import (
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, worker_runs
+from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, rollout_storage, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -110,6 +110,7 @@ def import_snapshot(path, dsn):
             raise ValueError("The source snapshot contains a broken reference.")
         checklist.sqlite_layout(source, allow_legacy=True)
         require_sqlite_settings(source)
+        rollout_storage.require_sqlite(source)
         require_snapshot_queue(source, tables)
         require_sqlite_milestones(source)
         require_sqlite_tags(source)
