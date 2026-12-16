@@ -87,6 +87,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 16, 00:00–06:00 UTC · Team answers.** Update the server, App sender and CLI together. Timed recheck clients should recognize `team_answer`. On a test ticket, answer a new Team Ask and verify that the original agent can [acknowledge the answer](AGENT-STARTUP.md#acknowledge-or-defer-a-due-ask-recheck). An answer that resumes a linked wait still sends only Ready. Existing answers and schedules need no migration.
+
 - **December 15, 18:00–24:00 UTC · Team Ask alerts.** After the server update, browsers with Questions enabled also receive [Team requests](INTERFACE-PARITY.md#read-and-answer-team-asks). Check the existing Questions preference and open an alert on a test ticket to verify the request link. No settings migration is needed.
 
 - **December 15, 00:00–06:00 UTC · SQLite portal validation.** After updating the release tools, operators of revision-socket slots without server TOML can [check the existing ledger](operators/DATABASE-MIGRATIONS.md#check-a-sqlite-portal-reader-without-server-toml) with the slot interpreter. Verify the recorded revision before any separately approved upgrade. Startup and reporting settings stay unchanged.

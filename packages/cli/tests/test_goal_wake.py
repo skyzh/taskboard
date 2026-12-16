@@ -394,9 +394,15 @@ class GoalWakeTest(unittest.TestCase):
         self.assertEqual(seen[0]["reminder"], "#00110022")
 
     def test_feedback_recheck_uses_both_signed_selectors_and_links_the_event(self):
+        self.check_event_wake("feedback", "Feedback recheck due", "feedback")
+
+    def test_team_answer_wakes_watcher_with_activity_link(self):
+        self.check_event_wake("team_answer", "Team Ask answered", "ask")
+
+    def check_event_wake(self, kind, label, marker):
         due = DAY + "T18:30:00Z"
-        key = f"feedback:44:{due}"
-        feedback = {"kind": "feedback", "request_id": 44, "ticket": "T-12", "remind_on": due, "cue_key": key,
+        key = f"{kind}:44:{due}"
+        feedback = {"kind": kind, "request_id": 44, "ticket": "T-12", "remind_on": due, "cue_key": key,
                     "question": "Private response stays out of the wake.", "source_url": f"{BOARD}#event-44-log"}
         expected = {"scope": "all", "timed_ask_rechecks": "true", "feedback_rechecks": "true"}
         calls = []
@@ -425,9 +431,9 @@ class GoalWakeTest(unittest.TestCase):
             with patch("taskboard_cli.ready_checkpoint.wake_with_title", return_value="wake-requested") as wake:
                 outcome = raft_ask_recheck(offer, "#test", "message", eligible, record_wake=record_wake)
             title = wake.call_args.args[0]
-            self.assertIn("Feedback recheck due for T-12.", title)
+            self.assertIn(f"{label} for T-12.", title)
             self.assertIn(feedback["source_url"], title)
-            self.assertTrue(title.endswith(f"[Taskboard feedback {key}]"))
+            self.assertTrue(title.endswith(f"[Taskboard {marker} {key}]"))
             self.assertNotIn(feedback["question"], title)
             self.assertEqual(wake.call_args.kwargs["cue_identity"], key)
             record_wake("#00110022")

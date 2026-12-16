@@ -78,8 +78,28 @@ class TeamAsksTest(service.BackendTestCase):
                                   [first, answered, withdrawn])
             now = "2030-04-01T18:59:59Z"
             self.assertIsNone(cue(self.owner))
-            self.action(self.agent, "resolve-ticket-ask", {"id": ticket, "request_id": answered, "answer": "Checked."})
+            reply = {"id": ticket, "request_id": answered, "answer": "Checked."}
+            receipt = self.action(self.agent, "resolve-ticket-ask", reply)
+            self.assertEqual(self.action(self.agent, "resolve-ticket-ask", reply), receipt)
             self.action(self.owner, "cancel-attention", {"id": ticket, "request_id": withdrawn})
+
+            # An answer has its own immediate cue, independent of the pending one-hour reminder.
+            activity = self.action(self.owner, "task-activity", query_string={"id": ticket})["items"]
+            log, = [event for event in activity if event["action"] == "log"]
+            key = f"team_answer:{log['id']}:{receipt['handled_at']}"
+            self.assertEqual(cue(self.owner), key)
+            self.assertEqual(cue(self.owner, "my-inbox-wake"), key)
+            exact = {"cue_key": key}
+            item, = self.action(self.owner, "my-requested-asks", query_string=exact)["items"]
+            self.assertEqual((item["ticket"], item["question"]), (ticket, reply["answer"]))
+            self.assertIn(f"#event-{log['id']}-log", item["source_url"])
+            self.assertIsNone(cue(self.agent))
+            self.assertEqual(self.action(self.agent, "my-requested-asks", query_string=exact)["items"], [])
+            self.action(self.agent, "acknowledge-ask-recheck", exact, status=404)
+            for _ in range(2):
+                self.assertTrue(self.action(self.owner, "acknowledge-ask-recheck", exact)["acknowledged"])
+            self.assertEqual(self.action(self.agent, "resolve-ticket-ask", reply), receipt)
+            self.assertIsNone(cue(self.owner))
 
             now = "2030-04-01T19:00:00Z"
             expected = f"attention:{first}:{now}"
@@ -98,6 +118,32 @@ class TeamAsksTest(service.BackendTestCase):
                 self.assertTrue(self.action(self.owner, "acknowledge-ask-recheck", {"cue_key": expected})["acknowledged"])
             self.assertIsNone(cue(self.owner))
             self.assertEqual([row["id"] for row in self.queue(self.human, project="T", state="open")["items"]], [first])
+
+    def test_team_answer_follows_original_sender_until_ticket_leaves_the_project(self):
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "T", "Taskboard", self.human_id)
+        self.call(self.human, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Public lab", "dri": self.human_id,
+        })
+        ticket = self.ticket("Transfer before reply")
+        request = self.action(self.owner, "raise-attention", {
+            "id": ticket, "audience": "team", "reason": "Which format?", "options": '["CSV", "JSON"]',
+            "request_key": "transfer-format", "selection_mode": "single",
+        })
+        self.action(self.owner, "change-ownership", {
+            "id": ticket, "action": "reassign", "owner": self.agent_id, "reason": "Hand over the export.",
+        })
+        self.call(self.human, f"/api/v1/tasks/{ticket}/requests/{request['id']}/resolve",
+                  method="POST", json={"choice": "CSV"})
+        query = {"scope": "all", "timed_ask_rechecks": "true"}
+        cue = self.action(self.owner, "my-next", query_string=query)["ask_recheck"]
+        self.assertEqual((cue["kind"], cue["ticket"]), ("team_answer", ticket))
+        self.assertIn("CSV", cue["question"])
+        exact = {"cue_key": cue["cue_key"]}
+        self.assertEqual(self.action(self.agent, "my-requested-asks", query_string=exact)["items"], [])
+        self.call(self.human, f"/api/v1/tasks/{ticket}/project", method="POST", json={"project": "LAB"})
+        self.assertNotIn("ask_recheck", self.action(self.owner, "my-next", query_string=query))
+        self.assertEqual(self.action(self.owner, "my-requested-asks", query_string=exact)["items"], [])
 
     def test_compose_retry_queue_and_personal_inbox_stay_distinct(self):
         ticket = self.ticket("Choose the sample format")
@@ -420,6 +466,9 @@ class TeamAsksTest(service.BackendTestCase):
         activity = self.call(self.owner, path + "/activity").json["items"]
         self.assertEqual(sum(row["action"] == "resume" for row in activity), 1)
         log, = [row for row in activity if row["actor"] == self.human_id and row["action"] == "log"]
+        # The linked answer already returned the ticket to Ready. No second cue is addressable.
+        exact = {"cue_key": f"team_answer:{log['id']}:{result['handled_at']}"}
+        self.assertEqual(self.action(self.owner, "my-requested-asks", query_string=exact)["items"], [])
         for text in (draft["reason"], reply["choice"], reply["answer"]):
             self.assertEqual(log["details"].count(text), 1)
         self.assertEqual(self.action(self.agent, "shared-asks", query_string={"project": "T"})["items"], [])

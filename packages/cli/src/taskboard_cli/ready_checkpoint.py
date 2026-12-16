@@ -462,6 +462,8 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
     recheck_filters = {flag: "true" for flag in ("timed_ask_rechecks", "feedback_rechecks")
                        if context.get(flag) is True}
     recheck_kinds = ("decision", "attention")
+    if "timed_ask_rechecks" in recheck_filters:
+        recheck_kinds += ("team_answer",)
     if "feedback_rechecks" in recheck_filters:
         recheck_kinds += ("feedback",)
     ask_wakes = notify_ask is not None and goal_wake is not None and context.get("ask_recheck_cues") is True
@@ -482,14 +484,14 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             and type(ask.get("request_id")) is int and ask["request_id"] > 0
             and isinstance(ask.get("remind_on"), str)
             and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?", ask["remind_on"])
-            and (ask["kind"] != "feedback" or ask["remind_on"].endswith("Z"))
+            and (ask["kind"] not in ("feedback", "team_answer") or ask["remind_on"].endswith("Z"))
             and ask.get("cue_key") == f"{ask['kind']}:{ask['request_id']}:{ask['remind_on']}"
         ):
             raise SharedReadError("The board returned an invalid ask recheck cue.", reason="queue-scope")
         return {field: ask[field] for field in ("ticket", "kind", "request_id", "remind_on", "cue_key")}
 
-    def feedback_still_selected(snapshot, offer):
-        if offer["kind"] != "feedback":
+    def event_still_selected(snapshot, offer):
+        if offer["kind"] not in ("feedback", "team_answer"):
             return True
         recheck = snapshot.get("ask_recheck")
         return isinstance(recheck, dict) and recheck.get("cue_key") == offer["cue_key"]
@@ -627,7 +629,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             return {"inbox_work": work} if (kind, event_id) not in noticed_inbox else None
         if snapshot.get("ask_recheck") and ask_wakes:
             offer = ask_offer()
-            if (offer is not None and feedback_still_selected(snapshot, offer)
+            if (offer is not None and event_still_selected(snapshot, offer)
                     and goal_wake.state.ask_available(offer["cue_key"])):
                 return offer
             return None
@@ -704,7 +706,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
 
             def recheck_still_selected():
                 snapshot = signed_inbox_wake()
-                return context_matches(snapshot) and feedback_still_selected(snapshot, candidate)
+                return context_matches(snapshot) and event_still_selected(snapshot, candidate)
 
             def reserve_current_ask():
                 nonlocal reserved
@@ -1034,6 +1036,10 @@ def raft_ask_recheck(offer, channel, message_id, can_wake, *, record_wake=None):
         url = f"{offer['board']}#event-{offer['request_id']}-log"
         title = (f"Feedback recheck due for {offer['ticket']}. Open {url}. {guidance} "
                  f"[Taskboard feedback {offer['cue_key']}]")
+    elif offer["kind"] == "team_answer":
+        url = f"{offer['board']}#event-{offer['request_id']}-log"
+        title = (f"Team Ask answered for {offer['ticket']}. Open {url}. {guidance} "
+                 f"[Taskboard ask {offer['cue_key']}]")
     else:
         title = (f"Finish the due Taskboard ask recheck for {offer['ticket']}. {guidance} "
                  f"[Taskboard ask {offer['cue_key']}]")

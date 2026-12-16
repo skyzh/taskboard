@@ -8532,14 +8532,17 @@ def create_app(
             question.update(choice=choice)
             if selection is not None:
                 question["selected_choices"] = selection
+            task = ledger.get_task(connection, row["origin_task"])
+            event = ledger.record(connection, task["id"], "log", resolved_by, task["state"], "Team ask answered.",
+                                  None, [], {"team_ask_id": number}, at=handled_at)
+            ready_event = release_attention_wait(connection, row, number, handled_at, cancel=False)
+            # Only new agent requests without a Ready wake need an answer recheck.
+            if ready_event is None and TEAM_ASK_RECHECK_ON in question and row["sender"] != resolved_by:
+                question["team_answer_event"] = event
             connection.execute(
                 "UPDATE attention_requests SET handled_at = ?, answer = ?, resolved_by = ?, question = ? WHERE id = ?",
                 (handled_at, answer, resolved_by, json.dumps(question), number),
             )
-            task = ledger.get_task(connection, row["origin_task"])
-            ledger.record(connection, task["id"], "log", resolved_by, task["state"], "Team ask answered.",
-                          None, [], {"team_ask_id": number}, at=handled_at)
-            ready_event = release_attention_wait(connection, row, number, handled_at, cancel=False)
             ledger.bump_revision(connection, project)
         else:
             answer, choice, selection = row["answer"], question.get("choice"), question.get("selected_choices")
@@ -8568,7 +8571,7 @@ def create_app(
             row = connection.execute(
                 f"""
                 SELECT requests.task_id AS origin_task, requests.handled_at, requests.canceled_at,
-                       requests.answer, requests.question, requests.recipient, requests.resolved_by, requests.intent,
+                       requests.answer, requests.question, requests.recipient, requests.sender, requests.resolved_by, requests.intent,
                        requests.unblocks_task_id, links.event_id,
                        links.ready_event_id, events.task_id
                 FROM attention_requests AS requests
@@ -10802,6 +10805,7 @@ def create_app(
         items = [{
             "kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck",
             **({"title": "Feedback recheck due", "recheck": ask} if ask["kind"] == "feedback" else {}),
+            **({"title": "Team Ask answered", "recheck": ask} if ask["kind"] == "team_answer" else {}),
             **({"title": "Goal decision answered", "recheck": ask} if ask["kind"] == "goal_answer" else {}),
             **({"title": "Watched PR conflict", "recheck": ask} if ask["kind"] == "conflict" else {}),
             **({"title": "Watched release update", "recheck": ask} if ask["kind"] == "release" else {}),
@@ -11188,7 +11192,7 @@ def create_app(
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release|goal_answer):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
+                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release|goal_answer|team_answer):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
                 kind, identifier, reminder = cue.groups()
@@ -11309,6 +11313,8 @@ def create_app(
                         result["goal_runs"] = list(goal_runs.values())
                 if ask:
                     instruction = "Open the due ask and check its current outcome."
+                    if ask["kind"] == "team_answer":
+                        instruction = "Open the Team answer and check what can proceed."
                     if ask["kind"] == "goal_answer":
                         instruction = "Open the Goal decision answer and check what can proceed."
                     if ask["kind"] == "feedback":
