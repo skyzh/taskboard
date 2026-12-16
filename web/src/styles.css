@@ -504,6 +504,8 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
 .panel, .feed-section { min-width: 0; overflow-wrap: anywhere; }
 .panel { border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); padding-inline: 1rem; }
 .panel, .goal-detail-context.record-context-panel { padding-block: .85rem; }
+.postboard-project { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .65rem; }
+.postboard-project select { min-width: 0; max-width: 100%; min-height: 2.75rem; text-overflow: ellipsis; }
 .feed-section > h2 { padding: .65rem 0; }
 .section-message { margin: .6rem 0; color: var(--muted); font-size: .875rem; }
 .section-message button { margin-top: .4rem; }

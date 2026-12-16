@@ -148,7 +148,7 @@ export function assigneeReportSections(entry, { section, allProjects, canEditGoa
         entry.project_goals?.length > 0 && { id: 'profile-project-goals', title: 'Goals by project' },
       ]
   return [
-    agent && !allProjects && entry.postboard_available && { id: 'postboard-title', title: 'Postboard' },
+    agent && (allProjects ? entry.postboard_projects?.length > 0 : entry.postboard_available) && { id: 'postboard-title', title: 'Postboard' },
     ...goalSections,
     ...work,
     (agent || entry.has_outcomes !== false || section === 'outcomes-title') && { id: 'outcomes-title', title: agent ? 'Outcomes' : 'Recent outcomes' },
@@ -182,7 +182,8 @@ export default function AssigneePage({ owner, section, revision, project, allPro
   const projectNames = new Map(choices.map(item => [item.prefix, item.title]))
   const sections = reportSections || assigneeReportSections(entry, { section, allProjects, canEditGoal })
   const content = {
-    'postboard-title': <ProjectPostboard key={`${project}:${owner}`} project={project} owner={owner} revision={revision} />,
+    'postboard-title': <ProjectPostboard project={project} owner={owner} revision={revision}
+      prefixes={allProjects ? entry.postboard_projects : undefined} names={projectNames} />,
     'profile-goals-title': <AssigneeGoals entry={entry} owner={owner} project={project} allProjects={allProjects}
       names={projectNames} editable={canEditGoal} onChanged={resource.retry} />,
     'dri-standing-goal-title': <DriGoal goal={entry.standing_goal} project={project} standing editable={canEditGoal}
