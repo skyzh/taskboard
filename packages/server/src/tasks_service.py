@@ -9998,7 +9998,7 @@ def create_app(
         if not reporting_editor(actor):
             raise RequestError("Only the configured human administrator can change reporting lines.", 403)
         if "project" in data:
-            raise RequestError("Reporting lines apply to all projects.")
+            raise RequestError("Reporting lines apply to all projects. Omit project to confirm a global edit.")
         agent = text(data, "agent", maximum=160)
         if "reports_to" not in data:
             raise RequestError("Choose a person, or send null to clear the reporting line.")

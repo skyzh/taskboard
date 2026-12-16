@@ -577,7 +577,10 @@ _ACTIONS = {
     }),
     "set-reporting-line": _Action("POST", "Set a global human manager as the configured administrator.", {
         "agent": "Agent ledger key.",
-    }, optional={"reports_to": "Human ledger key.", "clear": "Use true instead of reports_to to clear."}),
+    }, optional={
+        "project": "Legacy project scope. Omit for global edits. Project-scoped edits are rejected.",
+        "reports_to": "Human ledger key.", "clear": "Use true instead of reports_to to clear.",
+    }),
     "project-extension-health": _Action("GET", "Read recorded extension health for a project you manage.", {
         "project": "Exact project prefix, such as T or COURSE.",
     }),
