@@ -324,7 +324,8 @@ test('Ongoing links the visible blocker without exposing a restricted prerequisi
       return path?.startsWith('/reports/ongoing?') ? { data: { tasks: { items } } } : {}
     },
   })
-  assert.match(markup, /Blocked by <a [^>]*href="[^"]*LAB-10[^"]*">LAB-10<\/a>/)
+  assert.match(markup, /data-blocker="LAB-10"/)
+  assert.match(markup, /Blocked by <a [^>]*href="[^"]*LAB-10[^"]*"[^>]*>LAB-10<\/a>/)
   assert.match(markup, /Prerequisite unavailable/)
   assert.doesNotMatch(markup, /LAB-11/)
 })

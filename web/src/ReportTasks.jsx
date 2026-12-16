@@ -45,11 +45,26 @@ function timelineAction({ kind, label, schedule }) {
   return kind === 'schedule' ? 'Runs ' + cadence.toLowerCase() : label + ' · ' + cadence
 }
 
+function highlightBlocker(list) {
+  const link = list.querySelector('.timeline-blocker a:hover') || list.querySelector('.timeline-blocker a:focus-visible')
+  const current = list.querySelector('[data-blocker-highlight]')
+  const target = link && list.querySelector(`[data-ticket-key="${CSS.escape(link.dataset.blocker)}"]:not([hidden], [inert])`)
+  if (target === current) return
+  current?.removeAttribute('data-blocker-highlight')
+  target?.setAttribute('data-blocker-highlight', '')
+}
+
+function syncBlocker(event) {
+  const list = event.currentTarget.closest('.timeline')
+  requestAnimationFrame(() => highlightBlocker(list))
+}
+
 function waitTarget(task) {
   if (task.wait_trigger?.kind === 'unavailable') return 'Prerequisite unavailable'
   const ticket = task.blockers?.tickets?.[0] ?? task.wait_trigger?.source
   if (ticket) return <span className="timeline-blocker">Blocked by{' '}
-    <BoardLink href={taskHref(ticket.id, ticket.key)}>{taskLabel(ticket.id, ticket.key)}</BoardLink>
+    <BoardLink href={taskHref(ticket.id, ticket.key)} data-blocker={taskLabel(ticket.id, ticket.key)}
+      onMouseEnter={syncBlocker} onMouseLeave={syncBlocker} onFocus={syncBlocker} onBlur={syncBlocker}>{taskLabel(ticket.id, ticket.key)}</BoardLink>
   </span>
   return task.waiting_on ? 'Waiting on ' + profileName(task.waiting_on, task.waiting_profile) : 'Waiting'
 }
@@ -219,6 +234,7 @@ class TimelineList extends React.Component {
   }
 
   componentDidUpdate(previous, _state, { positions, focus, toggle, hiddenGroup }) {
+    highlightBlocker(this.list.current)
     // A state change can put the focused link beyond another group's preview.
     if (hiddenGroup) this.list.current.querySelector(`[data-timeline-group=${hiddenGroup}]`).focus()
     // When a refresh removes the disclosure, keep the keyboard at the group.
