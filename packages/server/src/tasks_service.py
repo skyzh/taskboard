@@ -6708,6 +6708,22 @@ def create_app(
             args, actor, projection, summary=args.get("summary") == "true",
         ))
 
+    def ongoing_history_owners(project):
+        selections = request.args.getlist("history_owner")
+        if not selections:
+            return None
+        owners = {prefix: set() for prefix in reporting_projects(g.get("actor"), project)}
+        for selection in dict.fromkeys(selections):
+            if selection.startswith("group:"):
+                members = dri_group({"dri_group": selection.removeprefix("group:")}, project, None)
+                for prefix, keys in members.items():
+                    owners[prefix].update(keys)
+            else:
+                key = text({"history_owner": selection}, "history_owner", maximum=160)
+                for keys in owners.values():
+                    keys.add(key)
+        return owners
+
     @app.get("/api/v1/reports/ongoing")
     def report_ongoing():
         actor = current_actor(required=not portal_reader)
@@ -6737,6 +6753,7 @@ def create_app(
                     "schedules": board.schedules(project, owner, team=True),
                     "outcomes": board.events(
                         outcomes=True, project=project, time_zone=zone, newest_first=True, limit=10,
+                        dri_group=ongoing_history_owners(project),
                         answer_projection=projection,
                     ),
                 }
