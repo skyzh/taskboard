@@ -156,6 +156,26 @@ class OperatorHookTest(unittest.TestCase):
     def tick(self):
         return deploy_once(self.config, read=self.read, fetch=lambda *_: None, newest_checked_main=True)["status"]
 
+    def test_suspended_timer_reloads_disabled_reporting_and_keeps_release(self):
+        path = self.config["ci_state"] / "operator.json"
+        write_json(path, {"release_observations": False})
+        for stale in ({"release_observations": True}, {"deployment_trial": {"path": "revoked"}}):
+            with patch.dict(self.config, stale), patch("sys.stderr.write"):
+                result = deploy_once(self.config, config_path=path, read=self.read, fetch=lambda *_: None,
+                                     newest_checked_main=True)
+            self.assertEqual(result["status"], "released")
+            self.assertFalse(self.sent)
+            self.assertFalse((path.parent / "hosted-deployments/pending-deployment-observation.json").exists())
+        self.mount.assert_not_called()
+
+    def test_trial_never_reports_eligibility_or_saves_generic_pending(self):
+        self.config["deployment_trial"] = {}
+        with patch("deploy_hosted.observe_trial") as hook:
+            self.assertEqual(self.tick(), "released")
+            hook.assert_called_once()
+        self.assertFalse(self.sent)
+        self.assertFalse((self.config["ci_state"] / "hosted-deployments/pending-deployment-observation.json").exists())
+
     def test_default_is_inert_and_rollback_only_observes_eligibility(self):
         self.assertEqual(self.tick(), "released")
         self.assertFalse(self.sent)

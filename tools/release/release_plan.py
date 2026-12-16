@@ -173,7 +173,7 @@ def release_lock(layout):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise ReleaseRejected("Another release is already running on the fixture.") from error
-        yield
+        yield lock
 
 
 def rollback(layout, previous, base, restart, healthy, *, slots=None, prior_port=None, recovering=False):

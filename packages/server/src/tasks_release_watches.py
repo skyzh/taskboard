@@ -156,7 +156,29 @@ def _matches(row, item, at, receipts):
         return target
 
 
+def _check_trial(db, trial, item):
+    ids = ("task_id", "source_id", "generation")
+    if (not isinstance(trial, dict) or set(trial) != {*ids, "expires_at", "grant_id"}
+            or any(type(trial[k]) is not int or trial[k] <= 0 for k in ids)
+            or not isinstance(trial["grant_id"], str) or not re.fullmatch("[a-f0-9]{32}", trial["grant_id"])
+            or item["condition"] != "deployed" or item["ancestors"]
+            or item["attempt"] != "release-main-" + item["commit"]
+            or datetime.now(timezone.utc) >= _time(trial["expires_at"])):
+        raise ValueError("Invalid or expired exact deployment trial.")
+    watches = db.execute("SELECT * FROM github_release_watches LIMIT 2").fetchall()
+    if (len(watches) != 1 or any(watches[0][k] != trial[k] for k in ids)
+            or watches[0]["condition"] != "deployed" or watches[0]["action"] != "resume"
+            or watches[0]["contains_change"]):
+        raise ValueError("The approved deployment registration changed.")
+
+
 def apply(db, config, item):
+    trial = None
+    if isinstance(item, dict) and "trial" in item:
+        item = item.copy()
+        trial = item.pop("trial")
+        if not isinstance(trial, dict):
+            raise ValueError("Expected an exact deployment trial.")
     at = _validate(item)
     require_release_schema(db)
     repo, condition, commit, attempt = (item[k] for k in ("repo", "condition", "commit", "attempt"))
@@ -169,6 +191,19 @@ def apply(db, config, item):
         LEFT JOIN events e ON e.id = w.last_event_id
         WHERE w.condition = ? AND LOWER(s.target) LIKE ?
     """, (condition, f"https://github.com/{repo.lower()}/%")).fetchall()
+    if trial is not None:
+        _check_trial(db, trial, item)
+        if len(rows) != 1 or rows[0]["kind"] != "github_commit":
+            raise ValueError("An exact commit watch is required.")
+        previous = rows[0]["previous"]
+        if previous:
+            receipt = ledger.event_context({"context": previous})["release_watch"]
+            if (receipt.get("grant_id") == trial["grant_id"] and receipt.get("ready_owner")
+                    and all(receipt[k] == trial[k] for k in ("source_id", "generation"))
+                    and receipt["commit"] == commit and receipt["attempt"] == attempt
+                    and receipt["at"] == item["deployed_at"]):
+                return result
+            raise ValueError("A different deployment has already been recorded.")
     proofs = _merge_receipts(db, rows)
     for row in rows:
         key = (row["project_prefix"], row["source_id"])
@@ -195,6 +230,10 @@ def apply(db, config, item):
                   and verifier.external_wait_proof(db, task, context))
         evidence = {**expected, "commit": commit, "main_tip": item["main_tip"], "attempt": attempt,
                     "at": item.get("deployed_at", item["observed_at"]), "ready_owner": task["dri"] if resume else None}
+        if trial is not None:
+            if not resume:
+                raise ValueError("The exact reviewed deployment wait is no longer active.")
+            evidence["grant_id"] = trial["grant_id"]
         note = f"Protected main selected {commit} for release." if condition == "eligible" else f"Deployed {commit}."
         links = [("Selected revision", f"https://github.com/{repo}/commit/{commit}")]
         saved = extensions.record_observation(
@@ -212,4 +251,7 @@ def apply(db, config, item):
             })
             result["resumed"] += 1
         ledger.bump_revision(db, project)
+    if trial is not None and (result["resumed"] != 1 or datetime.now(timezone.utc) >= _time(trial["expires_at"])):
+        # The caller holds the ledger write transaction. An expired attempt must roll back.
+        raise ValueError("Deployment trial expired or failed to resume the reviewed wait.")
     return result
