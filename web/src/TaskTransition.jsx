@@ -65,6 +65,7 @@ export default function TaskTransition({ task, actions, revision, onChanged, unb
     setRecheck('')
     setForceReason('')
     setStepPosition(null)
+    setEvidence(null)
     onChanged()
   }
   const mutation = useTransitionRequest(resetDraft, 'Ticket updated.')
@@ -82,11 +83,17 @@ export default function TaskTransition({ task, actions, revision, onChanged, unb
   const external = waiting && waitKind === 'external'
   const checklist = waiting && waitKind === 'checklist'
   const sourceId = dependency.trim()
-  const source = useResource(checklist && /^[a-z][a-z0-9-]*-\d+$/i.test(sourceId)
+  const [evidence, setEvidence] = useState(null)
+  const needsEvidence = waiting && !external && Boolean(task.wait_prompt)
+  const source = useResource((checklist || needsEvidence) && /^[a-z][a-z0-9-]*-\d+$/i.test(sourceId)
     ? `/tasks/${encodeURIComponent(sourceId)}` : null, revision)
+  const blocker = source.data?.task
+  const eventId = blocker?.key === sourceId.toUpperCase() ? blocker.event_id : null
+  const blockedAction = evidence && evidence.eventId === eventId ? evidence.action : ''
   const steps = source.data?.checklist ?? []
   const step = steps.find(item => item.position === stepPosition?.position && item.label === stepPosition.label)
   const ready = Boolean(action && note.trim() && (!waiting || dependency.trim())
+    && (!needsEvidence || (eventId && blockedAction.trim() && !source.pending && !source.error))
     && (!checklist || (step && !source.pending && !source.error))
     && (!external || (recheck && forceReason.trim())))
   if (!available.length) return null
@@ -104,6 +111,7 @@ export default function TaskTransition({ task, actions, revision, onChanged, unb
         })
       } else {
         body.blocked_by = sourceId
+        if (needsEvidence) Object.assign(body, { blocker_event: eventId, blocked_action: blockedAction.trim() })
         if (checklist) Object.assign(body, { blocked_by_step: step.position, blocked_by_step_label: step.label })
       }
     }
@@ -131,7 +139,7 @@ export default function TaskTransition({ task, actions, revision, onChanged, unb
           </select>
         </label>}
         {waiting && <>
-          {unblockPrompt && <p>{unblockPrompt}</p>}
+          {(task.wait_prompt || unblockPrompt) && <p>{task.wait_prompt || unblockPrompt}</p>}
           <label>Waiting on
             <select value={waitKind} onChange={event => {
               setWaitKind(event.target.value)
@@ -147,6 +155,14 @@ export default function TaskTransition({ task, actions, revision, onChanged, unb
               setStepPosition(null)
             }} maxLength={waitKind === 'ticket' || checklist ? 28 : 160} required disabled={blocked} />
           </label>
+          {needsEvidence && <>
+            {!checklist && <ResourceStatus resource={source} label="blocking ticket" />}
+            {eventId && <p>{blocker.key} · {blocker.title} · {blocker.note}</p>}
+            <label>Which action cannot proceed?
+              <input value={blockedAction} maxLength={400} required disabled={blocked || !eventId || source.pending}
+                onChange={event => setEvidence({ eventId, action: event.target.value })} />
+            </label>
+          </>}
           {checklist && <>
             <ResourceStatus resource={source} label="checklist" />
             {source.data && (steps.length > 0 ? <label>Checklist step
@@ -171,7 +187,7 @@ export default function TaskTransition({ task, actions, revision, onChanged, unb
             </label>
           </>}
         </>}
-        {action && <label>{noteLabel}
+        {action && <label>{needsEvidence ? 'Why does this dependency block the action, and what clears it?' : noteLabel}
           <textarea value={note} onChange={event => setNote(event.target.value)}
             rows={2} required disabled={blocked} />
         </label>}

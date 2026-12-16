@@ -25,6 +25,7 @@ DEFAULTS = {
     "ready_backlog_threshold": 3,
     ROUTINE_EXPLORE_PAUSED: False,
     "done_evidence_advisory": False,
+    "wait_evidence_required": False,
 }
 REVISIT_SETTINGS = {"park_advisory_hours", "waiting_review_hours"}
 NULLABLE = {"ask_warning_days", "recipient_ask_limit", "max_park_hours", "max_park_days"} | REVISIT_SETTINGS
@@ -101,8 +102,8 @@ def save(db, project, revision, settings):
         raise ValueError("Provide a nonnegative integer settings revision.")
     if not isinstance(settings, dict):
         raise ValueError("Provide the complete Advanced settings document.")
-    # Older complete documents omit the advisory. Merge omitted fields from the current revision.
-    fields = settings.keys() | {"done_evidence_advisory"}
+    # Older complete documents omit evidence settings. Merge omitted fields from the current revision.
+    fields = settings.keys() | {"done_evidence_advisory", "wait_evidence_required"}
     modern = fields - {"max_park_days"} == DEFAULTS.keys()
     legacy = "max_park_hours" not in settings and (
         fields == LEGACY_FIELDS or
@@ -121,7 +122,7 @@ def save(db, project, revision, settings):
     if hours is not None and hours > MAX_SAFE_INTEGER and settings.get("max_park_hours") == str(hours):
         settings["max_park_hours"] = hours
     for field, value in settings.items():
-        if field in {"ready_backlog_enabled", ROUTINE_EXPLORE_PAUSED, "done_evidence_advisory"}:
+        if field in {"ready_backlog_enabled", ROUTINE_EXPLORE_PAUSED, "done_evidence_advisory", "wait_evidence_required"}:
             if type(value) is not bool:
                 raise ValueError(f"Use true or false for {field}.")
             continue

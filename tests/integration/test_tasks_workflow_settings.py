@@ -35,6 +35,113 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.owner, self.path, method="PUT", json={"revision": revision, "settings": {**DEFAULTS, **settings}},
         ).json
 
+    def test_wait_requires_the_selected_live_event_on_both_paths(self):
+        action = self.board.action
+        self.save(wait_evidence_required=True)
+        prompt = "Check which artifact is missing before you wait."
+        self.board.call(self.owner, "/api/v1/projects/T/field-guidance", method="PUT",
+                        json={"prompt": "wait", "guidance": prompt})
+        code, output, err = self.board.shared_cli(self.owner, "field-guidance", "wait", "--project", "T")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(prompt, output)
+
+        def start(actor, title):
+            ticket = action(actor, "create-task", {"title": title, "step": "Check the build."})["key"]
+            action(actor, "advance-task", {"id": ticket, "transition": "start", "note": "Check the archive."})
+            return ticket
+
+        def read(ticket):
+            return action(self.owner, "task", query_string={"id": ticket})["task"]
+
+        source = start(self.owner, "Release the package")
+        target = start(self.reader, "Sign the package")
+        before = read(source)
+        self.assertEqual(before["wait_prompt"], prompt)
+        self.assertNotIn("wait_prompt", self.board.call(self.app.test_client(), f"/api/v1/tasks/{source}").json["task"])
+        old = self.board.call(self.owner, self.path).json
+        del old["settings"]["wait_evidence_required"]
+        old["settings"]["ask_warning_count"] += 1
+        saved = action(self.owner, "set-project-advanced-settings", {
+            "project": "T", "revision": old["revision"], "settings": old["settings"],
+        })
+        self.assertTrue(saved["settings"]["wait_evidence_required"])
+        note = "The installer needs the signature from the build job."
+        wait = {"transition": "wait", "note": note, "blocked_by": target}
+        route = f"/api/v1/tasks/{source}/transition"
+        rejected = action(self.owner, "advance-task", {"id": source, **wait}, status=409)
+        self.assertIn(prompt, rejected["error"])
+        self.board.call(self.owner, route, method="POST", json=wait, status=409)
+        proof = {"blocked_action": "Verify the installer", "blocker_event": read(target)["event_id"]}
+        action(self.owner, "advance-task", {"id": source, **wait, **proof, "blocker_event": before["event_id"]}, status=409)
+        action(self.reader, "advance-task", {"id": target, "transition": "update", "note": "Signing started."})
+        self.board.call(self.owner, route, method="POST", json={**wait, **proof}, status=409)
+        self.assertEqual(read(source)["event_id"], before["event_id"])
+        proof["blocker_event"] = read(target)["event_id"]
+        action(self.owner, "advance-task", {"id": source, **wait, **proof, "blocked_action": " "}, status=400)
+        action(self.owner, "advance-task", {"id": source, **wait, **proof, "transition": "update"}, status=400)
+        code, _, err = self.board.shared_cli(self.owner, "wait", source, note, "--blocked-by", target,
+                                             "--blocked-action", proof["blocked_action"],
+                                             "--blocker-event", str(proof["blocker_event"]))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(read(source)["context"]["wait_evidence"], {**proof, "resume_owner": before["dri"]})
+        self.assertIn(proof["blocked_action"], self.board.shared_cli(self.owner, "show", source)[1])
+        action(self.owner, "advance-task", {"id": source, "transition": "resume", "note": "Prepare scripts."})
+        self.board.call(self.owner, route, method="POST", json={**wait, **proof})
+        action(self.reader, "advance-task", {"id": target, "transition": "done", "note": "Signed."})
+        self.assertEqual(read(source)["state"], "ready")
+        action(self.owner, "advance-task", {"id": source, "transition": "start", "note": "Verify."})
+        proof["blocker_event"] = read(target)["event_id"]
+        action(self.owner, "advance-task", {"id": source, **wait, **proof}, status=409)
+
+    def test_wait_step_evidence_and_verified_question(self):
+        self.save(wait_evidence_required=True)
+        action = self.board.action
+        source, target = [
+            action(actor, "create-task", {"title": title, "step": "Read the log."})["key"]
+            for actor, title in [(self.owner, "Ship"), (self.reader, "Build")]
+        ]
+        for actor, ticket in ((self.owner, source), (self.reader, target)):
+            action(actor, "advance-task", {"id": ticket, "transition": "start", "note": "Check the build.",
+                                           "steps": '["Sign", "Upload"]'})
+
+        def read():
+            return action(self.owner, "task", query_string={"id": target})["task"]["event_id"]
+
+        data = {"id": source, "transition": "wait", "blocked_by": target, "blocked_by_step": 1,
+                "blocker_event": read(), "blocked_action": "Package", "note": "Only signed files can ship."}
+        action(self.owner, "advance-task", data, status=409)
+        action(self.owner, "advance-task", {**data, "blocked_by_step_label": "Other"}, status=409)
+        data["blocked_by_step_label"] = "Sign"
+        action(self.owner, "advance-task", data)
+        action(self.reader, "advance-task", {"id": target, "transition": "update", "note": "Signed.", "checked": "[1]"})
+        action(self.owner, "advance-task", {"id": source, "transition": "start", "note": "Inspect signature."})
+        action(self.owner, "advance-task", {**data, "blocker_event": read()}, status=409)
+        _, recipient = self.board.login(self.app, "Sam")
+        action(self.owner, "raise-attention", {"id": source, "intent": "ask", "reason": "Ship now?",
+                                               "recipient": recipient, "options": '["Ship", "Pause"]'})
+        with closing(self.board.connect()) as db:
+            request_id = db.execute("SELECT id FROM attention_requests").fetchone()[0]
+        action(self.owner, "advance-task", {"id": source, "transition": "wait", "note": "Dispatch needs consent.",
+                                            "attention_request_id": request_id})
+
+    def test_wait_policy_keeps_peer_handoffs_and_rolls_back(self):
+        action = self.board.action
+        self.save(wait_evidence_required=True)
+        peer = action(self.owner, "create-task", {"title": "Review", "step": "Check."})["key"]
+        action(self.owner, "advance-task", {"id": peer, "transition": "start", "note": "Check."})
+        child = action(self.owner, "peer-ask", {
+            "id": peer, "transition": "create", "recipient": self.reader_key, "note": "Verify the build.",
+            "force_delivery": True, "force_delivery_reason": "Deliver the fixture.",
+        })["receipt"].split()[0]
+        saved = action(self.owner, "task", query_string={"id": peer})["task"]
+        self.assertEqual(saved["context"]["peer_ask_ticket"], child)
+        self.assertNotIn("wait_evidence", saved["context"])
+        self.assertFalse(self.save(1, wait_evidence_required=False)["settings"]["wait_evidence_required"])
+        source = action(self.owner, "create-task", {"title": "Publish", "step": "Check."})["key"]
+        action(self.owner, "advance-task", {"id": source, "transition": "start", "note": "Check."})
+        action(self.owner, "advance-task", {"id": source, "transition": "wait", "blocked_by": peer,
+                                           "note": "Wait for review."})
+
     def test_agent_done_evidence_scope_and_pending_proposal(self):
         action = self.board.action
         _, recipient = self.board.login(self.app, "Sam")

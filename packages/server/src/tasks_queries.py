@@ -558,7 +558,7 @@ def ticket_wait_trigger(context):
 
 def without_wait_target(context):
     return {key: value for key, value in context.items()
-            if key not in ("blocked_by", "blocked_by_step", "ticket_change_wait")}
+            if key not in ("blocked_by", "blocked_by_step", "ticket_change_wait", "wait_evidence")}
 
 
 class BoardQueries:

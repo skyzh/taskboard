@@ -2256,6 +2256,9 @@ def create_app(
         project, _ = projects.identifier(task["key"])
         allowed = key is not None and projects.manages(db(), project, key)
         is_note = ledger.is_knowledge(task)
+        if (not is_note and actor and actor["kind"] == "agent" and task["state"] == "in_progress"
+                and workflow_settings.effective(db(), project)["wait_evidence_required"]):
+            task["wait_prompt"] = agent_guidance.project_prompt(db(), project, tasks_guidance.WAIT)["prompt"]
         if not is_note and not local_readonly and not marketplace:
             result["feedback"] = feedback_detail(db(), stored, actor)
         ticket_requests = can_resolve_ticket_request(actor)
@@ -2882,6 +2885,33 @@ def create_app(
             return project
 
         args.authorize = authorize
+        if command == "wait" and fields.get("blocked_by") and not fields.get("recheck_at"):
+            def check_blocker(connection, task, blocker, step):
+                project = projects.row_project(task)
+                supplied = bool({"blocker_event", "blocked_action"} & data.keys())
+                required = (actor["kind"] == "agent"
+                            and workflow_settings.effective(connection, project)["wait_evidence_required"])
+                if not supplied and not required:
+                    return {}
+                if projects.archived_at(connection, projects.row_project(blocker)) is not None:
+                    raise RequestError("Choose a dependency in an active project.", 409)
+                if blocker["display_state"] in ("done", "closed") or (step and (step["checked"] or step["outcome"])):
+                    raise RequestError("This dependency is complete. Continue the next action.", 409)
+                if not {"blocker_event", "blocked_action"} <= data.keys():
+                    prompt = agent_guidance.project_prompt(connection, project, tasks_guidance.WAIT)["prompt"]
+                    raise RequestError(
+                        f"{prompt} Supply blocked_action (--blocked-action) and blocker_event (--blocker-event) "
+                        "from the blocking ticket’s current event_id.", 409,
+                    )
+                event = integer(data["blocker_event"], "blocker_event")
+                if event != blocker["event_id"]:
+                    raise RequestError("Read the selected blocking ticket again. Its current event must match blocker_event.", 409)
+                action = text(data, "blocked_action", maximum=400)
+                if step and not fields.get("blocked_by_step_label"):
+                    raise RequestError("Supply the checked step label with --blocked-by-step-label.", 409)
+                return {"wait_evidence": {"blocker_event": event, "blocked_action": action, "resume_owner": task["dri"]}}
+
+            args.check_blocker = check_blocker
         if command in ("done", "close") and actor["kind"] == "agent":
             args.confirm_done = done_evidence.confirm
         if command == "done":
@@ -6048,6 +6078,7 @@ def create_app(
     def task_transition(number):
         actor = current_actor(write=True, required=True)
         data = json_body({
+            "blocker_event", "blocked_action",
             "transition", "note", "on", "blocked_by", "blocked_by_step", "blocked_by_step_label", "prerequisite_ticket",
             "automation", "attention_request_id", "feedback_prompt_id", "details", "review_wait",
             "recheck_at", "recheck_local", "recheck_time_zone",
@@ -10581,6 +10612,9 @@ def create_app(
                 task_number(blocked_by)
         if blocked_by is not None and command != "wait":
             raise RequestError("Choose wait to link a blocking ticket.")
+        if {"blocker_event", "blocked_action"} & data.keys():
+            if not blocked_by or missing_blocker or recheck_at is not None:
+                raise RequestError("Use blocker_event and blocked_action only with an existing blocking ticket.")
         blocker_step = integer(data["blocked_by_step"], "blocked_by_step") if "blocked_by_step" in data else None
         if blocker_step is not None and (blocked_by is None or missing_blocker or recheck_at is not None):
             raise RequestError("Choose an existing blocking ticket to wait for a checklist step.")

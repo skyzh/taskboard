@@ -400,6 +400,10 @@ def arguments(argv=None):
             dependency.add_argument("--wait-attempt", type=int, metavar="ID",
                                     help="Shared: independently passed wait attempt. Use its original note.")
             command.add_argument("--prerequisite-ticket", type=task_id, help=argparse.SUPPRESS)
+            command.add_argument("--blocker-event", type=int, metavar="ID",
+                                 help="Current event ID from the blocking ticket you checked.")
+            command.add_argument("--blocked-action", type=nonblank,
+                                 help="What cannot proceed? Explain why in the wait note.")
             command.add_argument("--blocked-by-step", type=int, metavar="NUMBER",
                                  help="Shared: wait for this numbered checklist step on --blocked-by.")
             command.add_argument("--blocked-by-step-label", type=nonblank, metavar="LABEL",
@@ -1032,7 +1036,7 @@ def arguments(argv=None):
         "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up",
         "app-delivery", "goal-advance", "goal-review", "goal-explore",
         "ready-pickup", "stalled-follow-up", "review-handoff", "worker-handoff", "next-action",
-        "unblock-review", "wait-cycle-escalation"),
+        "wait", "unblock-review", "wait-cycle-escalation"),
                           help="Omit to see every field.")
     guidance.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
     prompt = commands.add_parser("set-agent-prompt", help="Save or restore one Agent prompt as a signed manager.")
@@ -1310,6 +1314,9 @@ def arguments(argv=None):
             parser.error("An operator recurring-tick requires --as-of and runs across the ledger.")
     if args.command == "wait" and (args.prerequisite_ticket is not None or args.force_delivery):
         parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
+    if args.command == "wait" and (args.blocked_action is not None or args.blocker_event is not None):
+        if not args.blocked_by or not args.blocked_action or not args.blocker_event or args.blocker_event < 1:
+            parser.error("Use --blocked-action and a positive --blocker-event together with --blocked-by.")
     if args.command == "wait" and args.feedback_prompt_id is not None and args.feedback_prompt_id < 1:
         parser.error("Use --feedback-prompt-id with a positive prompt ID.")
     if args.command == "set-feedback" and not args.enabled and args.question is not None:

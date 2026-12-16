@@ -36,6 +36,7 @@ AGENT_PROMPT_LABELS = {
     "review-handoff": "Review handoff",
     "worker-handoff": "Worker handoff",
     "next-action": "Suggested next action",
+    "wait": "Wait",
     "unblock-review": "Unblock review",
     "wait-cycle-escalation": "Wait cycle escalation",
 }
@@ -194,6 +195,13 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
         feedback_event = task["event_id"]
     text = task_lines(task, url, feedback_event=feedback_event)
     text.append(task_url(url, task))
+    if not workers_only and (event := task.get("event_id")):
+        text.append(f"Current event · {event}")
+    if not workers_only and task.get("wait_prompt"):
+        text.append(f"Before waiting · {task['wait_prompt']}")
+    if not workers_only and (proof := task.get("context", {}).get("wait_evidence")):
+        text.append(f"Blocked action · {proof['blocked_action']}")
+        text.append(f"Checked blocker · {url}#event-{proof['blocker_event']}-log")
     text.extend(inbox_batch_guidance)
     if tags := task.get("tags"):
         text.append(f"Tags · {', '.join(tags)}")
@@ -699,6 +707,8 @@ def shared_write(board, args, *, context):
                             blocked_by_step_label=getattr(args, "blocked_by_step_label", None))
                 if args.blocked_by is not None:
                     data["blocked_by"] = task_ref(args.blocked_by)
+                    if args.blocker_event is not None:
+                        data.update(blocker_event=args.blocker_event, blocked_action=args.blocked_action)
             if command == "assign-human" and args.request_tags:
                 data["tags"] = json.dumps(args.request_tags, ensure_ascii=False)
             if command == "assign-human" and args.option:
