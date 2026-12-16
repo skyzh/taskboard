@@ -160,8 +160,13 @@ function Content({ block, project, revision, lines, reports, summary, goals, act
   if (type === 'goals') items.sort(compareGoals)
   const label = person ? profileName(dri, person.profile) : group ? groupChoices(rows).find(([id]) => id === filter)?.[1] : 'Whole project'
   if (!label) return unavailable
+  const manager = group?.startsWith('reports:') && rows.find(row => 'reports:' + row.key === group)
+  const managerName = manager && profileName(manager.key, manager.profile)
   return <>
-    <h3>{types[type]}</h3><p>{label}</p>
+    <h3>{types[type]}</h3>
+    {manager ? items.length > 0 && <p>Reports to{' '}
+      <AssigneeAvatar name={managerName} kind="human" url={manager.profile?.avatar_url} /> {managerName}
+    </p> : <p>{label}</p>}
     {!items.length ? <p>No matching records.</p> : type === 'goals' ? <>
       <ul className="goal-activity-list">{items.slice(0, 3).map(goal => {
         const ticket = goal.ticket || goal.key
