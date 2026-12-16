@@ -95,6 +95,24 @@ class ReportingLinesTest(service.BackendTestCase):
             project_lifecycle.change(db, "LAB", self.parent, archive=True)
         self.assertNotIn(self.editor_key, str(self.call(self.portal, url).json["items"]))
 
+    def test_editor_can_verify_disjoint_memberships_without_changing_filters(self):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("LAB", self.editor_key, "check", "{}"))
+        self.change(self.local, self.editor_key)
+        url = "/api/v1/reporting-lines?scope=all"
+        result = self.call(self.person, url).json
+        self.assertEqual(result["assignments"], {self.local: self.editor_key})
+        self.assertTrue(all(row["reports_to"] is None for row in result["items"]))
+        for client in (self.editor, self.writer, self.portal):
+            self.assertNotIn("assignments", self.call(client, url).json)
+        self.assertNotIn("assignments", self.call(self.person, "/api/v1/reporting-lines?project=LAB").json)
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("T", self.editor_key, "check", "{}"))
+        self.assertEqual(self.call(self.person, url).json["assignments"], {})
+        self.change(self.local, None)
+        with closing(self.board.connect()) as db:
+            self.assertNotIn(self.local, reporting.load(db))
+
     def test_conversion_checks_every_setting_and_rollback(self):
         with closing(self.board.connect()) as db, write(db):
             def legacy(project, parent):

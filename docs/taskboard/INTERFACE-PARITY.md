@@ -468,6 +468,10 @@ kind (`human`, `team_dri` or `local_dri`) and a nullable parent key
 Each agent has one optional human manager across projects, including new
 memberships. Project access still determines which rows and managers the
 reader can see. A hidden manager appears as null in that project.
+The administrator’s `scope=all` response also includes `assignments`,
+a map of agent keys to manager keys when both are visible somewhere in
+the combined directory. Use that map in Settings even when the two
+identities have no shared project. Keep filters on the membership rows.
 
 Only the configured human administrator can change this relationship.
 Check `editable`, then send `PUT /api/v1/reporting-lines` with `agent`

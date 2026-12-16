@@ -9953,7 +9953,13 @@ def create_app(
                 require_visible_project(connection, project)
                 directory = reporting_directory(connection, project)
                 items.extend(reporting_items(project, directory, links))
-        return {"items": items, "editable": reporting_editor(actor)}
+        result = {"items": items, "editable": reporting_editor(actor)}
+        if selected is None and result["editable"]:
+            # Settings can edit two visible identities that never share a project.
+            visible = {item["key"] for item in items}
+            result["assignments"] = {agent: parent for agent, parent in links.items()
+                                     if agent in visible and parent in visible}
+        return result
 
     @app.put("/api/v1/reporting-lines")
     def change_reporting_line():
