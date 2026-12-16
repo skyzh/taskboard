@@ -3,7 +3,7 @@ import { driFilter } from './driGroups.js'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, MailCheck, Reply } from 'lucide-react'
 import { BackLink, useBoardNavigation } from './BoardNavigation.jsx'
-import { queryPath, request, useResource } from './data.js'
+import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
 import { taskHref } from './shared.jsx'
 import { requestOrder } from './RequestFilters.jsx'
@@ -81,6 +81,30 @@ export function actionableInboxPath(project, { eventId, after, pass, type, limit
   })
 }
 
+function QueuePreview({ project, pass, revision, after, next, open, disabled, returnHref }) {
+  const filters = {
+    ...projectFilters(project), view: 'unified', state: 'open',
+    type: pass?.at ? 'question' : pass?.fyi ? 'fyi' : undefined,
+    ...driFilter(pass?.agent), tag: pass?.tag, sort: pass?.sort,
+  }
+  const page = useLoadedPages('/notifications/inbox', filters, revision, { limit: 100, loadAll: true })
+  if (page.error) return <button type="button" onClick={page.retry}>Retry Inbox preview</button>
+  if (!page.data) return null
+  async function findSelected(row, signal) {
+    let before
+    do {
+      const url = queryPath('/notifications/inbox', { ...filters, limit: 100, before })
+      const fresh = await request(url, { signal, cache: 'no-store' })
+      const target = fresh.items.find(item => item.key === row.key)
+      if (target) return target
+      before = fresh.next_cursor
+    } while (before)
+    page.retry()
+  }
+  return <InboxPreview rows={page.data.items} current={after} next={next} disabled={disabled}
+    returnHref={returnHref} open={row => open(row && (signal => findSelected(row, signal)))} />
+}
+
 function nextInboxItem(data, after) {
   const item = data?.items?.[0]
   if (item && (!after || item.kind !== after.kind || String(item.id) !== String(after.id))) return item
@@ -129,7 +153,7 @@ export default function InboxReceiptActions({
   actionableCount, showAskCount = false,
 }) {
   const preview = React.useContext(InboxPreviewEnabled) === true && showNext && Boolean(after && actionBar)
-  const path = actionableInboxPath(project, { after, pass, limit: preview ? 6 : 1 })
+  const path = actionableInboxPath(project, { after, pass })
   const queue = useResource(showNext ? path : null, revision)
   const askCount = useResource(showAskCount && pass ? actionableInboxPath(project, { type: 'question', pass }) : null, revision)
   const passCount = askCount.lastError ? null : askCount.data?.actionable_count ?? null
@@ -160,7 +184,7 @@ export default function InboxReceiptActions({
     setCheckingPath(null)
   }
 
-  async function openNext(index = 0) {
+  async function openNext(findSelected) {
     if (!navigate || pending.current || disabled) return
     const active = new AbortController()
     pending.current = active
@@ -168,11 +192,9 @@ export default function InboxReceiptActions({
     setFeedback(null)
     try {
       let href
-      if (index === 0) href = await nextInboxHref(project, after, active.signal, pass)
+      if (!findSelected) href = await nextInboxHref(project, after, active.signal, pass)
       else {
-        const selected = queue.data.items[index]
-        const fresh = await request(path, { signal: active.signal, cache: 'no-store' })
-        const target = fresh.items.find(row => row.kind === selected.kind && row.id === selected.id)
+        const target = await findSelected(active.signal)
         if (target) href = inboxItemHref(target, project, pass)
         else {
           setFeedback({ path, data: queue.data, message: 'The Inbox changed. Refreshing…' })
@@ -222,8 +244,8 @@ export default function InboxReceiptActions({
       </button>
     )
     return <footer className="acknowledgment-footer">
-      {preview && queue.data && !queue.lastError && !message && <InboxPreview key={path}
-        rows={next ? queue.data.items : []} open={openNext} disabled={checking || disabled} returnHref={returnHref} />}
+      {preview && queue.data && !queue.lastError && !message && <QueuePreview key={path}
+        {...{ project, pass, revision, after, next }} open={openNext} disabled={checking || disabled} returnHref={returnHref} />}
       <div className={groupedActions || keepReadSlot ? 'acknowledgment-actions acknowledgment-actions--advance' : 'acknowledgment-actions'}
         role="group" aria-label="Inbox actions"
         data-primary-action={advanceButton ? 'advance' : primary && !keepReadSlot ? 'current' : undefined}>
