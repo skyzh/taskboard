@@ -1175,8 +1175,17 @@ Use the installed selector beside `operator_deploy.py` and the same absolute
 configuration path as the unit. Pin the source release's immutable directory
 under `releases`, its manifest and commit, and the running sender's identity.
 Use the managed `notification_worker` configuration alone. The verifier
-requires all 17 board scopes and compares their original journal and lock
-inodes across the switch, including the ledger schedule lock when enabled.
+requires a separate `approved_roster` array in the private plan for the exact
+17 or 18 board recipients. Record each approved `server`, agent `recipient`,
+ledger `owner` (including legacy keys), and original `journal` and `lock` as
+[device major, device minor, inode] triples. Use independent enrollment
+records. Never derive approval from the current scope file or the count.
+A new recipient requires a separately approved plan. To restore the prior
+roster, retain the original plan, journals and pending receipts.
+
+Before and after selection the verifier checks the ledger identity, sender
+journal binding and original files for every recipient, plus the live
+exclusive locks including the ledger schedule lock when enabled.
 The process command retains the `current` path while the serving pointer
 moves. The sender must keep its original process identity and report its
 original build. If it restarts, stop and reconcile the replacement separately.
