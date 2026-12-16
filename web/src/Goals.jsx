@@ -68,6 +68,13 @@ function compareGoalValues(left, right) {
   if (right == null) return -1
   return typeof left === 'string' ? goalOrder.compare(left, right) : left - right
 }
+
+export function compareGoals(left, right, order, riskFirst = false) {
+  return (riskFirst && !order && Number(right.health_status === 'at_risk') - Number(left.health_status === 'at_risk'))
+    || compareGoalValues(sortValue(left, order), sortValue(right, order))
+    || (order ? goalOrder.compare(left.ticket || left.key || left.goal_id, right.ticket || right.key || right.goal_id) : 0)
+}
+
 const scheduleStates = { active: 'Active', paused: 'Paused', canceled: 'Canceled' }
 const scheduleActions = { advance: 'Advance', review: 'Review' }
 const goalScheduleModes = { review: 'Review only', advance: 'Advance and Review' }
@@ -518,9 +525,7 @@ export default function Goals({ allLabel, query, health, project, projects, goal
     .filter(goal => matches(goal) && (filter === 'all' || goal.state === filter))
     .filter(goal => (!risk || goal.health_status === risk) && (!search ||
       [goal.title, goal.summary, goal.ticket, goal.key, goal.goal_id].some(value => String(value ?? '').toLowerCase().includes(search))))
-    .sort((left, right) => (allLabel && !order && Number(right.health_status === 'at_risk') - Number(left.health_status === 'at_risk'))
-      || compareGoalValues(sortValue(left, order), sortValue(right, order))
-      || (order ? goalOrder.compare(left.ticket || left.key || left.goal_id, right.ticket || right.key || right.goal_id) : 0))
+    .sort((left, right) => compareGoals(left, right, order, allLabel))
   const recentActivity = readRecent && <RecentGoalActivity resource={recent} groupMatch={group ? matches : null} project={project} route={route}
     goalTickets={new Map(goals.map(goal => [goal.goal_id, goal.ticket]))} />
   const filters = <>

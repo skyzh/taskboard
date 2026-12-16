@@ -141,10 +141,10 @@ function ReportActivityTime({ event, label }) {
   )
 }
 
-function ReportOutcome({ event, publicPreview }) {
+export function ReportOutcome({ event, publicPreview, anchor = true }) {
   const choice = briefSourceText(event.context?.choice)
   return (
-    <li className="report-outcome" id={`event-${event.id}-outcome`} tabIndex={-1}>
+    <li className="report-outcome" id={anchor ? `event-${event.id}-outcome` : undefined} tabIndex={-1}>
       <ActivityMark event={event} />
       <div className="report-outcome-title">
         <TaskLink reference={event.task_key} id={event.task_id} title={event.task_title}
@@ -227,7 +227,7 @@ function WatchedTickets({ owner, name, project, initial, revision, projectNames,
   )
 }
 
-function ownerQueueHref(owner, project) {
+export function ownerQueueHref(owner, project) {
   return `#${new URLSearchParams({
     ...(project ? { project } : { scope: 'all' }),
     section: 'queue-heading', owner,
