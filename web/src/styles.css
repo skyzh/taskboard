@@ -486,7 +486,6 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   overflow-x: auto;
   width: min(82rem, 100% - 4rem);
   margin: auto;
-  border-top: 1px solid var(--line);
   font-size: .83rem;
 }
 .section-index a {

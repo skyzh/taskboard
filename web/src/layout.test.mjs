@@ -925,10 +925,15 @@ test('Highlights keeps full remaining counts, scoped links and goal evidence on 
   const goal = { ticket: 'T-9', owner: 'Avery', title: 'Ship', state: 'open', description: 'Release notes',
     health_status: 'at_risk', assessment: { reason: 'Needs testing', next_action: 'Check deployment', at: '2026-12-15T10:00:00Z', event_id: 42 } }
   const tasks = [1, 2, 3].map(id => ({ id, key: 'T-' + id, title: 'Work ' + id, state: 'in_progress', dri: 'Avery' }))
-  globalThis[pages] = path => path ? { data: { items: [{ owner: 'Avery', tasks, task_count: 14, recent_outcomes: [] }] } } : {}
+  globalThis[pages] = path => path === '/tasks/T-8/activity'
+    ? { data: { items: [{ id: 77, at: '2026-12-15T10:00:00Z', headline: 'Updated scope' }] } }
+    : path ? { data: { items: [{ owner: 'Avery', tasks, task_count: 14, recent_outcomes: [] }] } } : {}
   globalThis[resourceFixture] = path => ({ data: {
     '/projects/T/highlights': { blocks, editable: true },
-    '/reporting-lines?project=T': { items: [{ key: 'Avery', profile: { name: 'Avery', kind: 'agent' } }] },
+    '/reporting-lines?project=T': { items: [
+      { key: 'Sam', project: 'T', kind: 'human', profile: { name: 'Sam', avatar_url: '/sam.png' } },
+      { key: 'Avery', project: 'T', kind: 'team_dri', reports_to: 'Sam', profile: { name: 'Avery', kind: 'agent', short_role: 'Project lead' } },
+    ] },
     '/tasks/T-8': { task: { id: 8, title: 'Archived', state: 'done', context: { closure: {} } } },
     '/tasks/T-9/goal': { goal }, '/goals?project=T': { items: [goal] },
     '/reports/goal-activity?project=T': { items: [] },
@@ -937,9 +942,19 @@ test('Highlights keeps full remaining counts, scoped links and goal evidence on 
     const html = renderToStaticMarkup(React.createElement(Highlights, { project: 'T', human: true }))
     assert.doesNotMatch(html, /<button|Last reported unknown|Show all/)
     assert.equal(html.match(/href="#dri=Avery&amp;project=T">More \(11\)/g)?.length, 2)
-    assert.match(html, /Tasks<.*Goals<.*Outcomes<.*Activity</)
-    assert.match(html, /Closed.*Archived/)
+    assert.equal(html.match(/<h3>Avery<\/h3><span class="highlight-intro">Project lead/g)?.length, 3)
+    assert.match(html, /Tasks<.*Goals<.*Outcomes<.*Activity<.*View More about Avery/)
+    assert.match(html, /highlight-kind">Task.*highlight-kind">Goal/)
+    const recentCards = [...html.matchAll(/data-type="recent"[^>]*>(.*?)<\/article>/g)]
+    assert.ok(recentCards.length)
+    for (const [, card] of recentCards) assert.doesNotMatch(card, /class="assignee"/)
+    assert.match(html, /Closed.*Archived.*#event-77-log.*Updated scope/)
     assert.match(html, /At risk.*Needs testing.*Release notes.*Check deployment/)
+    blocks.push({ type: 'work', id: 'team', width: 1, dri_group: 'reports:Sam' })
+    const renderTeam = () => renderToStaticMarkup(React.createElement(Highlights, { project: 'T', human: true }))
+    assert.match(renderTeam(), /Reports to .*src="\/sam.png".* Sam<\/p>/)
+    globalThis[pages] = () => ({ data: { items: [] } })
+    assert.doesNotMatch(renderTeam(), /Reports to/)
   } finally {
     delete globalThis[pages]
     delete globalThis[resourceFixture]

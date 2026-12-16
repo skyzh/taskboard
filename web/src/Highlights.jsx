@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import { compareGoals } from './Goals.jsx'
 import GoalRow from './GoalRow.jsx'
+import { activityHeadline } from './workCopy.js'
 import { Markdown } from './Markdown.jsx'
 import { OwnerWorkLinks, ownerQueueHref, ReportOutcome } from './Reports.jsx'
 import { groupOutcomes } from './Overview.jsx'
@@ -30,9 +31,21 @@ function GoalProgress({ goal, activity }) {
   return <>
     <ResourceStatus resource={activity} label="Goal progress" />
     {updates.length ? <ul>{updates.slice(0, 3).map(update => <li key={update.label + (update.event_id || update.id)}>
-      <small>{update.label} · <BoardLink href={eventHref(update.event_id || update.id)}><Timestamp at={update.at} /></BoardLink></small>
-      <p>{update.note || update.details}</p>
+      <BoardLink className="highlight-date" href={eventHref(update.event_id || update.id)}>
+        {update.label} · <Timestamp compact at={update.at} />
+      </BoardLink>{' '}<span>{update.note || update.details}</span>
     </li>)}</ul> : null}
+  </>
+}
+
+function RecentActivity({ ticket, revision }) {
+  const page = useLoadedPages('/tasks/' + ticket + '/activity', {}, revision, { limit: 3 })
+  return <>
+    <ResourceStatus resource={page} label="recent activity" />
+    {page.data?.items.length > 0 && <ul className="highlight-activity">{page.data.items.map(event =>
+      <li key={event.id}><BoardLink href={eventHref(event.id)}>
+        <Timestamp compact at={event.at} /> {activityHeadline(event)}
+      </BoardLink></li>)}</ul>}
   </>
 }
 
@@ -44,11 +57,16 @@ function Record({ block, project, revision, activity }) {
   if (!page.data || page.error) return <ResourceStatus resource={page} label={types[block.type]} />
   const item = goal ? page.data.goal || page.data : page.data.task
   if (!item) return unavailable
-  if (!goal) return <ul><TaskRow task={{ ...item, key: block.ticket }} report="summary" hideUnknownProgress /></ul>
+  if (!goal) return <>
+    <h3 className="highlight-kind">Task</h3>
+    <ul><TaskRow task={{ ...item, key: block.ticket }} report="summary" hideUnknownProgress /></ul>
+    <RecentActivity ticket={block.ticket} revision={revision} />
+  </>
   const next = item.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((a, b) => Date.parse(a.next_at) - Date.parse(b.next_at))[0]
   return <>
-    <ul className="goal-activity-list"><GoalRow goal={item} heading="h3" showState showAssessmentNote
+    <h3 className="highlight-kind">Goal</h3>
+    <ul className="goal-activity-list"><GoalRow goal={item} heading="h4" showState showAssessmentNote
       href={goalTicketHref(block.ticket, project)} /></ul>
     {item.description && <Markdown text={item.description} />}
     {item.completion_check && <><strong>Completion check</strong><Markdown text={item.completion_check} /></>}
@@ -66,7 +84,7 @@ function More({ count, href }) {
   return count > 0 && <BoardLink href={href}>More ({count})</BoardLink>
 }
 
-function Work({ entries, project, detailed }) {
+function Work({ entries, project, detailed = false }) {
   const tasks = entries.flatMap(entry => entry.tasks)
   const groups = entries.map(entry => ({ entry, outcomes: [...groupOutcomes(entry.recent_outcomes).values()] }))
   const outcomes = groups.flatMap(group => group.outcomes)
@@ -89,13 +107,14 @@ function Work({ entries, project, detailed }) {
   </>
 }
 
-function OwnerLinks({ owner, entry, project }) {
+function OwnerLinks({ owner, name, entry, project }) {
   return <div className="owner-links">
     <BoardLink href={ownerQueueHref(owner, project)}>Tasks</BoardLink>
     <BoardLink href={goalsHref(project, null, { agent: owner })}>Goals</BoardLink>
     <BoardLink href={ownerHref(owner, 'outcomes-title', project)}>Outcomes</BoardLink>
     <BoardLink href={projectHref('#activity?' + new URLSearchParams({ actor: owner, detail: 'all' }), project)}>Activity</BoardLink>
     {entry && <OwnerWorkLinks owner={owner} counts={entry.task_counts} project={project} summary />}
+    <BoardLink href={ownerHref(owner, undefined, project)} aria-label={'View More about ' + name}>View More</BoardLink>
   </div>
 }
 
@@ -115,6 +134,8 @@ function Content({ block, project, revision, lines, reports, summary, goals, act
     if (!person) return unavailable
     const { profile } = person
     const name = profileName(dri, profile)
+    const role = profile.short_role || profile.role
+    const intro = [profile.role !== role && profile.role, profile.description].filter(Boolean).join('\n\n')
     const entry = summary.data?.items.find(match)
     const latest = entry?.tasks.filter(task => taskState(task) === 'in_progress' && task.reported_progress?.id && task.reported_progress.at)
       .sort((a, b) => Date.parse(b.reported_progress.at) - Date.parse(a.reported_progress.at))[0]
@@ -122,17 +143,15 @@ function Content({ block, project, revision, lines, reports, summary, goals, act
       <div className="highlight-profile">
         <AssigneeAvatar name={name} kind={profile.kind} url={profile.avatar_url} large />
         <div><h3>{name}</h3>
-          <BoardLink href={ownerHref(dri, undefined, project)} aria-label={'View More about ' + name}>View More ↗</BoardLink>
+          {role && <span className="highlight-intro">{role}</span>}
         </div>
       </div>
-      <p className="highlight-intro">{type === 'intro'
-        ? [profile.role, profile.description].filter(Boolean).join('\n\n') || 'No introduction yet.'
-        : profile.short_role || profile.role}</p>
-      <OwnerLinks owner={dri} entry={entry} project={project} />
+      {type === 'intro' && (intro || !role) && <p className="highlight-intro">{intro || 'No introduction yet.'}</p>}
       {summary.data && !summary.error ? <>
         {latest && <LastReported task={latest} />}
         {type === 'recent' && <Work project={project} entries={entry ? [entry] : []} />}
       </> : <ResourceStatus resource={summary} label="recent work" />}
+      <OwnerLinks owner={dri} name={name} entry={entry} project={project} />
     </>
   }
   const source = type === 'goals' ? goals : reports
@@ -141,8 +160,13 @@ function Content({ block, project, revision, lines, reports, summary, goals, act
   if (type === 'goals') items.sort(compareGoals)
   const label = person ? profileName(dri, person.profile) : group ? groupChoices(rows).find(([id]) => id === filter)?.[1] : 'Whole project'
   if (!label) return unavailable
+  const manager = group?.startsWith('reports:') && rows.find(row => 'reports:' + row.key === group)
+  const managerName = manager && profileName(manager.key, manager.profile)
   return <>
-    <h3>{types[type]}</h3><p>{label}</p>
+    <h3>{types[type]}</h3>
+    {manager ? items.length > 0 && <p>Reports to{' '}
+      <AssigneeAvatar name={managerName} kind="human" url={manager.profile?.avatar_url} /> {managerName}
+    </p> : <p>{label}</p>}
     {!items.length ? <p>No matching records.</p> : type === 'goals' ? <>
       <ul className="goal-activity-list">{items.slice(0, 3).map(goal => {
         const ticket = goal.ticket || goal.key
@@ -253,7 +277,7 @@ export default function Highlights({ project, revision, human }) {
             <legend draggable onDragStart={e => { drag.current = index; e.dataTransfer.setData('text/plain', block.id) }}
               onDragEnd={() => { drag.current = null }}>⠿ {types[block.type]}</legend>
             <Fields block={block} rows={lines.data?.items || []} update={next => change(blocks.with(index, next))} />
-            <div id="highlight-editor" className="highlight-tools">
+            <div className="highlight-tools">
               <button type="button" disabled={!index} onClick={() => move(index, index - 1)}>Earlier</button>
               <button type="button" disabled={index === blocks.length - 1} onClick={() => move(index, index + 1)}>Later</button>
               <button type="button" onClick={() => change(blocks.filter(item => item !== block))}>Remove</button>

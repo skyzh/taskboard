@@ -14,7 +14,7 @@
 .highlight-grid article a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .highlight-profile { display:flex; align-items:center; gap:.75rem; }
 .highlight-profile h3 { margin:0; font-size:1.05rem; }
-.highlight-profile a, .highlight-intro { font-size:.875rem; }
+.highlight-intro { font-size:.875rem; }
 .highlight-grid fieldset { border:0; margin:0; padding:0; min-width:0; }
 .highlight-grid legend { cursor:grab; color:var(--green); font-weight:650; }
 .highlights label { display:grid; gap:.25rem; margin-block:.5rem; }
@@ -32,3 +32,14 @@
 .highlight-grid :is(.goal-summary-row,.report-task,.report-outcome) { min-width:0; grid-template-columns:minmax(0,1fr); }
 .highlight-grid .task-row.report-task-summary { grid-template-areas:none; }
 .highlight-grid .task-row.report-task-summary > * { grid-area:auto; }
+.highlight-grid article:is([data-type=intro],[data-type=recent]):not(:has(fieldset)) { display:flex; flex-direction:column; }
+.highlight-grid .owner-links { margin-block-start:auto; padding-block-start:.65rem; }
+.highlight-grid .owner-links a { white-space:nowrap; }
+.highlight-grid .owner-links a::after { content:"↗"; margin-inline-start:.15em; font-weight:600; }
+.highlight-grid article:not(:has(fieldset)) h3.highlight-kind { margin:0; color:var(--muted); font-size:.8rem; }
+.highlight-grid .goal-activity-list > li:first-child { border-top:0; padding-top:0; }
+.highlight-grid .goal-summary-row { row-gap:.15rem; }
+.highlight-grid .goal-summary-row :is(.goal-row-meta,.goal-row-evidence) { margin:0; font-size:.8125rem; }
+.highlight-grid .highlight-date, .highlight-grid .highlight-activity time { color:var(--muted); font-size:.8125rem; }
+.highlight-grid .highlight-activity li { padding-block:.2rem; }
+.highlight-activity a { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; line-height:1.4; }
