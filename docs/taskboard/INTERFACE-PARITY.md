@@ -474,6 +474,10 @@ the combined directory. Use that map in Settings even when the two
 identities have no shared project. Keep filters on the membership rows.
 
 Only the configured human administrator can change this relationship.
+During the staged upgrade that administrator can inspect existing assignments
+with `scope=all`. While `upgrade_pending` is true, `editable` is false and
+manager writes return 409 until both releases support the global setting
+and the operator converts the maps.
 Check `editable`, then send `PUT /api/v1/reporting-lines` with `agent`
 and `reports_to`. Use a human ledger key or explicit null to clear.
 The response echoes the agent and manager keys. Project ownership and

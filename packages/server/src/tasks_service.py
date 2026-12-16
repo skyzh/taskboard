@@ -9915,11 +9915,11 @@ def create_app(
         )
         return {row["ledger_key"]: profiles.public_profile(row, base) for row in rows}
 
-    def reporting_links(connection):
+    def reporting_state(connection):
         try:
-            return reporting.load(connection)
+            return reporting.read_state(connection)
         except ValueError as error:
-            raise RequestError("Reporting lines require an administrator cutover.", 409) from error
+            raise RequestError("An administrator must reconcile the Reports to settings.", 409) from error
 
     def reporting_items(project, directory, links):
         for key, profile in directory.items():
@@ -9943,7 +9943,7 @@ def create_app(
         if value != "team" and (mode != "reports" or not parent):
             raise RequestError("Choose team or reports:<parent key>.")
         result = {}
-        links = reporting_links(db()) if value != "team" else {}
+        links = reporting_state(db())[0] if value != "team" else {}
         for prefix in reporting_projects(g.get("actor"), project):
             require_visible_project(db(), prefix)
             directory = reporting_directory(db(), prefix)
@@ -9965,13 +9965,16 @@ def create_app(
         items = []
         with tasks_storage.read(db()) as connection:
             selected = project_scope(data)
-            links = reporting_links(connection)
+            links, pending = reporting_state(connection)
             for project in reporting_projects(actor, selected):
                 require_visible_project(connection, project)
                 directory = reporting_directory(connection, project)
                 items.extend(reporting_items(project, directory, links))
-        result = {"items": items, "editable": reporting_editor(actor)}
-        if selected is None and result["editable"]:
+        admin = reporting_editor(actor)
+        result = {"items": items, "editable": admin and not pending}
+        if selected is None and admin:
+            if pending:
+                result["upgrade_pending"] = True
             # Settings can edit two visible identities that never share a project.
             visible = {item["key"] for item in items}
             result["assignments"] = {agent: parent for agent, parent in links.items()
@@ -10000,7 +10003,9 @@ def create_app(
                 raise RequestError("Choose a visible agent.", 404)
             if parent is not None and (parent not in directory or directory[parent]["kind"] != "human"):
                 raise RequestError("Choose a visible person.", 404)
-            links = reporting_links(connection)
+            links, pending = reporting_state(connection)
+            if pending:
+                raise RequestError("Reports to edits are paused during the upgrade.", 409)
             if links.get(agent) != parent:
                 if parent is None:
                     del links[agent]

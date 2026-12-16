@@ -5992,6 +5992,11 @@ test('Global reporting lines use one agent and one visible human manager across 
   assert.doesNotMatch(manager, /Avery|Blake/)
   data.editable = false
   assert.doesNotMatch(render(), /Save reporting line/)
+  data.upgrade_pending = true
+  const paused = render()
+  assert.match(paused, /Reports to<select disabled.*selected.*Sam/)
+  assert.match(paused, /Manager edits are paused/)
+  assert.doesNotMatch(paused, /Save reporting line|Project<select/)
 })
 
 test('Activity and wake modes request groups before pagination and keep the individual field clear', () => {

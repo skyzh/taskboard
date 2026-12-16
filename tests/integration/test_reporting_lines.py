@@ -112,7 +112,33 @@ class ReportingLinesTest(service.BackendTestCase):
         self.assertEqual(self.call(self.person, url).json["assignments"], {})
         self.change(self.local, None)
         with closing(self.board.connect()) as db:
-            self.assertNotIn(self.local, reporting.load(db))
+            self.assertNotIn(self.local, reporting.read_state(db)[0])
+
+    def test_staged_reads_pause_only_manager_edits_until_atomic_apply(self):
+        url = "/api/v1/reporting-lines?scope=all"
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO board_settings VALUES (?, ?)",
+                       ("reporting-lines:T", json.dumps({self.agent: self.parent})))
+        before = self.call(self.person, url).json
+        self.assertFalse(before["editable"])
+        self.assertTrue(before["upgrade_pending"])
+        self.assertEqual(before["assignments"], {self.agent: self.parent})
+        self.assertNotIn("assignments", self.call(self.portal, url).json)
+        self.change(self.agent, None, status=409)
+        self.board.action(self.person, "set-reporting-line", {"agent": self.agent, "clear": "true"}, status=409)
+        # An older serving slot edits the original mapping after the first check.
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("UPDATE board_settings SET value = ? WHERE key = 'reporting-lines:T'",
+                       (json.dumps({self.agent: self.editor_key}),))
+            self.assertEqual(reporting.read_state(db), ({self.agent: self.editor_key}, True))
+            reporting.convert(db, "apply")
+        after = self.call(self.person, url).json
+        self.assertTrue(after["editable"])
+        self.assertEqual(after["assignments"], {self.agent: self.editor_key})
+        with closing(self.board.connect()) as db, write(db):
+            reporting.convert(db, "rollback")
+        self.assertFalse(self.call(self.person, url).json["editable"])
+        self.change(self.agent, None, status=409)
 
     def test_conversion_checks_every_setting_and_rollback(self):
         with closing(self.board.connect()) as db, write(db):
@@ -123,6 +149,8 @@ class ReportingLinesTest(service.BackendTestCase):
             legacy("T", self.parent)
             legacy("PRIVATE", self.editor_key)
             with self.assertRaisesRegex(ValueError, "conflicting"):
+                reporting.read_state(db)
+            with self.assertRaisesRegex(ValueError, "conflicting"):
                 reporting.convert(db, "apply")
             legacy("PRIVATE", self.other)
             with self.assertRaisesRegex(ValueError, "invalid"):
@@ -132,7 +160,7 @@ class ReportingLinesTest(service.BackendTestCase):
             self.assertEqual(reporting.convert(db, "check"), {"legacy_settings": 3, "agents_with_manager": 1})
             reporting.convert(db, "apply")
             reporting.convert(db, "apply")
-            self.assertEqual(reporting.load(db), {self.agent: self.parent})
+            self.assertEqual(reporting.read_state(db)[0], {self.agent: self.parent})
             reporting.save(db, {})
             with self.assertRaisesRegex(ValueError, "Reconcile"):
                 reporting.convert(db, "rollback")

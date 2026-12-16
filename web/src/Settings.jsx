@@ -164,7 +164,7 @@ function SettingsContent({
       <PermissionSettings actor={actor} project={project}
         projects={historicalPermissions ? [...projects, historicalPermissions] : projects} revision={revision}
         active={requested === 'permissions'} onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
-    canEdit && ['reporting-lines', 'Reporting lines', requested === 'reporting-lines' &&
+    canEdit && ['reporting-lines', 'Reports to', requested === 'reporting-lines' &&
       <ReportingLines revision={revision} />],
     canEdit && ['watcher-settings', 'Watcher settings', <>
       <WatcherSettings key={project} project={project} projects={projects} revision={revision}

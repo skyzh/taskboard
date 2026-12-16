@@ -14,11 +14,21 @@ KEY = "reporting-lines"
 BACKUP = "reporting-lines-before-cutover"
 
 
-def load(db):
+def legacy_settings(db):
+    return {r[0]: r[1] for r in db.execute(
+        "SELECT key, value FROM board_settings WHERE key LIKE 'reporting-lines:%'"
+    )}
+
+
+def read_state(db):
+    """Return assignments and whether a legacy server can still edit their source."""
     row = db.execute("SELECT value FROM board_settings WHERE key = ?", (KEY,)).fetchone()
-    if db.execute("SELECT 1 FROM board_settings WHERE key LIKE 'reporting-lines:%' LIMIT 1").fetchone():
-        raise ValueError("Convert project reporting lines before using global reporting.")
-    return json.loads(row[0]) if row else {}
+    old = legacy_settings(db)
+    if old:
+        if row:
+            raise ValueError("Mixed reporting versions. Reconcile writes before proceeding.")
+        return collapse(db, old), True
+    return (json.loads(row[0]) if row else {}), False
 
 
 def save(db, links):
@@ -48,9 +58,7 @@ def collapse(db, settings):
 
 def convert(db, operation):
     """Caller owns the read snapshot or exclusive writer transaction."""
-    old = {r[0]: r[1] for r in db.execute(
-        "SELECT key, value FROM board_settings WHERE key LIKE 'reporting-lines:%'"
-    )}
+    old = legacy_settings(db)
     saved = db.execute("SELECT value FROM board_settings WHERE key = ?", (BACKUP,)).fetchone()
     current = db.execute("SELECT value FROM board_settings WHERE key = ?", (KEY,)).fetchone()
     if old and (current or saved):

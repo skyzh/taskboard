@@ -802,18 +802,25 @@ configured TASKS_POSTGRES_DSN. The check reads every legacy setting,
 including archived and restricted projects. Resolve conflicting nonempty
 managers, missing principals or invalid kinds before proceeding.
 
-After independent review and release approval, take a verified backup and
-stop old writers before switching versions. Keep reporting edits paused.
-Run the same check on the target. Replace `check` with `apply` to save
-the original settings as a rollback snapshot and replace the active
-project maps with one agent-to-human map in a single transaction. Duplicate
-assignments collapse and nulls leave unassigned agents without an entry.
-Repeat the check and compare the identity count. Verify restricted and
-combined reads and the global editor before reopening writes. Legacy
-settings left unconverted cause reporting reads and edits to return 409.
+For the “Reports to” rollout, first serve the compatible release and
+verify its actual serving revision before merging a distinct compatible
+successor. While project maps exist, the compatible version reads them
+together, rejects conflicting assignments, and pauses only manager edits.
+The old fallback still uses the project maps. A rollback at this point
+requires no data change. Keep the board and delivery running.
 
-For rollback, stop new writers and run the same command with `rollback`
-before restoring the prior server. Verify the old settings and reads.
-Rollback refuses mixed versions and changed global assignments. Reconcile
-those edits with the owner before reverting. Do not restore an entire
-ledger over unrelated work.
+After both releases have served, verify the active and recorded fallback
+versions support both formats and that old reporting writers have drained.
+Check the current assignments again. With operator approval and a verified
+backup, run the same command with `apply`. The board writer transaction
+reads and validates all maps again, stores the originals for rollback,
+combines matching assignments, skips nulls and replaces the project maps
+with one global map. This enables edits. A conflict aborts the transaction.
+Run `check` again and verify assignments, scoped reads, administrator edit
+access and normal delivery. Keep both releases compatible.
+
+To roll back between compatible releases, leave the data in place.
+Before reverting to a project-only release, run `rollback` and verify
+the restored settings on the compatible release first. The transaction
+refuses mixed versions and changes to the global assignments. Reconcile
+any changes with the owner. Never restore the whole ledger over other work.
