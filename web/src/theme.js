@@ -46,7 +46,8 @@ export function useTheme() {
 }
 
 export const projectColors = [
-  ['', 'Default'], ['teal', 'Teal'], ['violet', 'Violet'], ['berry', 'Berry'],
+  ['', 'Default'], ['ocean', 'Ocean'], ['teal', 'Teal'], ['forest', 'Forest'], ['olive', 'Olive'],
+  ['amber', 'Amber'], ['rust', 'Rust'], ['berry', 'Berry'], ['violet', 'Violet'], ['slate', 'Slate'],
 ]
 
 export function projectColor(value) {

@@ -1701,13 +1701,30 @@ p.ticket-heading-kind { margin: .25rem 0; }
   cursor: pointer;
 }
 .theme-choices input { margin: 0; accent-color: var(--green); }
-.project-colors { flex-wrap: wrap; row-gap: 0; }
-.project-colors label { color: var(--project-accent); }
-.project-colors input { accent-color: var(--project-accent); }
+.personal-options .settings-welcome-banner { min-block-size: 2rem; cursor: pointer; }
+.personal-options .settings-welcome-banner + .settings-welcome-banner { margin-block-start: 0; }
+@media (pointer: coarse) {
+  .personal-options .settings-welcome-banner { min-block-size: 2.75rem; }
+}
+.project-color-choice { display: inline-flex; align-items: center; gap: .55rem; vertical-align: middle; }
+.project-color-choice::before {
+  content: "";
+  inline-size: 1rem;
+  block-size: 1rem;
+  border-radius: .2rem;
+  background: var(--project-accent);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
+}
 [data-accent=""] { --project-accent: var(--green); }
 :root[data-project-color="teal"], [data-accent="teal"] { --project-accent: light-dark(#00635c, #82ddcc); }
 :root[data-project-color="violet"], [data-accent="violet"] { --project-accent: light-dark(#6234a4, #d3b4ff); }
 :root[data-project-color="berry"], [data-accent="berry"] { --project-accent: light-dark(#942553, #ffafcd); }
+:root[data-project-color="ocean"], [data-accent="ocean"] { --project-accent: light-dark(#006488, #77d0fa); }
+:root[data-project-color="forest"], [data-accent="forest"] { --project-accent: light-dark(#216431, #89db96); }
+:root[data-project-color="olive"], [data-accent="olive"] { --project-accent: light-dark(#536215, #c5d977); }
+:root[data-project-color="amber"], [data-accent="amber"] { --project-accent: light-dark(#805500, #ffcf68); }
+:root[data-project-color="rust"], [data-accent="rust"] { --project-accent: light-dark(#9e3c16, #ffa382); }
+:root[data-project-color="slate"], [data-accent="slate"] { --project-accent: light-dark(#465569, #bdccdc); }
 :root[data-project-color] { --project-tint: color-mix(in srgb, var(--project-accent) 8%, var(--paper)); }
 :root[data-project-color] :is(.board-section-views, .settings-navigation) [aria-current="page"] {
   color: var(--project-accent);
