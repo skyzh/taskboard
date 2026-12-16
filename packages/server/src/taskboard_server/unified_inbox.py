@@ -5,12 +5,13 @@ import json
 
 import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
+import tasks_fyi
 import tasks_projects as projects
 import tasks_profiles as profiles
-from .request_fields import RequestError
+from .request_fields import RequestError, text
 from tasks_queries import (
     ATTENTION_DUE, ATTENTION_SELECT, FYI_EVENTS, PACIFIC, REMINDER_DEFERRED, TASK_REFERENCE,
-    pacific_day, reminder_due, team_ask_scope,
+    pacific_day, reminder_due, request_tag_match, team_ask_scope,
 )
 
 
@@ -42,7 +43,8 @@ def list_filters(data):
         agents = data.getlist("agent") if hasattr(data, "getlist") else [data["agent"]]
     if any(not isinstance(key, str) or not key.strip() for key in agents):
         raise RequestError("Choose an agent or omit the agent filter.")
-    return dict(sort=sort, agents=tuple(dict.fromkeys(agents)), agent_options=data.get("agent_options") == "true")
+    return dict(sort=sort, agents=tuple(dict.fromkeys(agents)), agent_options=data.get("agent_options") == "true",
+                tag=text(data, "tag", optional=True, maximum=120))
 
 
 def priority_ordered(state, category, sort=None):
@@ -83,14 +85,14 @@ def watch_visible(board, recipient, event_id):
 
 
 def _candidates(board, recipient, *, state, category, project, now, before, limit, event_id, after, count,
-                track_deadline, prioritized, include_team, agents, sort, agent_options, dri_group):
+                track_deadline, prioritized, include_team, agents, sort, agent_options, dri_group, tag):
     current, bindings = board.current_visible_tasks()
     scope, scope_args = board.project_visibility()
     if state == "history":
         decisions = f"""
             SELECT answer.at, 'decision', original.id, original.task_id, 'question', NULL, answer.at,
                    json_extract(original.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
-                   original.actor, original.at, visible.project_prefix
+                   original.actor, original.at, visible.project_prefix, json_extract(original.context, '$.tags')
             FROM visible JOIN events AS original ON original.task_id = visible.id
             JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
               AND answer.id > original.id AND json_extract(answer.context, '$.request_event_id') = original.id
@@ -101,7 +103,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         request_at = "COALESCE(request.handled_at, request.canceled_at)"
         watched = """
             SELECT receipt.acknowledged_at, 'watched', events.id, visible.id, 'watched', NULL, receipt.acknowledged_at,
-                   NULL, NULL, events.actor, events.at, visible.project_prefix
+                   NULL, NULL, events.actor, events.at, visible.project_prefix, NULL
             FROM watched_fyi_receipts AS receipt JOIN events ON events.id = receipt.event_id
             JOIN visible ON visible.id = events.task_id WHERE receipt.recipient = ?
         """
@@ -109,7 +111,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         decisions = f"""
             SELECT current.at, 'decision', current.event_id, current.id, 'question', reminder.remind_on, NULL,
                    json_extract(current.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
-                   original.actor, current.at, visible.project_prefix
+                   original.actor, current.at, visible.project_prefix, json_extract(current.context, '$.tags')
             FROM current JOIN visible ON visible.id = current.id
             JOIN events AS original ON original.id = current.event_id
             LEFT JOIN decision_reminders AS reminder ON reminder.request_event_id = current.event_id
@@ -119,7 +121,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         request_at = "request.raised_at"
         watched = f"""
             SELECT watched.at, 'watched', watched.id, visible.id, 'watched', reminder.remind_on, NULL, NULL, NULL,
-                   original.actor, watched.at, visible.project_prefix
+                   original.actor, watched.at, visible.project_prefix, NULL
             FROM ({FYI_EVENTS}) AS watched JOIN visible ON visible.id = watched.task_id
             JOIN events AS original ON original.id = watched.id
             LEFT JOIN watched_fyi_receipts AS receipt ON receipt.recipient = ? AND receipt.event_id = watched.id
@@ -147,6 +149,9 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
     # Options cover the whole visible selection, even on an empty filtered page.
     option_where = " AND ".join([*filters, "sender IS NOT NULL"])
     option_args = tuple(args)
+    if tag is not None:
+        filters.append(request_tag_match(board.db, "request_tags"))
+        args.append(tag)
     if agents:
         filters.append("sender IN (" + ", ".join("?" for _ in agents) + ")")
         args.extend(agents)
@@ -213,18 +218,19 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
             LEFT JOIN ({ordered}) AS selected ON TRUE
             ORDER BY {', '.join(f'selected.{field} {direction}' for field in order)}
         """
+    tags_column = "request.tags" if tasks_fyi.has_tags(board.db) else "'[]'"
     candidates = f"""
         WITH current AS ({current}),
         visible AS (SELECT id, priority, project_prefix FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
         candidates (at, source, id, task_id, category, remind_on, receipt_at,
-                    ask_priority, ticket_priority, sender, asked_at, sender_project) AS (
+                    ask_priority, ticket_priority, sender, asked_at, sender_project, request_tags) AS (
             {decisions}
             UNION ALL
             SELECT {request_at}, 'request', request.id, visible.id,
                    CASE WHEN request.intent = 'fyi' THEN 'fyi' ELSE 'question' END,
                    request.remind_on, COALESCE(request.handled_at, request.canceled_at),
                    json_extract(request.question, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
-                   request.sender, request.raised_at, visible.project_prefix
+                   request.sender, request.raised_at, visible.project_prefix, {tags_column}
             FROM attention_requests AS request JOIN visible ON visible.id = request.task_id
             WHERE {audience} AND ({requests})
             UNION ALL {watched}
@@ -232,11 +238,16 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
     """
     base = (*bindings, project, project, *scope_args)
     options = []
+    tags = set()
     if agent_options:
-        keys = [row["sender"] for row in board.db.execute(
-            f"{candidates} SELECT DISTINCT sender FROM candidates WHERE {option_where} ORDER BY sender",
+        keys = {}
+        for row in board.db.execute(
+            f"{candidates} SELECT DISTINCT sender, request_tags FROM candidates WHERE {option_where} ORDER BY sender",
             (*base, *option_args),
-        )]
+        ):
+            keys[row["sender"]] = None
+            if row["request_tags"]:
+                tags.update(json.loads(row["request_tags"]))
         people = profiles.visible_by_keys(board.db, keys, board.base)
         options = [{"key": key, "profile": people.get(key)} for key in keys if key]
     rows = board.db.execute(f"""
@@ -245,7 +256,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         eligible AS (SELECT * FROM ordered_candidates {where})
         {ordered}
     """, (*base, *args, *deadline_args, *selection_args, limit + 1)).fetchall()
-    return rows, options
+    return rows, options, sorted(tags)
 
 
 def _payloads(board, rows, state, answer_projection):
@@ -277,17 +288,17 @@ def _payloads(board, rows, state, answer_projection):
 
 def listing(board, recipient, *, state, category, project, now, before, limit, answer_projection,
             event_id=None, after=None, count=False, track_deadline=False, include_team=False,
-            agents=(), sort=None, agent_options=False, dri_group=None):
+            agents=(), sort=None, agent_options=False, dri_group=None, tag=None):
     # The first active page already reports the deadline for the entire list.
     # A later page may be read after that deadline and must not replace it.
     if state == "active" and before is not None:
         track_deadline = False
     prioritized = priority_ordered(state, category, sort)
-    candidates, options = _candidates(
+    candidates, options, tag_options = _candidates(
         board, recipient, state=state, category=category, project=project,
         now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
         track_deadline=track_deadline, prioritized=prioritized, include_team=include_team,
-        agents=agents, sort=sort, agent_options=agent_options, dri_group=dri_group,
+        agents=agents, sort=sort, agent_options=agent_options, dri_group=dri_group, tag=tag,
     )
     deadlines = []
     if track_deadline:
@@ -334,7 +345,9 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
                 "priority": row["ask_priority"],
                 "effective_priority": row["ask_priority"] or row["ticket_priority"],
             }
+        tags = json.loads(row["request_tags"]) if row["request_tags"] else []
         items.append({
+            **({"tags": tags} if tags else {}),
             "key": f"{source}:{number}", "id": number, "type": row["category"], "kind": source,
             "state": row_state, "at": row["at"], "remind_on": row["remind_on"], "item": item, "receipt": receipt,
             **({"audience": "team"} if item.get("audience") == "team" else {}),
@@ -350,6 +363,7 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
     page = {"items": items, "next_cursor": cursor}
     if agent_options:
         page["agent_options"] = options
+        page["tag_options"] = tag_options
     if deadlines:
         page["deferral_refresh_ms"] = round(1000 * (
             min(deadlines) - ledger.parse_eta(now)).total_seconds())

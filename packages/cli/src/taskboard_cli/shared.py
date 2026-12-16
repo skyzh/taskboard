@@ -416,7 +416,8 @@ def shared_write(board, args, *, context):
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key, audience=args.audience,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
-            priority=args.priority, **advisory_confirmation(args, "force_text"), **transition_override(args), **data,
+            priority=args.priority, tags=args.request_tags,
+            **advisory_confirmation(args, "force_text"), **transition_override(args), **data,
         )
     if command == "save-goal":
         action = command
@@ -697,6 +698,8 @@ def shared_write(board, args, *, context):
                             blocked_by_step_label=getattr(args, "blocked_by_step_label", None))
                 if args.blocked_by is not None:
                     data["blocked_by"] = task_ref(args.blocked_by)
+            if command == "assign-human" and args.request_tags:
+                data["tags"] = json.dumps(args.request_tags, ensure_ascii=False)
             if command == "assign-human" and args.option:
                 data["options"] = json.dumps(args.option)
             if command == "assign-human" and args.selection_mode is not None:
@@ -1279,7 +1282,7 @@ def run_shared_action(board, args, context, *, local_dri=None):
         }.items() if value is not None}
         return json.dumps(board.invoke("my-requested-asks", params), ensure_ascii=False)
     if command in ("shared-asks", "team-asks"):
-        fields = ("scope", "before", "limit") + (("state",) if command == "team-asks" else ("kind", "request_id"))
+        fields = ("scope", "before", "limit") + (("state", "tag") if command == "team-asks" else ("kind", "request_id"))
         params = {key: getattr(args, key) for key in fields if getattr(args, key) is not None}
         if args.project:
             params["project"] = projects.prefix(args.project)
@@ -1326,7 +1329,7 @@ def run_shared_action(board, args, context, *, local_dri=None):
                           ensure_ascii=False)
     if command == "edit-fyi":
         return json.dumps(board.edit_fyi(
-            task_ref(args.id), args.request_id, args.expected_revision, args.reason,
+            task_ref(args.id), args.request_id, args.expected_revision, args.reason, tags=args.request_tags,
             **advisory_confirmation(args, "force_text"), **evidence(args),
         ), ensure_ascii=False)
     if command in ("resolve-ask", "resolve-question"):

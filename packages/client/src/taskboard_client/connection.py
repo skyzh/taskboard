@@ -511,8 +511,10 @@ class SharedBoard:
 
     def raise_attention(self, ticket, reason, *, recipient=None, request_key=None, unblocks=None, intent=None, options=None,
                         url=None, label=None, force_text=False, selection_mode=None, force=False, force_reason=None,
-                        priority=None, force_text_reason=None, audience=None):
+                        priority=None, force_text_reason=None, audience=None, tags=None):
         params = {"id": ticket, "reason": reason, "request_key": request_key if request_key is not None else str(uuid4())}
+        if tags is not None:
+            params["tags"] = json.dumps(tags, ensure_ascii=False)
         if audience is not None:
             params["audience"] = audience
         if recipient is not None:
@@ -555,8 +557,10 @@ class SharedBoard:
         return self.invoke("my-sent-requests", params)
 
     def edit_fyi(self, ticket, request_id, expected_revision, reason, *, url=None, label=None,
-                 force_text=False, force_text_reason=None):
+                 force_text=False, force_text_reason=None, tags=None):
         params = {"id": ticket, "request_id": request_id, "expected_revision": expected_revision, "reason": reason}
+        if tags is not None:
+            params["tags"] = json.dumps(tags, ensure_ascii=False)
         if url is not None:
             params["url"] = url
         if label is not None:

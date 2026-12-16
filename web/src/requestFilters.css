@@ -20,3 +20,14 @@
 @media (max-width: 48rem), (pointer: coarse) {
   .request-filters .queue-status-trigger, .request-filters .queue-status-popup button { min-block-size: 2.75rem; }
 }
+.request-tag {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  padding-inline: .35rem;
+  border-radius: .25rem;
+  background: var(--wash);
+  color: var(--ink);
+  font-size: .78rem;
+  line-height: 1.5;
+}
+.needs-you-action:has(.request-tag) { flex-wrap: wrap; }

@@ -115,12 +115,12 @@ export function AttentionImpact({ item }) {
 }
 
 function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writing, deferring, project, revision,
-  actionableCount, onRead, onReadNext, onDefer, onSaving }) {
+  actionableCount, inboxPass, onRead, onReadNext, onDefer, onSaving }) {
   const disabled = Boolean(closed || item.receiptOnly || writing)
   const label = item.canceled_at || readReceipt?.canceled_at ? 'Message canceled'
     : readFyi ? 'Read' : closed ? 'Already read' : 'Mark read'
   return <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
-    actionableCount={actionableCount ?? null} disabled={busy || deferring} actionBar={{
+    pass={inboxPass} actionableCount={actionableCount ?? null} disabled={busy || deferring} actionBar={{
       keepReadSlot: readFyi,
       primary(navigating) {
         const cannotRead = disabled || deferring || navigating
@@ -306,7 +306,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
   const askWriting = pending !== null && asks.has(pending)
   const fyiError = notice?.kind === 'fyi' && (notice.error || (fyiRefreshing && notice.previousError))
   const hasAcknowledgments = onTicket && (acknowledgmentReceipt || deferred || items.some(item => requestKind(item) !== 'ask'))
-  const acknowledgmentQueue = useResource(hasAcknowledgments ? actionableInboxPath(project) : null, revision)
+  const acknowledgmentQueue = useResource(hasAcknowledgments ? actionableInboxPath(project, { pass: inboxPass }) : null, revision)
   const actionableCount = acknowledgmentQueue.lastError ? undefined : acknowledgmentQueue.data?.actionable_count
   if (onTicket && items.length === 0 && !asks.size && !notice && !deferred && !hideTicketRows && !requestId) return null
 
@@ -424,7 +424,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
     </p>}
     <AttentionAnswer item={notice.receipt} />
   </>
-  const returnToInbox = notice?.advance && pending === null && <BackLink className="decision-return"
+  const returnToInbox = !inboxPass && notice?.advance && pending === null && <BackLink className="decision-return"
     href={projectHref('#inbox', project || 'all')}>Return to Inbox</BackLink>
   const context = (
     <>
@@ -478,7 +478,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
       </span>}
       {notice?.id === item.id && notice.kind !== 'fyi' && <p role="alert" className="section-message">{notice.error}</p>}
       <AcknowledgmentFooter item={item} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt} readFyi={readFyi}
-        project={project} revision={revision} actionableCount={actionableCount} busy={pending === item.id}
+        project={project} revision={revision} inboxPass={inboxPass} actionableCount={actionableCount} busy={pending === item.id}
         writing={pending !== null || refreshingThisItem || (fyiRefreshing && notice.conflict && notice.id === item.id)
           || (savingDefer !== null && savingDefer !== item.id)}
         deferring={savingDefer === item.id} onRead={() => handle(item)}

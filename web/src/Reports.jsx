@@ -1,4 +1,4 @@
-import { groupValue, matchesDri } from './driGroups.js'
+import { driFilter, groupValue, matchesDri } from './driGroups.js'
 import { ReportingLines, useReportingLines } from './ReportingLines.jsx'
 import AgentFilter from './AgentFilter.jsx'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -9,7 +9,7 @@ import { orderReports } from './reportOrder.js'
 import { ChevronRight } from 'lucide-react'
 import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
-import { attentionTicketHref, decisionTicketHref } from './InboxReceiptActions.jsx'
+import { attentionTicketHref, inboxItemHref } from './InboxReceiptActions.jsx'
 import {
   ActivityMark, AssigneeAvatar, DriWorkStatus, EvidenceLinks, HiddenPeerRequests, LoadMore, ResourceStatus,
   RetainedReadStatus, useSectionRetry, Status, taskState, TaskLink, WorkerResult, eventHref, ownerHref, profileName, taskHref, taskLabel,
@@ -23,7 +23,7 @@ import { ReportTime } from './ReportTime.jsx'
 import GoalRow from './GoalRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
-import { usePersonalRequests } from './RequestFilters.jsx'
+import RequestFilters, { RequestTags, usePersonalRequests } from './RequestFilters.jsx'
 import RequestKind from './RequestKind.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import ReportPresence from './ReportPresence.jsx'
@@ -454,12 +454,13 @@ export function ProjectLinks({ title, links }) {
   )
 }
 
-function needsYouHref(item, project) {
+function needsYouHref(item, project, selection) {
   const [kind, id] = /^(decision|request):([1-9]\d*)$/.exec(item.id)?.slice(1) ?? []
   if (!id || kind !== item.kind) return taskHref(item.ticket)
-  return kind === 'decision'
-    ? decisionTicketHref({ key: item.ticket, decision_request_id: id }, project)
-    : attentionTicketHref(null, item.ticket, id, project || 'all')
+  return inboxItemHref({
+    kind, id, item: { task_key: item.ticket }, type: item.intent === 'fyi' ? 'fyi' : 'question',
+    at: item.asked_at, effective_priority: item.effective_priority,
+  }, project, selection.tag ? selection : undefined)
 }
 
 export function useReportPreview(project, revision, enabled, cacheScope) {
@@ -509,13 +510,14 @@ function RequestList({ id, heading, title, count, inbox, status, children }) {
   </>
 }
 
-function RequestRow({ href, title, ticket, kind, choices, priority, requester, profile, at }) {
+function RequestRow({ href, title, ticket, kind, choices, priority, tags, requester, profile, at }) {
   return <li>
     <BoardLink href={href}>
       <span className="needs-you-task"><MarkdownInline text={title} links={false} /></span>
       <span className="needs-you-action">
         <RequestKind kind={kind} hasChoices={choices} />
         <PriorityCue priority={priority} />
+        <RequestTags tags={tags} />
         <RequestParticipant identity={requester} profile={profile} />
         <span className="ticket-id">{ticket}</span>
         {at && <span className="needs-you-age"><ReportTime at={at} linked /></span>}
@@ -524,16 +526,16 @@ function RequestRow({ href, title, ticket, kind, choices, priority, requester, p
   </li>
 }
 
-function PersonalRequests({ items, heading, project, revision }) {
-  const { rows, controls } = usePersonalRequests(items, project, revision)
+function PersonalRequests({ rows, controls, selection, heading, project }) {
   return <section aria-labelledby="report-question-title">
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} status={controls}
-      inbox={projectHref('#inbox', project || 'all')}>
-      {rows.map(item => <RequestRow key={item.id} href={needsYouHref(item, project)}
+      inbox={projectHref(queryPath('#inbox', selection), project || 'all')}>
+      {rows.map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
         title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
-        choices={item.has_choices} priority={item.effective_priority}
+        choices={item.has_choices} priority={item.effective_priority} tags={item.tags}
         requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
     </RequestList>
+    {!rows.length && selection.tag && <p role="status">No matching requests.</p>}
   </section>
 }
 
@@ -541,22 +543,29 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
   const focus = useRef(null)
   const { heading, retry } = useSectionRetry(page, returnFocus || focus)
   const items = page.error ? null : page.data?.items
+  const [teamFilters, setTeamFilters] = useState(null)
+  const { agent, sort, tag } = teamFilters || {}
   const team = useLoadedPages(teamAsks ? '/notifications/team-asks' : null, {
-    ...(project ? { project } : { scope: 'all' }), state: 'open', count: 'true',
+    ...projectFilters(project), state: 'open', count: 'true', agent_options: 'true', ...driFilter(agent), sort, tag,
   }, revision, { limit: 3, keepErrorWhilePending: true })
   const teamCount = teamAsks && team.data?.items?.length ? team.data.actionable_count ?? team.data.items.length : 0
+  const keepTeamFilters = Boolean(teamAsks && teamFilters && (agent || tag || sort || team.pending))
   const teamFailure = teamAsks && (team.error ?? team.retryError)
+  const lines = useReportingLines(project, revision, Boolean(items?.length || teamCount || keepTeamFilters)).data?.items
+  const personal = usePersonalRequests(items || [], project, lines)
   const summary = [
-    items?.length && `${items.length} personal`,
-    teamCount && `${teamCount} team`,
+    items?.length && `${personal.rows.length} personal`,
+    (teamCount || keepTeamFilters) && `${team.data ? teamCount : '…'} team`,
     elsewhere && `${elsewhere} elsewhere`,
   ].filter(Boolean).join(' · ')
   return <div className="report-prompts" ref={focus} tabIndex={-1}>
     {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
       <div className="report-request-panels">
         {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-        {items?.length > 0 && <PersonalRequests revision={revision} key={project} items={items} heading={heading} project={project} />}
-        {teamAsks && <TeamAsksSection page={team} project={project} returnFocus={assigneeControl || focus} />}
+        {items?.length > 0 && <PersonalRequests {...personal} heading={heading} project={project} />}
+        {teamAsks && <TeamAsksSection page={team} project={project} lines={lines}
+          filters={teamFilters || {}} keepFilters={keepTeamFilters}
+          onChange={(key, value) => setTeamFilters({ ...teamFilters, [key]: value })} returnFocus={assigneeControl || focus} />}
       </div>
       <OtherProjectRequests count={elsewhere} />
     </RequestBox>}
@@ -569,7 +578,8 @@ export function NeedsYou({ project, revision }) {
 }
 
 function NeedsYouSection({ page, project, revision }) {
-  const { rows, controls, limit, loadMore } = usePersonalRequests(page.data?.items, project, revision)
+  const lines = useReportingLines(project, revision).data?.items
+  const { rows, controls, selection, limit, loadMore } = usePersonalRequests(page.data?.items, project, lines)
   const items = rows.slice(0, limit)
   const error = page.error && page.error.status !== 404
   const visible = Boolean(page.data?.items.length || error)
@@ -603,17 +613,19 @@ function NeedsYouSection({ page, project, revision }) {
       </div>
       {(loading || error) && <ResourceStatus resource={page}
         label="work that needs you" />}
+      {!rows.length && selection.tag && <p role="status">No matching requests.</p>}
       {items?.length > 0 && (
         <ul ref={list} role="list">
           {items.map(item => (
             <li key={item.id}>
-              <BoardLink href={needsYouHref(item, project)}>
+              <BoardLink href={needsYouHref(item, project, selection)}>
                 <span className="needs-you-task">
                   <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
                 </span>
                 <span className="needs-you-action">
                   <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
                   <PriorityCue priority={item.effective_priority} />
+                  <RequestTags tags={item.tags} />
                   <RequestParticipant identity={item.requester} profile={item.requester_profile} />
                   {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
                 </span>
@@ -672,22 +684,29 @@ class TeamAsksPanel extends React.Component {
   }
 }
 
-function TeamAsksSection({ page, project, returnFocus }) {
-  const items = page.data?.items
+function TeamAsksSection({ page, project, lines, filters, keepFilters, onChange, returnFocus }) {
+  const items = page.data?.items || []
   const { heading, retry } = useSectionRetry(page, returnFocus)
   const failure = page.error ?? page.retryError
-  const populated = items?.length > 0
+  const showList = items.length > 0 || keepFilters
+  const inbox = queryPath('#inbox', { type: 'question', audience: 'team', ...filters })
 
-  return <TeamAsksPanel hidden={!populated && !failure} returnFocus={returnFocus}>
-    {populated ? <RequestList id="reports-team-asks-title" heading={heading} title="Team asks"
-      count={page.data.actionable_count ?? items.length}
-      inbox={projectHref('#inbox?type=question&audience=team', project || 'all')}
-      status={failure && <RetainedReadStatus message="Couldn’t refresh Team asks." failed
-        pending={page.pending} retry={retry} />}>
-      {items.map(({ item, effective_priority: priority }) => <RequestRow key={item.id}
+  return <TeamAsksPanel hidden={!showList && !failure} returnFocus={returnFocus}>
+    {showList ? <RequestList id="reports-team-asks-title" heading={heading} title="Team asks"
+      count={page.data ? page.data.actionable_count ?? items.length : '…'}
+      inbox={projectHref(inbox, project || 'all')}
+      status={<>
+        <RequestFilters compact lines={lines} sources={page.data?.agent_options || []}
+          tags={page.data?.tag_options} {...filters} onChange={onChange} />
+        {failure && <RetainedReadStatus message="Couldn’t refresh Team asks." failed
+          pending={page.pending} retry={retry} />}
+        {!page.data && !failure && <ResourceStatus resource={page} label="team asks" />}
+        {page.data && !items.length && !failure && <p role="status">No matching Team asks.</p>}
+      </>}>
+      {items.map(({ item, effective_priority: priority, tags }) => <RequestRow key={item.id}
         href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}
         title={item.task_title} ticket={item.task_key} kind="ask" choices={item.choices?.length > 0}
-        priority={priority} requester={item.sender} profile={item.sender_profile} at={item.raised_at} />)}
+        priority={priority} tags={tags} requester={item.sender} profile={item.sender_profile} at={item.raised_at} />)}
     </RequestList> : <>
       <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
       <ResourceStatus resource={{ ...page, retry }} label="team asks" />

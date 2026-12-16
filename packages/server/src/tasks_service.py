@@ -2630,6 +2630,8 @@ def create_app(
                        getattr(args, "details", None), getattr(args, "reason", None)]
             if priority := getattr(args, ledger.ASK_PRIORITY_FIELD, None):
                 payload.append(priority)
+            if getattr(args, "request_tags", None):
+                payload.append(args.request_tags)
             identity = {"key": key, "digest": sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()}
 
         def retry(connection):
@@ -6073,7 +6075,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/needs-you")
     def task_needs_you(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"kind", "audience", "note", "on", "options", "selection_mode", "reason", "recipient", "request_key", "priority",
+        data = json_body({"kind", "audience", "note", "on", "tags", "options", "selection_mode", "reason", "recipient", "request_key", "priority",
                           *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         kind = data.pop("kind", None)
         audience = data.pop("audience", "person")
@@ -6083,12 +6085,12 @@ def create_app(
             return raise_team_ask(actor, task_number(number), kind, data)
         if audience != "person":
             raise RequestError("Choose Person or Team for the request audience.")
-        if kind == "decision" and data.keys() <= {"note", "on", "options", "selection_mode", "request_key", "priority",
+        if kind == "decision" and data.keys() <= {"note", "on", "tags", "options", "selection_mode", "request_key", "priority",
                                                    "force_text", *TRANSITION_OVERRIDE_FIELDS}:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
             return advance(actor, {**data, "transition": "assign-human"}, task_number(number))
-        attention_fields = {"reason", "recipient", "request_key", "force_text"}
+        attention_fields = {"reason", "recipient", "request_key", "force_text", "tags"}
         if kind == "attention":
             attention_fields.update(("options", "selection_mode", "priority", *TRANSITION_OVERRIDE_FIELDS))
         if kind in ("attention", "fyi") and data.keys() <= attention_fields:
@@ -6100,7 +6102,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/request-question")
     def task_request_question(number):
         actor = current_actor(write=True, required=True)
-        data = json_body({"request_id", "wait_event", "recipient", "note", "details", "options", "selection_mode",
+        data = json_body({"request_id", "wait_event", "recipient", "note", "details", "tags", "options", "selection_mode",
                           "priority", "url", "label", *TRANSITION_OVERRIDE_FIELDS},
                          writing=True)
         if "options" in data:
@@ -8160,7 +8162,7 @@ def create_app(
         with tasks_storage.read(db()):
             return query().needs_you(
                 actor, today=pacific_day(ledger.timestamp()), project=project, before=before, limit=limit,
-                reviews_only=kind == "review",
+                reviews_only=kind == "review", tag=text(request.args, "tag", optional=True, maximum=120),
             )
 
     @app.get("/api/v1/notifications/ask-history")
@@ -8406,18 +8408,19 @@ def create_app(
     def edit_sent_fyi(number, request_id):
         actor = current_actor(write=True, required=True)
         return edit_fyi(actor, task_number(number), integer(request_id, "request ID"),
-                        json_body({"expected_revision", "reason", "url", "label"}, writing=True))
+                        json_body({"expected_revision", "reason", "url", "label", "tags"}, writing=True))
 
     def edit_fyi(actor, task, request_id, data):
         if actor_key() is None:
             raise RequestError("Sign in to edit your pending FYI.", 403)
         reason = writing_text(data, "reason")
         expected = fyi_revision(data.get("expected_revision"))
+        tags = request_tags(data) if "tags" in data else None
         evidence = [list(link) for link in one_link(data)]
         sender = actor["ledger_key"]
         with tasks_storage.write(db()) as connection:
             row = connection.execute(
-                """SELECT reason, links, handled_at, canceled_at FROM attention_requests
+                """SELECT * FROM attention_requests
                    WHERE id = ? AND task_id = ? AND sender = ? AND intent = 'fyi'""",
                 (request_id, task, sender),
             ).fetchone()
@@ -8431,21 +8434,26 @@ def create_app(
             revision = tasks_fyi.revisions(connection, [request_id]).get(request_id, 0)
             receipt = {"id": request_id, "task_id": task, "receipt": f"FYI {request_id} · Updated"}
 
-            def proposed_links(previous):
+            def proposed(previous):
                 links = json.loads(previous["links"])
-                return links + [link for link in evidence if link not in links]
+                return (reason, links + [link for link in evidence if link not in links],
+                        tags if tags is not None else tasks_fyi.saved_tags(previous))
+
+            def saved(version):
+                return version["reason"], json.loads(version["links"]), tasks_fyi.saved_tags(version)
 
             if expected != revision:
                 if expected < revision:
                     old = tasks_fyi.snapshot(connection, request_id, expected)
                     applied = row if expected + 1 == revision else tasks_fyi.snapshot(connection, request_id, expected + 1)
-                    if reason == applied["reason"] and proposed_links(old) == json.loads(applied["links"]):
+                    if proposed(old) == saved(applied):
                         return {**receipt, "revision": expected + 1}
                 raise RequestError("This FYI changed. Open its current version before editing.", 409)
             if row["handled_at"] is not None or row["canceled_at"] is not None:
                 raise RequestError("This FYI is already closed.", 409)
-            links = proposed_links(row)
-            if (reason, links) != (row["reason"], json.loads(row["links"])):
+            change = proposed(row)
+            if change != saved(row):
+                _, links, new_tags = change
                 require_ticket_editable(ledger.get_task(connection, task))
                 at = ledger.timestamp()
                 connection.execute(
@@ -8453,8 +8461,15 @@ def create_app(
                        VALUES (?, ?, ?, ?, ?)""",
                     (request_id, revision, row["reason"], row["links"], at),
                 )
+                if tasks_fyi.saved_tags(row):
+                    connection.execute(
+                        "UPDATE attention_fyi_revisions SET tags = ? WHERE request_id = ? AND revision = ?",
+                        (row["tags"], request_id, revision),
+                    )
                 connection.execute("UPDATE attention_requests SET reason = ?, links = ? WHERE id = ?",
                                    (reason, json.dumps(links), request_id))
+                if tags is not None:
+                    save_request_tags(connection, request_id, new_tags)
                 audit.record(connection, scope="private", actor=sender, operation="edit-fyi",
                              record_type="attention_request", record_id=request_id, at=at)
                 ledger.bump_revision(connection, project)
@@ -8482,13 +8497,15 @@ def create_app(
             if row is None:
                 raise NotFound()
             rows = connection.execute(
-                """SELECT revision, reason, links, superseded_at FROM attention_fyi_revisions
+                """SELECT * FROM attention_fyi_revisions
                    WHERE request_id = ? AND revision < ? ORDER BY revision DESC LIMIT ?""",
                 (request_id, before or projects.MAX_ID, limit + 1),
             ).fetchall()
             reader = query(connection)
             return {
-                "items": [{**dict(version), "links": reader.links(json.loads(version["links"]))}
+                "items": [{"revision": version["revision"], "reason": version["reason"],
+                           "superseded_at": version["superseded_at"], "links": reader.links(json.loads(version["links"])),
+                           **({"tags": tags} if (tags := tasks_fyi.saved_tags(version)) else {})}
                           for version in rows[:limit]],
                 "next_cursor": rows[limit - 1]["revision"] if len(rows) > limit else None,
             }
@@ -8882,6 +8899,7 @@ def create_app(
         options = question_options(data)
         selection_mode = question_selection_mode(data)
         priority = question_priority(data)
+        tags = request_tags(data)
         details = activity_details(note, data["details"]) if "details" in data else None
         links = one_link(data)
         owner = actor["ledger_key"]
@@ -8918,6 +8936,7 @@ def create_app(
                         continue
                     saved = (event["note"], json.loads(event["links"]), context.get("choices"), context.get("activity_details"))
                     if (saved != (note, [list(link) for link in links], options, details)
+                            or context.get("tags", []) != tags
                             or context.get(ledger.ASK_PRIORITY_FIELD) != priority
                             or not question_selection_matches(context, selection_mode)):
                         raise RequestError("This linked Request was already replaced with a different Question.", 409)
@@ -8931,7 +8950,7 @@ def create_app(
             if not ask_policy.is_charged_request(connection, request_id):
                 ask_write_policy(connection, task, owner, recipient, ledger.timestamp(), enforce=True)
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
-                             details=details, attention_escalation=escalation, escalation_ask_project=project,
+                             details=details, attention_escalation=escalation, escalation_ask_project=project, request_tags=tags,
                              selection_mode=selection_mode or default_question_selection_mode(actor), ask_priority=priority)
             if reason := check_pending_ask(connection, task, recipient, data, replacing_request=request_id):
                 args.before_decision_ask = lambda db, task, context, at: context.update({
@@ -8954,6 +8973,22 @@ def create_app(
             raise RequestError("Use letters, digits, hyphens or underscores in the request key.")
         return request_key
 
+    def save_request_tags(connection, request_id, tags):
+        connection.execute("UPDATE attention_requests SET tags = ? WHERE id = ?", (json.dumps(tags), request_id))
+
+    def request_tags(data):
+        if "tags" not in data:
+            return []
+        if not tasks_fyi.has_tags(db()):
+            raise RequestError("Upgrade the board to revision 0024 before using request tags.", 409)
+        values = data["tags"]
+        if isinstance(values, str):
+            values = array_arg(data, "tags")
+        if not isinstance(values, list) or len(values) > 20:
+            raise RequestError("Provide up to 20 request tags as a JSON array.")
+        labels = [text({"tag": item}, "tag", maximum=120) for item in values]
+        return list(dict.fromkeys(labels))
+
     def question_priority(data):
         priority = text(data, "priority", optional=True, maximum=6)
         if priority is not None and priority not in ledger.PRIORITIES:
@@ -8961,13 +8996,14 @@ def create_app(
         return priority
 
     def raise_team_ask(actor, number, kind, data):
-        fields = {"reason", "request_key", "priority", "force_text", "force_text_reason"}
+        fields = {"reason", "request_key", "priority", "tags", "force_text", "force_text_reason"}
         if kind == "attention":
             fields.update(("options", "selection_mode"))
         if kind not in ("ask", "attention") or data.keys() - fields:
             raise RequestError("Send Team Ask or Team Question using its documented fields.")
         reason = text(data, "reason", maximum=None)
         priority = question_priority(data)
+        tags = request_tags(data)
         request_key = ask_request_key(data)
         if request_key is None:
             raise RequestError("Provide a request key so this Team ask can be retried.")
@@ -8994,13 +9030,13 @@ def create_app(
             if priority is not None:
                 question[ledger.ASK_PRIORITY_FIELD] = priority
             previous = connection.execute(
-                """SELECT id, recipient, reason, question, raised_at FROM attention_requests
+                """SELECT * FROM attention_requests
                    WHERE task_id = ? AND sender = ? AND request_key = ?""",
                 (number, sender, request_key),
             ).fetchone()
             if previous is not None:
                 saved = json.loads(previous["question"]) if previous["question"] is not None else {}
-                if (previous["recipient"] or previous["reason"] != reason
+                if (previous["recipient"] or previous["reason"] != reason or tasks_fyi.saved_tags(previous) != tags
                         or any(saved.get(field) != question.get(field) for field in (
                             TEAM_ASK_PROJECT, "choices", "selection_mode", ledger.ASK_PRIORITY_FIELD,
                         ))):
@@ -9020,6 +9056,8 @@ def create_app(
                     INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, request_key, question)
                     VALUES (?, ?, '', ?, '[]', ?, ?, ?)
                 """, (number, sender, reason, raised_at, request_key, json.dumps(question)))
+                if tags:
+                    save_request_tags(connection, identifier, tags)
                 ledger.bump_revision(connection, project)
         if previous is None and push_delivery and not ring1.private(db(), project):
             push_delivery.submit("attention", number, identifier)
@@ -9051,6 +9089,7 @@ def create_app(
         options = question_options(data)
         selection_mode = question_selection_mode(data)
         priority = question_priority(data)
+        tags = request_tags(data)
         if intent not in (None, "ask", "fyi"):
             raise RequestError("Choose Question or FYI.")
         if intent == "fyi" and (unblocks is not None or {"options", "selection_mode"} & data.keys()):
@@ -9081,10 +9120,12 @@ def create_app(
                 raise RequestError("Choose a human who has signed in to this board.", 404)
             receipt = f"{projects.row_reference(task)} · Attention requested"
             if request_key is not None:
+                original_tags = "COALESCE(original.tags, requests.tags)" if tasks_fyi.has_tags(connection) else "'[]'"
                 previous = connection.execute(
-                    """SELECT requests.id, requests.recipient,
+                    f"""SELECT requests.id, requests.recipient,
                               COALESCE(original.reason, requests.reason) AS reason,
                               COALESCE(original.links, requests.links) AS links,
+                              {original_tags} AS tags,
                               requests.raised_at, requests.unblocks_task_id, requests.intent, requests.question
                        FROM attention_requests AS requests
                        LEFT JOIN attention_fyi_revisions AS original
@@ -9101,7 +9142,8 @@ def create_app(
                     )
                     if ((previous["recipient"], previous["reason"], previous["links"], previous["unblocks_task_id"]) != (
                         recipient, reason, links, unblocks,
-                    ) or intent_changed or saved_options != options or saved_question.get(ledger.ASK_PRIORITY_FIELD) != priority
+                    ) or intent_changed or tasks_fyi.saved_tags(previous) != tags or saved_options != options
+                            or saved_question.get(ledger.ASK_PRIORITY_FIELD) != priority
                             or not question_selection_matches(saved_question, selection_mode)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
                     result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
@@ -9141,6 +9183,8 @@ def create_app(
                 (number, sender, recipient, reason, links, raised_at, unblocks, request_key, intent,
                  json.dumps(question) if options else None),
             )
+            if tags:
+                save_request_tags(connection, identifier, tags)
             ledger.bump_revision(connection, project)
             result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt}
             if intent == "ask":
@@ -10406,6 +10450,8 @@ def create_app(
         selection_mode = question_selection_mode(data)
         if "selection_mode" in data and command != "assign-human":
             raise RequestError("Set selection mode when creating a Question.")
+        if "tags" in data and command != "assign-human":
+            raise RequestError("Set request tags only when sending a Decision.")
         if "priority" in data and command != "assign-human":
             raise RequestError("Set priority only when sending a Decision.")
         priority = question_priority(data)
@@ -10553,7 +10599,7 @@ def create_app(
                     if decision_request_key else activity_text(data, command, auto_headline=auto_headline))
         return mutate(
             command, actor, data, id=number, on=on, option=options, selection_mode=selection_mode, ask_priority=priority,
-            decision_request_key=decision_request_key,
+            decision_request_key=decision_request_key, request_tags=request_tags(data),
             blocked_by=blocked_by, blocked_by_step=blocker_step, blocked_by_step_label=step_label,
             human_wait=human_wait, forced_agent_wait=forced_agent_wait, review_wait=review_wait,
             recheck_at=recheck_at,

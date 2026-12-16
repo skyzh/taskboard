@@ -193,6 +193,27 @@ on a closed copy with a verified backup.
    fallback. A reader that predates 0022 support cannot open it. If either
    index fails validation, stop and preserve the ledger for recovery.
 
+### Request tags
+
+Fresh ledgers install `0024_request_tags`. Existing 0022 and 0023 boards
+retain their revision on automatic startup and validation. They continue
+to accept untagged requests and reject explicit tag writes. An explicit
+upgrade from 0022 stops at 0023. Check that result before planning the
+separate upgrade from 0023 to 0024.
+
+Before adopting 0024, verify that both the serving release and its fallback
+recognize 0024 and that the installed fallback selector supports it. A
+reader that only supports 0023 cannot reopen the new stamp. Rehearse on a
+restored copy of a verified backup. Run the explicit upgrade, repeat the
+check with both readers and verify that an existing request and its FYI
+history still have their original text. Their new `tags` fields default
+to empty JSON arrays. Confirm that an untagged write, a tagged request
+and a tag-only FYI edit survive reopening with the other reader.
+
+If the upgrade fails, verify transaction rollback before resuming service.
+For an incompatible reader restore the pre-upgrade backup following the
+recovery procedure. Do not change the revision marker by hand.
+
 ### Release history lookup
 
 Fresh ledgers include `0023_release_lookup`. Automatic startup and validation

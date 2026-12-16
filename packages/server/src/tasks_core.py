@@ -1274,6 +1274,7 @@ def transition_context(args, task):
             raise ValueError("Decision options must be distinct.")
         priority = getattr(args, ASK_PRIORITY_FIELD, None)
         return {"choices": args.option,
+                **({"tags": args.request_tags} if getattr(args, "request_tags", None) else {}),
                 **({ASK_PRIORITY_FIELD: priority} if priority is not None else {}),
                 **({"selection_mode": "multiple"} if getattr(args, "selection_mode", None) == "multiple" else {})}
     if args.command == "redirect-decision":
@@ -1284,6 +1285,7 @@ def transition_context(args, task):
             "request_event_id": task["event_id"],
             "decision_reason": args.note,
             "choices": previous.get("choices", []),
+            **({"tags": previous["tags"]} if previous.get("tags") else {}),
             **({ASK_PRIORITY_FIELD: previous[ASK_PRIORITY_FIELD]} if ASK_PRIORITY_FIELD in previous else {}),
             **({"selection_mode": "multiple"} if previous.get("selection_mode") == "multiple" else {}),
             **({"human_wait": True} if previous.get("human_wait") else {}),

@@ -173,7 +173,7 @@ with ownership(ledger):
 """, database], cwd=directory, environment=environment)
     checked = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
                   environment=environment, capture_output=True, text=True)
-    assert json.loads(checked.stdout)["recorded_revision"] == "0023_release_lookup"
+    assert json.loads(checked.stdout)["recorded_revision"] == "0024_request_tags"
     def recovery_objects(db):
         names = {row[0] for row in db.execute("SELECT name FROM sqlite_schema")}
         columns = {row[1] for row in db.execute("PRAGMA table_info(board_principals)")}
@@ -195,10 +195,10 @@ with ownership(ledger):
         assert recovery_objects(ledger) == 0
     upgraded = run([server / "taskboard-migrate", "--db", database, "upgrade"], cwd=directory,
                    environment=environment, capture_output=True, text=True)
-    assert json.loads(upgraded.stdout)["applied_revision"] == "0023_release_lookup"
+    assert json.loads(upgraded.stdout)["applied_revision"] == "0024_request_tags"
     recovered = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
                     environment=environment, capture_output=True, text=True)
-    assert json.loads(recovered.stdout)["recorded_revision"] == "0023_release_lookup"
+    assert json.loads(recovered.stdout)["recorded_revision"] == "0024_request_tags"
     assert rows(database) == original
     with closing(sqlite3.connect(database)) as ledger:
         assert recovery_objects(ledger) == 8

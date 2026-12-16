@@ -82,13 +82,13 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-notification-plan": ("GET", "project", "cue_key"),
             "my-requested-asks": ("GET", "", "project scope cue_key"),
             "shared-asks": ("GET", "", "project before limit scope kind request_id count"),
-            "team-asks": ("GET", "", "project before limit scope state count agent agent_options sort dri_group"),
+            "team-asks": ("GET", "", "project before limit scope state count agent agent_options sort dri_group tag"),
             "acknowledge-ask-recheck": ("POST", "cue_key", ""),
             "defer-ask-recheck": ("POST", "cue_key", "minutes"),
             "my-ticket-cues": ("GET", "", "project scope limit"),
             "decision-delivery": ("GET", "id request_id", ""),
             "escalate-request-to-question": ("POST", "id request_id wait_event recipient note",
-                                             "details options selection_mode priority url label force_text force force_reason"),
+                                             "details options selection_mode priority tags url label force_text force force_reason"),
             "dri-postboard": ("GET", "project dri", ""),
             "dri-postboard-history": ("GET", "project dri", "before limit"),
             "save-dri-postboard": ("POST", "project content source_ticket_ids", "expected_revision_id"),
@@ -180,7 +180,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "escalate-wait-cycle": ("POST", "id prerequisite_ticket source_event", "note force_delivery force_text"),
             "advance-task": (
                 "POST", "id transition note",
-                "on on_name attention_request_id feedback_prompt_id blocked_by blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode priority request_key automation "
+                "on on_name attention_request_id feedback_prompt_id blocked_by blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode priority tags request_key automation "
                 "review_after defer_until defer_minutes confirm_long_park review_on review_criteria reviewed_event feature_deferred steps started checked eta "
                 "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verified_by remaining verification_attempt verification_revision wake_member wait_attempt_id",
             ),
@@ -223,10 +223,10 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-watches": ("GET", "", "project scope before limit"),
             "my-activity": ("GET", "", "project scope before limit"),
             "raise-attention": ("POST", "id reason",
-                                "audience recipient recipient_name request_key intent options selection_mode priority unblocks url label force_text force force_reason"),
+                                "audience recipient recipient_name request_key intent options selection_mode priority tags unblocks url label force_text force force_reason"),
             "cancel-attention": ("POST", "id request_id", ""),
             "my-sent-requests": ("GET", "id", "before limit include_answered include_fyi_history"),
-            "edit-fyi": ("POST", "id request_id expected_revision reason", "url label force_text"),
+            "edit-fyi": ("POST", "id request_id expected_revision reason", "tags url label force_text"),
             "fyi-revisions": ("GET", "id request_id", "before limit"),
             "link-github": ("POST", "id github_url", ""),
             "link-reference": ("POST", "id label url", "icon duplicate_reason watch release_condition release_action contains_change"),

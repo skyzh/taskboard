@@ -30,6 +30,11 @@ def add_maintenance_options(parser, *, setup=False):
         parser.add_argument("--clear-members", action="store_true", help="Stop checking owners against a roster.")
 
 
+def add_request_tags(parser):
+    parser.add_argument("--tag", dest="request_tags", type=nonblank, action="append", metavar="TAG",
+                        help="Tag this request, for example size:s. Repeat for multiple tags.")
+
+
 def add_transition_override(parser, *, help_text="Confirm a shared project-writer transition after a warning."):
     parser.add_argument("--force", action="store_true", help=help_text)
     parser.add_argument("--force-reason", type=nonblank, help="Reason to record with the explicit override.")
@@ -182,6 +187,7 @@ def arguments(argv=None):
     reminder.set_defaults(note="Update the task reminder.")
 
     attention = commands.add_parser("raise-attention", help="Send a Team Ask or Question, or a Person Question or FYI.")
+    add_request_tags(attention)
     resolve_ask = commands.add_parser("resolve-ask", help="Answer a Team ask or nonblocking Question from its ticket.")
     resolve_ask.add_argument("id", type=task_id, metavar="TICKET")
     resolve_ask.add_argument("request_id", type=int)
@@ -238,6 +244,7 @@ def arguments(argv=None):
     team_ask_scope.add_argument("--project", type=nonblank, help="Limit results to one project.")
     team_ask_scope.add_argument("--scope", choices=("all",), help="Read across visible projects.")
     team_asks.add_argument("--state", choices=("open", "history"), help="Choose open asks or history.")
+    team_asks.add_argument("--tag", type=nonblank, help="Filter Team asks by exact request tag.")
     team_asks.add_argument("--limit", type=int, help="Results per page (1–100).")
     team_asks.add_argument("--before", type=nonblank, help="next_cursor from the previous page.")
     team_asks.add_argument("--count", action="store_true", help="Include a count of remaining visible rows.")
@@ -301,6 +308,10 @@ def arguments(argv=None):
     edit_fyi.add_argument("request_id", type=int, help="Exact request ID from sent-requests.")
     edit_fyi.add_argument("reason", type=nonblank, help="Full updated FYI text.")
     edit_fyi.add_argument("--expected-revision", type=int, required=True, help="Current revision from sent-requests.")
+    tags = edit_fyi.add_mutually_exclusive_group()
+    add_request_tags(tags)
+    tags.add_argument("--clear-tags", dest="request_tags", action="store_const", const=[],
+                      help="Remove all FYI tags. Omit both tag flags to keep the current tags.")
     add_link_flag(edit_fyi, SHARED_EVIDENCE_HELP)
 
     actions = {
@@ -376,6 +387,7 @@ def arguments(argv=None):
             command.add_argument("--on", required=action == "redirect-decision", type=nonblank, help=on_help)
             command.add_argument("--request-key", type=nonblank, help="Shared: reuse this key for an exact retry.")
             if action == "assign-human":
+                add_request_tags(command)
                 command.add_argument("--priority", type=str.lower, choices=PRIORITIES,
                                      help="Shared Decision priority. If omitted, use the ticket's current priority.")
         if action == "withdraw-decision":

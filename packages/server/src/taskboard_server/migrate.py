@@ -58,7 +58,8 @@ RELEASE_WATCHES = "0020_release_watches"
 REFERENCE_LOOKUP = "0021_reference_lookup"
 WAKE_AUDIT = "0022_wake_audit"
 RELEASE_LOOKUP = "0023_release_lookup"
-AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP)
+REQUEST_TAGS = "0024_request_tags"
+AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS)
 REFERENCE_REVISIONS = (REFERENCE_LOOKUP, *AUDIT_REVISIONS)
 WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, *REFERENCE_REVISIONS)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
@@ -435,7 +436,9 @@ def migration_receipt(connection):
         require_queue_uniqueness(connection)
     if recorded in AUDIT_REVISIONS:
         require_wake_audit(connection)
-    if recorded == RELEASE_LOOKUP:
+    if recorded == REQUEST_TAGS:
+        require_request_tags(connection)
+    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS):
         require_release_lookup(connection)
     if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
@@ -467,6 +470,16 @@ SQLITE_WAKE_AUDIT = f"CREATE INDEX audit_events_wake ON audit_events {WAKE_AUDIT
 
 
 SQLITE_RELEASE_LOOKUP = "CREATE INDEX release_tasks_by_task ON release_tasks (task_id, batch_id)"
+
+
+def require_request_tags(connection):
+    catalog = inspect(connection)
+    for table in ("attention_requests", "attention_fyi_revisions"):
+        columns = catalog.get_columns(table) if catalog.has_table(table) else []
+        tags = next((column for column in columns if column["name"] == "tags"), None)
+        if (not tags or tags["nullable"] or str(tags["type"]) != "TEXT"
+                or tags["default"] not in ("'[]'", "'[]'::text")):
+            raise ValueError(f"Taskboard revision 0024 requires {table}.tags with the empty array default.")
 
 
 def require_release_lookup(connection):
@@ -946,6 +959,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 report["target_revision"] = WAKE_AUDIT
             elif apply and explicit_upgrade and current == WAKE_AUDIT:
                 report["target_revision"] = RELEASE_LOOKUP
+            elif apply and explicit_upgrade and current == RELEASE_LOOKUP:
+                report["target_revision"] = REQUEST_TAGS
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
