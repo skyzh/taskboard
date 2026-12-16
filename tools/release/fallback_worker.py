@@ -1,11 +1,13 @@
 """Read-only evidence for a pinned or managed board-wide sender."""
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import stat
 import subprocess
 
@@ -59,13 +61,50 @@ def _managed_files(layout, settings, schedule):
     return journals, keys
 
 
+def _approved_members(layout, settings, plan, managed):
+    """Join the independent recovery plan to current ledger and original journal owners."""
+    roster = plan["approved_roster"]
+    server = settings["server"]
+    if (not isinstance(roster, list) or len(roster) != plan["enrolled"]
+            or len(settings["scopes"]) != len(roster)
+            or not isinstance(server, str) or not server.strip()):
+        return False
+    approved = {entry["recipient"]: entry for entry in roster}
+    if len(approved) != len(roster) or len({entry["owner"] for entry in roster}) != len(roster):
+        return False
+    with closing(sqlite3.connect(layout.database.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+        db.execute("BEGIN")
+        if db.execute("SELECT value FROM board_settings WHERE key='raft_server_id'").fetchone() != (server,):
+            return False
+        for scope, journal, lock in zip(settings["scopes"], managed.journals, managed.locks):
+            subject = scope["recipient"]
+            entry = approved.get(subject)
+            if (not entry or entry["server"] != server or not isinstance(subject, str) or not subject.strip()
+                    or not isinstance(entry["owner"], str) or not entry["owner"].strip()
+                    or entry["journal"] != list(journal) or entry["lock"] != list(lock)):
+                return False
+            owner = db.execute(
+                "SELECT ledger_key FROM board_principals WHERE server_id=? AND kind='agent' AND subject=?",
+                (server, subject),
+            ).fetchone()
+            if owner != (entry["owner"],):
+                return False
+            uri = Path(scope["state"]).as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=0)) as state:
+                binding = state.execute("SELECT server, recipient, owner FROM sender WHERE singleton=1").fetchone()
+                if binding != (server, subject, entry["owner"]):
+                    return False
+    return True
+
+
 def managed_evidence(config, layout, plan, config_path, source):
     """Bind the sender to the checked source before current and active-release move."""
     if "managed" not in plan:
         return None
     directory = layout.releases / source.manifest
     if (plan["managed"] is not True or "release_observation_worker" in config
-            or not config.get("notification_worker") or plan["enrolled"] != 17
+            or not config.get("notification_worker")
+            or type(plan["enrolled"]) is not int or plan["enrolled"] not in (17, 18)
             or plan["directory"] != str(directory) or plan["commit"] != source.commit
             or plan["manifest"] != source.manifest or layout.current.resolve(strict=True) != directory
             or release_info(directory)["commit"] != source.commit):
@@ -185,7 +224,8 @@ def worker_matches(config, layout, plan, *, after=None, managed=None):
         metadata = release_info(directory)
         if metadata["commit"] != commit or metadata["deployed_at"] != outcome["at"]:
             return False
-    elif _managed_files(layout, settings, schedule) != (managed.journals, managed.locks):
+    elif (_managed_files(layout, settings, schedule) != (managed.journals, managed.locks)
+          or not _approved_members(layout, settings, plan, managed)):
         return False
     status = fresh_status(Path(plan["status"]), plan["max_status_seconds"])
     if not schedule_matches(status, schedule):
