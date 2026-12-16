@@ -92,7 +92,7 @@ export default function Settings(props) {
 function SettingsContent({
   previewLimit = defaultPreviewLimit, choosePreviewLimit, blockerView, chooseBlockerView, session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
-  revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
+  inboxPreview, highlights, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
   const celebrations = useAnswerCelebrations()
   const trackRefresh = useContext(PageRefreshRegistration)
@@ -134,6 +134,21 @@ function SettingsContent({
           Answer celebrations
         </label>
       </AppearanceSettings>],
+    highlights && ['options', 'Options',
+      <section className="panel settings-panel" aria-labelledby="options-heading">
+        <h2 id="options-heading">Options</h2>
+        <p>These choices apply to you in this browser.</p>
+        {!session.pending && <label className="settings-preference settings-welcome-banner">
+          <input type="checkbox" checked={highlights.enabled}
+            onChange={event => highlights.choose(event.currentTarget.checked)} />
+          Show Highlights in Reports
+        </label>}
+        {canEdit && inboxPreview && <label className="settings-preference settings-welcome-banner">
+          <input type="checkbox" checked={inboxPreview.enabled}
+            onChange={event => inboxPreview.choose(event.currentTarget.checked)} />
+          Preview upcoming Asks and FYIs in Inbox
+        </label>}
+      </section>],
     (canEdit || session.pending || session.error || session.data?.sign_in_available) && ['profile', 'Profile',
       <section className="panel settings-panel" aria-labelledby="profile-heading">
         <h2 id="profile-heading">Profile</h2>

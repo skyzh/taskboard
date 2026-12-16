@@ -1,3 +1,4 @@
+import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import { useReportingLines } from './ReportingLines.jsx'
 import { driFilter } from './driGroups.js'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -139,7 +140,8 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const { celebrate } = useAnswerCelebrations()
   const { item, kind, id, type, state } = row
   const team = row.audience === 'team'
-  const href = inboxItemHref(row, project, !team && !focused && state !== 'history' && { ...selection, questions: inboxType === 'question' })
+  const preview = React.useContext(InboxPreviewEnabled) === true
+  const href = inboxItemHref(row, project, !team && !focused && state !== 'history' && { ...selection, fyi: selection.fyi && (preview || Boolean(selection.tag)), preview, questions: inboxType === 'question' })
   const [savingDate, setSavingDate] = useState(false)
   const [readReceipt, setReadReceipt] = useState(null)
   const [retryFeedback, setRetryFeedback] = useState(null)

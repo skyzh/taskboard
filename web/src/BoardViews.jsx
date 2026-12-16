@@ -25,10 +25,11 @@ const reportLinks = [
   ['home', 'Ongoing', '#reports?view=home'],
   ['blockers', 'Blockers', '#reports?view=blockers'],
   ['watching', 'Watching', '#reports?view=watching'],
+  ['highlights', 'Highlights', '#reports?view=highlights', 'project'],
 ]
 const orderKey = 'tasks-board.report-tab-order'
 
-export function useReportTabs(signed) {
+export function useReportTabs(signed, highlights = false) {
   const [tabs, setTabs] = useState(() => {
     try {
       const ids = window.localStorage.getItem(orderKey)?.split(',') || []
@@ -49,7 +50,7 @@ export function useReportTabs(signed) {
       // The order still works for this session.
     }
   }
-  return { tabs: signed ? tabs : tabs.filter(([id]) => id !== 'watching'), move }
+  return { tabs: tabs.filter(([id]) => (signed || id !== 'watching') && (highlights || id !== 'highlights')), move }
 }
 
 function useTabDrag(move) {

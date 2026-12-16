@@ -1,3 +1,8 @@
+import { InboxPreviewEnabled } from './InboxPreview.jsx'
+import './inbox-preview.css'
+import { usePersonalOption } from './usePersonalOption.js'
+import Highlights from './Highlights.jsx'
+import './highlights.css'
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress, teamOverviewAnchor } from './boardRoutes.js'
@@ -436,7 +441,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const sessionResource = useResource('/session')
   const canWatch = ['human', 'agent'].includes(sessionResource.data?.actor?.kind)
   const legacyGoalActivity = requestedAssigneeView === 'goal-activity'
-  const reportTabs = useReportTabs(canWatch)
+  const inboxPreview = usePersonalOption('inbox-preview', sessionResource.data?.actor?.id)
+  const highlights = usePersonalOption('highlights', sessionResource.data?.actor?.id)
+  const highlightsEnabled = !preview && !sessionResource.pending && highlights.enabled
+  const reportTabs = useReportTabs(canWatch, highlightsEnabled)
   const firstTab = reportTabs.tabs[0]
   const initialTab = !preview && !fragment ? firstTab[0] : null
   const watching = initialTab === 'watching' || requestedAssigneeView === 'watching'
@@ -448,7 +456,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const home = !preview && (initialTab === 'home' || requestedAssigneeView === 'home')
   const reportTasks = !preview && (initialTab === 'team-overview' || requestedAssigneeView === 'tasks')
   const blockers = !preview && (initialTab === 'blockers' || requestedAssigneeView === 'blockers')
-  const namedReports = blockers || home || reportTasks || showAgentManagement || showWaitDependencies || showGoals
+  const showHighlights = highlightsEnabled && (initialTab === 'highlights' || requestedAssigneeView === 'highlights')
+  const namedReports = showHighlights || blockers || home || reportTasks || showAgentManagement || showWaitDependencies || showGoals
   const goalAgent = reportsParams?.get('agent')
   const goalKey = legacyGoalActivity ? null : reportsParams?.get('goal')
   const legacyGoal = reportsParams?.get(legacyGoalActivity ? 'goal' : 'legacy')
@@ -549,7 +558,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   else if (scheduleTicket) view = 'schedules'
   const ticketDetail = view === 'task' || Boolean(goalTicket)
   const detailView = ticketDetail || (showGoals && Boolean(goalKey || legacyGoal))
-  useContentTitle(!preview && view === 'team-overview' ? 'Tasks' : view === 'reports' && (blockers ? 'Blockers' : home ? 'Ongoing' : showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
+  useContentTitle(!preview && view === 'team-overview' ? 'Tasks' : view === 'reports' && (showHighlights ? 'Highlights' : blockers ? 'Blockers' : home ? 'Ongoing' : showWaitDependencies ? 'Dependencies' : showAgentManagement ? 'Agent management'
     : showGoals ? 'Goals' : assigneeView === 'watching' ? 'Watching' : null))
   const globalSearch = !preview && view === 'search'
   const resultType = globalSearch ? searchType(params.get('type')) : ''
@@ -764,7 +773,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       : showAgentManagement && view === 'reports' ? 'agent-management'
       : ['assignee', 'team-overview'].includes(view) ? 'reports' : view
   const activeChild = activeTab === 'board' ? (goalTicket || view === 'board' || view === 'task' ? 'queue' : view === 'reports' ? 'dependencies' : view)
-    : activeTab === 'reports' ? (blockers ? 'blockers' : home ? 'home' : view === 'team-overview' ? view : showGoals ? 'goals' : !preview && assigneeView === 'watching' ? 'watching' : 'summary')
+    : activeTab === 'reports' ? (showHighlights ? 'highlights' : blockers ? 'blockers' : home ? 'home' : view === 'team-overview' ? view : showGoals ? 'goals' : !preview && assigneeView === 'watching' ? 'watching' : 'summary')
       : view === 'my-activity' ? view : undefined
   const unavailableProjectView = !sharedProjectViewsAvailable && {
     dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: !goalsAvailable && 'Goals',
@@ -938,7 +947,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     </>
   }
   return (
-    <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider>
+    <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider><InboxPreviewEnabled.Provider value={canWatch && inboxPreview.enabled}>
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
         {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} checking={connection.checking} />}
         <div className="masthead">
@@ -1071,6 +1080,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
               <ReportsHeading headingId="reports" />
               <ResourceStatus resource={sessionResource.pending || summarySessionBlocked ? sessionResource : projectList} label="Reports" />
             </section>
+            : showHighlights ? <Highlights key={JSON.stringify([projectRead, session.data?.actor?.id])}
+                project={projectRead} revision={revision} human={isHuman} />
             : blockers ? <Blockers view={blockerView} key={teamOverviewScope} project={projectRead} revision={revision} />
             : home ? <ReportTasks key={teamOverviewScope} project={projectRead} revision={revision}
                 traceConfig={verified && !preview ? session.data?.ongoing_trace : undefined} />
@@ -1101,7 +1112,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'settings' && <Settings previewLimit={previewLimit} choosePreviewLimit={choosePreviewLimit} blockerView={blockerView} chooseBlockerView={chooseBlockerView} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
-            project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
+            inboxPreview={inboxPreview} highlights={highlights} project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
             projects={visibleProjects} projectDirectory={projectList} historicalPermissions={historicalPermissions}
             revision={revision} onProjectCreated={refresh}
             onPermissionProjectChange={value => {
@@ -1204,6 +1215,6 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       </main>
       {previewNotice && <footer className="site-credit-footer">{previewNotice}</footer>}
       <SiteCreditFooter credit={branding.credit} />
-    </AnswerCelebrationsProvider></TimeZoneContext.Provider></BoardOutageContext.Provider>
+    </InboxPreviewEnabled.Provider></AnswerCelebrationsProvider></TimeZoneContext.Provider></BoardOutageContext.Provider>
   )
 }

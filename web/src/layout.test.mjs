@@ -851,3 +851,37 @@ test('Reports resolves visible project links regardless of retired preferences',
     assert.doesNotMatch(scoped, /href="https:\/\/example.org\/T"/)
   }
 })
+
+test('Highlights renders shared text and unavailable blocks without exposing an editor to readers', async () => {
+  const Highlights = (await vite.ssrLoadModule('/src/Highlights.jsx')).default
+  const layout = { revision: 4, editable: true, blocks: [
+    { id: 'a', type: 'title', width: 3, text: 'Project leads' },
+    { id: 'b', type: 'ticket', width: 1, unavailable: true },
+  ] }
+  globalThis[resourceFixture] = path => {
+    if (path) assert.equal(path, '/projects/T/highlights')
+    return path ? { data: layout } : {}
+  }
+  try {
+    const render = human => renderToStaticMarkup(React.createElement(Highlights, { project: 'T', human }))
+    assert.match(render(false), /Project leads.*Unavailable in this project/)
+    assert.doesNotMatch(render(false), /Edit board/)
+    assert.match(render(true), /Edit board/)
+    layout.editable = false
+    assert.doesNotMatch(render(true), /Edit board/)
+  } finally {
+    delete globalThis[resourceFixture]
+  }
+})
+
+test('Inbox segments preserve order, show the next priority and expose a return at the end', async () => {
+  const { InboxPreview } = await vite.ssrLoadModule('/src/InboxPreview.jsx')
+  const render = rows => renderToStaticMarkup(React.createElement(InboxPreview, { rows, returnHref: '#inbox' }))
+  const html = render([
+    { kind: 'request', type: 'question', id: 4, item: { task_title: 'Approve copy' }, effective_priority: 'high' },
+    { kind: 'request', type: 'fyi', id: 3, item: { task_title: 'Delivery' } },
+  ])
+  assert.match(html, /1. Ask, Approve copy, high priority.*2. FYI, Delivery, normal priority/)
+  assert.match(html, /Up next · Ask.*Approve copy.*high priority/)
+  assert.match(render([]), /End of this pass/)
+})
