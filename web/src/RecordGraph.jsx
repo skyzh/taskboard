@@ -52,12 +52,25 @@ export function DetailRelationships(props) {
   return <RecordRelationships {...props} />
 }
 
-function RecordRelationships({ relationships, initialLimit = Infinity, ready = true, graphHref, children }) {
+// Group only the visible ticket list. The graph still needs every edge.
+function ticketRows(relationships) {
+  const rows = new Map()
+  for (const relation of relationships) {
+    const { node } = relation
+    const key = node.type === 'goal' ? relation : node.key
+    if (!rows.has(key)) rows.set(key, [])
+    rows.get(key).push(relation)
+  }
+  return [...rows.values()]
+}
+
+function RecordRelationships({ relationships, groupTickets, initialLimit = Infinity, ready = true, graphHref, children }) {
   const heading = useId()
   const firstExtra = useRef(null)
   const [expanded, setExpanded] = useState(false)
-  const limited = !expanded && relationships.length > initialLimit
-  const rows = limited ? relationships.slice(0, initialLimit) : relationships
+  const groups = groupTickets ? ticketRows(relationships) : relationships.map(row => [row])
+  const limited = !expanded && groups.length > initialLimit
+  const rows = limited ? groups.slice(0, initialLimit) : groups
   useEffect(() => {
     if (expanded) firstExtra.current?.querySelector('a')?.focus()
   }, [expanded])
@@ -68,14 +81,19 @@ function RecordRelationships({ relationships, initialLimit = Infinity, ready = t
         href={graphHref}><NavigationLabel>Open graph</NavigationLabel></NavigationLink>}
     </header>
     {relationships.length > 0 ? <ul className="record-relationship-list" aria-label="Relationship list" role="list">
-      {rows.map((relation, index) => {
-        const { label, node, step, status, details, relationshipId } = relation
-        return <li ref={index === initialLimit ? firstExtra : undefined} key={relationshipId ?? JSON.stringify([label, node.key, step?.position])}>
-          <span className="record-relationship-label">{label}</span>{' '}
+      {rows.map((group, index) => {
+        const { node, relationshipId, label } = group[0]
+        const labels = [...new Set(group.map(row => row.label))]
+        return <li ref={index === initialLimit ? firstExtra : undefined} key={relationshipId ?? JSON.stringify([label, node.key, group[0].step?.position])}>
+          {labels.map((text, i) => <React.Fragment key={text}>
+            {i > 0 && ' · '}<span className="record-relationship-label">{text}</span>
+          </React.Fragment>)}{' '}
           <RecordLink node={node} />
-          {step && <span className="record-relationship-status">{' · '}Step {step.position}. {step.label}</span>}
-          {status && <span className="record-relationship-status">{' · '}{status}</span>}
-          {details && <div className="record-relationship-details">{details}</div>}
+          {group.map(({ step, status, details }, i) => <React.Fragment key={i}>
+            {step && <span className="record-relationship-status">{' · '}Step {step.position}. {step.label}</span>}
+            {status && <span className="record-relationship-status">{' · '}{status}</span>}
+            {details && <div className="record-relationship-details">{details}</div>}
+          </React.Fragment>)}
         </li>
       })}
     </ul> : ready && <p className="section-message">No visible relationships.</p>}

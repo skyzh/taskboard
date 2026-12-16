@@ -4016,13 +4016,20 @@ test('ticket detail offers Show more only above 30 visible relationships', () =>
     fixture.resources = { '/tasks/1': { data: {
       task: { id: 1, key: 'T-1', title: 'Example', state: 'in_progress', dri: 'Morgan' },
       sources: [], workers: [], checklist: [],
+      peer_relationships: count ? [{ kind: 'peer_request', direction: 'incoming',
+        target: { id: 2, key: 'T-2', title: 'Example 0', url: '#task-T-2' } }] : [],
       related_tasks: Array.from({ length: count }, (_, i) => ({
         id: i + 2, key: `T-${i + 2}`, title: `Example ${i}`, url: `#task-T-${i + 2}`,
       })),
     } } }
     fixture.pages = {}
     fixture.state = []
-    const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session: {} }))
+    if (count) fixture.resources['/tasks/T-1/dependency-edges'] = { data: { items: [
+      { source: { key: 'T-1' }, target: { key: 'T-2', url: '#task-T-2', title: 'Example 0',
+        step: { position: 3, label: 'Verify preview' } } },
+    ] } }
+    const markup = renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session: { data: { actor: { kind: 'portal' } } } }))
+    if (count) assert.match(markup, /Blocked by.*Peer requests.*Example 0.*Step 3. Verify preview/)
     assert.equal((markup.match(/class="record-relationship-link"/g) || []).length, Math.min(count, 30))
     assert.equal(markup.includes('>Show more</button>'), count > 30)
   }
@@ -5508,6 +5515,7 @@ test('ticket relationships keep origin, hierarchy, dependency, waits and peer re
       for (const viewer of ['human', 'agent', 'portal']) {
         const markup = render(viewer)
         assert.match(markup, /Open graph.*href="#task-T-8"/)
+        assert.equal((markup.match(/class="record-relationship-link"/g) || []).length, 1)
         assert.doesNotMatch(markup, relationshipActions)
       }
       record.relationships[0].direction = 'incoming'
