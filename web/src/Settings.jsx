@@ -51,15 +51,10 @@ export function AppearanceSettings({ theme, accent, projects, onProjectChange, t
           ? <Dropdown label="Project for color" value={accent.project} onChange={onProjectChange}
             options={projects.map(item => [item.prefix, item.title])} />
           : <span>{projects[0].title}</span>}
-        <div className="theme-choices project-colors">
-          {projectColors.map(([value, label]) => (
-            <label key={value} data-accent={value}>
-              <input type="radio" name="project-color" value={value} checked={accent.color === value}
-                onChange={() => accent.choose(value)} />
-              {label}
-            </label>
-          ))}
-        </div>
+        <Dropdown label="Project color" value={accent.color} onChange={accent.choose}
+          options={projectColors.map(([value, label]) => [value, label,
+            <span className="project-color-choice" data-accent={value}>{label}</span>,
+          ])} />
         <p className="settings-browser-zone">Applies to this project in this browser only.</p>
       </fieldset>}
       <div className="settings-preference">Display time zone
@@ -135,7 +130,7 @@ function SettingsContent({
         </label>
       </AppearanceSettings>],
     highlights && ['options', 'Options',
-      <section className="panel settings-panel" aria-labelledby="options-heading">
+      <section className="panel settings-panel personal-options" aria-labelledby="options-heading">
         <h2 id="options-heading">Options</h2>
         <p>These choices apply to you in this browser.</p>
         {!session.pending && <label className="settings-preference settings-welcome-banner">
