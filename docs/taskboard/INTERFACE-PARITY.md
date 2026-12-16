@@ -465,20 +465,20 @@ active projects. Each item has a project, ledger key (`key`), public profile,
 kind (`human`, `team_dri` or `local_dri`) and a nullable parent key
 (`reports_to`). Keep the project with the key when combining lists.
 
-A signed-in person with access to an active project or an agent that owns
-that project can update its lines.
-Choose a project from `editable_projects` and send
-`PUT /api/v1/projects/T/reporting-lines` with `agent` and `reports_to`.
-Use the ledger key of a person as the parent. Send an explicit
-null to clear the line. The response contains the updated project directory.
-Existing agent managers remain visible until changed. Changes leave permissions,
-enrollment and ticket owners intact.
+Each agent has one optional human manager across projects, including new
+memberships. Project access still determines which rows and managers the
+reader can see. A hidden manager appears as null in that project.
 
-Use `tasks --shared reporting-lines T` to find the exact agent and human keys.
-Check `editable_projects` before writing. Run
-`tasks --shared set-reporting-line T AGENT_KEY --reports-to HUMAN_KEY` or use
-`--clear` instead of `--reports-to HUMAN_KEY`. Repeat the read to verify the
-selected agent’s `reports_to` in that project.
+Only the configured human administrator can change this relationship.
+Check `editable`, then send `PUT /api/v1/reporting-lines` with `agent`
+and `reports_to`. Use a human ledger key or explicit null to clear.
+The response echoes the agent and manager keys. Project ownership and
+project creation grants do not grant global editing rights.
+
+Use `tasks --shared reporting-lines T` to find visible keys in T.
+Run `tasks --shared set-reporting-line AGENT_KEY --reports-to HUMAN_KEY`
+or replace `--reports-to HUMAN_KEY` with `--clear`. Repeat the read to
+verify the change. The old project-specific write is no longer accepted.
 
 On Activity, Tasks, the notification log, unified Inbox and Team asks, replace the
 individual filter with `dri_group=team` for team DRIs or
@@ -488,10 +488,6 @@ project before counting or paging. A manager's own work and indirect reports
 are excluded from the direct reports group. On Activity, omit `actor` when
 using a group. The filter matches event actors (including credited Stamp
 reviewers in Reports) or wake recipients across all wake modes.
-
-In Reports, open Team and choose Reporting lines. Select a project and
-agent, then choose a person under Reports to, or clear the
-selection. Save reporting line applies the change to that project only.
 
 DRI filters offer All team DRIs, direct reports under Reports to, and
 individuals. In Goals, the activity sidebar filters only the latest 20
