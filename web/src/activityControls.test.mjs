@@ -3956,6 +3956,7 @@ test('wait cycle escalation appears in project agent prompts and can be edited b
   const render = (editable, prompts_editable) => {
     fixture.resources = { [path]: { data: { editable, prompts_editable, prompts: {
       checkpoint: { source: 'default', prompt: 'Record the result.', example: { note: 'The fixture passed.' } },
+      wait: { source: 'default', prompt: 'Verify the specific dependency.' },
       [key]: { source: 'default', prompt },
     } } } }
     return renderToStaticMarkup(React.createElement(AgentPromptSettings, {
@@ -3965,6 +3966,8 @@ test('wait cycle escalation appears in project agent prompts and can be edited b
   try {
     const manager = render(true)
     assert.match(manager, /id="agent-prompt-checkpoint".*<h3[^>]*>Checkpoint<\/h3>/)
+    assert.match(manager, /id="agent-prompt-wait".*<h3[^>]*>Wait<\/h3>/)
+    assert.match(manager, /aria-label="Edit wait prompt"/)
     assert.match(manager, /id="agent-prompt-wait-cycle-escalation".*<h3[^>]*>Wait cycle escalation<\/h3>/)
     assert.ok(manager.includes(prompt))
     assert.match(manager, /aria-label="Edit wait cycle escalation prompt"/)
@@ -5164,6 +5167,38 @@ test('ticket status controls submit the chosen transition and require an unblock
       } },
     ])
   } finally {
+    delete fixture.request
+    delete fixture.directContext
+  }
+})
+
+test('a Wait draft binds its action to the blocker event the editor saw', async () => {
+  const path = '/tasks/COURSE-2'
+  const task = { key: 'COURSE-7', wait_prompt: 'Check the specific dependency.' }
+  const props = { task, actions: ['wait'], onChanged() {} }
+  const sent = []
+  fixture.request = async (url, options) => sent.push({ url, ...options })
+  fixture.resources[path] = { data: { task: { key: 'COURSE-2', event_id: 42, title: 'Signature', note: 'Signing.' } } }
+  function draft(eventId) {
+    fixture.state = ['wait', 'Needs a signature.', 'ticket', 'COURSE-2', '', '', false, null, '', null, false,
+      { eventId, action: 'Package the installer' }]
+  }
+  try {
+    draft(42)
+    const html = renderToStaticMarkup(React.createElement(TaskTransition, props))
+    assert.match(html, /Check the specific dependency/)
+    assert.match(html, /Signature/)
+    fixture.directContext = { timeZone: 'America/Los_Angeles' }
+    for (const eventId of [41, 42]) {
+      draft(eventId)
+      await directForm(TaskTransition(props)).props.onSubmit({ preventDefault() {} })
+    }
+    assert.deepEqual(sent.map(item => item.body), [{
+      transition: 'wait', note: 'Needs a signature.', blocked_by: 'COURSE-2',
+      blocker_event: 42, blocked_action: 'Package the installer',
+    }])
+  } finally {
+    delete fixture.resources[path]
     delete fixture.request
     delete fixture.directContext
   }

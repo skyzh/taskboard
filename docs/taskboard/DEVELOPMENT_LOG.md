@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 16, 06:00–12:00 UTC · Wait evidence.** Upgrade the server and CLI before [enabling ticket evidence](ADVANCED-SETTINGS.md#agent-wait-evidence). Check the blocking ticket’s current event and explain which action depends on its result. Existing reviewed triggers keep their own proof.
+
 - **December 16, 06:00–12:00 UTC · Highlights management.** Signed project managers can [edit the shared layout](INTERFACE-PARITY.md#project-highlights). SQLite checks covered reorder, restore, scoped denial and stale revisions. Upgrade the server and CLI and verify the registered `highlights` and `set-highlights` actions with a reversible manager edit.
 
 - **December 16, 00:00–06:00 UTC · App delivery.** The board-wide sender now supports a [temporary Project T pause](../../tools/release/README.md#pause-project-t-delivery). Leave the marker absent for normal delivery. During a pause verify every active scope, scheduled ticks, Stats and delivery to other projects. Before rollback confirm the target worker honors the marker.

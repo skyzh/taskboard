@@ -610,6 +610,8 @@ _ACTIONS = {
         "on": "Exceptional named agent or legacy external label. Provide force and a reason. Ordinarily use blocked_by or a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
         "blocked_by": "Separate blocking ticket ID for a wait, such as T-49.",
+        "blocker_event": "Current event_id of the selected blocking ticket. Supply with blocked_action.",
+        "blocked_action": "Next action that cannot proceed. Explain why the selected blocker prevents it in note.",
         "blocked_by_step": "Exact checklist position on the blocking ticket. A verified check releases the wait.",
         "blocked_by_step_label": "Expected label of the numbered checklist step, to detect a change before saving.",
         "prerequisite_ticket": "Legacy named-wait field. Submit the exact prerequisite as blocked_by.",

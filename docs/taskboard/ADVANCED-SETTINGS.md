@@ -51,6 +51,23 @@ The current owner can acknowledge an outstanding Question or Decision answer aft
 
 Verify the saved Done or Closed event in Activity or read `task.context.done_evidence` with `./tasks --shared show T-123 --json`. After a lost reply, inspect the saved event before retrying.
 
+## Agent Wait evidence
+
+Upgrade the server and agent clients first. Check that the registered `advance-task` action accepts `blocked_action` and `blocker_event`. The enforcement switch `wait_evidence_required` defaults to false so older clients can still record dependencies during an upgrade. A project manager can enable it with `set-project-advanced-settings`. Read `project-advanced-settings`, copy the complete settings, change only this flag to true and submit the current revision. Verify the returned revision and flag with a fresh read. To roll back, read again and restore the previous flag at the latest revision. Existing waits and saved prompts stay in place.
+
+Read `tasks --shared field-guidance wait --project T`. The Wait prompt can be edited independently of Unblock review under Agent prompts. Check whether the next action really needs the other ticket. Continue independent work now. Use Park for a timed revisit.
+
+For example, suppose the signed package on T-17 is required before T-23 can ship. Read `tasks --shared show T-17` and check its current event. If that event is 42, record the dependency and verify it.
+
+```sh
+tasks --shared wait T-23 "The installer requires the signature produced by T-17." --blocked-by T-17 --blocker-event 42 --blocked-action "Publish the installer"
+tasks --shared show T-23
+```
+
+The signed action and ticket transition endpoint use the same fields. The note explains why, and the saved `context.wait_evidence` identifies the action, checked event and owner who resumes. Done clears a ticket dependency. For an earlier checklist result, supply both `--blocked-by-step` and `--blocked-by-step-label`. Recheck the ticket if its event or label changes. A completed dependency cannot justify a new evidenced wait.
+
+Human writes retain their normal requirements. Existing Ask, Feedback, peer and independently reviewed waits use their own exact records. An authorized exceptional wait still needs its prescribed reason and recheck. A force reason cannot substitute for a ticket event.
+
 ## Configure Park and Waiting reviews
 
 In Advanced Settings, set the Park advisory and fallback Waiting review to the number of hours your project uses. Leave either field blank to disable that setting. Save and reopen the panel to verify the effective values. Managers can also read back the saved revision and settings with the signed project settings action.

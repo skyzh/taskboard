@@ -186,6 +186,7 @@ STALLED_FOLLOW_UP = "stalled-follow-up"
 REVIEW_HANDOFF = "review-handoff"
 WORKER_HANDOFF = "worker-handoff"
 NEXT_ACTION = "next-action"
+WAIT = "wait"
 UNBLOCK_REVIEW = "unblock-review"
 WAIT_CYCLE_ESCALATION = "wait-cycle-escalation"
 
@@ -218,6 +219,16 @@ _PROMPTS = {
     NEXT_ACTION: {
         "prompt": (
             f"Check the current handoff and evidence. {_CONTINUE_WORK} {_URGENT_BLOCKER}"
+        ),
+    },
+    WAIT: {
+        "prompt": (
+            "What action is blocked, and why must this particular dependency clear first? "
+            "Read the current source. Name the result that will let the owner resume. "
+            "For a ticket, give its current event and the blocked action. Explain the dependency in the note. "
+            "Choose the exact checklist step if you can resume before Done. "
+            "Reuse a linked Ask, peer request or reviewed trigger when it supplies the evidence. "
+            "Keep independent work active. Use Park if only time needs to pass."
         ),
     },
     UNBLOCK_REVIEW: {

@@ -1097,11 +1097,12 @@ def wait_details(db, task, args):
             linked = projects.resolve(db, linked)
         except LookupError as error:
             raise ValueError(str(error)) from error
-        blocker = get_task(db, linked)
+        blocker = get_work_task(db, linked)
+        step = None
         waiting_on, context = projects.row_reference(blocker), {"blocked_by": linked}
         if position is not None:
             step = db.execute("""
-                SELECT label FROM task_steps WHERE task_id = ? AND position = ? AND removed = 0
+                SELECT label, checked, outcome FROM task_steps WHERE task_id = ? AND position = ? AND removed = 0
             """, (linked, position)).fetchone()
             if step is None:
                 raise ValueError(f"{waiting_on} has no checklist step {position}.")
@@ -1122,6 +1123,8 @@ def wait_details(db, task, args):
         context.update(wait_prerequisite_context(db, task["id"], prerequisite))
     if linked is not None:
         require_acyclic_wait(db, task["id"], linked)
+        if check := getattr(args, "check_blocker", None):
+            context.update(check(db, task, blocker, step))
     elif ticket_id_from_label(waiting_on) is not None:
         # Legacy waits may still identify the blocker by its ticket label.
         try:
