@@ -791,3 +791,29 @@ An aborted transaction leaves the original reminders in place. After commit,
 routing back to the previous release keeps the readable timed Parks. Preserve
 later writes. Recount any new completion Parks written by older versions
 before returning to the new release. Do not restore a stale ledger over them.
+
+### Global reporting lines
+
+This data conversion is separate from schema preparation. Use the reviewed
+server package. Before rollout, run
+`python -m taskboard_server.reporting check --db LEDGER` on a disposable
+copy. For PostgreSQL replace `--db LEDGER` with `--postgres` using the
+configured TASKS_POSTGRES_DSN. The check reads every legacy setting,
+including archived and restricted projects. Resolve conflicting nonempty
+managers, missing principals or invalid kinds before proceeding.
+
+After independent review and release approval, take a verified backup and
+stop old writers before switching versions. Keep reporting edits paused.
+Run the same check on the target. Replace `check` with `apply` to save
+the original settings as a rollback snapshot and replace the active
+project maps with one agent-to-human map in a single transaction. Duplicate
+assignments collapse and nulls leave unassigned agents without an entry.
+Repeat the check and compare the identity count. Verify restricted and
+combined reads and the global editor before reopening writes. Legacy
+settings left unconverted cause reporting reads and edits to return 409.
+
+For rollback, stop new writers and run the same command with `rollback`
+before restoring the prior server. Verify the old settings and reads.
+Rollback refuses mixed versions and changed global assignments. Reconcile
+those edits with the owner before reverting. Do not restore an entire
+ledger over unrelated work.

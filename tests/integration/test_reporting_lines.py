@@ -1,10 +1,10 @@
-"""Project-scoped DRI groups across the signed and portal APIs."""
+"""Global reporting and project-scoped membership across signed and portal APIs."""
 
 from contextlib import closing
 import json
 
 import test_tasks_service as service
-from taskboard_server import local_dri, project_lifecycle
+from taskboard_server import local_dri, project_admin, project_lifecycle, reporting
 import tasks_core as ledger
 import tasks_notification_log as notices
 import tasks_projects as projects
@@ -17,7 +17,7 @@ class ReportingLinesTest(service.BackendTestCase):
         self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
-        self.app = self.board.app(portal_reader=True)
+        self.app = self.board.app(portal_reader=True, project_admin_subject=self.board.provider.people["Sam"]["sub"])
         self.call = self.board.call
         self.writer, self.agent = self.board.login(self.app, "Avery")
         self.peer, self.other = self.board.login(self.app, "Blake")
@@ -32,87 +32,118 @@ class ReportingLinesTest(service.BackendTestCase):
             server = db.execute("SELECT server_id FROM board_principals WHERE ledger_key = ?", (self.agent,)).fetchone()[0]
             self.local = local_dri.register(db, self.parent, server, "LAB", "Assistant")
 
-    def change(self, agent, parent, *, client=None, project="T", status=200):
-        return self.call(client or self.editor, f"/api/v1/projects/{project}/reporting-lines", method="PUT",
+    def change(self, agent, parent, *, client=None, status=200):
+        return self.call(client or self.person, "/api/v1/reporting-lines", method="PUT",
                          json={"agent": agent, "reports_to": parent}, status=status).json
 
-    def legacy(self, agent, parent):
-        with closing(self.board.connect()) as db, write(db):
-            db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)",
-                       ("reporting-lines:T", json.dumps({agent: parent})))
-
-    def test_signed_owner_edits_only_its_project(self):
-        read = "reporting-lines"
-        save = "set-reporting-line"
-        args = {"project": "T", "agent": self.other}
+    def test_global_authority_and_memberships(self):
+        args = {"agent": self.other, "reports_to": self.parent}
         with closing(self.board.connect()) as db, write(db):
             projects.set_owner(db, "T", self.agent, True)
-            projects.register(db, "OPS", "Operations", self.agent)
-        access = self.call(self.writer, "/api/v1/reporting-lines?scope=all").json
-        self.assertCountEqual(access["editable_projects"], ["T", "OPS"])
-        self.change(self.other, self.parent, client=self.writer, project="OPS")
-        self.change(self.other, self.parent, client=self.writer, project="LAB", status=403)
-        self.board.action(self.writer, save, {**args, "reports_to": self.parent})
-        result = self.board.action(self.writer, read, query_string={"project": "T"})
-        self.assertEqual(result["editable_projects"], ["T"])
-        self.assertEqual(next(r["reports_to"] for r in result["items"] if r["key"] == self.other), self.parent)
-        self.board.action(self.peer, save, {**args, "clear": "true"}, status=403)
-        self.board.action(self.peer, read, query_string={"project": "PRIVATE"}, status=404)
-        self.board.action(self.writer, save, {**args, "reports_to": self.agent}, status=404)
-        self.board.action(self.writer, save, {**args, "reports_to": self.parent, "clear": "true"}, status=400)
-        result = self.board.action(self.writer, save, {**args, "clear": "true"})
-        self.assertTrue(all(r["reports_to"] is None for r in result["items"]))
-        with closing(self.board.connect()) as db, write(db):
-            project_lifecycle.change(db, "OPS", self.agent, archive=True)
-        self.board.action(self.writer, save, {**args, "project": "OPS", "clear": "true"}, status=409)
-
-    def test_human_edit_visibility_and_legacy_display(self):
-        self.legacy(self.agent, self.other)
+            project_admin.set_grant(db, self.agent, True)
+        for client in (self.writer, self.editor, self.peer):
+            self.change(self.other, self.parent, client=client, status=403)
+            self.board.action(client, "set-reporting-line", args, status=403)
         self.change(self.agent, self.parent, client=self.portal, status=401)
-        self.change(self.agent, self.parent, client=self.writer, status=403)
         self.change(self.parent, self.agent, status=404)
-        self.change(self.agent, self.agent, status=404)
         self.change(self.agent, self.other, status=404)
-        self.change(self.other, self.agent, status=404)
-        self.change(self.other, self.parent)
-        self.change(self.agent, self.parent, project="PRIVATE", status=404)
-        self.change(self.agent, self.editor_key, project="PRIVATE", client=self.person, status=404)
-        self.change(self.agent, self.parent, project="PRIVATE", client=self.person)
-        self.change(self.agent, self.local, project="LAB", status=404)
-        self.change(self.local, self.agent, project="LAB", status=404)
-        self.change(self.local, self.parent, project="LAB")
+        self.change(self.agent, self.local, status=404)
+        self.call(self.person, "/api/v1/reporting-lines", method="PUT", json={"agent": self.agent}, status=400)
+        self.board.action(self.person, "set-reporting-line", {**args, "clear": "true"}, status=400)
+        self.board.action(self.person, "set-reporting-line", args)
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "OPS", "Operations", self.agent)
+        for project in ("T", "LAB", "OPS"):
+            result = self.board.action(self.writer, "reporting-lines", query_string={"project": project})
+            self.assertFalse(result["editable"])
+            self.assertEqual(next(r["reports_to"] for r in result["items"] if r["key"] == self.other), self.parent)
+        self.board.action(self.person, "set-reporting-line", {"agent": self.other, "clear": "true"})
+        result = self.call(self.person, "/api/v1/reporting-lines?scope=all").json
+        self.assertTrue(result["editable"])
+        self.assertTrue(all(r["reports_to"] is None for r in result["items"]))
+
+    def test_global_group_and_clear_across_projects(self):
+        url = "/api/v1/tasks"
+        query = {"scope": "all", "dri_group": "reports:" + self.parent}
+        self.change(self.agent, self.parent)
+        for project in ("T", "LAB", "PRIVATE"):
+            self.board.action(self.writer, "create-task", {
+                "project": project, "title": project + " sample", "step": "Check the sample.",
+            })
+        rows = self.call(self.portal, url, query_string=query).json["items"]
+        self.assertEqual(len(rows), 2)
+        self.assertNotIn("PRIVATE", str(rows))
+        self.assertEqual(len(self.call(self.person, url, query_string=query).json["items"]), 3)
+        self.change(self.agent, None)
+        self.assertEqual(self.call(self.person, url, query_string=query).json["items"], [])
+
+    def test_visibility_and_local_membership(self):
+        self.change(self.agent, self.editor_key)
+        self.change(self.local, self.parent)
+        self.board.action(self.peer, "reporting-lines", query_string={"project": "PRIVATE"}, status=404)
         url = "/api/v1/reporting-lines?scope=all"
         result = self.call(self.portal, url).json
-        self.assertEqual(result["editable_projects"], [])
+        self.assertFalse(result["editable"])
         rows = {(r["project"], r["key"]): r for r in result["items"]}
         self.assertEqual({p for p, _ in rows}, {"T", "LAB"})
-        self.assertEqual(rows["T", self.agent]["reports_to"], self.other)
-        self.assertIsNone(rows["LAB", self.agent]["reports_to"])
-        self.assertEqual(rows["LAB", self.local]["kind"], "local_dri")
+        self.assertEqual(rows["LAB", self.local]["reports_to"], self.parent)
         self.assertNotIn(("T", self.local), rows)
-        self.assertCountEqual(self.call(self.editor, url).json["editable_projects"], ["T", "LAB"])
-        self.call(self.editor, "/api/v1/projects/T/reporting-lines", method="PUT",
-                  json={"agent": self.agent}, status=400)
-        result = self.change(self.agent, None)
-        self.assertIsNone(next(r["reports_to"] for r in result["items"] if r["key"] == self.agent))
-
-    def test_removed_parent_and_archived_project(self):
-        self.legacy(self.agent, self.other)
-        self.change(self.agent, self.parent, project="LAB")
+        private = self.call(self.person, "/api/v1/reporting-lines?project=PRIVATE").json
+        self.assertNotIn(self.editor_key, str(private["items"]))
+        self.assertIsNone(next(r["reports_to"] for r in private["items"] if r["key"] == self.agent))
         with closing(self.board.connect()) as db, write(db):
-            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("T", self.other, "check", "{}"))
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("T", self.editor_key, "check", "{}"))
             project_lifecycle.change(db, "LAB", self.parent, archive=True)
-        result = self.call(self.editor, "/api/v1/reporting-lines?scope=all").json
-        self.assertEqual(result["editable_projects"], ["T"])
-        self.assertNotIn(self.other, {item["key"] for item in result["items"]})
-        self.assertTrue(all(item["reports_to"] is None for item in result["items"]))
-        self.change(self.agent, self.other, status=404)
-        self.change(self.agent, None, project="LAB", status=409)
-        self.assertEqual(self.call(self.editor, "/api/v1/reporting-lines?project=LAB").json["editable_projects"], [])
+        self.assertNotIn(self.editor_key, str(self.call(self.portal, url).json["items"]))
+
+    def test_editor_can_verify_disjoint_memberships_without_changing_filters(self):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("LAB", self.editor_key, "check", "{}"))
+        self.change(self.local, self.editor_key)
+        url = "/api/v1/reporting-lines?scope=all"
+        result = self.call(self.person, url).json
+        self.assertEqual(result["assignments"], {self.local: self.editor_key})
+        self.assertTrue(all(row["reports_to"] is None for row in result["items"]))
+        for client in (self.editor, self.writer, self.portal):
+            self.assertNotIn("assignments", self.call(client, url).json)
+        self.assertNotIn("assignments", self.call(self.person, "/api/v1/reporting-lines?project=LAB").json)
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("T", self.editor_key, "check", "{}"))
+        self.assertEqual(self.call(self.person, url).json["assignments"], {})
+        self.change(self.local, None)
+        with closing(self.board.connect()) as db:
+            self.assertNotIn(self.local, reporting.load(db))
+
+    def test_conversion_checks_every_setting_and_rollback(self):
+        with closing(self.board.connect()) as db, write(db):
+            def legacy(project, parent):
+                db.execute("""INSERT INTO board_settings (key, value) VALUES (?, ?)
+                    ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
+                           ("reporting-lines:" + project, json.dumps({self.agent: parent})))
+            legacy("T", self.parent)
+            legacy("PRIVATE", self.editor_key)
+            with self.assertRaisesRegex(ValueError, "conflicting"):
+                reporting.convert(db, "apply")
+            legacy("PRIVATE", self.other)
+            with self.assertRaisesRegex(ValueError, "invalid"):
+                reporting.convert(db, "apply")
+            legacy("PRIVATE", self.parent)
+            legacy("LAB", None)
+            self.assertEqual(reporting.convert(db, "check"), {"legacy_settings": 3, "agents_with_manager": 1})
+            reporting.convert(db, "apply")
+            reporting.convert(db, "apply")
+            self.assertEqual(reporting.load(db), {self.agent: self.parent})
+            reporting.save(db, {})
+            with self.assertRaisesRegex(ValueError, "Reconcile"):
+                reporting.convert(db, "rollback")
+            reporting.save(db, {self.agent: self.parent})
+            self.assertEqual(reporting.convert(db, "rollback"), {"restored_settings": 3})
+            self.assertEqual(reporting.convert(db, "check")["agents_with_manager"], 1)
 
     def test_combined_filters_before_paging(self):
-        self.legacy(self.other, self.agent)
         self.change(self.agent, self.parent)
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("LAB", self.parent, "check", "{}"))
         for project in ("T", "LAB"):
             ticket = self.board.action(self.writer, "create-task", {
                 "project": project, "title": project + " sample", "step": "Check the sample.",
@@ -133,11 +164,11 @@ class ReportingLinesTest(service.BackendTestCase):
                             ("/notifications/inbox", {"view": "unified", "audience": "all", "type": "question", "state": "open"})):
             with self.subTest(path=path):
                 url = "/api/v1" + path
-                page = self.call(self.person, url, query_string={**filters, **extra}).json
+                page = self.call(self.editor, url, query_string={**filters, **extra}).json
                 self.assertEqual(len(page["items"]), 1, page)
                 self.assertIn("T-1", str(page["items"][0]))
                 self.assertIsNone(page.get("next_cursor"))
-                team = self.call(self.person, url, query_string={**filters, **extra, "dri_group": "team", "limit": 5})
+                team = self.call(self.editor, url, query_string={**filters, **extra, "dri_group": "team", "limit": 5})
                 self.assertEqual(len(team.json["items"]), 2)
         for key in (self.agent, "unknown"):
             result = self.call(self.portal, "/api/v1/tasks", query_string={**filters, "dri_group": "reports:" + key})
@@ -187,6 +218,8 @@ class ReportingLinesTest(service.BackendTestCase):
         import tasks_wake_members as members
 
         self.change(self.agent, self.parent)
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("LAB", self.parent, "check", "{}"))
         for project in ("T", "LAB"):
             ticket = self.board.action(self.writer, "create-task", {
                 "project": project, "title": project + " sample", "step": "Check the sample.",
@@ -207,13 +240,13 @@ class ReportingLinesTest(service.BackendTestCase):
         self.assertEqual([row["task_key"] for row in page["items"]], ["T-1"])
         self.assertEqual(page["remaining_count"], 0)
         self.assertIsNone(page["next_cursor"])
-        self.call(self.person, url, query_string={**filters, "actor": self.agent}, status=400)
+        self.call(self.editor, url, query_string={**filters, "actor": self.agent}, status=400)
         for mode in ({}, {"wake_status": "pending"}, {"wake_status": "goals"}, {"wake_status": "all"}):
             with self.subTest(mode=mode):
                 query = {**filters, "action": "wake", **mode}
                 rows = []
                 for _ in range(4):
-                    page = self.call(self.person, url, query_string=query).json
+                    page = self.call(self.editor, url, query_string=query).json
                     rows.extend(page["items"])
                     if not page["next_cursor"]:
                         break

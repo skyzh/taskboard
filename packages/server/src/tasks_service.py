@@ -93,7 +93,7 @@ import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
 import tasks_activity_deletions as activity_deletions
-from taskboard_server import owner_progress
+from taskboard_server import owner_progress, reporting
 import tasks_historical_activity as historical_activity
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
@@ -9915,11 +9915,11 @@ def create_app(
         )
         return {row["ledger_key"]: profiles.public_profile(row, base) for row in rows}
 
-    def reporting_links(connection, project):
-        row = connection.execute(
-            "SELECT value FROM board_settings WHERE key = ?", (f"reporting-lines:{project}",),
-        ).fetchone()
-        return json.loads(row["value"]) if row else {}
+    def reporting_links(connection):
+        try:
+            return reporting.load(connection)
+        except ValueError as error:
+            raise RequestError("Reporting lines require an administrator cutover.", 409) from error
 
     def reporting_items(project, directory, links):
         for key, profile in directory.items():
@@ -9943,21 +9943,18 @@ def create_app(
         if value != "team" and (mode != "reports" or not parent):
             raise RequestError("Choose team or reports:<parent key>.")
         result = {}
+        links = reporting_links(db()) if value != "team" else {}
         for prefix in reporting_projects(g.get("actor"), project):
             require_visible_project(db(), prefix)
             directory = reporting_directory(db(), prefix)
             if value == "team":
                 result[prefix] = [k for k, profile in directory.items() if profile.get("dri_kind") == "team"]
             elif parent in directory:
-                links = reporting_links(db(), prefix)
                 result[prefix] = [k for k in directory if links.get(k) == parent]
         return result
 
-    def reporting_editor(connection, actor, project):
-        key = actor_key()
-        return key is not None and (actor["kind"] == "human" or (
-            actor["kind"] == "agent" and projects.manages(connection, project, key)
-        ))
+    def reporting_editor(actor):
+        return actor_key() is not None and manages_project_admin_permissions(actor)
 
     @app.get("/api/v1/reporting-lines")
     def reporting_lines():
@@ -9965,52 +9962,54 @@ def create_app(
         return read_reporting_lines(actor, request.args)
 
     def read_reporting_lines(actor, data):
-        items, editors = [], []
+        items = []
         with tasks_storage.read(db()) as connection:
             selected = project_scope(data)
+            links = reporting_links(connection)
             for project in reporting_projects(actor, selected):
                 require_visible_project(connection, project)
-                if reporting_editor(connection, actor, project) and projects.archived_at(connection, project) is None:
-                    editors.append(project)
                 directory = reporting_directory(connection, project)
-                items.extend(reporting_items(project, directory, reporting_links(connection, project)))
-        return {"items": items, "editable_projects": editors}
+                items.extend(reporting_items(project, directory, links))
+        result = {"items": items, "editable": reporting_editor(actor)}
+        if selected is None and result["editable"]:
+            # Settings can edit two visible identities that never share a project.
+            visible = {item["key"] for item in items}
+            result["assignments"] = {agent: parent for agent, parent in links.items()
+                                     if agent in visible and parent in visible}
+        return result
 
-    @app.put("/api/v1/projects/<project>/reporting-lines")
-    def change_reporting_line(project):
+    @app.put("/api/v1/reporting-lines")
+    def change_reporting_line():
         actor = current_actor(write=True, required=True)
-        return save_reporting_line(actor, project, json_body({"agent", "reports_to"}))
+        return save_reporting_line(actor, json_body({"agent", "reports_to"}))
 
-    def save_reporting_line(actor, project, data):
+    def save_reporting_line(actor, data):
+        if not reporting_editor(actor):
+            raise RequestError("Only the configured human administrator can change reporting lines.", 403)
+        if "project" in data:
+            raise RequestError("Reporting lines apply to all projects.")
         agent = text(data, "agent", maximum=160)
         if "reports_to" not in data:
             raise RequestError("Choose a person, or send null to clear the reporting line.")
         parent = None if data["reports_to"] is None else text(data, "reports_to", maximum=160)
         with tasks_storage.write(db()) as connection:
-            project = project_filter({"project": project})
-            if not reporting_editor(connection, actor, project):
-                raise RequestError("Only people and agents that own this project can change reporting lines.", 403)
-            require_active_project(connection, project)
-            directory = reporting_directory(connection, project)
+            directory = {}
+            for project in reporting_projects(actor, None):
+                directory.update(reporting_directory(connection, project))
             if agent not in directory or directory[agent]["kind"] != "agent":
-                raise RequestError("Choose an agent in this project.", 404)
+                raise RequestError("Choose a visible agent.", 404)
             if parent is not None and (parent not in directory or directory[parent]["kind"] != "human"):
-                raise RequestError("Choose a person in this project.", 404)
-            links = reporting_links(connection, project)
+                raise RequestError("Choose a visible person.", 404)
+            links = reporting_links(connection)
             if links.get(agent) != parent:
                 if parent is None:
                     del links[agent]
                 else:
                     links[agent] = parent
-                connection.execute(
-                    """INSERT INTO board_settings (key, value) VALUES (?, ?)
-                       ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
-                    (f"reporting-lines:{project}", json.dumps(links, sort_keys=True)),
-                )
+                reporting.save(connection, links)
                 audit.record(connection, scope="private", actor=actor_key(), operation="set-reporting-line",
-                             record_type="project", record_id=project, at=ledger.timestamp())
-                ledger.bump_revision(connection, project)
-            return {"items": list(reporting_items(project, directory, links)), "editable_projects": [project]}
+                             record_type="agent", record_id=agent, at=ledger.timestamp())
+            return {"agent": agent, "reports_to": parent}
 
     def assignees(data, *, requester=None):
         paging = page_args(data)
@@ -11104,7 +11103,8 @@ def create_app(
             return {"project": project, "prompt": prompt, "effective": effective,
                     "receipt": f"{project} · {prompt} · Effective source: {effective['source']}"}
         prompt_manager_read = name in {"context", "field-guidance"} and manages_board_prompts(actor)
-        if (name != "list-projects" and actor["kind"] != "agent"
+        reporting_admin = name in {"reporting-lines", "set-reporting-line"} and reporting_editor(actor)
+        if (name != "list-projects" and not reporting_admin and actor["kind"] != "agent"
                 and not g.get("personal_agent_api") and not prompt_manager_read):
             raise RequestError("This action requires a signed-in agent or Personal Agents connection.", 403)
         if g.get("personal_agent_api") and name in STANDING_RAFT_ACTIONS:
@@ -11246,13 +11246,12 @@ def create_app(
         if name == "reporting-lines":
             return read_reporting_lines(actor, data)
         if name == "set-reporting-line":
-            project = text(data, "project", maximum=8)
             if "clear" in data:
                 if data["clear"] != "true" or "reports_to" in data:
                     raise RequestError("Choose a person or clear the reporting line.")
                 data = {**data, "reports_to": None}
-            result = save_reporting_line(actor, project, data)
-            return {**result, "receipt": f"{project} · Reporting line saved"}
+            result = save_reporting_line(actor, data)
+            return {**result, "receipt": "Global reporting line saved"}
         if name == "project-watcher-config":
             return project_watcher_settings(project_filter(data))
         if name == "set-project-watcher-config":
