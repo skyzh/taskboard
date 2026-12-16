@@ -193,6 +193,10 @@ def copy_snapshot(source, tables, settings, revisions, connection):
     if ATTACHMENT_TABLES <= tables:
         destination.execute(METADATA_SCHEMA)
         destination.execute(BYTE_SCHEMA)
+    if settings.get("raft_server_id"):
+        # Fixed-server Personal Agents need empty stores, never copied credentials.
+        destination.execute(personal_agents.SCHEMA)
+        destination.execute(personal_agents.CLI_SCHEMA)
     if "external_agent_enrollments" in tables:
         destination.execute(external_agents.SCHEMA)
     if "github_wait_watcher_scopes" in tables:

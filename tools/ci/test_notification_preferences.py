@@ -1651,7 +1651,10 @@ class StorageReplayTest(unittest.TestCase):
         self.assertEqual(imported["personal_agent_instructions"], 1)
         self.assertNotIn("personal_agent_connections", imported)
         self.assertNotIn("personal_agent_cli_approvals", imported)
-        destination_app = self.postgres_app(dsn)
+        destination_app = self.postgres_app(dsn, schema_startup="validate-only")
+        with closing(Postgres(dsn)) as destination:
+            for table in ("personal_agent_connections", "personal_agent_cli_approvals"):
+                self.assertEqual(destination.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
         self.board.action(destination_app.test_client(), "context",
                           headers={"Authorization": f"Bearer {token}"}, status=401)
         self.board.call(destination_app.test_client(), "/api/v1/personal-agents/cli-exchange", method="POST",
