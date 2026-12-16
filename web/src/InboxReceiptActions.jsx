@@ -1,3 +1,4 @@
+import { InboxPreview, InboxPreviewEnabled } from './InboxPreview.jsx'
 import { driFilter } from './driGroups.js'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, MailCheck, Reply } from 'lucide-react'
@@ -23,7 +24,9 @@ export function readAskInboxPass(params) {
     agent: params.get('inbox-agent'), tag: params.get('inbox-tag'), sort: requestOrder(params.get('inbox-sort')),
   }
   const at = params.get('inbox-at')
-  if (!at && selection.tag) return { ...selection, fyi: params.get('inbox-type') === 'fyi' }
+  if (!at && (selection.tag || params.get('inbox-type') === 'fyi' || params.has('inbox-preview'))) {
+    return { ...selection, fyi: params.get('inbox-type') === 'fyi', ...(params.has('inbox-preview') && { preview: true }) }
+  }
   if (!at || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(at)) return
   const priority = params.get('inbox-priority')
   return {
@@ -51,10 +54,11 @@ export function inboxItemHref(row, project, pass) {
   const href = kind === 'decision'
     ? decisionTicketHref({ id: item.task_id ?? item.id, key: item.task_key ?? item.key, decision_request_id: id }, project)
     : attentionTicketHref(item.task_id, item.task_key, id, project || 'all')
-  if (!pass || !row.at || (row.type !== 'question' && !pass.tag)) return href
+  if (!pass || !row.at || (row.type !== 'question' && !pass.tag && !pass.fyi && !pass.preview)) return href
   const context = new URLSearchParams()
   // Questions keep their sorted cursor. FYIs use the existing request ID anchor.
   if (row.type === 'question') context.set('inbox-at', row.asked_at || row.at)
+  if (row.type === 'fyi' && pass.preview) context.set('inbox-preview', '1')
   if (pass.fyi) context.set('inbox-type', 'fyi')
   if (pass.agent) context.set('inbox-agent', pass.agent)
   if (pass.tag) context.set('inbox-tag', pass.tag)
@@ -64,13 +68,13 @@ export function inboxItemHref(row, project, pass) {
   return `${href}&${context}`
 }
 
-export function actionableInboxPath(project, { eventId, after, pass, type } = {}) {
+export function actionableInboxPath(project, { eventId, after, pass, type, limit = 1 } = {}) {
   // Keep the position even if the anchor was answered, deferred, or removed.
   const position = pass?.at && after && [pass.at, after.kind, Number(after.id)]
   if (position && pass.priority && (!pass.sort || pass.sort === 'priority')) position.push(pass.priority)
   const before = position && JSON.stringify(position)
   return queryPath('/notifications/inbox', {
-    ...projectFilters(project), view: 'unified', limit: 1, event_id: eventId, count: 'true',
+    ...projectFilters(project), view: 'unified', limit, event_id: eventId, count: 'true',
     before, type: pass?.at ? 'question' : pass?.fyi ? 'fyi' : type,
     ...driFilter(pass?.agent), tag: pass?.tag, sort: pass?.sort,
     after_kind: before ? undefined : after?.kind, after_id: before ? undefined : after?.id,
@@ -124,7 +128,8 @@ export default function InboxReceiptActions({
   project, revision, after, pass, showReturn = !after || Boolean(pass), showNext = true, disabled, actionBar,
   actionableCount, showAskCount = false,
 }) {
-  const path = actionableInboxPath(project, { after, pass })
+  const preview = React.useContext(InboxPreviewEnabled) === true && showNext && Boolean(after && actionBar)
+  const path = actionableInboxPath(project, { after, pass, limit: preview ? 6 : 1 })
   const queue = useResource(showNext ? path : null, revision)
   const askCount = useResource(showAskCount && pass ? actionableInboxPath(project, { type: 'question', pass }) : null, revision)
   const passCount = askCount.lastError ? null : askCount.data?.actionable_count ?? null
@@ -155,14 +160,26 @@ export default function InboxReceiptActions({
     setCheckingPath(null)
   }
 
-  async function openNext() {
+  async function openNext(index = 0) {
     if (!navigate || pending.current || disabled) return
     const active = new AbortController()
     pending.current = active
     setCheckingPath(path)
     setFeedback(null)
     try {
-      const href = await nextInboxHref(project, after, active.signal, pass)
+      let href
+      if (index === 0) href = await nextInboxHref(project, after, active.signal, pass)
+      else {
+        const selected = queue.data.items[index]
+        const fresh = await request(path, { signal: active.signal, cache: 'no-store' })
+        const target = fresh.items.find(row => row.kind === selected.kind && row.id === selected.id)
+        if (target) href = inboxItemHref(target, project, pass)
+        else {
+          setFeedback({ path, data: queue.data, message: 'The Inbox changed. Refreshing…' })
+          queue.retry()
+          return
+        }
+      }
       if (active.signal.aborted) return
       if (href) navigate(href)
       else {
@@ -181,9 +198,10 @@ export default function InboxReceiptActions({
     }
   }
 
+  const endPreview = preview && queue.data && !next && !queue.lastError && !message
   const inboxStatus = <>
     {message && <p className="section-message" role="status">{message}</p>}
-    {(pass || !after || clickedHere) && !message && !queue.lastError && queue.data?.actionable_count === 0 && <p className="section-message" role="status">{empty}</p>}
+    {!endPreview && (pass || !after || clickedHere) && !message && !queue.lastError && queue.data?.actionable_count === 0 && <p className="section-message" role="status">{empty}</p>}
     {queue.lastError && <p className="section-message" role="status">Could not refresh your Inbox. <button type="button" disabled={queue.pending} onClick={queue.retry}>Retry</button></p>}
   </>
 
@@ -204,6 +222,8 @@ export default function InboxReceiptActions({
       </button>
     )
     return <footer className="acknowledgment-footer">
+      {preview && queue.data && !queue.lastError && !message && <InboxPreview key={path}
+        rows={next ? queue.data.items : []} open={openNext} disabled={checking || disabled} returnHref={returnHref} />}
       <div className={groupedActions || keepReadSlot ? 'acknowledgment-actions acknowledgment-actions--advance' : 'acknowledgment-actions'}
         role="group" aria-label="Inbox actions"
         data-primary-action={advanceButton ? 'advance' : primary && !keepReadSlot ? 'current' : undefined}>
@@ -213,7 +233,7 @@ export default function InboxReceiptActions({
         {offerNext && <button className="acknowledgment-action acknowledgment-next" type="button"
           aria-label={groupedActions ? 'Skip to next Inbox item' : 'Next inbox item'}
           data-tooltip={tooltip} aria-disabled={!next || checking || disabled ? true : undefined}
-          aria-busy={checking || undefined} onClick={next ? openNext : undefined}>
+          aria-busy={checking || undefined} onClick={next ? () => openNext() : undefined}>
           <ArrowRight size={19} aria-hidden="true" />
           <span>{groupedActions ? 'Skip' : 'Next'}</span>
         </button>}
@@ -221,14 +241,14 @@ export default function InboxReceiptActions({
       {count !== undefined && <p className="event-meta acknowledgment-count" aria-live="polite">
         {count != null ? `${count} in inbox` : ''}
       </p>}
-      {showReturn && <BackLink className="decision-return" href={returnHref}
+      {showReturn && !endPreview && <BackLink className="decision-return" href={returnHref}
         onClick={cancelNavigation}>Return to Inbox</BackLink>}
       {showNext && inboxStatus}
     </footer>
   }
   return (
     <>
-      {next && <button className="decision-return" type="button" disabled={checking || disabled} onClick={openNext}>
+      {next && <button className="decision-return" type="button" disabled={checking || disabled} onClick={() => openNext()}>
         Next inbox item ({queue.data.actionable_count} remaining)
       </button>}
       {showReturn && <> <BackLink className="decision-return" href={returnHref} onClick={cancelNavigation}>Return to Inbox</BackLink></>}
