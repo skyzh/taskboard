@@ -563,6 +563,7 @@ def without_wait_target(context):
 
 class BoardQueries:
     report_timing = None
+    report_preview_limit = 3
 
     def __init__(self, db, base, *, local_links=False, project_roster=None,
                  standing_exploration=goals.STANDING_EXPLORATION, principal=None, source_icon_rules=(),
@@ -3660,7 +3661,7 @@ class BoardQueries:
         exclude_requests = ""
         if hide_requests and watches.has_table(self.db, "peer_asks"):
             exclude_requests = EXCLUDE_PEER_TASKS
-        # The final merge takes three per owner. A fourth event in any batch cannot qualify.
+        # Each batch needs at most the final preview size per owner.
         for start in range(0, len(pairs), 64):
             batch = pairs[start:start + 64]
             rows = self.db.execute(
@@ -3676,9 +3677,9 @@ class BoardQueries:
                 )
                 SELECT tasks.project_prefix AS outcome_project, tasks.dri AS outcome_owner, {ACTIVITY_FIELDS}
                 FROM events JOIN tasks ON tasks.id = events.task_id
-                WHERE events.id IN (SELECT id FROM ranked WHERE rank <= 3)
+                WHERE events.id IN (SELECT id FROM ranked WHERE rank <= ?)
                 ORDER BY events.id DESC
-                """, tuple(value for pair in batch for value in pair),
+                """, (*(value for pair in batch for value in pair), self.report_preview_limit),
             ).fetchall()
             for row in rows:
                 event = dict(row)
@@ -3698,27 +3699,28 @@ class BoardQueries:
                 WITH recent AS (
                     SELECT events.id FROM tasks CROSS JOIN events
                     WHERE events.task_id = tasks.id AND events.action IN ('done', 'decide') AND {scope}
-                    ORDER BY events.id DESC LIMIT 3
+                    ORDER BY events.id DESC LIMIT ?
                 )
                 {ACTIVITY_SELECT}
                 WHERE events.id IN (SELECT id FROM recent)
                 ORDER BY events.id DESC
-                """, (owner, project, *watch_args),
+                """, (owner, project, *watch_args, self.report_preview_limit),
             ).fetchall()
 
         # Read each action in event ID order before combining the small results.
         recent_ids = f"""
             SELECT events.id FROM events JOIN tasks ON tasks.id = events.task_id
             WHERE events.action = ? AND {scope}
-            ORDER BY events.id DESC LIMIT 3
+            ORDER BY events.id DESC LIMIT ?
         """
         return self.db.execute(
             f"""
             WITH completions AS ({recent_ids}), decisions AS ({recent_ids})
             {ACTIVITY_SELECT}
             WHERE events.id IN (SELECT id FROM completions UNION ALL SELECT id FROM decisions)
-            ORDER BY events.id DESC LIMIT 3
-            """, ("done", owner, project, *watch_args, "decide", owner, project, *watch_args),
+            ORDER BY events.id DESC LIMIT ?
+            """, ("done", owner, project, *watch_args, self.report_preview_limit,
+                  "decide", owner, project, *watch_args, self.report_preview_limit, self.report_preview_limit),
         ).fetchall()
 
     @staticmethod
@@ -3916,8 +3918,8 @@ class BoardQueries:
                                ) AS action_rank
                         FROM work
                     )
-                SELECT * FROM ranked WHERE bucket_rank <= 3 OR (actionable AND action_rank = 1)""",
-            (project, *action_args, *owners, *watch_args),
+                SELECT * FROM ranked WHERE bucket_rank <= ? OR (actionable AND action_rank = 1)""",
+            (project, *action_args, *owners, *watch_args, self.report_preview_limit),
         ).fetchall()
 
     @staticmethod
@@ -3928,8 +3930,7 @@ class BoardQueries:
             for row, task in zip(rows, tasks, strict=True)
         ]
 
-    @staticmethod
-    def summary_preview(rows, view):
+    def summary_preview(self, rows, view):
         candidates = list(rows)
         reserved = min((row for row in candidates if row[2]), default=None, key=lambda row: row[1])
         ordered = sorted(
@@ -3939,7 +3940,7 @@ class BoardQueries:
         result = [reserved[3]] if reserved is not None else []
         if result and result[0]["state"] == "human_review":
             result[0] = {**result[0], "summary_needs_decision": True}
-        return result + [row[3] for row in ordered[:3 - len(result)]]
+        return result + [row[3] for row in ordered[:self.report_preview_limit - len(result)]]
 
     def reports(self, *, view, before, limit, project=projects.DEFAULT, hide_requests=False, personal_owner=None,
                 summary=False, viewer=None, answer_projection=None):
@@ -4043,7 +4044,7 @@ class BoardQueries:
         else:
             selected = [task for _, _, task in sorted(work, key=lambda row: row[:2])[:10]]
         outcomes = sorted((event for entry in entries for event in entry["recent_outcomes"]),
-                          key=lambda event: event["id"], reverse=True)[:3]
+                          key=lambda event: event["id"], reverse=True)[:self.report_preview_limit]
         if summary_view:
             # Combined summaries only render the outcomes they return.
             outcomes = self.event_rows(outcomes, answer_projection=answer_projection, disclose_answers=False)

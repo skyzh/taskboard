@@ -1459,7 +1459,8 @@ def run_shared_action(board, args, context, *, local_dri=None):
             "project": projects.prefix(args.project), "from": args.start, "to": args.end,
         }), ensure_ascii=False)
     if command == "reports-summary":
-        params = {key: getattr(args, key) for key in ("scope", "view", "before", "limit") if getattr(args, key) is not None}
+        params = {key: getattr(args, key) for key in ("scope", "view", "before", "limit", "preview_limit")
+                  if getattr(args, key) is not None}
         if args.project:
             params["project"] = projects.prefix(args.project)
         if args.hide_requests:

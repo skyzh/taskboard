@@ -359,7 +359,7 @@ class MountedCliTest(unittest.TestCase):
             scope = () if options else ("--scope", "all")
             filters = {} if options else {"scope": "all"}
             summary = compare("reports-summary", *scope, "--view", "all", "--limit", "1",
-                              view="all", limit=1, **filters)
+                              "--preview-limit", "10", view="all", limit=1, preview_limit=10, **filters)
             self.assertTrue(summary["items"])
             if options:
                 with self.assertRaises(HTTPError) as error:
