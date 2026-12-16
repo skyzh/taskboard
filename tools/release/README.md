@@ -1170,7 +1170,20 @@ of the web receipts. Use the worker’s own checked release `directory`,
 integer age limits `max_status_seconds` and `max_scope_seconds`. The fixture's
 age limits are test inputs only. Keep the same plan through selection.
 
-The worker check compares the loaded unit pin, process, original receipt,
+For the packaged managed unit, add `"managed": true` to the private plan.
+Use the installed selector beside `operator_deploy.py` and the same absolute
+configuration path as the unit. Pin the source release's immutable directory
+under `releases`, its manifest and commit, and the running sender's identity.
+Use the managed `notification_worker` configuration alone. The verifier
+requires all 17 board scopes and compares their original journal and lock
+inodes across the switch, including the ledger schedule lock when enabled.
+The process command retains the `current` path while the serving pointer
+moves. The sender must keep its original process identity and report its
+original build. If it restarts, stop and reconcile the replacement separately.
+Omit `managed` for an independent worker with a literal
+`--notification-worker-pin`. Missing pins never select managed mode.
+
+The worker check compares the loaded unit command, process, original receipt,
 manifest, fresh board-wide roster and each journal lock owner. It reads
 lock identities without opening journal contents. A missing plan or
 unverifiable worker blocks selection even when the deploy configuration
