@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTrackPageRefresh } from './readFeedback.js'
 import { createOngoingTrace } from './ongoingTrace.js'
 import { queryPath, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
@@ -159,36 +160,6 @@ function TimelineRow({ row, project, now }) {
   </li>
 }
 
-// Keep the newest history that fits above the first actionable row.
-export function fitHistory(list, resize = false, heldRow) {
-  const history = list.querySelectorAll('[data-state="history"]:not([inert])')
-  const hidden = new Set()
-  for (const row of history) {
-    if (row.hidden && (resize || row === heldRow)) hidden.add(row)
-    row.hidden = false
-  }
-  const anchor = list.querySelector(':is([data-state="in_progress"], [data-state="human_review"]):not([inert])')
-    || list.querySelector('.timeline-row:not([data-state="history"], [inert])')
-  if (!anchor) return
-  // The positioned list is the offset parent. A moving row’s transform changes its viewport rect.
-  let top = list.getBoundingClientRect().top + window.scrollY + anchor.offsetTop
-  const target = window.innerHeight * 0.58
-  for (const row of history) {
-    if (row === history[history.length - 1] || row.offsetTop >= anchor.offsetTop) break
-    if (row.contains(document.activeElement)) continue
-    if (top <= target) {
-      // Keep a resize decision across refreshes until the hidden row fits comfortably.
-      if (hidden.has(row) && target - top < 2) {
-        row.hidden = true
-        return row
-      }
-      break
-    }
-    top -= row.offsetHeight
-    row.hidden = true
-  }
-}
-
 function rowPositions(list) {
   const rows = list.querySelectorAll(':scope > :not([hidden], [inert])')
   return new Map(Array.from(rows, row => [row, row.offsetTop]))
@@ -202,23 +173,6 @@ function visibleTop() {
 // focus, so the previous viewport cannot be inferred from the new layout.
 class TimelineList extends React.Component {
   list = React.createRef()
-  fit = (resize = false) => {
-    this.heldRow = fitHistory(this.list.current, resize, this.heldRow)
-  }
-  resize = () => {
-    this.fit(true)
-    this.props.onRefit?.()
-  }
-
-  componentDidMount() {
-    this.fit()
-    window.addEventListener('resize', this.resize)
-  }
-
-  componentWillUnmount() {
-    window.removeEventListener('resize', this.resize)
-  }
-
   getSnapshotBeforeUpdate() {
     const list = this.list.current
     const focus = document.activeElement
@@ -233,7 +187,7 @@ class TimelineList extends React.Component {
     }
   }
 
-  componentDidUpdate(previous, _state, { positions, focus, toggle, hiddenGroup }) {
+  componentDidUpdate(_previous, _state, { positions, focus, toggle, hiddenGroup }) {
     highlightBlocker(this.list.current)
     // A state change can put the focused link beyond another group's preview.
     if (hiddenGroup) this.list.current.querySelector(`[data-timeline-group=${hiddenGroup}]`).focus()
@@ -244,9 +198,6 @@ class TimelineList extends React.Component {
       const target = list.querySelector(group + ':not([inert]) .task-row-heading a') || list.querySelector('#timeline-now')
       target.focus()
     }
-    // A status message or a changing preview above the list must not evict
-    // and restore the same outcomes while a refresh is in flight.
-    if (previous.historyKeys !== this.props.historyKeys || previous.hasWork !== this.props.hasWork) this.fit()
     if (focus && focus === document.activeElement) {
       const { top, bottom } = focus.getBoundingClientRect()
       const edge = visibleTop()
@@ -293,7 +244,9 @@ class TimelineList extends React.Component {
 }
 
 function TimelineFilters({ rows, filters, setFilters, lines, onOpen }) {
-  const people = new Map()
+  // Historical actors may fall outside the latest ten or the current selection.
+  const people = new Map((lines || []).map(({ key, profile }) =>
+    [key, { name: profileName(key, profile), profile }]))
   for (const { owner, item, kind } of rows) {
     const profile = kind === 'task' ? item.dri_profile : kind === 'history' ? item.actor_profile : item.owner_profile
     if (!owner) continue
@@ -330,19 +283,22 @@ function TimelineFilters({ rows, filters, setFilters, lines, onOpen }) {
 export default function ReportTasks({ project, revision, traceConfig }) {
   const trace = useMemo(() => createOngoingTrace(traceConfig), [traceConfig])
   useEffect(() => trace?.stop, [trace])
-  const section = useRef(null)
   const now = useReportNow()
   const scope = projectFilters(project)
   const { timeZone } = useTimeZone()
-  const report = useResource(queryPath('/reports/ongoing', { ...scope, time_zone: timeZone }), revision,
-    { trace: trace?.report })
-  const { tasks, outcomes, goals, schedules } = report.data ?? {}
+  const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
+  const report = useResource(queryPath('/reports/ongoing', {
+    ...scope, time_zone: timeZone, history_owner: filters.owners,
+  }), revision, { trace: trace?.report, trackRefresh: false })
+  // The component is keyed by project. Keep rows mounted during a filter change.
+  const [lastReport, setLastReport] = useState(report.data)
+  if (report.data && report.data !== lastReport) setLastReport(report.data)
+  const { tasks, outcomes, goals, schedules } = report.data ?? (report.pending ? lastReport : null) ?? {}
   // Keep the focused link mounted when an open ticket becomes an outcome.
   const [pair, setPair] = useState(() => timelinePair(tasks, outcomes))
   if (pair.open !== tasks || pair.history !== outcomes) {
     setPair(timelinePair(tasks, outcomes, pair))
   }
-  const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
   const allRows = timeline(pair.open?.items || [], goals?.items || [], schedules, now, pair.history?.items)
   const [waitsExpanded, setWaitsExpanded] = useState(false)
   const [readyExpanded, setReadyExpanded] = useState(false)
@@ -350,21 +306,15 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const lines = useReportingLines(project, revision, opened)
   const filtered = visibleTimeline(allRows, now, filters, lines.data?.items, project)
   const { rows, waits, ready, hidden } = groupTimelineRows(filtered, waitsExpanded, readyExpanded)
+  const retainingRows = report.pending && report.data === undefined && rows.length > 0
+  useTrackPageRefresh(report.pending, retainingRows || report.data !== undefined || report.retryError)
   useLayoutEffect(() => {
-    if (trace) recordRows()
+    trace?.commit(revision, filters, rows)
   })
-  function recordRows(refit = false) {
-    // TimelineList fits history during commit. Exclude its hidden rows
-    // and the inert overlays still fading out from the previous list.
-    const nodes = section.current.querySelectorAll('.timeline-row:not([inert])')
-    trace.commit(revision, filters, rows.filter((_, index) => nodes[index] && !nodes[index].hidden), refit)
-  }
   // Keep a focused ticket link mounted when its schedule arrives after the task list.
   const rowKey = ({ kind, item, label, parkedKey }) => parkedKey ? pair.tasks.get(parkedKey)
     : kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
-  const hasWork = rows.some(row => row.kind !== 'history')
-  const historyKeys = rows.filter(row => row.kind === 'history').map(row => row.item.id).join(',')
   const pivot = rows.findIndex(row => row.time >= now)
   const entries = rows.map(row => <TimelineRow key={rowKey(row)} row={row} project={project} now={now} />)
   const tail = rows.findIndex(row => row.staleWait)
@@ -392,14 +342,14 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   insertGroup('ready', 'Ready', ready, readyExpanded, setReadyExpanded)
   entries.splice(pivot < 0 ? rows.length : pivot, 0,
     <li key="now" className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>)
-  return <section ref={section} className="reports ongoing" aria-labelledby="reports">
+  return <section className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
     <TimelineFilters lines={lines.data?.items} onOpen={() => setOpened(true)} rows={allRows} filters={filters} setFilters={setFilters} />
     {opened && <ResourceStatus resource={lines} label="reporting lines" />}
-    <ResourceStatus resource={report} label="ongoing work" />
+    {!retainingRows && <ResourceStatus resource={report} label="ongoing work" />}
     {report.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
     <ActivityRotation enabled={rows.some(row => row.item.activity_marks?.length > 3)}>
-      {rows.length > 0 && <TimelineList hidden={hidden} hasWork={hasWork} historyKeys={historyKeys} onRefit={trace && (() => recordRows(true))}>{entries}</TimelineList>}
+      {rows.length > 0 && <TimelineList hidden={hidden}>{entries}</TimelineList>}
     </ActivityRotation>
   </section>
 }

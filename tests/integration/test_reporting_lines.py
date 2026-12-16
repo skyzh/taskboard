@@ -5,6 +5,7 @@ import json
 
 import test_tasks_service as service
 from taskboard_server import local_dri, project_lifecycle
+import tasks_core as ledger
 import tasks_notification_log as notices
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -143,6 +144,43 @@ class ReportingLinesTest(service.BackendTestCase):
             self.assertEqual(result.json["items"], [])
         self.call(self.portal, "/api/v1/tasks", query_string={**filters, "dri": self.agent}, status=400)
         self.call(self.portal, "/api/v1/notifications/log", query_string={**filters, "dri_group": "bad"}, status=400)
+
+    def test_ongoing_filters_outcome_actors_before_limit(self):
+        self.change(self.agent, self.parent)
+        path = "/api/v1/reports/ongoing"
+        group = "group:reports:" + self.parent
+
+        def history(client, *owners, project=None):
+            args = {"project": project} if project else {"scope": "all"}
+            return self.call(client, path, query_string={**args, "history_owner": list(owners)}).json
+
+        def finish(project, actor, action="done"):
+            ticket = self.board.seed_ticket("Outcome", project=project, dri=self.other, step="Check.")
+            with closing(self.board.connect()) as db, write(db):
+                number = projects.resolve(db, ticket)
+                ledger.record(db, number, "start", self.other, "in_progress", "Check.", None, [])
+                ledger.record(db, number, action, actor, "done", "Checked.", None, [])
+            return ticket
+
+        self.board.seed_ticket("Open", project="T", dri=self.other, step="Keep open.")
+        matches = [finish("T", self.agent) for _ in range(11)]
+        decision = finish("T", self.parent, "decide")
+        private = finish("PRIVATE", self.agent)
+        for _ in range(11):
+            finish("LAB", self.other)
+        baseline = history(self.portal)
+        filtered = history(self.portal, group, self.parent, group)
+        for key in ("tasks", "goals", "schedules"):
+            self.assertEqual(filtered[key], baseline[key])
+        self.assertEqual([r["task_key"] for r in filtered["outcomes"]["items"]],
+                         [decision, *reversed(matches[-9:])])
+        self.assertEqual([r["task_key"] for r in history(self.portal, group)["outcomes"]["items"]],
+                         list(reversed(matches[-10:])))
+        self.assertEqual(history(self.portal, self.agent, project="LAB")["outcomes"]["items"], [])
+        self.assertEqual(history(self.portal, "group:reports:absent")["outcomes"]["items"], [])
+        self.assertEqual(history(self.writer, self.agent)["outcomes"]["items"][0]["task_key"], private)
+        self.assertEqual(len(history(self.portal, "group:team", project="LAB")["outcomes"]["items"]), 10)
+        self.call(self.portal, path, query_string={"history_owner": "group:bad"}, status=400)
 
     def test_activity_group_scopes_counts_and_each_wake_stream(self):
         from types import SimpleNamespace
