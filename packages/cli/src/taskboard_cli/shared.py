@@ -1435,7 +1435,7 @@ def run_shared_action(board, args, context, *, local_dri=None):
             "raft-channel", "Use Raft for shared coordination when a verified channel is configured.",
         ))
     if command == "set-reporting-line":
-        params = {"project": projects.prefix(args.project), "agent": args.agent}
+        params = {"agent": args.agent}
         if args.clear:
             params["clear"] = "true"
         else:

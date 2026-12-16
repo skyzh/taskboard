@@ -339,13 +339,11 @@ class MountedCliTest(unittest.TestCase):
                 self.assertIn("manager", denied.stderr)
             else:
                 lines = compare("reporting-lines", "COURSE", project="COURSE")
-                self.assertEqual(lines["editable_projects"], ["COURSE"])
+                self.assertFalse(lines["editable"])
                 agent = next(item["key"] for item in lines["items"] if item["kind"] == "team_dri")
-                person = next(item["key"] for item in lines["items"] if item["kind"] == "human")
-                for flags, expected in ((("--reports-to", person), person), (("--clear",), None)):
-                    cli_success(sys.executable, ROOT, team, "set-reporting-line", "COURSE", agent, *flags)
-                    readback = compare("reporting-lines", "COURSE", project="COURSE")
-                    self.assertEqual(next(r["reports_to"] for r in readback["items"] if r["key"] == agent), expected)
+                denied = cli(sys.executable, ROOT, team, "set-reporting-line", agent, "--clear")
+                self.assertNotEqual(denied.returncode, 0)
+                self.assertIn("administrator", denied.stderr)
                 health = compare("project-extension-health", "COURSE", project="COURSE")
                 browser = read_json(origin, MOUNT + "/api/v1/projects/COURSE/extension-health", cookie=cookie)
                 self.assertEqual({k: v for k, v in health.items() if k != "next_step"}, browser)

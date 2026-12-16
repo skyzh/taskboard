@@ -575,8 +575,8 @@ _ACTIONS = {
     "reporting-lines": _Action("GET", "Read project reporting lines and edit access.", {
         "project": "Project prefix.",
     }),
-    "set-reporting-line": _Action("POST", "Set one agent's manager as a person or project owner agent.", {
-        "project": "Project prefix.", "agent": "Agent ledger key.",
+    "set-reporting-line": _Action("POST", "Set a global human manager as the configured administrator.", {
+        "agent": "Agent ledger key.",
     }, optional={"reports_to": "Human ledger key.", "clear": "Use true instead of reports_to to clear."}),
     "project-extension-health": _Action("GET", "Read recorded extension health for a project you manage.", {
         "project": "Exact project prefix, such as T or COURSE.",

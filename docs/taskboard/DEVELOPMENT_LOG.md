@@ -8,17 +8,13 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 16, 00:00–06:00 UTC · App delivery.** The board-wide sender now supports a [temporary Project T pause](../../tools/release/README.md#pause-project-t-delivery). Leave the marker absent for normal delivery. During a pause verify every active scope, scheduled ticks, Stats and delivery to other projects. Before rollback confirm the target worker honors the marker.
 
-- **December 16, 00:00–06:00 UTC · Reporting conversion.** Before merging a build that requires global reporting, independently verify the [activation hold](../../tools/release/README.md#hold-activation-for-reporting-conversion) on the installed operator. Expiry keeps both releases pinned. Installation and conversion require separate approval.
+- **December 16, 06:00–12:00 UTC · Reports to.** The [staged rollout](operators/DATABASE-MIGRATIONS.md#global-reporting-lines) keeps reads and ordinary service available. The compatible release reads existing project maps but pauses manager edits until conversion. Verify two successive compatible releases serve in order before applying the settings transaction. Confirm global assignments, visibility and rollback readiness.
 
 - **December 16, 00:00–06:00 UTC · Reports previews.** After server upgrade, use [preview limits](INTERFACE-PARITY.md) to request up to ten tasks and recent outcomes per owner. Existing clients keep three. Verify single-project and combined results before enabling the saved preference.
 
 - **December 16, 00:00–06:00 UTC · Team navigation.** Jump to a visible member from the Reports tabs and order rows by name, reporting line or activity. A 105-member fixture covered public and signed views, keyboard jumps and sticky headers. Use with the reporting lines API.
 
 - **December 16, 00:00–06:00 UTC · Diagnostic Asks.** After server upgrade, verify that the next enabled diagnostic tick removes the original unanswered Ask from Needs me after every affected ticket starts. The investigation remains Ready. Agents should refresh the [pickup guidance](AGENT-STARTUP.md#ready-pickup-order) in customized prompts. Existing settings and routing stay unchanged.
-
-- **December 16, 00:00–06:00 UTC · Reporting line edits.** Upgrade the server and CLI together for [project-owner editing](INTERFACE-PARITY.md). Verify the project and human manager before changing an agent. Existing assignments stay in place until edited.
-
-- **December 16, 00:00–06:00 UTC · Reporting lines.** After upgrading the server, clients can [group DRIs by project](INTERFACE-PARITY.md#filter-by-reporting-line). Refresh the Team asks action definition to use the group filter. Verify a direct report in two projects with different parents. Existing assignments, schedules and credentials need no changes.
 
 - **December 16, 00:00–06:00 UTC · Highlights layouts.** Upgrade the server for [shared project layouts](INTERFACE-PARITY.md#project-highlights). Keep display opt-in per viewer. Check that two editors cannot silently overwrite each other.
 

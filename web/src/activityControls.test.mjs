@@ -5981,24 +5981,33 @@ test('request tags survive a ticket round trip and Next with group and sort inta
   }
 })
 
-test('Reporting lines show a legacy manager without offering any agent as a new manager', () => {
+test('Global reporting lines use one agent and one visible human manager across memberships', () => {
   const items = [
-    { key: 'Avery', kind: 'local_dri', reports_to: 'Blake' },
+    { key: 'Avery', kind: 'local_dri', reports_to: null },
     { key: 'Blake', kind: 'team_dri' },
-    { key: 'Other', kind: 'team_dri' },
     { key: 'Sam', kind: 'human' },
   ].map(row => ({ ...row, project: 'T', profile: { name: row.key } }))
+  items.push({ ...items[0], project: 'LAB', reports_to: null }, { ...items[2], project: 'LAB' })
   fixture.state = []
   fixture.pages = { '/reports': { data: { items: [] } } }
-  const data = { items, editable_projects: ['T'] }
-  fixture.resources = { '/reporting-lines?project=T': { data } }
+  const data = { items, editable: true, assignments: { Avery: 'Sam' } }
+  fixture.resources = { '/reporting-lines?scope=all': { data } }
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(Reports, { project: 'T' })), /Save reporting line/)
-  const render = () => renderToStaticMarkup(React.createElement(ReportingLines, { projects: [{ prefix: 'T' }], selected: 'T' }))
-  const manager = render().split('Reports to<select')[1].split('</select>')[0]
-  assert.match(manager, /Unassigned.*disabled.*Blake · Previous manager.*Sam/)
-  assert.doesNotMatch(manager, /Avery|Other/)
-  data.editable_projects = []
+  const render = () => renderToStaticMarkup(React.createElement(ReportingLines))
+  const html = render()
+  assert.doesNotMatch(html, /Project<select/)
+  assert.equal(html.match(/value="Avery"/g).length, 1)
+  const manager = html.split('Reports to<select')[1].split('</select>')[0]
+  assert.equal(manager.match(/value="Sam"/g).length, 1)
+  assert.match(manager, /Unassigned.*selected.*Sam/)
+  assert.doesNotMatch(manager, /Avery|Blake/)
+  data.editable = false
   assert.doesNotMatch(render(), /Save reporting line/)
+  data.upgrade_pending = true
+  const paused = render()
+  assert.match(paused, /Reports to<select disabled.*selected.*Sam/)
+  assert.match(paused, /Manager edits are paused/)
+  assert.doesNotMatch(paused, /Save reporting line|Project<select/)
 })
 
 test('Activity and wake modes request groups before pagination and keep the individual field clear', () => {

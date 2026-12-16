@@ -177,7 +177,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "project-advanced-settings": ("GET", "project", ""),
             "set-project-advanced-settings": ("POST", "project revision settings", ""),
             "reporting-lines": ("GET", "project", ""),
-            "set-reporting-line": ("POST", "project agent", "reports_to clear"),
+            "set-reporting-line": ("POST", "agent", "reports_to clear"),
             "project-extension-health": ("GET", "project", ""),
             "reports-summary": ("GET", "", "project scope view before limit preview_limit hide_requests include_self"),
             "maintenance-update": ("POST", "project", "owner cadence_hours next_at state members"),
