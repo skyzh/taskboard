@@ -397,6 +397,8 @@ export function AssigneeReportList({ previewLimit = defaultPreviewLimit, entries
   const ordered = compact ? [...entries].sort((a, b) => ownerRank(a) - ownerRank(b)) : entries
   const sections = navigation && ordered.map(entry => ({
     id: 'report-owner-' + encodeURIComponent(entry.owner || ''),
+    icon: entry.owner && <AssigneeAvatar inline={false} name={profileName(entry.owner, entry.profile)}
+      kind={entry.profile?.kind} url={entry.profile?.avatar_url} />,
     title: entry.owner ? profileName(entry.owner, entry.profile) : 'Unassigned',
   }))
   return <>
