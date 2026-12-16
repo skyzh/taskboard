@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 16, 00:00–06:00 UTC · Team navigation.** Jump to a visible member from the Reports tabs and order rows by name, reporting line or activity. A 105-member fixture covered public and signed views, keyboard jumps and sticky headers. Use with the reporting lines API.
+
 - **December 16, 00:00–06:00 UTC · Reporting lines.** After upgrading the server, clients can [group DRIs by project](INTERFACE-PARITY.md#filter-by-reporting-line). Refresh the Team asks action definition to use the group filter. Verify a direct report in two projects with different parents. Existing assignments, schedules and credentials need no changes.
 
 - **December 15, 18:00–24:00 UTC · Inbox queries.** After the server upgrade, [unified Inbox and Team asks clients](INTERFACE-PARITY.md#read-and-answer-team-asks) can request sender options and sort by priority or original ask time. Refresh the Team asks action definition to use these fields. Verify a filtered History page and reset pagination when clearing the filter. Existing queries, schedules and settings need no changes.

@@ -1,4 +1,8 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import Dropdown from './Dropdown.jsx'
+import SectionIndex from './SectionIndex.jsx'
+import { orderReports } from './reportOrder.js'
 import { ChevronRight } from 'lucide-react'
 import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
@@ -243,7 +247,7 @@ function ownerRank(entry) {
   return Math.min(3, ...(entry.tasks || []).map(teamRank))
 }
 
-export function AssigneeReport({ entry, trimmed, compact, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
+export function AssigneeReport({ entry, anchor, trimmed, compact, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
   projectNames, reportFilters, onWatchChanged }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
     watched_tickets: watchedTickets } = entry
@@ -300,7 +304,7 @@ export function AssigneeReport({ entry, trimmed, compact, revision, project, pro
   )
   return (
     <li className="report-owner" data-team-row={compact || undefined}>
-      <div className="report-owner-heading" id={tourTargets.owner}
+      <div className="report-owner-heading" id={anchor || tourTargets.owner} tabIndex={anchor ? -1 : undefined}
         data-tour-current={tourTargets.owner === activeTarget && activeTarget ? true : undefined}>
         {owner && <AssigneeAvatar name={name} kind={profile?.kind} url={profile?.avatar_url} large />}
         <div>
@@ -382,19 +386,25 @@ export function AssigneeReport({ entry, trimmed, compact, revision, project, pro
   )
 }
 
-export function AssigneeReportList({ entries, trimmed, compact, label, revision, project, projectTitle, publicPreview,
+export function AssigneeReportList({ entries, navigation, trimmed, compact, label, revision, project, projectTitle, publicPreview,
   tourOwner, tourTargets, activeTarget, projectNames, reportFilters, onWatchChanged }) {
   if (!entries?.length) return null
   const ordered = compact ? [...entries].sort((a, b) => ownerRank(a) - ownerRank(b)) : entries
-  return (
+  const sections = navigation && ordered.map(entry => ({
+    id: 'report-owner-' + encodeURIComponent(entry.owner || ''),
+    title: entry.owner ? profileName(entry.owner, entry.profile) : 'Unassigned',
+  }))
+  return <>
+    {navigation && createPortal(<SectionIndex label="Team members" sections={sections} jump revealActive
+      hrefFor={id => '#' + id} />, navigation)}
     <ol className="report-list" aria-label={label} role="list">
-      {ordered.map(entry => (
-        <AssigneeReport trimmed={trimmed} compact={compact} key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
+      {ordered.map((entry, index) => (
+        <AssigneeReport anchor={sections?.[index].id} trimmed={trimmed} compact={compact} key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
           projectNames={projectNames} reportFilters={reportFilters} onWatchChanged={onWatchChanged}
           publicPreview={publicPreview} tourTargets={entry.owner === tourOwner ? tourTargets : undefined} activeTarget={activeTarget} />
       ))}
     </ol>
-  )
+  </>
 }
 
 export function ReportsHeading({ headingId, projectTitle, children, focusable, headingAside, headingRef, titleText }) {
@@ -678,7 +688,7 @@ function TeamAsksSection({ page, project, returnFocus }) {
   </TeamAsksPanel>
 }
 
-function ProjectReports({ revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
+function ProjectReports({ navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && (!watching || sharedRequests))
   const [accessAttempt, checkAccess] = useState(0)
@@ -689,7 +699,11 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
   }
+  const [order, setOrder] = useState('')
+  const lines = useResource(order === 'human' ? queryPath('/reporting-lines', projectFilters(project)) : null, revision)
   const page = useLoadedPages('/reports', { ...filters, summary: true }, revision, {
+    // Keep the first page stable so changing the order preserves keyboard focus.
+    loadAll: (team && !watching) || Boolean(order),
     keepErrorWhilePending: showNeedsYou, cacheScope: accessAttempt,
   })
   const reportQuery = queryPath('/reports', filters)
@@ -786,7 +800,13 @@ function ProjectReports({ revision, project, projectNames, hideRequests, viewer,
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
         <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
-        <AssigneeReportList trimmed={team} entries={page.data?.items} label={label} revision={revision} project={project}
+        {page.data?.items.length > 0 && <div className="report-order">
+          Sort <Dropdown label="Sort reports" options={[['', 'Default order'], ['name', 'Agent name'],
+            ['human', 'Human then agent'], ['latest', 'Latest activity']]} value={order} onChange={setOrder} />
+        </div>}
+        {order === 'human' && <ResourceStatus resource={lines} label="reporting lines" />}
+        <AssigneeReportList navigation={navigation} trimmed={team}
+          entries={orderReports(page.data?.items || [], order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>
@@ -802,13 +822,13 @@ const assigneeViews = [
 const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watching' }]
 
 export default function Reports({
-  revision, viewer, project, projects, assigneeView = 'active',
+  navigation, revision, viewer, project, projects, assigneeView = 'active',
   onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const presence = viewer?.kind === 'human' && presenceScope &&
     <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />
-  const reportProps = { revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
+  const reportProps = { navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
