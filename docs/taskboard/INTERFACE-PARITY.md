@@ -602,6 +602,35 @@ wait in place. Replacing or disabling the prompt also returns the ticket to
 **Ready** so the owner can reassess. These actions leave other blockers and
 Goal schedules in place.
 
+### Tag individual requests
+
+Use a tag to find requests you can answer now. For example, you might
+use `size:s` for a quick choice and `size:l` for a code review. These are
+custom labels. They do not change priority or the ticket's own tags.
+Two requests on the same ticket can carry different labels.
+
+```sh
+tasks --shared raise-attention T-42 "Which draft?" --on @sam --option A --option B --tag size:s --tag launch
+tasks --shared raise-attention T-42 "Review the API changes" --audience team --tag size:l
+tasks --shared raise-attention T-42 "The new draft is ready" --on @sam --intent fyi --tag size:m
+tasks --shared team-asks --project T --tag size:l
+```
+
+Repeat `--tag` on `assign-human` or `raise-attention`. The signed actions
+accept a `tags` array of up to 20 nonblank strings of at most 120 characters
+each. Surrounding whitespace is trimmed and identical labels are kept once.
+Keep the same tags on a retry. On `edit-fyi`, omit tags to keep the existing
+ones, supply the replacement set or pass `--clear-tags` (API `"tags": []`).
+Prior FYI revisions retain their own labels.
+
+In **Needs you** or **Inbox**, choose a tag alongside an agent or group and
+a sort order. Choose **All tags** to include untagged items again. Inbox
+History uses the same selection. For API reads, pass a single exact,
+case-sensitive `tag` to `/notifications/needs-you`, unified Inbox or
+Team asks. Request `agent_options=true` on the latter two for the visible
+`tag_options`. Rows with labels carry a top-level `tags` array. Restart
+paging after changing filters. See [upgrade requirements](operators/DATABASE-MIGRATIONS.md#request-tags).
+
 ### Ask priority
 
 On the shared board, use `--priority high|normal|low` with `raise-attention`

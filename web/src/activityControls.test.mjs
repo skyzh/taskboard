@@ -54,6 +54,9 @@ let TaskRow
 let AttentionRequests
 let InboxReceiptActions
 let actionableInboxPath
+let inboxItemHref
+let readAskInboxPass
+let askInboxReturnHref
 let SentAttentionRequests
 let Stats
 let QueuedAsks
@@ -96,7 +99,7 @@ before(async () => {
         export { default as DriGoal, DriMilestones, GoalForm } from './DriGoal.jsx'
         export { TaskRow } from './WorkRow.jsx'
         export { default as AttentionRequests } from './AttentionRequests.jsx'
-        export { default as InboxReceiptActions, actionableInboxPath } from './InboxReceiptActions.jsx'
+        export { default as InboxReceiptActions, actionableInboxPath, inboxItemHref, readAskInboxPass, askInboxReturnHref } from './InboxReceiptActions.jsx'
         export { default as SentAttentionRequests } from './SentAttentionRequests.jsx'
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
@@ -178,7 +181,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, ReportRequests, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing, DiagnosticsSettings,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions, actionableInboxPath,
+    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions, actionableInboxPath, inboxItemHref, readAskInboxPass, askInboxReturnHref,
     TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageReview,
   } = module.exports)
 })
@@ -923,7 +926,7 @@ test('Reports keeps due decisions, FYIs and asks in server order with a scoped I
     { id: 'request:11', kind: 'request', intent: 'ask', ticket: 'T-3', requester: 'Sam', detail: 'Confirm the venue?' },
     { id: 'review:4', kind: 'review', ticket: 'T-4', requester: 'Sam', title: 'Review the venue' },
   ] } }
-  fixture.state = [true]
+  fixture.state = [null, {}, true]
   const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
   assert.match(html, /aria-expanded="true" aria-controls="report-requests-body"/)
   assert.doesNotMatch(html, /Is Friday okay/)
@@ -1013,7 +1016,7 @@ test('Reports puts personal, team and other-project requests under one toggle', 
     fixture.pages[path] = { data: { actionable_count: 9, items: [
       { item: { id: 8, task_id: 2, task_key: 'T-2', task_title: 'Pick a date', sender: 'Sam' } },
     ] } }
-    fixture.state = [true]
+    fixture.state = [null, {}, true]
     const mixed = render([personal], true, 3)
     assert.equal(mixed.match(/aria-expanded=/g).length, 1)
     assert.match(mixed, /id="report-requests-body".*Needs you · 1.*Review the plan.*Team asks · 9.*audience=team.*Pick a date.*3 requests in other projects/)
@@ -5747,7 +5750,7 @@ test('Needs you filters before counting and orders equal times by numeric ID wit
     asked_at: '2026-12-12T10:00:00Z', effective_priority: index === 2 ? 'high' : 'normal',
   }))
   function render(agent, sort) {
-    fixture.state = [true, { agent, sort, limit: 10 }]
+    fixture.state = [null, { agent, sort, limit: 10 }, true]
     return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T' }))
   }
   const ranked = render('Avery', 'priority')
@@ -5853,5 +5856,92 @@ test('grouped Goals wait for reporting lines before deciding list and detail ava
     assert.match(render({}), /Review launch/)
   } finally {
     fixture.resources = {}
+  }
+})
+
+test('Needs you counts tagged requests independently on one ticket and keeps the choices on no match', () => {
+  const items = [
+    { id: 'decision:1', kind: 'decision', title: 'Read the proposal', tags: ['size:l'] },
+    { id: 'request:2', kind: 'request', title: 'Quick check', intent: 'ask', tags: ['size:s', 'beta'] },
+    { id: 'request:3', kind: 'request', title: 'Short update', intent: 'fyi', tags: ['size:s'] },
+    { id: 'request:4', kind: 'request', title: 'No tag', intent: 'ask' },
+  ].map(row => ({ ...row, ticket: 'T-8', requester: 'Avery', requester_profile: { kind: 'agent' },
+    asked_at: '2026-12-16T01:00:00Z' }))
+  const render = (tag, agent = 'Avery') => {
+    fixture.state = [null, { agent, tag, sort: 'oldest', limit: 10 }, true]
+    return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T' }))
+  }
+  const tagged = render('size:s')
+  assert.match(tagged, /Needs you · 2.*Tag · size:s.*All tags.*Sort · Oldest asked/)
+  assert.match(tagged, /inbox-tag=size%3As.*Quick check.*class="request-tag">size:s.*class="request-tag">beta.*Short update/)
+  assert.doesNotMatch(tagged, /Read the proposal|No tag/)
+  assert.match(render('size:l', 'Sam'), /Needs you · 0.*All tags.*size:s.*No matching requests/)
+  assert.match(render(''), /Needs you · 4.*Read the proposal.*Quick check.*Short update.*No tag/)
+})
+
+test('Team preview asks for scoped tag choices and filters before the three-row limit', () => {
+  const calls = []
+  fixture.pages = { '/notifications/team-asks': (filters, options) => {
+    calls.push([filters, options.limit])
+    return { data: { items: [], tag_options: ['size:s', 'size:l'], actionable_count: 0 } }
+  } }
+  try {
+    fixture.state = [{ agent: 'group:reports:Sam', tag: 'size:s', sort: 'oldest' }, {}, true]
+    const html = renderToStaticMarkup(React.createElement(ReportRequests, { project: 'T', page: {}, teamAsks: true }))
+    assert.deepEqual(calls, [[{ project: 'T', state: 'open', count: 'true', agent_options: 'true',
+      dri_group: 'reports:Sam', tag: 'size:s', sort: 'oldest' }, 3]])
+    assert.match(html, /Team asks · 0.*audience=team.*tag=size%3As.*Tag · size:s.*All tags.*size:l.*No matching Team asks/)
+  } finally {
+    fixture.pages = {}
+  }
+})
+
+test('Inbox and Team keep tags in active and history pages and render only request tags', () => {
+  for (const team of [false, true]) {
+    const seen = []
+    fixture.pages = { [team ? '/notifications/team-asks' : '/notifications/inbox']: filters => {
+      seen.push(filters)
+      const history = filters.state === 'history'
+      return { data: { tag_options: history ? ['review'] : ['size:s'], items: [
+        { id: 3, key: 'request:3', type: 'question', state: history ? 'history' : 'open', kind: 'request',
+          at: '2026-12-16T01:00:00Z', tags: ['size:s', 'beta'], audience: team ? 'team' : 'own',
+          item: { task_key: 'T-1', task_title: 'Review preview', reason: 'Proceed?', tags: ['ticket-only'] } },
+      ] } }
+    } }
+    try {
+      const html = renderToStaticMarkup(React.createElement(Notifications, {
+        session: { data: { actor: { kind: 'human', id: 'Sam' }, capabilities: { team_asks: true } } },
+        verified: true, project: 'T', fragment: 'inbox?project=T&type=question&agent=Avery&tag=size%3As&sort=newest&audience=' + (team ? 'team' : 'own'),
+      }))
+      assert.deepEqual(seen.map(r => [r.state, r.tag, r.agent, r.sort]), [
+        [team ? 'open' : 'active', 'size:s', 'Avery', 'newest'], ['history', 'size:s', 'Avery', 'newest'],
+      ])
+      assert.match(html, /Tag · size:s.*All tags.*review/)
+      assert.equal(html.match(/class="request-tag">beta/g).length, 2)
+      assert.doesNotMatch(html, /ticket-only/)
+    } finally {
+      fixture.pages = {}
+    }
+  }
+})
+
+test('request tags survive a ticket round trip and Next with group and sort intact', () => {
+  const tag = 'R&D + beta'
+  for (const type of ['question', 'fyi']) {
+    const row = { type, kind: 'request', id: 72, at: '2026-12-16T01:00:00Z', item: { task_key: 'T-8' } }
+    const pass = { questions: type === 'question', fyi: type === 'fyi', tag, agent: 'group:reports:Sam', sort: 'oldest' }
+    const href = inboxItemHref(row, 'T', pass)
+    const restored = readAskInboxPass(new URLSearchParams(href.split('?')[1]))
+    const back = new URLSearchParams(askInboxReturnHref('T', restored).split('?')[1])
+    const next = new URLSearchParams(actionableInboxPath('T', { after: row, pass: restored }).split('?')[1])
+    for (const params of [back, next]) {
+      assert.equal(params.get('tag'), tag)
+      assert.equal(params.get('sort'), 'oldest')
+      assert.equal(params.get('type'), type)
+    }
+    assert.equal(back.get('agent'), pass.agent)
+    assert.equal(next.get('dri_group'), 'reports:Sam')
+    assert.equal(next.has('before'), type === 'question')
+    assert.equal(next.has('after_id'), type === 'fyi')
   }
 })

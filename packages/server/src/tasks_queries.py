@@ -192,6 +192,20 @@ TEAM_ASK_PROJECT = "team_project"
 TEAM_ASK_RECHECK_ON = "sender_recheck_on"
 
 
+def attention_tags(row):
+    # ATTENTION_SELECT uses attention_requests.* on both upgraded and older ledgers.
+    if tags := tasks_fyi.saved_tags(row):
+        return {"tags": tags}
+    return {}
+
+
+def request_tag_match(db, column):
+    """Exact membership in a JSON array, including literal punctuation."""
+    if isinstance(db, tasks_storage.Postgres):
+        return f"jsonb_exists(CAST({column} AS jsonb), ?)"
+    return f"EXISTS (SELECT 1 FROM json_each({column}) AS request_tag WHERE request_tag.value = ?)"
+
+
 def team_ask_scope(alias, project):
     return f"{alias}.recipient = '' AND json_extract({alias}.question, '$.{TEAM_ASK_PROJECT}') = {project}"
 
@@ -1636,7 +1650,7 @@ class BoardQueries:
               inbox_ready_at=None, stalled_before=None, ready_order_at=None, legacy_ready_order=False,
               exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
               states=(), completion_order=False, open_for_feedback=False, waiting_selector=None,
-              include_activity_marks=False, recent_activity=False, dri_group=None):
+              include_activity_marks=False, recent_activity=False, dri_group=None, request_tag=None):
         if ready_order_at is not None:
             at = datetime.fromisoformat(ready_order_at)
             if at.tzinfo is None:
@@ -1742,6 +1756,9 @@ class BoardQueries:
         if decided_by is not None:
             terms.append("events.state = 'ready' AND events.action = 'decide' AND events.actor = ?")
             args.append(decided_by)
+        if request_tag is not None:
+            terms.append(request_tag_match(self.db, "json_extract(events.context, '$.tags')"))
+            args.append(request_tag)
         if decision_reminder_day is not None:
             predicate = decision_deferred_sql("events.id")
             terms.append(predicate if decision_deferred else f"NOT {predicate}")
@@ -5748,7 +5765,7 @@ class BoardQueries:
         return {event_id: {"requester": actor, "requester_profile": people.get(actor)}
                 for event_id, actor in actors.items()}
 
-    def needs_you(self, actor, *, today, project, before, limit, reviews_only=False):
+    def needs_you(self, actor, *, today, project, before, limit, reviews_only=False, tag=None):
         owner = actor["ledger_key"]
         decision_before, request_before, review_before = before or (NEEDS_YOU_START,) * 3
         remaining = limit
@@ -5770,10 +5787,11 @@ class BoardQueries:
         decisions = requests = reviews = {"items": [], "next_cursor": None}
         if actor["kind"] == "human" and not reviews_only:
             decisions = take(self.tasks, decision_before, state="human_review", waiting_on=owner,
-                             decision_reminder_day=today)
+                             decision_reminder_day=today, request_tag=tag)
             requests = take(self.attention, request_before, recipient=owner, state="open", today=today,
-                            with_ticket_priority=True)
-        reviews = take(self.request_log, review_before, actionable_reviewer=owner, recover_title=True)
+                            with_ticket_priority=True, request_tag=tag)
+        if tag is None:
+            reviews = take(self.request_log, review_before, actionable_reviewer=owner, recover_title=True)
 
         decision_rows = decisions["items"]
         requesters = self.decision_requesters(item["event_id"] for item in decision_rows)
@@ -5782,6 +5800,7 @@ class BoardQueries:
                 "id": f"decision:{item['event_id']}", "kind": "decision",
                 "ticket": item["key"], "title": item["title"], "asked_at": item["at"],
                 "detail": item["note"],
+                **({"tags": item["context"]["tags"]} if item["context"].get("tags") else {}),
                 "effective_priority": item["context"].get(ledger.ASK_PRIORITY_FIELD) or item["priority"],
                 **requesters[item["event_id"]],
             }
@@ -5793,6 +5812,7 @@ class BoardQueries:
                 "ticket": item["task_key"], "title": item["task_title"], "asked_at": item["raised_at"],
                 "requester": item["sender"], "requester_profile": item["sender_profile"],
                 "intent": item["intent"], "detail": item["reason"],
+                **({"tags": item["tags"]} if item.get("tags") else {}),
                 **({"effective_priority": item.get("priority") or item["ticket_priority"]}
                    if item["intent"] == "ask" else {}),
                 **({"has_choices": True} if item.get("choices") else {}),
@@ -5831,6 +5851,7 @@ class BoardQueries:
                     "id", "task_id", "task_key", "task_title", "sender", "reason", "raised_at", "handled_at", "remind_on",
                 )},
                 "sender_profile": people.get(row["sender"]),
+                **attention_tags(row),
                 "intent": "ask" if row["blocked_id"] is not None or rollout_check else row["intent"] or "ask",
                 **({"audience": "team", "project": team_project, "resolved_by": row["resolved_by"],
                     "resolver_profile": people.get(row["resolved_by"])} if team_project else {}),
@@ -5853,10 +5874,15 @@ class BoardQueries:
         return items
 
     def attention(self, recipient, *, state, today, before, limit, task_id=None, project=None,
-                  request_id=None, with_ticket_priority=False):
+                  request_id=None, with_ticket_priority=False, request_tag=None):
         visibility, bindings = self.project_visibility(active_only=project is None and request_id is None)
         args = [recipient, before or 2**63 - 1, project, project, *bindings]
         filters = []
+        if request_tag is not None:
+            if not tasks_fyi.has_tags(self.db):
+                return {"items": [], "next_cursor": None}
+            filters.append(request_tag_match(self.db, "attention_requests.tags"))
+            args.append(request_tag)
         if request_id is None:
             filters.append("handled_at IS NOT NULL" if state == "handled"
                            else "handled_at IS NULL AND canceled_at IS NULL")
@@ -5939,6 +5965,7 @@ class BoardQueries:
             items = []
             for row in visible:
                 item = {key: row[key] for key in ("id", "recipient", "reason", "raised_at")}
+                item.update(attention_tags(row))
                 item.update(recipient_profile=recipients.get(row["recipient"]),
                             intent="ask" if row["blocked_id"] is not None else row["intent"] or "request")
                 if row["answer"] is not None:

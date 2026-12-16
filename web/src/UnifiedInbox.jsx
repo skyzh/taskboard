@@ -17,7 +17,7 @@ import MarkReadButton from './MarkReadButton.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import ReminderDate from './ReminderDate.jsx'
-import RequestFilters, { requestOrder } from './RequestFilters.jsx'
+import RequestFilters, { RequestTags, requestOrder } from './RequestFilters.jsx'
 import RequestKind from './RequestKind.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import { deferralLabel } from './inboxDeferrals.js'
@@ -227,6 +227,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
     <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />
     {team && <span className="unified-inbox-status">Team</span>}
     <PriorityCue priority={row.effective_priority} />
+    <RequestTags tags={row.tags} />
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
     {!focusedWatched && <>{deferred}{receipt}</>}
   </div>
@@ -305,10 +306,11 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const teamOnly = audience === 'team'
   const path = teamOnly ? teamAsksPath : inboxPath
   const agent = params.get('agent') || ''
+  const tag = params.get('tag') || ''
   const sort = requestOrder(params.get('sort'))
-  const selection = React.useMemo(() => ({ ...(agent && { agent }), ...(sort && { sort }) }), [agent, sort])
+  const selection = React.useMemo(() => ({ agent, sort, tag, fyi: type === 'fyi' }), [agent, sort, tag, type])
   const lines = useReportingLines(project, revision)
-  const filters = { ...projectFilters(project), agent_options: 'true', ...driFilter(agent), ...(sort && { sort }), ...(!teamOnly && {
+  const filters = { ...projectFilters(project), agent_options: 'true', ...driFilter(agent), ...(sort && { sort }), ...(tag && { tag }), ...(!teamOnly && {
     view: 'unified', type: type || undefined, ...(audience === 'all' && { audience }),
   }) }
   const active = useLoadedPages(path, { ...filters, ...(teamOnly ? { state: 'open' }
@@ -393,6 +395,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
             {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select></label>}
           <RequestFilters lines={lines.data?.items} agent={agent} sort={sort} onChange={changeRequestFilter}
+            tag={tag} tags={[...active.data?.tag_options || [], ...history.data?.tag_options || []]}
             sources={[...active.data?.agent_options || [], ...history.data?.agent_options || []]} />
         </div>
         {hasAudience && !portalTeam && <SegmentedControl label="Question audience" value={audience}
@@ -410,7 +413,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
           <section className="unified-inbox-section" data-state={state} aria-label={label} key={state}>
             <h2 ref={heading} tabIndex={-1}>{label}</h2>
             {initialRead && <ResourceStatus resource={page} label={historical ? 'inbox history' : activeLabel} />}
-            {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{teamOnly
+            {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{tag ? 'No matching items.' : teamOnly
               ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
               {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type} selection={selection}

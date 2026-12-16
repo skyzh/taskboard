@@ -1,5 +1,9 @@
 """Private snapshots of the prior text and evidence for an edited FYI."""
 
+import json
+
+import tasks_storage
+
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS attention_fyi_revisions (
         request_id BIGINT NOT NULL REFERENCES attention_requests (id),
@@ -10,6 +14,15 @@ SCHEMA = """
         PRIMARY KEY (request_id, revision)
     )
 """
+
+
+def has_tags(db):
+    return "tags" in tasks_storage.table_columns(db, "attention_requests")
+
+
+def saved_tags(row):
+    # Requests and their earlier FYI revisions can predate 0024.
+    return json.loads(row["tags"]) if "tags" in row.keys() else []
 
 
 def revisions(db, request_ids):
@@ -27,6 +40,6 @@ def revisions(db, request_ids):
 
 def snapshot(db, request_id, revision):
     return db.execute(
-        "SELECT reason, links FROM attention_fyi_revisions WHERE request_id = ? AND revision = ?",
+        "SELECT * FROM attention_fyi_revisions WHERE request_id = ? AND revision = ?",
         (request_id, revision),
     ).fetchone()

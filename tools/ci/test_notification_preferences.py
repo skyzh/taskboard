@@ -83,7 +83,7 @@ import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
 from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, RELEASE_LOOKUP, migrate, migration, postgres_engine
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, REQUEST_TAGS, migrate, migration, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -1498,6 +1498,29 @@ class StorageReplayTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT title FROM projects WHERE prefix = ?", (projects.DEFAULT,)).fetchone()[0],
                              saved_title)
 
+    def test_request_tags_survive_snapshot_import_and_default_on_legacy_rows(self):
+        self.board.seed_ticket("Review a report", dri="Avery", step="Verify the evidence.")
+        tables = ("attention_requests", "attention_fyi_revisions")
+        with closing(sqlite3.connect(self.board.database)) as source, source:
+            source.execute("""INSERT INTO attention_requests
+                           (id, task_id, sender, recipient, reason, links, raised_at, intent, tags)
+                           VALUES (1, 1, 'Avery', 'Sam', 'Now', '[]', '2030-04-01T00:00:00Z', 'fyi', '["size:s"]')""")
+            source.execute("""INSERT INTO attention_fyi_revisions
+                           (request_id, revision, reason, links, superseded_at, tags)
+                           VALUES (1, 0, 'Before', '[]', '2030-04-01T00:01:00Z', '["size:l"]')""")
+        for legacy in (False, True):
+            if legacy:
+                with closing(sqlite3.connect(self.board.database)) as source, source:
+                    for table in tables:
+                        source.execute(f"ALTER TABLE {table} DROP COLUMN tags")
+                    source.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num='0023_release_lookup'")
+            dsn = self.postgres_fixture()
+            import_snapshot(self.board.database, dsn)
+            with closing(Postgres(dsn)) as target:
+                for table, expected in zip(tables, ('["size:s"]', '["size:l"]')):
+                    self.assertEqual(target.execute(f"SELECT tags FROM {table}").fetchone()[0],
+                                     "[]" if legacy else expected)
+
     def test_postgres_import_adopts_its_own_schema_revision(self):
         app = self.board.app(portal_reader=True)
         owner, owner_id = self.board.login(app, "Avery")
@@ -1565,8 +1588,8 @@ class StorageReplayTest(unittest.TestCase):
         self.assertNotIn(SCHEMA_REVISION_TABLE, imported)
         target_engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
         self.addCleanup(target_engine.dispose)
-        self.assertEqual(migrate(target_engine)["recorded_revision"], RELEASE_LOOKUP)
-        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], RELEASE_LOOKUP)
+        self.assertEqual(migrate(target_engine)["recorded_revision"], REQUEST_TAGS)
+        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], REQUEST_TAGS)
 
         with target_engine.connect() as connection:
             self.assertEqual(connection.exec_driver_sql("SELECT * FROM ask_recheck_acknowledgments").all(),

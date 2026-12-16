@@ -19,18 +19,22 @@ export function decisionsHref(project) {
 }
 
 export function readAskInboxPass(params) {
+  const selection = {
+    agent: params.get('inbox-agent'), tag: params.get('inbox-tag'), sort: requestOrder(params.get('inbox-sort')),
+  }
   const at = params.get('inbox-at')
+  if (!at && selection.tag) return { ...selection, fyi: params.get('inbox-type') === 'fyi' }
   if (!at || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(at)) return
   const priority = params.get('inbox-priority')
   return {
-    agent: params.get('inbox-agent'), sort: requestOrder(params.get('inbox-sort')),
-    at, questions: params.get('inbox-type') === 'question',
+    ...selection, at, questions: params.get('inbox-type') === 'question',
     priority: ['high', 'normal', 'low'].includes(priority) ? priority : undefined,
   }
 }
 
 export function askInboxReturnHref(project, pass) {
-  const href = queryPath('#inbox', { type: pass?.questions ? 'question' : undefined, agent: pass?.agent, sort: pass?.sort })
+  const href = queryPath('#inbox', { type: pass?.questions ? 'question' : pass?.fyi ? 'fyi' : undefined,
+    agent: pass?.agent, tag: pass?.tag, sort: pass?.sort })
   return projectHref(href, project || 'all')
 }
 
@@ -47,9 +51,13 @@ export function inboxItemHref(row, project, pass) {
   const href = kind === 'decision'
     ? decisionTicketHref({ id: item.task_id ?? item.id, key: item.task_key ?? item.key, decision_request_id: id }, project)
     : attentionTicketHref(item.task_id, item.task_key, id, project || 'all')
-  if (!pass || row.type !== 'question' || !row.at) return href
-  const context = new URLSearchParams({ 'inbox-at': row.asked_at || row.at })
+  if (!pass || !row.at || (row.type !== 'question' && !pass.tag)) return href
+  const context = new URLSearchParams()
+  // Questions keep their sorted cursor. FYIs use the existing request ID anchor.
+  if (row.type === 'question') context.set('inbox-at', row.asked_at || row.at)
+  if (pass.fyi) context.set('inbox-type', 'fyi')
   if (pass.agent) context.set('inbox-agent', pass.agent)
+  if (pass.tag) context.set('inbox-tag', pass.tag)
   if (pass.sort) context.set('inbox-sort', pass.sort)
   if (pass.questions) context.set('inbox-type', 'question')
   if (row.effective_priority) context.set('inbox-priority', row.effective_priority)
@@ -63,7 +71,8 @@ export function actionableInboxPath(project, { eventId, after, pass, type } = {}
   const before = position && JSON.stringify(position)
   return queryPath('/notifications/inbox', {
     ...projectFilters(project), view: 'unified', limit: 1, event_id: eventId, count: 'true',
-    before, type: pass?.at ? 'question' : type, ...driFilter(pass?.agent), sort: pass?.sort,
+    before, type: pass?.at ? 'question' : pass?.fyi ? 'fyi' : type,
+    ...driFilter(pass?.agent), tag: pass?.tag, sort: pass?.sort,
     after_kind: before ? undefined : after?.kind, after_id: before ? undefined : after?.id,
   })
 }
@@ -132,7 +141,7 @@ export default function InboxReceiptActions({
   // A revision refresh keeps the last result for this scope. The click
   // still reads the current signed queue before choosing a destination.
   const next = !message && !queue.lastError && nextInboxItem(queue.data, after)
-  const empty = pass ? 'No further Questions in this pass.'
+  const empty = pass?.at ? 'No further Questions in this pass.'
     : after ? 'No further Inbox items.' : 'No open Inbox items remain.'
 
   useEffect(() => () => {
