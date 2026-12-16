@@ -36,6 +36,17 @@ class ReportingLinesTest(service.BackendTestCase):
         return self.call(client or self.person, "/api/v1/reporting-lines", method="PUT",
                          json={"agent": agent, "reports_to": parent}, status=status).json
 
+    def test_legacy_project_writes_cannot_change_the_global_manager(self):
+        legacy = {"project": "T", "agent": self.other}
+        for change in ({"reports_to": self.parent}, {"clear": "true"}):
+            if "clear" in change:
+                self.change(self.other, self.parent)
+            before = self.board.action(self.person, "reporting-lines", query_string={"project": "T"})
+            result = self.board.action(self.person, "set-reporting-line", {**legacy, **change}, status=400)
+            self.assertIn("Omit project", str(result))
+            self.assertEqual(self.board.action(self.person, "reporting-lines", query_string={"project": "T"}), before)
+            self.board.action(self.writer, "set-reporting-line", {**legacy, **change}, status=403)
+
     def test_global_authority_and_memberships(self):
         args = {"agent": self.other, "reports_to": self.parent}
         with closing(self.board.connect()) as db, write(db):
