@@ -6756,6 +6756,7 @@ def create_app(
                         dri_group=ongoing_history_owners(project),
                         answer_projection=projection,
                     ),
+                    "server_now": ledger.timestamp(),
                 }
 
         return compatible_answer_read(render)

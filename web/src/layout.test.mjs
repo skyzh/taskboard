@@ -926,3 +926,26 @@ test('Inbox segments preserve order, show the next priority and expose a return 
   assert.match(html, /Up next · FYI.*Delivery.*normal priority/)
   assert.match(render([]), /End of this pass/)
 })
+
+test('Ongoing uses snapshot time for ages and places current work above Now even at equality', t => {
+  const at = '2026-12-14T18:00:00Z'
+  t.mock.method(Date, 'now', () => Date.parse(at) - 300_000)
+  t.mock.method(performance, 'now', () => 1000)
+  const markup = render('#reports?view=home', {
+    readResource(path) {
+      if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+      if (!path?.startsWith('/reports/ongoing?')) return {}
+      return { data: { server_now: at, tasks: { items: [
+        { id: 1, key: 'T-1', state: 'waiting', title: 'Scheduled', context: { review_after: at } },
+        { id: 2, key: 'T-2', state: 'in_progress', title: 'Current', at, reported_progress: { at } },
+        { id: 3, key: 'T-3', state: 'ready', title: 'Ready', at },
+        { id: 4, key: 'T-4', state: 'waiting', title: 'Untimed', waiting_since: '2026-12-14T17:58:00Z' },
+      ] } } }
+    },
+  })
+  const [past, future] = markup.split('id="timeline-now"')
+  assert.match(past, /data-ticket-key="T-2".*Reported .*just now/s)
+  for (const id of [1, 3, 4]) assert.ok(future.includes('data-ticket-key="T-' + id + '"'))
+  assert.match(future, /Waiting for 2 minutes/)
+})

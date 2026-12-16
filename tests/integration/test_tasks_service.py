@@ -6518,6 +6518,7 @@ class TasksServiceTest(BackendTestCase):
         for client, scope, count in ((reader, "scope=all", 1), (owner, "scope=all", 2), (owner, "project=T", 1)):
             with self.subTest(scope=scope, signed=client is owner):
                 result = self.call(client, path + scope + "&time_zone=UTC").json
+                self.assertIsNotNone(datetime.fromisoformat(result["server_now"]).tzinfo)
                 self.assertEqual(len(result["tasks"]["items"]), count)
                 self.assertEqual(len(result["goals"]["items"]), count)
                 self.assertEqual(len(result["schedules"]["goal_reviews"]), count)

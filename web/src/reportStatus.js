@@ -24,7 +24,7 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
     if (task.state === 'in_progress') {
       const reported = task.reported_progress?.at
       const useReport = reported && (!task.at || Date.parse(reported) >= Date.parse(task.at))
-      rows.push(timedRow(task, 'task', useReport ? 'Reported' : 'Updated', useReport ? reported : task.at))
+      rows.push({ ...timedRow(task, 'task', useReport ? 'Reported' : 'Updated', useReport ? reported : task.at), current: true })
     } else if (task.state === 'ready') {
       rows.push({ ...timedRow(task, 'task', 'Ready', task.at), time: now })
     } else if (task.state === 'human_review') {
@@ -91,7 +91,7 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
     row.time = run.time
     row.at = run.at
   }
-  const rank = row => row.waitStart != null ? 3 : row.dueReview ? 2 : row.kind !== 'task' ? 0
+  const rank = row => row.current && row.time === now ? -1 : row.waitStart != null ? 3 : row.dueReview ? 2 : row.kind !== 'task' ? 0
     : row.item.state === 'ready' ? 2 : row.item.state === 'human_review' ? 1 : 0
   rows.sort((a, b) => {
     if (a.waitStart != null && b.waitStart != null) {
