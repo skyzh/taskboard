@@ -1978,6 +1978,36 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertIsNotNone(worker["started_at"])
         self.assertEqual(json.loads(self.history(key)["members"]), [item])
 
+    def test_team_answer_delivers_one_activity_link_without_answer_text(self):
+        fixture, board = self.fixture, self.fixture.board
+        human, _ = fixture.service.login(fixture.service.app(portal_reader=True), "Sam")
+        ticket = fixture.create()["task"]
+        board.invoke("advance-task", {"id": ticket, "transition": "start", "note": "Check formats."}, write=True)
+        ask = board.invoke("raise-attention", {
+            "id": ticket, "audience": "team", "reason": "Which format?", "request_key": "sample-format",
+            "options": '["CSV", "JSON"]', "selection_mode": "single",
+        }, write=True)
+        path = f"/api/v1/tasks/{ticket}/requests/{ask['id']}/resolve"
+        for _ in range(2):
+            fixture.service.call(human, path, method="POST", json={"choice": "CSV", "answer": "Private format detail."})
+        query = {"scope": "all", "timed_ask_rechecks": "true", "feedback_rechecks": "true"}
+        cue, = [item["recheck"] for item in board.invoke("my-next", query)["ranked_items"] if item["kind"] == "ask_recheck"]
+        self.assertEqual(cue["kind"], "team_answer")
+        output = shared_next(board, managed.BOARD, {}, {"name": fixture.owner}, timed_ask_rechecks=True, feedback_rechecks=True)
+        self.assertIn("Team Ask answered", output)
+        self.assertIn("CSV · Private format detail.", output)
+        self.established_idle()
+        status, key = self.poll(30)
+        self.assertEqual(status, "accepted")
+        self.assertEqual([entry["key"] for entry in json.loads(self.history(key)["members"])], [cue["cue_key"]])
+        summary = fixture.provider.accepted[key]["summary"]
+        self.assertIn("Team Ask answered", summary)
+        self.assertIn(f"/activity/events/{cue['request_id']}", summary)
+        self.assertNotIn("Private format detail.", summary)
+        self.assertEqual(self.poll(40), ("idle", None))
+        board.invoke("acknowledge-ask-recheck", {"cue_key": cue["cue_key"]}, write=True)
+        self.assertFalse(any(item["kind"] == "ask_recheck" for item in board.invoke("my-next", query)["ranked_items"]))
+
     def test_parked_goal_answer_notifies_original_asker_once(self):
         fixture = self.fixture
         board = fixture.board

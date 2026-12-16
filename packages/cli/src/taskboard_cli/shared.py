@@ -914,7 +914,7 @@ def recheck_lines(recheck):
     when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
     label = {
         "feedback": "Feedback recheck due", "conflict": "Watched PR conflict", "release": "Watched release update",
-        "goal_answer": "Goal decision answered",
+        "goal_answer": "Goal decision answered", "team_answer": "Team Ask answered",
     }.get(recheck.get("kind"), "Ask recheck due")
     return (
         f"{recheck['ticket']} · {label} · {when}",
@@ -943,7 +943,7 @@ def other_inbox_lines(result, url):
             continue
         if kind == "ask_recheck":
             recheck = item.get("recheck") or {}
-            if recheck.get("kind") in ("feedback", "conflict", "release", "goal_answer"):
+            if recheck.get("kind") in ("feedback", "conflict", "release", "goal_answer", "team_answer"):
                 if recheck["cue_key"] != ask.get("cue_key"):
                     lines.extend(f"  {line}" for line in recheck_lines(recheck))
                 continue

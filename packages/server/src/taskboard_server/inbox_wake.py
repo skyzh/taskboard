@@ -45,7 +45,7 @@ def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wa
                                          sender_order=sender_order, ready_order_at=ready_order_at,
                                          legacy_ready_order=legacy_ready_order)
     items = [InboxWakeItem("ask_recheck", ask["ticket"], ask["cue_key"],
-                           source_event=ask["request_id"] if ask["kind"] in ("conflict", "release", "goal_answer") else None)
+                           source_event=ask["request_id"] if ask["kind"] in ("conflict", "release", "goal_answer", "team_answer") else None)
              for ask in asks]
     reported_runs = set()
     for work in works:
@@ -89,6 +89,8 @@ def _reference(item, project, board_url):
         label += " (Waiting review due)"
     if item.kind == "ask_recheck" and item.key.startswith("release:") and board_url:
         label += f" ([Release update]({board_url.rstrip('/')}/activity/events/{item.source_event}))"
+    if item.kind == "ask_recheck" and item.key.startswith("team_answer:") and board_url:
+        label += f" ([Team Ask answered]({board_url.rstrip('/')}/activity/events/{item.source_event}))"
     if item.kind == "ask_recheck" and item.key.startswith("goal_answer:") and board_url:
         label += f" ([Goal decision answered]({board_url.rstrip('/')}/activity/events/{item.source_event}))"
     if item.kind == "ask_recheck" and item.key.startswith("conflict:") and board_url:
