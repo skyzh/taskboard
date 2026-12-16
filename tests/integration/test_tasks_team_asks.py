@@ -145,6 +145,60 @@ class TeamAsksTest(service.BackendTestCase):
         self.assertEqual(next(item for item in combined["items"] if item["id"] == question["id"]), row)
         self.assertEqual([item["id"] for item in self.call(self.human, PERSONAL_REQUESTS).json["items"]], [person["id"]])
 
+    def test_filter_and_order_across_team_and_unified_history_pages(self):
+        ids = []
+        for index, (author, priority) in enumerate(((self.owner, "high"), (self.agent, "normal"),
+                                                    (self.owner, "low"), (self.agent, "high"))):
+            with patch("tasks_core.timestamp", return_value=f"2030-04-01T18:0{index // 2}:00Z"):
+                key = self.action(author, "create-task", {
+                    "title": f"Format {index}", "step": "Check the sample.",
+                })["receipt"].split()[0]
+                ids.append(self.action(author, "raise-attention", {
+                    "id": key, "audience": "team", "reason": "Which format?", "priority": priority,
+                    "options": '["CSV", "JSON"]', "request_key": f"format-{index}", "selection_mode": "single",
+                })["id"])
+
+        def team(**args):
+            return self.queue(self.portal, **args)
+
+        def unified(**args):
+            return self.inbox(self.human, audience="all", **args)
+
+        signed = self.action(self.agent, "team-asks", query_string={
+            "agent": self.agent_id, "sort": "oldest", "agent_options": "true", "limit": 1,
+        })
+        self.assertEqual(signed["items"][0]["id"], ids[1])
+        self.assertEqual(len(signed["agent_options"]), 2)
+        self.queue(self.portal, sort="unsupported", status=400)
+        self.queue(self.portal, agent="", status=400)
+        self.assertEqual(self.inbox(self.human, agent_options="true")["agent_options"], [])
+        for state in ("open", "history"):
+            for fetch in (team, unified):
+                empty = fetch(state=state, agent=self.other_id, agent_options="true")
+                self.assertEqual((empty["items"], empty["actionable_count"]), ([], 0))
+                self.assertCountEqual([a["key"] for a in empty["agent_options"]], [self.owner_id, self.agent_id])
+                self.assertEqual([row["id"] for row in fetch(
+                    state=state, agent=self.owner_id, sort="oldest",
+                )["items"]], [ids[0], ids[2]])
+                for sort, order in (("oldest", [0, 1, 2, 3]), ("newest", [3, 2, 1, 0]), ("priority", [3, 0, 1, 2])):
+                    args = dict(state=state, agent=[self.owner_id, self.agent_id], sort=sort, limit=1)
+                    for remaining, index in enumerate(order):
+                        result = fetch(**args)
+                        row, = result["items"]
+                        self.assertEqual(result["actionable_count"], 4 - remaining)
+                        self.assertEqual(row["id"], ids[index])
+                        self.assertEqual(row["asked_at"], f"2030-04-01T18:0{index // 2}:00Z")
+                        if state == "history":
+                            self.assertEqual(row["at"], row["receipt"]["at"])
+                        args["before"] = result["next_cursor"]
+                    self.assertIsNone(args["before"])
+            if state == "open":
+                for i in reversed(range(4)):
+                    with patch("tasks_core.timestamp", return_value=f"2030-04-01T19:0{3-i}:00Z"):
+                        self.call(self.human, f"/api/v1/tasks/T-{i + 1}/requests/{ids[i]}/resolve",
+                                  method="POST", json={"choice": "CSV"})
+        self.assertEqual([row["id"] for row in team(state="history")["items"]], ids)
+
     def test_signed_authoring_preserves_scope_and_retry_identity(self):
         with closing(self.board.connect()) as db, write(db):
             projects.register(db, "T", "Taskboard", self.human_id)
@@ -226,13 +280,15 @@ class TeamAsksTest(service.BackendTestCase):
         restricted = self.ticket("Restricted sample", "LAB")
         draft = {"kind": "attention", "audience": "team", "reason": "Which format?",
                  "options": ["CSV", "JSON"], "selection_mode": "single", "request_key": "sample-format"}
+        self.assertEqual(self.queue(self.portal, agent_options="true")["agent_options"], [])
         public_id = self.send(public, draft)["id"]
         signed_draft = {key: value for key, value in draft.items() if key not in {"kind", "options"}}
         signed_draft.update(id=restricted, options='["CSV", "JSON"]')
         self.action(self.agent, "raise-attention", signed_draft, status=404)
         restricted_id = self.action(self.owner, "raise-attention", signed_draft)["id"]
         self.assertEqual(self.portal.get(service.BASE + TEAM_QUEUE, base_url=service.ORIGIN).status_code, 403)
-        public_feed = self.queue(self.portal, scope="all", state="open")
+        public_feed = self.queue(self.portal, scope="all", state="open", agent_options="true")
+        self.assertEqual([a["key"] for a in public_feed["agent_options"]], [self.owner_id])
         self.assertEqual(public_feed["actionable_count"], 1)
         self.assertEqual([row["id"] for row in public_feed["items"]], [public_id])
         self.assertEqual(self.queue(self.other, scope="all", state="open")["actionable_count"], 2)

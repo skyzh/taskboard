@@ -6,6 +6,8 @@ import json
 import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_projects as projects
+import tasks_profiles as profiles
+from .request_fields import RequestError
 from tasks_queries import (
     ATTENTION_DUE, ATTENTION_SELECT, FYI_EVENTS, PACIFIC, REMINDER_DEFERRED, TASK_REFERENCE,
     pacific_day, reminder_due, team_ask_scope,
@@ -31,7 +33,21 @@ PRIORITY_RANK_SQL = (
 )
 
 
-def priority_ordered(state, category):
+def list_filters(data):
+    sort = data.get("sort")
+    if sort not in (None, "priority", "newest", "oldest"):
+        raise RequestError("Choose priority, newest or oldest for Inbox order.")
+    agents = ()
+    if "agent" in data:
+        agents = data.getlist("agent") if hasattr(data, "getlist") else [data["agent"]]
+    if any(not isinstance(key, str) or not key.strip() for key in agents):
+        raise RequestError("Choose an agent or omit the agent filter.")
+    return dict(sort=sort, agents=tuple(dict.fromkeys(agents)), agent_options=data.get("agent_options") == "true")
+
+
+def priority_ordered(state, category, sort=None):
+    if sort is not None:
+        return sort == "priority"
     return state in ("active", "open") and category in (None, "question")
 
 
@@ -67,12 +83,14 @@ def watch_visible(board, recipient, event_id):
 
 
 def _candidates(board, recipient, *, state, category, project, now, before, limit, event_id, after, count,
-                track_deadline, prioritized, include_team):
+                track_deadline, prioritized, include_team, agents, sort, agent_options):
     current, bindings = board.current_visible_tasks()
     scope, scope_args = board.project_visibility()
     if state == "history":
-        decisions = """
-            SELECT answer.at, 'decision', original.id, original.task_id, 'question', NULL, answer.at, NULL, NULL
+        decisions = f"""
+            SELECT answer.at, 'decision', original.id, original.task_id, 'question', NULL, answer.at,
+                   json_extract(original.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
+                   original.actor, original.at
             FROM visible JOIN events AS original ON original.task_id = visible.id
             JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
               AND answer.id > original.id AND json_extract(answer.context, '$.request_event_id') = original.id
@@ -83,23 +101,27 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         request_at = "COALESCE(request.handled_at, request.canceled_at)"
         watched = """
             SELECT receipt.acknowledged_at, 'watched', events.id, visible.id, 'watched', NULL, receipt.acknowledged_at,
-                   NULL, NULL
+                   NULL, NULL, events.actor, events.at
             FROM watched_fyi_receipts AS receipt JOIN events ON events.id = receipt.event_id
             JOIN visible ON visible.id = events.task_id WHERE receipt.recipient = ?
         """
     else:
         decisions = f"""
             SELECT current.at, 'decision', current.event_id, current.id, 'question', reminder.remind_on, NULL,
-                   json_extract(current.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority
+                   json_extract(current.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
+                   original.actor, current.at
             FROM current JOIN visible ON visible.id = current.id
+            JOIN events AS original ON original.id = current.event_id
             LEFT JOIN decision_reminders AS reminder ON reminder.request_event_id = current.event_id
             WHERE current.state = 'human_review' AND current.waiting_on = ?
         """
         requests = "request.handled_at IS NULL AND request.canceled_at IS NULL"
         request_at = "request.raised_at"
         watched = f"""
-            SELECT watched.at, 'watched', watched.id, visible.id, 'watched', reminder.remind_on, NULL, NULL, NULL
+            SELECT watched.at, 'watched', watched.id, visible.id, 'watched', reminder.remind_on, NULL, NULL, NULL,
+                   original.actor, watched.at
             FROM ({FYI_EVENTS}) AS watched JOIN visible ON visible.id = watched.task_id
+            JOIN events AS original ON original.id = watched.id
             LEFT JOIN watched_fyi_receipts AS receipt ON receipt.recipient = ? AND receipt.event_id = watched.id
             LEFT JOIN watched_notification_deferrals AS reminder
               ON reminder.recipient = ? AND reminder.event_id = watched.id
@@ -117,10 +139,25 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
     if state in ("open", "deferred"):
         filters.append(REMINDER_DEFERRED if state == "deferred" else ATTENTION_DUE)
         args.extend((pacific_day(now), now))
+    state_filters = len(filters)
+    state_args = len(args)
     if category:
         filters.append("category = ?")
         args.append(category)
-    order = ("priority_rank", "at", "source", "id") if prioritized else ("at", "source", "id")
+    # Options cover the whole visible selection, even on an empty filtered page.
+    option_where = " AND ".join([*filters, "sender IS NOT NULL"])
+    option_args = tuple(args)
+    if agents:
+        filters.append("sender IN (" + ", ".join("?" for _ in agents) + ")")
+        args.extend(agents)
+    deadline_filters = filters[state_filters:]
+    deadline_values = args[state_args:]
+    order = ("asked_at" if sort else "at", "source", "id")
+    if prioritized:
+        order = ("priority_rank", *order)
+    ascending = sort == "oldest"
+    direction = "ASC" if ascending else "DESC"
+    comparison = ">" if ascending else "<"
     order_fields = ", ".join(order)
     if before:
         at, source, number, *priority = before
@@ -131,7 +168,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
             # The same ticket may have changed rank since its cursor was saved.
             filters.append("NOT (source = ? AND id = ?)")
             args.extend((source, number, PRIORITY_RANKS[saved_priority]))
-        filters.append(f"({order_fields}) < ({', '.join('?' for _ in order)})")
+        filters.append(f"({order_fields}) {comparison} ({', '.join('?' for _ in order)})")
         args.extend((at, source, number))
     where = "WHERE " + " AND ".join(filters) if filters else ""
     selection = ""
@@ -144,13 +181,13 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         anchor_order = ", ".join(f"anchor.{field}" for field in order)
         selection = f"""WHERE NOT EXISTS (
             SELECT 1 FROM eligible AS anchor WHERE anchor.source = ? AND anchor.id = ?
-            AND ({row_order}) >= ({anchor_order})
+            AND ({row_order}) {"<=" if ascending else ">="} ({anchor_order})
         )"""
         selection_args.extend(after)
-    sort = ", ".join(f"{field} DESC" for field in order)
+    ordering = ", ".join(f"{field} {direction}" for field in order)
     ordered = f"""
         SELECT *{", COUNT(*) OVER () AS actionable_count" if count else ""}
-        FROM eligible {selection} ORDER BY {sort} LIMIT ?
+        FROM eligible {selection} ORDER BY {ordering} LIMIT ?
     """
     deadline_args = ()
     if track_deadline:
@@ -163,9 +200,8 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
                 AS next_pacific_day"""
             date_projection = ", deadline.next_pacific_day"
             deadline_args += (pacific_day(now),)
-        deadline_filter = "WHERE category = ?" if category else ""
-        if category:
-            deadline_args += (category,)
+        deadline_filter = "WHERE " + " AND ".join(deadline_filters) if deadline_filters else ""
+        deadline_args += tuple(deadline_values)
         ordered = f"""
             SELECT selected.*, deadline.next_timed_at{date_projection}
             FROM (
@@ -174,26 +210,41 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
                 FROM candidates {deadline_filter}
             ) AS deadline
             LEFT JOIN ({ordered}) AS selected ON TRUE
-            ORDER BY {', '.join(f'selected.{field} DESC' for field in order)}
+            ORDER BY {', '.join(f'selected.{field} {direction}' for field in order)}
         """
-    return board.db.execute(f"""
+    candidates = f"""
         WITH current AS ({current}),
         visible AS (SELECT id, priority, project_prefix FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
-        candidates (at, source, id, task_id, category, remind_on, receipt_at, ask_priority, ticket_priority) AS (
+        candidates (at, source, id, task_id, category, remind_on, receipt_at,
+                    ask_priority, ticket_priority, sender, asked_at) AS (
             {decisions}
             UNION ALL
             SELECT {request_at}, 'request', request.id, visible.id,
                    CASE WHEN request.intent = 'fyi' THEN 'fyi' ELSE 'question' END,
                    request.remind_on, COALESCE(request.handled_at, request.canceled_at),
-                   json_extract(request.question, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority
+                   json_extract(request.question, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
+                   request.sender, request.raised_at
             FROM attention_requests AS request JOIN visible ON visible.id = request.task_id
             WHERE {audience} AND ({requests})
             UNION ALL {watched}
-        ),
+        )
+    """
+    base = (*bindings, project, project, *scope_args)
+    options = []
+    if agent_options:
+        keys = [row["sender"] for row in board.db.execute(
+            f"{candidates} SELECT DISTINCT sender FROM candidates WHERE {option_where} ORDER BY sender",
+            (*base, *option_args),
+        )]
+        people = profiles.visible_by_keys(board.db, keys, board.base)
+        options = [{"key": key, "profile": people.get(key)} for key in keys if key]
+    rows = board.db.execute(f"""
+        {candidates},
         ordered_candidates AS (SELECT *{f', {PRIORITY_RANK_SQL} AS priority_rank' if prioritized else ''} FROM candidates),
         eligible AS (SELECT * FROM ordered_candidates {where})
         {ordered}
-    """, (*bindings, project, project, *scope_args, *args, *deadline_args, *selection_args, limit + 1)).fetchall()
+    """, (*base, *args, *deadline_args, *selection_args, limit + 1)).fetchall()
+    return rows, options
 
 
 def _payloads(board, rows, state, answer_projection):
@@ -224,15 +275,19 @@ def _payloads(board, rows, state, answer_projection):
 
 
 def listing(board, recipient, *, state, category, project, now, before, limit, answer_projection,
-            event_id=None, after=None, count=False, track_deadline=False, include_team=False):
+            event_id=None, after=None, count=False, track_deadline=False, include_team=False,
+            agents=(), sort=None, agent_options=False):
     # The first active page already reports the deadline for the entire list.
     # A later page may be read after that deadline and must not replace it.
     if state == "active" and before is not None:
         track_deadline = False
-    prioritized = priority_ordered(state, category)
-    candidates = _candidates(board, recipient, state=state, category=category, project=project,
-                             now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
-                             track_deadline=track_deadline, prioritized=prioritized, include_team=include_team)
+    prioritized = priority_ordered(state, category, sort)
+    candidates, options = _candidates(
+        board, recipient, state=state, category=category, project=project,
+        now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
+        track_deadline=track_deadline, prioritized=prioritized, include_team=include_team,
+        agents=agents, sort=sort, agent_options=agent_options,
+    )
     deadlines = []
     if track_deadline:
         first = candidates[0]
@@ -273,7 +328,7 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
             date = row["remind_on"]
             row_state = "deferred" if date is not None and not reminder_due(date, clock) else "open"
         priority_fields = {}
-        if row["category"] == "question" and state != "history":
+        if row["category"] == "question" and (state != "history" or sort):
             priority_fields = {
                 "priority": row["ask_priority"],
                 "effective_priority": row["ask_priority"] or row["ticket_priority"],
@@ -282,15 +337,18 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
             "key": f"{source}:{number}", "id": number, "type": row["category"], "kind": source,
             "state": row_state, "at": row["at"], "remind_on": row["remind_on"], "item": item, "receipt": receipt,
             **({"audience": "team"} if item.get("audience") == "team" else {}),
+            **({"asked_at": row["asked_at"]} if sort else {}),
             **priority_fields,
         })
     cursor = None
     if len(candidates) > limit:
-        position = [rows[-1][field] for field in ("at", "source", "id")]
+        position = [rows[-1][field] for field in ("asked_at" if sort else "at", "source", "id")]
         if prioritized:
             position.append(items[-1].get("effective_priority", ledger.DEFAULT_PRIORITY))
         cursor = json.dumps(position)
     page = {"items": items, "next_cursor": cursor}
+    if agent_options:
+        page["agent_options"] = options
     if deadlines:
         page["deferral_refresh_ms"] = round(1000 * (
             min(deadlines) - ledger.parse_eta(now)).total_seconds())

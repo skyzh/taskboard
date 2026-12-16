@@ -7748,12 +7748,16 @@ def create_app(
         if state not in ("open", "history"):
             raise RequestError("Choose open Team asks or Team ask history.")
         project = project_scope(data, use_default=False)
-        before = ordered_feed_cursor(data, ("request",), "Team asks", priorities=ledger.PRIORITIES if state == "open" else ())
+        filters = unified_inbox.list_filters(data)
+        prioritized = unified_inbox.priority_ordered(state, "question", filters["sort"])
+        before = ordered_feed_cursor(data, ("request",), "Team asks",
+                                     priorities=ledger.PRIORITIES if prioritized else ())
         limit = integer(data.get("limit", 20), "limit", maximum=100)
         with tasks_storage.read(db()) as connection:
             return unified_inbox.listing(
                 query(connection), None, state=state, category="question", project=project, now=ledger.timestamp(),
                 before=before, limit=limit, answer_projection=None, count=data.get("count") == "true", include_team=True,
+                **filters,
             )
 
     @app.get("/api/v1/notifications/team-asks")
@@ -7775,7 +7779,9 @@ def create_app(
             if state not in (*unified_inbox.STATES, "active") or category not in (None, *unified_inbox.TYPES):
                 raise RequestError("Choose an Inbox type and an active, open, deferred, or history view.")
             project = project_scope(request.args, use_default=False)
-            priorities = ledger.PRIORITIES if unified_inbox.priority_ordered(state, category) else ()
+            filters = unified_inbox.list_filters(request.args)
+            prioritized = unified_inbox.priority_ordered(state, category, filters["sort"])
+            priorities = ledger.PRIORITIES if prioritized else ()
             before = ordered_feed_cursor(request.args, unified_inbox.SOURCES, "the unified inbox",
                                          priorities=priorities)
             event_id = integer(request.args["event_id"], "event_id") if "event_id" in request.args else None
@@ -7799,7 +7805,7 @@ def create_app(
                             board, actor["ledger_key"], state=selected_state, category=category, project=project,
                             now=now, before=before, limit=limit, answer_projection=projection,
                             event_id=event_id, after=after, count=count or after is not None,
-                            include_team=audience == "all",
+                            include_team=audience == "all", **filters,
                             track_deadline=(request.args.get("track_deadline") == "true"
                                             and state != "history" and event_id is None and after is None),
                         )
