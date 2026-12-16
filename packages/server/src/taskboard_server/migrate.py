@@ -922,7 +922,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         width = 0 if new else checklist.layout(connection, allow_legacy=explicit_upgrade and apply)
         runs = 0 if new else worker_runs.layout(connection, allow_legacy=explicit_upgrade and apply)
         notification_preferences.require(connection)
-        if not initialized:
+        if not initialized and not (current is None and rollout_storage.standalone_cli(connection)):
             rollout_storage.require(connection)
         bootstrap_writer(connection, initialize=prepare is not None)
         legacy = current not in WAIT_LINK_REVISIONS

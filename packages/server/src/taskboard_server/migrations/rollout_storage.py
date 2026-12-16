@@ -1,5 +1,8 @@
 """Verify existing rollout storage before preparation can recreate a lost table."""
 
+from sqlalchemy import inspect
+
+from tasks_storage import SCHEMA_REVISION_TABLE
 from taskboard_server.migrations.checklist import tokens
 from tasks_rollouts import SCHEMA
 
@@ -8,6 +11,16 @@ INVALID = (
     "Missing or incompatible ticket_rollouts. Restore a verified backup. "
     "For pre-rollout ledgers, verify provenance and absence of rollout evidence before separate legacy adoption."
 )
+
+
+def standalone_cli(connection):
+    """Standalone CLI seeds lack service storage until their first service preparation."""
+    if connection.dialect.name != "sqlite":
+        return False
+    tables = set(inspect(connection).get_table_names())
+    return {"board_settings", "tasks", "events", "task_steps", "merge_candidates"} <= tables and tables.isdisjoint({
+        SCHEMA_REVISION_TABLE, "attention_requests", "ticket_rollouts", "agent_api_usage", "board_principals",
+    })
 
 
 def require_sqlite(db):
