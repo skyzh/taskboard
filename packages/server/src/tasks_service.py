@@ -566,6 +566,12 @@ def preview_snapshot(source, directory):
                 "PRAGMA foreign_key_check"
             ).fetchone():
                 raise ValueError("The local preview snapshot failed SQLite validation.")
+            # A standalone CLI ledger has never installed service tables.
+            # Bootstrap only its disposable preview, never the source ledger.
+            if not any(tasks_storage.has_table(copy, table) for table in (
+                tasks_storage.SCHEMA_REVISION_TABLE, "attention_requests", "ticket_rollouts",
+            )):
+                copy.execute(rollouts.SCHEMA)
     return snapshot
 
 

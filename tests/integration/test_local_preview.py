@@ -51,6 +51,14 @@ class LocalPreviewTest(unittest.TestCase):
                         self.assertEqual(list(source.iterdump()), before)
                     self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def test_service_preview_does_not_recreate_missing_rollouts(self):
+        writer = self.seed(historical=False)
+        writer.execute("DROP TABLE ticket_rollouts")
+        writer.commit()
+        with self.assertRaisesRegex(ValueError, "ticket_rollouts"):
+            self.preview()
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
     def test_committed_wal_visible_and_concurrent_commit_excluded(self):
         writer = self.seed()
         writer.execute("PRAGMA journal_mode=WAL")
