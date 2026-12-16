@@ -74,15 +74,26 @@ function EditRevision({ current, path, project, onSaved, onConflict, onCancel })
   </form>
 }
 
-export default function ProjectPostboard({ owner, project, revision }) {
+export default function ProjectPostboard({ owner, project: scope, revision, prefixes, names }) {
+  const [selected, setSelected] = useState(null)
+  const project = prefixes ? (prefixes.includes(selected) ? selected : prefixes[0]) : scope
   const path = `/projects/${encodeURIComponent(project)}/postboards/${encodeURIComponent(owner)}`
   const resource = useResource(path, revision)
   const board = resource.data
-  const [draft, setDraft] = useState(null)
+  const [editor, setDraft] = useState(null)
+  const draft = editor?.path === path ? editor : null
   const [localRevision, setLocalRevision] = useState(0)
 
   return <section className="feed-section" aria-labelledby="postboard-title">
     <h2 id="postboard-title" tabIndex={-1}>Postboard</h2>
+    {prefixes && <label className="postboard-project">Postboard project
+      <select value={project} disabled={Boolean(draft && board?.can_edit)}
+        onChange={event => setSelected(event.target.value)}>
+        {prefixes.map(prefix => <option key={prefix} value={prefix}>
+          {names.get(prefix) ? `${prefix} · ${names.get(prefix)}` : prefix}
+        </option>)}
+      </select>
+    </label>}
     <ResourceStatus resource={resource} label="postboard" />
     {board && <>
       {board.current ? <>
@@ -95,10 +106,10 @@ export default function ProjectPostboard({ owner, project, revision }) {
           setLocalRevision(value => value + 1)
           resource.retry()
         }} />}
-      {!draft && board.can_edit && <button type="button" onClick={() => setDraft({ current: board.current })}>
+      {!draft && board.can_edit && <button type="button" onClick={() => setDraft({ path, current: board.current })}>
         {board.current ? 'Edit postboard' : 'Write postboard'}
       </button>}
-      {board.current && <RevisionHistory path={path} revision={`${revision}:${localRevision}`} />}
+      {board.current && <RevisionHistory key={path} path={path} revision={`${revision}:${localRevision}`} />}
     </>}
   </section>
 }

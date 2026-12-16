@@ -762,6 +762,27 @@ test('agent report headings follow its section links and retain a directly linke
   assert.deepEqual(Array.from(markup.matchAll(/<h2 id="([^"]+)" tabindex="-1">/g), ([, id]) => id), links)
 })
 
+test('agent Postboard offers only eligible projects in All projects and no selector in one project', () => {
+  const data = {
+    profile: { kind: 'agent', name: 'Avery' }, pending_reports: [], projects: ['T', 'LAB', 'OLD'],
+    postboard_projects: ['LAB', 'T'], postboard_available: true,
+  }
+  const render = allProjects => renderToStaticMarkup(React.createElement(AssigneePage, {
+    owner: 'Avery', project: 'T', allProjects, profileResource: { data },
+    projects: data.projects.map(prefix => ({ prefix, title: prefix + ' team' })),
+    reportSections: assigneeReportSections(data, { allProjects }).filter(item => item.id === 'postboard-title'),
+  }))
+  const combined = render(true)
+  assert.match(combined, /Postboard project/)
+  assert.match(combined, /LAB · LAB team/)
+  assert.match(combined, /T · T team/)
+  assert.doesNotMatch(combined, /OLD team/)
+  assert.match(render(false), /id="postboard-title"/)
+  assert.doesNotMatch(render(false), /Postboard project/)
+  data.postboard_projects = []
+  assert.doesNotMatch(render(true), /id="postboard-title"/)
+})
+
 test('agent detail links to Done and Closed independently for the same assignee and project scope', () => {
   const owner = 'Avery'
   const data = {

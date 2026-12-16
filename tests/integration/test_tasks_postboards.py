@@ -99,14 +99,18 @@ def replay_postboards(test, board, app):
     public_overview = call(anonymous, "/api/v1/assignee", query_string={"owner": owner_id, "scope": "all"}).json
     test.assertEqual(public_overview["projects"], ["T"])
     test.assertFalse(public_overview["postboard_available"])
+    test.assertEqual(public_overview["postboard_projects"], ["T"])
     all_projects_profile = call(owner, "/api/v1/assignee", query_string={"owner": owner_id, "scope": "all"}).json
     test.assertFalse(all_projects_profile["postboard_available"])
+    test.assertCountEqual(all_projects_profile["postboard_projects"], ["LAB", "T"])
     call(manager, "/api/v1/projects/LAB/ring1", method="PUT", json={"principal": outsider_id, "allowed": False})
     call(outsider, path, status=404)
     call(outsider, history, status=404)
     call(manager, "/api/v1/projects/LAB/ring1", method="PUT", json={"principal": owner_id, "allowed": False})
     call(owner, path, status=404)
     call(manager, path, status=404)
+    overview = call(manager, "/api/v1/assignee", query_string={"owner": owner_id, "scope": "all"}).json
+    test.assertEqual(overview["postboard_projects"], ["T"])
     return {"manager": manager_id, "owner": owner_id, "first": first, "second": second}
 
 

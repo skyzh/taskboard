@@ -9565,6 +9565,19 @@ def create_app(
                     and tasks_storage.has_table(connection, "dri_postboards")
                     and project in info["projects"]
                 )
+                if project is None:
+                    # Goal-only and historical projects need not have a readable postboard.
+                    info["postboard_projects"] = []
+                    if (info["projects"] and (info.get("profile") or {}).get("kind") == "agent"
+                            and not owner.startswith("watcher:") and profiles.get(connection, owner)
+                            and tasks_storage.has_table(connection, "dri_postboards")):
+                        visible, bindings = ring1.visibility(connection, "projects.prefix", owner)
+                        marks = ", ".join("?" for _ in info["projects"])
+                        info["postboard_projects"] = [row["prefix"] for row in connection.execute(
+                            f"""SELECT prefix FROM projects WHERE prefix IN ({marks}) AND {visible}
+                                AND {projects.active_sql("projects.prefix")} ORDER BY title, prefix""",
+                            (*info["projects"], *bindings),
+                        )]
                 watch_projects = info["projects"] if project is None else (project,)
                 if actor and any(board.watchable_assignee(owner, prefix) for prefix in watch_projects):
                     info["watching"] = watches.watches_assignee(connection, actor["ledger_key"], owner)
