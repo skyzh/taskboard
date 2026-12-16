@@ -424,6 +424,22 @@ returns 404 when the request is closed, belongs to a different sender, or
 does not match the ticket. The recipient manages their preferences in their
 own signed session.
 
+### Project Highlights
+
+Read `GET /api/v1/projects/T/highlights` for the project, integer revision,
+editable flag and ordered blocks. An empty board starts at revision 0. A signed
+person can PUT the revision and blocks to the same active project. A 409
+requires reloading before saving. Cancel by discarding local edits.
+
+Each block has a unique string `id`, a `type` and a numeric `width` of 1, 2 or 3.
+Use up to 100 blocks. Supply `text` for title or text blocks (200 or 4000
+characters), `dri` for intro or recent, and `ticket` for a project-qualified
+ticket or goal. Work and goals blocks accept an optional `dri` or `dri_group`
+for team or direct reports. Read current content through the project’s scoped
+APIs. A removed target returns only the ID, type, width and `unavailable: true`.
+Send that placeholder back to keep the reference, or omit it to delete the
+block. Each viewer chooses whether to show Highlights separately.
+
 ### Read shared asks
 
 Signed viewers can read Questions and Decisions from tickets they can already
