@@ -1,39 +1,38 @@
 import React, { useState } from 'react'
 import { queryPath, request, useResource } from './data.js'
-import { projectFilters, projectTitle } from './projectScope.js'
+import { projectFilters } from './projectScope.js'
 import { profileName, ResourceStatus } from './shared.jsx'
 
 export function useReportingLines(project, revision, enabled = true) {
   return useResource(enabled ? queryPath('/reporting-lines', projectFilters(project)) : null, revision)
 }
 
-export function ReportingLines({ projects, selected, revision, onChange }) {
-  const project = projects?.some(item => item.prefix === selected) ? selected : ''
-  const resource = useReportingLines(project, revision, Boolean(project))
+export function ReportingLines({ revision }) {
+  const resource = useReportingLines(undefined, revision)
   return <section className="panel settings-panel reporting-lines" aria-labelledby="reporting-title">
     <h2 id="reporting-title">Reporting lines</h2>
-    <p>Choose who each agent reports to. This changes direct-report groups without changing ticket owners or permissions.</p>
-    <label>Project<select value={project} onChange={event => onChange(event.target.value)}>
-      <option value="">Choose a project</option>
-      {projects?.map(({ prefix }) => <option key={prefix} value={prefix}>{projectTitle(projects, prefix)} ({prefix})</option>)}
-    </select></label>
-    {project && <ResourceStatus resource={resource} label="reporting lines" />}
-    {project && resource.data && !resource.error && (resource.data.editable_projects?.includes(project)
-      ? <LineEditor key={project} project={project} rows={resource.data.items.filter(row => row.project === project)}
-          refresh={resource.retry} />
-      : <p>You can’t edit reporting lines in this project.</p>)}
+    <p>Each agent reports to one person across all projects. Changes update direct-report groups without changing ticket owners or permissions.</p>
+    <ResourceStatus resource={resource} label="reporting lines" />
+    {resource.data && !resource.error && (resource.data.editable
+      ? <LineEditor memberships={resource.data.items} refresh={resource.retry} />
+      : <p>You can’t edit reporting lines.</p>)}
   </section>
 }
 
-function LineEditor({ project, rows, refresh }) {
+function LineEditor({ memberships, refresh }) {
+  // A project can hide a manager visible in another membership.
+  const people = new Map()
+  for (const row of memberships) {
+    if (!people.has(row.key) || row.reports_to) people.set(row.key, row)
+  }
+  const rows = [...people.values()]
   const [agent, setAgent] = useState('')
   const [parent, setParent] = useState(null)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
   const agents = rows.filter(row => row.kind !== 'human')
   const current = agents.find(row => row.key === agent) || agents[0]
-  if (!current) return <p>No agents in this project.</p>
-  const legacy = agents.find(row => row.key === current.reports_to)
+  if (!current) return <p>No agents available.</p>
   const value = parent ?? current.reports_to ?? ''
   function option(row) {
     return <option key={row.key} value={row.key}>{profileName(row.key, row.profile)}{row.kind === 'team_dri' ? ' · Team DRI' : ''}</option>
@@ -43,9 +42,10 @@ function LineEditor({ project, rows, refresh }) {
     setPending(true)
     setNotice('')
     try {
-      await request('/projects/' + encodeURIComponent(project) + '/reporting-lines', {
+      await request('/reporting-lines', {
         method: 'PUT', body: { agent: current.key, reports_to: value || null },
       })
+      setParent(null)
       refresh()
       setNotice('Reporting line saved.')
     } catch (error) {
@@ -65,7 +65,6 @@ function LineEditor({ project, rows, refresh }) {
       setNotice('')
     }}>
       <option value="">Unassigned</option>
-      {legacy && <option value={legacy.key} disabled>{profileName(legacy.key, legacy.profile)} · Previous manager</option>}
       {rows.filter(row => row.kind === 'human').map(option)}
     </select></label>
     <button type="submit" disabled={pending || value === (current.reports_to || '')}>Save reporting line</button>
