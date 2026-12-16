@@ -1024,7 +1024,7 @@ test('Reports puts personal, team and other-project requests under one toggle', 
     fixture.state = [null, {}, true]
     const mixed = render([personal], true, 3)
     assert.equal(mixed.match(/aria-expanded=/g).length, 1)
-    assert.match(mixed, /id="report-requests-body".*Needs you · 1.*Review the plan.*Team asks · 9.*audience=team.*Pick a date.*3 requests in other projects/)
+    assert.match(mixed, /id="report-requests-body".*Needs you · 1.*Review the plan.*Team asks · 9.*audience=team.*Pick a date.*3 requests in other projects.*href="#inbox\?project=T">View all in Inbox/)
     assert.doesNotMatch(render([personal], false), /Team asks|Pick a date/)
     assert.match(render([], true), /report-requests-body.*Team asks · 9/)
     fixture.pages[path] = { error: { status: 503, message: 'Offline' } }
@@ -1055,12 +1055,14 @@ test('Reports previews Needs you before the signed other-project notice', () => 
     const last = { ...request, id: 'request:3', detail: 'Confirm the totals' }
     const both = render({ items: [decision, request, last], count: 1, nextCursor: 'next' })
     assert.match(both, /decision-request=14.*Which format.*Check the outline.*Confirm the totals/)
-    assert.match(both, /Needs you · 3.*href="#inbox\?project=T">View all in Inbox/)
+    assert.match(both, /Needs you · 3.*Agent · All agents.*Confirm the totals.*another project.*href="#inbox\?project=T">View all in Inbox/)
+    assert.equal(both.match(/View all in Inbox/g).length, 1)
     assert.doesNotMatch(both, /Load more items that need you/)
     assert.match(both, /attention-request=2&amp;decision-scope=T/)
     assert.match(both, /Check the outline.*You have 1 request in another project\./)
     const elsewhereOnly = render({ count: 2 })
     assert.match(elsewhereOnly, /You have 2 requests in other projects\./)
+    assert.doesNotMatch(elsewhereOnly, /View all in Inbox/)
     assert.match(elsewhereOnly, /href="#reports-all"[^>]*>All projects/)
     assert.match(elsewhereOnly, /href="#inbox\?scope=all"[^>]*>Inbox/)
     assert.match(section.exec(elsewhereOnly)[1], notice)
@@ -5893,6 +5895,7 @@ test('Needs you counts tagged requests independently on one ticket and keeps the
     return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T', previewLimit: 10 }))
   }
   const tagged = render('size:s')
+  assert.match(tagged, /Short update.*href="#inbox\?agent=Avery&amp;sort=oldest&amp;tag=size%3As&amp;project=T">View all in Inbox/)
   assert.match(tagged, /Needs you · 2.*Tag · size:s.*All tags.*Sort · Oldest asked/)
   assert.match(tagged, /inbox-tag=size%3As.*Quick check.*class="request-tag">size:s.*class="request-tag">beta.*Short update/)
   assert.doesNotMatch(tagged, /Read the proposal|No tag/)

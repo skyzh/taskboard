@@ -500,11 +500,11 @@ function RequestBox({ summary, children }) {
   </section>
 }
 
-function RequestList({ id, heading, title, count, inbox, status, children }) {
+function RequestList({ id, heading, title, count, headingEnd, status, children }) {
   return <>
-    <div className="request-brief-heading">
+    <div className="request-list-heading">
       <h3 id={id} ref={heading} tabIndex={-1}>{title} · {count}</h3>
-      <BoardLink href={inbox}>View all in Inbox</BoardLink>
+      {headingEnd}
     </div>
     {status}
     <ul role="list">{children}</ul>
@@ -529,8 +529,7 @@ function RequestRow({ href, title, ticket, kind, choices, priority, tags, reques
 
 function PersonalRequests({ previewLimit = defaultPreviewLimit, rows, controls, selection, heading, project }) {
   return <section aria-labelledby="report-question-title">
-    <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} status={controls}
-      inbox={projectHref(queryPath('#inbox', selection), project || 'all')}>
+    <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} headingEnd={controls}>
       {rows.slice(0, previewLimit).map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
         title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
         choices={item.has_choices} priority={item.effective_priority} tags={item.tags}
@@ -569,6 +568,9 @@ export function ReportRequests({ previewLimit = defaultPreviewLimit, page, proje
           onChange={(key, value) => setTeamFilters({ ...teamFilters, [key]: value })} returnFocus={assigneeControl || focus} />}
       </div>
       <OtherProjectRequests count={elsewhere} />
+      {items?.length > 0 && <div className="request-brief-footer">
+        <BoardLink href={projectHref(queryPath('#inbox', personal.selection), project || 'all')}>View all in Inbox</BoardLink>
+      </div>}
     </RequestBox>}
   </div>
 }
@@ -695,7 +697,7 @@ function TeamAsksSection({ page, project, lines, filters, keepFilters, onChange,
   return <TeamAsksPanel hidden={!showList && !failure} returnFocus={returnFocus}>
     {showList ? <RequestList id="reports-team-asks-title" heading={heading} title="Team asks"
       count={page.data ? page.data.actionable_count ?? items.length : '…'}
-      inbox={projectHref(inbox, project || 'all')}
+      headingEnd={<BoardLink href={projectHref(inbox, project || 'all')}>View all in Inbox</BoardLink>}
       status={<>
         <RequestFilters compact lines={lines} sources={page.data?.agent_options || []}
           tags={page.data?.tag_options} {...filters} onChange={onChange} />
