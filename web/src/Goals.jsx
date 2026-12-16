@@ -467,8 +467,9 @@ export default function Goals({ allLabel, query, health, project, projects, goal
   const listElement = useRef(null)
   const listHeading = useRef(null)
   const returnFocus = useRef(null)
-  const lines = useReportingLines(project, revision, !selected || Boolean(groupValue(agent)))
   const group = groupValue(agent)
+  const lines = useReportingLines(project, revision, !selected || Boolean(group))
+  const awaitingGroup = Boolean(group && !lines.data)
   const matches = goal => matchesDri(agent, lines.data?.items, goal.owner, goal.project || goal.key?.split('-')[0] || project)
   const summaryScope = projectFilters(project)
   const watching = from === 'watching' && watchingOnly && Boolean(agent) && !group
@@ -540,13 +541,13 @@ export default function Goals({ allLabel, query, health, project, projects, goal
   const projectName = prefix => projectTitle(projects, prefix)
   const unavailable = ((legacyFallback || watching) && activity.data && selected && !evidence)
     || (agent && detail && !matches(detail))
-  const showsDetail = detail && visible && !unavailable
+  const showsDetail = !awaitingGroup && detail && visible && !unavailable
   const canonicalHref = !ticket && !page.pending && !page.error && showsDetail && detail.ticket
     ? goalTicketHref(detail.ticket, project, route) : null
   useEffect(() => {
     if (canonicalHref) navigate?.(canonicalHref, { replace: true, reveal: Boolean(activityEvent), preserveHash: true })
   }, [activityEvent, canonicalHref, navigate])
-  const showsList = !selected && list.data
+  const showsList = !awaitingGroup && !selected && list.data
   useLayoutEffect(() => {
     const previous = returnFocus.current
     if (!previous) return
@@ -563,7 +564,7 @@ export default function Goals({ allLabel, query, health, project, projects, goal
       }
       return
     }
-    if (list.pending || activity.pending) return
+    if (awaitingGroup || list.pending || activity.pending) return
     const frame = window.requestAnimationFrame(() => {
       returnFocus.current = null
       const focused = document.activeElement
@@ -578,7 +579,7 @@ export default function Goals({ allLabel, query, health, project, projects, goal
       window.scrollBy(0, link.getBoundingClientRect().top - previous.offset)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [activity.pending, list.pending, list.retry, listHref, selected])
+  }, [activity.pending, awaitingGroup, list.pending, list.retry, listHref, selected])
 
   function rememberGoal(event, record) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -617,7 +618,8 @@ export default function Goals({ allLabel, query, health, project, projects, goal
     <ResourceStatus resource={list} label="goals" />
     <ResourceStatus resource={detailRead} label="goal" />
     {!showsDetail && !(showsList && readRecent && !separateRecent) && <ResourceStatus resource={activity} label="goal activity" />}
-    {unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
+    {(group || lines.error) && <ResourceStatus resource={lines} label="reporting lines" />}
+    {!awaitingGroup && unavailable && <p className="section-message" role="status">This goal is unavailable in the selected view.</p>}
     {showsDetail && <GoalDetail key={detail.goal_id} goal={detail} projectName={projectName(detail.project)} path={path}
       revision={revision} refreshing={page.pending} onChanged={page.retry}
       activity={activity} evidence={evidence} signedIn={signedIn} backLink={backLink} activityEvent={activityEvent}

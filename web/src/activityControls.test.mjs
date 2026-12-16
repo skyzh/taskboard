@@ -5825,3 +5825,33 @@ test('direct reports stay selected in Tasks, Kanban and Inbox Next without an in
     fixture.state = []
   }
 })
+
+test('grouped Goals wait for reporting lines before deciding list and detail availability', () => {
+  const goal = { goal_id: 'G-42', ticket: 'T-42', project: 'T', owner: 'Avery', state: 'open', title: 'Review launch' }
+  const directory = '/reporting-lines?project=T'
+  fixture.state = []
+  fixture.resources = {
+    '/goals?project=T': { data: { items: [goal] } },
+    '/tasks/T-42/goal': { data: goal },
+  }
+  const render = props => renderToStaticMarkup(React.createElement(Goals, {
+    project: 'T', agent: 'group:reports:sam', ...props,
+  }))
+  try {
+    for (const props of [{}, { ticket: 'T-42' }]) {
+      fixture.resources[directory] = { pending: true }
+      const loading = render(props)
+      assert.match(loading, /Loading reporting lines/)
+      assert.doesNotMatch(loading, /No open goals|goal is unavailable|No matches in the latest/)
+      fixture.resources[directory] = { error: new Error('Service unavailable') }
+      const failed = render(props)
+      assert.match(failed, /Unable to load reporting lines.*Retry/)
+      assert.doesNotMatch(failed, /No open goals|goal is unavailable|No matches in the latest/)
+    }
+    assert.match(render({ agent: 'Avery' }), /Review launch/)
+    fixture.resources[directory] = { data: { items: [{ project: 'T', key: 'Avery', reports_to: 'sam' }] } }
+    assert.match(render({}), /Review launch/)
+  } finally {
+    fixture.resources = {}
+  }
+})

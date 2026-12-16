@@ -1,4 +1,4 @@
-import { matchesDri } from './driGroups.js'
+import { groupValue, matchesDri } from './driGroups.js'
 import { ReportingLines, useReportingLines } from './ReportingLines.jsx'
 import AgentFilter from './AgentFilter.jsx'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -818,8 +818,8 @@ function ProjectReports({ navigation, revision, project, projectNames, hideReque
             ['human', 'Human then agent'], ['latest', 'Latest activity']]} value={order} onChange={setOrder} /></div>
           <ReportingLines resource={lines} />
         </div>}
-        {lines.error && <ResourceStatus resource={lines} label="reporting lines" />}
-        {agent && !visibleEntries.length && !page.pending && !lines.pending && <p role="status">No matching reports.</p>}
+        {(lines.error || groupValue(agent)) && <ResourceStatus resource={lines} label="reporting lines" />}
+        {agent && entries.length > 0 && !visibleEntries.length && !page.pending && (!groupValue(agent) || lines.data) && <p role="status">No matching reports.</p>}
         <AssigneeReportList navigation={navigation} trimmed={team}
           entries={orderReports(visibleEntries, order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
