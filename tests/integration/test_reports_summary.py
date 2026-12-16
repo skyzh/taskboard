@@ -406,8 +406,9 @@ class ReportsSummaryTest(unittest.TestCase):
         with closing(self.board.connect()) as db:
             traced = Mock(spec=type(db), wraps=db)
             queries = BoardQueries(traced, "https://board.example/", public_reader=True)
-            for project, view in (("OPS", "active"), (None, "all"), (None, "active")):
-                with self.subTest(project=project, view=view):
+            for project, view, size in (("OPS", "active", 3), (None, "all", 3), (None, "active", 3), (None, "active", 10)):
+                with self.subTest(project=project, view=view, size=size):
+                    queries.report_preview_limit = size
                     traced.execute.reset_mock()
                     result = queries.reports(view=view, before=None, limit=1, project=project, summary=True)
                     owner, = result["items"]
@@ -415,6 +416,8 @@ class ReportsSummaryTest(unittest.TestCase):
                                if "WITH selected_owners(" in call.args[0]]
                     if project is None and view == "active" and isinstance(db, Postgres):
                         bindings, = batches
+                        *bindings, bound_size = bindings
+                        self.assertEqual(bound_size, size)
                         self.assertEqual(set(bindings[::2]), {"OPS", "T"})
                         self.assertEqual(set(bindings[1::2]), {owner["owner"]})
                         self.assertFalse(any("WITH completions AS" in call.args[0]
