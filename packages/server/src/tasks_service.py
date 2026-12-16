@@ -5641,6 +5641,7 @@ def create_app(
         watcher = current_actor(required=True)["ledger_key"] if watching else None
         return compatible_answer_read(lambda projection: query().tasks(
             state=state, states=states if len(states) > 1 else (), dri=owner,
+            dri_group=dri_group(args, project, owner),
             waiting_on=text(args, "waiting_on", optional=True, maximum=160),
             search=search, project=project, tag=tag, hide_requests=args.get("hide_requests") == "true",
             include_last_activity=args.get("include_last_activity") == "true",
@@ -7223,7 +7224,10 @@ def create_app(
                 if selected is None:
                     raise RequestError("Choose an available agent for the selected projects.", 404)
                 recipient = selected["ledger_key"]
-            page = notification_log.listing(connection, project, recipient, state, kind, before_wake=before_wake, principal=actor_key(), **page)
+            page = notification_log.listing(
+                connection, project, recipient, state, kind, before_wake=before_wake, principal=actor_key(),
+                dri_group=dri_group(request.args, project, requested), **page,
+            )
             people = profiles.visible_by_keys(connection, [row["ledger_key"] for row in agents], base)
             options = []
             for row in agents:
@@ -7757,7 +7761,7 @@ def create_app(
             return unified_inbox.listing(
                 query(connection), None, state=state, category="question", project=project, now=ledger.timestamp(),
                 before=before, limit=limit, answer_projection=None, count=data.get("count") == "true", include_team=True,
-                **filters,
+                dri_group=dri_group(data, project, data.get("agent")), **filters,
             )
 
     @app.get("/api/v1/notifications/team-asks")
@@ -7806,6 +7810,7 @@ def create_app(
                             now=now, before=before, limit=limit, answer_projection=projection,
                             event_id=event_id, after=after, count=count or after is not None,
                             include_team=audience == "all", **filters,
+                            dri_group=dri_group(request.args, project, request.args.get("agent")),
                             track_deadline=(request.args.get("track_deadline") == "true"
                                             and state != "history" and event_id is None and after is None),
                         )
@@ -9728,15 +9733,10 @@ def create_app(
             raise NotFound()
         return profile_image(row["avatar"], digest, owner=row["ledger_key"])
 
-    def assignees(data, *, requester=None):
-        paging = page_args(data)
-        term = text(data, "query", optional=True, maximum=100) or ""
-        limit = paging["limit"]
-        project = project_filter(data, use_default=True)
+    def assignee_scope(connection, project, *, attention=False):
         # Built-in watchers keep attribution but cannot pick up assigned work.
         scope = " AND board_principals.ledger_key NOT LIKE 'watcher:%'"
         subjects = []
-        connection = db()
         if project == projects.DEFAULT and project_roster is not None:
             subjects = list(projects.writer_roster(connection, project_roster))
             members = ", ".join("?" for _ in subjects)
@@ -9748,7 +9748,7 @@ def create_app(
                                           AND enrollment.project = ? AND enrollment.actions = ?)"""
                 subjects.extend((project, external_agents.TEAM_ACTIONS_VALUE))
             scope += f" AND (kind <> 'agent' OR {eligible})"
-        if member_mode == "oidc" and data.get("attention") == "true":
+        if member_mode == "oidc" and attention:
             scope += f" AND ledger_key IN ({oidc_members.ADMITTED_ACCOUNTS_SQL})"
             subjects.append(issuer)
         if external_agent_auth:
@@ -9768,6 +9768,119 @@ def create_app(
             scope += """ AND NOT EXISTS (SELECT 1 FROM project_dri_removals AS removal
                        WHERE removal.project = ? AND removal.principal = board_principals.ledger_key)"""
             subjects.append(project)
+        return scope, subjects
+
+    def reporting_directory(connection, project):
+        scope, bindings = assignee_scope(connection, project)
+        if tasks_storage.has_table(connection, "local_dris"):
+            scope += """ AND NOT EXISTS (SELECT 1 FROM local_dris AS local
+                       WHERE local.actor = board_principals.ledger_key AND local.project <> ?)"""
+            bindings.append(project)
+        rows = connection.execute(
+            f"""SELECT {profiles.FIELDS} FROM board_principals
+                WHERE kind IN ('human', 'agent'){scope} ORDER BY LOWER(name), ledger_key""", bindings,
+        )
+        return {row["ledger_key"]: profiles.public_profile(row, base) for row in rows}
+
+    def reporting_links(connection, project):
+        row = connection.execute(
+            "SELECT value FROM board_settings WHERE key = ?", (f"reporting-lines:{project}",),
+        ).fetchone()
+        return json.loads(row["value"]) if row else {}
+
+    def reporting_items(project, directory, links):
+        for key, profile in directory.items():
+            kind = "human" if profile["kind"] == "human" else profile["dri_kind"] + "_dri"
+            parent = links.get(key)
+            yield {"project": project, "key": key, "profile": profile, "kind": kind,
+                   "reports_to": parent if parent in directory else None}
+
+    def reporting_projects(actor, selected):
+        if selected:
+            return [selected]
+        return [p["prefix"] for p in project_directory(actor)["items"]]
+
+    def dri_group(data, project, individual):
+        if "dri_group" not in data:
+            return None
+        if individual is not None:
+            raise RequestError("Choose a DRI group or an individual filter.")
+        value = text(data, "dri_group", maximum=168)
+        mode, _, parent = value.partition(":")
+        if value != "team" and (mode != "reports" or not parent):
+            raise RequestError("Choose team or reports:<parent key>.")
+        result = {}
+        for prefix in reporting_projects(g.get("actor"), project):
+            require_visible_project(db(), prefix)
+            directory = reporting_directory(db(), prefix)
+            if value == "team":
+                result[prefix] = [k for k, profile in directory.items() if profile.get("dri_kind") == "team"]
+            elif parent in directory:
+                links = reporting_links(db(), prefix)
+                result[prefix] = [k for k in directory if links.get(k) == parent]
+        return result
+
+    @app.get("/api/v1/reporting-lines")
+    def reporting_lines():
+        actor = current_actor(required=not portal_reader and not local_readonly)
+        editable = actor_key() is not None and actor["kind"] == "human"
+        items, editors = [], []
+        with tasks_storage.read(db()) as connection:
+            selected = project_scope(request.args)
+            for project in reporting_projects(actor, selected):
+                require_visible_project(connection, project)
+                if editable and projects.archived_at(connection, project) is None:
+                    editors.append(project)
+                directory = reporting_directory(connection, project)
+                items.extend(reporting_items(project, directory, reporting_links(connection, project)))
+        return {"items": items, "editable_projects": editors}
+
+    @app.put("/api/v1/projects/<project>/reporting-lines")
+    def change_reporting_line(project):
+        current_actor("human", write=True, required=True)
+        if actor_key() is None:
+            raise RequestError("Sign in as a person to change reporting lines.", 403)
+        data = json_body({"agent", "reports_to"})
+        agent = text(data, "agent", maximum=160)
+        if "reports_to" not in data:
+            raise RequestError("Choose a person or team DRI, or send null to clear the reporting line.")
+        parent = None if data["reports_to"] is None else text(data, "reports_to", maximum=160)
+        with tasks_storage.write(db()) as connection:
+            project = project_filter({"project": project})
+            require_active_project(connection, project)
+            directory = reporting_directory(connection, project)
+            if agent not in directory or directory[agent]["kind"] != "agent":
+                raise RequestError("Choose an agent in this project.", 404)
+            if parent is not None and (parent not in directory or directory[parent].get("dri_kind") == "local"):
+                raise RequestError("Choose a person or team DRI in this project.", 404)
+            links = reporting_links(connection, project)
+            ancestor = parent
+            while ancestor is not None:
+                if ancestor == agent:
+                    raise RequestError("Reporting lines cannot form a loop.", 409)
+                ancestor = links.get(ancestor)
+            if links.get(agent) != parent:
+                if parent is None:
+                    del links[agent]
+                else:
+                    links[agent] = parent
+                connection.execute(
+                    """INSERT INTO board_settings (key, value) VALUES (?, ?)
+                       ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
+                    (f"reporting-lines:{project}", json.dumps(links, sort_keys=True)),
+                )
+                audit.record(connection, scope="private", actor=actor_key(), operation="set-reporting-line",
+                             record_type="project", record_id=project, at=ledger.timestamp())
+                ledger.bump_revision(connection, project)
+            return {"items": list(reporting_items(project, directory, links)), "editable_projects": [project]}
+
+    def assignees(data, *, requester=None):
+        paging = page_args(data)
+        term = text(data, "query", optional=True, maximum=100) or ""
+        limit = paging["limit"]
+        project = project_filter(data, use_default=True)
+        connection = db()
+        scope, subjects = assignee_scope(connection, project, attention=data.get("attention") == "true")
         sort = tasks_storage.principal_order(connection)
         username_match = tasks_storage.find_text(connection, "LOWER(username)", "LOWER(?)")
         name_match = tasks_storage.find_text(connection, "LOWER(name)", "LOWER(?)")

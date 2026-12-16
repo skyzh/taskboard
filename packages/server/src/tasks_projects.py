@@ -437,3 +437,16 @@ def resolve(db, value):
         return number
     label = f"{project}-{number}" if project == DEFAULT else f"Task {project}-{number}"
     raise LookupError(f"{label} does not exist.")
+
+
+def filter_dri_group(terms, args, group, project_column, principal_column):
+    """Keep each direct report paired with its project, including in combined views."""
+    if group is None:
+        return
+    clauses = []
+    for project, members in group.items():
+        if members:
+            marks = ", ".join("?" for _ in members)
+            clauses.append(f"({project_column} = ? AND {principal_column} IN ({marks}))")
+            args.extend((project, *members))
+    terms.append("(" + " OR ".join(clauses) + ")" if clauses else "FALSE")

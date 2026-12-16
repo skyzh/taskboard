@@ -437,7 +437,7 @@ def _receipt_item(row, *, include_triggers, exact_pickups):
 
 def listing(db, project, recipient, state, kind, *, before, limit, before_wake=False, principal=None,
             include_triggers=False, hide_requests=False, pending_wakes=False, carrier=None, chronological=False,
-            exact_pickups=False):
+            exact_pickups=False, dri_group=None):
     visibility, visible_args = ring1.visibility(db, "tasks.project_prefix", principal)
     project_scope = "tasks.project_prefix"
     filters, bindings = [visibility], [*visible_args]
@@ -449,6 +449,7 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
         bindings.extend(source_args)
     filters.append(f"(? IS NULL OR {project_scope} = ?)")
     bindings.extend((project, project))
+    projects.filter_dri_group(filters, bindings, dri_group, project_scope, "notices.recipient")
     if recipient is not None:
         filters.append("notices.recipient = ?")
         bindings.append(recipient)

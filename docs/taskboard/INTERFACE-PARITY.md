@@ -437,6 +437,27 @@ access checks apply to the list, count, and exact lookup. The shared list
 carries question text, participants, status, and the source ticket. Personal
 reminders and replies stay in the existing Inbox and ticket workflows.
 
+### Filter by reporting line
+
+Read `GET /api/v1/reporting-lines?project=T` or use `scope=all` for visible
+active projects. Each item has a project, ledger key (`key`), public profile,
+kind (`human`, `team_dri` or `local_dri`) and a nullable parent key
+(`reports_to`). Keep the project with the key when combining lists.
+
+Any signed-in person with access to an active project can update its lines.
+Choose a project from `editable_projects` and send
+`PUT /api/v1/projects/T/reporting-lines` with `agent` and `reports_to`.
+Use the ledger key of a person or team DRI as the parent. Send an explicit
+null to clear the line. The response contains the updated project directory.
+Loops are rejected. Changes leave permissions, enrollment and ticket owners intact.
+
+On Tasks, the notification log, unified Inbox and Team asks, replace the
+individual filter with `dri_group=team` for team DRIs or
+`dri_group=reports:<parent ledger key>` for direct reports. URL-encode the
+value and restart paging after changing groups. Results match each item's
+project before counting or paging. A manager's own work and indirect reports
+are excluded from the direct reports group.
+
 ### Read and answer Team asks
 
 Team Ask accepts a written reply. Team Question offers saved choices with the
