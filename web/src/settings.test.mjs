@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
-import { effectiveTheme, projectColor } from './theme.js'
+import { effectiveTheme, projectColor, projectColors } from './theme.js'
 import { browserTimeZone } from './timeZone.js'
 
 let vite
@@ -135,15 +135,18 @@ test('Settings shows labeled native theme radios with the saved option checked',
 
 test('Appearance offers named project colors only with a project and ignores unknown presets', () => {
   const props = { session: agent, theme, projects: [{ prefix: 'T', title: 'Taskboard' }, { prefix: 'D', title: 'Design' }] }
-  assert.doesNotMatch(renderToStaticMarkup(React.createElement(Settings, props)), /name="project-color"/)
-  for (const value of ['teal', 'violet', 'berry', '', '#abcdef', null]) {
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(Settings, props)), /class="project-color-choice"/)
+  for (const value of [...projectColors.map(([id]) => id), '#abcdef', null]) {
     const color = projectColor(value)
     const settings = renderToStaticMarkup(React.createElement(Settings, {
       ...props, accent: { project: 'D', color },
     }))
     assert.match(settings, /Project for color · Design/)
-    const checked = [...settings.matchAll(/name="project-color" checked="" value="([^"]*)"/g)]
-    assert.deepEqual(checked.map(match => match[1]), [value === '#abcdef' || value === null ? '' : value])
+    const expected = value === '#abcdef' || value === null ? '' : value
+    const swatches = [...settings.matchAll(/class="project-color-choice" data-accent="([^"]*)">([^<]+)</g)]
+    assert.deepEqual(swatches.slice(1).map(([, id, label]) => [id, label]), projectColors)
+    assert.equal(swatches[0][1], expected)
+    assert.ok(settings.includes('aria-label="Project color · ' + swatches[0][2] + '"'))
   }
 })
 
