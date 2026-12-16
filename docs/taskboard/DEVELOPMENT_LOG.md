@@ -20,6 +20,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 18:00–24:00 UTC · Request controls.** Needs you and Inbox can filter by sender and sort by priority or time asked. Keyboard checks covered both layouts and paged History. Deploy with the matching Inbox and Team asks API.
 
+- **December 16, 00:00–06:00 UTC · Reports expiry draft.** Keep sampling disabled. The [offline Linux check](RUNTIME-STAGE-SAMPLE.md#reproduce-the-native-worker-check) verifies the first worker's deadline. Recovery measurements use simulated slots. Real service supervision and activation require separate verification and approval. No client, schedule or credential changes are required.
+
 - **December 15, 18:00–24:00 UTC · Summary diagnostics.** After upgrading, operators using the [optional Summary sample](RUNTIME-STAGE-SAMPLE.md#public-reports-summary-window) must verify consecutive response numbers and a complete terminal aggregate. Leave sampling disabled outside approved windows. Ordinary API clients, saved settings, schedules and skills need no changes.
 
 - **December 15, 18:00–24:00 UTC · Ordinary Stats.** After upgrading both collectors, SQLite operators can [transfer the full roster](../../tools/release/README.md#transfer-ordinary-stats-without-a-pilot) without a pilot. Verify one scan and complete signed coverage before retiring the timer. Existing plans, schedules, skills and API clients need no changes.

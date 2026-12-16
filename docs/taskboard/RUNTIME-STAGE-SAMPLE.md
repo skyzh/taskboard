@@ -67,3 +67,54 @@ These options are for an attended operation with separate approval. Leave both o
 2. Obtain a separate signed decision for the exact commit, tree, sole parent, both manifest digests, current healthy unarmed fallback, inactive unit and port, and UTC deadline. The operator transcribes that decision into a private, operator-owned JSON file. The file references the decision by number. The launcher does not query the board. Use exactly `decision_event` (positive integer), `commit`, `tree`, `parent` (full Git IDs), `candidate`, `base` (full incoming and fallback SHA-256), `slot` (A or B), `unit` (taskboard-slot-a.service or taskboard-slot-b.service), `port` (configured integer) and `expires_at` (UTC YYYY-MM-DDTHH:MM:SSZ, within 15 minutes). Preparation time consumes the window.
 3. Only for that approved incoming launch, use `deploy_hosted.py --newest-checked-main --report-launch-grant PATH` with the same configuration. This reuses the staged bytes, runs compatibility and fixture checks, and rechecks the protected tip, Git ancestry, manifests, slot and fallback under the release lock. The controller rechecks the pinned, healthy, unarmed fallback before granting the claim and again after incoming readiness. On `report_fallback_unavailable`, the selector stays on the original slot. Recover that slot and verify the candidate stopped before proceeding. Keep any spent claim. The initial systemd invocation must claim its private directory and the worker must arm before selection. The launcher reads the incoming pin because active metadata still describes the fallback. A restart sees a retired socket and receives no override. Preserve the spent `report-launch-<decision_event>` directory.
 4. Verify the selected and fallback revisions, health and next tick. Follow the stop and rollback conditions above. Treat any interruption, changed invocation or missing terminal aggregate as inconclusive. Never retry with the same grant. Only natural traffic counts, up to 30 reads per scope or the approved deadline.
+
+### Offline deadline draft
+
+Keep Reports sampling disabled. This draft requires the same reviewed Reports
+shim on the operator and in the staged manifest. The initial shim starts a separate
+monitor before becoming the Gunicorn master. At post-worker initialization,
+only Gunicorn's first worker opens a Linux process descriptor for itself.
+It passes that descriptor over the inherited socket and must receive the
+monitor's acknowledgment before consuming the one-use sample marker. A
+replacement under the same master skips sampling even if the first worker
+exited before arming. An unavailable binding leaves the
+launch grant spent. A restart after the broker retires remains unarmed.
+
+The worker reserves the last second for terminal logging. The monitor requests
+termination 250 ms before the approved expiry even if readiness, logging or
+recovery stalls. A worker exit retires its process descriptor. No timer applies
+to a replacement. This does not bound recovery or protect against a suspended
+unit, a killed monitor or a host stall. An early terminal record does not
+cancel the process deadline. Operators must separately verify unarmed service,
+fallback health, journal reconciliation and the next ordinary deployment.
+
+Before considering activation, independently exercise native Linux process
+descriptors and the actual service manager in an authorized disposable
+environment. The portable test adapter substitutes a pipe and a signal marker
+and cannot establish those properties. No unit or timer installation is part
+of this draft.
+
+#### Reproduce the native worker check
+
+In a disposable Linux checkout with the locked websocket dependencies
+(Gunicorn 26.2 and Flask-Sock), run from the repository root:
+
+```sh
+uv run --no-sync python -B tools/release/check_report_deadline.py
+```
+
+The preflight verifies the socket peer with `SO_PEERCRED`, opens a descriptor
+for the current process, transfers it with `send_fds` and `recv_fds`, and
+uses signal zero on the received descriptor. A failed preflight stops the run.
+These APIs also select the native branches in both the launcher and broker
+fixtures. The portable pipe, expiry marker and simulated peer are absent.
+Only the cancellation case asks the master to terminate the stopped worker
+before cleanup. Running the unittest modules directly on macOS exercises
+the portable substitutes and does not qualify as a Linux check.
+
+Read the printed milliseconds relative to expiry. In the stalled cases,
+`exit` measures when the master reaped its first worker. It must be negative.
+The same master starts an unarmed replacement. The `fallback`, `journal`
+and `ordinary` marks use fixture slots, health probes and journal operations.
+They can occur after expiry. This check cannot establish real service-manager
+supervision, slot recovery time or production availability.

@@ -638,6 +638,27 @@ class ReportsLaunchTest(unittest.TestCase):
         self.addCleanup(harness.doCleanups)
         harness.setUp()
         self.enterContext(harness.authenticate_peer())
+        if not hasattr(os, "pidfd_open"):
+            # Portable fixture only. The harness owns and signals its disposable child.
+            shim = harness.root / "test-kernel"
+            shim.mkdir()
+            (shim / "sitecustomize.py").write_text("""
+import os, signal
+from pathlib import Path
+def test_handle(pid):
+    assert pid == os.getpid()
+    read, write = os.pipe()
+    os.set_inheritable(write, True)
+    Path(__file__).with_name("bound").write_text(str(pid))
+    return read
+def deliver(handle, sig):
+    if sig:
+        assert sig == signal.SIGKILL
+        Path(__file__).with_name("expired").touch()
+os.pidfd_open = test_handle
+signal.pidfd_send_signal = deliver
+""")
+            self.enterContext(patch.dict(os.environ, PYTHONPATH=str(shim)))
         self.env = self.enterContext(patch("release_slots.read_process_environment", return_value=b"OTHER=fixture"))
         f = self.f = harness.fixture
         f.slots.environment.write_text("OTHER=fixture\n")
@@ -731,6 +752,10 @@ Path({str(harness.executed)!r}).write_text(probe.release if probe else "off")
         with patch.dict(os.environ, INVOCATION_ID=INVOCATION):
             probe = runtime_stage_sample.configuration(config, CANDIDATE, lambda: self.grant.parent)
             probe.bind_incoming(self.f.candidate, CANDIDATE)
+            # A matching manifest without an acknowledged expiry must not arm.
+            probe.arm(Mock())
+            self.assertIsNone(probe.timer)
+            self.assertFalse((directory / runtime_stage_sample.CLAIM).exists())
             (self.f.candidate / "SHA256SUMS").write_text("changed")
             probe.arm(Mock())
             self.assertIsNone(probe.timer)
