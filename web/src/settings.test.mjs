@@ -141,7 +141,8 @@ test('Appearance offers named project colors only with a project and ignores unk
     const settings = renderToStaticMarkup(React.createElement(Settings, {
       ...props, accent: { project: 'D', color },
     }))
-    assert.match(settings, /Project for color · Design/)
+    assert.doesNotMatch(settings, /Blockers view|Impact map/)
+    assert.match(settings, /project-color-controls.*Project for color · Design.*Project color ·/)
     const expected = value === '#abcdef' || value === null ? '' : value
     const swatches = [...settings.matchAll(/class="project-color-choice" data-accent="([^"]*)">([^<]+)</g)]
     assert.deepEqual(swatches.slice(1).map(([, id, label]) => [id, label]), projectColors)

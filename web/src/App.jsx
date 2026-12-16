@@ -56,16 +56,6 @@ import {
 } from './timeZone.js'
 
 const projectPickerTrigger = '.project-switcher .queue-status-trigger'
-const blockerViewKey = 'tasks-board.blocker-view'
-
-function readBlockerView() {
-  try {
-    return window.localStorage.getItem(blockerViewKey) === 'impact' ? 'impact' : 'wait'
-  } catch {
-    return 'wait'
-  }
-}
-
 const welcomeBannerKey = 'tasks-board.reports-welcome-hidden'
 const demoUrl = 'https://skyzh.github.io/taskboard/'
 const taskboardSetupUrl = 'https://github.com/skyzh/taskboard/blob/main/docs/taskboard/SETUP.md'
@@ -391,15 +381,6 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     const trigger = tourTrigger.current || main.current
     trigger?.focus({ preventScroll: true })
   }, [fragment, tour])
-  const [blockerView, setBlockerView] = useState(readBlockerView)
-  function chooseBlockerView(view) {
-    setBlockerView(view)
-    try {
-      window.localStorage.setItem(blockerViewKey, view)
-    } catch {
-      // The selection still works for this session when storage is disabled.
-    }
-  }
   const [showWelcomeBanner, setShowWelcomeBanner] = useState(() => preview || readWelcomeBannerPreference())
   function chooseWelcomeBanner(show) {
     setShowWelcomeBanner(show)
@@ -1084,7 +1065,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             </section>
             : showHighlights ? <Highlights key={JSON.stringify([projectRead, session.data?.actor?.id])}
                 project={projectRead} revision={revision} human={isHuman} />
-            : blockers ? <Blockers view={blockerView} key={teamOverviewScope} project={projectRead} revision={revision} />
+            : blockers ? <Blockers key={teamOverviewScope} project={projectRead} revision={revision} />
             : home ? <ReportTasks key={teamOverviewScope} project={projectRead} revision={revision}
                 traceConfig={verified && !preview ? session.data?.ongoing_trace : undefined} />
             : showWaitDependencies
@@ -1111,7 +1092,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 presenceScope={preview ? undefined : scope} /></>)}
           {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject}
             statsResource={statsResource} usageViewer={verified && !preview ? session.data.actor.id : null} />}
-          {view === 'settings' && <Settings previewLimit={previewLimit} choosePreviewLimit={choosePreviewLimit} blockerView={blockerView} chooseBlockerView={chooseBlockerView} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
+          {view === 'settings' && <Settings previewLimit={previewLimit} choosePreviewLimit={choosePreviewLimit} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
             inboxPreview={inboxPreview} askPreview={askPreview} highlights={highlights} project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
