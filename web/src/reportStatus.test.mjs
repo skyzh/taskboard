@@ -271,3 +271,20 @@ test('Ready and Up next each preview three after filtering, leaving due reviews 
       ready.filter(t => t.dri === 'Sam').slice(0, 3))
   }
 })
+
+test('Ongoing filters each row by project before counting and combines people and groups without duplicates', () => {
+  const lines = [{ project: 'T', key: 'sam', kind: 'team_dri', reports_to: 'lee' }]
+  const group = 'group:reports:lee'
+  const rows = ['T', 'LAB'].flatMap(project => [
+    { kind: 'task', owner: 'sam', item: { key: project + '-1' } },
+    { kind: 'history', owner: 'sam', item: { task_key: project + '-2' } },
+    { kind: 'schedule', owner: 'sam', item: { ticket: project + '-3' } },
+    { kind: 'goal', owner: 'sam', item: { project } },
+  ])
+  const visible = owners => visibleTimeline(rows, now, { history: true, owners }, lines)
+  assert.deepEqual(visible([group]), rows.slice(0, 4))
+  assert.deepEqual(visible([group, 'group:team']), rows.slice(0, 4))
+  assert.deepEqual(visible([group, 'sam']), rows)
+  assert.deepEqual(visible([]), rows)
+  assert.deepEqual(visible(['group:reports:gone']), [])
+})

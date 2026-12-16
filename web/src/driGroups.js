@@ -8,14 +8,24 @@ export function driFilter(value, field = 'agent') {
   return group ? { dri_group: group } : value ? { [field]: value } : {}
 }
 
-export function groupChoices(lines = []) {
-  if (!lines.length) return []
-  const parents = new Map()
-  for (const { kind, key, profile } of lines) {
-    if (kind === 'human' || kind === 'team_dri') parents.set(key, profile?.name || key)
+export function groupChoices(lines = [], selected) {
+  const managers = new Map()
+  for (const { project, kind, reports_to: parent } of lines) {
+    if (!parent || (kind !== 'team_dri' && kind !== 'local_dri')) continue
+    if (!managers.has(project)) managers.set(project, new Set())
+    managers.get(project).add(parent)
   }
-  return [['group:team', 'All team DRIs'], ...Array.from(parents, ([key, name]) =>
-    ['group:reports:' + key, 'Reports to ' + name])]
+  const parents = new Map()
+  for (const { project, kind, key, profile } of lines) {
+    if (kind === 'human' && managers.get(project)?.has(key)) parents.set(key, profile?.name || key)
+  }
+  const choices = lines.length ? [['group:team', 'All team DRIs']] : []
+  for (const [key, name] of parents) choices.push(['group:reports:' + key, 'Reports to ' + name])
+  // A saved filter must remain clearable without appearing to select everyone.
+  for (const value of Array.isArray(selected) ? selected : [selected]) {
+    if (groupValue(value) && !choices.some(([id]) => id === value)) choices.push([value, 'Selected group unavailable'])
+  }
+  return choices
 }
 
 export function matchesDri(value, lines, key, project) {

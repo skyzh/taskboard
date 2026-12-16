@@ -1,3 +1,5 @@
+import { matchesDri } from './driGroups.js'
+
 function timedRow(item, kind, label, at, schedule) {
   const time = Date.parse(at)
   return { item, kind, label, at, schedule, time: Number.isFinite(time) ? time : Infinity,
@@ -100,10 +102,14 @@ export function timeline(tasks, goals, schedules, now, outcomes = []) {
   return rows
 }
 
-export function visibleTimeline(rows, now, { history, stale, owners }) {
+export function visibleTimeline(rows, now, { history, stale, owners }, lines, project) {
   const tail = []
   const visible = rows.filter(row => {
-    if (owners.length && !owners.includes(row.owner)) return false
+    if (owners.length) {
+      const { item } = row
+      const scope = item.project || (item.task_key || item.ticket || item.key)?.split('-')[0] || project
+      if (!owners.some(value => matchesDri(value, lines, row.owner, scope))) return false
+    }
     if (row.kind === 'history') return history
     if (row.kind !== 'task') return true
     const since = row.item.state === 'ready' ? Date.parse(row.item.at)

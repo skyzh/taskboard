@@ -5,6 +5,8 @@ import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projec
 import { ChevronRight, Info } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import ButtonTooltip from './ButtonTooltip.jsx'
+import { groupChoices } from './driGroups.js'
+import { useReportingLines } from './ReportingLines.jsx'
 import OwnerPicker from './OwnerPicker.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import { TaskWaitAge } from './WaitAge.jsx'
@@ -274,7 +276,7 @@ class TimelineList extends React.Component {
   }
 }
 
-function TimelineFilters({ rows, filters, setFilters }) {
+function TimelineFilters({ rows, filters, setFilters, lines, onOpen }) {
   const people = new Map()
   for (const { owner, item, kind } of rows) {
     const profile = kind === 'task' ? item.dri_profile : kind === 'history' ? item.actor_profile : item.owner_profile
@@ -300,7 +302,7 @@ function TimelineFilters({ rows, filters, setFilters }) {
         </ButtonTooltip>
       </div>
     </div>
-    <OwnerPicker people={people} owners={owners} select={select} />
+    <OwnerPicker onOpen={onOpen} groups={groupChoices(lines, owners)} people={people} owners={owners} select={select} />
     <button type="button" className="jump-to-now" onClick={() => {
       const marker = document.getElementById('timeline-now')
       marker?.focus({ preventScroll: true })
@@ -328,7 +330,9 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const allRows = timeline(pair.open?.items || [], goals?.items || [], schedules, now, pair.history?.items)
   const [waitsExpanded, setWaitsExpanded] = useState(false)
   const [readyExpanded, setReadyExpanded] = useState(false)
-  const filtered = visibleTimeline(allRows, now, filters)
+  const [opened, setOpened] = useState(false)
+  const lines = useReportingLines(project, revision, opened)
+  const filtered = visibleTimeline(allRows, now, filters, lines.data?.items, project)
   const { rows, waits, ready, hidden } = groupTimelineRows(filtered, waitsExpanded, readyExpanded)
   useLayoutEffect(() => {
     if (trace) recordRows()
@@ -374,7 +378,8 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     <li key="now" className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>)
   return <section ref={section} className="reports ongoing" aria-labelledby="reports">
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
-    <TimelineFilters rows={allRows} filters={filters} setFilters={setFilters} />
+    <TimelineFilters lines={lines.data?.items} onOpen={() => setOpened(true)} rows={allRows} filters={filters} setFilters={setFilters} />
+    {opened && <ResourceStatus resource={lines} label="reporting lines" />}
     <ResourceStatus resource={report} label="ongoing work" />
     {report.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
     <ActivityRotation enabled={rows.some(row => row.item.activity_marks?.length > 3)}>

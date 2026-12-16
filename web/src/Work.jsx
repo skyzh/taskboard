@@ -219,7 +219,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
             <select value={ownerSelection} onChange={updateOwner}>
               <option value="">All owners</option>
               <option value="unassigned">Unassigned</option>
-              {groupChoices(lines.data?.items).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              {groupChoices(lines.data?.items, ownerSelection).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               {[...owners].map(owner => (
                 <option key={owner} value={ownerOptionPrefix + owner}>
                   {profileName(owner, overview?.owner_profiles?.[owner] ?? (filters.dri === owner ? selectedOwnerProfile : undefined))}
