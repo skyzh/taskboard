@@ -31,7 +31,7 @@ export function AppearanceSettings({ theme, accent, projects, onProjectChange, t
   const browserZoneId = useId()
   const usesBrowserZone = !timeZonePreference
   return (
-    <section className="panel settings-panel" aria-labelledby="appearance-heading">
+    <section className="panel settings-panel personal-options" aria-labelledby="appearance-heading">
       <h2 id="appearance-heading">Appearance</h2>
       <fieldset className="settings-preference theme-preference">
         <legend>Color theme</legend>
@@ -47,14 +47,16 @@ export function AppearanceSettings({ theme, accent, projects, onProjectChange, t
       </fieldset>
       {accent && <fieldset className="settings-preference theme-preference">
         <legend>Project color</legend>
-        {projects.length > 1
-          ? <Dropdown label="Project for color" value={accent.project} onChange={onProjectChange}
-            options={projects.map(item => [item.prefix, item.title])} />
-          : <span>{projects[0].title}</span>}
-        <Dropdown label="Project color" value={accent.color} onChange={accent.choose}
-          options={projectColors.map(([value, label]) => [value, label,
-            <span className="project-color-choice" data-accent={value}>{label}</span>,
-          ])} />
+        <div className="project-color-controls">
+          {projects.length > 1
+            ? <Dropdown label="Project for color" value={accent.project} onChange={onProjectChange}
+              options={projects.map(item => [item.prefix, item.title])} />
+            : <span>{projects[0].title}</span>}
+          <Dropdown label="Project color" value={accent.color} onChange={accent.choose}
+            options={projectColors.map(([value, label]) => [value, label,
+              <span className="project-color-choice" data-accent={value}>{label}</span>,
+            ])} />
+        </div>
         <p className="settings-browser-zone">Applies to this project in this browser only.</p>
       </fieldset>}
       <div className="settings-preference">Display time zone
@@ -85,7 +87,7 @@ export default function Settings(props) {
 }
 
 function SettingsContent({
-  previewLimit = defaultPreviewLimit, choosePreviewLimit, blockerView, chooseBlockerView, session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
+  previewLimit = defaultPreviewLimit, choosePreviewLimit, session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
   inboxPreview, askPreview, highlights, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
@@ -110,12 +112,6 @@ function SettingsContent({
         {!session.pending && <label className="settings-preference">Items per Reports preview
           <select value={previewLimit} onChange={event => choosePreviewLimit(Number(event.target.value))}>
             {previewLimits.map(limit => <option key={limit} value={limit}>{limit}</option>)}
-          </select>
-        </label>}
-        {canEdit && <label className="settings-preference">Blockers view
-          <select value={blockerView} onChange={event => chooseBlockerView(event.target.value)}>
-            <option value="impact">Impact map</option>
-            <option value="wait">Wait time</option>
           </select>
         </label>}
         <label className="settings-preference settings-welcome-banner">

@@ -1706,6 +1706,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
 @media (pointer: coarse) {
   .personal-options .settings-welcome-banner { min-block-size: 2.75rem; }
 }
+.project-color-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-inline-size: 100%; }
+.project-color-controls > * { min-inline-size: 0; max-inline-size: 100%; }
 .project-color-choice { display: inline-flex; align-items: center; gap: .55rem; vertical-align: middle; }
 .project-color-choice::before {
   content: "";

@@ -35,10 +35,9 @@ function WaitBar({ ticket, scale }) {
   </div>
 }
 
-function History({ ticket, timeline }) {
+function History({ ticket }) {
   return <div className="blocker-history">
     <dl>
-      {!timeline && <div><dt>Current wait</dt><dd>{elapsed(ticket.current_wait_seconds)}</dd></div>}
       {Object.entries(metrics).map(([field, label]) => <div key={field}>
         <dt>{label}</dt>
         <dd>{ticket.partial_history && ticket[field] != null && '≥ '}{elapsed(ticket[field])}</dd>
@@ -68,7 +67,7 @@ function BlockerGroup({ group, visible, project, impact, scale, attention }) {
       </span>}
       {attention && <span>{group.current_wait_seconds == null ? 'Current wait unknown' : 'Longest current wait ' + elapsed(group.current_wait_seconds)}</span>}
     </div>
-    {scale && impact.range > 0 && <div className="wait-axis" aria-hidden="true"><div>
+    {impact.range > 0 && <div className="wait-axis" aria-hidden="true"><div>
       <span>{elapsed(impact.range)}</span>
       {scale.ticks.map(tick => <span key={tick} style={{ right: scale.position(tick) }}>{elapsed(tick)}</span>)}
       <span>Now</span>
@@ -85,15 +84,15 @@ function BlockerGroup({ group, visible, project, impact, scale, attention }) {
                 ? 'Ready when ' + group.blocker_id + ' is done' : ticket.prerequisite_label || 'Release condition unknown'}
             </div>
           </div>
-          <History ticket={ticket} timeline={!!scale} />
-          {scale && <WaitBar ticket={ticket} scale={scale} />}
+          <History ticket={ticket} />
+          <WaitBar ticket={ticket} scale={scale} />
         </li>
       })}
     </ul>
   </article>
 }
 
-export default function Blockers({ project, revision, view }) {
+export default function Blockers({ project, revision }) {
   const resource = useResource(queryPath('/reports/blockers', projectFilters(project)), revision)
   const { heading, retry } = useSectionRetry(resource)
   const [sort, setSort] = useState('attention')
@@ -116,16 +115,15 @@ export default function Blockers({ project, revision, view }) {
     if (!groupValue(id) && !people.has(id)) people.set(id, { name: 'No current tickets' })
   }
   const impact = blockerImpact(groups ?? [])
-  const timeline = view === 'wait'
-  const scale = timeline && waitScale(impact.range)
-  return <section className="reports report-blockers" aria-labelledby="reports" data-timeline={timeline || undefined}>
+  const scale = waitScale(impact.range)
+  return <section className="reports report-blockers" aria-labelledby="reports">
     <h1 ref={heading} className="visually-hidden" id="reports" tabIndex={-1}>Blockers</h1>
     <ResourceStatus resource={{ ...resource, retry }} label="blockers" />
     {opened && <ResourceStatus resource={lines} label="reporting lines" />}
     {groups?.length === 0 && <p role="status">No blocked tickets in this view.</p>}
     {groups?.length > 0 && <>
       <div className="blocker-controls">
-        <strong>{timeline ? 'Wait time' : 'Impact map'} · {owners.length > 0 && matches.size + ' of '}{impact.prerequisites.size} blocked</strong>
+        <strong>Wait time · {owners.length > 0 && matches.size + ' of '}{impact.prerequisites.size} blocked</strong>
         <OwnerPicker groups={groupOptions(lines.data?.items, owners)} onOpen={() => setOpened(true)}
           people={people} owners={owners} select={setOwners} />
         <label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
@@ -133,10 +131,10 @@ export default function Blockers({ project, revision, view }) {
           {Object.entries(metrics).map(([field, label]) => <option key={field} value={field}>{label}</option>)}
         </select></label>
       </div>
-      {timeline && <p className="wait-key">
+      <p className="wait-key">
         <span>Current wait</span><span>Last activity</span>
         Log scale · Short waits get more space.
-      </p>}
+      </p>
       {!matches.size && <p role="status">No blocked tickets match these owners.</p>}
       {orderedBlockers(groups, sort).map(group => {
         const visible = group.tickets.filter(ticket => matches.has(ticket.id))
