@@ -6532,6 +6532,7 @@ def create_app(
         action = text(args, "action", optional=True, maximum=40)
         actor = text(args, "actor", optional=True, maximum=160)
         project = project_scope(args)
+        group = dri_group(args, project, actor)
         if api_usage and action in {"decision", "decide"}:
             g.usage_lookup = "decision-lookup"
         if action == "wake":
@@ -6543,6 +6544,7 @@ def create_app(
                     with tasks_storage.read(db()) as connection:
                         return tasks_wake_history.listing(
                             connection, project, actor, before=before, limit=limit, principal=actor_key(),
+                            dri_group=group,
                             hide_requests=args.get("hide_requests") == "true",
                         )
                 except ValueError as error:
@@ -6554,17 +6556,18 @@ def create_app(
                     with tasks_storage.read(db()) as connection:
                         return tasks_goal_wake_receipts.listing(
                             connection, project, actor, before=before, limit=limit, principal=actor_key(),
+                            dri_group=group,
                         )
                 except ValueError as error:
                     raise RequestError(str(error)) from error
             with tasks_storage.read(db()) as connection:
                 return notification_log.listing(
-                    connection, project, actor, "all", "wake", principal=actor_key(),
+                    connection, project, actor, "all", "wake", principal=actor_key(), dri_group=group,
                     include_triggers=True, hide_requests=args.get("hide_requests") == "true",
                     pending_wakes=args.get("wake_status") == "pending", **page_args(args),
                 )
         return compatible_answer_read(lambda projection: query().events(
-            feed=feed, actor=actor, action=action, project=project,
+            feed=feed, actor=actor, action=action, project=project, dri_group=group,
             hide_requests=args.get("hide_requests") == "true", answer_projection=projection,
             omit_deleted=args.get("omit_deleted") == "true",
             include_remaining_count=args.get("remaining_count") == "true", **page_args(args),
