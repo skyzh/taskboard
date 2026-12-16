@@ -1,3 +1,5 @@
+import { useReportingLines } from './ReportingLines.jsx'
+import { groupChoices, groupValue } from './driGroups.js'
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
@@ -142,11 +144,13 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
     else routeFilters.delete(key)
     board.navigate(routeFilters.size ? `board?${routeFilters}` : 'board', { reveal: false, preserveHash: true })
   }
-  const ownerSelection = filters.unassigned ? 'unassigned' : filters.dri ? ownerOptionPrefix + filters.dri : ''
+  const lines = useReportingLines(allProjects ? undefined : project, revision)
+  const ownerSelection = filters.dri_group ? 'group:' + filters.dri_group : filters.unassigned ? 'unassigned' : filters.dri ? ownerOptionPrefix + filters.dri : ''
   function updateOwner(event) {
     const value = event.target.value
     setFilters(previous => ({
       ...previous,
+      dri_group: groupValue(value) || undefined,
       dri: value.startsWith(ownerOptionPrefix) ? value.slice(ownerOptionPrefix.length) : undefined,
       unassigned: value === 'unassigned' ? true : undefined,
     }))
@@ -215,6 +219,7 @@ export function WorkQueue({ revision, overview, filters, setFilters, waitingLabe
             <select value={ownerSelection} onChange={updateOwner}>
               <option value="">All owners</option>
               <option value="unassigned">Unassigned</option>
+              {groupChoices(lines.data?.items).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               {[...owners].map(owner => (
                 <option key={owner} value={ownerOptionPrefix + owner}>
                   {profileName(owner, overview?.owner_profiles?.[owner] ?? (filters.dri === owner ? selectedOwnerProfile : undefined))}

@@ -5792,3 +5792,36 @@ test('Next uses chronological or priority cursors with the selected sender', () 
     assert.deepEqual(JSON.parse(params.get('before')), position)
   }
 })
+
+test('direct reports stay selected in Tasks, Kanban and Inbox Next without an individual key', () => {
+  const group = 'reports:sam'
+  const calls = []
+  fixture.resources = { '/reporting-lines?project=T': { data: { items: [
+    { project: 'T', key: 'sam', profile: { name: 'Sam' }, kind: 'human' },
+  ] } } }
+  fixture.pages = { '/tasks': filters => {
+    calls.push(queryPath('/tasks', filters))
+    return { data: { items: [] } }
+  } }
+  try {
+    for (const layout of ['list', 'kanban']) {
+      fixture.state = [{}, false]
+      const markup = renderToStaticMarkup(React.createElement(WorkQueue, {
+        layout, filters: { state: 'ready', dri_group: group }, project: 'T', listStates: ['ready'],
+      }))
+      assert.match(markup, /value="group:reports:sam" selected="">Reports to Sam/)
+      assert.equal(calls.length, 1)
+      const params = new URLSearchParams(calls.pop().split('?')[1])
+      assert.equal(params.get('dri_group'), group)
+      assert.equal(params.has('dri'), false)
+    }
+    const next = actionableInboxPath('T', { pass: { agent: 'group:' + group } })
+    const params = new URL(next, 'https://example.test').searchParams
+    assert.equal(params.get('dri_group'), group)
+    assert.equal(params.has('agent'), false)
+  } finally {
+    fixture.resources = {}
+    fixture.pages = {}
+    fixture.state = []
+  }
+})

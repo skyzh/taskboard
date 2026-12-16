@@ -1,3 +1,4 @@
+import { driFilter } from './driGroups.js'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, MailCheck, Reply } from 'lucide-react'
 import { BackLink, useBoardNavigation } from './BoardNavigation.jsx'
@@ -62,7 +63,7 @@ export function actionableInboxPath(project, { eventId, after, pass, type } = {}
   const before = position && JSON.stringify(position)
   return queryPath('/notifications/inbox', {
     ...projectFilters(project), view: 'unified', limit: 1, event_id: eventId, count: 'true',
-    before, type: pass?.at ? 'question' : type, agent: pass?.agent, sort: pass?.sort,
+    before, type: pass?.at ? 'question' : type, ...driFilter(pass?.agent), sort: pass?.sort,
     after_kind: before ? undefined : after?.kind, after_id: before ? undefined : after?.id,
   })
 }

@@ -1,3 +1,6 @@
+import { matchesDri } from './driGroups.js'
+import { ReportingLines, useReportingLines } from './ReportingLines.jsx'
+import AgentFilter from './AgentFilter.jsx'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Dropdown from './Dropdown.jsx'
@@ -521,8 +524,8 @@ function RequestRow({ href, title, ticket, kind, choices, priority, requester, p
   </li>
 }
 
-function PersonalRequests({ items, heading, project }) {
-  const { rows, controls } = usePersonalRequests(items)
+function PersonalRequests({ items, heading, project, revision }) {
+  const { rows, controls } = usePersonalRequests(items, project, revision)
   return <section aria-labelledby="report-question-title">
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} status={controls}
       inbox={projectHref('#inbox', project || 'all')}>
@@ -552,7 +555,7 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
     {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
       <div className="report-request-panels">
         {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-        {items?.length > 0 && <PersonalRequests key={project} items={items} heading={heading} project={project} />}
+        {items?.length > 0 && <PersonalRequests revision={revision} key={project} items={items} heading={heading} project={project} />}
         {teamAsks && <TeamAsksSection page={team} project={project} returnFocus={assigneeControl || focus} />}
       </div>
       <OtherProjectRequests count={elsewhere} />
@@ -562,11 +565,11 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
 
 export function NeedsYou({ project, revision }) {
   const page = useReportPreview(project, revision, true)
-  return <NeedsYouSection key={project} page={page} project={project} />
+  return <NeedsYouSection revision={revision} key={project} page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project }) {
-  const { rows, controls, limit, loadMore } = usePersonalRequests(page.data?.items)
+function NeedsYouSection({ page, project, revision }) {
+  const { rows, controls, limit, loadMore } = usePersonalRequests(page.data?.items, project, revision)
   const items = rows.slice(0, limit)
   const error = page.error && page.error.status !== 404
   const visible = Boolean(page.data?.items.length || error)
@@ -704,10 +707,11 @@ function ProjectReports({ navigation, revision, project, projectNames, hideReque
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
   }
   const [order, setOrder] = useState('')
-  const lines = useResource(order === 'human' ? queryPath('/reporting-lines', projectFilters(project)) : null, revision)
+  const [agent, setAgent] = useState('')
+  const lines = useReportingLines(project, revision)
   const page = useLoadedPages('/reports', { ...filters, summary: true }, revision, {
     // Keep the first page stable so changing the order preserves keyboard focus.
-    loadAll: (team && !watching) || Boolean(order),
+    loadAll: (team && !watching) || Boolean(order || agent),
     keepErrorWhilePending: showNeedsYou, cacheScope: accessAttempt,
   })
   const reportQuery = queryPath('/reports', filters)
@@ -793,6 +797,10 @@ function ProjectReports({ navigation, revision, project, projectNames, hideReque
       error: accessError || accessFailure?.error, pending: checkingAccess, retry: retryAccess,
     }} label="reports" />
   }
+  const entries = page.data?.items || []
+  const visibleEntries = entries.filter(entry => matchesDri(agent, lines.data?.items, entry.owner, entry.projects || project))
+  const options = entries.filter(entry => entry.owner).map(({ owner, profile }) =>
+    ({ ...profile, id: owner, name: profileName(owner, profile) }))
   if (initialLoading && !showNeedsYou) return <ResourceStatus resource={{ pending: true }} label="reports" />
   return (
     <>
@@ -804,13 +812,16 @@ function ProjectReports({ navigation, revision, project, projectNames, hideReque
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
         <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
-        {page.data?.items.length > 0 && <div className="report-order">
-          Sort <Dropdown label="Sort reports" options={[['', 'Default order'], ['name', 'Agent name'],
-            ['human', 'Human then agent'], ['latest', 'Latest activity']]} value={order} onChange={setOrder} />
+        {(entries.length > 0 || lines.data?.editable_projects?.length > 0) && <div className="report-order">
+          <AgentFilter lines={lines.data?.items} options={options} agent={agent} onChange={setAgent} />
+          <div className="report-sort">Sort <Dropdown label="Sort reports" options={[['', 'Default order'], ['name', 'Agent name'],
+            ['human', 'Human then agent'], ['latest', 'Latest activity']]} value={order} onChange={setOrder} /></div>
+          <ReportingLines resource={lines} />
         </div>}
-        {order === 'human' && <ResourceStatus resource={lines} label="reporting lines" />}
+        {lines.error && <ResourceStatus resource={lines} label="reporting lines" />}
+        {agent && !visibleEntries.length && !page.pending && !lines.pending && <p role="status">No matching reports.</p>}
         <AssigneeReportList navigation={navigation} trimmed={team}
-          entries={orderReports(page.data?.items || [], order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
+          entries={orderReports(visibleEntries, order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>

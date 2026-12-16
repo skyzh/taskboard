@@ -463,6 +463,14 @@ value and restart paging after changing groups. Results match each item's
 project before counting or paging. A manager's own work and indirect reports
 are excluded from the direct reports group.
 
+In Reports, open Team and choose Reporting lines. Select a project and
+agent, then choose a person or team DRI under Reports to, or clear the
+selection. Save reporting line applies the change to that project only.
+
+DRI filters offer All team DRIs, direct reports under Reports to, and
+individuals. In Goals, the activity sidebar filters only the latest 20
+entries already loaded.
+
 ### Read and answer Team asks
 
 Team Ask accepts a written reply. Team Question offers saved choices with the
