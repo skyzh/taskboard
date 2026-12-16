@@ -31,6 +31,7 @@ let TaskTags
 let ReminderDate
 let PendingReports
 let Reports
+let ReportingLines
 let ReportRequests
 let AssigneePage
 let assigneeReportSections
@@ -86,6 +87,7 @@ before(async () => {
         export { default as TaskProjectMove } from './TaskProjectMove.jsx'
         export { default as TaskTags } from './TaskTags.jsx'
         export { default as ReminderDate } from './ReminderDate.jsx'
+        export { ReportingLines } from './ReportingLines.jsx'
         export { default as Reports, ReportRequests, PendingReports } from './Reports.jsx'
         export { default as AssigneePage, assigneeReportSections } from './AssigneePage.jsx'
         export { default as DiagnosticsSettings } from './DiagnosticsSettings.jsx'
@@ -178,7 +180,7 @@ before(async () => {
   ;({
     WorkLog, WorkQueue, TaskDetail, RecordActivity, DecisionForm, LinkedDecision, TaskClosure, TaskDetailsEdit, TaskOwnership, TaskProjectMove, TaskTags,
     TaskTransition, TaskActivityUpdate, TransitionFeedback, useTransitionRequest,
-    ReminderDate, PendingReports, Reports, ReportRequests, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing, DiagnosticsSettings,
+    ReminderDate, PendingReports, Reports, ReportingLines, ReportRequests, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing, DiagnosticsSettings,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
     knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions, actionableInboxPath, inboxItemHref, readAskInboxPass, askInboxReturnHref,
@@ -5975,7 +5977,8 @@ test('Reporting lines show a legacy manager without offering any agent as a new 
   fixture.pages = { '/reports': { data: { items: [] } } }
   const data = { items, editable_projects: ['T'] }
   fixture.resources = { '/reporting-lines?project=T': { data } }
-  const render = () => renderToStaticMarkup(React.createElement(Reports, { project: 'T' }))
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(Reports, { project: 'T' })), /Save reporting line/)
+  const render = () => renderToStaticMarkup(React.createElement(ReportingLines, { projects: [{ prefix: 'T' }], selected: 'T' }))
   const manager = render().split('Reports to<select')[1].split('</select>')[0]
   assert.match(manager, /Unassigned.*disabled.*Blake · Previous manager.*Sam/)
   assert.doesNotMatch(manager, /Avery|Other/)
