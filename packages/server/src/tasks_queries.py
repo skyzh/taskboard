@@ -869,7 +869,10 @@ class BoardQueries:
         ).fetchall()
         people = profiles.visible_by_keys(self.db, [row["owner"] for row in rows], self.base)
         now = datetime.fromisoformat(ledger.timestamp()).astimezone(PACIFIC)
-        _, last_completed, _ = goal_cadence.review_history(self.db, [row for row in rows if row["review_time"]])
+        replacements = goal_outcomes.team_review_summaries(self.db, tuple(row["id"] for row in rows), self.principal, now)
+        _, last_completed, _ = goal_cadence.review_history(
+            self.db, [row for row in rows if row["review_time"] and row["id"] not in replacements],
+        )
         recent = {}
         if self.principal is not None:
             receipts = goal_cadence.completed_schedule_reviews(
@@ -888,17 +891,25 @@ class BoardQueries:
                 if result["actor_profile"] is not None:
                     item.update(actor=result["actor"], actor_profile=result["actor_profile"])
                 recent.setdefault(event["task_id"], []).append(item)
+
+        def clock(row):
+            if row["id"] in replacements:
+                schedule = replacements[row["id"]]
+                active_time = schedule.get("review_time") if schedule and schedule["state"] == "active" else None
+                return {"review_time": active_time, "review_schedule": schedule}
+            return {"review_time": row["review_time"], "review_schedule": goal_cadence.ticket_schedule(
+                self.db, row, row["review_time"], row["paused_time"], now=now,
+                last_completed=last_completed.get(row["id"]),
+            )}
+
         return [
             {"ticket": projects.row_reference(row), "project": row["project_prefix"],
              "title": row["title"], "description": row["brief"] or None,
              "kind": row["kind"], "deadline": row["deadline"],
              "owner": row["owner"], "owner_name": (people.get(row["owner"]) or {}).get("name"),
              "owner_profile": people.get(row["owner"]),
-             "review_time": row["review_time"], "editable": row["owner"] == owner,
-             "review_schedule": goal_cadence.ticket_schedule(
-                 self.db, row, row["review_time"], row["paused_time"], now=now,
-                 last_completed=last_completed.get(row["id"]),
-             ), **({"recent_reviews": recent.get(row["id"], [])} if self.principal is not None else {})}
+             **clock(row), "editable": row["owner"] == owner,
+             **({"recent_reviews": recent.get(row["id"], [])} if self.principal is not None else {})}
             for row in rows
         ]
 

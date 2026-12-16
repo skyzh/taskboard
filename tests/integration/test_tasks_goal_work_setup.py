@@ -165,6 +165,11 @@ def replay_goal_work_setup(test, board, app, connect):
         test.assertEqual(signed_goals["review_schedules"][legacy], detail["review_schedule"])
         test.assertEqual(signed_goals.get("review_times", {}).get(legacy),
                          native["local_time"] if state == "active" else None)
+        for scope in ({"project": "T"}, {"scope": "all"}):
+            rows = board.call(other, "/api/v1/schedules", query_string={"view": "team", **scope}).json["goal_reviews"]
+            team = next(row for row in rows if row["ticket"] == legacy)
+            test.assertEqual(team["review_schedule"], detail["review_schedule"])
+            test.assertEqual(team["review_time"], native["local_time"] if state == "active" else None)
         test.assertFalse(detail["schedule_editable"])
         test.assertTrue(detail["date_reminder_superseded"])
 
@@ -181,6 +186,10 @@ def replay_goal_work_setup(test, board, app, connect):
         visible = board.action(owner, "my-goal-occurrences", query_string={"project": "T"})["items"]
         test.assertFalse(any(item["ticket"] == legacy and item["kind"] == "review" for item in visible))
         board.action(owner, "save-goal-schedule", {**update, "state": "active"})
+        assert_review_summary("active")
+        board.action(owner, "ticket-recurrence", {
+            "id": legacy, "change": "move", "schedule_id": native["schedule_id"], "next_at": "2030-04-08T22:39:00Z",
+        })
         assert_review_summary("active")
 
 
@@ -343,6 +352,10 @@ class GoalWorkSetupTest(TestCase):
                 "ticket": ticket, "action": "review", "state": "active", "cadence": "daily", **clock,
             })
             result = board.action(owner, "goal-outcome", query_string={"ticket": ticket})
+            rows = board.call(other, "/api/v1/schedules?view=team&project=T").json["goal_reviews"]
+            team = next(row for row in rows if row["ticket"] == ticket)
+            self.assertEqual(team["review_schedule"]["next_at"], "2030-04-01T19:00:00Z")
+            self.assertEqual(team["review_time"], "19:00")
             self.assertEqual(result["work_setup"]["review"], clock)
             self.assertEqual([item["schedule_id"] for item in result["schedules"]], [schedule["schedule_id"]])
             self.assertFalse(board.action(owner, "save-goal-work-setup", {"ticket": ticket, "review": clock})["changed"])

@@ -1585,6 +1585,32 @@ def presented_schedule(db, goal, principal, schedule_id, now):
 def work_setup_review_summary(db, task_id, schedule_id, *, now=None):
     goal = bound_to_ticket(db, task_id)
     schedules = presented_schedules(db, goal, now or outcome_timestamp(), legacy_ticket=None)
+    return _review_summary(schedules, schedule_id)
+
+
+def team_review_summaries(db, task_ids, principal, now):
+    """Resolve replacement clocks in bulk for the already visible team tickets."""
+    if not task_ids or not tasks_storage.has_table(db, "goal_outcomes"):
+        return {}
+    marks = ", ".join("?" for _ in task_ids)
+    records = db.execute(f"""
+        SELECT goal.* FROM goal_outcomes AS goal
+        JOIN board_settings AS setup ON setup.key = 'goal:' || goal.goal_id || ':work_setup'
+        WHERE goal.legacy_task_id IN ({marks})
+    """, task_ids).fetchall()
+    if not records:
+        return {}
+    summaries = summary_inputs(db, records, principal)
+    result = {}
+    for goal in records:
+        summary = summaries[goal["goal_id"]]
+        if schedule_id := summary.work_setup.get("review_schedule_id"):
+            schedules = presented_schedules(db, goal, now, legacy_ticket=None, summary=summary)
+            result[goal["legacy_task_id"]] = _review_summary(schedules, schedule_id)
+    return result
+
+
+def _review_summary(schedules, schedule_id):
     for schedule in schedules:
         if schedule["schedule_id"] == schedule_id and schedule["action"] == "review":
             summary = {key: schedule[key] for key in ("cadence", "state", "time_zone", "next_at")}
