@@ -2814,10 +2814,10 @@ class BoardQueries:
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
                newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False,
-               brief_changes=False, public_knowledge=False):
+               brief_changes=False, public_knowledge=False, dri_group=None):
         terms, args = self.activity_visibility(public_knowledge=public_knowledge)
         visible_activity = activity_deletions.visible_sql(self.db)
-        if omit_deleted or brief_changes or outcomes or feed in ("outcomes", "reports") or actor is not None:
+        if omit_deleted or brief_changes or outcomes or feed in ("outcomes", "reports") or actor is not None or dri_group is not None:
             terms.append(visible_activity)
         if brief_changes:
             terms.append(history.BRIEF_CHANGE_SQL)
@@ -2862,6 +2862,14 @@ class BoardQueries:
             terms.append("(events.actor = ? OR (events.action = 'source-event' AND events.actor = 'TaskNote'))")
             args.append(actor)
             actor = None
+        if dri_group is not None:
+            matches = []
+            projects.filter_dri_group(matches, args, dri_group, "tasks.project_prefix", "events.actor")
+            if feed == "reports":
+                reviewer = "json_extract(events.context, '$.stamp_verdict.reviewer')"
+                projects.filter_dri_group(matches, args, dri_group, "tasks.project_prefix", reviewer)
+                matches[1] = f"({stamp_receipt_sql('events')} AND {matches[1]})"
+            terms.append("(" + " OR ".join(matches) + ")")
         if actor is not None and feed == "reports":
             terms.append(
                 f"(events.actor = ? OR ({stamp_receipt_sql('events')} "

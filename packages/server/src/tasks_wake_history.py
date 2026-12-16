@@ -46,19 +46,19 @@ def member_item(row):
     return item
 
 
-def listing(db, project, recipient, *, before, limit, principal, hide_requests=False):
+def listing(db, project, recipient, *, before, limit, principal, hide_requests=False, dri_group=None):
     cursors = decode_cursor(before)
     ready_page = ready.listing(
         db, project, recipient, "all", "wake", before=cursors.get("ready"), limit=limit,
-        principal=principal, include_triggers=True, hide_requests=hide_requests, chronological=True, exact_pickups=True,
+        dri_group=dri_group, principal=principal, include_triggers=True, hide_requests=hide_requests, chronological=True, exact_pickups=True,
     )
     goal_page = goals.listing(
         db, project, recipient, before=cursors.get("goals"), limit=limit,
-        principal=principal, include_cursors=True,
+        dri_group=dri_group, principal=principal, include_cursors=True,
     )
     member_page = members.listing(
         db, project, recipient, before=cursors.get("members"), limit=limit,
-        principal=principal, cue_kinds=MEMBER_KINDS, hide_requests=hide_requests, ready_offers_only=True,
+        dri_group=dri_group, principal=principal, cue_kinds=MEMBER_KINDS, hide_requests=hide_requests, ready_offers_only=True,
     )
     rows = [
         (item, "ready", [item["source_at"], item["id"]])

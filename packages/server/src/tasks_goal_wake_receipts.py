@@ -93,12 +93,14 @@ def _cursor(row):
     return json.dumps([row["observed_at"], row["occurrence_key"], row["recipient"]], separators=(",", ":"))
 
 
-def listing(db, project, recipient, *, before, limit, principal, attempted_only=False, include_cursors=False):
+def listing(db, project, recipient, *, before, limit, principal, attempted_only=False, include_cursors=False,
+            dri_group=None):
     visibility, visible_args = ring1.visibility(db, "tasks.project_prefix", principal)
     filters, bindings = [visibility], list(visible_args)
     if project is not None:
         filters.append("tasks.project_prefix = ?")
         bindings.append(project)
+    projects.filter_dri_group(filters, bindings, dri_group, "tasks.project_prefix", "receipts.recipient")
     if recipient is not None:
         filters.append("receipts.recipient = ?")
         bindings.append(recipient)

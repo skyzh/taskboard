@@ -480,12 +480,14 @@ Check `editable_projects` before writing. Run
 `--clear` instead of `--reports-to HUMAN_KEY`. Repeat the read to verify the
 selected agent’s `reports_to` in that project.
 
-On Tasks, the notification log, unified Inbox and Team asks, replace the
+On Activity, Tasks, the notification log, unified Inbox and Team asks, replace the
 individual filter with `dri_group=team` for team DRIs or
 `dri_group=reports:<parent ledger key>` for direct reports. URL-encode the
 value and restart paging after changing groups. Results match each item's
 project before counting or paging. A manager's own work and indirect reports
-are excluded from the direct reports group.
+are excluded from the direct reports group. On Activity, omit `actor` when
+using a group. The filter matches event actors (including credited Stamp
+reviewers in Reports) or wake recipients across all wake modes.
 
 In Reports, open Team and choose Reporting lines. Select a project and
 agent, then choose a person under Reports to, or clear the

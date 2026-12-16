@@ -228,11 +228,12 @@ def ready_history(db, project, recipient, task_id, *, before, limit):
 
 
 def listing(db, project, recipient, *, before, limit, principal, cue_kinds=(), hide_requests=False,
-            ready_offers_only=False, task_id=None):
+            ready_offers_only=False, task_id=None, dri_group=None):
     source_visible, source_args = ring1.visibility(db, "w.project", principal)
     current_visible, current_args = ring1.visibility(db, "tasks.project_prefix", principal)
     filters = [source_visible, current_visible]
     args = [*source_args, *current_args]
+    projects.filter_dri_group(filters, args, dri_group, "w.project", "w.recipient")
     sort_at = "w.observed_at"
     if project is not None:
         filters.append("w.project = ?")

@@ -143,3 +143,42 @@ class ReportingLinesTest(service.BackendTestCase):
             self.assertEqual(result.json["items"], [])
         self.call(self.portal, "/api/v1/tasks", query_string={**filters, "dri": self.agent}, status=400)
         self.call(self.portal, "/api/v1/notifications/log", query_string={**filters, "dri_group": "bad"}, status=400)
+
+    def test_activity_group_scopes_counts_and_each_wake_stream(self):
+        from types import SimpleNamespace
+        import tasks_wake_members as members
+
+        self.change(self.agent, self.parent)
+        for project in ("T", "LAB"):
+            ticket = self.board.action(self.writer, "create-task", {
+                "project": project, "title": project + " sample", "step": "Check the sample.",
+            })["receipt"].split()[0]
+            with closing(self.board.connect()) as db, write(db):
+                event = db.execute("SELECT id, at, task_id FROM events ORDER BY id DESC LIMIT 1").fetchone()
+                db.execute("""INSERT INTO goal_wake_receipts
+                    (recipient, occurrence_key, task_id, acceptance, attempts, first_attempt, retry_at, renewed, observed_at)
+                    VALUES (?, ?, ?, 'accepted', 1, 1, 1, 0, ?)""", (self.agent, ticket, event["task_id"], event["at"]))
+                member = SimpleNamespace(ticket=ticket, task_id=event["task_id"], kind="in_progress",
+                                         key=ticket, source_event=event["id"])
+                members.record(db, recipient=self.agent, envelope=ticket, members=[member],
+                               acceptance="accepted", at=event["at"])
+
+        url = "/api/v1/activity"
+        filters = {"scope": "all", "dri_group": "reports:" + self.parent, "limit": 1}
+        page = self.call(self.portal, url, query_string={**filters, "action": "add", "remaining_count": "true"}).json
+        self.assertEqual([row["task_key"] for row in page["items"]], ["T-1"])
+        self.assertEqual(page["remaining_count"], 0)
+        self.assertIsNone(page["next_cursor"])
+        self.call(self.person, url, query_string={**filters, "actor": self.agent}, status=400)
+        for mode in ({}, {"wake_status": "pending"}, {"wake_status": "goals"}, {"wake_status": "all"}):
+            with self.subTest(mode=mode):
+                query = {**filters, "action": "wake", **mode}
+                rows = []
+                for _ in range(4):
+                    page = self.call(self.person, url, query_string=query).json
+                    rows.extend(page["items"])
+                    if not page["next_cursor"]:
+                        break
+                    query["before"] = page["next_cursor"]
+                self.assertIsNone(page["next_cursor"])
+                self.assertEqual([item["task"] for item in rows], ["T-1"] * (3 if mode.get("wake_status") == "all" else 1))
