@@ -1,3 +1,4 @@
+import { defaultPreviewLimit } from './reportPreview.js'
 import { driFilter, groupValue, matchesDri } from './driGroups.js'
 import { ReportingLines, useReportingLines } from './ReportingLines.jsx'
 import AgentFilter from './AgentFilter.jsx'
@@ -251,7 +252,7 @@ function ownerRank(entry) {
   return Math.min(3, ...(entry.tasks || []).map(teamRank))
 }
 
-export function AssigneeReport({ entry, anchor, trimmed, compact, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
+export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anchor, trimmed, compact, revision, project, projectTitle, publicPreview = false, tourTargets = {}, activeTarget,
   projectNames, reportFilters, onWatchChanged }) {
   const { owner, profile, tasks = [], task_count: taskCount, watching_person: watchingPerson,
     watched_tickets: watchedTickets } = entry
@@ -265,7 +266,7 @@ export function AssigneeReport({ entry, anchor, trimmed, compact, revision, proj
     progressCount > 0 && `${progressCount} in progress`,
     waitingCount > 0 && `${waitingCount} waiting`,
   ].filter(Boolean).join(' · ')
-  const previewTasks = (compact ? [...tasks].sort((a, b) => teamRank(a) - teamRank(b)) : tasks).slice(0, 3)
+  const previewTasks = (compact ? [...tasks].sort((a, b) => teamRank(a) - teamRank(b)) : tasks).slice(0, previewLimit)
   const current = compact && previewTasks[0]
   const secondary = compact ? previewTasks.slice(1) : previewTasks
   const moreTasks = (taskCount ?? tasks.length) - previewTasks.length
@@ -276,7 +277,7 @@ export function AssigneeReport({ entry, anchor, trimmed, compact, revision, proj
     'data-shared-columns': Boolean(watchedTickets?.items.length && previewTasks.length) || undefined,
   }
   const goals = entry.goals || []
-  const previewGoals = [...goals].sort(compareSummaryGoals).slice(0, 3)
+  const previewGoals = [...goals].sort(compareSummaryGoals).slice(0, previewLimit)
   const moreGoals = goals.length - previewGoals.length
   const goalsLink = goalsHref(project, null, { agent: owner, from: reportFilters?.view })
   const OwnerHeading = projectTitle ? 'h3' : 'h2'
@@ -380,7 +381,7 @@ export function AssigneeReport({ entry, anchor, trimmed, compact, revision, proj
           <div className="report-owner-section" id={tourTargets.outcomes} data-tour-current={tourTargets.outcomes === activeTarget && activeTarget ? true : undefined}>
             <WorkHeading>Recent outcomes</WorkHeading>
             <ol className="report-outcomes" aria-label={`Recent outcomes for ${name}`} role="list">
-              {[...outcomes].map(([id, events]) => <ReportOutcome key={id} event={events[0]} publicPreview={publicPreview} />)}
+              {[...outcomes].slice(0, previewLimit).map(([id, events]) => <ReportOutcome key={id} event={events[0]} publicPreview={publicPreview} />)}
             </ol>
           </div>
         )}
@@ -390,7 +391,7 @@ export function AssigneeReport({ entry, anchor, trimmed, compact, revision, proj
   )
 }
 
-export function AssigneeReportList({ entries, navigation, trimmed, compact, label, revision, project, projectTitle, publicPreview,
+export function AssigneeReportList({ previewLimit = defaultPreviewLimit, entries, navigation, trimmed, compact, label, revision, project, projectTitle, publicPreview,
   tourOwner, tourTargets, activeTarget, projectNames, reportFilters, onWatchChanged }) {
   if (!entries?.length) return null
   const ordered = compact ? [...entries].sort((a, b) => ownerRank(a) - ownerRank(b)) : entries
@@ -403,7 +404,7 @@ export function AssigneeReportList({ entries, navigation, trimmed, compact, labe
       hrefFor={id => '#' + id} />, navigation)}
     <ol className="report-list" aria-label={label} role="list">
       {ordered.map((entry, index) => (
-        <AssigneeReport anchor={sections?.[index].id} trimmed={trimmed} compact={compact} key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
+        <AssigneeReport previewLimit={previewLimit} anchor={sections?.[index].id} trimmed={trimmed} compact={compact} key={entry.owner} entry={entry} revision={revision} project={project} projectTitle={projectTitle}
           projectNames={projectNames} reportFilters={reportFilters} onWatchChanged={onWatchChanged}
           publicPreview={publicPreview} tourTargets={entry.owner === tourOwner ? tourTargets : undefined} activeTarget={activeTarget} />
       ))}
@@ -526,11 +527,11 @@ function RequestRow({ href, title, ticket, kind, choices, priority, tags, reques
   </li>
 }
 
-function PersonalRequests({ rows, controls, selection, heading, project }) {
+function PersonalRequests({ previewLimit = defaultPreviewLimit, rows, controls, selection, heading, project }) {
   return <section aria-labelledby="report-question-title">
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} status={controls}
       inbox={projectHref(queryPath('#inbox', selection), project || 'all')}>
-      {rows.map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
+      {rows.slice(0, previewLimit).map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
         title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
         choices={item.has_choices} priority={item.effective_priority} tags={item.tags}
         requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
@@ -539,7 +540,7 @@ function PersonalRequests({ rows, controls, selection, heading, project }) {
   </section>
 }
 
-export function ReportRequests({ page, project, revision, teamAsks, returnFocus, assigneeControl, elsewhere = 0 }) {
+export function ReportRequests({ previewLimit = defaultPreviewLimit, page, project, revision, teamAsks, returnFocus, assigneeControl, elsewhere = 0 }) {
   const focus = useRef(null)
   const { heading, retry } = useSectionRetry(page, returnFocus || focus)
   const items = page.error ? null : page.data?.items
@@ -547,7 +548,7 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
   const { agent, sort, tag } = teamFilters || {}
   const team = useLoadedPages(teamAsks ? '/notifications/team-asks' : null, {
     ...projectFilters(project), state: 'open', count: 'true', agent_options: 'true', ...driFilter(agent), sort, tag,
-  }, revision, { limit: 3, keepErrorWhilePending: true })
+  }, revision, { limit: previewLimit, keepErrorWhilePending: true })
   const teamCount = teamAsks && team.data?.items?.length ? team.data.actionable_count ?? team.data.items.length : 0
   const keepTeamFilters = Boolean(teamAsks && teamFilters && (agent || tag || sort || team.pending))
   const teamFailure = teamAsks && (team.error ?? team.retryError)
@@ -562,7 +563,7 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
     {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
       <div className="report-request-panels">
         {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-        {items?.length > 0 && <PersonalRequests {...personal} heading={heading} project={project} />}
+        {items?.length > 0 && <PersonalRequests previewLimit={previewLimit} {...personal} heading={heading} project={project} />}
         {teamAsks && <TeamAsksSection page={team} project={project} lines={lines}
           filters={teamFilters || {}} keepFilters={keepTeamFilters}
           onChange={(key, value) => setTeamFilters({ ...teamFilters, [key]: value })} returnFocus={assigneeControl || focus} />}
@@ -714,7 +715,7 @@ function TeamAsksSection({ page, project, lines, filters, keepFilters, onChange,
   </TeamAsksPanel>
 }
 
-function ProjectReports({ navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
+function ProjectReports({ previewLimit = defaultPreviewLimit, navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && (!watching || sharedRequests))
   const [accessAttempt, checkAccess] = useState(0)
@@ -728,7 +729,9 @@ function ProjectReports({ navigation, revision, project, projectNames, hideReque
   const [order, setOrder] = useState('')
   const [agent, setAgent] = useState('')
   const lines = useReportingLines(project, revision)
-  const page = useLoadedPages('/reports', { ...filters, summary: true }, revision, {
+  const page = useLoadedPages('/reports', {
+    ...filters, summary: true, ...(previewLimit !== defaultPreviewLimit && { preview_limit: previewLimit }),
+  }, revision, {
     // Keep the first page stable so changing the order preserves keyboard focus.
     loadAll: (team && !watching) || Boolean(order || agent),
     keepErrorWhilePending: showNeedsYou, cacheScope: accessAttempt,
@@ -824,7 +827,7 @@ function ProjectReports({ navigation, revision, project, projectNames, hideReque
   return (
     <>
       {!team && (showNeedsYou || (!watching && teamAsks) || otherProjectRequestCount > 0) &&
-        <ReportRequests page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
+        <ReportRequests previewLimit={previewLimit} page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
           teamAsks={!watching && teamAsks} elsewhere={otherProjectRequestCount} returnFocus={heading} assigneeControl={assigneeControl} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
@@ -839,7 +842,7 @@ function ProjectReports({ navigation, revision, project, projectNames, hideReque
         </div>}
         {(lines.error || groupValue(agent)) && <ResourceStatus resource={lines} label="reporting lines" />}
         {agent && entries.length > 0 && !visibleEntries.length && !page.pending && (!groupValue(agent) || lines.data) && <p role="status">No matching reports.</p>}
-        <AssigneeReportList navigation={navigation} trimmed={team}
+        <AssigneeReportList previewLimit={previewLimit} navigation={navigation} trimmed={team}
           entries={orderReports(visibleEntries, order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
         <LoadMore page={page} label="assignees" />
@@ -856,13 +859,13 @@ const assigneeViews = [
 const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watching' }]
 
 export default function Reports({
-  navigation, revision, viewer, project, projects, assigneeView = 'active',
+  previewLimit, navigation, revision, viewer, project, projects, assigneeView = 'active',
   onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const presence = viewer?.kind === 'human' && presenceScope &&
     <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />
-  const reportProps = { navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
+  const reportProps = { previewLimit, navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])

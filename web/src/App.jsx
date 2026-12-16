@@ -32,6 +32,7 @@ import Profile from './Profile.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import Blockers from './Blockers.jsx'
 import ReportTasks from './ReportTasks.jsx'
+import { readPreviewLimit } from './reportPreview.js'
 import Reports, { ReportFooter, ReportsHeading, ReportRequests, useReportPreview } from './Reports.jsx'
 import Schedules from './Schedules.jsx'
 import SectionIndex from './SectionIndex.jsx'
@@ -483,6 +484,18 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const websocket = sessionResource.data?.websocket_revisions === true
   const [savedActor, setSavedActor] = useState(null)
   const session = savedActor ? { ...sessionResource, data: { ...sessionResource.data, actor: savedActor } } : sessionResource
+  const previewKey = 'tasks-board.report-preview.' + (session.data?.actor?.id ?? 'public')
+  const [previewChoice, setPreviewChoice] = useState(null)
+  const previewLimit = useMemo(() => previewChoice?.key === previewKey
+    ? previewChoice.value : readPreviewLimit(previewKey), [previewChoice, previewKey])
+  function choosePreviewLimit(value) {
+    setPreviewChoice({ key: previewKey, value })
+    try {
+      window.localStorage.setItem(previewKey, String(value))
+    } catch {
+      // Keep the selection for this visit when storage is unavailable.
+    }
+  }
   const hasSession = Boolean(session.data?.actor)
   const signInProvider = session.data?.sign_in_provider
   const needsMemberSignIn = !hasSession && ['oidc', 'external'].includes(signInProvider)
@@ -983,7 +996,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
             </ReportNavigation>
           </> : <>{scopeBar}{sectionViews}</>}
-          {showRequests && !reportsBlocked && <ReportRequests key={'requests:' + teamOverviewScope + ':' + session.data.actor.id}
+          {showRequests && !reportsBlocked && <ReportRequests previewLimit={previewLimit} key={'requests:' + teamOverviewScope + ':' + session.data.actor.id}
             page={sharedRequests} elsewhere={otherRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
           {view === 'reports' && !namedReports && assigneeView !== 'watching' && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
@@ -1073,7 +1086,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
-                <Reports navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
+                <Reports previewLimit={previewLimit} navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
                   reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),
@@ -1085,7 +1098,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 presenceScope={preview ? undefined : scope} /></>)}
           {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject}
             statsResource={statsResource} usageViewer={verified && !preview ? session.data.actor.id : null} />}
-          {view === 'settings' && <Settings blockerView={blockerView} chooseBlockerView={chooseBlockerView} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
+          {view === 'settings' && <Settings previewLimit={previewLimit} choosePreviewLimit={choosePreviewLimit} blockerView={blockerView} chooseBlockerView={chooseBlockerView} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
             project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
