@@ -969,3 +969,6 @@
 .timeline-row[hidden] { display: none; }
 .timeline-row[data-state="history"],
 .timeline-row[data-state="history"] :is(a, .timeline-action, .ticket-id) { color: var(--muted); }
+
+.report-order { display: flex; align-items: center; gap: .5rem; margin-block: .5rem; }
+.report-owner-heading[id^="report-owner-"] { scroll-margin-block-start: .5rem; }

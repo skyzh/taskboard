@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
 import { revealLink, watchBoardSections } from './sectionIndex.js'
 
-export default function SectionIndex({ sections, hrefFor, label, headingsReady = true, revealActive = false }) {
+export default function SectionIndex({ sections, hrefFor, label, headingsReady = true, revealActive = false, jump = false }) {
   const nav = useRef(null)
   const [current, setCurrent] = useState(null)
   const anchors = sections.map(({ id }) => id).join(' ')
@@ -25,7 +25,16 @@ export default function SectionIndex({ sections, hrefFor, label, headingsReady =
         if (link) revealLink(event.currentTarget, link)
       }}>
       {sections.map(({ id, title, count }) => (
-        <NavigationLink key={id} href={hrefFor(id)} aria-current={current === id ? 'location' : undefined}>
+        <NavigationLink key={id} href={hrefFor(id)} onClick={jump ? event => {
+          event.preventDefault()
+          const heading = document.getElementById(id)
+          heading?.focus({ preventScroll: true })
+          heading?.scrollIntoView({ block: 'start' })
+          // The first jump can pin the tabs and move the project picker into the row.
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (heading && document.activeElement === heading) heading.scrollIntoView({ block: 'start' })
+          }))
+        } : undefined} aria-current={current === id ? 'location' : undefined}>
           <NavigationLabel>{title}</NavigationLabel>{count != null && <span className="index-count">{count}</span>}
         </NavigationLink>
       ))}

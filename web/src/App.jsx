@@ -215,11 +215,12 @@ function useFragment(preview) {
 
 const legacySections = [...teamTicketSections, { id: 'outcomes-title', title: 'Outcomes' }]
 
-function ReportNavigation({ sections, picker, children }) {
+function ReportNavigation({ sections, picker, children, onMount }) {
   const navigation = useRef(null)
   const hasPicker = Boolean(picker)
   useLayoutEffect(() => {
     const row = navigation.current
+    onMount(row)
     const header = document.querySelector('.app-header')
     const style = document.documentElement.style
     function shouldPin() {
@@ -249,9 +250,10 @@ function ReportNavigation({ sections, picker, children }) {
     return () => {
       window.removeEventListener('scroll', checkPin)
       resize.disconnect()
+      onMount(null)
       style.removeProperty('--report-navigation-height')
     }
-  }, [hasPicker, sections])
+  }, [hasPicker, sections, onMount])
 
   return <div className="report-navigation" ref={navigation}>
     {picker}
@@ -755,6 +757,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     dependencies: 'Dependencies', schedules: 'Schedules', resources: 'Resources', goals: !goalsAvailable && 'Goals',
   }[activeChild]
   const reportPage = !preview && ['reports', 'team-overview'].includes(view) && activeTab === 'reports' && !detailView
+  const [reportNav, setReportNav] = useState(null)
   const showRequests = reportPage && verified && !projectsPending && !projectUnavailable && !scopePending && !unavailableProjectView
   const [otherRequests, setOtherRequests] = useState(0)
   const [reportsBlocked, setReportsBlocked] = useState(false)
@@ -974,7 +977,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             {scopeBar && <div className="report-project-slot" ref={scopeSlot}>
               {!promoted && scopeBar}
             </div>}
-            <ReportNavigation sections={showTeamSections} picker={!phone && promoted && scopeBar}>
+            <ReportNavigation onMount={setReportNav} sections={showTeamSections} picker={!phone && promoted && scopeBar}>
               {sectionViews}
               {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
                 scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
@@ -1070,7 +1073,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
-                <Reports team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
+                <Reports navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
                   reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),

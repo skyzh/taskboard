@@ -89,6 +89,33 @@ async function checkTimelineTimes(page, base, layout) {
   }
 }
 
+async function checkWatchingOrder(page, base) {
+  await page.route(url => url.pathname.endsWith('/notifications/needs-you'), route =>
+    route.fulfill({ json: { items: [], next_cursor: null } }))
+  const entry = (owner, at) => ({ owner, profile: { name: owner, kind: 'agent' },
+    watching_person: true, tasks: [], last_activity: { id: 1, at } })
+  await page.route('**/api/v1/session', route => route.fulfill({
+    json: { actor: { id: 'sam', kind: 'human', name: 'Sam' } },
+  }))
+  await page.route(url => url.pathname.endsWith('/api/v1/reports'), route => {
+    const params = new URL(route.request().url()).searchParams
+    assert.equal(params.get('limit'), '20', 'Reports caps each page at 20 rows')
+    const more = params.has('before')
+    return route.fulfill({ json: more
+      ? { items: [entry('Blake', '2026-12-12T11:00:00Z')], next_cursor: null }
+      : { items: [entry('Avery', '2026-12-12T10:00:00Z')], next_cursor: 'second' } })
+  })
+  await page.goto(base + '?watching=1#reports?project=T&view=watching')
+  const trigger = page.getByRole('button', { name: /^Sort reports/ })
+  await trigger.press('Enter')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  const rows = page.locator('.report-list > li')
+  await rows.nth(1).waitFor()
+  assert.match(await rows.first().innerText(), /Blake/)
+  assert.ok(await trigger.evaluate(node => node === document.activeElement), 'Watching sort lost keyboard focus')
+}
+
 async function checkPickerFocus(page, base) {
   await page.route(url => url.pathname.endsWith('/api/v1/projects'), route => route.fulfill({ json: {
     items: [{ prefix: 'T', title: 'Taskboard' }, { prefix: 'D', title: 'Design' }],
@@ -212,6 +239,7 @@ for (const engine of [chromium, webkit]) {
         if (layout !== 'wide') {
           await checkTimelineTimes(page, url, layout)
           await checkPickerFocus(page, url)
+          await checkWatchingOrder(page, url)
         }
       } finally {
         await page.close()
