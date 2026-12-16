@@ -13,7 +13,7 @@ import time
 from attended_launch_log import capture_attended_launch
 from decision_answer_launch import SHIM, accept_claim, attended_socket, deadline_open
 from release_compatibility import verify_rollback_ledger
-from release_plan import MountedCheckFailed, ReleaseRejected, SlotCommandFailed, file_hash, verify_manifest
+from release_plan import check_activation, MountedCheckFailed, ReleaseRejected, SlotCommandFailed, file_hash, verify_manifest
 from report_launch import CONFLICTS, SHIM as REPORT_SHIM
 from taskboard_server import site_branding
 
@@ -169,6 +169,7 @@ class ReleaseSlots:
             digest = release.name
         if not _DIGEST.fullmatch(digest) or release.parent != layout.releases or release.resolve() != release:
             raise ReleaseRejected("Select a pinned release in the Taskboard release directory.", "slot_selector")
+        check_activation(layout, restoring=(self, port, digest))
         verify_manifest(release, digest)
         self.ensure_running(port, release)
 

@@ -21,7 +21,7 @@ from notification_worker import checked_worker, exec_notification_worker, schedu
 from publish_receipt import publish_outcome, release_event, signed_in_service
 from queue_provenance import GIT_COMMIT, ticket_number
 from release_plan import (
-    attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, release_locked, run_release, verify_manifest,
+    check_activation, attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, release_locked, run_release, verify_manifest,
 )
 from release_slots import ReleaseSlots
 from stage_transfer import extract_transfer
@@ -266,6 +266,7 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                 if installed is not None:
                     job["execution"]["operator_config_sha256"] = identity
                     locks.enter_context(release_lock(layout))
+                    check_activation(layout)
                     if preflight is not None:
                         preflight()
                     installed.prepare(activation is not None)

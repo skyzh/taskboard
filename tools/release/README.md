@@ -90,6 +90,46 @@ python -B tools/release/release_compatibility.py --artifact "$release_dir" \
 
 Run the same command with `--receipt "$compatibility_receipt"` to validate a saved receipt against the selected candidate and active base before manual activation. Synthetic checkout tests use `python -B -m unittest discover -s tools/release -p test_release_compatibility.py -v`.
 
+## Hold activation for reporting conversion
+
+This procedure requires separate rollout approval. Use the installed
+`tools/release/reporting_hold.py --config CONFIG` with the operator interpreter.
+It guards the configured SQLite ledger. Qualification on a copy cannot establish
+that the serving database was converted.
+
+1. Before merging any release that requires global reporting, verify the installed
+   operator includes the guard on every activation route. Freeze operator exchanges
+   and manual submissions. Drain both queues and reconcile interrupted journals.
+   Record the serving and fallback commits, manifest hashes, ports, units and
+   live PIDs, plus the sender and its schedule. Check that both builds support
+   project reporting. Resolve conflicting managers first.
+2. Run `arm --source COMMIT MANIFEST PORT UNIT PID --fallback COMMIT MANIFEST PORT UNIT PID --expires UTC_TIMESTAMP`
+   with an explicit offset. The command takes both queue locks and the release
+   lock. Have an independent operator run `status` and compare both pins, current
+   processes, selector, ledger identity, schema, inventory digest and deadline.
+   Keep the returned hold digest for the attended decision. Verify denial on the
+   installed paths before permitting a merge. Keep the deployment trial disabled.
+3. Preserve the ledger sibling ending in `.reporting-hold` across restart and
+   operator refresh. Check the installed code again after any refresh. Only
+   the selected compatible release may be restored on the original ledger.
+   Activation attempts fail while held, even for a checked ancestor, descendant
+   or retry. Monitor the hosted timer and run `status` at the deadline.
+   Expiry reports `expired-held` with a nonzero exit. Escalate to the release
+   owner and retain the pair. A late queued job stays pending. Reconcile it
+   under the submission freeze before proceeding.
+4. For an approved cutover, separately fence automatic selectors, old writers,
+   service restarts and reporting edits. Keep them fenced through verification.
+   Back up the ledger, run the reviewed conversion and independently verify
+   the global map, backup, unchanged slot pins and qualified target. Run
+   `release --expected DIGEST` only for that attended handoff. It clears the hold
+   without deploying anything. Activate only the reviewed compatible build,
+   verify both slots, routed reads, sender and schedule before resuming service.
+5. To abandon the cutover before release, restore the project maps with the
+   reviewed rollback under the same fences. Verify the original inventory and
+   pair, then run `cancel --expected DIGEST`. A changed ledger, selector or map
+   requires reconciliation. After release keep external fences in effect on any
+   failure and restore compatible data before restarting old writers.
+
 ## Stage an app artifact for transfer
 
 Create the transfer archive from the exact CI artifact and reviewed manifest digest before uploading it to operator staging.
