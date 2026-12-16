@@ -48,7 +48,7 @@ export function useDropdownPosition() {
   return { popupId, trigger, popup, positionPopup }
 }
 
-export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder }) {
+export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder, onOpen }) {
   const { popupId, trigger, popup, positionPopup } = useDropdownPosition()
 
   const search = useRef(null)
@@ -92,8 +92,10 @@ export default function Dropdown({ label, summary, children, options, value, onC
     </button>
     <fieldset ref={popup} id={popupId} popover="auto" className="queue-status-popup"
       onBeforeToggle={event => {
-        if (event.newState === 'open') positionPopup()
-        else search.current = null
+        if (event.newState === 'open') {
+          positionPopup()
+          onOpen?.()
+        } else search.current = null
       }}
       onKeyDown={navigate}>
       <legend className="visually-hidden">{label}</legend>

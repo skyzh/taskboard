@@ -5821,6 +5821,7 @@ test('direct reports stay selected in Tasks, Kanban and Inbox Next without an in
   const calls = []
   fixture.resources = { '/reporting-lines?project=T': { data: { items: [
     { project: 'T', key: 'sam', profile: { name: 'Sam' }, kind: 'human' },
+    { project: 'T', key: 'blake', kind: 'team_dri', reports_to: 'sam' },
   ] } } }
   fixture.pages = { '/tasks': filters => {
     calls.push(queryPath('/tasks', filters))

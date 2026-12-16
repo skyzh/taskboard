@@ -17,11 +17,28 @@ test('direct reports stay project-specific and exclude the parent and nested rep
   assert.ok(!matchesDri(selection, lines, 'local', 'T'))
   assert.ok(!matchesDri('group:team', lines, 'local', 'T'))
   assert.ok(matchesDri('group:team', lines, 'avery', 'LAB'))
-  assert.deepEqual(groupChoices(lines).map(([id]) => id), ['group:team', selection, 'group:reports:avery'])
+  assert.deepEqual(groupChoices(lines).map(([id]) => id), ['group:team', selection])
 })
 test('paged requests send either the original key or a group', () => {
   assert.deepEqual(driFilter('group:reports:raft:human:a'), { dri_group: 'reports:raft:human:a' })
   assert.deepEqual(driFilter('group:team', 'recipient'), { dri_group: 'team' })
   assert.deepEqual(driFilter('avery', 'recipient'), { recipient: 'avery' })
   assert.deepEqual(driFilter(''), {})
+})
+
+test('only people with a visible agent in the same project get a group', () => {
+  const person = lines[0]
+  const report = { project: 'LAB', kind: 'local_dri', key: 'local', reports_to: 'sam' }
+  const team = ['group:team', 'All team DRIs']
+  const sam = ['group:reports:sam', 'Reports to Sam']
+  assert.deepEqual(groupChoices([]), [])
+  assert.deepEqual(groupChoices([person]), [team])
+  assert.deepEqual(groupChoices([person, report]), [team])
+  assert.deepEqual(groupChoices([person, { ...person, key: 'pat', reports_to: 'sam' }]), [team])
+  const lab = { ...person, project: 'LAB' }
+  assert.deepEqual(groupChoices([report, lab]), [team, sam])
+  assert.deepEqual(groupChoices([...lines, lab, report]), [team, sam])
+  assert.deepEqual(groupChoices([person], sam[0]), [team, [sam[0], 'Selected group unavailable']])
+  assert.deepEqual(groupChoices([person], 'sam'), [team])
+  assert.deepEqual(groupChoices([person], ['sam', sam[0]]), [team, [sam[0], 'Selected group unavailable']])
 })
