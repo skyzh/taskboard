@@ -77,7 +77,7 @@ class ReadyBacklogDelivery:
             paused = sender.paused_project()
             candidate = None
             for project, enabled, above in observations:
-                if project == paused or (not enabled and above):
+                if (project == paused or not enabled) and above:
                     continue
                 row = journal.observe(sender.state, project, above,
                                       make_document=lambda episode: self.document(saved, project, episode))

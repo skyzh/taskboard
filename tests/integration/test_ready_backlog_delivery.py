@@ -107,7 +107,10 @@ class ReadyBacklogDeliveryTest(unittest.TestCase):
         with write(self.db):
             ledger.record(self.db, fourth, "start", self.agent, "in_progress", "Working.", None, [],
                           at="2030-01-02T03:05:00Z")
+        self.sender.paused_project.return_value = "T"
         self.delivery.tick(self.saved)
+        self.assertEqual(self.grant.event_transport.call_count, 1)
+        self.sender.paused_project.return_value = None
         self.ticket("T")
         self.delivery.tick(self.saved)
         self.assertEqual(self.grant.event_transport.call_count, 2)
