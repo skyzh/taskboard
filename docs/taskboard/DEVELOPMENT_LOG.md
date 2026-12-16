@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 18:00–24:00 UTC · Inbox queries.** After the server upgrade, [unified Inbox and Team asks clients](INTERFACE-PARITY.md#read-and-answer-team-asks) can request sender options and sort by priority or original ask time. Refresh the Team asks action definition to use these fields. Verify a filtered History page and reset pagination when clearing the filter. Existing queries, schedules and settings need no changes.
 
+- **December 15, 18:00–24:00 UTC · Request controls.** Needs you and Inbox can filter by sender and sort by priority or time asked. Keyboard checks covered both layouts and paged History. Deploy with the matching Inbox and Team asks API.
+
 - **December 15, 18:00–24:00 UTC · Summary diagnostics.** After upgrading, operators using the [optional Summary sample](RUNTIME-STAGE-SAMPLE.md#public-reports-summary-window) must verify consecutive response numbers and a complete terminal aggregate. Leave sampling disabled outside approved windows. Ordinary API clients, saved settings, schedules and skills need no changes.
 
 - **December 15, 18:00–24:00 UTC · Ordinary Stats.** After upgrading both collectors, SQLite operators can [transfer the full roster](../../tools/release/README.md#transfer-ordinary-stats-without-a-pilot) without a pilot. Verify one scan and complete signed coverage before retiring the timer. Existing plans, schedules, skills and API clients need no changes.

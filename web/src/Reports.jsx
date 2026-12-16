@@ -16,6 +16,7 @@ import { ReportTime } from './ReportTime.jsx'
 import GoalRow from './GoalRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
+import { usePersonalRequests } from './RequestFilters.jsx'
 import RequestKind from './RequestKind.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import ReportPresence from './ReportPresence.jsx'
@@ -448,11 +449,6 @@ function needsYouHref(item, project) {
     : attentionTicketHref(null, item.ticket, id, project || 'all')
 }
 
-export function useNeedsYou(project, revision, enabled = true, cacheScope) {
-  return useLoadedPages(enabled ? '/notifications/needs-you' : null,
-    project ? { project } : { scope: 'all' }, revision, { limit: 10, keepErrorWhilePending: true, cacheScope })
-}
-
 export function useReportPreview(project, revision, enabled, cacheScope) {
   // Count the same scoped, due items that supply the preview, in server order.
   return useLoadedPages(enabled ? '/notifications/needs-you' : null, projectFilters(project), revision,
@@ -515,6 +511,19 @@ function RequestRow({ href, title, ticket, kind, choices, priority, requester, p
   </li>
 }
 
+function PersonalRequests({ items, heading, project }) {
+  const { rows, controls } = usePersonalRequests(items)
+  return <section aria-labelledby="report-question-title">
+    <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} status={controls}
+      inbox={projectHref('#inbox', project || 'all')}>
+      {rows.map(item => <RequestRow key={item.id} href={needsYouHref(item, project)}
+        title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
+        choices={item.has_choices} priority={item.effective_priority}
+        requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
+    </RequestList>
+  </section>
+}
+
 export function ReportRequests({ page, project, revision, teamAsks, returnFocus, assigneeControl, elsewhere = 0 }) {
   const focus = useRef(null)
   const { heading, retry } = useSectionRetry(page, returnFocus || focus)
@@ -533,15 +542,7 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
     {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
       <div className="report-request-panels">
         {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-        {items?.length > 0 && <section aria-labelledby="report-question-title">
-          <RequestList id="report-question-title" heading={heading} title="Needs you" count={items.length}
-            inbox={projectHref('#inbox', project || 'all')}>
-            {items.map(item => <RequestRow key={item.id} href={needsYouHref(item, project)}
-              title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
-              choices={item.has_choices} priority={item.effective_priority}
-              requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
-          </RequestList>
-        </section>}
+        {items?.length > 0 && <PersonalRequests key={project} items={items} heading={heading} project={project} />}
         {teamAsks && <TeamAsksSection page={team} project={project} returnFocus={assigneeControl || focus} />}
       </div>
       <OtherProjectRequests count={elsewhere} />
@@ -550,14 +551,15 @@ export function ReportRequests({ page, project, revision, teamAsks, returnFocus,
 }
 
 export function NeedsYou({ project, revision }) {
-  const page = useNeedsYou(project, revision)
-  return <NeedsYouSection page={page} project={project} />
+  const page = useReportPreview(project, revision, true)
+  return <NeedsYouSection key={project} page={page} project={project} />
 }
 
 function NeedsYouSection({ page, project }) {
-  const items = page.data?.items
+  const { rows, controls, limit, loadMore } = usePersonalRequests(page.data?.items)
+  const items = rows.slice(0, limit)
   const error = page.error && page.error.status !== 404
-  const visible = Boolean(items?.length || error)
+  const visible = Boolean(page.data?.items.length || error)
   const loading = page.pending && !page.data
   const list = useRef(null)
   const keyboardContinuation = useRef(null)
@@ -583,7 +585,8 @@ function NeedsYouSection({ page, project }) {
   return (
     <section className="reports-needs-you" aria-labelledby="reports-needs-you-title">
       <div className="needs-you-heading">
-        <h2 id="reports-needs-you-title">Needs you</h2>
+        <h2 id="reports-needs-you-title">Needs you · {rows.length}</h2>
+        {controls}
       </div>
       {(loading || error) && <ResourceStatus resource={page}
         label="work that needs you" />}
@@ -606,7 +609,8 @@ function NeedsYouSection({ page, project }) {
           ))}
         </ul>
       )}
-      <LoadMore page={page} label="items that need you" onActivate={event => {
+      <LoadMore page={{ data: { next_cursor: rows.length > limit ? limit : null }, loadMore, moreLimit: 10 }}
+        exactRemaining={rows.length - limit} label="items that need you" onActivate={event => {
         if (event.detail === 0) {
           keyboardContinuation.current = { button: event.currentTarget, index: items.length, project }
         }

@@ -1,0 +1,22 @@
+.request-filters, .request-filters :is(.agent-filter, .request-order) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  gap: .35rem;
+}
+.request-filters { gap: .45rem .85rem; }
+.request-filters .queue-status-trigger { max-inline-size: min(100%, 15rem); }
+.request-filters .inline-profile { max-inline-size: 100%; overflow: hidden; }
+.request-filters[data-compact] { font-size: .8125rem; gap: .35rem; margin-block: .2rem; }
+.request-filters[data-compact] :is(.agent-filter, .request-order) > span { display: none; }
+.request-filters[data-compact] .queue-status-trigger {
+  block-size: 1.875rem;
+  max-inline-size: min(100%, 11rem);
+  padding-block: .1rem;
+  font-size: inherit;
+}
+@media (max-width: 48rem), (pointer: coarse) {
+  .request-filters .queue-status-trigger, .request-filters .queue-status-popup button { min-block-size: 2.75rem; }
+}

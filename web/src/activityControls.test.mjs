@@ -53,6 +53,7 @@ let GoalForm
 let TaskRow
 let AttentionRequests
 let InboxReceiptActions
+let actionableInboxPath
 let SentAttentionRequests
 let Stats
 let QueuedAsks
@@ -95,7 +96,7 @@ before(async () => {
         export { default as DriGoal, DriMilestones, GoalForm } from './DriGoal.jsx'
         export { TaskRow } from './WorkRow.jsx'
         export { default as AttentionRequests } from './AttentionRequests.jsx'
-        export { default as InboxReceiptActions } from './InboxReceiptActions.jsx'
+        export { default as InboxReceiptActions, actionableInboxPath } from './InboxReceiptActions.jsx'
         export { default as SentAttentionRequests } from './SentAttentionRequests.jsx'
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
@@ -177,7 +178,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, ReportRequests, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing, DiagnosticsSettings,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions,
+    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions, actionableInboxPath,
     TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageReview,
   } = module.exports)
 })
@@ -2353,10 +2354,10 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   fixture.pages = {
     '/notifications/inbox': filters => {
       if (filters.state === 'history') {
-        assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'history' })
+        assert.deepEqual(filters, { agent_options: 'true', project: 'T', view: 'unified', type: undefined, state: 'history' })
         return { data: { items: [] } }
       }
-      assert.deepEqual(filters, { project: 'T', view: 'unified', type: undefined, state: 'active', track_deadline: 'true' })
+      assert.deepEqual(filters, { agent_options: 'true', project: 'T', view: 'unified', type: undefined, state: 'active', track_deadline: 'true' })
       return { data: { items: [
         { key: 'decision:41', id: 41, type: 'question', kind: 'decision', state: 'open', at, item: decision, effective_priority: 'high' },
         { key: 'request:3', id: 3, type: 'fyi', kind: 'request', state: 'open', at, item: request },
@@ -5183,7 +5184,7 @@ test('a legacy Needs me link opens the scoped Inbox Questions filter', () => {
   fixture.state = ['verbose']
   fixture.pages = { '/notifications/inbox': filters => {
     if (filters.state === 'history') return { data: { items: [] } }
-    assert.deepEqual(filters, { project: 'COURSE', type: 'question', state: 'active', view: 'unified', track_deadline: 'true' })
+    assert.deepEqual(filters, { agent_options: 'true', project: 'COURSE', type: 'question', state: 'active', view: 'unified', track_deadline: 'true' })
     return { data: { items: [{ key: 'decision:41', id: 41, kind: 'decision', type: 'question', state: 'open', at, item: task }] } }
   } }
   const props = { session: { data: { actor: { kind: 'human', id: 'sam' } } }, project: 'COURSE',
@@ -5729,4 +5730,57 @@ test('ticket Feedback precedes Asks and only older closed Asks start collapsed',
   assert.equal(all.match(/<details class="past-ask">/g).length, 2)
   assert.match(all, /Review sample 3.*Looks good.*<summary>.*Canceled by sender/)
   assert.doesNotMatch(render([]), /<h2>Ask|past-ask/)
+})
+
+test('Needs you filters before counting and orders equal times by numeric ID without changing the preview', () => {
+  const items = ['9', '11', '5', '7'].map((id, index) => ({
+    id: 'request:' + id, ticket: 'T-' + id, title: 'Example ' + id, kind: 'request', intent: 'ask',
+    requester: index === 3 ? 'Sam' : 'Avery', requester_profile: { kind: 'agent' },
+    asked_at: '2026-12-12T10:00:00Z', effective_priority: index === 2 ? 'high' : 'normal',
+  }))
+  function render(agent, sort) {
+    fixture.state = [true, { agent, sort, limit: 10 }]
+    return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T' }))
+  }
+  const ranked = render('Avery', 'priority')
+  assert.match(ranked, /Needs you · 3.*Agent · Avery.*Sort · Priority.*Example 5.*Example 11.*Example 9/)
+  assert.doesNotMatch(ranked, /Example 7/)
+  assert.match(render('Avery', 'oldest'), /Example 5.*Example 9.*Example 11/)
+  assert.match(render('Avery', 'newest'), /Example 11.*Example 9.*Example 5/)
+  assert.match(render('', ''), /Needs you · 4.*Example 9.*Example 11.*Example 5.*Example 7/)
+})
+
+test('Inbox requests the same sender and order for active and unseen History pages', () => {
+  const seen = []
+  fixture.pages = { '/notifications/inbox': filters => {
+    seen.push(filters)
+    const agent_options = filters.state === 'history' ? [{ key: 'a', profile: { name: 'Avery', kind: 'agent' } }] : []
+    return { data: { items: [], agent_options } }
+  } }
+  try {
+    const html = renderToStaticMarkup(React.createElement(Notifications, {
+      session: { data: { actor: { kind: 'human', id: 'sam' } } }, verified: true, project: 'T',
+      fragment: 'inbox?project=T&agent=a&sort=oldest&type=fyi',
+    }))
+    assert.deepEqual(seen.map(row => row.state), ['active', 'history'])
+    for (const row of seen) assert.deepEqual([row.project, row.type, row.agent, row.sort, row.agent_options],
+      ['T', 'fyi', 'a', 'oldest', 'true'])
+    assert.match(html, /Agent · Avery.*Sort · Oldest asked/)
+  } finally {
+    fixture.pages = {}
+  }
+})
+
+test('Next uses chronological or priority cursors with the selected sender', () => {
+  const after = { kind: 'request', id: 17 }
+  const at = '2026-12-15T23:00:00Z'
+  for (const sort of ['', 'priority', 'newest', 'oldest']) {
+    const pass = { at, sort, priority: 'low', agent: 'Avery' }
+    const params = new URL(actionableInboxPath('T', { after, pass }), 'https://example.test').searchParams
+    assert.equal(params.get('agent'), 'Avery')
+    assert.equal(params.get('sort'), sort || null)
+    const position = [at, after.kind, after.id]
+    if (!sort || sort === 'priority') position.push('low')
+    assert.deepEqual(JSON.parse(params.get('before')), position)
+  }
 })
