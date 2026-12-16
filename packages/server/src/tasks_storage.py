@@ -141,6 +141,14 @@ class Postgres:
             self.total_changes += cursor.rowcount
         return cursor
 
+    def prepared_read(self, statement, parameters):
+        # Only opt in for queries with typed parameters on reused connections.
+        # Other reads can bind untyped NULLs that require ClientCursor.
+        from psycopg import Cursor
+
+        with Cursor(self.connection, row_factory=postgres_row) as cursor:
+            return cursor.execute(postgres_sql(statement, bound=True), parameters, prepare=True).fetchall()
+
     @contextmanager
     def search_cursor(self, statement, parameters):
         statement = postgres_sql(statement, bound=bool(parameters))
@@ -195,10 +203,30 @@ _schema = ContextVar("read_schema", default=None)
 
 
 @contextmanager
-def read_with_schema_cache(db):
+def read_with_schema_cache(db, *, preload=()):
     """Reuse table metadata only within this connection's read snapshot."""
     with read(db):
-        token = _schema.set((db, {}))
+        cache = {}
+        if preload:
+            marks = ", ".join("?" for _ in preload)
+            if isinstance(db, Postgres):
+                rows = db.execute(f"""
+                    SELECT table_name, column_name FROM information_schema.columns
+                    WHERE table_schema = current_schema() AND table_name IN ({marks})
+                """, preload)
+            else:
+                rows = db.execute(f"""
+                    SELECT m.name, c.name FROM sqlite_master AS m
+                    JOIN pragma_table_info(m.name) AS c
+                    WHERE m.type = 'table' AND m.name IN ({marks})
+                """, preload)
+            for table in preload:
+                cache[_columns, table] = set()
+            for table, column in rows:
+                cache[_columns, table].add(column)
+            for table in preload:
+                cache[_has_table, table] = bool(cache[_columns, table])
+        token = _schema.set((db, cache))
         try:
             yield db
         finally:
