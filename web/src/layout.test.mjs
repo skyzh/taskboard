@@ -876,12 +876,13 @@ test('Highlights renders shared text and unavailable blocks without exposing an 
 
 test('Inbox segments preserve order, show the next priority and expose a return at the end', async () => {
   const { InboxPreview } = await vite.ssrLoadModule('/src/InboxPreview.jsx')
-  const render = rows => renderToStaticMarkup(React.createElement(InboxPreview, { rows, returnHref: '#inbox' }))
+  const render = rows => renderToStaticMarkup(React.createElement(InboxPreview, { rows, current: rows[0], next: rows[1], returnHref: '#inbox' }))
   const html = render([
     { kind: 'request', type: 'question', id: 4, item: { task_title: 'Approve copy' }, effective_priority: 'high' },
     { kind: 'request', type: 'fyi', id: 3, item: { task_title: 'Delivery' } },
   ])
   assert.match(html, /1. Ask, Approve copy, high priority.*2. FYI, Delivery, normal priority/)
-  assert.match(html, /Up next · Ask.*Approve copy.*high priority/)
+  assert.match(html, /aria-current="step".*1. Ask/)
+  assert.match(html, /Up next · FYI.*Delivery.*normal priority/)
   assert.match(render([]), /End of this pass/)
 })
