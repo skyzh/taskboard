@@ -442,6 +442,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const canWatch = ['human', 'agent'].includes(sessionResource.data?.actor?.kind)
   const legacyGoalActivity = requestedAssigneeView === 'goal-activity'
   const inboxPreview = usePersonalOption('inbox-preview', sessionResource.data?.actor?.id)
+  const askPreview = usePersonalOption('needs-you-ask-preview', sessionResource.data?.actor?.id)
+  const showAskPreview = canWatch && askPreview.enabled
   const highlights = usePersonalOption('highlights', sessionResource.data?.actor?.id)
   const highlightsEnabled = !preview && !sessionResource.pending && highlights.enabled
   const reportTabs = useReportTabs(canWatch, highlightsEnabled)
@@ -1005,7 +1007,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
             </ReportNavigation>
           </> : <>{scopeBar}{sectionViews}</>}
-          {showRequests && !reportsBlocked && <ReportRequests previewLimit={previewLimit} key={'requests:' + teamOverviewScope + ':' + session.data.actor.id}
+          {showRequests && !reportsBlocked && <ReportRequests showAskPreview={showAskPreview} previewLimit={previewLimit} key={'requests:' + teamOverviewScope + ':' + session.data.actor.id}
             page={sharedRequests} elsewhere={otherRequests} project={projectRead} revision={revision} teamAsks={session.data.capabilities?.team_asks === true} />}
           {view === 'reports' && !namedReports && assigneeView !== 'watching' && showWelcomeBanner && (hasSession || !boardUnavailable) && (
             <aside className="reports-welcome" aria-labelledby="reports-welcome-title" tabIndex={-1}>
@@ -1097,7 +1099,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
-                <Reports previewLimit={previewLimit} navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
+                <Reports showAskPreview={showAskPreview} previewLimit={previewLimit} navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
                   reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),
@@ -1112,7 +1114,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'settings' && <Settings previewLimit={previewLimit} choosePreviewLimit={choosePreviewLimit} blockerView={blockerView} chooseBlockerView={chooseBlockerView} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
-            inboxPreview={inboxPreview} highlights={highlights} project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
+            inboxPreview={inboxPreview} askPreview={askPreview} highlights={highlights} project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
             projects={visibleProjects} projectDirectory={projectList} historicalPermissions={historicalPermissions}
             revision={revision} onProjectCreated={refresh}
             onPermissionProjectChange={value => {
