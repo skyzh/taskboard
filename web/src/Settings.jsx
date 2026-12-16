@@ -1,3 +1,4 @@
+import { previewLimits, defaultPreviewLimit } from './reportPreview.js'
 import Dropdown from './Dropdown.jsx'
 import React, { useContext, useId } from 'react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
@@ -88,7 +89,7 @@ export default function Settings(props) {
 }
 
 function SettingsContent({
-  blockerView, chooseBlockerView, session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
+  previewLimit = defaultPreviewLimit, choosePreviewLimit, blockerView, chooseBlockerView, session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
   revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
@@ -110,6 +111,11 @@ function SettingsContent({
     ['appearance', 'Appearance',
       <AppearanceSettings theme={theme} accent={accent} projects={projects}
         onProjectChange={value => navigateSection('appearance', value)} timeZonePreference={timeZonePreference} chooseTimeZone={chooseTimeZone}>
+        {!session.pending && <label className="settings-preference">Items per Reports preview
+          <select value={previewLimit} onChange={event => choosePreviewLimit(Number(event.target.value))}>
+            {previewLimits.map(limit => <option key={limit} value={limit}>{limit}</option>)}
+          </select>
+        </label>}
         {canEdit && <label className="settings-preference">Blockers view
           <select value={blockerView} onChange={event => chooseBlockerView(event.target.value)}>
             <option value="impact">Impact map</option>

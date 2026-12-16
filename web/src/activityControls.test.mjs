@@ -934,10 +934,13 @@ test('Reports keeps due decisions, FYIs and asks in server order with a scoped I
   const loading = data => renderToStaticMarkup(React.createElement(ReportRequests, { page: { pending: true, data }, project: 'T' }))
   assert.doesNotMatch(loading(), /Needs you|View all in Inbox/)
   assert.match(loading(page.data), /Needs you · 4.*Move the meeting/)
-  assert.match(html, /Confirm the venue.*href="#task-T-4".*Review the venue/)
-  assert.match(loading(page.data), /Review the venue/)
+  assert.doesNotMatch(html, /Review the venue/)
+  const single = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T', previewLimit: 1 }))
+  assert.match(single, /Needs you · 4.*Move the meeting/)
+  assert.doesNotMatch(single, /Sent the agenda|Confirm the venue|Review the venue/)
+  assert.doesNotMatch(loading(page.data), /Review the venue/)
   const combined = renderToStaticMarkup(React.createElement(ReportRequests, {
-    page: { data: { items: [...page.data.items,
+    previewLimit: 10, page: { data: { items: [...page.data.items,
       { id: 'request:13', kind: 'request', intent: 'ask', ticket: 'COURSE-5', requester: 'Avery', detail: 'Check the outline?' },
     ] } },
   }))
@@ -3528,6 +3531,21 @@ test('Summary uses the route’s assignee filter, including when the project has
   }
 })
 
+test('Reports limits summary work and distinct outcomes without reducing totals', () => {
+  const tasks = [1, 2].map(id => ({ id, key: 'T-' + id, title: 'Work ' + id, state: 'ready' }))
+  const outcomes = [1, 1, 2].map((task, index) => ({
+    id: index + 1, task_id: task, task_key: 'T-' + task, task_title: 'Result ' + task, at: selected.at, kind: 'done',
+  }))
+  fixture.state = []
+  fixture.pages = { '/reports': filters => {
+    assert.deepEqual(filters, { project: 'T', view: 'active', summary: true, preview_limit: 1 })
+    return { data: { items: [{ owner: 'Avery', tasks, task_count: 12, recent_outcomes: outcomes }] } }
+  } }
+  const html = renderToStaticMarkup(React.createElement(Reports, { project: 'T', previewLimit: 1 }))
+  assert.match(html, /Work 1.*Result 1.*\+11 more tasks/)
+  assert.doesNotMatch(html, /Work 2|Result 2/)
+})
+
 test('All projects shows combined owner status links and retains project labels on task rows', () => {
   const projects = [
     { prefix: 'T', title: 'Taskboard' },
@@ -5751,7 +5769,7 @@ test('Needs you filters before counting and orders equal times by numeric ID wit
   }))
   function render(agent, sort) {
     fixture.state = [null, { agent, sort, limit: 10 }, true]
-    return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T' }))
+    return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T', previewLimit: 10 }))
   }
   const ranked = render('Avery', 'priority')
   assert.match(ranked, /Needs you · 3.*Agent · Avery.*Sort · Priority.*Example 5.*Example 11.*Example 9/)
@@ -5869,7 +5887,7 @@ test('Needs you counts tagged requests independently on one ticket and keeps the
     asked_at: '2026-12-16T01:00:00Z' }))
   const render = (tag, agent = 'Avery') => {
     fixture.state = [null, { agent, tag, sort: 'oldest', limit: 10 }, true]
-    return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T' }))
+    return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T', previewLimit: 10 }))
   }
   const tagged = render('size:s')
   assert.match(tagged, /Needs you · 2.*Tag · size:s.*All tags.*Sort · Oldest asked/)
