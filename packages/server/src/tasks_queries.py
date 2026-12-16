@@ -672,6 +672,8 @@ class BoardQueries:
                        else profiles.visible_by_keys(self.db, [key], self.base).get(key))
             if profile is None or (kind and profile["kind"] != kind):
                 return None
+            if blockers:
+                return {field: profile[field] for field in ("id", "name", "avatar_url", "kind")}
             return {"id": key, "name": profile["name"]}
 
         def ticket(task):
