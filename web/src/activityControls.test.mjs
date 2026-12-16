@@ -5792,3 +5792,66 @@ test('Next uses chronological or priority cursors with the selected sender', () 
     assert.deepEqual(JSON.parse(params.get('before')), position)
   }
 })
+
+test('direct reports stay selected in Tasks, Kanban and Inbox Next without an individual key', () => {
+  const group = 'reports:sam'
+  const calls = []
+  fixture.resources = { '/reporting-lines?project=T': { data: { items: [
+    { project: 'T', key: 'sam', profile: { name: 'Sam' }, kind: 'human' },
+  ] } } }
+  fixture.pages = { '/tasks': filters => {
+    calls.push(queryPath('/tasks', filters))
+    return { data: { items: [] } }
+  } }
+  try {
+    for (const layout of ['list', 'kanban']) {
+      fixture.state = [{}, false]
+      const markup = renderToStaticMarkup(React.createElement(WorkQueue, {
+        layout, filters: { state: 'ready', dri_group: group }, project: 'T', listStates: ['ready'],
+      }))
+      assert.match(markup, /value="group:reports:sam" selected="">Reports to Sam/)
+      assert.equal(calls.length, 1)
+      const params = new URLSearchParams(calls.pop().split('?')[1])
+      assert.equal(params.get('dri_group'), group)
+      assert.equal(params.has('dri'), false)
+    }
+    const next = actionableInboxPath('T', { pass: { agent: 'group:' + group } })
+    const params = new URL(next, 'https://example.test').searchParams
+    assert.equal(params.get('dri_group'), group)
+    assert.equal(params.has('agent'), false)
+  } finally {
+    fixture.resources = {}
+    fixture.pages = {}
+    fixture.state = []
+  }
+})
+
+test('grouped Goals wait for reporting lines before deciding list and detail availability', () => {
+  const goal = { goal_id: 'G-42', ticket: 'T-42', project: 'T', owner: 'Avery', state: 'open', title: 'Review launch' }
+  const directory = '/reporting-lines?project=T'
+  fixture.state = []
+  fixture.resources = {
+    '/goals?project=T': { data: { items: [goal] } },
+    '/tasks/T-42/goal': { data: goal },
+  }
+  const render = props => renderToStaticMarkup(React.createElement(Goals, {
+    project: 'T', agent: 'group:reports:sam', ...props,
+  }))
+  try {
+    for (const props of [{}, { ticket: 'T-42' }]) {
+      fixture.resources[directory] = { pending: true }
+      const loading = render(props)
+      assert.match(loading, /Loading reporting lines/)
+      assert.doesNotMatch(loading, /No open goals|goal is unavailable|No matches in the latest/)
+      fixture.resources[directory] = { error: new Error('Service unavailable') }
+      const failed = render(props)
+      assert.match(failed, /Unable to load reporting lines.*Retry/)
+      assert.doesNotMatch(failed, /No open goals|goal is unavailable|No matches in the latest/)
+    }
+    assert.match(render({ agent: 'Avery' }), /Review launch/)
+    fixture.resources[directory] = { data: { items: [{ project: 'T', key: 'Avery', reports_to: 'sam' }] } }
+    assert.match(render({}), /Review launch/)
+  } finally {
+    fixture.resources = {}
+  }
+})

@@ -222,7 +222,8 @@ export function notificationLogFilters(fragment) {
     || (scope && (scope !== 'all' || project))
     || !['all', 'pending', 'history'].includes(state)
     || !['', 'ready', 'merge', 'wake'].includes(kind)
-    || (agent && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(agent))) return null
+    || (agent && !/^group:(?:team|reports:[^\s]{1,160})$/.test(agent)
+      && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(agent))) return null
   return { project, state, kind, agent, ...(scope === 'all' && { allProjects: true }) }
 }
 

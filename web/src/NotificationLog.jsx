@@ -1,3 +1,5 @@
+import { useReportingLines } from './ReportingLines.jsx'
+import { driFilter } from './driGroups.js'
 import React from 'react'
 import AgentFilter from './AgentFilter.jsx'
 import { BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
@@ -147,9 +149,10 @@ export function NotificationLogEntry({ item }) {
 
 export default function NotificationLog({ project, state, kind, agent, allProjects, projects = [], revision }) {
   const navigate = useBoardNavigation()
+  const lines = useReportingLines(allProjects ? undefined : project, revision)
   const selection = allProjects ? '' : project
   const page = useLoadedPages('/notifications/log', {
-    ...(allProjects ? { scope: 'all' } : { project }), state, kind, recipient: agent,
+    ...(allProjects ? { scope: 'all' } : { project }), state, kind, ...driFilter(agent, 'recipient'),
   }, revision)
   const items = page.data?.items ?? []
   // Keep the focused trigger mounted while a new filter loads, without retaining another scope’s names.
@@ -194,7 +197,7 @@ export default function NotificationLog({ project, state, kind, agent, allProjec
             {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
-        {agentOptions && <AgentFilter agent={agent} options={agentOptions}
+        {agentOptions && <AgentFilter lines={lines.data?.items} agent={agent} options={agentOptions}
           onChange={value => chooseFilters({ agent: value })} />}
       </div>
       <ResourceStatus resource={page} label="project notifications" />

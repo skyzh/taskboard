@@ -1,3 +1,5 @@
+import { useReportingLines } from './ReportingLines.jsx'
+import { driFilter } from './driGroups.js'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleX, MailCheck, Reply } from 'lucide-react'
 import { BackLink, BoardLink, useBoardNavigation } from './BoardNavigation.jsx'
@@ -305,7 +307,8 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   const agent = params.get('agent') || ''
   const sort = requestOrder(params.get('sort'))
   const selection = React.useMemo(() => ({ ...(agent && { agent }), ...(sort && { sort }) }), [agent, sort])
-  const filters = { ...projectFilters(project), agent_options: 'true', ...selection, ...(!teamOnly && {
+  const lines = useReportingLines(project, revision)
+  const filters = { ...projectFilters(project), agent_options: 'true', ...driFilter(agent), ...(sort && { sort }), ...(!teamOnly && {
     view: 'unified', type: type || undefined, ...(audience === 'all' && { audience }),
   }) }
   const active = useLoadedPages(path, { ...filters, ...(teamOnly ? { state: 'open' }
@@ -389,7 +392,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
           {!portalTeam && <label>Inbox type <select value={type} onChange={event => changeType(event.target.value)}>
             {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select></label>}
-          <RequestFilters agent={agent} sort={sort} onChange={changeRequestFilter}
+          <RequestFilters lines={lines.data?.items} agent={agent} sort={sort} onChange={changeRequestFilter}
             sources={[...active.data?.agent_options || [], ...history.data?.agent_options || []]} />
         </div>
         {hasAudience && !portalTeam && <SegmentedControl label="Question audience" value={audience}

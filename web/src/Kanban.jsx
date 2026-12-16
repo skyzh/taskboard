@@ -23,7 +23,7 @@ function usePhoneLayout() {
 function KanbanColumn({ state, count, filters, project, allProjects, revision, navigation, onPage, onOpenTicket }) {
   const page = useLoadedPages('/tasks', {
     ...(allProjects ? { scope: 'all' } : { project }),
-    state, dri: filters.dri, unassigned: filters.unassigned, waiting_on: filters.waiting_on, tag: filters.tag,
+    state, dri: filters.dri, dri_group: filters.dri_group, unassigned: filters.unassigned, waiting_on: filters.waiting_on, tag: filters.tag,
     open_for_feedback: filters.open_for_feedback,
     ...(filters.hide_requests && { hide_requests: true }),
     order: state === 'ready' ? 'priority' : undefined,
