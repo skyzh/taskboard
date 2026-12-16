@@ -11,13 +11,19 @@ INVALID = (
 )
 
 
-def standalone_cli(tables, *, preview=False):
-    """Standalone CLI seeds lack service storage until their first service preparation."""
-    if not preview and "board_principals" in tables:
+def standalone_cli(connection):
+    """Recognize unversioned CLI seeds, including owner binding and early requests."""
+    tables = {row[0] for row in connection.exec_driver_sql("SELECT name FROM main.sqlite_schema WHERE type='table'")}
+    if not {"board_settings", "tasks", "events", "task_steps", "merge_candidates"} <= tables:
         return False
-    return {"board_settings", "tasks", "events", "task_steps", "merge_candidates"} <= tables and tables.isdisjoint({
-        SCHEMA_REVISION_TABLE, "attention_requests", "ticket_rollouts", "agent_api_usage", "attention_wait_links",
-    })
+    if tables.intersection({SCHEMA_REVISION_TABLE, "ticket_rollouts", "agent_api_usage", "watched_fyi_receipts"}):
+        return False
+    if "attention_requests" not in tables:
+        return "attention_wait_links" not in tables
+    # Only the original request layout predates rollout storage.
+    return [row[1] for row in connection.exec_driver_sql("PRAGMA main.table_info(attention_requests)")] == [
+        "id", "task_id", "sender", "recipient", "reason", "links", "raised_at", "handled_at",
+    ]
 
 
 def require_sqlite(db):

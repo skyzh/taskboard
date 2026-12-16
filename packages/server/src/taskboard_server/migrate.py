@@ -923,7 +923,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         runs = 0 if new else worker_runs.layout(connection, allow_legacy=explicit_upgrade and apply)
         notification_preferences.require(connection)
         standalone = (current is None and connection.dialect.name == "sqlite"
-                      and rollout_storage.standalone_cli(set(inspect(connection).get_table_names())))
+                      and rollout_storage.standalone_cli(connection))
         if not new and not standalone:
             rollout_storage.require(connection)
         bootstrap_writer(connection, initialize=prepare is not None)
