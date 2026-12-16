@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTrackPageRefresh } from './readFeedback.js'
 import { createOngoingTrace } from './ongoingTrace.js'
 import { queryPath, useResource } from './data.js'
 import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projectScope.js'
@@ -288,12 +289,11 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
   const report = useResource(queryPath('/reports/ongoing', {
     ...scope, time_zone: timeZone, history_owner: filters.owners,
-  }), revision,
-    { trace: trace?.report })
+  }), revision, { trace: trace?.report, trackRefresh: false })
   // The component is keyed by project. Keep rows mounted during a filter change.
   const [lastReport, setLastReport] = useState(report.data)
   if (report.data && report.data !== lastReport) setLastReport(report.data)
-  const { tasks, outcomes, goals, schedules } = report.data ?? (report.pending && lastReport) ?? {}
+  const { tasks, outcomes, goals, schedules } = report.data ?? (report.pending ? lastReport : null) ?? {}
   // Keep the focused link mounted when an open ticket becomes an outcome.
   const [pair, setPair] = useState(() => timelinePair(tasks, outcomes))
   if (pair.open !== tasks || pair.history !== outcomes) {
@@ -306,6 +306,8 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const lines = useReportingLines(project, revision, opened)
   const filtered = visibleTimeline(allRows, now, filters, lines.data?.items, project)
   const { rows, waits, ready, hidden } = groupTimelineRows(filtered, waitsExpanded, readyExpanded)
+  const retainingRows = report.pending && report.data === undefined && rows.length > 0
+  useTrackPageRefresh(report.pending, retainingRows || report.data !== undefined || report.retryError)
   useLayoutEffect(() => {
     trace?.commit(revision, filters, rows)
   })
@@ -344,7 +346,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     <h1 className="visually-hidden" id="reports" tabIndex={-1}>Ongoing</h1>
     <TimelineFilters lines={lines.data?.items} onOpen={() => setOpened(true)} rows={allRows} filters={filters} setFilters={setFilters} />
     {opened && <ResourceStatus resource={lines} label="reporting lines" />}
-    <ResourceStatus resource={report} label="ongoing work" />
+    {!retainingRows && <ResourceStatus resource={report} label="ongoing work" />}
     {report.data && !rows.length && <p role="status">{allRows.length ? 'No work matches these filters.' : 'No ongoing or scheduled work.'}</p>}
     <ActivityRotation enabled={rows.some(row => row.item.activity_marks?.length > 3)}>
       {rows.length > 0 && <TimelineList hidden={hidden}>{entries}</TimelineList>}
