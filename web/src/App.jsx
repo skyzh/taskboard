@@ -1096,10 +1096,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 presenceScope={preview ? undefined : scope} /></>)}
           {view === 'stats' && <Stats revision={revision} period={statsPeriod} project={statsProject}
             statsResource={statsResource} usageViewer={verified && !preview ? session.data.actor.id : null} />}
-          {view === 'settings' && <Settings inboxPreview={inboxPreview} highlights={highlights} blockerView={blockerView} chooseBlockerView={chooseBlockerView} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
+          {view === 'settings' && <Settings blockerView={blockerView} chooseBlockerView={chooseBlockerView} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
-            project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
+            inboxPreview={inboxPreview} highlights={highlights} project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
             projects={visibleProjects} projectDirectory={projectList} historicalPermissions={historicalPermissions}
             revision={revision} onProjectCreated={refresh}
             onPermissionProjectChange={value => {
