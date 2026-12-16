@@ -8972,9 +8972,11 @@ def create_app(
                     VALUES (?, ?, '', ?, '[]', ?, ?, ?)
                 """, (number, sender, reason, raised_at, request_key, json.dumps(question)))
                 ledger.bump_revision(connection, project)
-            receipt = f"{projects.row_reference(task)} · Team ask sent"
-            return {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt,
-                    "audience": "team", "project": project}
+        if previous is None and push_delivery and not ring1.private(db(), project):
+            push_delivery.submit("attention", number, identifier)
+        receipt = f"{projects.row_reference(task)} · Team ask sent"
+        return {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt,
+                "audience": "team", "project": project}
 
     def raise_attention(actor, number, data):
         local = g.get("local_dri")

@@ -448,6 +448,12 @@ Use **Inbox → Questions → Team**, the **Team asks** section in Reports, or t
 signed CLI to find the same requests. Portal readers can see Team asks in their
 visible projects and must sign in to answer.
 
+With browser notifications enabled, **Questions** covers new Team Asks and
+Team Questions in accessible, unrestricted projects. Each eligible human
+browser except the sender’s gets at most one alert per request. Open the
+alert to see the request on its ticket. Answering closes it for everyone.
+Only a ticket explicitly waiting on that request returns to Ready.
+
 ```sh
 tasks --shared team-asks --project LAB --count
 tasks --shared team-asks --scope all --state history

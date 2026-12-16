@@ -230,9 +230,39 @@ def replay_browser_push_categories(test, board, make_app, open_board):
             "prefix": "LAB", "title": "Fictional private project", "visibility": "ring1",
         })
         board.call(sam, "/api/v1/projects/LAB/ring1", method="PUT", json={"principal": author_id, "allowed": True})
+        def team(ticket, key):
+            return board.action(author, "raise-attention", {
+                "id": ticket, "audience": "team", "reason": "Review the sample.", "request_key": key,
+            })["id"]
+
         private = add("LAB")
+        team(private, "private-team")
         follow(sam, private)
         activity(private, "Fictional private watched update")
+        test.assertEqual(delivered, [])
+
+        shared = add()
+        source = current_event(shared)["id"]
+        request = team(shared, "team")
+        test.assertEqual(team(shared, "team"), request)
+        test.assertCountEqual(delivered, [(owner, "attention", request) for owner in (sam_id, quinn_id)])
+        delivered.clear()
+        shown = preview(sam, "attention", source, request)
+        test.assertEqual(shown["notification"]["href"], f"#task-{source}?attention-request={request}")
+        test.assertEqual(shown["notification"]["body"], "Review the sample.")
+        test.assertEqual(preview(quinn, "attention", source, request)["notification"]["title"], "Taskboard")
+        with closing(open_board()) as db:
+            replay = push.Delivery(app, lambda: db, auth, push.Configuration("test", send))
+            test.addCleanup(replay.executor.shutdown)
+            replay.deliver("attention", source, request)
+        test.assertEqual(delivered, [])
+        board.call(sam, f"/api/v1/tasks/{shared}/requests/{request}/resolve", method="POST", json={"answer": "Approved."})
+        test.assertFalse(preview(quinn, "attention", source, request)["display_allowed"])
+        preferences(quinn, {"question": False})
+        with closing(open_board()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals (project, principal, preview, receipt) VALUES (?, ?, ?, ?)",
+                       ("T", sam_id, "sample", "{}"))
+        team(shared, "removed-and-muted")
         test.assertEqual(delivered, [])
 
     # Simulate a rollback-era writer rotating the browser enrollment without
