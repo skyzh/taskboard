@@ -108,7 +108,7 @@ def _independent_deployment(config, layout, selection, outcome, active, served, 
     return observation
 
 
-def project(config, layout, records, observation):
+def project(config, layout, records, observation, *, locks=()):
     """Run the matching serving CLI in the existing operator environment."""
     if not os.environ.get("TASKS_PROJECT_EXTENSIONS"):
         raise ValueError("Configure the same project extensions as the serving board.")
@@ -118,7 +118,7 @@ def project(config, layout, records, observation):
         write_json(path, {**observation, "observed_at": observed_at})
         subprocess.run([config.get("python", sys.executable), "-B", layout.current / "tasks",
                         "--db", layout.database, "release-observation", path],
-                       capture_output=True, check=True, timeout=30)
+                       capture_output=True, check=True, timeout=30, pass_fds=tuple(f.fileno() for f in locks))
 
 
 def selected_candidate(gate, main, candidates):

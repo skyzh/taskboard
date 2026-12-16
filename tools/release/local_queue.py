@@ -24,7 +24,7 @@ def queue_lock(directory):
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise ReleaseRejected("Another runner is draining the release queue.") from error
-        yield
+        yield handle
 
 
 def checked_results(job, reports):

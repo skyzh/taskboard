@@ -97,7 +97,7 @@ def _approved_members(layout, settings, plan, managed):
     return True
 
 
-def managed_evidence(config, layout, plan, config_path, source):
+def managed_evidence(config, layout, plan, config_path, source, *, read_roster=_private_json):
     """Bind the sender to the checked source before current and active-release move."""
     if "managed" not in plan:
         return None
@@ -109,7 +109,7 @@ def managed_evidence(config, layout, plan, config_path, source):
             or plan["manifest"] != source.manifest or layout.current.resolve(strict=True) != directory
             or release_info(directory)["commit"] != source.commit):
         raise ValueError("Bind the managed sender to the selected source release.")
-    settings = _private_json(Path(plan["scope_config"]), expected_sha256=plan["scope_sha256"])
+    settings = read_roster(Path(plan["scope_config"]), expected_sha256=plan["scope_sha256"])
     journals, locks = _managed_files(layout, settings, schedule_args(config, layout))
     launch = ("/usr/bin/python3", "-B", str(Path(__file__).resolve().with_name("operator_deploy.py")),
               "--config", str(config_path.absolute()), "--run-notification-worker",
@@ -180,9 +180,9 @@ def lock_key(state):
     return os.major(info.st_dev), os.minor(info.st_dev), info.st_ino
 
 
-def fresh_status(path, seconds):
+def fresh_status(path, seconds, *, read_roster=_private_json):
     before = path.stat()
-    data = _private_json(path)
+    data = read_roster(path)
     after = path.stat()
     if (not os.path.samestat(before, after) or type(seconds) is not int or seconds <= 0
             or not 0 <= datetime.now(timezone.utc).timestamp() - after.st_mtime <= seconds):
@@ -190,7 +190,8 @@ def fresh_status(path, seconds):
     return data
 
 
-def worker_matches(config, layout, plan, *, after=None, managed=None):
+def worker_matches(config, layout, plan, *, after=None, managed=None, read_roster=_private_json,
+                   on_binding_change=None):
     """Compare the same private plan before and after routing. Return no roster or paths."""
     if not plan or type(plan["max_scope_seconds"]) is not int or plan["max_scope_seconds"] <= 0:
         return False
@@ -204,7 +205,7 @@ def worker_matches(config, layout, plan, *, after=None, managed=None):
     digest, commit = plan["manifest"], plan["commit"]
     python = config["slots"]["python"]
     scope_file = Path(plan["scope_config"])
-    settings = _private_json(scope_file, expected_sha256=plan["scope_sha256"])
+    settings = read_roster(scope_file, expected_sha256=plan["scope_sha256"])
     clients = {scope["client"] for scope in settings["scopes"] if scope["secret"] is None}
     if managed and bool(clients) != ("notification_slot_credential" in config):
         return False
@@ -226,8 +227,10 @@ def worker_matches(config, layout, plan, *, after=None, managed=None):
             return False
     elif (_managed_files(layout, settings, schedule) != (managed.journals, managed.locks)
           or not _approved_members(layout, settings, plan, managed)):
+        if on_binding_change is not None:
+            on_binding_change()
         return False
-    status = fresh_status(Path(plan["status"]), plan["max_status_seconds"])
+    status = fresh_status(Path(plan["status"]), plan["max_status_seconds"], read_roster=read_roster)
     if not schedule_matches(status, schedule):
         return False
     scopes, rows = settings["scopes"], status["scopes"]

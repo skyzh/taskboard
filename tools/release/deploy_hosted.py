@@ -30,6 +30,7 @@ from release_compatibility import run_matrix, verify_policy_receipt
 from release_plan import ReleaseRejected, file_hash, verify_manifest
 from release_observation import observe_deployment, observe_selection, save_pending, try_observation
 from report_launch import ReportLaunch
+from deployment_trial import observe_trial
 from stage_transfer import stage_transfer
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token
 from tasks_release_info import METADATA_NAME, release_info
@@ -90,7 +91,8 @@ def save_running_release(layout, evidence, outcome):
 
 def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commit, operate=run_config,
                 retry_commit=None, attempt=None, reuse_public_proof=False, trust_protected_merge=False,
-                decision_answer=None, newest_checked_main=False, stage_report=False, report=None):
+                decision_answer=None, newest_checked_main=False, stage_report=False, report=None,
+                config_path=None):
     require_operator(config)
     if (retry_commit is None) != (attempt is None) or (attempt is not None and (
         GIT_COMMIT.fullmatch(retry_commit) is None or RETRY_ATTEMPT.fullmatch(attempt) is None
@@ -117,11 +119,21 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
     state = Path(config["ci_state"])
     records = state / "hosted-deployments"
     records.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with queue_lock(records):
+    with queue_lock(records) as queue:
         active = release_info(layout.current)["commit"]
         read = None if trust_protected_merge else respect_rate_limit(read, records / "github-rate-limit.json")
         if newest_checked_main:
-            observe = config.get("release_observations") is True and not stage_report and report is None
+            ordinary = not stage_report and report is None
+            trial = "deployment_trial" in config
+            observe = ordinary and not trial and config.get("release_observations") is True
+            if ordinary and trial:
+                try_observation(observe_trial, config, config_path, layout, records, active, queue)
+            if observe and config_path is not None:
+                # A process may have been suspended before acquiring the queue lock.
+                try:
+                    observe = read_operator_config(config_path) == config
+                except (OSError, ValueError):
+                    observe = False
             if observe:
                 try_observation(observe_deployment, config, layout, records, active)
             try:
@@ -393,7 +405,10 @@ def main(argv=None):
             launch["stage_report"] = True
         if args.report_launch_grant:
             launch["report"] = ReportLaunch.read(args.report_launch_grant)
-        outcome = deploy_once(read_operator_config(args.config), retry_commit=args.retry_commit,
+        config = read_operator_config(args.config)
+        if config.get("release_observations") or "deployment_trial" in config:
+            launch["config_path"] = args.config
+        outcome = deploy_once(config, retry_commit=args.retry_commit,
                               attempt=args.attempt_id, reuse_public_proof=args.reuse_public_proof,
                               trust_protected_merge=args.trust_protected_merge,
                               newest_checked_main=args.newest_checked_main, **launch)
