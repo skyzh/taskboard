@@ -1,9 +1,11 @@
 """One fixed-size aggregate for public Active Summary GETs on a pinned worker."""
 
 from bisect import bisect_left, insort
+from datetime import timedelta
 from hashlib import sha256
 import json
 import os
+import socket
 from time import perf_counter_ns
 
 from .runtime_stage_sample import WorkerSample
@@ -54,6 +56,7 @@ def empty_scope():
 
 class ReportAggregate(WorkerSample):
     marker = "TASKBOARD_REPORT_STAGE_SAMPLE"
+    first_worker_only = True
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -68,7 +71,11 @@ class ReportAggregate(WorkerSample):
         # The operator already checked this build and sole parent under the release lock.
         receipt = self.directory / "launch.json"
         if not receipt.exists():
-            return
+            raise ValueError("Reports sampling requires a checked incoming launch.")
+
+        # Reserve time for a normal terminal aggregate before independent expiry.
+        approved = self.expires_at
+        self.expires_at = approved - timedelta(seconds=1)
 
         def incoming_commit():
             try:
@@ -76,9 +83,21 @@ class ReportAggregate(WorkerSample):
                 digest = sha256((release_root / "SHA256SUMS").read_bytes()).hexdigest()
                 if (pin["candidate"] == digest == release_root.name and pin["port"] == port
                         and pin["slot"] == self.slot and pin["invocation"] == os.environ.get("INVOCATION_ID")
-                        and pin["expires_at"] == self.expires_at.strftime("%Y-%m-%dT%H:%M:%SZ")):
-                    return pin["commit"]
-            except (OSError, ValueError, TypeError, KeyError):
+                        and pin["expires_at"] == approved.strftime("%Y-%m-%dT%H:%M:%SZ")):
+                    descriptor = os.environ.pop("TASKS_REPORT_DEADLINE_FD", None)
+                    if descriptor is None:
+                        return None
+                    with socket.socket(fileno=int(descriptor)) as channel:
+                        channel.settimeout(1)
+                        # This callback runs after Gunicorn forks, in the process that will sample.
+                        handle = os.pidfd_open(os.getpid())
+                        try:
+                            socket.send_fds(channel, [b"?"], [handle])
+                        finally:
+                            os.close(handle)
+                        if channel.recv(1) == b"1":
+                            return pin["commit"]
+            except (AttributeError, OSError, ValueError, TypeError, KeyError):
                 pass
             return None
 

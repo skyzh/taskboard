@@ -199,7 +199,8 @@ class ReleaseSlots:
                 self.launch_result["status"] = "expired"
                 raise ReleaseRejected("The attended launch deadline has expired.", self.launch_key)
             files = verify_manifest(release, release.name)
-            if report and (release.name != report.candidate or REPORT_SHIM not in files):
+            if report and (release.name != report.candidate or REPORT_SHIM not in files
+                           or file_hash(release / REPORT_SHIM) != file_hash(Path(__file__).with_name(REPORT_SHIM.name))):
                 raise ReleaseRejected("Use the staged Reports manifest and reviewed launcher.")
             if SHIM not in files:
                 self.launch_result["status"] = "shim_outside_manifest"

@@ -52,7 +52,10 @@ def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=No
 
         @staticmethod
         def start_worker(worker):
-            if runtime_stage_probe is not None:
+            # A replacement cannot inherit the first attempt, even if it died before arm.
+            if runtime_stage_probe is not None and (
+                not getattr(runtime_stage_probe, "first_worker_only", False) or worker.age == 1
+            ):
                 runtime_stage_probe.arm(app.logger)
             if jobs:
                 worker.board_jobs = ExitStack()
