@@ -1634,7 +1634,7 @@ class BoardQueries:
               inbox_ready_at=None, stalled_before=None, ready_order_at=None, legacy_ready_order=False,
               exclude_recurring=False, include_last_activity=False, answer_projection=None, disclose_answers=True,
               states=(), completion_order=False, open_for_feedback=False, waiting_selector=None,
-              include_activity_marks=False, recent_activity=False):
+              include_activity_marks=False, recent_activity=False, dri_group=None):
         if ready_order_at is not None:
             at = datetime.fromisoformat(ready_order_at)
             if at.tzinfo is None:
@@ -1642,6 +1642,7 @@ class BoardQueries:
             ready_order_at = at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         scope, bindings = self.project_visibility(active_only=project is None or open_for_feedback)
         terms, args = [scope], list(bindings)
+        projects.filter_dri_group(terms, args, dri_group, "tasks.project_prefix", "tasks.dri")
         if open_for_feedback:
             terms.append(tasks_feedback.OPEN_FOR_FEEDBACK if ledger.has_event_context(self.db) else "1 = 0")
         if inbox_ready_at is not None or wake_at is not None:

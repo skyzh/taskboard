@@ -83,14 +83,14 @@ def watch_visible(board, recipient, event_id):
 
 
 def _candidates(board, recipient, *, state, category, project, now, before, limit, event_id, after, count,
-                track_deadline, prioritized, include_team, agents, sort, agent_options):
+                track_deadline, prioritized, include_team, agents, sort, agent_options, dri_group):
     current, bindings = board.current_visible_tasks()
     scope, scope_args = board.project_visibility()
     if state == "history":
         decisions = f"""
             SELECT answer.at, 'decision', original.id, original.task_id, 'question', NULL, answer.at,
                    json_extract(original.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
-                   original.actor, original.at
+                   original.actor, original.at, visible.project_prefix
             FROM visible JOIN events AS original ON original.task_id = visible.id
             JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
               AND answer.id > original.id AND json_extract(answer.context, '$.request_event_id') = original.id
@@ -101,7 +101,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         request_at = "COALESCE(request.handled_at, request.canceled_at)"
         watched = """
             SELECT receipt.acknowledged_at, 'watched', events.id, visible.id, 'watched', NULL, receipt.acknowledged_at,
-                   NULL, NULL, events.actor, events.at
+                   NULL, NULL, events.actor, events.at, visible.project_prefix
             FROM watched_fyi_receipts AS receipt JOIN events ON events.id = receipt.event_id
             JOIN visible ON visible.id = events.task_id WHERE receipt.recipient = ?
         """
@@ -109,7 +109,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         decisions = f"""
             SELECT current.at, 'decision', current.event_id, current.id, 'question', reminder.remind_on, NULL,
                    json_extract(current.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
-                   original.actor, current.at
+                   original.actor, current.at, visible.project_prefix
             FROM current JOIN visible ON visible.id = current.id
             JOIN events AS original ON original.id = current.event_id
             LEFT JOIN decision_reminders AS reminder ON reminder.request_event_id = current.event_id
@@ -119,7 +119,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         request_at = "request.raised_at"
         watched = f"""
             SELECT watched.at, 'watched', watched.id, visible.id, 'watched', reminder.remind_on, NULL, NULL, NULL,
-                   original.actor, watched.at
+                   original.actor, watched.at, visible.project_prefix
             FROM ({FYI_EVENTS}) AS watched JOIN visible ON visible.id = watched.task_id
             JOIN events AS original ON original.id = watched.id
             LEFT JOIN watched_fyi_receipts AS receipt ON receipt.recipient = ? AND receipt.event_id = watched.id
@@ -150,6 +150,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
     if agents:
         filters.append("sender IN (" + ", ".join("?" for _ in agents) + ")")
         args.extend(agents)
+    projects.filter_dri_group(filters, args, dri_group, "sender_project", "sender")
     deadline_filters = filters[state_filters:]
     deadline_values = args[state_args:]
     order = ("asked_at" if sort else "at", "source", "id")
@@ -216,14 +217,14 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         WITH current AS ({current}),
         visible AS (SELECT id, priority, project_prefix FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope}),
         candidates (at, source, id, task_id, category, remind_on, receipt_at,
-                    ask_priority, ticket_priority, sender, asked_at) AS (
+                    ask_priority, ticket_priority, sender, asked_at, sender_project) AS (
             {decisions}
             UNION ALL
             SELECT {request_at}, 'request', request.id, visible.id,
                    CASE WHEN request.intent = 'fyi' THEN 'fyi' ELSE 'question' END,
                    request.remind_on, COALESCE(request.handled_at, request.canceled_at),
                    json_extract(request.question, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
-                   request.sender, request.raised_at
+                   request.sender, request.raised_at, visible.project_prefix
             FROM attention_requests AS request JOIN visible ON visible.id = request.task_id
             WHERE {audience} AND ({requests})
             UNION ALL {watched}
@@ -276,7 +277,7 @@ def _payloads(board, rows, state, answer_projection):
 
 def listing(board, recipient, *, state, category, project, now, before, limit, answer_projection,
             event_id=None, after=None, count=False, track_deadline=False, include_team=False,
-            agents=(), sort=None, agent_options=False):
+            agents=(), sort=None, agent_options=False, dri_group=None):
     # The first active page already reports the deadline for the entire list.
     # A later page may be read after that deadline and must not replace it.
     if state == "active" and before is not None:
@@ -286,7 +287,7 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
         board, recipient, state=state, category=category, project=project,
         now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
         track_deadline=track_deadline, prioritized=prioritized, include_team=include_team,
-        agents=agents, sort=sort, agent_options=agent_options,
+        agents=agents, sort=sort, agent_options=agent_options, dri_group=dri_group,
     )
     deadlines = []
     if track_deadline:

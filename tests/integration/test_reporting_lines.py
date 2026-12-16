@@ -1,0 +1,112 @@
+"""Project-scoped DRI groups across the signed and portal APIs."""
+
+from contextlib import closing
+
+import test_tasks_service as service
+from taskboard_server import local_dri, project_lifecycle
+import tasks_notification_log as notices
+import tasks_projects as projects
+import tasks_ring1 as ring1
+from tasks_storage import write
+
+
+class ReportingLinesTest(service.BackendTestCase):
+    def setUp(self):
+        self.board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        self.app = self.board.app(portal_reader=True)
+        self.call = self.board.call
+        self.writer, self.agent = self.board.login(self.app, "Avery")
+        self.peer, self.other = self.board.login(self.app, "Blake")
+        self.person, self.parent = self.board.login(self.app, "Sam")
+        self.editor, self.editor_key = self.board.login(self.app, "Quinn")
+        self.portal = self.app.test_client()
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "T", "Taskboard", self.parent)
+            projects.register(db, "LAB", "Lab", self.parent)
+            projects.register(db, "PRIVATE", "Restricted", self.parent)
+            ring1.mark_private(db, "PRIVATE", [self.parent, self.agent])
+            server = db.execute("SELECT server_id FROM board_principals WHERE ledger_key = ?", (self.agent,)).fetchone()[0]
+            self.local = local_dri.register(db, self.parent, server, "LAB", "Assistant")
+
+    def change(self, agent, parent, *, client=None, project="T", status=200):
+        return self.call(client or self.editor, f"/api/v1/projects/{project}/reporting-lines", method="PUT",
+                         json={"agent": agent, "reports_to": parent}, status=status).json
+
+    def test_human_edit_visibility_and_loops(self):
+        self.change(self.agent, self.parent, client=self.portal, status=401)
+        self.change(self.agent, self.parent, client=self.writer, status=403)
+        self.change(self.parent, self.agent, status=404)
+        self.change(self.agent, self.agent, status=409)
+        self.change(self.agent, self.other)
+        self.change(self.other, self.agent, status=409)
+        self.change(self.other, self.parent)
+        self.change(self.agent, self.parent, project="PRIVATE", status=404)
+        self.change(self.agent, self.editor_key, project="PRIVATE", client=self.person, status=404)
+        self.change(self.agent, self.parent, project="PRIVATE", client=self.person)
+        self.change(self.agent, self.local, project="LAB", status=404)
+        self.change(self.local, self.agent, project="LAB")
+        url = "/api/v1/reporting-lines?scope=all"
+        result = self.call(self.portal, url).json
+        self.assertEqual(result["editable_projects"], [])
+        rows = {(r["project"], r["key"]): r for r in result["items"]}
+        self.assertEqual({p for p, _ in rows}, {"T", "LAB"})
+        self.assertEqual(rows["T", self.agent]["reports_to"], self.other)
+        self.assertIsNone(rows["LAB", self.agent]["reports_to"])
+        self.assertEqual(rows["LAB", self.local]["kind"], "local_dri")
+        self.assertNotIn(("T", self.local), rows)
+        self.assertCountEqual(self.call(self.editor, url).json["editable_projects"], ["T", "LAB"])
+        self.call(self.editor, "/api/v1/projects/T/reporting-lines", method="PUT",
+                  json={"agent": self.agent}, status=400)
+        result = self.change(self.agent, None)
+        self.assertIsNone(next(r["reports_to"] for r in result["items"] if r["key"] == self.agent))
+
+    def test_removed_parent_and_archived_project(self):
+        self.change(self.agent, self.other)
+        self.change(self.agent, self.parent, project="LAB")
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("T", self.other, "check", "{}"))
+            project_lifecycle.change(db, "LAB", self.parent, archive=True)
+        result = self.call(self.editor, "/api/v1/reporting-lines?scope=all").json
+        self.assertEqual(result["editable_projects"], ["T"])
+        self.assertNotIn(self.other, {item["key"] for item in result["items"]})
+        self.assertTrue(all(item["reports_to"] is None for item in result["items"]))
+        self.change(self.agent, self.other, status=404)
+        self.change(self.agent, None, project="LAB", status=409)
+        self.assertEqual(self.call(self.editor, "/api/v1/reporting-lines?project=LAB").json["editable_projects"], [])
+
+    def test_combined_filters_before_paging(self):
+        self.change(self.agent, self.parent)
+        self.change(self.other, self.agent)
+        for project in ("T", "LAB"):
+            ticket = self.board.action(self.writer, "create-task", {
+                "project": project, "title": project + " sample", "step": "Check the sample.",
+            })["receipt"].split()[0]
+            with closing(self.board.connect()) as db, write(db):
+                event = db.execute("SELECT id, at FROM events ORDER BY id DESC LIMIT 1").fetchone()
+                notices.record(db, {
+                    "schema": notices.RECEIPT_SCHEMA, "kind": "ready", "recipient": self.agent,
+                    "source": {"event": event["id"], "at": event["at"], "task": ticket},
+                    "pending": True, "status_at": event["at"], "observations": {},
+                })
+            self.call(self.writer, f"/api/v1/tasks/{ticket}/needs-you", method="POST", json={
+                "kind": "ask", "audience": "team", "reason": "Which sample?", "request_key": project,
+            })
+        filters = {"scope": "all", "dri_group": "reports:" + self.parent, "limit": 1}
+        for path, extra in (("/tasks", {}), ("/notifications/log", {}),
+                            ("/notifications/team-asks", {"count": "true"}),
+                            ("/notifications/inbox", {"view": "unified", "audience": "all", "type": "question", "state": "open"})):
+            with self.subTest(path=path):
+                url = "/api/v1" + path
+                page = self.call(self.person, url, query_string={**filters, **extra}).json
+                self.assertEqual(len(page["items"]), 1, page)
+                self.assertIn("T-1", str(page["items"][0]))
+                self.assertIsNone(page.get("next_cursor"))
+                team = self.call(self.person, url, query_string={**filters, **extra, "dri_group": "team", "limit": 5})
+                self.assertEqual(len(team.json["items"]), 2)
+        for key in (self.agent, "unknown"):
+            result = self.call(self.portal, "/api/v1/tasks", query_string={**filters, "dri_group": "reports:" + key})
+            self.assertEqual(result.json["items"], [])
+        self.call(self.portal, "/api/v1/tasks", query_string={**filters, "dri": self.agent}, status=400)
+        self.call(self.portal, "/api/v1/notifications/log", query_string={**filters, "dri_group": "bad"}, status=400)

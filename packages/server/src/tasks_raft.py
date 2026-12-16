@@ -195,6 +195,7 @@ _ACTIONS = {
         "scope": "Use all to read across visible projects. This is the default.",
         "state": "Choose open or history. The default is open.",
         "agent": "Filter by the sender’s ledger key.",
+        "dri_group": "Instead of agent, use team or reports:<parent ledger key> within each project.",
         "agent_options": "Use true to include visible senders before filtering and paging.",
         "sort": "Choose priority, newest or oldest by original ask time.",
         "count": "Use true to include the count of remaining visible rows.",
