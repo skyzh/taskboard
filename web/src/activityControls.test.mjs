@@ -935,12 +935,7 @@ test('Reports keeps due decisions, FYIs and asks in server order with a scoped I
   assert.match(html, /data-request-kind="decision".*data-priority="high".*needs-you-age.*<time.*data-request-kind="ask"/)
   const loading = data => renderToStaticMarkup(React.createElement(ReportRequests, { page: { pending: true, data }, project: 'T' }))
   assert.doesNotMatch(loading(), /Needs you|View all in Inbox/)
-  assert.match(loading(page.data), /Needs you · 4.*Move the meeting/)
-  assert.doesNotMatch(html, /Review the venue/)
-  const single = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T', previewLimit: 1 }))
-  assert.match(single, /Needs you · 4.*Move the meeting/)
-  assert.doesNotMatch(single, /Sent the agenda|Confirm the venue|Review the venue/)
-  assert.doesNotMatch(loading(page.data), /Review the venue/)
+  assert.match(loading(page.data), /Needs you · 4.*Move the meeting.*Review the venue/)
   const combined = renderToStaticMarkup(React.createElement(ReportRequests, {
     previewLimit: 10, page: { data: { items: [...page.data.items,
       { id: 'request:13', kind: 'request', intent: 'ask', ticket: 'COURSE-5', requester: 'Avery', detail: 'Check the outline?' },
@@ -952,6 +947,22 @@ test('Reports keeps due decisions, FYIs and asks in server order with a scoped I
   assert.match(html, /Needs you · 4.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*T-1.*Sent the agenda.*data-request-kind="fyi".*Blake.*T-2.*Confirm the venue/)
   assert.match(html, /#inbox\?project=T.*View all in Inbox/)
   assert.equal(html.match(/Needs you/g).length, 1)
+})
+
+test('Needs you shows every match regardless of the Reports preview size', () => {
+  fixture.state = [null, {}, true]
+  for (const count of [6, 12]) {
+    const items = Array.from({ length: count }, (_, i) => ({
+      id: 'request:' + i, kind: 'request', intent: 'ask', ticket: 'T-' + i, title: 'Ask ' + i, requester: 'Sam',
+    }))
+    for (const previewLimit of [1, 3, 10]) {
+      const html = renderToStaticMarkup(React.createElement(ReportRequests, {
+        page: { data: { items } }, project: 'T', previewLimit,
+      }))
+      assert.ok(html.includes('Needs you · ' + count))
+      assert.equal(html.match(/data-request-kind="ask"/g).length, count)
+    }
+  }
 })
 
 test('Needs you reads only the selected project on the signed-in human’s own report', () => {
@@ -5773,7 +5784,7 @@ test('Needs you filters before counting and orders equal times by numeric ID wit
   }))
   function render(agent, sort) {
     fixture.state = [null, { agent, sort, limit: 10 }, true]
-    return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T', previewLimit: 10 }))
+    return renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T', previewLimit: 1 }))
   }
   const ranked = render('Avery', 'priority')
   assert.match(ranked, /Needs you · 3.*Agent · Avery.*Sort · Priority.*Example 5.*Example 11.*Example 9/)
