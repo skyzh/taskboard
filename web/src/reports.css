@@ -947,6 +947,13 @@
 .timeline-action[data-done], .timeline-blocker { font-weight: var(--weight-emphasis); }
 .timeline-blocker, .timeline-blocker a { color: var(--status-waiting); }
 .timeline-blocker a { text-decoration: underline; }
+.timeline-row[data-blocker-highlight] {
+  background-color: color-mix(in srgb, var(--status-waiting) 14%, transparent);
+  box-shadow: inset 3px 0 var(--status-waiting);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .timeline-row[data-blocker-highlight] { transition: background-color 160ms ease-out; }
+}
 @media (max-width: 55rem) {
   .timeline { --clock: 7rem; }
   .timeline-activity { display: none; }
