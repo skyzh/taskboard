@@ -14,7 +14,7 @@
 .highlight-grid article a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .highlight-profile { display:flex; align-items:center; gap:.75rem; }
 .highlight-profile h3 { margin:0; font-size:1.05rem; }
-.highlight-profile a, .highlight-intro { font-size:.875rem; }
+.highlight-intro { font-size:.875rem; }
 .highlight-grid fieldset { border:0; margin:0; padding:0; min-width:0; }
 .highlight-grid legend { cursor:grab; color:var(--green); font-weight:650; }
 .highlights label { display:grid; gap:.25rem; margin-block:.5rem; }

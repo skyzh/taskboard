@@ -115,6 +115,8 @@ function Content({ block, project, revision, lines, reports, summary, goals, act
     if (!person) return unavailable
     const { profile } = person
     const name = profileName(dri, profile)
+    const role = profile.short_role || profile.role
+    const intro = [profile.role !== role && profile.role, profile.description].filter(Boolean).join('\n\n')
     const entry = summary.data?.items.find(match)
     const latest = entry?.tasks.filter(task => taskState(task) === 'in_progress' && task.reported_progress?.id && task.reported_progress.at)
       .sort((a, b) => Date.parse(b.reported_progress.at) - Date.parse(a.reported_progress.at))[0]
@@ -122,12 +124,13 @@ function Content({ block, project, revision, lines, reports, summary, goals, act
       <div className="highlight-profile">
         <AssigneeAvatar name={name} kind={profile.kind} url={profile.avatar_url} large />
         <div><h3>{name}</h3>
-          <BoardLink href={ownerHref(dri, undefined, project)} aria-label={'View More about ' + name}>View More ↗</BoardLink>
+          {role && <span className="highlight-intro">{role}</span>}
         </div>
       </div>
-      <p className="highlight-intro">{type === 'intro'
-        ? [profile.role, profile.description].filter(Boolean).join('\n\n') || 'No introduction yet.'
-        : profile.short_role || profile.role}</p>
+      <p className="highlight-intro">
+        <BoardLink href={ownerHref(dri, undefined, project)} aria-label={'View More about ' + name}>View More ↗</BoardLink>
+      </p>
+      {type === 'intro' && (intro || !role) && <p className="highlight-intro">{intro || 'No introduction yet.'}</p>}
       <OwnerLinks owner={dri} entry={entry} project={project} />
       {summary.data && !summary.error ? <>
         {latest && <LastReported task={latest} />}

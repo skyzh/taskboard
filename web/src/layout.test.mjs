@@ -926,7 +926,7 @@ test('Highlights keeps full remaining counts, scoped links and goal evidence on 
   globalThis[pages] = path => path ? { data: { items: [{ owner: 'Avery', tasks, task_count: 14, recent_outcomes: [] }] } } : {}
   globalThis[resourceFixture] = path => ({ data: {
     '/projects/T/highlights': { blocks, editable: true },
-    '/reporting-lines?project=T': { items: [{ key: 'Avery', profile: { name: 'Avery', kind: 'agent' } }] },
+    '/reporting-lines?project=T': { items: [{ key: 'Avery', profile: { name: 'Avery', kind: 'agent', short_role: 'Project lead' } }] },
     '/tasks/T-8': { task: { id: 8, title: 'Archived', state: 'done', context: { closure: {} } } },
     '/tasks/T-9/goal': { goal }, '/goals?project=T': { items: [goal] },
     '/reports/goal-activity?project=T': { items: [] },
@@ -935,6 +935,7 @@ test('Highlights keeps full remaining counts, scoped links and goal evidence on 
     const html = renderToStaticMarkup(React.createElement(Highlights, { project: 'T', human: true }))
     assert.doesNotMatch(html, /<button|Last reported unknown|Show all/)
     assert.equal(html.match(/href="#dri=Avery&amp;project=T">More \(11\)/g)?.length, 2)
+    assert.equal(html.match(/<h3>Avery<\/h3><span class="highlight-intro">Project lead<\/span><\/div><\/div><p class="highlight-intro"><a href="#dri=Avery&amp;project=T"/g)?.length, 3)
     assert.match(html, /Tasks<.*Goals<.*Outcomes<.*Activity</)
     assert.match(html, /Closed.*Archived/)
     assert.match(html, /At risk.*Needs testing.*Release notes.*Check deployment/)
