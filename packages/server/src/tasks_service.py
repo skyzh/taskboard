@@ -9853,6 +9853,36 @@ def create_app(
             subjects.append(project)
         return scope, subjects
 
+    @app.route("/api/v1/projects/<project>/highlights", methods=("GET", "PUT"))
+    def project_highlights(project):
+        from taskboard_server import highlights
+
+        saving = request.method == "PUT"
+        actor = current_actor("human" if saving else None, write=saving,
+                              required=saving or not (portal_reader or local_readonly))
+        editor = actor_key() is not None and actor["kind"] == "human"
+        if saving and not editor:
+            raise RequestError("Sign in as a person to edit Highlights.", 403)
+        with (tasks_storage.write if saving else tasks_storage.read)(db()) as connection:
+            project = project_filter({"project": project})
+            if saving:
+                require_active_project(connection, project)
+            layout = highlights.load(connection, project)
+            directory = reporting_directory(connection, project)
+            if saving:
+                layout = highlights.validate(connection, project, directory, layout, json_body({"revision", "blocks"}))
+                connection.execute(
+                    """INSERT INTO board_settings (key, value) VALUES (?, ?)
+                       ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
+                    (f"highlights:{project}", json.dumps(layout)),
+                )
+                audit.record(connection, scope="private", actor=actor_key(), operation="set-highlights",
+                             record_type="project", record_id=project, at=ledger.timestamp())
+                ledger.bump_revision(connection, project)
+            return {"project": project, "revision": layout["revision"],
+                    "editable": editor and projects.archived_at(connection, project) is None,
+                    "blocks": [highlights.visible(connection, project, directory, item) for item in layout["blocks"]]}
+
     def reporting_directory(connection, project):
         scope, bindings = assignee_scope(connection, project)
         if tasks_storage.has_table(connection, "local_dris"):
