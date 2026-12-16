@@ -138,6 +138,8 @@ Give each active goal a daily Pacific reminder from the ticket or **Tasks → Sc
 
 ### Ready pickup order
 
+During long tasks, check signed Inbox at natural checkpoints and start eligible Ready work within the project's configured pickup window. Delivery alone does not confirm pickup. If a diagnostic Ask is pending, check the investigation after the next scheduled tick. Each Start must match the affected Ready episode. Leave a partial group open. Once all match, Taskboard withdraws the original unanswered escalation from Needs me and returns the investigation to Ready for follow-up. Preserve human answers and investigate any remaining delay. Stats incidents require separate evidence.
+
 Signed Inbox and the managed App put explicit priority first among owned Ready tickets. Within a priority, tickets that have waited at least 30 minutes and recently verified returns from scheduled work or peer review go first in Ready event order. Other Ready tickets inside the 30-minute window appear newest first. The same sort applies when asking signed `my-queue` for owned Ready work in priority order.
 
 Pass `next_cursor` back unchanged with the same queue filters. New cursors retain the ranking time from the first page, so waiting during a read does not reorder later pages. An open page chain with an older priority cursor can finish in its original order.

@@ -95,6 +95,9 @@ _DEFAULTS = {
     "next-selected": "Open the selected ticket and check its current step.",
     "next-empty": "Check any other project queues and assigned reviews before ending the turn.",
     "ready-review": (
+        "During long tasks, check Ready work in signed Inbox and start eligible tickets within the configured "
+        "pickup window. After pickup, verify the next diagnostic tick withdraws the unanswered Ask only "
+        "once every affected Ready ticket has started. Keep partial groups open. "
         f"{FOLLOW_THROUGH} "
         "For urgent requests, even without a High flag, record the observable outcome for the affected user, "
         "the owner, the first action and the next evidence you will collect. "

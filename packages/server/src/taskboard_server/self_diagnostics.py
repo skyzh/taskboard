@@ -131,13 +131,48 @@ def human_owner(db, project):
             return key
 
 
-def escalate(db, number, project, at):
+ESCALATION = "The delivery investigation has not started. Can you check the sender or reassign this ticket?"
+
+
+def escalate(db, case, project, at):
     owner = human_owner(db, project)
     if not owner:
         return False
-    ledger.record(db, number, "assign-human", "Taskboard", "human_review",
-                  "The delivery investigation has not started. Can you check the sender or reassign this ticket?",
-                  owner, [], {"human_wait": True, "choices": []}, at=at)
+    case["escalation"] = ledger.record(
+        db, case["id"], "assign-human", "Taskboard", "human_review", ESCALATION,
+        owner, [], {"human_wait": True, "choices": []}, at=at,
+    )
+    return True
+
+
+def withdraw_recovered(db, source, task, case, at):
+    """Only the original unanswered escalation may return to its investigator."""
+    if (case["events"] or "stats" in case or task["state"] != "human_review"
+            or task["current_action"] != "assign-human" or task["note"] != ESCALATION
+            or case.get("escalation", task["event_id"]) != task["event_id"]
+            or not ring1.visible(db, task["project_prefix"], task["dri"])):
+        return False
+    if "escalation" not in case and not db.execute("""
+        SELECT 1 FROM events WHERE task_id = ? AND id > ? AND action = 'log'
+          AND actor = 'Taskboard' AND note LIKE 'Pickup confirmed for %' AND NOT backfill
+    """, (task["id"], case["event"])).fetchone():
+        return False
+    # Older cases retain only the creation ID and the remaining episodes.
+    # Verify provenance from the ledger, including for an already emptied group.
+    request = db.execute(f"""
+        SELECT 1 FROM events created JOIN events ask ON ask.task_id = created.task_id
+        WHERE created.task_id = ? AND created.id = ? AND created.action = 'add'
+          AND created.actor = 'Taskboard' AND json_extract(created.context, '$.diagnostic_project') = ?
+          AND ask.id = ? AND ask.actor = 'Taskboard' AND NOT ask.backfill
+          AND ask.id = (SELECT MIN(id) FROM events WHERE task_id = created.task_id
+                        AND id > created.id AND {ledger.CURRENT_STATE_EVENT})
+    """, (task["id"], case["event"], source, task["event_id"])).fetchone()
+    if not request:
+        return False
+    ledger.record(db, task["id"], "withdraw-decision", "Taskboard", "ready",
+                  "Check the cause of the delay and verify delivery recovery.", None, [],
+                  {"request_event_id": task["event_id"],
+                   "decision_reason": "All affected Ready tickets have started."}, at=at)
     return True
 
 
@@ -152,7 +187,8 @@ def record_pickups(db, source, task, case, at):
                 SELECT MIN(id) FROM events WHERE task_id = original.task_id
                   AND id > original.id AND {ledger.CURRENT_STATE_EVENT})
             WHERE original.id = ? AND original.state = 'ready'
-              AND t.project_prefix = ? AND pickup.action = 'start'
+              AND t.project_prefix = ? AND pickup.action = 'start' AND NOT pickup.backfill
+              AND pickup.state = 'in_progress'
         """, (event, source)).fetchone()
         if row:
             started[event] = projects.row_reference(row)
@@ -233,10 +269,12 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
             touched.add(actual)
         if record_pickups(db, source, task, case, at):
             touched.add(actual)
+        if withdraw_recovered(db, source, task, case, at):
+            touched.add(actual)
         if (task["state"] == "ready" and task["event_id"] == case["event"]
                 and now - datetime.fromisoformat(task["at"]) >= timedelta(minutes=cfg["ready_minutes"])
                 and (current.intersection(case["events"]) or affected.intersection(gap))
-                and escalate(db, task["id"], actual, at)):
+                and escalate(db, case, actual, at)):
             touched.add(actual)
     saved["cases"] = active
     if not ring1.visible(db, dest, agent) or not profiles.get(db, agent):
@@ -267,7 +305,7 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
         seen.update(event for event, _ in items)
         investigator = delivery.status(db, {"agent_id": agent}, can_edit=False, now=now)
         if owner == agent or investigator["delivery"]["state"] in ("off", "paused", "stopped"):
-            escalate(db, number, dest, at)
+            escalate(db, active[-1], dest, at)
         created.append(projects.row_reference(task))
         touched.add(dest)
     if alerted or "stats_alerted" in saved:
