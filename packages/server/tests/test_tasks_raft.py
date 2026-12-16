@@ -175,7 +175,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "project-advanced-settings": ("GET", "project", ""),
             "set-project-advanced-settings": ("POST", "project revision settings", ""),
             "project-extension-health": ("GET", "project", ""),
-            "reports-summary": ("GET", "", "project scope view before limit hide_requests include_self"),
+            "reports-summary": ("GET", "", "project scope view before limit preview_limit hide_requests include_self"),
             "maintenance-update": ("POST", "project", "owner cadence_hours next_at state members"),
             "escalate-wait-cycle": ("POST", "id prerequisite_ticket source_event", "note force_delivery force_text"),
             "advance-task": (

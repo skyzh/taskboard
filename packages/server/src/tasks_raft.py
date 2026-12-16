@@ -564,6 +564,7 @@ _ACTIONS = {
         "view": "Choose all, active, idle, recent or watching. Recent uses the compact All view.",
         "before": "Opaque next_cursor from the previous page of this view.",
         "limit": "Page size from 1 to 20.",
+        "preview_limit": "Tasks and recent outcomes per owner, 1 to 10 each. Defaults to 3.",
         "hide_requests": "Use true to omit request work.",
         "include_self": "Use true to include the signed human's own work.",
     }),

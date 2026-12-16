@@ -406,8 +406,9 @@ class ReportsSummaryTest(unittest.TestCase):
         with closing(self.board.connect()) as db:
             traced = Mock(spec=type(db), wraps=db)
             queries = BoardQueries(traced, "https://board.example/", public_reader=True)
-            for project, view in (("OPS", "active"), (None, "all"), (None, "active")):
-                with self.subTest(project=project, view=view):
+            for project, view, size in (("OPS", "active", 3), (None, "all", 3), (None, "active", 3), (None, "active", 10)):
+                with self.subTest(project=project, view=view, size=size):
+                    queries.report_preview_limit = size
                     traced.execute.reset_mock()
                     result = queries.reports(view=view, before=None, limit=1, project=project, summary=True)
                     owner, = result["items"]
@@ -415,6 +416,8 @@ class ReportsSummaryTest(unittest.TestCase):
                                if "WITH selected_owners(" in call.args[0]]
                     if project is None and view == "active" and isinstance(db, Postgres):
                         bindings, = batches
+                        *bindings, bound_size = bindings
+                        self.assertEqual(bound_size, size)
                         self.assertEqual(set(bindings[::2]), {"OPS", "T"})
                         self.assertEqual(set(bindings[1::2]), {owner["owner"]})
                         self.assertFalse(any("WITH completions AS" in call.args[0]
@@ -438,6 +441,7 @@ class ReportsSummaryTest(unittest.TestCase):
                     (self.peer, "done"), (hidden, "done"),
                 ])
             ]
+        self.assertEqual(recent(preview_limit=10), ids[3::-1])
         self.assertEqual(recent(), [ids[3], ids[2], ids[1]])
         self.assertEqual(recent(hide_requests="true"), [ids[2], ids[1], ids[0]])
         with closing(self.board.connect()) as db, write(db):
@@ -462,6 +466,47 @@ class ReportsSummaryTest(unittest.TestCase):
         self.assertEqual(len(unfinished), row["project_unfinished_counts"]["OPS"])
         self.assertIn(self.parked, self.ids(unfinished))
         self.assertNotIn(self.done, self.ids(unfinished))
+
+    def test_preview_size_is_independent_of_pagination_and_preserves_visible_totals(self):
+        with closing(self.board.connect()) as db, write(db):
+            for index in range(12):
+                self.create(db, f"Work {index}", "in_progress")
+            for index in range(4):
+                goals.create_goal_ticket(db, "T", self.owner, "standing", f"Goal {index}", None, "[]")
+            events = [
+                ledger.record(db, task, "done", self.owner, "done", "Finished", None, [])
+                for task in [*self.waits, self.parked]
+            ]
+
+        public = self.client.application.test_client()
+        for scope in ({"project": "T"}, {"scope": "all"}):
+            query = {"view": "active", **scope}
+            default = self.summary(**query)
+            self.assertEqual(default, self.summary(**query, preview_limit=3))
+            self.assertEqual(len(default["tasks"]), 3)
+            expected = events if "scope" in scope else events[:-1]
+            for size in (1, 10):
+                args = {**query, "preview_limit": size}
+                row = self.summary(**args)
+                self.assertEqual(len(row["tasks"]), size)
+                self.assertEqual(row["tasks"][0]["id"], self.question)
+                self.assertTrue(row["tasks"][0]["summary_needs_decision"])
+                self.assertEqual(row["task_count"], default["task_count"])
+                self.assertEqual(len(row["goals"]), 4)
+                self.assertEqual(self.ids(row["recent_outcomes"]), expected[::-1][:size])
+                result = self.board.action(self.client, "reports-summary", query_string=args)
+                self.assertIn(row, result["items"])
+                response = self.board.call(public, "/api/v1/reports", query_string={**args, "summary": "true"})
+                visible = next(item for item in response.json["items"] if item["owner"] == self.owner)
+                self.assertEqual(len(visible["tasks"]), size)
+                self.assertNotIn(self.question, self.ids(visible["tasks"]))
+                self.assertEqual(self.ids(visible["recent_outcomes"]), expected[::-1][:size])
+
+    def test_invalid_report_preview_limits(self):
+        for value in ("0", "11", "-1", "1.5", "many", ""):
+            args = {"preview_limit": value}
+            self.board.call(self.client, "/api/v1/reports", query_string=args, status=400)
+            self.board.action(self.client, "reports-summary", query_string=args, status=400)
 
     def test_signed_summary_requires_authentication_and_valid_filters(self):
         self.board.action(self.client, "reports-summary", query_string={"scope": "all", "project": "T"}, status=400)

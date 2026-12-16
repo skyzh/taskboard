@@ -1009,6 +1009,8 @@ def arguments(argv=None):
     reports.add_argument("--view", choices=("all", "active", "idle", "recent", "watching"))
     reports.add_argument("--before", type=nonblank, help="Opaque next_cursor from the previous page.")
     reports.add_argument("--limit", type=int, help="Page size from 1 to 20.")
+    reports.add_argument("--preview-limit", type=int, choices=range(1, 11),
+                         help="Tasks and recent outcomes per owner, 3 each by default.")
     reports.add_argument("--hide-requests", action="store_true")
     reports.add_argument("--include-self", action="store_true")
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")

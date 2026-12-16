@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 16, 00:00–06:00 UTC · Reports previews.** After server upgrade, use [preview limits](INTERFACE-PARITY.md) to request up to ten tasks and recent outcomes per owner. Existing clients keep three. Verify single-project and combined results before enabling the saved preference.
+
 - **December 16, 00:00–06:00 UTC · Team navigation.** Jump to a visible member from the Reports tabs and order rows by name, reporting line or activity. A 105-member fixture covered public and signed views, keyboard jumps and sticky headers. Use with the reporting lines API.
 
 - **December 16, 00:00–06:00 UTC · Diagnostic Asks.** After server upgrade, verify that the next enabled diagnostic tick removes the original unanswered Ask from Needs me after every affected ticket starts. The investigation remains Ready. Agents should refresh the [pickup guidance](AGENT-STARTUP.md#ready-pickup-order) in customized prompts. Existing settings and routing stay unchanged.
