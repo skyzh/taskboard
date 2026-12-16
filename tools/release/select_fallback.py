@@ -13,7 +13,7 @@ from urllib.request import build_opener, ProxyHandler
 
 from deploy_hosted import save_running_release
 from local_queue import queue_lock
-from fallback_worker import worker_matches
+from fallback_worker import managed_evidence, worker_matches
 from notification_worker import _private_json
 from operator_deploy import (
     checked_main_receipt, deployment_layout, incomplete_attended_recovery, read_operator_config, require_operator,
@@ -94,7 +94,7 @@ def identity(data):
     return {key: data[key] for key in FIELDS}
 
 
-def observe(config, layout, slots, pair, worker):
+def observe(config, layout, slots, pair, worker, managed=None):
     # No failed probe may mask the other observations after a partial switch.
     def read(operation):
         try:
@@ -136,7 +136,7 @@ def observe(config, layout, slots, pair, worker):
         "health": read(lambda: routed(config["mount"], "/healthz")["status"] == "ok"),
         "revision": read(lambda: bool(SHA256.fullmatch(routed(config["mount"], "/api/v1/revision")["revision"]))),
         "release": read(lambda: identity(routed(config["mount"], "/api/v1/release"))),
-        "worker": read(lambda: worker_matches(config, layout, worker)),
+        "worker": read(lambda: worker_matches(config, layout, worker, managed=managed)),
     }
 
 
@@ -162,7 +162,7 @@ def check_writer(layout):
     return rows[0][0]
 
 
-def select(config, source, target, plan_path):
+def select(config, source, target, plan_path, config_path):
     require_operator(config)
     layout = deployment_layout(config)
     slots = ReleaseSlots(config["slots"], layout.database)
@@ -170,7 +170,7 @@ def select(config, source, target, plan_path):
         raise ValueError("Use the configured pair of ports.")
     records = Path(config["ci_state"]) / "hosted-deployments"
     pair = source, target
-    worker = None
+    worker = managed = None
     stage = "worker_plan"
     with queue_lock(records), release_lock(layout):
         try:
@@ -187,7 +187,8 @@ def select(config, source, target, plan_path):
             if before[1]["base"] != target.manifest:
                 raise ValueError("Fallback is not the recorded predecessor.")
             stage = "source"
-            if not consistent(observe(config, layout, slots, pair, worker), layout, pair, source, before):
+            managed = managed_evidence(config, layout, worker, config_path, source)
+            if not consistent(observe(config, layout, slots, pair, worker, managed), layout, pair, source, before):
                 raise ValueError("Reconcile the source and worker before switching.")
             stage = "writer"
             if check_writer(layout) != retained:
@@ -202,8 +203,8 @@ def select(config, source, target, plan_path):
             switched = stage in ("selector", "pointer", "metadata")
             return {"status": "partial" if switched else "failed",
                     "stage": stage, "error": type(error).__name__,
-                    "observed": observe(config, layout, slots, pair, worker)}
-        state = observe(config, layout, slots, pair, worker)
+                    "observed": observe(config, layout, slots, pair, worker, managed)}
+        state = observe(config, layout, slots, pair, worker, managed)
         return {"status": "selected" if consistent(state, layout, pair, target, after) else "partial",
                 "stage": "verify", "observed": state}
 
@@ -216,7 +217,8 @@ def main(argv=None):
         parser.add_argument(name, required=True, nargs=5, metavar=("COMMIT", "MANIFEST", "PORT", "UNIT", "PID"))
     args = parser.parse_args(argv)
     try:
-        result = select(read_operator_config(args.config), Pin.parse(args.source), Pin.parse(args.fallback), args.worker_plan)
+        result = select(read_operator_config(args.config), Pin.parse(args.source), Pin.parse(args.fallback),
+                        args.worker_plan, args.config)
     except (OSError, KeyError, TypeError, ValueError) as error:
         result = {"status": "refused", "stage": "configuration_or_lock", "error": type(error).__name__}
     print(json.dumps(result))

@@ -50,6 +50,9 @@ class FallbackTest(TestCase):
             (directory / "tools").mkdir()
             tools = Path(__file__).resolve().parents[1]
             with (directory / "SHA256SUMS").open("a") as manifest:
+                sender = directory / "tasks_managed_ready.py"
+                sender.write_text(f"# {name} sender")
+                manifest.write(f"{file_hash(sender)}  {sender.name}\n")
                 for script in ("checkout.py", "migrate_database.py"):
                     path = directory / "tools" / script
                     shutil.copyfile(tools / script, path)
@@ -381,12 +384,12 @@ class FallbackTest(TestCase):
     def test_third_pin_unchanged_and_checked_under_both_locks(self):
         observations = []
 
-        def check(*args):
+        def check(*args, **kwargs):
             for lock in (queue_lock(self.records), release_lock(self.layout)):
                 with self.assertRaises(ReleaseRejected), lock:
                     self.fail("worker observation outside lock")
             observations.append(self.case.slots.selected())
-            return worker.worker_matches(*args)
+            return worker.worker_matches(*args, **kwargs)
 
         with patch.object(action, "worker_matches", side_effect=check):
             result = self.invoke("selected")

@@ -1,5 +1,6 @@
-"""Read-only evidence for an independently pinned board-wide sender."""
+"""Read-only evidence for a pinned or managed board-wide sender."""
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -30,7 +31,54 @@ def process(pid):
     return (directory / "exe").resolve(strict=True), (directory / "cmdline").read_bytes().split(b"\0")
 
 
-def identity_matches(plan, python, clients, *, schedule=()):
+@dataclass(frozen=True)
+class ManagedEvidence:
+    launch: tuple
+    entry: Path
+    journals: tuple
+    locks: tuple
+
+
+def _file_key(path):
+    info = path.lstat()
+    if (not path.is_absolute() or not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.geteuid() or info.st_mode & 0o077):
+        raise ValueError("Expected a private operator-owned sender file.")
+    return os.major(info.st_dev), os.minor(info.st_dev), info.st_ino
+
+
+def _managed_files(layout, settings, schedule):
+    states = [Path(scope["state"]) for scope in settings["scopes"]]
+    locks = [state.with_name(state.name + ".lock") for state in states]
+    if schedule:
+        locks.append(layout.database.with_name(layout.database.name + ".schedule.lock"))
+    journals = tuple(map(_file_key, states))
+    keys = tuple(map(_file_key, locks))
+    if len(set(journals + keys)) != len(journals) + len(keys):
+        raise ValueError("Each journal and lock needs its own file.")
+    return journals, keys
+
+
+def managed_evidence(config, layout, plan, config_path, source):
+    """Bind the sender to the checked source before current and active-release move."""
+    if "managed" not in plan:
+        return None
+    directory = layout.releases / source.manifest
+    if (plan["managed"] is not True or "release_observation_worker" in config
+            or not config.get("notification_worker") or plan["enrolled"] != 17
+            or plan["directory"] != str(directory) or plan["commit"] != source.commit
+            or plan["manifest"] != source.manifest or layout.current.resolve(strict=True) != directory
+            or release_info(directory)["commit"] != source.commit):
+        raise ValueError("Bind the managed sender to the selected source release.")
+    settings = _private_json(Path(plan["scope_config"]), expected_sha256=plan["scope_sha256"])
+    journals, locks = _managed_files(layout, settings, schedule_args(config, layout))
+    launch = ("/usr/bin/python3", "-B", str(Path(__file__).resolve().with_name("operator_deploy.py")),
+              "--config", str(config_path.absolute()), "--run-notification-worker",
+              plan["scope_config"], plan["status"])
+    return ManagedEvidence(launch, layout.current / "tasks_managed_ready.py", journals, locks)
+
+
+def identity_matches(plan, python, clients, *, schedule=(), managed=None):
     props = service(plan["unit"])
     pid = plan["pid"]
     if (type(pid) is not int or pid <= 0 or props["ActiveState"] != "active"
@@ -39,14 +87,23 @@ def identity_matches(plan, python, clients, *, schedule=()):
             or props["InvocationID"] != plan["invocation_id"]
             or not 0 < int(props["ExecMainStartTimestampMonotonic"]) == plan["start_us"]):
         return False
-    launch = shlex.split(props["ExecStart"].split("argv[]=", 1)[1].split(" ;", 1)[0])
-    flag = "--notification-worker-pin"
-    index = launch.index(flag)
-    if launch.count(flag) != 1 or launch[index + 1:index + 4] != [
-            plan["directory"], plan["manifest"], plan["commit"]]:
+    command = props["ExecStart"]
+    if command.count("argv[]=") != 1:
         return False
+    launch = shlex.split(command.split("argv[]=", 1)[1].split(" ;", 1)[0])
+    if managed is not None:
+        if tuple(launch) != managed.launch:
+            return False
+        entry = managed.entry
+    else:
+        flag = "--notification-worker-pin"
+        if launch.count(flag) != 1:
+            return False
+        index = launch.index(flag)
+        if launch[index + 1:index + 4] != [plan["directory"], plan["manifest"], plan["commit"]]:
+            return False
+        entry = Path(plan["directory"]) / "tasks_managed_ready.py"
     exe, args = process(pid)
-    entry = Path(plan["directory"]) / "tasks_managed_ready.py"
     expected = [python, "-B", entry, "run-service", "--config", plan["scope_config"], "--status", plan["status"]]
     expected.extend(schedule)
     # /proc terminates each argument with NUL. Remove only the final separator.
@@ -94,9 +151,11 @@ def fresh_status(path, seconds):
     return data
 
 
-def worker_matches(config, layout, plan, *, after=None):
+def worker_matches(config, layout, plan, *, after=None, managed=None):
     """Compare the same private plan before and after routing. Return no roster or paths."""
     if not plan or type(plan["max_scope_seconds"]) is not int or plan["max_scope_seconds"] <= 0:
+        return False
+    if ("managed" in plan) != (managed is not None):
         return False
     configured = config.get("notification_worker")
     if configured is not None and any(configured[key] != plan[key] for key in ("unit", "status", "scope_config")):
@@ -108,18 +167,25 @@ def worker_matches(config, layout, plan, *, after=None):
     scope_file = Path(plan["scope_config"])
     settings = _private_json(scope_file, expected_sha256=plan["scope_sha256"])
     clients = {scope["client"] for scope in settings["scopes"] if scope["secret"] is None}
+    if managed and bool(clients) != ("notification_slot_credential" in config):
+        return False
     if (not directory.is_absolute() or directory.resolve(strict=True) != directory
             or not SHA256.fullmatch(digest)
-            or not identity_matches(plan, python, clients, schedule=schedule)):
+            or not identity_matches(plan, python, clients, schedule=schedule, managed=managed)):
         return False
     receipt = checked_main_receipt(config, commit)
     outcome = _private_json(receipt)
-    metadata = release_info(directory)
     if (outcome["status"] != "released" or outcome["release_id"] != receipt.stem
             or outcome["commit"] != commit or not outcome["candidate"] == outcome["active"] == digest
-            or Path("tasks_managed_ready.py") not in verify_manifest(directory, digest)
-            or metadata["commit"] != commit
-            or metadata["deployed_at"] != outcome["at"]):
+            or Path("tasks_managed_ready.py") not in verify_manifest(directory, digest)):
+        return False
+    # The managed process keeps its startup build when the web metadata moves.
+    # An independent worker must still have its own immutable metadata.
+    if not managed:
+        metadata = release_info(directory)
+        if metadata["commit"] != commit or metadata["deployed_at"] != outcome["at"]:
+            return False
+    elif _managed_files(layout, settings, schedule) != (managed.journals, managed.locks):
         return False
     status = fresh_status(Path(plan["status"]), plan["max_status_seconds"])
     if not schedule_matches(status, schedule):
@@ -140,6 +206,11 @@ def worker_matches(config, layout, plan, *, after=None):
                 or not 0 <= (now - observed).total_seconds() <= plan["max_scope_seconds"]
                 or (after is not None and observed <= after)):
             return False
-    keys = {lock_key(scope["state"]) for scope in scopes}
-    return len(keys) == count and keys <= held_locks(plan["pid"]) and identity_matches(
-        plan, python, clients, schedule=schedule)
+    if managed:
+        keys = set(managed.locks)
+    else:
+        keys = {lock_key(scope["state"]) for scope in scopes}
+        if len(keys) != count:
+            return False
+    return keys <= held_locks(plan["pid"]) and identity_matches(
+        plan, python, clients, schedule=schedule, managed=managed)
