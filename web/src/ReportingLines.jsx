@@ -37,6 +37,7 @@ function LineEditor({ project, rows, refresh }) {
   const agents = rows.filter(row => row.kind !== 'human')
   const current = agents.find(row => row.key === agent) || agents[0]
   if (!current) return <p>No agents in this project.</p>
+  const legacy = agents.find(row => row.key === current.reports_to)
   const value = parent ?? current.reports_to ?? ''
   function option(row) {
     return <option key={row.key} value={row.key}>{profileName(row.key, row.profile)}{row.kind === 'team_dri' ? ' · Team DRI' : ''}</option>
@@ -68,7 +69,8 @@ function LineEditor({ project, rows, refresh }) {
       setNotice('')
     }}>
       <option value="">Unassigned</option>
-      {rows.filter(row => row.kind !== 'local_dri' && row.key !== current.key).map(option)}
+      {legacy && <option value={legacy.key} disabled>{profileName(legacy.key, legacy.profile)} · Previous manager</option>}
+      {rows.filter(row => row.kind === 'human').map(option)}
     </select></label>
     <button type="submit" disabled={pending || value === (current.reports_to || '')}>Save reporting line</button>
     <p role="status">{notice}</p>
