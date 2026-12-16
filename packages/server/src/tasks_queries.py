@@ -146,6 +146,8 @@ ACTIVITY_FIELDS = f"events.*, tasks.title AS task_title, {TASK_REFERENCE} AS tas
 ACTIVITY_SELECT = f"SELECT {ACTIVITY_FIELDS} FROM events JOIN tasks ON tasks.id = events.task_id"
 # Peer acknowledgments record a Done event. Withdrawals and cancellations record updates.
 OUTCOME_ACTIONS = "events.action IN ('done', 'decide')"
+# Historical assignments only narrow the candidates. Recheck current state and recipient.
+REVIEW_CANDIDATES = "tasks.id IN (SELECT task_id FROM events WHERE state = 'human_review' AND waiting_on = ?)"
 EXCLUDE_PEER_TASKS = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)"
 REMAINING_COUNT_CAP = 10
 WORK_STATES = ("human_review", "waiting", "in_progress", "ready")
@@ -1664,7 +1666,7 @@ class BoardQueries:
         if state == "human_review" and waiting_on is not None:
             # Narrow the candidate tickets before looking up the current event.
             # Keep the current state and recipient checks for superseded assignments.
-            terms.append("tasks.id IN (SELECT task_id FROM events WHERE state = 'human_review' AND waiting_on = ?)")
+            terms.append(REVIEW_CANDIDATES)
             args.append(waiting_on)
         if states:
             placeholders = ", ".join("?" for _ in states)
@@ -3944,7 +3946,13 @@ class BoardQueries:
         return page(rows, limit, order, render)
 
     def report_projects(self):
-        scope, bindings = self.project_visibility("projects.prefix", active_only=True)
+        scope, bindings = self.project_visibility("projects.prefix")
+        if not self.local_links or tasks_storage.has_table(self.db, "board_settings"):
+            # One unique settings key per project. Avoid a hash anti-join over all settings.
+            scope = f"""({scope}) AND COALESCE((
+                SELECT {projects.RESTORED_AT_SQL} IS NOT NULL FROM board_settings AS lifecycle
+                WHERE {projects.lifecycle_key_sql("projects.prefix")}
+            ), TRUE)"""
         return [row["prefix"] for row in self.db.execute(
             f"SELECT prefix FROM projects WHERE {scope} ORDER BY prefix", bindings,
         )]
@@ -4237,8 +4245,9 @@ class BoardQueries:
                      ELSE TRUE END AS summary_activity_recent"""
             activity_join = """LEFT JOIN board_principals AS person ON person.ledger_key = summary.dri
                 LEFT JOIN events AS latest ON latest.id = CASE WHEN person.kind = 'human' THEN (
-                    SELECT MAX(events.id) FROM project_tasks JOIN events ON events.task_id = project_tasks.id
+                    SELECT events.id FROM project_tasks JOIN events ON events.task_id = project_tasks.id
                     WHERE project_tasks.dri = summary.dri AND NOT events.backfill
+                    ORDER BY events.id DESC LIMIT 1
                 ) END"""
             activity_args = (human_cutoff,)
             if view == "active":
@@ -4255,8 +4264,7 @@ class BoardQueries:
             )"""
         if timing is not None:
             started = timing.begin()
-        rows = self.db.execute(
-            f"""
+        statement = f"""
             WITH {rollup_current},
                  project_tasks AS (
                      SELECT id, dri FROM tasks WHERE project_prefix = ? AND {ledger.work_records_sql(self.db)}
@@ -4322,10 +4330,15 @@ class BoardQueries:
                  )
             SELECT * FROM ordered WHERE {order} > ?{view_filter}{owner_filter}{roster_filter}
             ORDER BY {order} {paging}
-            """, (project, project, *watch_args, *watch_args, *summary_args, *owner_args, *recent_args, *goal_args,
-                  *rank_args, *activity_args,
-                  before or "", *filter_args, *owner_filter_args, *roster_args, *paging_args),
-        ).fetchall()
+            """
+        parameters = (project, project, *watch_args, *watch_args, *summary_args, *owner_args, *recent_args, *goal_args,
+                      *rank_args, *activity_args, before or "", *filter_args, *owner_filter_args, *roster_args,
+                      *paging_args)
+        if (summary_view == "active" and not watcher and not roster
+                and isinstance(self.db, tasks_storage.Postgres) and getattr(self.db, "release", None) is not None):
+            rows = self.db.prepared_read(statement, parameters)
+        else:
+            rows = self.db.execute(statement, parameters).fetchall()
         if timing is not None:
             timing.add("owner", started)
 
@@ -4788,14 +4801,14 @@ class BoardQueries:
         current, bindings = self.current_visible_tasks()
         row = self.db.execute(
             f"""
-            WITH current_tasks AS ({current})
+            WITH current_tasks AS ({current} AND {REVIEW_CANDIDATES})
             SELECT id, project_prefix, project_number, event_id, COUNT(*) OVER () AS total
             FROM current_tasks
             WHERE state = 'human_review' AND waiting_on = ?
               AND (? IS NULL OR project_prefix = ?)
               AND NOT {decision_deferred_sql("event_id")}
             ORDER BY event_id DESC LIMIT 1
-            """, (*bindings, recipient, project, project, *reminder_clock(today)),
+            """, (*bindings, recipient, recipient, project, project, *reminder_clock(today)),
         ).fetchone()
         if row is None:
             return {"count": 0, "next": None}
@@ -5018,7 +5031,7 @@ class BoardQueries:
         clock = reminder_clock(today)
         decisions_and_requests = self.db.execute(
             f"""
-            WITH current_tasks AS ({ledger.current_tasks_sql(self.db)}),
+            WITH current_tasks AS ({ledger.current_tasks_sql(self.db)} WHERE {REVIEW_CANDIDATES}),
             visible_tasks AS (SELECT id FROM tasks WHERE (? IS NULL OR project_prefix = ?) AND {scope})
             SELECT
                 (SELECT COUNT(*) FROM current_tasks JOIN visible_tasks ON visible_tasks.id = current_tasks.id
@@ -5027,7 +5040,7 @@ class BoardQueries:
                 +
                 (SELECT COUNT(*) FROM attention_requests JOIN visible_tasks ON visible_tasks.id = attention_requests.task_id
                  WHERE recipient = ? AND handled_at IS NULL AND canceled_at IS NULL AND {ATTENTION_DUE}) AS open_count
-            """, (project, project, *bindings, recipient, *clock, recipient, *clock),
+            """, (recipient, project, project, *bindings, recipient, *clock, recipient, *clock),
         ).fetchone()["open_count"]
         reviews = self.request_log(
             project=project, actionable_reviewer=recipient, count_only=True, exclude_project=exclude_project,

@@ -1,5 +1,7 @@
 """Stable board identities and self-managed assignee profiles."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from hashlib import sha256
 from io import BytesIO
 from uuid import UUID
@@ -332,7 +334,32 @@ def import_assignee(db, key, record, image):
     return bool(result.rowcount)
 
 
+_snapshot = ContextVar("profile_snapshot", default=None)
+
+
+@contextmanager
+def visible_snapshot(db, base):
+    token = _snapshot.set((db, base, {}))
+    try:
+        yield
+    finally:
+        _snapshot.reset(token)
+
+
 def visible_by_keys(db, keys, base):
+    snapshot = _snapshot.get()
+    if snapshot is None or snapshot[0] is not db or snapshot[1] != base:
+        return _visible_by_keys(db, keys, base)
+    keys = tuple(dict.fromkeys(keys))
+    cache = snapshot[2]
+    missing = [key for key in keys if key not in cache]
+    if missing:
+        found = _visible_by_keys(db, missing, base)
+        cache.update((key, found.get(key)) for key in missing)
+    return {key: cache[key].copy() for key in keys if cache[key] is not None}
+
+
+def _visible_by_keys(db, keys, base):
     keys = tuple(dict.fromkeys(keys))
     actors = by_keys(db, keys)
     published = {key: public_profile(row, base) for key, row in actors.items()}

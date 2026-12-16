@@ -329,6 +329,41 @@ class ReportsSummaryTest(unittest.TestCase):
     def ids(self, items):
         return [item["id"] for item in items]
 
+    def test_report_projects_respect_exact_archive_keys_and_restoration(self):
+        with closing(self.board.connect()) as db, write(db):
+            queries = BoardQueries(db, "https://board.example/", principal=self.viewer)
+            key = projects.LIFECYCLE_SETTING + "OPS"
+            archived = '{"archived_at":"2026-01-01","restored_at":null}'
+            db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)", (key + "2", archived))
+            self.assertIn("OPS", queries.report_projects())
+            db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)", (key, archived))
+            self.assertNotIn("OPS", queries.report_projects())
+            db.execute("UPDATE board_settings SET value = ? WHERE key = ?", ('{"restored_at":"2026-01-02"}', key))
+            self.assertIn("OPS", queries.report_projects())
+            mark_private(db, "OPS", [self.owner])
+            self.assertNotIn("OPS", queries.report_projects())
+
+    def test_summary_reuses_metadata_and_people_only_within_the_read(self):
+        import tasks_profiles
+        import tasks_storage
+
+        args = {"view": "active", "scope": "all"}
+        with (
+            patch.object(tasks_profiles, "_visible_by_keys", wraps=tasks_profiles._visible_by_keys) as lookup,
+            patch.object(tasks_storage, "_columns", wraps=tasks_storage._columns) as columns,
+        ):
+            first = self.board.action(self.client, "reports-summary", query_string=args)
+        self.assertFalse(any(call.args[1] in ("tasks", "events") for call in columns.call_args_list))
+        self.assertEqual(sum(self.owner in call.args[1] for call in lookup.call_args_list), 1)
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("UPDATE board_principals SET name = 'Updated owner' WHERE ledger_key = ?", (self.owner,))
+            mark_private(db, "OPS", [self.owner])
+        second = self.board.action(self.client, "reports-summary", query_string=args)
+        self.assertIn("Priority build", str(first))
+        self.assertNotIn("Priority build", str(second))
+        self.assertNotIn("Updated owner", str(first))
+        self.assertIn("Updated owner", str(second))
+
     def test_active_owner_rollup_reuses_only_the_required_current_fields(self):
         with closing(self.board.connect()) as db:
             traced = Mock(spec=type(db), wraps=db)
@@ -354,6 +389,18 @@ class ReportsSummaryTest(unittest.TestCase):
                         "waiting_on, project_prefix",
                         " ".join(sql.split()),
                     )
+
+    def test_pooled_active_owner_query_matches_the_ordinary_connection(self):
+        with closing(self.board.connect()) as db:
+            if not isinstance(db, Postgres):
+                self.skipTest("Server-side preparation requires PostgreSQL.")
+            queries = BoardQueries(db, "https://board.example/", principal=self.viewer)
+            for project in ("T", None):
+                args = dict(view="active", before=None, limit=10, project=project, summary=True, viewer=self.viewer)
+                expected = queries.reports(**args)
+                with patch.object(db, "release", Mock()), patch.object(db, "prepared_read", wraps=db.prepared_read) as read:
+                    self.assertEqual(queries.reports(**args), expected)
+                    self.assertTrue(read.called)
 
     def test_active_outcomes_batch_only_the_combined_postgres_page(self):
         with closing(self.board.connect()) as db:

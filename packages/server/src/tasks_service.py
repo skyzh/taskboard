@@ -6624,6 +6624,15 @@ def create_app(
         return has_roster, view, args.get("hide_requests") == "true", personal_owner
 
     def report_projection(args, actor, projection, *, summary):
+        if summary:
+            tables = ("tasks", "events", "peer_asks", "task_steps", "task_goals", "goal_outcomes",
+                      "goal_outcome_work", "activity_deletions", "local_dris", "goal_recurring_review_imports",
+                      "project_ring1", "project_dri_removals")
+            with tasks_storage.read_with_schema_cache(db(), preload=tables), profiles.visible_snapshot(db(), base):
+                return render_reports(args, actor, projection, summary=True)
+        return render_reports(args, actor, projection, summary=False)
+
+    def render_reports(args, actor, projection, *, summary):
         watching = args.get("view") == "watching"
         project = project_scope(args)
         has_roster, view, hide_requests, personal_owner = report_filters(args, actor, project)
