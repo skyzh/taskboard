@@ -66,12 +66,12 @@ after(() => vite?.close())
 const teamSections = ['in-progress-title', 'ready-title', 'waiting-title', 'parked-title', 'decisions-title',
   'recent-done-title', 'closed-title', 'outcomes-title']
 
-function render(fragment, { welcomeHidden, briefing, tabOrder, readResource, readPages, ...props } = {}) {
+function render(fragment, { welcomeHidden, briefing, tabOrder, storage, readResource, readPages, ...props } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document }
   try {
     globalThis.window = {
       location: { hash: fragment }, matchMedia: () => ({ matches: false }),
-      localStorage: { getItem: key => key === 'tasks-board.reports-welcome-hidden' ? welcomeHidden : key === 'tasks-board.team-briefing' ? briefing : key === 'tasks-board.report-tab-order' ? tabOrder : null },
+      localStorage: storage ?? { getItem: key => key === 'tasks-board.reports-welcome-hidden' ? welcomeHidden : key === 'tasks-board.team-briefing' ? briefing : key === 'tasks-board.report-tab-order' ? tabOrder : null },
     }
     globalThis.document = { baseURI: 'https://example.org/tasks/', documentElement: { dataset: {} } }
     globalThis[resourceFixture] = readResource
@@ -372,6 +372,26 @@ test('Ongoing only labels Ready and Up next when they need independent disclosur
     if (readyCount > 3) assert.ok(markup.includes(`Expand · ${readyCount - 3} more`))
     assert.equal((markup.match(/data-wait="true"/g) || []).length, Math.min(count, 3))
     if (count > 3) assert.ok(markup.includes(`Expand · ${count - 3} more`))
+  }
+})
+
+test('Ongoing restores each expansion independently and ignores invalid values', () => {
+  const at = new Date().toISOString()
+  const items = Array.from({ length: 8 }, (_, i) => ({
+    id: i + 1, key: `T-${i + 1}`, title: 'Work', dri: 'Sam', at, waiting_since: at,
+    state: i < 4 ? 'waiting' : 'ready',
+  }))
+  for (const expanded of ['waiting', 'ready']) {
+    const markup = render('#reports?view=home', {
+      storage: { getItem: key => key === `taskboard.ongoing.${expanded}.expanded` ? 'true' : 'invalid' },
+      readResource(path) {
+        if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+        return path?.startsWith('/reports/ongoing?') ? { data: { tasks: { items } } } : {}
+      },
+    })
+    for (const state of ['waiting', 'ready']) {
+      assert.ok(markup.includes(`data-timeline-group="${state}" aria-expanded="${state === expanded}"`))
+    }
   }
 })
 
