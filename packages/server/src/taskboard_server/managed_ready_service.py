@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import partial
@@ -59,6 +59,7 @@ class Enrollment:
     online_ready: OnlineReadyTrial | None = None
     app_delivery: str | None = None
     recovery_profile: str | None = None
+    pause_marker: Path | None = None
 
     @property
     def key(self):
@@ -147,6 +148,9 @@ def _config(path):
     journals = [path.resolve() for scope in scopes for path in (scope.state, *(file for _, file in scope.retiring))]
     if len(set(journals)) != len(journals):
         raise ValueError("Configure a distinct saved state for each scope.")
+    if board_wide:
+        marker = path.with_name(path.name + ".pause-T")
+        scopes = [replace(scope, pause_marker=marker) for scope in scopes]
     return ledger, _uuid(data["server"]), slug, scopes
 
 
@@ -277,7 +281,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                             stop_requested=stop.is_set, goal_occurrences=True,
                                             inbox_batches=True, online_ready=enrolled.online_ready,
                                             app_delivery=enrolled.app_delivery, recovery_profile=enrolled.recovery_profile,
-                                            legacy_private_stalled=legacy_private_stalled, scheduler_counts=counts)
+                                            legacy_private_stalled=legacy_private_stalled, scheduler_counts=counts,
+                                            pause_marker=enrolled.pause_marker)
                 if enrolled.board_wide and enrolled.project is not None:
                     _join_board_wide(db, state, enrolled, saved, ledger)
                 backlog = ReadyBacklogDelivery(sender, _backlog_settings)
@@ -286,6 +291,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 failure_reason = "sender_poll_failed"
                 plan = ScopeSchedule(schedule, saved["owner"]) if schedule else None
                 last_enrollment = None
+                paused = None
                 next_readback = 0
                 while not stop.is_set():
                     if scheduled_work:
@@ -300,6 +306,10 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                             skipped = False
                             enrollment = None
                             if enrolled.board_wide:
+                                current_pause = sender.paused_project()
+                                if plan and current_pause != paused:
+                                    plan.reset("reset_project_pause")
+                                paused = current_pause
                                 with read(db):
                                     enrollment = agent_delivery.get(db, saved["owner"])
                                 if enrollment != last_enrollment:
@@ -347,7 +357,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 progress = _progress(state)
                                 if plan:
                                     plan.observe(sender, outcome, progress)
-                            report(outcome, **progress)
+                            report(outcome, **progress, **({"paused_project": paused} if paused else {}))
                         except _TRANSIENT:
                             if plan:
                                 plan.reset("reset_transient")

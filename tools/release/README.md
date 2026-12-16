@@ -908,6 +908,28 @@ Compare the PID to the unit’s `MainPID` and the manifest to the checked mounte
 release. Verify each transferred scope’s existing subscription and state paths
 and match a naturally delivered cue with the recipient’s signed outcome.
 
+#### Pause Project T delivery
+
+The board-wide App worker checks for a marker beside its configuration.
+For example, if `notification_worker.scope_config` is `/srv/board/scopes.json`,
+the marker is `/srv/board/scopes.json.pause-T`. Leave it absent for normal
+delivery. Only the marker's presence matters. The sender never reads its contents.
+
+After authorization, confirm the running build supports the marker and drain
+in-flight sends. In the operator-owned directory, atomically rename an empty
+operator-owned file with mode 0600 to the marker path. Leave the configuration,
+subscriptions and journals intact. Verify every active scope reports
+`"paused_project": "T"` in the private status file after a fresh poll. Check
+the roster, other projects, scheduled ticks and Stats continue normally.
+A request already in transport can still finish. Reconcile its original event
+ID before declaring the pause effective.
+
+The sender reselects unsent batches without T. It records uncertain submitted
+batches as unknown when superseded and keeps accepted identities. After release
+approval remove only the marker. Verify the field clears on the next poll and
+only current work resumes. Older workers ignore this marker, so check the
+target build before rollback or a slot change during a pause.
+
 #### Run scheduled work with delivery
 
 Use one board-wide SQLite sender for scheduled work. It runs the full

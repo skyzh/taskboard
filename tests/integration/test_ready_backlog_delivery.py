@@ -44,7 +44,7 @@ class ReadyBacklogDeliveryTest(unittest.TestCase):
         self.sender = SimpleNamespace(
             db=self.db, state=self.state, scope=SimpleNamespace(board_wide=True), grant=self.grant,
             clock=lambda: self.now, stop_requested=lambda: False, app_delivery="inbox",
-            idle_gate=Mock(),
+            idle_gate=Mock(), paused_project=Mock(return_value=None),
             _check_subscription=Mock(), _check_history=Mock(), _check_app_delivery_pause=Mock(),
         )
         self.delivery = ReadyBacklogDelivery(self.sender, self.effective)
@@ -66,6 +66,29 @@ class ReadyBacklogDeliveryTest(unittest.TestCase):
         self.assertTrue(call.kwargs["isolated_retry"])
         return json.loads(call.args[0].data)
 
+    def test_project_pause_after_selection_preserves_other_backlogs(self):
+        for _ in range(4):
+            self.ticket("T")
+        def pause_during_exchange(**kwargs):
+            self.sender.paused_project.return_value = "T"
+            return "fictional-token"
+
+        self.grant.token.side_effect = pause_during_exchange
+        self.delivery.tick(self.saved)
+        self.grant.event_transport.assert_not_called()
+        self.grant.token.side_effect = None
+        for _ in range(4):
+            self.ticket("OPS")
+        self.delivery.tick(self.saved)
+        self.assertEqual(self.grant.event_transport.call_count, 1)
+        self.assertEqual(self.state.execute(
+            "SELECT project FROM ready_backlog_episodes WHERE accepted = 1"
+        ).fetchall(), [("OPS",)])
+        self.sender.paused_project.return_value = None
+        self.delivery.tick(self.saved)
+        self.delivery.tick(self.saved)
+        self.assertEqual(self.grant.event_transport.call_count, 2)
+
     def test_default_boundary_again_after_rearm_and_working_recipient(self):
         for _ in range(3):
             self.ticket("T")
@@ -84,7 +107,10 @@ class ReadyBacklogDeliveryTest(unittest.TestCase):
         with write(self.db):
             ledger.record(self.db, fourth, "start", self.agent, "in_progress", "Working.", None, [],
                           at="2030-01-02T03:05:00Z")
+        self.sender.paused_project.return_value = "T"
         self.delivery.tick(self.saved)
+        self.assertEqual(self.grant.event_transport.call_count, 1)
+        self.sender.paused_project.return_value = None
         self.ticket("T")
         self.delivery.tick(self.saved)
         self.assertEqual(self.grant.event_transport.call_count, 2)

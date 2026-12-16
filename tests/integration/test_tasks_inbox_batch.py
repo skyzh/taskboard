@@ -17,7 +17,7 @@ from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate, 
 from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
-from taskboard_server.managed_ready_service import Enrollment, _join_board_wide, _progress, _run_scope
+from taskboard_server.managed_ready_service import Enrollment, _config, _join_board_wide, _progress, _run_scope
 from taskboard_server.sender_schedule import SchedulerCounts, SenderSchedule
 import tasks_app_wake_activity as app_wake_activity
 import tasks_goal_outcomes as outcomes
@@ -35,6 +35,8 @@ import test_tasks_service as service
 
 class InboxBatchTest(service.BackendTestCase):
     sqlite_only = {
+        "test_scope_resumes_after_marker_removal_without_ledger_change":
+            "Starts the shared sender on its SQLite file and checks scheduler invalidation.",
         "test_unchanged_ready_samples_presence_until_eligible_then_reselects":
             "Uses the managed worker with its locked SQLite journal and board file.",
         "test_scheduled_scope_delivers_new_quiet_work_after_skipping_unchanged_poll":
@@ -120,7 +122,7 @@ class InboxBatchTest(service.BackendTestCase):
                 db, state, fixture.scope, self.grant, clock=lambda: fixture.now, idle_gate=self.gate, sampled=True,
                 goal_occurrences=goals, inbox_batches=batches, enrollment_revision=enrollment_revision,
                 online_ready=online_ready, app_delivery=app_delivery, recovery_profile=recovery_profile,
-                legacy_private_stalled=legacy_private_stalled,
+                legacy_private_stalled=legacy_private_stalled, pause_marker=getattr(self, "pause_marker", None),
             )
             result = sender.tick()
             self.scan = sender.inbox_batch.scan if sender.inbox_batch else None
@@ -373,6 +375,71 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(status, "accepted")
         self.assertCountEqual([m["ticket"] for m in json.loads(self.history(group)["members"])], later)
 
+    def test_only_board_wide_service_uses_the_configuration_marker(self):
+        fixture = self.fixture
+        config = fixture.service.scratch / "sender.json"
+        for board_wide in (False, True):
+            config.write_text(json.dumps({
+                "server": fixture.identity.server_id, "slug": "fixture", "ledger": str(fixture.ledger),
+                "board_wide": board_wide,
+                "scopes": [{"recipient": fixture.identity.subject, "project": "T", "state": str(fixture.state),
+                            "client": "fixture-client", "secret": None, "goals": True, "batches": True}],
+            }))
+            config.chmod(0o600)
+            enrollment, = _config(config)[3]
+            self.assertEqual(enrollment.pause_marker, config.with_name("sender.json.pause-T") if board_wide else None)
+
+    def test_pause_reselects_mixed_batch_and_resumes_only_current_work(self):
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
+        pending, stale, other = fixture.create(), fixture.create(), fixture.create("LAB")
+        self.pause_marker = fixture.service.scratch / "sender.json.pause-T"
+        fixture.provider.on_exchange = lambda: self.pause_marker.touch(mode=0o600)
+        self.assertEqual(self.quiet_poll(0), ("waiting", None))
+        self.assertFalse(self.journal()["submitted"])
+        self.restart()
+        fixture.provider.on_exchange = lambda: None
+        self.assertEqual(self.quiet_poll(10)[0], "batch_superseded")
+        self.assertFalse(self.wire)
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        status, key = self.quiet_poll(20)
+        self.assertEqual(status, "accepted")
+        self.assertEqual([m["ticket"] for m in json.loads(self.history(key)["members"])], [other["task"]])
+        self.assertEqual(self.quiet_poll(30), ("idle", None))
+        fixture.board.invoke("advance-task", {
+            "id": stale["task"], "transition": "start", "note": "Picked up during the pause.",
+        }, write=True)
+        self.pause_marker.unlink()
+        status, key = self.quiet_poll(40)
+        self.assertEqual(status, "accepted")
+        self.assertEqual([m["ticket"] for m in json.loads(self.history(key)["members"])], [pending["task"]])
+        self.assertEqual(self.quiet_poll(50), ("idle", None))
+        self.assertEqual(len(self.wire), 2)
+
+    def test_pause_does_not_replay_an_uncertain_mixed_submission(self):
+        fixture = self.fixture
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.service.cli("register-project", "LAB", "Fixture project", "--dri", fixture.owner)
+        fixture.create()
+        fixture.create("LAB")
+        self.pause_marker = fixture.service.scratch / "sender.json.pause-T"
+
+        def lose_reply(event):
+            fixture.provider.accept(event)
+            raise TimeoutError("Lost Inbox acceptance")
+
+        fixture.provider.on_event = lose_reply
+        status, key = self.quiet_poll(0)
+        self.assertEqual(status, "retry")
+        self.pause_marker.touch(mode=0o600)
+        self.assertEqual(self.quiet_poll(10), ("batch_superseded", key))
+        self.assertEqual(self.history(key)["acceptance"], "unknown")
+        self.assertEqual(self.quiet_poll(20), ("idle", None))
+        self.pause_marker.unlink()
+        self.assertEqual(self.quiet_poll(30), ("idle", None))
+        self.assertEqual(len(self.wire), 1)
+
     def test_quiet_preflight_drops_stale_and_newly_hidden_items_before_post(self):
         fixture = self.fixture
         fixture.scope = replace(fixture.scope, board_wide=True)
@@ -621,6 +688,37 @@ class InboxBatchTest(service.BackendTestCase):
         offered = fixture.board.invoke("open-ready-wake", {"wake_member": reference}, write=True)
         self.assertEqual((offered["work"]["key"], offered["source_event_id"]),
                          (tickets[0]["task"], tickets[0]["event"]))
+
+    def test_scope_resumes_after_marker_removal_without_ledger_change(self):
+        fixture = self.fixture
+        fixture.create()
+        marker = fixture.service.scratch / "sender.json.pause-T"
+        marker.touch(mode=0o600)
+        enrollment = Enrollment(fixture.identity.subject, fixture.scope.project, fixture.state,
+                                "fixture-client", None, True, True, board_wide=True,
+                                app_delivery="inbox", recovery_profile="balanced", pause_marker=marker)
+        fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
+        stop, report = Mock(), Mock()
+        stop.is_set.side_effect = lambda: fixture.now >= self.origin + 20
+
+        def advance(seconds):
+            if marker.exists():
+                self.assertFalse(self.wire)
+                marker.unlink()
+            fixture.now += seconds
+
+        stop.wait.side_effect = advance
+        schedule = SenderSchedule(10, clock=lambda: fixture.now, wall=lambda: fixture.now)
+        with (
+            patch("taskboard_server.managed_ready_service.ManagedReadySender",
+                  side_effect=lambda *args, **kw: ManagedReadySender(*args, **kw, clock=lambda: fixture.now)),
+            patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
+        ):
+            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+                       report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule)
+        self.assertEqual([(call.args[0], call.kwargs.get("paused_project")) for call in report.call_args_list],
+                         [("starting", None), ("idle", "T"), ("accepted", None)])
+        self.assertEqual(len(self.wire), 1)
 
     def test_scope_sends_ready_backlog_cue_while_recipient_is_working(self):
         fixture = self.fixture
