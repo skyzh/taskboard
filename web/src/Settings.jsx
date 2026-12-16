@@ -1,3 +1,4 @@
+import { ReportingLines } from './ReportingLines.jsx'
 import { previewLimits, defaultPreviewLimit } from './reportPreview.js'
 import Dropdown from './Dropdown.jsx'
 import React, { useContext, useId } from 'react'
@@ -148,6 +149,9 @@ function SettingsContent({
       <PermissionSettings actor={actor} project={project}
         projects={historicalPermissions ? [...projects, historicalPermissions] : projects} revision={revision}
         active={requested === 'permissions'} onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
+    canEdit && ['reporting-lines', 'Reporting lines', requested === 'reporting-lines' &&
+      <ReportingLines projects={projects} selected={params.get('project')} revision={revision}
+        onChange={value => navigateSection('reporting-lines', value)} />],
     canEdit && ['watcher-settings', 'Watcher settings', <>
       <WatcherSettings key={project} project={project} projects={projects} revision={revision}
         active={requested === 'watcher-settings'} onProjectChange={value => navigateSection('watcher-settings', value)} />

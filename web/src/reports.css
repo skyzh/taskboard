@@ -982,16 +982,5 @@
 }
 .report-order .queue-status-trigger { max-width: min(15rem, 65vw); }
 .reporting-lines [role="status"] { margin-block: .6rem; }
-.reporting-lines {
-  width: min(26rem, 92vw);
-  max-height: 85dvh;
-  overflow: auto;
-  background: var(--surface, Canvas);
-  color: inherit;
-  border: 1px solid var(--line);
-  border-radius: .75rem;
-  padding: 1.25rem;
-}
-.reporting-lines::backdrop { background: rgb(0 0 0 / 40%); }
 .reporting-lines label { display: grid; gap: .25rem; margin-block: .8rem; }
 .reporting-lines select { width: 100%; min-width: 0; }

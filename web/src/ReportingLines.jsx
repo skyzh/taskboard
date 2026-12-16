@@ -1,32 +1,28 @@
-import React, { useRef, useState } from 'react'
+import React, { useState } from 'react'
 import { queryPath, request, useResource } from './data.js'
-import { projectFilters } from './projectScope.js'
-import { profileName } from './shared.jsx'
+import { projectFilters, projectTitle } from './projectScope.js'
+import { profileName, ResourceStatus } from './shared.jsx'
 
 export function useReportingLines(project, revision, enabled = true) {
   return useResource(enabled ? queryPath('/reporting-lines', projectFilters(project)) : null, revision)
 }
 
-export function ReportingLines({ resource }) {
-  const dialog = useRef(null)
-  const trigger = useRef(null)
-  const projects = resource.data?.editable_projects || []
-  const [selected, setSelected] = useState('')
-  const project = projects.includes(selected) ? selected : projects[0]
-  if (!project) return null
-  return <>
-    <button type="button" ref={trigger} onClick={() => dialog.current.showModal()}>Reporting lines</button>
-    <dialog className="reporting-lines" ref={dialog} onClose={() => trigger.current?.focus()} aria-labelledby="reporting-title">
-      <h2 id="reporting-title">Reporting lines</h2>
-      <p>Groups include direct reports only. Changing a reporting line leaves ticket owners and permissions unchanged.</p>
-      <label>Project<select value={project} onChange={event => setSelected(event.target.value)}>
-        {projects.map(prefix => <option key={prefix}>{prefix}</option>)}
-      </select></label>
-      <LineEditor key={project} project={project} rows={resource.data.items.filter(row => row.project === project)}
-        refresh={resource.retry} />
-      <button type="button" onClick={() => dialog.current.close()}>Close</button>
-    </dialog>
-  </>
+export function ReportingLines({ projects, selected, revision, onChange }) {
+  const project = projects?.some(item => item.prefix === selected) ? selected : ''
+  const resource = useReportingLines(project, revision, Boolean(project))
+  return <section className="panel settings-panel reporting-lines" aria-labelledby="reporting-title">
+    <h2 id="reporting-title">Reporting lines</h2>
+    <p>Choose who each agent reports to. This changes direct-report groups without changing ticket owners or permissions.</p>
+    <label>Project<select value={project} onChange={event => onChange(event.target.value)}>
+      <option value="">Choose a project</option>
+      {projects?.map(({ prefix }) => <option key={prefix} value={prefix}>{projectTitle(projects, prefix)} ({prefix})</option>)}
+    </select></label>
+    {project && <ResourceStatus resource={resource} label="reporting lines" />}
+    {project && resource.data && !resource.error && (resource.data.editable_projects?.includes(project)
+      ? <LineEditor key={project} project={project} rows={resource.data.items.filter(row => row.project === project)}
+          refresh={resource.retry} />
+      : <p>You can’t edit reporting lines in this project.</p>)}
+  </section>
 }
 
 function LineEditor({ project, rows, refresh }) {

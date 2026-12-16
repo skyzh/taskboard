@@ -1,6 +1,6 @@
 import { defaultPreviewLimit } from './reportPreview.js'
 import { driFilter, groupValue, matchesDri } from './driGroups.js'
-import { ReportingLines, useReportingLines } from './ReportingLines.jsx'
+import { useReportingLines } from './ReportingLines.jsx'
 import AgentFilter from './AgentFilter.jsx'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -834,11 +834,10 @@ function ProjectReports({ previewLimit = defaultPreviewLimit, navigation, revisi
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
         <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
-        {(entries.length > 0 || lines.data?.editable_projects?.length > 0) && <div className="report-order">
+        {entries.length > 0 && <div className="report-order">
           <AgentFilter lines={lines.data?.items} options={options} agent={agent} onChange={setAgent} />
           <div className="report-sort">Sort <Dropdown label="Sort reports" options={[['', 'Default order'], ['name', 'Agent name'],
             ['human', 'Human then agent'], ['latest', 'Latest activity']]} value={order} onChange={setOrder} /></div>
-          <ReportingLines resource={lines} />
         </div>}
         {(lines.error || groupValue(agent)) && <ResourceStatus resource={lines} label="reporting lines" />}
         {agent && entries.length > 0 && !visibleEntries.length && !page.pending && (!groupValue(agent) || lines.data) && <p role="status">No matching reports.</p>}
