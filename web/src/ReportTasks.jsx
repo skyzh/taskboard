@@ -5,7 +5,7 @@ import { goalsHref, goalTicketHref, projectFilters, projectHref } from './projec
 import { ChevronRight, Info } from 'lucide-react'
 import { BoardLink } from './BoardNavigation.jsx'
 import ButtonTooltip from './ButtonTooltip.jsx'
-import { groupChoices } from './driGroups.js'
+import { groupOptions } from './AgentFilter.jsx'
 import { useReportingLines } from './ReportingLines.jsx'
 import OwnerPicker from './OwnerPicker.jsx'
 import PriorityCue from './PriorityCue.jsx'
@@ -302,7 +302,7 @@ function TimelineFilters({ rows, filters, setFilters, lines, onOpen }) {
         </ButtonTooltip>
       </div>
     </div>
-    <OwnerPicker onOpen={onOpen} groups={groupChoices(lines, owners)} people={people} owners={owners} select={select} />
+    <OwnerPicker onOpen={onOpen} groups={groupOptions(lines, owners)} people={people} owners={owners} select={select} />
     <button type="button" className="jump-to-now" onClick={() => {
       const marker = document.getElementById('timeline-now')
       marker?.focus({ preventScroll: true })

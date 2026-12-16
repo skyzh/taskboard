@@ -36,3 +36,20 @@ export function matchesDri(value, lines, key, project) {
     (Array.isArray(project) ? project.includes(line.project) : line.project === project) &&
     (group === 'team' ? line.kind === 'team_dri' : line.reports_to && group === 'reports:' + line.reports_to)))
 }
+
+export function groupAvatars(lines = []) {
+  const groups = new Map()
+  function add(group, row) {
+    if (!groups.has(group)) groups.set(group, new Map())
+    groups.get(group).set(row.key, row)
+  }
+  for (const row of lines) {
+    if (row.kind === 'team_dri') add('group:team', row)
+    if (row.reports_to && (row.kind === 'local_dri' || row.kind === 'team_dri')) {
+      add('group:reports:' + row.reports_to, row)
+    }
+  }
+  const name = row => row.profile?.name || row.key
+  return new Map([...groups].map(([id, members]) => [id, [...members.values()]
+    .sort((a, b) => name(a).localeCompare(name(b)) || a.key.localeCompare(b.key)).slice(0, 3)]))
+}

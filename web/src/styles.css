@@ -2618,3 +2618,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
   .board-views { gap: 0; justify-content: space-between; }
   .board-views :is(a, .offline-view) { padding-inline: .1rem; font-size: .8125rem; }
 }
+
+.group-avatars { display: inline-flex; flex: none; vertical-align: middle; margin-inline-end: .35rem; }
+.group-avatars .assignee-avatar { box-shadow: 0 0 0 1px var(--paper); }
+.group-avatars .assignee-avatar + .assignee-avatar { margin-inline-start: -.45rem; }
+.report-navigation .section-index .assignee-avatar:not(.large) { width: 1rem; height: 1rem; font-size: .55rem; }

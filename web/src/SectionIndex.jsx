@@ -24,7 +24,7 @@ export default function SectionIndex({ sections, hrefFor, label, headingsReady =
         const link = event.target.closest('a')
         if (link) revealLink(event.currentTarget, link)
       }}>
-      {sections.map(({ id, title, count }) => (
+      {sections.map(({ id, title, count, icon }) => (
         <NavigationLink key={id} href={hrefFor(id)} onClick={jump ? event => {
           event.preventDefault()
           const heading = document.getElementById(id)
@@ -35,7 +35,7 @@ export default function SectionIndex({ sections, hrefFor, label, headingsReady =
             if (heading && document.activeElement === heading) heading.scrollIntoView({ block: 'start' })
           }))
         } : undefined} aria-current={current === id ? 'location' : undefined}>
-          <NavigationLabel>{title}</NavigationLabel>{count != null && <span className="index-count">{count}</span>}
+          {icon}<NavigationLabel>{title}</NavigationLabel>{count != null && <span className="index-count">{count}</span>}
         </NavigationLink>
       ))}
     </nav>

@@ -3,7 +3,8 @@ import { queryPath, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
 import { ResourceStatus, TaskLink, taskHref, useSectionRetry } from './shared.jsx'
 import { blockerImpact, elapsed, movesOnDone, orderedBlockers, waitScale } from './blockerOrder.js'
-import { groupChoices, groupValue, matchesDri } from './driGroups.js'
+import { groupOptions } from './AgentFilter.jsx'
+import { groupValue, matchesDri } from './driGroups.js'
 import { useReportingLines } from './ReportingLines.jsx'
 import OwnerPicker from './OwnerPicker.jsx'
 import './blockers.css'
@@ -125,7 +126,7 @@ export default function Blockers({ project, revision, view }) {
     {groups?.length > 0 && <>
       <div className="blocker-controls">
         <strong>{timeline ? 'Wait time' : 'Impact map'} · {owners.length > 0 && matches.size + ' of '}{impact.prerequisites.size} blocked</strong>
-        <OwnerPicker groups={groupChoices(lines.data?.items, owners)} onOpen={() => setOpened(true)}
+        <OwnerPicker groups={groupOptions(lines.data?.items, owners)} onOpen={() => setOpened(true)}
           people={people} owners={owners} select={setOwners} />
         <label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
           <option value="attention">Attention</option>

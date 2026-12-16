@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { driFilter, matchesDri, groupChoices } from './driGroups.js'
+import { groupAvatars, driFilter, matchesDri, groupChoices } from './driGroups.js'
 
 const lines = [
   { project: 'T', key: 'sam', kind: 'human', profile: { name: 'Sam' } },
@@ -41,4 +41,16 @@ test('only people with a visible agent in the same project get a group', () => {
   assert.deepEqual(groupChoices([person], sam[0]), [team, [sam[0], 'Selected group unavailable']])
   assert.deepEqual(groupChoices([person], 'sam'), [team])
   assert.deepEqual(groupChoices([person], ['sam', sam[0]]), [team, [sam[0], 'Selected group unavailable']])
+})
+
+test('group photos are stable, distinct and limited to three visible members', () => {
+  const members = ['z', 'c', 'b', 'a', 'a'].map(key => ({
+    key, kind: 'team_dri', profile: { name: key === 'z' ? 'A' : 'B' }, reports_to: 'sam',
+  }))
+  members.push({ ...members[0], kind: 'local_dri', key: 'local', reports_to: 'pat' })
+  const avatars = groupAvatars(members)
+  for (const id of ['group:team', 'group:reports:sam']) {
+    assert.deepEqual(avatars.get(id).map(row => row.key), ['z', 'a', 'b'])
+  }
+  assert.deepEqual(avatars.get('group:reports:pat').map(row => row.key), ['local'])
 })
