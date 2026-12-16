@@ -91,13 +91,15 @@ test('public readers can reach populated Blockers from Reports and direct links'
       if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
       if (path?.startsWith('/reports/blockers')) return { data: { groups: [{
         blocker_id: 'T-1', title: 'Approve export', affected_count: 1,
-        tickets: [{ id: 'T-2', title: 'Publish report' }],
+        next_actor: 'Sam', next_actor_profile: { id: 'a', name: 'Sam', kind: 'human', avatar_url: '/actor.png' },
+        tickets: [{ id: 'T-2', title: 'Publish report', owner: { id: 'b', name: 'Sam', kind: 'agent', avatar_url: '/owner.png' } }],
       }] } }
       return {}
     } })
     assert.match(markup, /<span>Blockers<\/span>/)
     assert.match(markup, /Approve export/)
-    assert.match(markup, /Publish report/)
+    assert.match(markup, /Next .*src="\/actor.png".*Sam.*Publish report.*src="\/owner.png".*Sam/)
+    assert.match(markup, /blocker-selectors.*People and agents.*Sort by/)
     assert.doesNotMatch(markup, /<span>Watching<\/span>/)
   }
 })

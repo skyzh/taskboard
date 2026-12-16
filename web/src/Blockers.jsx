@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { queryPath, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
-import { ResourceStatus, TaskLink, taskHref, useSectionRetry } from './shared.jsx'
+import { InlineProfile, ResourceStatus, TaskLink, taskHref, useSectionRetry } from './shared.jsx'
 import { blockerImpact, elapsed, movesOnDone, orderedBlockers, waitScale } from './blockerOrder.js'
 import { groupOptions } from './AgentFilter.jsx'
 import { groupValue, matchesDri } from './driGroups.js'
@@ -13,6 +13,10 @@ const metrics = {
   age_seconds: 'Age',
   wait_seconds: 'Total waiting',
   in_progress_seconds: 'In progress',
+}
+
+function Person({ profile, name = profile?.name }) {
+  return name ? <InlineProfile name={name} kind={profile?.kind} avatarUrl={profile?.avatar_url} /> : 'Unassigned'
 }
 
 function Ticket({ id, title, project }) {
@@ -57,7 +61,7 @@ function BlockerGroup({ group, visible, project, impact, scale, attention }) {
       <strong>Attention score <span data-score={group.tone}>{group.score}</span></strong>
     </div>
     <div className="blocker-impact">
-      <span>Next · {group.next_actor || 'Unassigned'}</span>
+      <span>Next · <Person profile={group.next_actor_profile} name={group.next_actor} /></span>
       {group.planned_hold && <span>Planned hold · ranked last</span>}
       <span>{visible.length < count && visible.length + ' of '}{count} affected {count === 1 ? 'ticket' : 'tickets'}</span>
       {released > 0 && group.tickets.every(ticket => ticket.release_on_done != null) &&
@@ -79,7 +83,7 @@ function BlockerGroup({ group, visible, project, impact, scale, attention }) {
           <div className="blocker-ticket">
             {ticket.id !== group.blocker_id && <Ticket {...ticket} project={project} />}
             <div>
-              {ticket.owner?.name || 'Unassigned'} · {ticket.planned_hold && !group.planned_hold && 'Planned hold · '}
+              <Person profile={ticket.owner} /> · {ticket.planned_hold && !group.planned_hold && 'Planned hold · '}
               {remaining.length ? 'Still needs ' + remaining.join(', ') : movesOnDone(ticket, prerequisites)
                 ? 'Ready when ' + group.blocker_id + ' is done' : ticket.prerequisite_label || 'Release condition unknown'}
             </div>
@@ -105,7 +109,7 @@ export default function Blockers({ project, revision }) {
   for (const group of groups ?? []) {
     for (const ticket of group.tickets) {
       const id = ticket.owner?.id ?? ''
-      people.set(id, { name: ticket.owner?.name || 'Unassigned' })
+      people.set(id, { name: ticket.owner?.name || 'Unassigned', profile: ticket.owner })
       const scope = ticket.id.split('-')[0]
       if (!owners.length || owners.some(value => groupValue(value)
         ? matchesDri(value, lines.data?.items, id, scope) : value === id)) matches.add(ticket.id)
@@ -124,12 +128,14 @@ export default function Blockers({ project, revision }) {
     {groups?.length > 0 && <>
       <div className="blocker-controls">
         <strong>Wait time · {owners.length > 0 && matches.size + ' of '}{impact.prerequisites.size} blocked</strong>
-        <OwnerPicker groups={groupOptions(lines.data?.items, owners)} onOpen={() => setOpened(true)}
-          people={people} owners={owners} select={setOwners} />
-        <label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
-          <option value="attention">Attention</option>
-          {Object.entries(metrics).map(([field, label]) => <option key={field} value={field}>{label}</option>)}
-        </select></label>
+        <div className="blocker-selectors">
+          <OwnerPicker groups={groupOptions(lines.data?.items, owners)} onOpen={() => setOpened(true)}
+            people={people} owners={owners} select={setOwners} />
+          <label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
+            <option value="attention">Attention</option>
+            {Object.entries(metrics).map(([field, label]) => <option key={field} value={field}>{label}</option>)}
+          </select></label>
+        </div>
       </div>
       <p className="wait-key">
         <span>Current wait</span><span>Last activity</span>

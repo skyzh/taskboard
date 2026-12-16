@@ -2117,6 +2117,13 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual({(edges[key]["kind"], edges[key]["target"]) for key in (automation, request)}, {("legacy", None)})
         self.assertEqual(self.call(agent, f"/api/v1/tasks/{child}/dependency-edges").json["items"], [edges[named]])
         self.assertEqual(self.call(agent, f"/api/v1/tasks/{question}/dependency-edges").json["items"], [])
+        photo = BytesIO()
+        Image.new("RGBA", (2, 2), "blue").save(photo, format="PNG")
+        photo.seek(0)
+        avatar = self.call(owner, "/api/v1/profile/avatar", method="POST", data={
+            "avatar": (photo, "photo.png"),
+        }, headers={"Origin": ORIGIN}).json["actor"]["avatar_url"]
+        self.assertIn("/api/v1/avatars/", avatar)
         report = "/api/v1/reports/blockers?project=T"
         logged_at = datetime.fromisoformat(details["activity"]["at"])
         instant = logged_at + timedelta(seconds=47)
@@ -2127,14 +2134,25 @@ class TasksServiceTest(BackendTestCase):
         self.assertTrue(items[direct]["release_on_done"])
         self.assertIsNone(items[direct]["prerequisite_label"])
         self.assertEqual(items[direct]["last_activity_seconds"], 47)
-        self.assertEqual(items[direct]["owner"], {"id": owner_id, "name": "Avery"})
+        avery = {"id": owner_id, "name": "Avery", "kind": "agent", "avatar_url": avatar}
+        self.assertEqual(items[direct]["owner"], avery)
+        by_key = {group["blocker_id"]: group for group in groups}
+        self.assertEqual(by_key[question]["next_actor"], "Quinn")
+        self.assertEqual(by_key[question]["next_actor_profile"], {
+            "id": quinn_id, "name": "Quinn", "kind": "human", "avatar_url": None,
+        })
+        self.assertEqual(by_key[question]["tickets"][0]["owner"], avery)
         wait = int((instant - datetime.fromisoformat(details["started_at"])).total_seconds())
         self.assertEqual(items[direct]["current_wait_seconds"], wait)
         for key, label in [(named, "Peer acknowledgment"), (question, "Decision")]:
             self.assertFalse(items[key]["release_on_done"])
             self.assertEqual(items[key]["prerequisite_label"], label)
-        self.assertNotIn(question, [item["id"] for group in self.call(anonymous, report).json["groups"]
-                                    for item in group["tickets"]])
+        public = {group["blocker_id"]: group for group in self.call(anonymous, report).json["groups"]}
+        self.assertEqual(public[blocker]["next_actor_profile"], avery)
+        self.assertEqual(public[blocker]["tickets"][0]["owner"], avery)
+        self.assertNotIn(question, public)
+        self.assertNotIn(quinn_id, json.dumps(public))
+        self.call(anonymous, urlsplit(avatar).path.removeprefix(BASE))
         self.assertNotIn("Internal", json.dumps(browser))
         advance(blocker, "park", review_after="2030-01-01")
         after = {item["source"]["key"]: item for item in self.call(sam, route).json["items"]}
@@ -2142,6 +2160,14 @@ class TasksServiceTest(BackendTestCase):
         advance(blocker, "unpark")
         advance(blocker, "start")
         advance(blocker, "done")
+        # The earlier ticket creates the group before the decision overrides its actor.
+        advance(direct, "start")
+        advance(direct, "wait", blocked_by=question)
+        merged = next(g for g in self.call(sam, report).json["groups"] if g["blocker_id"] == question)
+        self.assertEqual([t["id"] for t in merged["tickets"]], [direct, question])
+        self.assertEqual(merged["next_actor"], "Quinn")
+        self.assertEqual(merged["next_actor_profile"], by_key[question]["next_actor_profile"])
+        advance(direct, "resume")
         self.call(quinn, f"/api/v1/tasks/{question}/decision", method="POST",
                   json={"request_id": current_request, "note": "Choose the documented columns.", "other": True})
         remaining = {item["source"]["key"] for item in self.call(sam, route).json["items"]}

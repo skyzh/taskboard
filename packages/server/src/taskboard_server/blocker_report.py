@@ -103,12 +103,10 @@ def build(db, rows, project, dependency, ticket, as_of):
     groups = {}
     for number, (row, kind, target, label) in sources.items():
         key = target["key"]
-        actor = (target["owner"] or {}).get("name")
-        group = groups.setdefault(key, {
-            "blocker_id": key, "title": target["title"], "next_actor": actor, "tickets": [],
-        })
-        if kind == "question":
-            group["next_actor"] = actor
+        group = groups.setdefault(key, {"blocker_id": key, "title": target["title"], "tickets": []})
+        if not group["tickets"] or kind == "question":
+            group["next_actor_profile"] = target["owner"]
+            group["next_actor"] = (target["owner"] or {}).get("name")
         review = ledger.event_context(row).get("defer_until")
         planned = bool(review and datetime.fromisoformat(review) > now)
         started = row["at"] if row["state"] in ("human_review", "parked") else starts.get(number)

@@ -7,6 +7,15 @@
   gap: .25rem .65rem;
 }
 .blocker-controls { margin-block-end: .6rem; align-items: center; }
+.blocker-selectors {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .5rem .75rem;
+  margin-inline-start: auto;
+  max-inline-size: 100%;
+}
 .blocker-controls label { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .blocker-controls select { max-inline-size: 100%; }
 .blocker-group { border-top: 1px solid var(--line); padding-block: .85rem .45rem; font-size: .875rem; }
