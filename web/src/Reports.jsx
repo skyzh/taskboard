@@ -532,10 +532,10 @@ function RequestRow({ href, title, preview, ticket, kind, choices, priority, tag
   </li>
 }
 
-function PersonalRequests({ showAskPreview, previewLimit = defaultPreviewLimit, rows, controls, selection, heading, project }) {
+function PersonalRequests({ showAskPreview, rows, controls, selection, heading, project }) {
   return <section aria-labelledby="report-question-title">
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} headingEnd={controls}>
-      {rows.slice(0, previewLimit).map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
+      {rows.map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
         preview={showAskPreview && item.intent === 'ask' && item.detail?.trim()}
         title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
         choices={item.has_choices} priority={item.effective_priority} tags={item.tags}
@@ -568,7 +568,7 @@ export function ReportRequests({ showAskPreview, previewLimit = defaultPreviewLi
     {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
       <div className="report-request-panels">
         {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-        {items?.length > 0 && <PersonalRequests showAskPreview={showAskPreview} previewLimit={previewLimit} {...personal} heading={heading} project={project} />}
+        {items?.length > 0 && <PersonalRequests showAskPreview={showAskPreview} {...personal} heading={heading} project={project} />}
         {teamAsks && <TeamAsksSection page={team} project={project} lines={lines}
           filters={teamFilters || {}} keepFilters={keepTeamFilters}
           onChange={(key, value) => setTeamFilters({ ...teamFilters, [key]: value })} returnFocus={assigneeControl || focus} />}
