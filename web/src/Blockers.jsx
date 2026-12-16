@@ -3,6 +3,8 @@ import { queryPath, useResource } from './data.js'
 import { projectFilters, projectHref } from './projectScope.js'
 import { ResourceStatus, TaskLink, taskHref, useSectionRetry } from './shared.jsx'
 import { blockerImpact, elapsed, movesOnDone, orderedBlockers, waitScale } from './blockerOrder.js'
+import { groupChoices, groupValue, matchesDri } from './driGroups.js'
+import { useReportingLines } from './ReportingLines.jsx'
 import OwnerPicker from './OwnerPicker.jsx'
 import './blockers.css'
 
@@ -95,6 +97,8 @@ export default function Blockers({ project, revision, view }) {
   const { heading, retry } = useSectionRetry(resource)
   const [sort, setSort] = useState('attention')
   const [owners, setOwners] = useState([])
+  const [opened, setOpened] = useState(false)
+  const lines = useReportingLines(project, revision, opened)
   const groups = resource.data?.groups
   const people = new Map()
   const matches = new Set()
@@ -102,11 +106,13 @@ export default function Blockers({ project, revision, view }) {
     for (const ticket of group.tickets) {
       const id = ticket.owner?.id ?? ''
       people.set(id, { name: ticket.owner?.name || 'Unassigned' })
-      if (!owners.length || owners.includes(id)) matches.add(ticket.id)
+      const scope = ticket.id.split('-')[0]
+      if (!owners.length || owners.some(value => groupValue(value)
+        ? matchesDri(value, lines.data?.items, id, scope) : value === id)) matches.add(ticket.id)
     }
   }
   for (const id of owners) {
-    if (!people.has(id)) people.set(id, { name: 'No current tickets' })
+    if (!groupValue(id) && !people.has(id)) people.set(id, { name: 'No current tickets' })
   }
   const impact = blockerImpact(groups ?? [])
   const timeline = view === 'wait'
@@ -114,11 +120,13 @@ export default function Blockers({ project, revision, view }) {
   return <section className="reports report-blockers" aria-labelledby="reports" data-timeline={timeline || undefined}>
     <h1 ref={heading} className="visually-hidden" id="reports" tabIndex={-1}>Blockers</h1>
     <ResourceStatus resource={{ ...resource, retry }} label="blockers" />
+    {opened && <ResourceStatus resource={lines} label="reporting lines" />}
     {groups?.length === 0 && <p role="status">No blocked tickets in this view.</p>}
     {groups?.length > 0 && <>
       <div className="blocker-controls">
         <strong>{timeline ? 'Wait time' : 'Impact map'} · {owners.length > 0 && matches.size + ' of '}{impact.prerequisites.size} blocked</strong>
-        <OwnerPicker people={people} owners={owners} select={setOwners} />
+        <OwnerPicker groups={groupChoices(lines.data?.items, owners)} onOpen={() => setOpened(true)}
+          people={people} owners={owners} select={setOwners} />
         <label>Sort by <select value={sort} onChange={event => setSort(event.target.value)}>
           <option value="attention">Attention</option>
           {Object.entries(metrics).map(([field, label]) => <option key={field} value={field}>{label}</option>)}

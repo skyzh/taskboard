@@ -5986,3 +5986,28 @@ test('Reporting lines show a legacy manager without offering any agent as a new 
   data.editable_projects = []
   assert.doesNotMatch(render(), /Save reporting line/)
 })
+
+test('Activity and wake modes request groups before pagination and keep the individual field clear', () => {
+  for (const suffix of ['', '&action=wake', '&action=wake&wake_status=pending', '&action=wake&wake_status=goals', '&action=wake&wake_status=all']) {
+    const fragment = 'activity?project=T&dri_group=reports:sam' + suffix
+    fixture.state = []
+    fixture.resources = { '/reporting-lines?project=T': { data: { items: [
+      { key: 'sam', kind: 'human', project: 'T', profile: { name: 'Sam' } },
+      { key: 'sam2', kind: 'human', project: 'T', profile: { name: 'Sam' } },
+      { key: 'second', kind: 'team_dri', project: 'T', reports_to: 'sam2' },
+      { key: 'lee', kind: 'human', project: 'T', profile: { name: 'Lee' } },
+      { key: 'agent', kind: 'team_dri', project: 'T', reports_to: 'sam' },
+    ] } } }
+    fixture.pages = { '/activity': filters => {
+      assert.equal(filters.dri_group, 'reports:sam')
+      assert.equal(filters.actor, undefined)
+      assert.equal(filters.project, 'T')
+      return { data: { items: [] } }
+    } }
+    const markup = renderToStaticMarkup(React.createElement(WorkLog, { fragment, project: 'T' }))
+    assert.match(markup, /value="Reports to Sam"/)
+    assert.match(markup, /value="Reports to Sam 2"/)
+    assert.doesNotMatch(markup, /Reports to Lee/)
+    assert.match(markup, /Clear filters/)
+  }
+})

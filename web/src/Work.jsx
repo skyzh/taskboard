@@ -1052,6 +1052,8 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   const login = useSignInHref(`#${fragment}`)
   const params = new URLSearchParams(fragment.split('?', 2)[1])
   const actor = params.get('actor')?.trim().slice(0, 160) || ''
+  const group = actor ? '' : params.get('dri_group') || ''
+  const lines = useReportingLines(project, revision)
   const requestedAction = params.get('action')
   const wakes = requestedAction === 'wake'
   const wakeMode = wakes ? params.get('wake_status') : null
@@ -1065,10 +1067,10 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filterToggle = useRef(null)
   const actorInput = useRef(null)
-  const filterCount = [actor, action, significant, hideRequests].filter(Boolean).length
+  const filterCount = [actor || group, action, significant, hideRequests].filter(Boolean).length
   const filtered = filterCount > 0
   const countRemaining = !wakes && !requested
-  const page = useLoadedPages('/activity', { ...projectFilters(project), actor, action, detail: significant ? 'outcomes' : 'all',
+  const page = useLoadedPages('/activity', { ...projectFilters(project), ...(group ? { dri_group: group } : { actor }), action, detail: significant ? 'outcomes' : 'all',
     ...(!wakes && { omit_deleted: true }),
     ...(hideRequests && { hide_requests: true }), ...(wakeMode && { wake_status: wakeMode }),
     ...(countRemaining && { remaining_count: true }) }, revision, wakes ? undefined : activityPageOptions)
@@ -1084,18 +1086,21 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
     if (!days.has(day)) days.set(day, [])
     days.get(day).push(event)
   }
+  const selection = group ? 'group:' + group : actor
   const actorNames = new Map()
+  for (const [id, name] of groupChoices(lines.data?.items, selection)) addFilterName(actorNames, id, { name })
   for (const [key, profile] of Object.entries(ownerProfiles || {})) addFilterName(actorNames, key, profile)
   if (!wakes) for (const event of items) addFilterName(actorNames, event.actor, event.actor_profile)
   if (linkedEvent) addFilterName(actorNames, linkedEvent.actor, linkedEvent.actor_profile)
-  const actorLabel = actorDraft?.actor === actor ? actorDraft.label
-    : ([...actorNames].find(([, key]) => key === actor)?.[0] || profileName(actor))
+  const actorLabel = !group && actorDraft?.actor === actor ? actorDraft.label
+    : ([...actorNames].find(([, key]) => key === selection)?.[0] || profileName(actor))
 
   function changeFilters(next, replace = false) {
-    const filters = { actor, action, significant, hideRequests, wakeMode, ...next }
+    const filters = { actor, group, action, significant, hideRequests, wakeMode, ...next }
     const scope = new URLSearchParams({
       ...(params.has('project') || params.get('scope') === 'all' ? projectFilters(project) : {}),
       ...(filters.actor && { actor: filters.actor }),
+      ...(filters.group && { dri_group: filters.group }),
       ...(filters.action && { action: filters.action }),
       ...(filters.action === 'wake' && filters.wakeMode && { wake_status: filters.wakeMode }),
       ...(filters.action !== 'wake' && filters.significant && { detail: 'outcomes' }),
@@ -1107,7 +1112,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
 
   function clearFilters() {
     setActorDraft(null)
-    changeFilters({ actor: '', action: '', significant: false, hideRequests: false })
+    changeFilters({ actor: '', group: '', action: '', significant: false, hideRequests: false })
     const target = filterToggle.current?.getClientRects().length ? filterToggle.current : actorInput.current
     target?.focus()
   }
@@ -1130,9 +1135,11 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
           {wakes ? 'Agent' : 'Actor'}
           <input type="text" list="activity-actors" ref={actorInput} maxLength={160} value={actorLabel} onChange={event => {
             const label = event.target.value
-            const selectedActor = actorNames.get(label) || label.trim()
-            setActorDraft({ actor: selectedActor, label })
-            changeFilters({ actor: selectedActor }, true)
+            const selected = actorNames.get(label)
+            const group = groupValue(selected)
+            const actor = group ? '' : selected || label.trim()
+            setActorDraft(group ? null : { actor, label })
+            changeFilters({ actor, group }, true)
           }} />
           <datalist id="activity-actors">
             {[...actorNames.keys()].sort().map(name => <option key={name} value={name} />)}
@@ -1154,6 +1161,7 @@ export function WorkLog({ requested, revision, ownerProfiles, fragment = 'activi
           </select>
         </label>}
       </div>
+      {lines.error && <ResourceStatus resource={lines} label="reporting lines" />}
       {wakes && <>
         <label>Wake records
           <select value={pendingWakes || goalWakes || allWakes ? wakeMode : ''}
