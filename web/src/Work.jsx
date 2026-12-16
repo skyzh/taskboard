@@ -915,6 +915,8 @@ export function TaskDetail({ id, revision, session, onChanged,
             <div className="ticket-focus-heading"><h2>Question</h2>{signedIn && showQuestionReturn && returnToDecisions}</div>
             {questionBody}
           </section>}
+          {task && !preview && <RecordFeedback key={`feedback:${id}:${viewerId || ''}`} recordKey={task.key || id}
+            feedback={record.feedback} signedIn={signedIn} onChanged={onChanged} />}
           {task && (human || record.ticket_asks?.length || (portalTeam && requestId)) && <AttentionRequestRows
             key={`attention:${session.data?.actor?.id || ''}:${id}:${requestId || 'all'}`}
             taskId={id} requestId={requestId} project={decisionProject} revision={revision}
@@ -924,8 +926,6 @@ export function TaskDetail({ id, revision, session, onChanged,
           {task && <>
             {signedIn && <SentAttentionRequests key={`sent:${id}:${session.data.actor.id}`}
               ticket={task.key || id} revision={revision} />}
-            {!preview && <RecordFeedback key={`feedback:${id}:${viewerId || ''}`} recordKey={task.key || id}
-              feedback={record.feedback} signedIn={signedIn} onChanged={onChanged} />}
             {record.goal?.tickets.length > 0 && (
               <section className="ticket-goal-work" aria-labelledby={`goal-work-${id}`}>
                 <h2 id={`goal-work-${id}`}>Linked work for this goal</h2>

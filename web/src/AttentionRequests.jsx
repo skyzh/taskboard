@@ -4,7 +4,7 @@ import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
 import { BackLink, BoardLink } from './BoardNavigation.jsx'
 import { request, useLoadedPages, useResource } from './data.js'
 import { EvidenceLinks, LoadMore, ResourceStatus, TaskLink, eventHref, profileName, taskHref, taskLabel, useSignInHref } from './shared.jsx'
-import { Markdown } from './Markdown.jsx'
+import { Markdown, MarkdownInline } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import { deferralDeadline, deferralLabel } from './inboxDeferrals.js'
 import { useTimeZone } from './timeZone.js'
@@ -152,6 +152,18 @@ export default function AttentionRequests(props) {
   const state = props.askState || selectedState
   const page = useAttentionRequestsPage({ ...props, state }, props.revision)
   return <AttentionRequestRows {...props} page={page} state={state} setState={setState} />
+}
+
+function AttentionRow({ summary, status, children }) {
+  return <li className="event-row attention-row">
+    {summary ? <details className="past-ask">
+      <summary>
+        <span className="past-ask-title"><MarkdownInline text={summary} links={false} /></span>
+        <span className="event-meta">{status}</span>
+      </summary>
+      {children}
+    </details> : children}
+  </li>
 }
 
 export function AttentionRequestRows({ revision, onChanged, taskId, project, requestId, onlyOpen = false, askState,
@@ -332,7 +344,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
 
   function renderRows(rows) {
     return rows.length > 0 && <ol className="event-list" role="list">
-      {rows.map(item => {
+      {rows.map((item, index) => {
         const kind = requestKind(item)
         const readsMessage = kind !== 'ask'
         const closedAt = item.canceled_at || item.handled_at
@@ -349,7 +361,8 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, resolver)}`
           : item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
         return (
-          <li className="event-row attention-row" key={item.id}>
+          <AttentionRow key={item.id} summary={onTicket && kind === 'ask' && index > 0 && closedAt ? item.reason : null}
+            status={closedLabel}>
             {renderMessage(item, kind, closedAt, <>
               {!team && item.can_resolve && !isDeferred && <p className="event-meta">
                 Waiting on {profileName(item.recipient, item.recipient_profile)}
@@ -398,7 +411,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
                     pass={inboxPass} disabled={pending === item.id} />}
                 </div>
               )}
-          </li>
+          </AttentionRow>
         )
       })}
     </ol>
