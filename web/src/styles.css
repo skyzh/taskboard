@@ -2160,6 +2160,23 @@ p.ticket-heading-kind { margin: .25rem 0; }
 }
 @keyframes acknowledgment-spin { to { transform: rotate(1turn); } }
 .attention-row { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .4rem 1rem; }
+.past-ask { width: 100%; min-width: 0; }
+.past-ask > summary { padding-block: .45rem; overflow-wrap: anywhere; }
+.past-ask-title {
+  display: inline-block;
+  max-width: calc(100% - 1.5rem);
+  vertical-align: middle;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-emphasis);
+}
+.past-ask[open] > summary { margin-block-end: .4rem; }
+.past-ask > summary .event-meta { display: inline-block; margin-inline-start: .6rem; }
+@media (pointer: coarse), (max-width: 48rem) {
+  .past-ask > summary { min-block-size: 2.75rem; }
+  .past-ask > summary .event-meta { display: block; margin: .15rem 0 0 1rem; }
+}
 .attention-deferral { margin: .35rem 0; font-size: .875rem; }
 .attention-row > div { flex: 1 1 14rem; min-width: 0; }
 .ask-reply-form { margin-block-start: .55rem; }
