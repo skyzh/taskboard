@@ -327,6 +327,11 @@ In **Inbox → Questions**, **All** includes your own and the shared Team reques
 **Reports → Team asks** to the same queue. On a private-network board, signed-out readers
 can read Team requests in shared projects and sign in to respond.
 
+In **Needs you** and **Inbox**, choose the agent who sent the request. Use
+**Priority** for high priority first, **Newest asked** or **Oldest asked** for
+the original request time, including in History. **All agents** and **Default
+order** restore the full list in its usual order.
+
 Choose single selection when the answer gives one next action, such as one
 rollout plan or one export format. Choose multiple selection when the answers
 can be acted on together, such as independent checks. Use single selection

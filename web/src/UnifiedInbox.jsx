@@ -15,6 +15,7 @@ import MarkReadButton from './MarkReadButton.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import PriorityCue from './PriorityCue.jsx'
 import ReminderDate from './ReminderDate.jsx'
+import RequestFilters, { requestOrder } from './RequestFilters.jsx'
 import RequestKind from './RequestKind.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import { deferralLabel } from './inboxDeferrals.js'
@@ -131,19 +132,19 @@ function InboxMessage({ row, showAnswerOptions = true }) {
 }
 
 function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
-  inboxType }) {
+  inboxType, selection }) {
   const { formatTimestamp } = useTimeZone()
   const { celebrate } = useAnswerCelebrations()
   const { item, kind, id, type, state } = row
   const team = row.audience === 'team'
-  const href = inboxItemHref(row, project, !team && !focused && state !== 'history' && { questions: inboxType === 'question' })
+  const href = inboxItemHref(row, project, !team && !focused && state !== 'history' && { ...selection, questions: inboxType === 'question' })
   const [savingDate, setSavingDate] = useState(false)
   const [readReceipt, setReadReceipt] = useState(null)
   const [retryFeedback, setRetryFeedback] = useState(null)
   const [replyOpen, setReplyOpen] = useState(false)
   const actionFocus = useRef(null)
   const advanceAfterRead = useRef(false)
-  const advanceInbox = useInboxAdvance(project, row.key)
+  const advanceInbox = useInboxAdvance(project, row.key, selection)
   const compact = !verbose && !focused && !row.demoExample
   const verboseQuestion = verbose && !focused && kind === 'request' && type === 'question'
     && item.choices?.length > 0 && !item.rollout_check
@@ -301,7 +302,10 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
     ? requestedAudience : 'all')
   const teamOnly = audience === 'team'
   const path = teamOnly ? teamAsksPath : inboxPath
-  const filters = { ...projectFilters(project), ...(!teamOnly && {
+  const agent = params.get('agent') || ''
+  const sort = requestOrder(params.get('sort'))
+  const selection = React.useMemo(() => ({ ...(agent && { agent }), ...(sort && { sort }) }), [agent, sort])
+  const filters = { ...projectFilters(project), agent_options: 'true', ...selection, ...(!teamOnly && {
     view: 'unified', type: type || undefined, ...(audience === 'all' && { audience }),
   }) }
   const active = useLoadedPages(path, { ...filters, ...(teamOnly ? { state: 'open' }
@@ -341,10 +345,19 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   }, [visibleNotice])
 
   function openFilter(next) {
+    next.delete('before')
     const href = projectHref(`#inbox?${next}`, project || 'all')
     setNotice(null)
     if (navigate) navigate(href, { reveal: false })
     else window.location.hash = href
+  }
+
+  function changeRequestFilter(key, value) {
+    const next = new URLSearchParams(params)
+    if (legacyQuestions && !next.has('type')) next.set('type', type)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    openFilter(next)
   }
 
   function changeType(value) {
@@ -372,11 +385,13 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
   return (
     <section className="unified-inbox" aria-label="Inbox items">
       <div className="unified-inbox-controls">
-        {!portalTeam && <div className="unified-inbox-filters">
-          <label>Inbox type <select value={type} onChange={event => changeType(event.target.value)}>
+        <div className="unified-inbox-filters">
+          {!portalTeam && <label>Inbox type <select value={type} onChange={event => changeType(event.target.value)}>
             {Object.entries(types).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
-          </select></label>
-        </div>}
+          </select></label>}
+          <RequestFilters agent={agent} sort={sort} onChange={changeRequestFilter}
+            sources={[...active.data?.agent_options || [], ...history.data?.agent_options || []]} />
+        </div>
         {hasAudience && !portalTeam && <SegmentedControl label="Question audience" value={audience}
           options={audiences} onChange={changeAudience} />}
         <SegmentedControl label="Inbox presentation" value={mode} options={modes} onChange={setMode} />
@@ -395,7 +410,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
             {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{teamOnly
               ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
-              {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type}
+              {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type} selection={selection}
                 showActions={!historical && !portalTeam} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending}
                 allowQuestionReply={allowQuestionReply} />)}
             </ol>}
