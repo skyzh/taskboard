@@ -427,7 +427,7 @@ class DeliveryDiagnosticsTest(DiagnosticsFixture):
                 self.assertEqual(self.scan(20), [])
         with closing(self.f.connect()) as db:
             number = projects.resolve(db, "DEV-1")
-            self.assertEqual(ledger.get_task(db, number)["state"], "human_review")
+            self.assertEqual(ledger.get_task(db, number)["state"], "ready")
             notes = [r[0] for r in db.execute(
                 "SELECT note FROM events WHERE task_id = ? AND action = 'log' ORDER BY id", (number,))]
             self.assertEqual(len(notes), 2)
