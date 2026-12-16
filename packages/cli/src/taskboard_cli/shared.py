@@ -1734,6 +1734,8 @@ def run_shared_action(board, args, context, *, local_dri=None):
             output += f"\nAdvisory · {advisory}"
         if advisory := result.get("completion_link_advisory"):
             output += f"\nAdvisory · {advisory}"
+        if advisory := result.get("relationship_advisory"):
+            output += f"\nAdvisory · {advisory}"
         if command == PEER_ASK and (advisory := result.get("peer_review_advisory")):
             output += f"\nAdvisory · {advisory}"
         if command in {"reassign", "knowledge-assign"} and (advisory := result.get("assignment_advisory")):

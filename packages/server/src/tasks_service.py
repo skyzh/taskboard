@@ -2952,6 +2952,8 @@ def create_app(
             result["source_watch"] = watch
         if watch := getattr(args, "release_watch", None):
             result["release_watch"] = watch
+        if advisory := getattr(args, "relationship_advisory", None):
+            result["relationship_advisory"] = advisory
         if advisory := getattr(args, "completion_link_advisory", None):
             result["completion_link_advisory"] = advisory
         if advisory := getattr(args, "assignment_advisory", None):
@@ -5853,6 +5855,25 @@ def create_app(
                 "can_create_follow_up": (selected.record_kind == "ticket" and project_writer_in_scope(actor, selected.project)
                                          and projects.archived_at(connection, selected.project) is None)}
 
+    def existing_workflow_link(connection, source, target):
+        if source.record_kind != "ticket" or target.record_kind != "ticket":
+            return False
+        if relationships.has_peer(connection, source.id, target.id):
+            return True
+        for a, b in ((source.id, target.id), (target.id, source.id)):
+            task = ledger.get_task(connection, a)
+            if task["state"] != "waiting":
+                continue
+            blocker = ledger.ticket_blocker(task) or ledger.event_context(task).get("ticket_change_wait", {}).get("source_id")
+            if isinstance(blocker, str):
+                try:
+                    blocker = projects.resolve(connection, blocker)
+                except LookupError:
+                    continue
+            if blocker == b:
+                return True
+        return False
+
     duplicate_relationship = "A relationship already exists between these records. Edit or remove it first."
 
     def save_relationship(actor, data, *, number=None, goal_id=None, remove=False):
@@ -5914,7 +5935,12 @@ def create_app(
                         ledger.bump_revision(connection, project)
                 if remove:
                     return {"relationship_id": relationship_id, "receipt": f"Removed relationship {relationship_id}."}
-                return {"relationship": relationships.present(row, source, target, base), "changed": changed}
+                result = {"relationship": relationships.present(row, source, target, base), "changed": changed}
+                if (previous is None or previous["target"] != target.identity) and existing_workflow_link(connection, source, target):
+                    result["relationship_advisory"] = (
+                        f"{target.key} already has a wait or peer request with this ticket. The manual link is separate."
+                    )
+                return result
         except Exception as error:
             constraint = getattr(getattr(error, "diag", None), "constraint_name", None)
             if constraint == "task_relationships_pair" or (

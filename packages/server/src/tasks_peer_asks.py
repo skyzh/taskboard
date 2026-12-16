@@ -9,6 +9,7 @@ from taskboard_client.work import PEER_ASK as COMMAND, PEER_ASK_TRANSITIONS as T
 
 import tasks_activity_deletions as activity_deletions
 import tasks_projects as projects
+import tasks_relationships as relationships
 from tasks_wake_subscriptions import OWNED_READY, has_subscription
 import workers
 
@@ -342,6 +343,7 @@ def record_wait(db, source, args, links, context):
     request = Namespace(id=source["id"], by=args.by, recipient=recipient, review_run=None, note=args.note,
                         force_delivery=getattr(args, "force_delivery", False))
     create(db, request, links, named_wait=context)
+    args.relationship_advisory = getattr(request, "relationship_advisory", None)
     return True
 
 
@@ -553,6 +555,7 @@ def create(db, args, links, *, named_wait=None):
 def write_peer_wait(db, source, reference, args, *, context=None):
     import tasks_core as ledger
 
+    args.relationship_advisory = relationships.peer_advisory(reference)
     return ledger.record(db, source["id"], "wait", args.by, "waiting", f"Waiting for peer request {reference}.",
                          args.recipient, [], {"peer_ask_ticket": reference, **(context or {})})
 
@@ -568,6 +571,7 @@ def link_review_wait(db, source, request, args):
 def write_named_wait(db, source, reference, args, links, context):
     import tasks_core as ledger
 
+    args.relationship_advisory = relationships.peer_advisory(reference)
     return ledger.record(db, source["id"], "wait", args.by, "waiting", args.note, args.recipient, links,
                          {**context, "peer_ask_ticket": reference, "named_peer_wait": True})
 
