@@ -19,6 +19,11 @@ import select_fallback as action
 import test_select_fallback as fixture
 
 
+def file_identity(path):
+    info = path.lstat()
+    return [os.major(info.st_dev), os.minor(info.st_dev), info.st_ino]
+
+
 class ManagedFallbackTest(TestCase):
     def setUp(self):
         case = self.case = fixture.FallbackTest()
@@ -40,7 +45,7 @@ class ManagedFallbackTest(TestCase):
         write_json(case.scopes, settings)
         schedule = Path(str(case.layout.database) + ".schedule")
         schedule.with_suffix(".schedule.lock").touch(mode=0o600)
-        major, minor, inode = worker.lock_key(schedule)
+        major, minor, inode = file_identity(schedule.with_suffix(".schedule.lock"))
         case.locks.append(f"17: FLOCK ADVISORY WRITE 99 {major:x}:{minor:x}:{inode} 0 EOF")
         case.plan.update(managed=True, directory=str(case.source), commit="b" * 40, manifest=case.source.name,
                          scope_sha256=file_hash(case.scopes))
@@ -75,14 +80,14 @@ class ManagedFallbackTest(TestCase):
         lock = path.with_suffix(".lock")
         lock.chmod(0o600)
         case.plan["approved_roster"].append(dict(server=settings["server"], recipient=recipient, owner=owner,
-                                                 journal=list(worker._file_key(path)), lock=list(worker._file_key(lock))))
+                                                 journal=file_identity(path), lock=file_identity(lock)))
 
     def add_eighteenth(self):
         case = self.case
         settings = json.loads(case.scopes.read_text())
         state = case.path.parent / "journal-17"
         state.with_suffix(".lock").touch(mode=0o600)
-        major, minor, inode = worker.lock_key(state)
+        major, minor, inode = file_identity(state.with_suffix(".lock"))
         case.locks.append(f"18: FLOCK ADVISORY WRITE 99 {major:x}:{minor:x}:{inode} 0 EOF")
         settings["scopes"].append(dict(settings["scopes"][-1], state=str(state)))
         case.snapshot["scopes"].append(case.snapshot["scopes"][-1].copy())
@@ -104,34 +109,84 @@ class ManagedFallbackTest(TestCase):
                                  read_environment=lambda pid: b"FIXTURE_CLIENT=fixture-client\0FIXTURE_VALUE=dummy\0")
 
     def test_select_and_recover_preserve_running_sender(self):
-        self.check_recovery()
+        self.check_recovery(17)
 
     def test_eighteen_select_and_recover_preserve_running_sender(self):
         self.add_eighteenth()
-        self.check_recovery()
+        self.check_recovery(18)
 
-    def check_recovery(self):
+    def test_legacy_owner_reassigned_during_web_rollback(self):
+        self.check_recovery(17, reassign=True)
+
+    def assert_bindings(self, originals, *, reassigned=False):
         case = self.case
+        settings = json.loads(case.scopes.read_text())
+        server = settings["server"]
+        self.assertEqual(len(settings["scopes"]), len(originals))
+        self.assertEqual(case.props["MainPID"], "99")
+        held = {line.split(": ", 1)[1] for line in case.locks}
+        with closing(sqlite3.connect(case.layout.database)) as ledger:
+            for i, (path, journal, lock) in enumerate(originals):
+                recipient = str(UUID(int=i + 1))
+                owner = "fictional-0" if i == 0 else "raft:agent:" + recipient
+                scope = settings["scopes"][i]
+                self.assertEqual((scope["recipient"], scope["state"]), (recipient, str(path)))
+                self.assertEqual(file_identity(path), journal)
+                self.assertEqual(file_identity(path.with_suffix(".lock")), lock)
+                major, minor, inode = lock
+                self.assertIn(f"FLOCK ADVISORY WRITE 99 {major:x}:{minor:x}:{inode} 0 EOF", held)
+                with closing(sqlite3.connect(path)) as db:
+                    self.assertEqual(db.execute("SELECT singleton, server, recipient, owner FROM sender").fetchall(),
+                                     [(1, server, recipient, owner)])
+                rows = ledger.execute(
+                    "SELECT ledger_key FROM board_principals WHERE server_id=? AND kind='agent' AND subject=?",
+                    (server, recipient)).fetchall()
+                self.assertEqual(rows, [("reassigned" if reassigned and i == 0 else owner,)])
+
+    def check_recovery(self, count, *, reassign=False):
+        case = self.case
+        originals = []
+        for i in range(count):
+            path = case.path.parent / f"journal-{i}"
+            originals.append((path, file_identity(path), file_identity(path.with_suffix(".lock"))))
+        self.assert_bindings(originals)
         plan, status = case.plan_path.read_bytes(), case.status.read_bytes()
         write_json(case.path, case.config)
         i = case.args.index("--source") + 1
         source = action.Pin.parse(case.args[i:i + 5])
         managed = worker.managed_evidence(case.config, case.layout, case.plan, case.path, source)
+        self.assertEqual(managed.journals, tuple(tuple(journal) for _, journal, _ in originals))
+        schedule = Path(str(case.layout.database) + ".schedule.lock")
+        locks = tuple(tuple(lock) for _, _, lock in originals)
+        self.assertEqual(managed.locks, locks + (tuple(file_identity(schedule)),))
         result = case.invoke("selected")
         self.assertIs(result["observed"]["worker"], True)
         self.assertEqual(result["observed"]["release"]["commit"], "a" * 40)
         self.assertNotIn("fictional-", json.dumps(result))
+        self.assert_bindings(originals)
+
+        def health(base):
+            if reassign:
+                with closing(sqlite3.connect(case.layout.database)) as db, db:
+                    db.execute("UPDATE board_principals SET ledger_key='reassigned' "
+                               "WHERE kind='agent' AND subject=?", (str(UUID(int=1)),))
+            self.assert_bindings(originals, reassigned=reassign)
+            return case.case.smoke(base)
+
         # Recover the frontend from the checked source receipt without restarting the sender.
         with queue_lock(case.records), release_lock(case.layout):
             evidence = json.loads((case.records / ("b" * 40 + ".json")).read_text())
             outcome = json.loads((case.results / ("release-main-" + "b" * 40 + ".json")).read_text())
-            self.assertEqual(rollback(case.layout, case.source, case.source.name, self.fail, case.case.smoke,
+            self.assertEqual(rollback(case.layout, case.source, case.source.name, self.fail, health,
                                       slots=case.case.slots, prior_port=4398), (True, None))
             action.save_running_release(case.layout, evidence, outcome)
+        self.assertIn(("mounted", case.source.name, 4398, case.source), case.case.events)
         case.unchanged()
         self.assertEqual(case.plan_path.read_bytes(), plan)
         self.assertEqual(case.status.read_bytes(), status)
-        self.assertTrue(worker.worker_matches(case.config, case.layout, case.plan, managed=managed))
+        self.assert_bindings(originals, reassigned=reassign)
+        # Web recovery alone does not establish that the sender is still current.
+        self.assertIs(worker.worker_matches(case.config, case.layout, case.plan, managed=managed), not reassign)
 
     def refuse(self):
         case = self.case
