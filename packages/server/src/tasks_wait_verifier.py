@@ -197,6 +197,8 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
     if change:
         wait_changes.register(db, saved["target"]["id"], task["id"], current["event_id"])
     saved_receipt = {"receipt": receipt, "attempt_id": attempt_id, "wait_event_id": current["event_id"]}
+    if advisory := getattr(args, "relationship_advisory", None):
+        saved_receipt["relationship_advisory"] = advisory
     if advisory := getattr(args, "completion_link_advisory", None):
         saved_receipt["completion_link_advisory"] = advisory
     insert_setting(db, f"wait-review-committed:{attempt_id}", saved_receipt)

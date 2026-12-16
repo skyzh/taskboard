@@ -768,6 +768,8 @@ Post to `/api/v1/tasks/{id}/relationships` or `/api/v1/goals/{goal_id}/relations
 
 Send `relationship_id` and `kind` to edit the outgoing row. Include `target_id` to change its target. The response contains the saved `relationship` and a `changed` flag. Repeating an edit returns the same row with `changed: false`. A duplicate add returns HTTP 409, even for the same kind. Read the existing relationship and edit or remove it before changing its kind. Both endpoints must be visible, and a relationship between two records is unique regardless of direction. Editing requires permission on the original ticket or Goal.
 
+Successful writes can include a `relationship_advisory` string when a ticket pair has several roles. This applies to a new or retargeted manual link alongside a wait or peer request, a ticket wait alongside a manual link or peer request, and a peer request that also establishes a wait. Keep each action intact. The shared CLI prints the advisory on wait and peer receipts and preserves it in the JSON from `save-relationship`. No retry or confirmation is needed.
+
 Existing `related_tasks`, workflow waits, and Goal contributions keep their current representations. A saved relationship can label an existing general link. When displaying both sources together, deduplicate the general link using the target task ID.
 
 Use the same URLs with `/remove` appended and send `relationship_id` to remove an outgoing row. The signed `remove-relationship` action also needs the authoring `id` or `goal_id`. Both return the removed ID and a receipt. Peer requests appear separately in `peer_relationships`, directed from child to parent and read-only. Both Knowledge graph views use the stored manual kinds and `peer_request` for edges between visible nodes.

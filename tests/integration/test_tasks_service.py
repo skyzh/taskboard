@@ -1994,6 +1994,23 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(question["event_id"], self.call(owner, "/api/v1/tasks/T-1").json["task"]["event_id"])
         self.assertEqual(question["note"], "Is this release approved?")
 
+    def test_peer_request_warns_when_it_also_creates_a_wait(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        _, recipient = self.login(app, "Blake")
+        self.action(owner, "create-task", {"title": "Review this", "step": "Check."})
+        self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Check."})
+        result = self.action(owner, "peer-ask", {
+            "id": "T-1", "transition": "create", "recipient": recipient,
+            "force_delivery": True, "force_delivery_reason": "Deliver the fixture.", "note": "Review this.",
+        })
+        key = result["receipt"].split()[0]
+        self.assertIn(key, result["relationship_advisory"])
+        detail = self.action(owner, "task", query_string={"id": "T-1"})
+        self.assertEqual(detail["peer_relationships"][0]["target"]["key"], key)
+        saved = self.action(owner, "save-relationship", {"id": "T-1", "target_id": key, "kind": "supported_by"})
+        self.assertIn(key, saved["relationship_advisory"])
+
     def test_dependency_edges_use_current_exact_ticket_peer_and_question_waits(self):
         app = self.app(portal_reader=True)
         self.allow_long_parks("T")
@@ -2808,7 +2825,10 @@ class TasksServiceTest(BackendTestCase):
         self.action(owner, advance, commit_input(narrow, stale), status=409)
         current = self.action(owner, "propose-wait", {**narrow, "attempt_key": str(UUID(int=4))})["attempt_id"]
         self.action(reviewer, "record-wait-verdict", review("T-2", current))
-        self.action(owner, advance, commit_input(narrow, current))
+        self.action(owner, "save-relationship", {"id": "T-2", "target_id": "T-3", "kind": "depends_on"})
+        committed = self.action(owner, advance, commit_input(narrow, current))
+        self.assertIn("T-3", committed["relationship_advisory"])
+        self.assertEqual(self.action(owner, advance, commit_input(narrow, current)), committed)
         self.action(owner, advance, {"id": "T-3", "transition": "start", "note": "Resume the trial.", "checked": "[1]"})
         self.assertEqual(read_task("T-2")["state"], "ready")
 

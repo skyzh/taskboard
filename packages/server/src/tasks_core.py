@@ -1756,6 +1756,10 @@ def change_task(db, args, links, *, automation=None):
             blocker = get_task(db, context["blocked_by"])
             release_wait(db, get_task(db, args.id), blocker, completion, live_board_url(db), step=dependency)
             label = "Blocker confirmed"
+    if action == "wait":
+        target = context.get("blocked_by") or context.get("ticket_change_wait", {}).get("source_id")
+        if target and (not context.get("blocked_by_step") or get_task(db, args.id)["event_id"] == event_id):
+            args.relationship_advisory = relationships.wait_advisory(db, args.id, target)
     if request_id is not None:
         if getattr(args, "team_ask_wait", False):
             save_attention_wait_link(db, request_id, event_id, task["event_id"])

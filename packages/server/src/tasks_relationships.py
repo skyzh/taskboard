@@ -107,6 +107,29 @@ def rows(db, identity):
         yield {"id": f"contribution:{source}:{target}", "kind": CONTRIBUTION, "source": source, "target": target}
 
 
+def has_peer(db, a, b):
+    return db.execute("""
+        SELECT 1 FROM peer_asks WHERE (task_id = ? AND source_task_id = ?)
+        OR (task_id = ? AND source_task_id = ?)
+    """, (a, b, b, a)).fetchone() is not None
+
+
+def wait_advisory(db, source, target):
+    import tasks_projects as projects
+
+    a, b = f"task:{source}", f"task:{target}"
+    manual = db.execute("""
+        SELECT 1 FROM task_relationships WHERE kind <> 'contributes_to'
+        AND ((source = ? AND target = ?) OR (source = ? AND target = ?))
+    """, (a, b, b, a)).fetchone()
+    if manual or has_peer(db, source, target):
+        return f"{projects.for_task(db, target)} already appears in Relationships. The wait was saved separately."
+
+
+def peer_advisory(key):
+    return f"{key} is both a peer request and a blocker. One ticket covers both roles."
+
+
 def by_id(db, relationship_id, source):
     return db.execute(
         "SELECT * FROM task_relationships WHERE id = ? AND source = ? AND kind <> 'contributes_to'", (relationship_id, source),

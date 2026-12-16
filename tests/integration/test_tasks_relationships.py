@@ -31,6 +31,27 @@ class RelationshipTest(fixtures.BackendTestCase):
     def save(self, key="T-1", client=None, status=200, **fields):
         return self.board.action(client or self.owner, "save-relationship", {"id": key, **fields}, status=status)
 
+    def test_wait_and_manual_link_warn_in_either_order_without_replacing_actions(self):
+        for key in ("T-1", "T-2"):
+            self.board.action(self.owner, "advance-task", {"id": key, "transition": "start", "note": "Check."})
+        first = self.save(key="T-3", target_id="T-1", kind="originated_from")
+        self.assertNotIn("relationship_advisory", first)
+        code, output, error = self.board.shared_cli(self.owner, "wait", "T-1", "Check.", "--blocked-by", "T-3")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Advisory · T-3", output)
+        wait = self.board.action(self.owner, "advance-task", {
+            "id": "T-2", "transition": "wait", "blocked_by": "T-3", "note": "Check.",
+        })
+        self.assertNotIn("relationship_advisory", wait)
+        saved = self.board.call(self.owner, "/api/v1/tasks/T-3/relationships", method="POST", json={
+            "target_id": "T-2", "kind": "originated_from",
+        }).json
+        self.assertIn("T-2", saved["relationship_advisory"])
+        changed = self.save(key="T-3", relationship_id=saved["relationship"]["id"], kind="related_to")
+        self.assertNotIn("relationship_advisory", changed)
+        self.assertEqual(self.detail("T-2")["task"]["state"], "waiting")
+        self.assertEqual(len(self.detail("T-3")["relationships"]), 2)
+
     def test_removed_identity_cannot_edit_or_remove_a_replacement_after_restart(self):
         old = self.save(target_id="T-2", kind="part_of")["relationship"]["id"]
         removal = {"id": "T-1", "relationship_id": old}

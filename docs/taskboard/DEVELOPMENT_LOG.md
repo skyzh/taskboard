@@ -10,6 +10,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 16, 00:00–06:00 UTC · Managed sender fallback.** After a separately approved operator update, operators rehearsing [explicit fallback](../../tools/release/README.md#rehearse-an-explicit-fallback-on-sqlite-0020) with the packaged sender must add `"managed": true` to the private rehearsal plan. Verify the original process and all 17 journal locks through selection and recovery. Independent worker plans remain unchanged.
 
+- **December 16, 00:00–06:00 UTC · Relationship advisories.** Upgrade the server and CLI to see when [one ticket has multiple roles](INTERFACE-PARITY.md#manual-ticket-and-goal-relationships). Verify a wait on a linked ticket and check that both actions remain available. Existing clients can ignore the extra receipt field. Schedules, skills and stored links need no changes.
+
 - **December 15, 18:00–24:00 UTC · Inbox queries.** After the server upgrade, [unified Inbox and Team asks clients](INTERFACE-PARITY.md#read-and-answer-team-asks) can request sender options and sort by priority or original ask time. Refresh the Team asks action definition to use these fields. Verify a filtered History page and reset pagination when clearing the filter. Existing queries, schedules and settings need no changes.
 
 - **December 15, 18:00–24:00 UTC · Request controls.** Needs you and Inbox can filter by sender and sort by priority or time asked. Keyboard checks covered both layouts and paged History. Deploy with the matching Inbox and Team asks API.
