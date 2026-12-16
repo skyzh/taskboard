@@ -21,7 +21,7 @@ from operator_deploy import (
 from publish_release_wait import _NoRedirect
 from queue_provenance import SHA256
 from release_compatibility import SCHEMA
-from release_plan import release_lock, switch_current, verify_manifest
+from release_plan import check_activation, release_lock, switch_current, verify_manifest
 from release_slots import ReleaseSlots, _ADMISSION_HEADER
 from tasks_release_info import FIELDS, METADATA_NAME
 
@@ -173,6 +173,7 @@ def select(config, source, target, plan_path, config_path):
     worker = managed = None
     stage = "worker_plan"
     with queue_lock(records), release_lock(layout):
+        check_activation(layout)
         try:
             worker = _private_json(plan_path)
             stage = "preflight"

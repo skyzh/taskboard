@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 import fcntl
@@ -142,6 +143,39 @@ class ReleaseLayout:
     database: Path
     backups: Path
     lock: Path
+
+
+def hold_path(layout):
+    return layout.database.with_name(layout.database.name + ".reporting-hold")
+
+
+def check_activation(layout, *, restoring=None):
+    """A hold defers work without creating a terminal rejection receipt."""
+    try:
+        raw = hold_path(layout).read_text()
+    except FileNotFoundError:
+        return
+    hold = json.loads(raw)
+    if restoring is not None:
+        slots, port, digest = restoring
+        source = hold["pair"][0]
+        info = layout.database.stat()
+        if ((port, slots.units[port], digest) == (source["port"], source["unit"], source["manifest"])
+                and layout.current.resolve(strict=True) == layout.releases / digest
+                and (info.st_dev, info.st_ino) == (hold["device"], hold["inode"])):
+            with closing(sqlite3.connect(layout.database.as_uri() + "?mode=ro", uri=True)) as db:
+                db.execute("BEGIN")
+                revisions = db.execute("SELECT version_num FROM taskboard_schema_revision").fetchall()
+                converted = db.execute("SELECT 1 FROM board_settings WHERE key IN "
+                                       "('reporting-lines','reporting-lines-before-cutover')").fetchone()
+            if (not converted and revisions == [(hold["revision"],)] and all(
+                    slots.units[p["port"]] == p["unit"] and
+                    slots._release_file(p["port"]).read_text() == p["manifest"] + "\n"
+                    for p in hold["pair"])):
+                return
+    if datetime.now(timezone.utc) >= datetime.fromisoformat(hold["expires"]):
+        raise ValueError("Reporting hold expired. Activation remains blocked pending attended review.")
+    raise ValueError("Reporting hold active. Keep both compatible slots.")
 
 
 def run_fixture_release(root, artifact, entry, restart, healthy, journal=None):
@@ -300,6 +334,7 @@ def recover_activation(layout, entry, journal, active, restart, healthy, slots):
 
 
 def release_locked(layout, artifact, entry, restart, healthy, journal, *, require_review=True, slots=None):
+    check_activation(layout)
     releases = layout.releases
     current = layout.current
     if journal is not None and journal.exists():

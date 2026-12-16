@@ -27,7 +27,7 @@ from operator_deploy import RETRY_ATTEMPT, deployment_layout, read_operator_conf
 from qualify_public_ci import NODE_VERSION
 from queue_provenance import GIT_COMMIT, SHA256
 from release_compatibility import run_matrix, verify_policy_receipt
-from release_plan import ReleaseRejected, file_hash, verify_manifest
+from release_plan import check_activation, ReleaseRejected, file_hash, verify_manifest
 from release_observation import observe_deployment, observe_selection, save_pending, try_observation
 from report_launch import ReportLaunch
 from deployment_trial import observe_trial
@@ -120,6 +120,9 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
     records = state / "hosted-deployments"
     records.mkdir(mode=0o700, parents=True, exist_ok=True)
     with queue_lock(records) as queue:
+        # Arming also owns this lock. Surface expiry even on an unchanged tip.
+        if not stage_report:
+            check_activation(layout)
         active = release_info(layout.current)["commit"]
         read = None if trust_protected_merge else respect_rate_limit(read, records / "github-rate-limit.json")
         if newest_checked_main:
