@@ -277,6 +277,25 @@ test('history links load the matching Tasks list with the same scope, owner and 
   }
 })
 
+test('Ongoing renders all ten outcomes alongside current work', () => {
+  const at = new Date().toISOString()
+  const items = Array.from({ length: 10 }, (_, i) => ({
+    id: i + 1, actor: 'Sam', action: i % 2 ? 'done' : 'decide', at, task_key: 'T-' + (i + 1), task_title: 'Outcome ' + i,
+  }))
+  const markup = render('#reports?view=home', {
+    readResource(path) {
+      if (path === '/session') return { data: { actor: { kind: 'portal' } } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }] } }
+      if (!path?.startsWith('/reports/ongoing?')) return {}
+      return { data: { outcomes: { items }, tasks: { items: [
+        { id: 11, key: 'T-11', state: 'in_progress', title: 'Current work', dri: 'Sam', at },
+      ] } } }
+    },
+  })
+  assert.equal(markup.match(/data-state="history"/g)?.length, 10)
+  assert.match(markup, /data-ticket-key="T-11"/)
+})
+
 test('Ongoing distinguishes past decisions, pending handoffs and Ready work at Now', t => {
   const now = Date.parse('2026-12-14T18:00:00Z')
   t.mock.method(Date, 'now', () => now)

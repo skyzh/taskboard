@@ -35,65 +35,6 @@ before(async () => {
 })
 after(() => vite?.close())
 
-test('Ongoing fits history against the resting row during a refresh animation', async t => {
-  const { fitHistory } = await vite.ssrLoadModule('/src/ReportTasks.jsx')
-  t.after(() => {
-    delete globalThis.window
-    delete globalThis.document
-  })
-  globalThis.window = { innerHeight: 904, scrollY: 100 }
-  globalThis.document = { activeElement: null }
-  const done = { offsetTop: 0, offsetHeight: 58, contains: () => false }
-  const newest = { ...done, offsetTop: 60 }
-  const ready = { offsetTop: 86, getBoundingClientRect: () => ({ top: 433 }) }
-  const list = {
-    querySelectorAll: () => [done, newest],
-    querySelector: () => ready,
-    getBoundingClientRect: () => ({ top: 337 }),
-  }
-  fitHistory(list)
-  assert.equal(done.hidden, false)
-  window.innerHeight = 900
-  fitHistory(list)
-  assert.equal(done.hidden, true)
-  window.innerHeight = 600
-  fitHistory(list)
-  assert.equal(newest.hidden, false)
-  done.contains = () => true
-  fitHistory(list)
-  assert.equal(done.hidden, false)
-})
-
-test('Ongoing waits for two spare pixels only when revealing history on resize', async t => {
-  const { fitHistory } = await vite.ssrLoadModule('/src/ReportTasks.jsx')
-  t.after(() => {
-    delete globalThis.window
-    delete globalThis.document
-  })
-  globalThis.window = { innerHeight: 904, scrollY: 0 }
-  globalThis.document = { activeElement: null }
-  const history = { offsetTop: 0, offsetHeight: 58, contains: () => false }
-  const list = {
-    querySelectorAll: () => [history, { ...history, offsetTop: 60 }],
-    querySelector: () => ({ offsetTop: 86 }),
-    getBoundingClientRect: () => ({ top: 437 }),
-  }
-  let held
-  function fit(height, resize = false) {
-    window.innerHeight = height
-    held = fitHistory(list, resize, held)
-    return history.hidden
-  }
-  assert.equal(fit(904), false)
-  assert.equal(fit(900, true), true)
-  assert.equal(fit(904, true), true)
-  for (let i = 0; i < 3; i++) assert.equal(fit(904), true)
-  assert.equal(fit(906, true), false)
-  assert.equal(fit(904, true), false)
-  assert.equal(fit(900, true), true)
-  assert.equal(fit(904), false)
-})
-
 test('Watching places the work status and Unwatch action beside the assignee name and role', () => {
   const entry = {
     owner: 'Avery', profile: { name: 'Avery', short_role: 'Support Lead' },
