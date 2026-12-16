@@ -280,6 +280,26 @@ function TimelineFilters({ rows, filters, setFilters, lines, onOpen }) {
   </div>
 }
 
+function useTimelineExpansion(group) {
+  const key = `taskboard.ongoing.${group}.expanded`
+  const [expanded, setExpanded] = useState(() => {
+    try {
+      return window.localStorage.getItem(key) === 'true'
+    } catch {
+      return false
+    }
+  })
+  function toggle() {
+    setExpanded(!expanded)
+    try {
+      window.localStorage.setItem(key, String(!expanded))
+    } catch {
+      // The disclosure still works when browser storage is unavailable.
+    }
+  }
+  return [expanded, toggle]
+}
+
 export default function ReportTasks({ project, revision, traceConfig }) {
   const trace = useMemo(() => createOngoingTrace(traceConfig), [traceConfig])
   useEffect(() => trace?.stop, [trace])
@@ -300,8 +320,8 @@ export default function ReportTasks({ project, revision, traceConfig }) {
     setPair(timelinePair(tasks, outcomes, pair))
   }
   const allRows = timeline(pair.open?.items || [], goals?.items || [], schedules, now, pair.history?.items)
-  const [waitsExpanded, setWaitsExpanded] = useState(false)
-  const [readyExpanded, setReadyExpanded] = useState(false)
+  const [waitsExpanded, toggleWaits] = useTimelineExpansion('waiting')
+  const [readyExpanded, toggleReady] = useTimelineExpansion('ready')
   const [opened, setOpened] = useState(false)
   const lines = useReportingLines(project, revision, opened)
   const filtered = visibleTimeline(allRows, now, filters, lines.data?.items, project)
@@ -325,12 +345,12 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   }
   // Keep each ticket at the same list depth so a resolved wait keeps its focused link.
   // Insert from the last group backwards so indices still refer to the rows.
-  function insertGroup(id, label, group, expanded, setExpanded) {
+  function insertGroup(id, label, group, expanded, toggle) {
     const extra = group.length - 3
     if (extra <= 0) return
     entries.splice(rows.indexOf(group[0]), 0, <li key={id} className="timeline-waits">
       <h2>
-        <button type="button" data-timeline-group={id} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+        <button type="button" data-timeline-group={id} aria-expanded={expanded} onClick={toggle}>
           <ChevronRight aria-hidden="true" />
           <span>{label} · {group.length}</span>
           <span className="wait-action">{expanded ? 'Collapse' : `Expand · ${extra} more`}</span>
@@ -338,8 +358,8 @@ export default function ReportTasks({ project, revision, traceConfig }) {
       </h2>
     </li>)
   }
-  insertGroup('waiting', 'Up next', waits, waitsExpanded, setWaitsExpanded)
-  insertGroup('ready', 'Ready', ready, readyExpanded, setReadyExpanded)
+  insertGroup('waiting', 'Up next', waits, waitsExpanded, toggleWaits)
+  insertGroup('ready', 'Ready', ready, readyExpanded, toggleReady)
   entries.splice(pivot < 0 ? rows.length : pivot, 0,
     <li key="now" className="timeline-now" id="timeline-now" tabIndex={-1}>Now</li>)
   return <section className="reports ongoing" aria-labelledby="reports">
