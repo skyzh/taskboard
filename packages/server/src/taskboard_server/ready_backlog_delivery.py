@@ -74,9 +74,10 @@ class ReadyBacklogDelivery:
                     (project, *self._status(board, project, counts.get(project, 0)))
                     for project in projects if ring1.visible(sender.db, project, saved["owner"])
                 ]
+            paused = sender.paused_project()
             candidate = None
             for project, enabled, above in observations:
-                if not enabled and above:
+                if project == paused or (not enabled and above):
                     continue
                 row = journal.observe(sender.state, project, above,
                                       make_document=lambda episode: self.document(saved, project, episode))
@@ -99,6 +100,8 @@ class ReadyBacklogDelivery:
         def preflight():
             if sender.stop_requested is not None and sender.stop_requested():
                 raise _SampledStopRequested
+            if project == sender.paused_project():
+                raise _SampledChoiceChanged
             with read(sender.db):
                 sender._check_subscription(saved)
                 sender._check_history(saved)
@@ -115,6 +118,8 @@ class ReadyBacklogDelivery:
         def submit(request):
             preflight()
             journal.retry(sender.state, project, episode, sender.clock() + _DELAY)
+            if project == sender.paused_project():
+                raise _SampledChoiceChanged
             status, response = sender.grant.event_transport(request, isolated_retry=True)
             if status == 401:
                 raise _Unauthorized

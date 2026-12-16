@@ -138,7 +138,7 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY, _LEGACY_PRIVATE
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
                          goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None,
                          lane=None, ready_recovery_age=None, ready_order_at=None, legacy_ready_order=False,
-                         blocked=(), pending_singleton=False):
+                         blocked=(), pending_singleton=False, paused_project=None):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
@@ -157,6 +157,8 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
         if item.kind == "ask_recheck" and members and members[0].kind != "ask_recheck":
             continue
         project = projects.identifier(item.ticket)[0]
+        if project == paused_project:
+            continue
         if ticket_only and (project != MANAGED_READY_PROJECT or item.kind != "ready"):
             continue
         if project_filter is not None and project != project_filter:
@@ -315,7 +317,7 @@ class InboxBatchDelivery:
                 goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
                 direct=direct or lane == "recovery", now=now, lane=lane,
                 ready_recovery_age=ready_age, ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
-                blocked=blocked, pending_singleton=pending_singleton,
+                blocked=blocked, pending_singleton=pending_singleton, paused_project=self.sender.paused_project(),
             )
             if counts:
                 counts.add("selector_returns")
@@ -634,6 +636,9 @@ class InboxBatchDelivery:
             check_stop()
             if online and not sender.online_ready_enabled():
                 raise _IdleGateClosed
+            paused = sender.paused_project()
+            if paused and any(projects.identifier(member.ticket)[0] == paused for member in members):
+                raise _SampledChoiceChanged
             submitted_at = sender.clock()
             try:
                 if lane == "recovery":

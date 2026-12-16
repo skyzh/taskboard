@@ -269,7 +269,8 @@ class ManagedReadySender:
     def __init__(self, db, state, scope, grant, *, clock=time, idle_gate=None, event_id=None, sampled=False,
                  stop_requested=None, command_delivery=None, goal_occurrences=False, inbox_batches=False,
                  enrollment_revision=None, online_ready=None, app_delivery=None, recovery_profile=None,
-                 legacy_private_stalled=False, scheduler_counts=None):
+                 legacy_private_stalled=False, scheduler_counts=None, pause_marker=None):
+        self.pause_marker = pause_marker
         self.scheduler_counts = scheduler_counts
         scope.validate_mode(sampled=sampled, direct=command_delivery is None)
         if goal_occurrences and (not sampled or grant is None):
@@ -315,6 +316,16 @@ class ManagedReadySender:
             if command_delivery is None:
                 raise ValueError("Choose the local Inbox command transport.")
             self.inbox_command = InboxCommandDelivery(self)
+
+    def paused_project(self):
+        """Presence only. Never open the operator marker or follow a link."""
+        if self.pause_marker is not None:
+            try:
+                self.pause_marker.lstat()
+            except FileNotFoundError:
+                return None
+            return MANAGED_READY_PROJECT
+        return None
 
     def online_ready_enabled(self):
         trial = self.online_ready
@@ -377,6 +388,8 @@ class ManagedReadySender:
             ).fetchone()
 
     def _sampled_candidate(self, saved):
+        if self.scope.project and self.scope.project == self.paused_project():
+            return None
         now = datetime.fromtimestamp(self.clock(), timezone.utc)
         today = now.astimezone(PACIFIC).date().isoformat()
         instant = now.isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -505,6 +518,8 @@ class ManagedReadySender:
             return self._stop("grant_stopped")
 
     def _goal_candidate(self, saved):
+        if self.scope.project and self.scope.project == self.paused_project():
+            return None
         with tasks_storage.read(self.db):
             self._check_subscription(saved)
             self._check_app_delivery_pause(saved)
