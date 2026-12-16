@@ -5963,3 +5963,22 @@ test('request tags survive a ticket round trip and Next with group and sort inta
     assert.equal(next.has('after_id'), type === 'fyi')
   }
 })
+
+test('Reporting lines show a legacy manager without offering any agent as a new manager', () => {
+  const items = [
+    { key: 'Avery', kind: 'local_dri', reports_to: 'Blake' },
+    { key: 'Blake', kind: 'team_dri' },
+    { key: 'Other', kind: 'team_dri' },
+    { key: 'Sam', kind: 'human' },
+  ].map(row => ({ ...row, project: 'T', profile: { name: row.key } }))
+  fixture.state = []
+  fixture.pages = { '/reports': { data: { items: [] } } }
+  const data = { items, editable_projects: ['T'] }
+  fixture.resources = { '/reporting-lines?project=T': { data } }
+  const render = () => renderToStaticMarkup(React.createElement(Reports, { project: 'T' }))
+  const manager = render().split('Reports to<select')[1].split('</select>')[0]
+  assert.match(manager, /Unassigned.*disabled.*Blake · Previous manager.*Sam/)
+  assert.doesNotMatch(manager, /Avery|Other/)
+  data.editable_projects = []
+  assert.doesNotMatch(render(), /Save reporting line/)
+})
