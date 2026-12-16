@@ -6014,3 +6014,24 @@ test('Activity and wake modes request groups before pagination and keep the indi
     assert.match(markup, /Clear filters/)
   }
 })
+
+test('Needs you previews only the signed Ask body when enabled', () => {
+  const items = [
+    { kind: 'request', intent: 'ask', detail: 'Which <day>?' },
+    { kind: 'request', intent: 'fyi', detail: 'FYI body' },
+    { kind: 'decision', detail: 'Decision body' },
+    { kind: 'request', intent: 'ask', detail: '  ' },
+    { kind: 'request', intent: 'ask', detail: 'Same title' },
+  ].map((item, i) => ({ id: item.kind + ':' + i, title: 'Same title', ticket: 'T-2', ...item }))
+  const render = showAskPreview => {
+    fixture.state = [null, {}, true]
+    return renderToStaticMarkup(React.createElement(ReportRequests, {
+      page: { data: { items } }, project: 'T', previewLimit: 10, showAskPreview,
+    }))
+  }
+  assert.doesNotMatch(render(), /Which|FYI body|Decision body/)
+  const enabled = render(true)
+  assert.match(enabled, /Same title.*needs-you-preview">Which &lt;day&gt;\?/)
+  assert.equal(enabled.match(/needs-you-preview/g).length, 1)
+  assert.doesNotMatch(enabled, /FYI body|Decision body/)
+})

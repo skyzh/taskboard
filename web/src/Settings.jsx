@@ -87,7 +87,7 @@ export default function Settings(props) {
 function SettingsContent({
   previewLimit = defaultPreviewLimit, choosePreviewLimit, blockerView, chooseBlockerView, session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
-  inboxPreview, highlights, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
+  inboxPreview, askPreview, highlights, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
   const celebrations = useAnswerCelebrations()
   const trackRefresh = useContext(PageRefreshRegistration)
@@ -142,6 +142,11 @@ function SettingsContent({
           <input type="checkbox" checked={inboxPreview.enabled}
             onChange={event => inboxPreview.choose(event.currentTarget.checked)} />
           Preview upcoming Asks and FYIs in Inbox
+        </label>}
+        {canEdit && askPreview && <label className="settings-preference settings-welcome-banner">
+          <input type="checkbox" checked={askPreview.enabled}
+            onChange={event => askPreview.choose(event.currentTarget.checked)} />
+          Show Ask content below titles in Needs you
         </label>}
       </section>],
     (canEdit || session.pending || session.error || session.data?.sign_in_available) && ['profile', 'Profile',

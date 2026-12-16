@@ -93,6 +93,17 @@
   text-decoration: none;
 }
 .reports-needs-you li a:is(:hover, :focus-visible) { background: var(--wash); }
+.needs-you-subject { min-width: 0; }
+.needs-you-preview {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .8125rem;
+  font-weight: var(--weight-body);
+  color: var(--muted);
+}
+.needs-you-subject .needs-you-task { display: block; }
 .needs-you-task {
   min-width: 0;
   overflow: hidden;

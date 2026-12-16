@@ -511,10 +511,13 @@ function RequestList({ id, heading, title, count, headingEnd, status, children }
   </>
 }
 
-function RequestRow({ href, title, ticket, kind, choices, priority, tags, requester, profile, at }) {
+function RequestRow({ href, title, preview, ticket, kind, choices, priority, tags, requester, profile, at }) {
   return <li>
     <BoardLink href={href}>
-      <span className="needs-you-task"><MarkdownInline text={title} links={false} /></span>
+      <span className="needs-you-subject">
+        <span className="needs-you-task"><MarkdownInline text={title} links={false} /></span>
+        {preview && preview !== title && <span className="needs-you-preview">{preview}</span>}
+      </span>
       <span className="needs-you-action">
         <RequestKind kind={kind} hasChoices={choices} />
         <PriorityCue priority={priority} />
@@ -527,10 +530,11 @@ function RequestRow({ href, title, ticket, kind, choices, priority, tags, reques
   </li>
 }
 
-function PersonalRequests({ previewLimit = defaultPreviewLimit, rows, controls, selection, heading, project }) {
+function PersonalRequests({ showAskPreview, previewLimit = defaultPreviewLimit, rows, controls, selection, heading, project }) {
   return <section aria-labelledby="report-question-title">
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} headingEnd={controls}>
       {rows.slice(0, previewLimit).map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
+        preview={showAskPreview && item.intent === 'ask' && item.detail?.trim()}
         title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
         choices={item.has_choices} priority={item.effective_priority} tags={item.tags}
         requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
@@ -539,7 +543,7 @@ function PersonalRequests({ previewLimit = defaultPreviewLimit, rows, controls, 
   </section>
 }
 
-export function ReportRequests({ previewLimit = defaultPreviewLimit, page, project, revision, teamAsks, returnFocus, assigneeControl, elsewhere = 0 }) {
+export function ReportRequests({ showAskPreview, previewLimit = defaultPreviewLimit, page, project, revision, teamAsks, returnFocus, assigneeControl, elsewhere = 0 }) {
   const focus = useRef(null)
   const { heading, retry } = useSectionRetry(page, returnFocus || focus)
   const items = page.error ? null : page.data?.items
@@ -562,7 +566,7 @@ export function ReportRequests({ previewLimit = defaultPreviewLimit, page, proje
     {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
       <div className="report-request-panels">
         {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-        {items?.length > 0 && <PersonalRequests previewLimit={previewLimit} {...personal} heading={heading} project={project} />}
+        {items?.length > 0 && <PersonalRequests showAskPreview={showAskPreview} previewLimit={previewLimit} {...personal} heading={heading} project={project} />}
         {teamAsks && <TeamAsksSection page={team} project={project} lines={lines}
           filters={teamFilters || {}} keepFilters={keepTeamFilters}
           onChange={(key, value) => setTeamFilters({ ...teamFilters, [key]: value })} returnFocus={assigneeControl || focus} />}
@@ -717,7 +721,7 @@ function TeamAsksSection({ page, project, lines, filters, keepFilters, onChange,
   </TeamAsksPanel>
 }
 
-function ProjectReports({ previewLimit = defaultPreviewLimit, navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
+function ProjectReports({ showAskPreview, previewLimit = defaultPreviewLimit, navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && (!watching || sharedRequests))
   const [accessAttempt, checkAccess] = useState(0)
@@ -829,7 +833,7 @@ function ProjectReports({ previewLimit = defaultPreviewLimit, navigation, revisi
   return (
     <>
       {!team && (showNeedsYou || (!watching && teamAsks) || otherProjectRequestCount > 0) &&
-        <ReportRequests previewLimit={previewLimit} page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
+        <ReportRequests showAskPreview={showAskPreview} previewLimit={previewLimit} page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
           teamAsks={!watching && teamAsks} elsewhere={otherProjectRequestCount} returnFocus={heading} assigneeControl={assigneeControl} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
@@ -860,13 +864,13 @@ const assigneeViews = [
 const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watching' }]
 
 export default function Reports({
-  previewLimit, navigation, revision, viewer, project, projects, assigneeView = 'active',
+  showAskPreview, previewLimit, navigation, revision, viewer, project, projects, assigneeView = 'active',
   onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const presence = viewer?.kind === 'human' && presenceScope &&
     <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />
-  const reportProps = { previewLimit, navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
+  const reportProps = { showAskPreview, previewLimit, navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
