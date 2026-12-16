@@ -14,18 +14,14 @@ export function ReportingLines({ revision }) {
     <p>Each agent reports to one person across all projects. Changes update direct-report groups without changing ticket owners or permissions.</p>
     <ResourceStatus resource={resource} label="reporting lines" />
     {resource.data && !resource.error && (resource.data.editable
-      ? <LineEditor memberships={resource.data.items} refresh={resource.retry} />
+      ? <LineEditor memberships={resource.data.items} assignments={resource.data.assignments} refresh={resource.retry} />
       : <p>You can’t edit reporting lines.</p>)}
   </section>
 }
 
-function LineEditor({ memberships, refresh }) {
-  // A project can hide a manager visible in another membership.
-  const people = new Map()
-  for (const row of memberships) {
-    if (!people.has(row.key) || row.reports_to) people.set(row.key, row)
-  }
-  const rows = [...people.values()]
+function LineEditor({ memberships, assignments, refresh }) {
+  // Project rows can hide a manager who only belongs to another project.
+  const rows = [...new Map(memberships.map(row => [row.key, row])).values()]
   const [agent, setAgent] = useState('')
   const [parent, setParent] = useState(null)
   const [pending, setPending] = useState(false)
@@ -33,7 +29,8 @@ function LineEditor({ memberships, refresh }) {
   const agents = rows.filter(row => row.kind !== 'human')
   const current = agents.find(row => row.key === agent) || agents[0]
   if (!current) return <p>No agents available.</p>
-  const value = parent ?? current.reports_to ?? ''
+  const saved = assignments[current.key] || ''
+  const value = parent ?? saved
   function option(row) {
     return <option key={row.key} value={row.key}>{profileName(row.key, row.profile)}{row.kind === 'team_dri' ? ' · Team DRI' : ''}</option>
   }
@@ -67,7 +64,7 @@ function LineEditor({ memberships, refresh }) {
       <option value="">Unassigned</option>
       {rows.filter(row => row.kind === 'human').map(option)}
     </select></label>
-    <button type="submit" disabled={pending || value === (current.reports_to || '')}>Save reporting line</button>
+    <button type="submit" disabled={pending || value === saved}>Save reporting line</button>
     <p role="status">{notice}</p>
   </form>
 }

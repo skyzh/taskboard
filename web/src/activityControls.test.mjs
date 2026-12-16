@@ -5973,10 +5973,10 @@ test('Global reporting lines use one agent and one visible human manager across 
     { key: 'Blake', kind: 'team_dri' },
     { key: 'Sam', kind: 'human' },
   ].map(row => ({ ...row, project: 'T', profile: { name: row.key } }))
-  items.push({ ...items[0], project: 'LAB', reports_to: 'Sam' }, { ...items[2], project: 'LAB' })
+  items.push({ ...items[0], project: 'LAB', reports_to: null }, { ...items[2], project: 'LAB' })
   fixture.state = []
   fixture.pages = { '/reports': { data: { items: [] } } }
-  const data = { items, editable: true }
+  const data = { items, editable: true, assignments: { Avery: 'Sam' } }
   fixture.resources = { '/reporting-lines?scope=all': { data } }
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(Reports, { project: 'T' })), /Save reporting line/)
   const render = () => renderToStaticMarkup(React.createElement(ReportingLines))
