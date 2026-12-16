@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 16, 06:00–12:00 UTC · Highlights management.** Signed project managers can [edit the shared layout](INTERFACE-PARITY.md#project-highlights). SQLite checks covered reorder, restore, scoped denial and stale revisions. Upgrade the server and CLI and verify the registered `highlights` and `set-highlights` actions with a reversible manager edit.
+
 - **December 16, 00:00–06:00 UTC · App delivery.** The board-wide sender now supports a [temporary Project T pause](../../tools/release/README.md#pause-project-t-delivery). Leave the marker absent for normal delivery. During a pause verify every active scope, scheduled ticks, Stats and delivery to other projects. Before rollback confirm the target worker honors the marker.
 
 - **December 16, 00:00–06:00 UTC · Reporting conversion.** Before merging a build that requires global reporting, independently verify the [activation hold](../../tools/release/README.md#hold-activation-for-reporting-conversion) on the installed operator. Expiry keeps both releases pinned. Installation and conversion require separate approval.

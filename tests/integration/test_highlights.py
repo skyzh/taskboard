@@ -1,6 +1,9 @@
 """Exercise project Highlights on both backends."""
 
 from contextlib import closing
+from io import StringIO
+import json
+from unittest.mock import patch
 
 import test_tasks_service as service
 from taskboard_server import project_lifecycle
@@ -19,6 +22,7 @@ class HighlightsTest(service.BackendTestCase):
         self.addCleanup(self.board.doCleanups)
         app = self.board.app(portal_reader=True)
         self.call = self.board.call
+        self.app = app
         self.agent, self.key = self.board.login(app, "Avery")
         self.editor, self.human = self.board.login(app, "Sam")
         self.portal = app.test_client()
@@ -68,13 +72,66 @@ class HighlightsTest(service.BackendTestCase):
         self.assertFalse(self.call(self.editor, self.url).json["editable"])
         self.save([], status=409)
 
+    def test_manager_cli_edits_reorders_and_restores(self):
+        with closing(self.board.connect()) as db, write(db):
+            projects.set_owner(db, "T", self.key, True)
+            projects.register(db, "OPS", "Operations", self.key)
+        self.assertTrue(self.call(self.agent, self.url.replace("/T/", "/OPS/")).json["editable"])
+
+        def cli(*args, layout=None):
+            with patch("sys.stdin", StringIO(json.dumps(layout))):
+                status, output, errors = self.board.shared_cli(self.agent, *args)
+            self.assertEqual(status, 0, errors)
+            return json.loads(output)
+
+        title = {"id": "b", "type": "title", "width": 3, "text": "Review"}
+        self.save([self.intro, title])
+        original = cli("highlights", "T")
+        self.assertTrue(original["editable"])
+        changed = cli("set-highlights", "T", "--layout-file", "-",
+                      layout={**original, "blocks": [title, self.intro]})
+        self.assertEqual(changed["revision"], 2)
+        current = cli("highlights", "T")
+        self.assertEqual(current["blocks"], [title, self.intro])
+        self.board.action(self.agent, "set-highlights", {
+            "project": "T", "layout": json.dumps({"revision": 1, "blocks": []}),
+        }, status=409)
+        cli("set-highlights", "T", "--layout-file", "-", layout={**current, "blocks": original["blocks"]})
+        self.assertEqual(self.call(self.portal, self.url).json["blocks"], original["blocks"])
+
+    def test_manager_scope_and_revocation(self):
+        body = {"revision": 0, "blocks": [self.intro]}
+        params = {"project": "T", "layout": json.dumps(body)}
+        self.board.action(self.portal, "set-highlights", params, status=401)
+        self.board.action(self.agent, "set-highlights", params, status=403)
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "OTHER", "Other", self.human)
+            projects.set_owner(db, "T", self.key, True)
+        for project, status in (("OTHER", 403), ("LAB", 404)):
+            self.board.action(self.agent, "set-highlights", {**params, "project": project}, status=status)
+            self.call(self.agent, self.url.replace("/T/", f"/{project}/"), method="PUT", json=body, status=status)
+        self.call(self.agent, self.url, method="PUT", json=body)
+        with closing(self.board.connect()) as db, write(db):
+            projects.set_owner(db, "T", self.key, False)
+        self.assertFalse(self.board.action(self.agent, "highlights", query_string={"project": "T"})["editable"])
+        self.board.action(self.agent, "set-highlights", {**params, "layout": json.dumps({
+            "revision": 1, "blocks": [],
+        })}, status=403)
+        self.assertEqual(self.call(self.portal, self.url).json["blocks"], [self.intro])
+
     def test_removed_dri_round_trip(self):
         self.save([self.intro])
         with closing(self.board.connect()) as db, write(db):
             db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("T", self.key, "check", "{}"))
         placeholder = {"id": "a", "type": "intro", "width": 1, "unavailable": True}
         self.assertEqual(self.call(self.portal, self.url).json["blocks"], [placeholder])
-        self.save([{**placeholder, "width": 2}], 1)
+        manager, manager_key = self.board.login(self.app, "Blake")
+        with closing(self.board.connect()) as db, write(db):
+            projects.set_owner(db, "T", manager_key, True)
+        saved = self.board.action(manager, "set-highlights", {
+            "project": "T", "layout": json.dumps({"revision": 1, "blocks": [{**placeholder, "width": 2}]}),
+        })
+        self.assertEqual(saved["blocks"], [{**placeholder, "width": 2}])
         with closing(self.board.connect()) as db, write(db):
             db.execute("DELETE FROM project_dri_removals WHERE project = ?", ("T",))
         self.assertEqual(self.call(self.portal, self.url).json["blocks"], [{**self.intro, "width": 2}])

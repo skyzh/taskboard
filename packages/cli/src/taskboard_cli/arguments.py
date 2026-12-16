@@ -1021,6 +1021,12 @@ def arguments(argv=None):
                          help="Tasks and recent outcomes per owner, 3 each by default.")
     reports.add_argument("--hide-requests", action="store_true")
     reports.add_argument("--include-self", action="store_true")
+    highlights = commands.add_parser("highlights", help="Read the shared project Highlights layout as JSON.")
+    highlights.add_argument("project", type=nonblank)
+    save_layout = commands.add_parser("set-highlights", help="Save a complete Highlights layout as a project manager.")
+    save_layout.add_argument("project", type=nonblank)
+    save_layout.add_argument("--layout-file", required=True, type=nonblank,
+                             help="Edited highlights JSON with its original revision. Use - for stdin.")
     guidance = commands.add_parser("field-guidance", help="Read effective writing guidance and agent prompts for a project.")
     guidance.add_argument("field", nargs="?", choices=(
         "title", "brief", "next_step", "activity", "checkpoint", "end-task", "knowledge", "inbox-follow-up",
