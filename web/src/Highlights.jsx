@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import { compareGoals } from './Goals.jsx'
 import GoalRow from './GoalRow.jsx'
+import { activityHeadline } from './workCopy.js'
 import { Markdown } from './Markdown.jsx'
 import { OwnerWorkLinks, ownerQueueHref, ReportOutcome } from './Reports.jsx'
 import { groupOutcomes } from './Overview.jsx'
@@ -30,9 +31,21 @@ function GoalProgress({ goal, activity }) {
   return <>
     <ResourceStatus resource={activity} label="Goal progress" />
     {updates.length ? <ul>{updates.slice(0, 3).map(update => <li key={update.label + (update.event_id || update.id)}>
-      <small>{update.label} · <BoardLink href={eventHref(update.event_id || update.id)}><Timestamp at={update.at} /></BoardLink></small>
-      <p>{update.note || update.details}</p>
+      <BoardLink className="highlight-date" href={eventHref(update.event_id || update.id)}>
+        {update.label} · <Timestamp compact at={update.at} />
+      </BoardLink>{' '}<span>{update.note || update.details}</span>
     </li>)}</ul> : null}
+  </>
+}
+
+function RecentActivity({ ticket, revision }) {
+  const page = useLoadedPages('/tasks/' + ticket + '/activity', {}, revision, { limit: 3 })
+  return <>
+    <ResourceStatus resource={page} label="recent activity" />
+    {page.data?.items.length > 0 && <ul className="highlight-activity">{page.data.items.map(event =>
+      <li key={event.id}><BoardLink href={eventHref(event.id)}>
+        <Timestamp compact at={event.at} /> {activityHeadline(event)}
+      </BoardLink></li>)}</ul>}
   </>
 }
 
@@ -44,11 +57,16 @@ function Record({ block, project, revision, activity }) {
   if (!page.data || page.error) return <ResourceStatus resource={page} label={types[block.type]} />
   const item = goal ? page.data.goal || page.data : page.data.task
   if (!item) return unavailable
-  if (!goal) return <ul><TaskRow task={{ ...item, key: block.ticket }} report="summary" hideUnknownProgress /></ul>
+  if (!goal) return <>
+    <h3 className="highlight-kind">Task</h3>
+    <ul><TaskRow task={{ ...item, key: block.ticket }} report="summary" hideUnknownProgress /></ul>
+    <RecentActivity ticket={block.ticket} revision={revision} />
+  </>
   const next = item.schedules?.filter(schedule => schedule.state === 'active' && schedule.next_at)
     .sort((a, b) => Date.parse(a.next_at) - Date.parse(b.next_at))[0]
   return <>
-    <ul className="goal-activity-list"><GoalRow goal={item} heading="h3" showState showAssessmentNote
+    <h3 className="highlight-kind">Goal</h3>
+    <ul className="goal-activity-list"><GoalRow goal={item} heading="h4" showState showAssessmentNote
       href={goalTicketHref(block.ticket, project)} /></ul>
     {item.description && <Markdown text={item.description} />}
     {item.completion_check && <><strong>Completion check</strong><Markdown text={item.completion_check} /></>}
@@ -66,7 +84,7 @@ function More({ count, href }) {
   return count > 0 && <BoardLink href={href}>More ({count})</BoardLink>
 }
 
-function Work({ entries, project, detailed }) {
+function Work({ entries, project, detailed = false }) {
   const tasks = entries.flatMap(entry => entry.tasks)
   const groups = entries.map(entry => ({ entry, outcomes: [...groupOutcomes(entry.recent_outcomes).values()] }))
   const outcomes = groups.flatMap(group => group.outcomes)
@@ -89,13 +107,14 @@ function Work({ entries, project, detailed }) {
   </>
 }
 
-function OwnerLinks({ owner, entry, project }) {
+function OwnerLinks({ owner, name, entry, project }) {
   return <div className="owner-links">
     <BoardLink href={ownerQueueHref(owner, project)}>Tasks</BoardLink>
     <BoardLink href={goalsHref(project, null, { agent: owner })}>Goals</BoardLink>
     <BoardLink href={ownerHref(owner, 'outcomes-title', project)}>Outcomes</BoardLink>
     <BoardLink href={projectHref('#activity?' + new URLSearchParams({ actor: owner, detail: 'all' }), project)}>Activity</BoardLink>
     {entry && <OwnerWorkLinks owner={owner} counts={entry.task_counts} project={project} summary />}
+    <BoardLink href={ownerHref(owner, undefined, project)} aria-label={'View More about ' + name}>View More</BoardLink>
   </div>
 }
 
@@ -127,15 +146,12 @@ function Content({ block, project, revision, lines, reports, summary, goals, act
           {role && <span className="highlight-intro">{role}</span>}
         </div>
       </div>
-      <p className="highlight-intro">
-        <BoardLink href={ownerHref(dri, undefined, project)} aria-label={'View More about ' + name}>View More ↗</BoardLink>
-      </p>
       {type === 'intro' && (intro || !role) && <p className="highlight-intro">{intro || 'No introduction yet.'}</p>}
-      <OwnerLinks owner={dri} entry={entry} project={project} />
       {summary.data && !summary.error ? <>
         {latest && <LastReported task={latest} />}
         {type === 'recent' && <Work project={project} entries={entry ? [entry] : []} />}
       </> : <ResourceStatus resource={summary} label="recent work" />}
+      <OwnerLinks owner={dri} name={name} entry={entry} project={project} />
     </>
   }
   const source = type === 'goals' ? goals : reports
@@ -256,7 +272,7 @@ export default function Highlights({ project, revision, human }) {
             <legend draggable onDragStart={e => { drag.current = index; e.dataTransfer.setData('text/plain', block.id) }}
               onDragEnd={() => { drag.current = null }}>⠿ {types[block.type]}</legend>
             <Fields block={block} rows={lines.data?.items || []} update={next => change(blocks.with(index, next))} />
-            <div id="highlight-editor" className="highlight-tools">
+            <div className="highlight-tools">
               <button type="button" disabled={!index} onClick={() => move(index, index - 1)}>Earlier</button>
               <button type="button" disabled={index === blocks.length - 1} onClick={() => move(index, index + 1)}>Later</button>
               <button type="button" onClick={() => change(blocks.filter(item => item !== block))}>Remove</button>
