@@ -4,9 +4,9 @@ import { useTimeZone } from './timeZone.js'
 
 const zonedTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 
-function duration(since) {
+function duration(since, now) {
   if (typeof since !== 'string' || !zonedTimestamp.test(since)) return null
-  const minutes = Math.floor((Date.now() - Date.parse(since)) / 60_000)
+  const minutes = Math.floor((now - Date.parse(since)) / 60_000)
   if (!Number.isFinite(minutes) || minutes < 0) return null
   for (const [unit, size] of [['day', 1440], ['hour', 60], ['minute', 1]]) {
     const count = Math.floor(minutes / size)
@@ -15,9 +15,9 @@ function duration(since) {
   return 'under a minute'
 }
 
-export function WaitAge({ since, label, href }) {
+export function WaitAge({ since, label, href, now = Date.now() }) {
   const { formatTimestamp } = useTimeZone()
-  const elapsed = duration(since)
+  const elapsed = duration(since, now)
   if (elapsed === null) return null
   const timestamp = formatTimestamp(since)
   const age = <time className="wait-age" dateTime={since} title={timestamp}
@@ -25,12 +25,12 @@ export function WaitAge({ since, label, href }) {
   return href ? <BoardLink href={href}>{age}</BoardLink> : age
 }
 
-export function TaskWaitAge({ task, href }) {
+export function TaskWaitAge({ task, href, now }) {
   if (task.state === 'waiting') {
-    return <WaitAge since={task.waiting_since} label={task.blockers ? 'Blocked' : 'Waiting'} href={href} />
+    return <WaitAge now={now} since={task.waiting_since} label={task.blockers ? 'Blocked' : 'Waiting'} href={href} />
   }
   if (task.state === 'human_review' && ['assign-human', 'redirect-decision'].includes(task.action)) {
-    return <WaitAge since={task.at} label="Unanswered" href={href} />
+    return <WaitAge now={now} since={task.at} label="Unanswered" href={href} />
   }
   return null
 }

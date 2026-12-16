@@ -134,7 +134,7 @@ function TimelineRow({ row, project, now }) {
         <span className="timeline-relative">{relativeAge(at, now)}</span>
         <span aria-hidden="true"> · </span>
       </span>}
-      {waiting ? (Number.isFinite(row.waitStart) ? <TaskWaitAge task={item} /> : 'Start unknown')
+      {waiting ? (Number.isFinite(row.waitStart) ? <TaskWaitAge task={item} now={now} /> : 'Start unknown')
         : row.dueReview ? <time dateTime={at}>Due {relativeAge(at, now)}</time>
         : ready ? 'Now' : dateOnly && Number.isFinite(time) ? <time dateTime={at}>{formatCalendarDate(at)}</time>
         : Number.isFinite(time) && at
@@ -283,7 +283,7 @@ function TimelineFilters({ rows, filters, setFilters, lines, onOpen }) {
 export default function ReportTasks({ project, revision, traceConfig }) {
   const trace = useMemo(() => createOngoingTrace(traceConfig), [traceConfig])
   useEffect(() => trace?.stop, [trace])
-  const now = useReportNow()
+  const localNow = useReportNow()
   const scope = projectFilters(project)
   const { timeZone } = useTimeZone()
   const [filters, setFilters] = useState({ history: true, stale: false, owners: [] })
@@ -293,7 +293,12 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   // The component is keyed by project. Keep rows mounted during a filter change.
   const [lastReport, setLastReport] = useState(report.data)
   if (report.data && report.data !== lastReport) setLastReport(report.data)
-  const { tasks, outcomes, goals, schedules } = report.data ?? (report.pending ? lastReport : null) ?? {}
+  const snapshot = report.data ?? (report.pending ? lastReport : null)
+  const { tasks, outcomes, goals, schedules } = snapshot ?? {}
+  // The report clock triggers rerenders. Measure elapsed time independently of browser clock skew.
+  const received = useMemo(() => snapshot && performance.now(), [snapshot])
+  const serverNow = Date.parse(snapshot?.server_now)
+  const now = Number.isFinite(serverNow) ? serverNow + Math.floor(performance.now() - received) : localNow
   // Keep the focused link mounted when an open ticket becomes an outcome.
   const [pair, setPair] = useState(() => timelinePair(tasks, outcomes))
   if (pair.open !== tasks || pair.history !== outcomes) {
@@ -315,7 +320,7 @@ export default function ReportTasks({ project, revision, traceConfig }) {
   const rowKey = ({ kind, item, label, parkedKey }) => parkedKey ? pair.tasks.get(parkedKey)
     : kind === 'task' ? pair.tasks.get(item.key)
     : kind === 'history' ? pair.events.get(item.id) : [kind, item.id ?? item.goal_id, label].join(':')
-  const pivot = rows.findIndex(row => row.time >= now)
+  const pivot = rows.findIndex(row => row.time > now || (row.time === now && !row.current))
   const entries = rows.map(row => <TimelineRow key={rowKey(row)} row={row} project={project} now={now} />)
   const tail = rows.findIndex(row => row.staleWait)
   if (tail >= 0) {
