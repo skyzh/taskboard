@@ -2,7 +2,7 @@
 
 from tasks_storage import SCHEMA_REVISION_TABLE
 from taskboard_server.migrations.checklist import tokens
-from tasks_rollouts import SCHEMA
+from tasks_rollouts import ACTION, SCHEMA
 
 
 INVALID = (
@@ -17,6 +17,11 @@ def standalone_cli(connection):
     if not {"board_settings", "tasks", "events", "task_steps", "merge_candidates"} <= tables:
         return False
     if tables.intersection({SCHEMA_REVISION_TABLE, "ticket_rollouts", "agent_api_usage", "watched_fyi_receipts"}):
+        return False
+    # A partial restore may lose both the revision and the rollout table.
+    if connection.exec_driver_sql(
+        "SELECT 1 FROM events WHERE json_extract(context, '$.audit.action') = ? LIMIT 1", (ACTION,)
+    ).first():
         return False
     if "attention_requests" not in tables:
         return "attention_wait_links" not in tables

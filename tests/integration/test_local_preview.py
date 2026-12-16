@@ -69,6 +69,22 @@ class LocalPreviewTest(unittest.TestCase):
             self.preview()
         self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def test_partial_restore_with_rollout_history_is_not_a_cli_seed(self):
+        writer = self.seed(historical=False)
+        writer.execute("UPDATE events SET context = ?", ('{"audit":{"action":"set-rollout-status"}}',))
+        writer.commit()
+        writer.execute("PRAGMA foreign_keys=OFF")
+        for table in ("ticket_rollouts", "taskboard_schema_revision", "agent_api_usage", "watched_fyi_receipts",
+                      "watched_fyi_preferences", "attention_wait_links", "attention_requests"):
+            writer.execute(f"DROP TABLE {table}")
+        writer.commit()
+        original = list(writer.iterdump())
+        for attempt in (self.preview, lambda: tasks_service.prepare(self.path, None, None)):
+            with self.assertRaisesRegex(ValueError, "ticket_rollouts"):
+                attempt()
+            self.assertEqual(list(writer.iterdump()), original)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
     def test_committed_wal_visible_and_concurrent_commit_excluded(self):
         writer = self.seed()
         writer.execute("PRAGMA journal_mode=WAL")
