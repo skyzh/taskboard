@@ -1,6 +1,7 @@
 """Project-scoped DRI groups across the signed and portal APIs."""
 
 from contextlib import closing
+import json
 
 import test_tasks_service as service
 from taskboard_server import local_dri, project_lifecycle
@@ -34,19 +35,51 @@ class ReportingLinesTest(service.BackendTestCase):
         return self.call(client or self.editor, f"/api/v1/projects/{project}/reporting-lines", method="PUT",
                          json={"agent": agent, "reports_to": parent}, status=status).json
 
-    def test_human_edit_visibility_and_loops(self):
+    def legacy(self, agent, parent):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?)",
+                       ("reporting-lines:T", json.dumps({agent: parent})))
+
+    def test_signed_owner_edits_only_its_project(self):
+        read = "reporting-lines"
+        save = "set-reporting-line"
+        args = {"project": "T", "agent": self.other}
+        with closing(self.board.connect()) as db, write(db):
+            projects.set_owner(db, "T", self.agent, True)
+            projects.register(db, "OPS", "Operations", self.agent)
+        access = self.call(self.writer, "/api/v1/reporting-lines?scope=all").json
+        self.assertCountEqual(access["editable_projects"], ["T", "OPS"])
+        self.change(self.other, self.parent, client=self.writer, project="OPS")
+        self.change(self.other, self.parent, client=self.writer, project="LAB", status=403)
+        self.board.action(self.writer, save, {**args, "reports_to": self.parent})
+        result = self.board.action(self.writer, read, query_string={"project": "T"})
+        self.assertEqual(result["editable_projects"], ["T"])
+        self.assertEqual(next(r["reports_to"] for r in result["items"] if r["key"] == self.other), self.parent)
+        self.board.action(self.peer, save, {**args, "clear": "true"}, status=403)
+        self.board.action(self.peer, read, query_string={"project": "PRIVATE"}, status=404)
+        self.board.action(self.writer, save, {**args, "reports_to": self.agent}, status=404)
+        self.board.action(self.writer, save, {**args, "reports_to": self.parent, "clear": "true"}, status=400)
+        result = self.board.action(self.writer, save, {**args, "clear": "true"})
+        self.assertTrue(all(r["reports_to"] is None for r in result["items"]))
+        with closing(self.board.connect()) as db, write(db):
+            project_lifecycle.change(db, "OPS", self.agent, archive=True)
+        self.board.action(self.writer, save, {**args, "project": "OPS", "clear": "true"}, status=409)
+
+    def test_human_edit_visibility_and_legacy_display(self):
+        self.legacy(self.agent, self.other)
         self.change(self.agent, self.parent, client=self.portal, status=401)
         self.change(self.agent, self.parent, client=self.writer, status=403)
         self.change(self.parent, self.agent, status=404)
-        self.change(self.agent, self.agent, status=409)
-        self.change(self.agent, self.other)
-        self.change(self.other, self.agent, status=409)
+        self.change(self.agent, self.agent, status=404)
+        self.change(self.agent, self.other, status=404)
+        self.change(self.other, self.agent, status=404)
         self.change(self.other, self.parent)
         self.change(self.agent, self.parent, project="PRIVATE", status=404)
         self.change(self.agent, self.editor_key, project="PRIVATE", client=self.person, status=404)
         self.change(self.agent, self.parent, project="PRIVATE", client=self.person)
         self.change(self.agent, self.local, project="LAB", status=404)
-        self.change(self.local, self.agent, project="LAB")
+        self.change(self.local, self.agent, project="LAB", status=404)
+        self.change(self.local, self.parent, project="LAB")
         url = "/api/v1/reporting-lines?scope=all"
         result = self.call(self.portal, url).json
         self.assertEqual(result["editable_projects"], [])
@@ -63,7 +96,7 @@ class ReportingLinesTest(service.BackendTestCase):
         self.assertIsNone(next(r["reports_to"] for r in result["items"] if r["key"] == self.agent))
 
     def test_removed_parent_and_archived_project(self):
-        self.change(self.agent, self.other)
+        self.legacy(self.agent, self.other)
         self.change(self.agent, self.parent, project="LAB")
         with closing(self.board.connect()) as db, write(db):
             db.execute("INSERT INTO project_dri_removals VALUES (?, ?, ?, ?)", ("T", self.other, "check", "{}"))
@@ -77,8 +110,8 @@ class ReportingLinesTest(service.BackendTestCase):
         self.assertEqual(self.call(self.editor, "/api/v1/reporting-lines?project=LAB").json["editable_projects"], [])
 
     def test_combined_filters_before_paging(self):
+        self.legacy(self.other, self.agent)
         self.change(self.agent, self.parent)
-        self.change(self.other, self.agent)
         for project in ("T", "LAB"):
             ticket = self.board.action(self.writer, "create-task", {
                 "project": project, "title": project + " sample", "step": "Check the sample.",

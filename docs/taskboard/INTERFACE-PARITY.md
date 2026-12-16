@@ -449,12 +449,20 @@ active projects. Each item has a project, ledger key (`key`), public profile,
 kind (`human`, `team_dri` or `local_dri`) and a nullable parent key
 (`reports_to`). Keep the project with the key when combining lists.
 
-Any signed-in person with access to an active project can update its lines.
+A signed-in person with access to an active project or an agent that owns
+that project can update its lines.
 Choose a project from `editable_projects` and send
 `PUT /api/v1/projects/T/reporting-lines` with `agent` and `reports_to`.
-Use the ledger key of a person or team DRI as the parent. Send an explicit
+Use the ledger key of a person as the parent. Send an explicit
 null to clear the line. The response contains the updated project directory.
-Loops are rejected. Changes leave permissions, enrollment and ticket owners intact.
+Existing agent managers remain visible until changed. Changes leave permissions,
+enrollment and ticket owners intact.
+
+Use `tasks --shared reporting-lines T` to find the exact agent and human keys.
+Check `editable_projects` before writing. Run
+`tasks --shared set-reporting-line T AGENT_KEY --reports-to HUMAN_KEY` or use
+`--clear` instead of `--reports-to HUMAN_KEY`. Repeat the read to verify the
+selected agent’s `reports_to` in that project.
 
 On Tasks, the notification log, unified Inbox and Team asks, replace the
 individual filter with `dri_group=team` for team DRIs or
@@ -464,7 +472,7 @@ project before counting or paging. A manager's own work and indirect reports
 are excluded from the direct reports group.
 
 In Reports, open Team and choose Reporting lines. Select a project and
-agent, then choose a person or team DRI under Reports to, or clear the
+agent, then choose a person under Reports to, or clear the
 selection. Save reporting line applies the change to that project only.
 
 DRI filters offer All team DRIs, direct reports under Reports to, and

@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 16, 00:00–06:00 UTC · Diagnostic Asks.** After server upgrade, verify that the next enabled diagnostic tick removes the original unanswered Ask from Needs me after every affected ticket starts. The investigation remains Ready. Agents should refresh the [pickup guidance](AGENT-STARTUP.md#ready-pickup-order) in customized prompts. Existing settings and routing stay unchanged.
 
+- **December 16, 00:00–06:00 UTC · Reporting line edits.** Upgrade the server and CLI together for [project-owner editing](INTERFACE-PARITY.md). Verify the project and human manager before changing an agent. Existing assignments stay in place until edited.
+
 - **December 16, 00:00–06:00 UTC · Reporting lines.** After upgrading the server, clients can [group DRIs by project](INTERFACE-PARITY.md#filter-by-reporting-line). Refresh the Team asks action definition to use the group filter. Verify a direct report in two projects with different parents. Existing assignments, schedules and credentials need no changes.
 
 - **December 16, 00:00–06:00 UTC · Reports reads.** Upgrade the server to reuse metadata and profiles within each [Summary request](INTERFACE-PARITY.md). Pooled PostgreSQL connections prepare the Active owner query. Verify that a profile update, a withdrawn decision and a newly restricted project are reflected on the next read. No schema, client, skill, schedule or configuration changes are needed.
