@@ -588,7 +588,9 @@ class ManagedSenderTest(unittest.TestCase):
             at = at.replace(minute=2)
             # In the bundled service issuance precedes delivery. It must not
             # consume the collector's minute or contact the directory itself.
-            with patch("tasks_core._collect_operator_stats") as scan_hook:
+            # Recurring ticks prune observations using the core wall clock.
+            with (patch("tasks_core.timestamp", lambda: runtime.timestamp(at)),
+                  patch("tasks_core._collect_operator_stats") as scan_hook):
                 tick(self.ledger, runtime.timestamp(at))
                 tick(self.ledger, runtime.timestamp(at), deferrals_only=True)
                 scan_hook.assert_not_called()
@@ -811,6 +813,8 @@ class ManagedSenderTest(unittest.TestCase):
             transport = Mock(side_effect=AssertionError("App transport is disabled in this fixture."))
             timer = Timer(6, stop.set)
             with (
+                # Keep scheduled cleanup on the same clock as the sampler.
+                patch("tasks_core.timestamp", lambda: runtime.timestamp(at)),
                 patch("taskboard_server.managed_ready_operator._raft", side_effect=raft) as raft_call,
                 patch.dict(os.environ, {"TASKBOARD_SENDER_COUNTS": "1" if counters else "0"}),
                 patch("taskboard_server.managed_ready_service._write_status", side_effect=write_status),
