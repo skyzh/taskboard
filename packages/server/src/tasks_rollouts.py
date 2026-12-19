@@ -7,22 +7,6 @@ import tasks_ring1 as ring1
 import tasks_storage
 
 
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS ticket_rollouts (
-        task_id INTEGER PRIMARY KEY REFERENCES tasks (id),
-        event_id INTEGER NOT NULL REFERENCES events (id),
-        owner TEXT NOT NULL REFERENCES board_principals (ledger_key),
-        status TEXT NOT NULL CHECK (status IN ('active', 'blocked', 'completed', 'rolled_back')),
-        current_audience TEXT NOT NULL,
-        intended_audience TEXT NOT NULL,
-        expansion_criteria TEXT NOT NULL,
-        rollback_criteria TEXT NOT NULL,
-        next_check_at TEXT,
-        blocker TEXT,
-        outcome TEXT,
-        check_request_id INTEGER REFERENCES attention_requests (id)
-    )
-"""
 FIELDS = ("status", "owner", "current_audience", "intended_audience", "expansion_criteria",
           "rollback_criteria", "next_check_at", "blocker", "outcome")
 ACTION = "set-rollout-status"

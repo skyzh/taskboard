@@ -993,6 +993,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 command.upgrade(config, target)
             if legacy:
                 require_merge_queue_index(connection)
+        # Rollout checks reference attention_requests from revision 0018.
+        if new or standalone:
+            rollout_storage.install(connection)
         yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()

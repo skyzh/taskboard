@@ -26,7 +26,7 @@ from taskboard_server.migrate import (
     AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, PROFILE_BASELINE, RELATIONSHIP_KINDS,
     BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, REFERENCE_LOOKUP, WAKE_AUDIT, REQUEST_TAGS, EVENTS_TASK, REPORT_INDEXES, REVIEW_RECIPIENT, WATCHED_FYI, migrate, migrate_extension,
 )
-from taskboard_server.migrations import checklist, notification_preferences, worker_runs
+from taskboard_server.migrations import checklist, notification_preferences, rollout_storage, worker_runs
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
 
 
@@ -1602,10 +1602,9 @@ def replay_attention_migration(test, board, restart, engine):
         migrate(engine, apply=True)
     # Restore both dependencies from the known empty fixture before upgrade.
     from tasks_storage import postgres_ddl
-    from tasks_rollouts import SCHEMA
     from taskboard_server.migrations.attention import ATTENTION_SCHEMA
     with engine.begin() as connection:
-        for ddl in (ATTENTION_SCHEMA, SCHEMA):
+        for ddl in (ATTENTION_SCHEMA, rollout_storage.CREATE):
             connection.exec_driver_sql(postgres_ddl(ddl) if engine.dialect.name == "postgresql" else ddl)
     test.assertEqual(migrate(engine, apply=True)["applied_revision"], revision)
     restart(schema_startup="auto")
@@ -2430,6 +2429,50 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                     tasks_storage_import.import_snapshot(self.board.database, "unused")
                 prepare.assert_not_called()
 
+    def test_rollouts_installed_inside_migration_before_service_finish(self):
+        def prepare(db):
+            tasks_service.prepare_ledger(db, None, None, initial_project=("T", "Taskboard"))
+
+        self.board.database.touch()
+        with self.assertRaisesRegex(RuntimeError, "abort after rollout setup"):
+            with migrations.migration(self.engine, prepare=prepare, apply=True) as (connection, _):
+                rollout_storage.require(connection)
+                raise RuntimeError("abort after rollout setup")
+        self.assertEqual(inspect(self.engine).get_table_names(), [])
+
+        for _ in range(2):
+            with migrations.migration(self.engine, prepare=prepare, apply=True) as (connection, _):
+                rollout_storage.require(connection)
+
+    def test_rollout_damage_stops_import_before_destination_setup(self):
+        import tasks_storage_import
+
+        self.board.app(portal_reader=True)
+        for damage in ("ALTER TABLE ticket_rollouts DROP COLUMN outcome", "DROP TABLE ticket_rollouts"):
+            with self.engine.begin() as db:
+                db.exec_driver_sql(damage)
+            with patch.object(tasks_storage_import, "prepare_postgres") as destination:
+                with self.assertRaisesRegex(ValueError, "ticket_rollouts"):
+                    tasks_storage_import.import_snapshot(self.board.database, "unused")
+                destination.assert_not_called()
+
+    def test_rollout_import_detects_changed_outcome_with_equal_counts(self):
+        import sqlite3
+        from types import SimpleNamespace
+        from tasks_storage_import import copy_table
+
+        with closing(sqlite3.connect(":memory:")) as source, closing(sqlite3.connect(":memory:")) as target:
+            for db in (source, target):
+                db.execute("CREATE TABLE ticket_rollouts (task_id INTEGER PRIMARY KEY, outcome TEXT)")
+            source.execute("INSERT INTO ticket_rollouts VALUES (1, NULL), (2, 'Released')")
+            target.execute("""
+                CREATE TRIGGER lose_outcome AFTER INSERT ON ticket_rollouts
+                BEGIN UPDATE ticket_rollouts SET outcome = NULL WHERE task_id = NEW.task_id; END
+            """)
+            destination = SimpleNamespace(execute=target.execute, columns=lambda table: {"task_id", "outcome"})
+            with self.assertRaisesRegex(ValueError, "copied records did not match in ticket_rollouts"):
+                copy_table(source, destination, "ticket_rollouts")
+
     def test_sqlite_settings_bootstrap(self):
         def prepare(server="fixture", **options):
             tasks_service.prepare(self.board.database, None, server, initial_project=("Z", "Sample"), **options)
@@ -2449,8 +2492,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER, action TEXT, actor TEXT,
                                      at TEXT, state TEXT, note TEXT, waiting_on TEXT, links TEXT, context TEXT)
             """)
-            from tasks_rollouts import SCHEMA
-            connection.exec_driver_sql(SCHEMA)
+            connection.exec_driver_sql(rollout_storage.CREATE)
         with self.assertRaisesRegex(ValueError, "merge_candidates.*verified backup"):
             self.board.app()
         self.assertFalse(inspect(self.engine).has_table("merge_candidates"))
