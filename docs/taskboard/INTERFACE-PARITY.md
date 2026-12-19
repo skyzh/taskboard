@@ -511,16 +511,17 @@ verify the change. The old project-specific write is no longer accepted.
 
 On Activity, Tasks, the notification log, unified Inbox and Team asks, replace the
 individual filter with `dri_group=team` for team DRIs or
-`dri_group=reports:<parent ledger key>` for direct reports. URL-encode the
-value and restart paging after changing groups. Results match each item's
-project before counting or paging. A manager's own work and indirect reports
-are excluded from the direct reports group. On Activity, omit `actor` when
+`dri_group=reports:<parent ledger key>` for the selected human and their
+direct reports. URL-encode the value and restart paging after changing
+groups. Results match visible membership in each item's project before
+counting or paging. Indirect reports are excluded. On Activity, omit `actor` when
 using a group. The filter matches event actors (including credited Stamp
 reviewers in Reports) or wake recipients across all wake modes.
 
-DRI filters offer All team DRIs, direct reports under Reports to, and
-individuals. In Goals, the activity sidebar filters only the latest 20
-entries already loaded.
+DRI filters offer All team DRIs, Reports to groups and individuals.
+A human appears as a group choice only when a direct report is visible
+in the same project. In Goals, the activity sidebar filters only the latest
+20 entries already loaded.
 
 ### Read and answer Team asks
 

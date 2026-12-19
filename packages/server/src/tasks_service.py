@@ -9988,8 +9988,8 @@ def create_app(
             directory = reporting_directory(db(), prefix)
             if value == "team":
                 result[prefix] = [k for k, profile in directory.items() if profile.get("dri_kind") == "team"]
-            elif parent in directory:
-                result[prefix] = [k for k in directory if links.get(k) == parent]
+            elif parent in directory and directory[parent]["kind"] == "human":
+                result[prefix] = [k for k in directory if k == parent or links.get(k) == parent]
         return result
 
     def reporting_editor(actor):
