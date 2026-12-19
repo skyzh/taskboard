@@ -64,6 +64,33 @@ async function checkTimelineTimes(page, base, layout) {
   const active = page.locator('.timeline-row[data-state="in_progress"]')
   await active.nth(3).waitFor()
   assert.match(await active.last().locator('.timeline-time').innerText(), /just now/)
+  const colors = await active.first().evaluate(row => {
+    const root = document.documentElement
+    const marker = row.querySelector(':scope > .activity-mark')
+    const now = document.querySelector('#timeline-now')
+    const original = getComputedStyle(now).color
+    const previous = root.dataset.projectColor
+    root.dataset.projectColor = 'berry'
+    row.setAttribute('data-blocker-highlight', '')
+    const result = {
+      original,
+      tab: getComputedStyle(document.querySelector('.board-section-views [aria-current]')).color,
+      line: getComputedStyle(now, '::after').borderTopColor,
+      checkbox: getComputedStyle(document.querySelector('.timeline-toggles input')).accentColor,
+      background: getComputedStyle(marker).backgroundColor,
+      gap: parseFloat(getComputedStyle(row, '::after').top) - parseFloat(getComputedStyle(row, '::before').height),
+      markerHeight: marker.getBoundingClientRect().height,
+    }
+    row.removeAttribute('data-blocker-highlight')
+    if (previous) root.dataset.projectColor = previous
+    else delete root.dataset.projectColor
+    return result
+  })
+  assert.notEqual(colors.tab, colors.original)
+  assert.equal(colors.line, colors.tab)
+  assert.equal(colors.checkbox, colors.tab)
+  assert.equal(colors.background, 'rgba(0, 0, 0, 0)')
+  assert.ok(Math.abs(colors.gap - colors.markerHeight) < 1, 'Timeline rail overlaps the marker')
   const widths = layout === 'desktop' ? [1280, 1600, 800] : [320]
   for (const width of widths) {
     await page.setViewportSize({ width, height: 900 })

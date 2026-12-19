@@ -89,7 +89,7 @@
 }
 .report-navigation[data-pinned] .board-section-views a[aria-current] {
   border-radius: 0;
-  color: var(--green);
+  color: var(--project-accent, var(--green));
   background: transparent;
   box-shadow: inset 0 -2px currentColor;
 }
@@ -128,7 +128,7 @@
   font: inherit;
   cursor: pointer;
 }
-.request-brief-heading button:hover { color: var(--green); }
+.request-brief-heading button:hover { color: var(--project-accent, var(--green)); }
 .request-brief-heading button[aria-expanded="true"] svg { transform: rotate(90deg); }
 @media (pointer: coarse), (max-width: 44rem) {
   .request-brief-heading button, .request-list-heading a, .request-brief-footer a { display: inline-flex; align-items: center; min-height: 2.75rem; }
