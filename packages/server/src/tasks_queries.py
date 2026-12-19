@@ -5995,6 +5995,8 @@ class BoardQueries:
                 if row["question"] is not None:
                     question = json.loads(row["question"])
                     item.update({key: question[key] for key in ("selection_mode", "selected_choices") if key in question})
+                    if row["answer"] is not None and question.get("choices"):
+                        item.update(choices=question["choices"], answer_choice=question.get("choice"))
                     if ledger.ASK_PRIORITY_FIELD in question:
                         item["priority"] = question[ledger.ASK_PRIORITY_FIELD]
                 if row["intent"] == "fyi":

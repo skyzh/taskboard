@@ -768,7 +768,8 @@ export function TaskDetail({ id, revision, session, onChanged,
     event.action === 'decide' && event.context?.routed_to && (decisionRequest === undefined
       ? event.id === task?.event_id : String(event.context.request_event_id) === decisionRequest))
   const resolvedQuestionReceipt = resolvedQuestion && <DecisionAnswerReceipt
-    receipt={{}} revision={revision} resolverProfile={resolvedQuestion.actor_profile}
+    receipt={{}} requestId={resolvedQuestion.context.request_event_id} revision={revision} resolverProfile={resolvedQuestion.actor_profile}
+    originalQuestion={activity.data.items.find(event => event.id === resolvedQuestion.context.request_event_id)}
     fallback={{
       event_id: resolvedQuestion.id, note: resolvedQuestion.note, choice: resolvedQuestion.context.choice,
       selected_choices: resolvedQuestion.context.selected_choices,

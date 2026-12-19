@@ -12339,6 +12339,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(self.call(actor, sent_requests, query_string={"include_answered": "true"}).json["items"], [])
         sender_receipt, = self.call(sam, sent_requests, query_string={"include_answered": "true"}).json["items"]
         self.assertEqual(sender_receipt["answer"], receipt["answer"])
+        self.assertEqual(sender_receipt["choices"], ask["options"])
         self.assertNotIn("Include headers.", self.call(viewer, detail + "/activity").get_data(as_text=True))
         self.assertEqual(self.call(sam, route, method="POST", headers=headers, json=ask).json, sent)
         self.assertEqual(self.call(quinn, requests).json["items"], [])
@@ -13302,6 +13303,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual((answered["selected_choices"], answered["answer"]), (selected, ", ".join(selected)))
         sent, = self.call(owner, "/api/v1/tasks/T-1/sent-requests", query_string={"include_answered": "true"}).json["items"]
         self.assertEqual((sent["selection_mode"], sent["selected_choices"]), ("multiple", selected))
+        self.assertEqual(sent["choices"], labels)
 
         single = self.call(owner, "/api/v1/tasks/T-5/needs-you", method="POST",
                            json={**opening, "selection_mode": "single"}).json

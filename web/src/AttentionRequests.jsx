@@ -1,3 +1,4 @@
+import OriginalQuestion from './OriginalQuestion.jsx'
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
@@ -78,6 +79,7 @@ export function AskReplyForm({ id, choices = [], multiple, pending, disabled, on
 
 export function AttentionAnswer({ item }) {
   return <>
+    {item.answer_choice && item.answer_choice !== item.answer && <p><MarkdownInline text={item.answer_choice} links={false} /></p>}
     <SelectedChoices choices={item.selected_choices} />
     {item.answer && item.answer !== item.selected_choices?.join(', ') && <Markdown text={item.answer} />}
   </>
@@ -314,6 +316,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
 
   function renderMessage(item, kind, closedAt, children) {
     const team = item.audience === 'team'
+    const answered = kind === 'ask' && item.answer
     const waitingQuestion = onTicket && !team && !closedAt && kind === 'ask' && item.can_resolve && item.choices?.length > 0
     return <div>
       {!onTicket && <p className="event-ticket"><TaskLink reference={item.task_key} id={item.task_id} title={item.task_title}
@@ -331,13 +334,15 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
       {deferredAsks.has(item.id) && recipientAsk(item) && <p className="attention-deferral" role="status">
         <strong>Deferred until</strong> <time dateTime={item.remind_on}>{deferralLabel(item.remind_on, formatTimestamp)}</time>
       </p>}
-      <Markdown text={item.reason} />
+      {answered
+        ? <OriginalQuestion question={item} />
+        : <Markdown text={item.reason} />}
       <AttentionImpact item={item} />
       {item.remind_on && !item.canceled_at && !recipientAsk(item) && <p className="event-meta">
         Reminder <time dateTime={item.remind_on}>{item.remind_on.length === 10 ? item.remind_on
           : deferralLabel(item.remind_on, formatTimestamp)}</time>{askState && item.remind_on.length === 10 && ' (Pacific time)'}
       </p>}
-      <EvidenceLinks links={item.links} />
+      {!answered && <EvidenceLinks links={item.links} />}
       {children}
     </div>
   }
@@ -361,7 +366,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         const closedLabel = item.resolved_by ? `Resolved by ${profileName(item.resolved_by, resolver)}`
           : item.canceled_at ? 'Canceled by sender' : readsMessage ? 'Read' : item.answer ? 'Answered' : 'Handled'
         return (
-          <AttentionRow key={item.id} summary={onTicket && kind === 'ask' && index > 0 && closedAt ? item.reason : null}
+          <AttentionRow key={item.id} summary={onTicket && kind === 'ask' && index > 0 && closedAt && !item.answer ? item.reason : null}
             status={closedLabel}>
             {renderMessage(item, kind, closedAt, <>
               {!team && item.can_resolve && !isDeferred && <p className="event-meta">
