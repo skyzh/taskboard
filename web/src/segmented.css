@@ -24,9 +24,9 @@
 }
 .segmented-control > button[data-state="on"],
 .segmented-control > button[data-state="on"]:enabled:hover {
-  color: var(--segment-selected-text, var(--green));
+  color: var(--project-accent, var(--segment-selected-text, var(--green)));
   background: var(--paper);
-  box-shadow: inset 0 0 0 1px var(--green);
+  box-shadow: inset 0 0 0 1px var(--project-accent, var(--green));
 }
 .segmented-control > button:focus-visible { outline-offset: -4px; }
 @media (forced-colors: active) {

@@ -32,7 +32,7 @@ h1, h2, h3, p, ol, ul { margin: 0; }
 b, strong { font-weight: var(--weight-heading); }
 a { color: var(--project-accent, var(--green)); }
 a:hover { text-decoration-thickness: 2px; }
-summary { cursor: pointer; color: var(--green); }
+summary { cursor: pointer; color: var(--project-accent, var(--green)); }
 :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 .navigation-link:focus-visible { outline-offset: -2px; }
 .navigation-label {
@@ -498,7 +498,7 @@ h3 { font-size: .92rem; font-weight: var(--weight-emphasis); }
   text-decoration: none;
 }
 .section-index a:hover { text-decoration: underline; }
-.section-index a[aria-current="location"] { color: var(--green); box-shadow: inset 0 -2px currentColor; }
+.section-index a[aria-current="location"] { color: var(--project-accent, var(--green)); box-shadow: inset 0 -2px currentColor; }
 .index-count { color: var(--muted); font: .76rem/1.4 var(--mono); }
 .panel, .feed-section { min-width: 0; overflow-wrap: anywhere; }
 .panel { border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); padding-inline: 1rem; }
@@ -1062,7 +1062,7 @@ button:disabled { opacity: .57; }
 .queue-status-popup input { flex: none; margin: 0; accent-color: var(--green); }
 .queue-status-popup input:focus-visible { outline: none; }
 .queue-status-popup > button:focus-visible { outline-offset: -2px; }
-.queue-status-popup > button[aria-pressed="true"] { color: var(--green); font-weight: var(--weight-emphasis); }
+.queue-status-popup > button[aria-pressed="true"] { color: var(--project-accent, var(--green)); font-weight: var(--weight-emphasis); }
 @media (pointer: coarse) {
   .queue-status-popup > :is(label, button) { min-block-size: 2.75rem; }
 }
@@ -1306,7 +1306,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
   flex: none;
   width: .36rem;
   height: .36rem;
-  border: solid var(--green);
+  border: solid var(--project-accent, var(--green));
   border-width: 0 1px 1px 0;
   transform: translateY(-.1rem) rotate(45deg);
 }
@@ -1454,7 +1454,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
   cursor: pointer;
 }
 .decision-choices:not(:disabled) label:is(:hover, :has(:checked)) { background: var(--wash); }
-.decision-choices:not(:disabled) label:has(:checked) { border-color: var(--green); }
+.decision-choices:not(:disabled) label:has(:checked) { border-color: var(--project-accent, var(--green)); }
 .decision-choices input[type="radio"] {
   appearance: none;
   font: inherit;
@@ -1469,13 +1469,13 @@ p.ticket-heading-kind { margin: .25rem 0; }
   place-items: center;
   cursor: inherit;
 }
-.decision-choices input[type="radio"]:checked { border-color: var(--green); }
+.decision-choices input[type="radio"]:checked { border-color: var(--project-accent, var(--green)); }
 .decision-choices input[type="radio"]:checked::before {
   content: "";
   inline-size: .6em;
   block-size: .6em;
   border-radius: 50%;
-  background: var(--green);
+  background: var(--project-accent, var(--green));
 }
 .decision-choices input[type="checkbox"] { font: inherit; }
 .decision-choices input[type="checkbox"], .question-multiple-toggle input {
@@ -1727,6 +1727,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
 :root[data-project-color="rust"], [data-accent="rust"] { --project-accent: light-dark(#9e3c16, #ffa382); }
 :root[data-project-color="slate"], [data-accent="slate"] { --project-accent: light-dark(#465569, #bdccdc); }
 :root[data-project-color] { --project-tint: color-mix(in srgb, var(--project-accent) 8%, var(--paper)); }
+:root[data-project-color] input[type="checkbox"] { accent-color: var(--project-accent); }
 :root[data-project-color] :is(.board-section-views, .settings-navigation) [aria-current="page"] {
   color: var(--project-accent);
   background: var(--project-tint);
@@ -1773,7 +1774,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .event-ticket a { font-weight: var(--weight-emphasis); }
 .feedback-park-reason { overflow-wrap: anywhere; }
 .event-disclosure { margin-top: .2rem; }
-.event-disclosure summary::marker { color: var(--green); }
+.event-disclosure summary::marker { color: var(--project-accent, var(--green)); }
 .event-summary { display: -webkit-inline-box; vertical-align: top; max-width: calc(100% - 1.2rem); }
 .event-disclosure[open] + .evidence-links { display: none; }
 .event-body { margin-top: .25rem; }
@@ -2101,8 +2102,8 @@ p.ticket-heading-kind { margin: .25rem 0; }
 }
 .notification-views a:hover { color: var(--ink); }
 .notification-views a[aria-current="page"] {
-  border-color: var(--green);
-  color: var(--green);
+  border-color: currentColor;
+  color: var(--project-accent, var(--green));
 }
 .notification-views span { font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) {
@@ -2563,7 +2564,7 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .knowledge-support :is(h3, h4, ul) { margin-block: 0; }
 .knowledge-selection { color: var(--muted); }
 .knowledge-detail .ticket-activity { margin-block-start: 1rem; }
-.knowledge-browser a[aria-current="page"] { color: var(--green); }
+.knowledge-browser a[aria-current="page"] { color: var(--project-accent, var(--green)); }
 @media (width < 64rem) {
   .knowledge.has-detail .knowledge-browser, .knowledge-selection:not([id]) { display: none; }
 }
