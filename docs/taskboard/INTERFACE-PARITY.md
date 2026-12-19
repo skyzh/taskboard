@@ -868,6 +868,24 @@ Post `project`, `title`, `step`, optional `brief`, `origin` and `origin_ticket` 
 
 An explicit origin ticket key saves an Originated from row in the creation transaction. Omission creates an independent ticket. The `can_create_follow_up` flag reports signed API permission even when the originating ticket is already Done. The web interface keeps the relationship list and graph read-only regardless of write permissions.
 
+### Retry ordinary ticket creation
+
+After the [0025 upgrade](operators/DATABASE-MIGRATIONS.md#ticket-creation-receipts),
+choose a new key before the first attempt. Supply it as `request_key` in
+the signed action or POST, or use the CLI.
+
+```sh
+tasks --shared add 'Verify the report' --project T --step 'Compare the totals' --request-key report-check-42
+```
+
+Use 1–100 letters (A–Z or a–z), digits, hyphens or underscores. If the reply
+is lost, repeat the same fields and key as the same signed creator. The two
+routes share the original ticket key and receipt. Permissions are checked
+again. Reusing a key with different ticket data, including a different project,
+returns a conflict. If the ticket moved, check the original reference before
+continuing. Use a fresh key for each intentional second ticket. Omission
+keeps the original behavior of creating a ticket on every successful request.
+
 ### Manage relationships from signed clients
 
 To create a follow-up, identify the ticket that prompted it. Omit `--origin-ticket` for a direct request. The new ticket stays Ready.

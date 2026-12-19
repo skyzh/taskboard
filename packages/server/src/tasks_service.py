@@ -93,7 +93,7 @@ import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
 import tasks_activity_deletions as activity_deletions
-from taskboard_server import owner_progress, reporting
+from taskboard_server import owner_progress, reporting, ticket_creates
 import tasks_historical_activity as historical_activity
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
@@ -2738,6 +2738,8 @@ def create_app(
             if project is None:
                 return
             require_visible_project(connection, project)
+            if command == "add" and "request_key" in data and not project_writer_in_scope(actor, project):
+                raise RequestError("You do not have permission to create tickets in this project.", 403)
             if command == "add" and (data.get("origin") is not None or actor["kind"] == "agent"):
                 field = next((item for item in ticket_fields.definitions(connection, project)
                               if item["key"] == "origin" and item["kind"] == "choice"), None)
@@ -2956,6 +2958,11 @@ def create_app(
 
             args.can_reassign = can_reassign
         links = one_link(data)
+        if command == "add" and "request_key" in data:
+            key = ask_request_key(data)
+            if not key:
+                raise RequestError("Provide a request key or omit it.")
+            args.create_intent = ticket_creates.Intent.from_request(key, args, data, links)
         retry_decision = prepare_decision_ask(command, actor, args, links, data) if direct_ask else None
         decision_write = direct_ask or fields.get("human_wait")
         previous = ledger.find_task(db(), args.id) if decision_write else None
@@ -5809,7 +5816,7 @@ def create_app(
     @app.post("/api/v1/tasks")
     def create_browser_ticket():
         actor = current_actor(write=True, required=True)
-        data = json_body({"project", "title", "brief", "step", "origin", "origin_ticket"}, writing=True)
+        data = json_body({"project", "title", "brief", "step", "origin", "origin_ticket", "request_key"}, writing=True)
         if not project_writer_in_scope(actor, project_filter(data, use_default=True)):
             raise RequestError("You do not have permission to create tickets in this project.", 403)
         return create_owned_ticket(actor, data)

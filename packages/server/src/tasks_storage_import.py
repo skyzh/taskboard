@@ -6,7 +6,7 @@ import sqlite3
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import (
-    REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, SQLITE_RELEASE_LOOKUP,
+    REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
@@ -30,7 +30,7 @@ from tasks_storage import Postgres, SCHEMA_REVISION_TABLE
 # Parents precede their dependents. Operator and ledger settings are data too.
 TABLES = (
     "projects", "project_ring1", "project_ring1_members", "project_dri_removals", "board_settings", "tasks",
-    "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
+    "ticket_create_receipts", "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
     "decision_answer_tracking", "decision_answer_corrections",
     "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources", "github_release_watches",
     "task_references", "task_relationships", "task_link_exclusions", "task_watches", "goal_watches", "assignee_watches",
@@ -129,10 +129,12 @@ def import_snapshot(path, dsn):
         release_index = source.execute(
             "SELECT sql FROM sqlite_schema WHERE type='index' AND name='release_tasks_by_task' COLLATE NOCASE"
         ).fetchone()
-        if release_index or (receipt and receipt[0] in (RELEASE_LOOKUP, REQUEST_TAGS)):
+        if release_index or (receipt and receipt[0] in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES)):
             if not release_index or " ".join(release_index[0].split()) != SQLITE_RELEASE_LOOKUP:
                 raise ValueError("Missing or invalid release_tasks_by_task index in snapshot.")
-        if receipt and receipt[0] == REQUEST_TAGS:
+        if receipt and receipt[0] == TICKET_CREATES and "ticket_create_receipts" not in tables:
+            raise ValueError("Missing ticket_create_receipts. Restore a verified backup before import.")
+        if receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES):
             for table in ("attention_requests", "attention_fyi_revisions"):
                 columns = source.execute(f"PRAGMA table_info({table})")
                 if not any(row[1:5] == ("tags", "TEXT", 1, "'[]'") for row in columns):
