@@ -5928,6 +5928,28 @@ test('grouped Goals wait for reporting lines before deciding list and detail ava
   }
 })
 
+test('compact Needs you matches the manager and direct reports by key across visible projects', () => {
+  const manager = { project: 'T', key: 'sam', kind: 'human', profile: { name: 'Sam' } }
+  const agent = { project: 'T', key: 'avery', kind: 'team_dri', reports_to: 'sam' }
+  const lines = [manager, agent, { ...manager, key: 'other' }, { ...manager, project: 'LAB' },
+    { ...agent, project: 'LAB' }]
+  const items = [['T', 'sam'], ['T', 'avery'], ['T', 'other'], ['LAB', 'sam'], ['LAB', 'avery']]
+    .map(([project, requester], i) => ({
+      id: 'request:' + i, kind: 'request', title: project + ' from ' + requester,
+      ticket: project + '-' + (i + 1), requester, asked_at: '2026-12-16T01:00:00Z',
+    }))
+  fixture.resources = { '/reporting-lines?scope=all': { data: { items: lines } } }
+  fixture.state = [null, { agent: 'group:reports:sam', limit: 10 }, true]
+  try {
+    const markup = renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } } }))
+    assert.match(markup, /Needs you · 4.*T from sam.*T from avery.*LAB from sam.*LAB from avery/)
+    assert.doesNotMatch(markup, /T from other/)
+  } finally {
+    fixture.state = []
+    fixture.resources = {}
+  }
+})
+
 test('Needs you counts tagged requests independently on one ticket and keeps the choices on no match', () => {
   const items = [
     { id: 'decision:1', kind: 'decision', title: 'Read the proposal', tags: ['size:l'] },

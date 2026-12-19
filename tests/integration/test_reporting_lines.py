@@ -88,6 +88,23 @@ class ReportingLinesTest(service.BackendTestCase):
         self.change(self.agent, None)
         self.assertEqual(self.call(self.person, url, query_string=query).json["items"], [])
 
+    def test_reports_group_includes_visible_manager_and_agent_work_once(self):
+        self.change(self.agent, self.parent)
+        for project in ("T", "LAB", "PRIVATE"):
+            for label, owner in (("manager", self.parent), ("agent", self.agent)):
+                self.board.seed_ticket(f"{project} {label}", project=project, dri=owner, step="Review.")
+        self.board.seed_ticket("Unrelated", project="T", dri=self.other, step="Review.")
+
+        def titles(client, **scope):
+            query = {**scope, "dri_group": "reports:" + self.parent}
+            rows = self.call(client, "/api/v1/tasks", query_string=query).json["items"]
+            return [row["title"] for row in rows]
+
+        public = ["T manager", "T agent", "LAB manager", "LAB agent"]
+        self.assertCountEqual(titles(self.portal, project="T"), public[:2])
+        self.assertCountEqual(titles(self.portal, scope="all"), public)
+        self.assertCountEqual(titles(self.person, scope="all"), [*public, "PRIVATE manager", "PRIVATE agent"])
+
     def test_visibility_and_local_membership(self):
         self.change(self.agent, self.editor_key)
         self.change(self.local, self.parent)
@@ -245,7 +262,7 @@ class ReportingLinesTest(service.BackendTestCase):
         self.assertEqual([r["task_key"] for r in filtered["outcomes"]["items"]],
                          [decision, *reversed(matches[-9:])])
         self.assertEqual([r["task_key"] for r in history(self.portal, group)["outcomes"]["items"]],
-                         list(reversed(matches[-10:])))
+                         [decision, *reversed(matches[-9:])])
         self.assertEqual(history(self.portal, self.agent, project="LAB")["outcomes"]["items"], [])
         self.assertEqual(history(self.portal, "group:reports:absent")["outcomes"]["items"], [])
         self.assertEqual(history(self.writer, self.agent)["outcomes"]["items"][0]["task_key"], private)

@@ -32,9 +32,13 @@ export function matchesDri(value, lines, key, project) {
   if (!value) return true
   const group = groupValue(value)
   if (!group) return value === key
-  return Boolean(lines?.some(line => line.key === key &&
-    (Array.isArray(project) ? project.includes(line.project) : line.project === project) &&
-    (group === 'team' ? line.kind === 'team_dri' : line.reports_to && group === 'reports:' + line.reports_to)))
+  return Boolean(lines?.some(line => {
+    if (line.key !== key) return false
+    if (Array.isArray(project) ? !project.includes(line.project) : line.project !== project) return false
+    if (group === 'team') return line.kind === 'team_dri'
+    const manager = line.kind === 'human' ? line.key : line.reports_to
+    return manager && group === 'reports:' + manager
+  }))
 }
 
 export function groupAvatars(lines = []) {

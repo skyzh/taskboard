@@ -8,12 +8,17 @@ const lines = [
   { project: 'T', key: 'local', kind: 'local_dri', reports_to: 'avery' },
   { project: 'LAB', key: 'avery', kind: 'team_dri' },
 ]
-test('direct reports stay project-specific and exclude the parent and nested reports', () => {
+test('Reports to includes the selected human and direct reports within the visible scope', () => {
   const selection = 'group:reports:sam'
   assert.ok(matchesDri(selection, lines, 'avery', 'T'))
   assert.ok(matchesDri(selection, lines, 'avery', ['T', 'LAB']))
   assert.ok(!matchesDri(selection, lines, 'avery', 'LAB'))
-  assert.ok(!matchesDri(selection, lines, 'sam', 'T'))
+  assert.ok(matchesDri(selection, lines, 'sam', 'T'))
+  assert.ok(matchesDri(selection, lines, 'sam', ['T', 'LAB']))
+  assert.ok(!matchesDri(selection, lines, 'sam', 'LAB'))
+  assert.ok(!matchesDri(selection, undefined, 'sam', 'T'))
+  assert.ok(!matchesDri('group:team', lines, 'sam', 'T'))
+  assert.ok(!matchesDri('group:reports:avery', lines, 'avery', 'T'))
   assert.ok(!matchesDri(selection, lines, 'local', 'T'))
   assert.ok(!matchesDri('group:team', lines, 'local', 'T'))
   assert.ok(matchesDri('group:team', lines, 'avery', 'LAB'))
