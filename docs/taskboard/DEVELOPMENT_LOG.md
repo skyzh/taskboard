@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 19, 18:00–24:00 UTC · Verification checklists.** When upgrading, refresh the [Deep Work skill](../../skills/taskboard-deep-work/SKILL.md#keep-the-work-in-taskboard) for agents that use it. Check that the next implementation ticket lists the owner’s tests and rollout checks, with evidence in Activity. Keep independent reviews and operator handoffs linked. No changes to saved settings, Goal schedules or API clients are required.
+
 - **December 19, 18:00–24:00 UTC · Reports navigation.** After upgrading the web app, old Highlights links open Team in the same scope. Stored layouts and browser preferences remain intact. To add project-specific content, [apply and test a downstream Reports patch](EXTENDING-REPORTS.md).
 
 - **December 16, 06:00–12:00 UTC · Wait evidence.** Upgrade the server and CLI before [enabling ticket evidence](ADVANCED-SETTINGS.md#agent-wait-evidence). Check the blocking ticket’s current event and explain which action depends on its result. Existing reviewed triggers keep their own proof.
