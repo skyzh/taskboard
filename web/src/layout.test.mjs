@@ -202,6 +202,30 @@ test('Reports keeps one Project control and stacks task jumps after the report t
   }
 })
 
+test('Agent detail keeps the Reports tabs and scoped work jumps in one navigation row', () => {
+  for (const kind of ['portal', 'human']) {
+    const readResource = path => {
+      if (path === '/session') return { data: { actor: { kind, name: 'Sam', id: 'sam' } } }
+      if (path === '/projects') return { data: { items: [{ prefix: 'T' }, { prefix: 'D' }] } }
+      if (path?.startsWith('/assignee?')) return { data: {
+        profile: { kind: 'agent', name: 'Avery' }, projects: ['T', 'D'], pending_reports: [],
+        task_counts: { in_progress: 2, ready: 0, waiting: 0, parked: 0, human_review: 0, done: 3, closed: 0 },
+      } }
+      return {}
+    }
+    for (const scope of ['project=T', 'scope=all']) {
+      const html = render(`#dri=Avery&section=waiting-title&${scope}`, { readResource })
+      const row = html.match(/<div class="report-navigation" data-inline="true">(<nav .*?<\/nav>)(<nav .*?<\/nav>)<\/div>/)
+      assert.ok(row, kind + ' ' + scope)
+      assert.match(row[1], /aria-label="Reports views".*aria-current="page"/)
+      assert.match(row[2], /aria-label="Avery’s work sections"/)
+      assert.ok(row[2].includes(`href="#dri=Avery&amp;section=waiting-title&amp;${scope}"`))
+      assert.doesNotMatch(row[2], /section=ready-title/)
+      assert.equal(html.match(/class="section-index"/g)?.length, 1)
+    }
+  }
+})
+
 test('Needs you appears on Reports including Tasks and stays off the board and ticket detail', () => {
   const reads = []
   const signed = {

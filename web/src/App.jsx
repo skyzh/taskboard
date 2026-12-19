@@ -211,7 +211,7 @@ function useFragment(preview) {
 
 const legacySections = [...teamTicketSections, { id: 'outcomes-title', title: 'Outcomes' }]
 
-function ReportNavigation({ sections, picker, children, onMount }) {
+function ReportNavigation({ sections, inline, picker, children, onMount }) {
   const navigation = useRef(null)
   const hasPicker = Boolean(picker)
   useLayoutEffect(() => {
@@ -249,9 +249,9 @@ function ReportNavigation({ sections, picker, children, onMount }) {
       onMount(null)
       style.removeProperty('--report-navigation-height')
     }
-  }, [hasPicker, sections, onMount])
+  }, [hasPicker, sections, inline, onMount])
 
-  return <div className="report-navigation" ref={navigation}>
+  return <div className="report-navigation" data-inline={inline || undefined} ref={navigation}>
     {picker}
     {children}
   </div>
@@ -917,6 +917,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     current={activeTab} child={activeChild} reportsHref={reportsHref} projectScope={navigationScope}
     project={project} defaultProject={defaultProject} sharedProjectViewsAvailable={sharedProjectViewsAvailable}
     goalsAvailable={goalsAvailable} />
+  const agentNavigation = showAssigneeSections && assignee.profile?.kind === 'agent'
+  const assigneeIndex = showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
+    label={`${profileName(owner, assignee.profile)}’s work sections`} revealActive={agentNavigation}
+    hrefFor={id => ownerHref(owner, id, allProjectRead ? 'all' : projectRead)} />
   if (needsMemberSignIn) {
     return <>
       <main aria-label="Taskboard content">
@@ -960,9 +964,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
         {demoTour.panel}
         {preview && showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
           scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
-        {showAssigneeSections && <SectionIndex key={`${scope || project}:${owner}`} sections={assigneeSections}
-          label={`${profileName(owner, assignee.profile)}’s work sections`}
-          hrefFor={id => ownerHref(owner, id, allProjectRead ? 'all' : projectRead)} />}
+        {!agentNavigation && assigneeIndex}
         {tourStep && <BoardTour step={tourStep} index={tourIndex} total={tour.length}
           onMove={index => writeFilterFragment(tour[index].route, false)} onClose={closeTour} />}
       </header>
@@ -978,12 +980,14 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           </section> : scopePending ? <ResourceStatus
             resource={lookupPending ? projectLookup : sessionResource.pending ? sessionResource : projectList}
             label={lookupPending ? 'project' : 'projects'} /> : <>
-          {!preview && activeTab === 'reports' && !detailView ? <>
+          {(!preview || agentNavigation) && activeTab === 'reports' && !detailView ? <>
             {scopeBar && <div className="report-project-slot" ref={scopeSlot}>
               {!promoted && scopeBar}
             </div>}
-            <ReportNavigation onMount={setReportNav} sections={showTeamSections} picker={!phone && promoted && scopeBar}>
+            <ReportNavigation onMount={setReportNav} sections={showTeamSections} inline={agentNavigation}
+              picker={!phone && promoted && scopeBar}>
               {sectionViews}
+              {agentNavigation && assigneeIndex}
               {showTeamSections && <TeamSectionIndex key={teamOverviewScope} counts={overview.data?.counts}
                 scope={navigationScope} headingsReady={!scopePending && !projectsPending} />}
             </ReportNavigation>
