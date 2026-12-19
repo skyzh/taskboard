@@ -229,6 +229,14 @@ function ReportNavigation({ sections, inline, picker, children, onMount }) {
       // Decide before changing layout. Keep the expanded footprint in the
       // document, but reserve only the visible sticky height for anchor jumps.
       const pinned = shouldPin()
+      // Inline agent tabs already occupy one row. Unpinning the promoted
+      // picker for a layout read can move the browser's scroll anchor.
+      if (inline) {
+        row.style.removeProperty('--report-reserve')
+        row.toggleAttribute('data-pinned', pinned)
+        style.setProperty('--report-navigation-height', `${row.getBoundingClientRect().height}px`)
+        return
+      }
       row.removeAttribute('data-pinned')
       row.style.removeProperty('--report-reserve')
       const expanded = row.getBoundingClientRect().height

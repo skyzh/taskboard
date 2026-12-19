@@ -137,6 +137,33 @@ async function checkPickerFocus(page, base) {
   }
 }
 
+async function checkAgentJump(page, base) {
+  // checkPickerFocus registered two projects. Start above the sticky threshold.
+  await page.setViewportSize({ width: 1366, height: 800 })
+  await page.route(url => url.pathname.endsWith('/api/v1/assignee'), route => route.fulfill({ json: {
+    profile: { kind: 'agent', name: 'Avery' }, projects: ['T', 'D'], pending_reports: [],
+    task_counts: { in_progress: 16, ready: 0, waiting: 16, parked: 0, human_review: 0, done: 0, closed: 0 },
+  } }))
+  await page.route(url => url.pathname.endsWith('/api/v1/tasks'), route => {
+    const state = new URL(route.request().url()).searchParams.get('state')
+    const items = Array.from({ length: 16 }, (_, i) => {
+      const id = i + (state === 'waiting' ? 17 : 1)
+      return { id, key: 'T-' + id, title: 'Sample ' + id, state, dri: 'Avery', project: 'T' }
+    })
+    return route.fulfill({ json: { items, next_cursor: null } })
+  })
+  await page.goto(base + '?agent=1#dri=Avery&project=T')
+  await page.getByText(/Sample 32$/).first().waitFor({ state: 'attached' })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.locator('.report-project-slot .project-switcher').waitFor()
+  const waiting = page.locator('.section-index a[href$="#waiting-title"]')
+  await waiting.click()
+  await page.locator('.report-navigation .project-switcher').waitFor()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await waiting.getAttribute('aria-current'), 'location')
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'waiting-title')
+}
+
 async function checkReportColumns(page, sidebar, layout) {
   const panel = page.locator(sidebar)
   await panel.getByRole('link').first().waitFor({ timeout: 5000 })
@@ -240,6 +267,7 @@ for (const engine of [chromium, webkit]) {
           await checkTimelineTimes(page, url, layout)
           await checkPickerFocus(page, url)
           await checkWatchingOrder(page, url)
+          if (layout === 'desktop') await checkAgentJump(page, url)
         }
       } finally {
         await page.close()
