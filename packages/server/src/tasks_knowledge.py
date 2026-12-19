@@ -186,12 +186,14 @@ def exact_stage(db, entry, staged_event):
     """, (entry, staged_event)).fetchone()
 
 
+CONTENT_EVENT = "(action = 'add' OR (action = 'log' AND json_extract(context, '$.audit.action') = 'edit-task-details'))"
+
+
 def entry_revision(db, entry):
     # State events omit content edits. Using their Activity IDs also detects a
     # brief that changed and then returned to the same text.
-    revision = db.execute("""
-        SELECT id FROM events WHERE task_id = ?
-          AND (action = 'add' OR (action = 'log' AND json_extract(context, '$.audit.action') = 'edit-task-details'))
+    revision = db.execute(f"""
+        SELECT id FROM events WHERE task_id = ? AND {CONTENT_EVENT}
         ORDER BY id DESC LIMIT 1
     """, (entry["id"],)).fetchone()
     return revision[0] if revision is not None else entry["event_id"]

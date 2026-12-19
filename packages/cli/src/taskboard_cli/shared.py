@@ -46,7 +46,7 @@ ADVANCES = {
     "assign-human", "redirect-decision", "withdraw-decision",
 }
 READS = {"highlights", "context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
-         "search", "search-results", "search-result", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
+         "search", "search-results", "search-result", "pull-brain", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
          "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
          "project-extension-health", "reporting-lines", "reports-summary", "dependency-edges", "project-resources", "resource-history",
@@ -1697,6 +1697,10 @@ def run_shared_action(board, args, context, *, local_dri=None):
             guidance = f'Save your role goal with `./tasks --shared save-goal standing "<summary>"{flag}`. {guidance}'
         key = "goals-existing" if standing else "goals-missing"
         return with_guidance("\n".join(lines) or "No goals set.", prompts.get(key, guidance))
+    if command == "pull-brain":
+        from .brain import pull
+
+        return pull(board, url, Path(args.directory), projects.prefix(args.project) if args.project else None)
     if command == "knowledge-areas":
         result = board.invoke(command, {"project": projects.prefix(args.project)} if args.project else {})
         lines = []
