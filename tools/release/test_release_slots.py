@@ -645,6 +645,75 @@ class ReleaseSlotsTest(unittest.TestCase):
             "launch", FileNotFoundError("fixture-private-path"), {"reason": "execution_error"},
         )
 
+    def test_development_preselection_failure_preserves_serving_slot(self):
+        self.slots.development_fix_forward = True
+        self.unhealthy_slot = CANDIDATE_PORT
+        self.assertEqual(self.release()["status"], "rejected")
+        self.assertEqual((self.slots.selected(), self.layout.current.resolve()), (PRIOR_PORT, self.previous))
+        with self.assertRaises(ValueError):
+            ReleaseSlots(dict(self.settings, development_fix_forward="false"), self.layout.database)
+
+    def test_development_interruption_between_selector_and_link(self):
+        self.slots.development_fix_forward = True
+        with patch("release_plan.switch_current", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.release()
+        self.assertEqual((self.slots.selected(), self.layout.current.resolve()), (CANDIDATE_PORT, self.previous))
+        self.slots.development_fix_forward = False
+        with self.assertRaisesRegex(ValueError, "fix-forward"):
+            self.release()
+        self.slots.development_fix_forward = True
+        result = self.release(lambda digest: False)
+        self.assertEqual((result["status"], result["active"]), ("fix_forward", self.digest))
+        self.assertEqual((self.slots.selected(), self.layout.current.resolve()), (CANDIDATE_PORT, self.candidate))
+
+    def test_development_failed_mount_then_checked_correction_keeps_writes(self):
+        self.slots.development_fix_forward = True
+        root = self.journal.parent
+        config = {"queue": str(root / "queue"), "queue_ticket": "T-1149"}
+
+        def submit(commit, artifact, digest, base, probe):
+            self.journal = checked_main_receipt(config, commit).with_suffix(".activation")
+            archive = root / commit
+            stage_transfer(artifact, digest, archive)
+            checks = [{"schema_version": 1, "status": "pass", "manifest_sha256": digest,
+                       "checks": [{"status": "pass"}]}]
+            with archive.open("rb") as source:
+                return receive_checked_main(config, self.layout, commit, digest, base, source,
+                                            Mock(return_value=checks), self.fail, probe, slots=self.slots)
+
+        def fail_mount(digest):
+            self.assertEqual(digest, self.digest)
+            with closing(sqlite3.connect(self.layout.database)) as db, db:
+                db.execute("INSERT INTO changes VALUES ('During service')")
+            return False
+
+        result = submit("a" * 40, self.artifact, self.digest, self.base, fail_mount)
+        self.assertEqual((result["status"], result["active"]), ("fix_forward", self.digest))
+        self.assertEqual((self.slots.selected(), self.layout.current.resolve()), (CANDIDATE_PORT, self.candidate))
+        with closing(sqlite3.connect(self.layout.backups / result["backup"])) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone(), (1,))
+        repair = root / "repair"
+        fixed = self.make_artifact(repair, "corrected")
+
+        def run(command, **options):
+            if command[:3] == ["systemctl", "--user", "stop"]:
+                self.assertEqual(command[3], self.units[PRIOR_PORT])
+                self.processes.pop(command[3])
+                return CompletedProcess(command, 0, stdout="")
+            if command[0] == "systemd-run":
+                self.assertEqual(self.slots.selected(), CANDIDATE_PORT)
+                self.assertIn(f"--property=WorkingDirectory={self.layout.releases / fixed}", command)
+                self.processes[self.units[PRIOR_PORT]] = self.layout.releases / fixed
+                return CompletedProcess(command, 0, stdout="")
+            return self.systemd(command, **options)
+
+        self.slots.run = run
+        result = submit("b" * 40, repair, fixed, self.digest, self.smoke)
+        self.assertEqual((result["status"], result["active"]), ("released", fixed))
+        self.assertEqual((self.slots.selected(), self.layout.current.resolve()), (PRIOR_PORT, self.layout.releases / fixed))
+        with closing(sqlite3.connect(self.layout.database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone(), (2,))
+
     def test_incompatible_ledger_pair_keeps_candidate_stopped(self):
         self.pair_check.side_effect = ValueError("The prior release cannot read the upgraded fixture ledger.")
         result = self.release()

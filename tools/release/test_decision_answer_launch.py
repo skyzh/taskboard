@@ -282,6 +282,18 @@ class DecisionAnswerLaunchTest(unittest.TestCase):
         self.assertNotIn(FLAG, launched.call_args.args[2])
         connection.sendall.assert_called_once_with(INVOCATION.encode() + b"\n")
 
+    def test_development_interruption_keeps_selected_process_without_rearming(self):
+        fixture = self.fixture
+        fixture.slots.development_fix_forward = True
+        with self.authenticate_peer(), self.assertRaises(KeyboardInterrupt):
+            fixture.release(Mock(side_effect=KeyboardInterrupt))
+        fixture.slots.decision_answer = None
+        result = fixture.release()
+        self.assertEqual((result["status"], result["active"]), ("fix_forward", fixture.digest))
+        self.assertEqual(result["decision_answer_launch"]["status"], "interrupted")
+        self.assertEqual((fixture.slots.selected(), fixture.layout.current.resolve()), (CANDIDATE, fixture.candidate))
+        self.assertFalse(self.stopped)
+
     def test_attended_recovery_rolls_back_healthy_selected_candidate_after_interruption(self):
         def interrupt(digest):
             self.assertEqual(digest, self.fixture.digest)

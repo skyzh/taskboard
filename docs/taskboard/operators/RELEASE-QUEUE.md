@@ -27,7 +27,7 @@ The operator can export the import JSON from a saved runner outcome with `publis
 ```
 
 - A batch uses a stable `release_id` and exact full candidate digest. Send one canonical `T-` ticket per receipt and reuse the same batch ID for all affected tickets.
-- Each stage is `queued`, `running`, `released`, `rejected`, `rolled_back`, or `rollback_failed`. A released receipt requires the exact candidate as `active`. A rolled-back receipt identifies the restored digest. Use JSON `null` for an active digest that is unknown or absent.
+- Each stage is `fix_forward`, `queued`, `running`, `released`, `rejected`, `rolled_back`, or `rollback_failed`. A development `fix_forward` receipt identifies the selected candidate as active without assigning a successful release number. A released receipt requires the exact candidate as `active`. A rolled-back receipt identifies the restored digest. Use JSON `null` for an active digest that is unknown or absent.
 - Include the runner's original UTC time. An optional `receipt_url` must be an HTTPS link intended for the board audience. Every ticket in the same batch carries the same timestamp, active digest and evidence URL for the same stage.
 - Reimporting the same receipt is safe. Use a new release ID for each retry or different candidate. An earlier stage can be imported after its outcome and will preserve the recorded outcome.
 - The importer assigns one stable number when it first records a successful activation. Rejections and rollbacks have no new number. Tickets retain their previous successful release number while waiting for a later attempt.

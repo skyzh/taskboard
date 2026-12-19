@@ -152,7 +152,7 @@ def attended_activation(journal):
 
 def incomplete_attended_recovery(outcome):
     status = outcome.get("status")
-    if status == "released":
+    if status in {"released", "fix_forward"}:
         expected_active = outcome.get("candidate")
     elif status in {"rejected", "rolled_back"}:
         expected_active = outcome.get("base")
@@ -294,7 +294,8 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
             if incomplete_attended_recovery(result) and attended_activation(journal):
                 output = receipt.with_name(f"{receipt.stem}.attended-failure-{uuid4().hex}.json")
             write_json(output, result)
-            if installed is not None and result["status"] == "released":
+            if installed is not None and (result["status"] == "released" or (
+                    result["status"] == "fix_forward" and installed.verified)):
                 installed.finish()
             return result
 

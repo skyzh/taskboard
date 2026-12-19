@@ -166,6 +166,8 @@ def select(config, source, target, plan_path, config_path):
     require_operator(config)
     layout = deployment_layout(config)
     slots = ReleaseSlots(config["slots"], layout.database)
+    if slots.development_fix_forward:
+        raise ValueError("Deploy a checked correction on the development server.")
     if {source.port, target.port} != set(slots.units):
         raise ValueError("Use the configured pair of ports.")
     records = Path(config["ci_state"]) / "hosted-deployments"

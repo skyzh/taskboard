@@ -122,6 +122,11 @@ class FallbackTest(TestCase):
         self.assertEqual(self.layout.current.resolve(), self.source)
         self.assertEqual(release_info(self.source)["commit"], "b" * 40)
 
+    def test_development_refuses_fallback_before_switch(self):
+        self.case.slots.development_fix_forward = True
+        self.invoke("refused")
+        self.unchanged()
+
     def test_retains_signed_watch_and_write_during_selection(self):
         board = self.board
         from tasks_extensions import configuration

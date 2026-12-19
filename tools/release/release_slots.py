@@ -41,6 +41,9 @@ def read_process_environment(pid):
 class ReleaseSlots:
     def __init__(self, settings, ledger, *, run=subprocess.run, pause=time.sleep, decision_answer=None,
                  report=None, claim_records=None):
+        self.development_fix_forward = settings.get("development_fix_forward", False)
+        if type(self.development_fix_forward) is not bool:
+            raise ValueError("Set development_fix_forward to a boolean.")
         self.selector = Path(settings["selector"])
         self.environment = Path(settings["environment_file"])
         self.admission = Path(settings["admission_file"])

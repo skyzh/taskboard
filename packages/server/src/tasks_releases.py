@@ -12,7 +12,7 @@ from tasks_release_changelog import normalize_changelog
 
 
 ACTIVE_STATES = ("queued", "running")
-FINAL_STATES = ("released", "rejected", "rolled_back", "rollback_failed")
+FINAL_STATES = ("fix_forward", "released", "rejected", "rolled_back", "rollback_failed")
 DEFAULT_QUEUE_TICKET = "T-78"
 SCHEMA = (
     """
@@ -87,6 +87,8 @@ def normalize_receipt(data):
             raise ValueError("Use full SHA-256 release digests.")
     if status not in (*ACTIVE_STATES, *FINAL_STATES):
         raise ValueError("Use a supported release status.")
+    if status == "fix_forward" and active != candidate:
+        raise ValueError("A development repair must identify the selected candidate.")
     if status == "released" and active != candidate:
         raise ValueError("A successful release must activate the exact candidate.")
     if status == "rolled_back" and active in (None, candidate):
@@ -242,7 +244,7 @@ def active_release(db):
                CASE WHEN outcome.status <> 'rollback_failed' THEN outcome.active END AS active
         FROM release_events AS outcome
         JOIN release_batches ON release_batches.id = outcome.batch_id
-        WHERE outcome.status IN ('released', 'rolled_back', 'rollback_failed')
+        WHERE outcome.status IN ('released', 'fix_forward', 'rolled_back', 'rollback_failed')
         ORDER BY outcome.at DESC, release_batches.id DESC
         LIMIT 1
         """

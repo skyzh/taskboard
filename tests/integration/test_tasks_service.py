@@ -14519,12 +14519,14 @@ class TasksServiceTest(BackendTestCase):
         import_receipt("uncertain", "rollback_failed", 21, active=planned)
         self.assertEqual((rollout()["active"], rollout()["release_id"], rollout()["status"]),
                          (None, "uncertain", "rollback_failed"))
-        import_receipt("recovered", "released", 22, candidate=later, active=later)
+        import_receipt("repair", "fix_forward", 22, active=planned)
+        self.assertEqual((rollout()["active"], rollout()["status"]), (planned, "fix_forward"))
+        import_receipt("recovered", "released", 23, candidate=later, active=later)
         self.assertEqual((rollout()["active"], rollout()["release_id"]), (later, "recovered"))
 
         batches = self.call(viewer, "/api/v1/deploy-queue").json["items"]
         self.assertEqual({row["status"] for row in batches},
-                         {"running", "rejected", "rolled_back", "rollback_failed", "released"})
+                         {"running", "rejected", "rolled_back", "rollback_failed", "fix_forward", "released"})
         self.assertTrue(all(batch["tickets"][0]["key"] == "T-1" for batch in batches))
         self.assertEqual(self.action(avery, "task-activity", query_string={"id": "T-2"})["items"], history)
         activity = self.call(sam, f"/api/v1/activity/{history[-1]['id']}").json
