@@ -380,7 +380,7 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
     else:
         raise ReleaseRejected("This commit has a saved release without hosted build metadata.")
 
-    if outcome["status"] == "released":
+    if outcome["status"] in {"released", "fix_forward"}:
         save_running_release(layout, evidence, outcome)
     return {**outcome, "evidence": evidence}
 

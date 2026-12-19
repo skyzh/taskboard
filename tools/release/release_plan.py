@@ -254,6 +254,14 @@ def restart_candidate(restart, journal, marker):
         write_json(journal, marker)
 
 
+def forward_failure(layout, candidate, result, failure):
+    # The portal follows the selector. Align the local pointer for the next checked build.
+    if layout.current.resolve() != candidate:
+        verify_manifest(candidate, candidate.name)
+        switch_current(layout.current, candidate)
+    return {**result, "active": candidate.name, "status": "fix_forward", **failure}
+
+
 def recover_activation(layout, entry, journal, active, restart, healthy, slots):
     marker = json.loads(journal.read_text(encoding="utf-8"))
     digest, base = entry["candidate"], entry["base"]
@@ -280,7 +288,19 @@ def recover_activation(layout, entry, journal, active, restart, healthy, slots):
         selected = slots.selected()
         if prior_port == candidate_port or selected not in (prior_port, candidate_port):
             raise ValueError("Reconcile the journal with the active Taskboard port selector.")
+        if marker.get("development_fix_forward") and not slots.development_fix_forward:
+            raise ValueError("Recover this development activation with fix-forward enabled.")
+        forward = slots.development_fix_forward and selected == candidate_port
+        candidate = layout.releases / digest
+        if forward:
+            verify_manifest(candidate, digest)
         if decision_event := attended_event(marker):
+            if forward:
+                launch = "report_launch" if "report_launch" in marker else "decision_answer_launch"
+                return forward_failure(layout, candidate, result, {
+                    "reason_code": "activation_interrupted",
+                    launch: {"decision_event": decision_event, "status": "interrupted"},
+                })
             restored, rollback_failure = rollback(
                 layout, previous, base, restart, healthy, slots=slots, prior_port=prior_port, recovering=True,
             )
@@ -299,14 +319,18 @@ def recover_activation(layout, entry, journal, active, restart, healthy, slots):
         try:
             if selected != candidate_port:
                 raise RuntimeError("The port selector returned to the prior release during activation.")
-            candidate = layout.releases / digest
-            verify_manifest(candidate, digest)
+            if not forward:
+                verify_manifest(candidate, digest)
             slots.verify(candidate_port, candidate)
             if active != candidate:
                 switch_current(layout.current, candidate)
             if not healthy(digest):
                 raise RuntimeError("The candidate did not pass health checks.")
         except Exception as error:
+            if forward:
+                return forward_failure(layout, candidate, result, {
+                    "reason_code": "activation_interrupted", **failed_check(error),
+                })
             restored, rollback_failure = rollback(
                 layout, previous, base, restart, healthy, slots=slots, prior_port=prior_port, recovering=True,
             )
@@ -372,6 +396,8 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
                   "backup": backup.name, "execution": entry["execution"], "restarted": False}
         if planned_ports is not None:
             marker["slots"] = planned_ports
+            if slots.development_fix_forward:
+                marker["development_fix_forward"] = True
             if slots.grant is not None:
                 marker[slots.launch_key] = slots.grant.decision_event
         write_json(journal, marker)
@@ -402,6 +428,13 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
         if marker and attended_event(marker):
             slots.verify_initial_process(candidate_port, directory)
     except Exception as failure:
+        if slots is not None and slots.development_fix_forward:
+            result = {"ticket": entry["ticket"], "candidate": digest, "backup": backup.name,
+                      **attended_launch_result(slots)}
+            if slots.selected() == candidate_port:
+                return forward_failure(layout, directory, result, failed_check(failure))
+            return {**result, "active": entry["base"], "status": "rejected", **failed_check(failure),
+                    **discard_attended_candidate(slots, candidate_port, directory, marker)}
         restored, rollback_failure = rollback(
             layout, previous, entry["base"], restart, healthy, slots=slots, prior_port=prior_port,
         )

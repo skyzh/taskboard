@@ -2601,7 +2601,7 @@ class BoardQueries:
             FROM release_events
             JOIN release_batches ON release_batches.id = release_events.batch_id
             WHERE receipt_url IN ({marks})
-            AND status IN ('released', 'rolled_back', 'rollback_failed', 'rejected')
+            AND status IN ('released', 'fix_forward', 'rolled_back', 'rollback_failed', 'rejected')
             """,
             tuple(receipt_ids),
         ):

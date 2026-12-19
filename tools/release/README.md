@@ -1,5 +1,32 @@
 # Continuous checks and release queue
 
+## Development server recovery
+
+Only on the development server, set `slots.development_fix_forward` to JSON
+`true` in the private two-slot operator configuration. Before enabling any
+timer, verify that both the installed operator and the checked update contain
+this policy. Keep the timer stopped during installation and reconciliation.
+Other environments retain their existing recovery procedure. The rollback
+and explicit fallback procedures below do not apply to this server.
+
+Keep the checks, backups, ledger compatibility and admission controls.
+Reject a failed candidate before changing the port selector. Once selected,
+keep that slot serving. A `fix_forward` receipt identifies the selected
+digest and a failed check, without declaring success. Inspect the failed
+check, selector, release pin, process, current link and mounted health.
+Isolate unsafe writes at the affected writer while keeping reads available.
+Preserve committed data, backup, worker state, journals and any consumed
+one-use grant. Never rearm a grant or restore the previous application.
+
+For an interruption, recover the original job with the same settings.
+Reconcile a partial operator or unit installation under the release lock
+before the next update. Keep unverified installation journals for inspection.
+Use a new checked main revision based on the selected release for the fix.
+Verify its manifest, both pointers, mounted health, writes and worker status
+before reporting recovery. A failed check alone grants no rollout authority.
+
+## Local checks
+
 The local CI runner checks immutable Git revisions. It archives tracked source to a scratch directory, installs the checkout's locked web dependencies from cache, and runs the Python and Node checks. The Python suite starts after the web build because some service tests mount the built app. The artifact includes tracked source and freshly built assets. The runner saves receipts and logs outside Git.
 
 The archived `web/package.json` pins pnpm and `web/pnpm-lock.yaml` locks the dependency tree. The runner executes that exact pnpm package with the npm bundled with Node, and installs with `--frozen-lockfile`. For an archived npm release, the runner uses its `web/package-lock.json` with `npm ci`. The candidate and predecessor select their tools independently.

@@ -85,6 +85,7 @@ const workMarks = {
   'merge-review': ['Local merge reviewed', FileCheck],
   'local-merge': ['Merged locally', GitMerge],
   'release-released': ['Deployed', Rocket],
+  'release-fix_forward': ['Deployment needs repair', TriangleAlert],
   'release-rolled_back': ['Deployment rolled back', Undo2],
   'release-rollback_failed': ['Deployment rollback failed', TriangleAlert],
   'release-rejected': ['Deployment rejected', Ban],

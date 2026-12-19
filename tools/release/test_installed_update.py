@@ -143,6 +143,17 @@ class InstalledUpdateTest(unittest.TestCase):
         self.assert_restored()
         self.assertFalse(self.restarts)
 
+    def test_development_worker_failure_keeps_verified_tools_and_selected_application(self):
+        self.slots.slots.development_fix_forward = True
+        self.fail_worker = True
+        result = self.deploy()
+        self.assertEqual((result["status"], result["active"]), ("fix_forward", self.slots.digest))
+        self.assertEqual(self.restarts, [(self.slots.digest, "new", "new")])
+        self.assertEqual(self.launcher.read_text(), "new")
+        self.assertIsNone(operator_files.pending(self.operator))
+        self.assertIsNone(operator_units.pending(self.units))
+        self.assertEqual(self.deploy(), result)
+
     def test_worker_failure_reverses_units_and_tools_before_prior_restart(self):
         self.fail_worker = True
         self.assertEqual(self.deploy()["status"], "rolled_back")

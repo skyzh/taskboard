@@ -40,6 +40,7 @@ function RowChecklist({ task, revision }) {
 
 const releaseLabels = {
   released: 'Released',
+  fix_forward: 'Needs repair',
   rolled_back: 'Rolled back',
   rejected: 'Release rejected',
   rollback_failed: 'Rollback failed',

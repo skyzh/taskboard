@@ -31,6 +31,7 @@ class InstalledUpdate:
         self.candidate, self.base = candidate, base
         self.pin = None
         self.changed = {}
+        self.verified = False
 
     def _verify_pin(self):
         from fallback_worker import worker_matches
@@ -88,6 +89,7 @@ class InstalledUpdate:
                 self._verify_pin()
             else:
                 self._verify_managed()
+            self.verified = expected == self.candidate
             return True
         return healthy
 

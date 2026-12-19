@@ -11,6 +11,7 @@ from queue_provenance import ticket_number
 HEADLINES = {
     "released": "The reviewed release is live.",
     "rejected": "The release did not complete.",
+    "fix_forward": "The selected development release needs a checked correction.",
     "rolled_back": "Health checks failed and the previous release was restored.",
     "rollback_failed": "The release and rollback checks failed.",
 }
