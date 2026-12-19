@@ -42,12 +42,21 @@ def saved_version(path, url):
         return meta.get("version")
 
 
-def save(path, data):
+def save(path, data, url, expected_version):
     with TemporaryDirectory(dir=path.parent) as scratch:
         temp = Path(scratch) / path.name
         temp.touch(mode=0o600)
         temp.write_bytes(data)
-        temp.replace(path)
+        if expected_version is None:
+            try:
+                path.hardlink_to(temp)
+            except FileExistsError:
+                return False
+        elif saved_version(path, url) == expected_version:
+            temp.replace(path)
+        else:
+            return False
+        return True
 
 
 def pull(board, url, root, project):
@@ -61,6 +70,7 @@ def pull(board, url, root, project):
         if key != f"{prefix}-{number}" or (project and project != prefix):
             raise ValueError("Unexpected Knowledge key in the index.")
         entries[key] = item
+    previous = {}
     updated = unchanged = withdrawn = warnings = 0
     # Check each actual destination, including on case-insensitive filesystems.
     paths = {root / f"{key}.md" for key in entries}
@@ -85,6 +95,7 @@ def pull(board, url, root, project):
             path.rename(folder / f"{path.stem}-{version}-{uuid4().hex}.txt")
             withdrawn += 1
         elif item["version"] != version:
+            previous[path.stem] = version
             continue
         else:
             unchanged += 1
@@ -93,6 +104,10 @@ def pull(board, url, root, project):
         rows = board.invoke("pull-brain", {**filters, "id": key})["items"]
         if len(rows) != 1 or rows[0]["key"] != key:
             raise ValueError(f"{key} changed visibility during sync. Run pull-brain again.")
-        save(root / f"{key}.md", document(url, rows[0]))
-        updated += 1
+        path = root / f"{key}.md"
+        if save(path, document(url, rows[0]), url, previous.get(key)):
+            updated += 1
+        else:
+            print(f"Warning: {path} was modified locally during download. Left untouched.", file=sys.stderr)
+            warnings += 1
     return f"Knowledge: {updated} downloaded, {unchanged} unchanged, {withdrawn} withdrawn, {warnings} warnings."
