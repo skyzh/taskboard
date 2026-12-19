@@ -327,6 +327,10 @@ In **Inbox → Questions**, **All** includes your own and the shared Team reques
 **Reports → Team asks** to the same queue. On a private-network board, signed-out readers
 can read Team requests in shared projects and sign in to respond.
 
+Opening a Question or FYI in an active Inbox pass shows the preview strip.
+Needs you shows a line of Question or FYI text under each title by default.
+Turn this line off in **Settings → Options** without affecting Inbox.
+
 In **Needs you** and **Inbox**, choose the agent who sent the request. Use
 **Priority** for high priority first, **Newest asked** or **Oldest asked** for
 the original request time, including in History. **All agents** and **Default

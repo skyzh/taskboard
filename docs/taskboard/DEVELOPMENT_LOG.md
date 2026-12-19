@@ -113,6 +113,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 19, 18:00–24:00 UTC · Inbox previews.** After updating the web app, open a pending Question or FYI from Inbox and check the current marker even if previews were previously off. [Needs you](INTERFACE-PARITY.md#send-a-needs-you-ask) shows previews by default. Its separate choice remains in Settings → Options.
+
 - **December 19, 18:00–24:00 UTC · Reports to filters.** After updating the server and web app, [select a manager](INTERFACE-PARITY.md#filter-by-reporting-line) with visible work and a direct report. Verify that both appear once in Tasks and Ongoing. Clients using saved group filters should restart pagination to include the manager. Reporting assignments and individual filters stay unchanged.
 
 - **December 16, 00:00–06:00 UTC · Request tags.** Operators should verify both readers and [upgrade to 0024](operators/DATABASE-MIGRATIONS.md#request-tags) before senders use the updated CLI or API to [tag an Ask or FYI](INTERFACE-PARITY.md#tag-individual-requests). Confirm the same tag filters Needs you and Inbox. Existing untagged requests, settings and Goal schedules need no changes.

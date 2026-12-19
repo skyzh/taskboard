@@ -6092,7 +6092,7 @@ test('Activity and wake modes request groups before pagination and keep the indi
   }
 })
 
-test('Needs you previews only the signed Ask body when enabled', () => {
+test('Needs you previews signed Questions and FYIs once, excluding Decisions and blank text', () => {
   const items = [
     { kind: 'request', intent: 'ask', detail: 'Which <day>?' },
     { kind: 'request', intent: 'fyi', detail: 'FYI body' },
@@ -6106,9 +6106,10 @@ test('Needs you previews only the signed Ask body when enabled', () => {
       page: { data: { items } }, project: 'T', previewLimit: 10, showAskPreview,
     }))
   }
-  assert.doesNotMatch(render(), /Which|FYI body|Decision body/)
+  assert.doesNotMatch(render(false), /Which|FYI body|Decision body/)
   const enabled = render(true)
   assert.match(enabled, /Same title.*needs-you-preview">Which &lt;day&gt;\?/)
-  assert.equal(enabled.match(/needs-you-preview/g).length, 1)
-  assert.doesNotMatch(enabled, /FYI body|Decision body/)
+  assert.equal(enabled.match(/needs-you-preview/g).length, 2)
+  assert.match(enabled, /needs-you-preview">FYI body/)
+  assert.doesNotMatch(enabled, /Decision body/)
 })

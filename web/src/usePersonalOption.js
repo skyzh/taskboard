@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react'
 
-export function usePersonalOption(name, viewer) {
+export function usePersonalOption(name, viewer, defaultEnabled = false) {
   const key = 'tasks-board.option.' + name + '.' + (viewer ?? 'public')
   const [choice, setChoice] = useState(null)
   const enabled = useMemo(() => {
     if (choice?.key === key) return choice.value
     try {
-      return window.localStorage.getItem(key) === 'true'
+      const saved = window.localStorage.getItem(key)
+      return saved === null ? defaultEnabled : saved === 'true'
     } catch {
-      return false
+      return defaultEnabled
     }
-  }, [key, choice])
+  }, [key, choice, defaultEnabled])
   function choose(value) {
     setChoice({ key, value })
     try {
