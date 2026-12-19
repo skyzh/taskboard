@@ -2,6 +2,8 @@
 
 from alembic import op
 
+from taskboard_server.migrations import ticket_receipts
+
 revision = "0025_ticket_creates"
 down_revision = "0024_request_tags"
 branch_labels = None
@@ -20,6 +22,7 @@ def upgrade():
             PRIMARY KEY (actor, key_digest)
         )
     """)
+    ticket_receipts.require(op.get_bind())
 
 
 def downgrade():

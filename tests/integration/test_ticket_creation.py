@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import sqlite3
 from threading import Barrier
 from unittest.mock import patch
 
@@ -112,3 +113,47 @@ class TicketCreationTest(fixture.BackendTestCase):
         self.board.provider = fixture.FixtureRaft()
         self.assertEqual(self.board.app(schema_operation="upgrade")["applied_revision"], migrate.TICKET_CREATES)
         self.assertEqual(self.create(self.owner, self.data)["key"], "T-2")
+
+    def test_receipts_on_retained_revision_do_not_enable_keyed_creation(self):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (migrate.REQUEST_TAGS,))
+        for send in (self.create, self.post):
+            self.assertIn("0025", str(send(self.owner, self.data, 409)))
+        self.board.provider = fixture.FixtureRaft()
+        self.assertEqual(self.board.app(schema_operation="upgrade")["applied_revision"], migrate.TICKET_CREATES)
+        self.assertEqual(self.create(self.owner, self.data)["key"], "T-1")
+
+    def test_partial_receipt_table_blocks_upgrade_without_losing_evidence(self):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (migrate.REQUEST_TAGS,))
+            db.execute("DROP TABLE ticket_create_receipts")
+            db.execute("CREATE TABLE ticket_create_receipts (actor TEXT)")
+            db.execute("INSERT INTO ticket_create_receipts VALUES ('sample')")
+        self.board.provider = fixture.FixtureRaft()
+        with self.assertRaisesRegex(ValueError, "ticket_create_receipts"):
+            self.board.app(schema_operation="upgrade")
+        with closing(self.board.connect()) as db:
+            self.assertEqual(db.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()[0],
+                             migrate.REQUEST_TAGS)
+            self.assertEqual(db.execute("SELECT actor FROM ticket_create_receipts").fetchone()[0], "sample")
+
+    def test_invalid_receipt_constraints_block_reopen_and_import(self):
+        for primary, reference in (("actor", " REFERENCES tasks(id)"), ("actor, key_digest", "")):
+            with closing(self.board.connect()) as db, write(db):
+                db.execute("DROP TABLE ticket_create_receipts")
+                db.execute(f"""CREATE TABLE ticket_create_receipts (
+                    actor TEXT NOT NULL, key_digest TEXT NOT NULL, payload_digest TEXT NOT NULL,
+                    task_id BIGINT NOT NULL{reference}, ticket_key TEXT NOT NULL, receipt TEXT NOT NULL,
+                    PRIMARY KEY ({primary}))""")
+            self.board.provider = fixture.FixtureRaft()
+            with self.assertRaisesRegex(ValueError, "ticket_create_receipts"):
+                self.board.app(schema_startup="validate-only")
+            if not self.postgres_dsn:
+                from tasks_storage_import import import_snapshot
+                snapshot = self.board.database.with_name("invalid-receipts.sqlite3")
+                with closing(self.board.connect()) as source, closing(sqlite3.connect(snapshot)) as target:
+                    source.backup(target)
+                with patch("tasks_storage_import.prepare_postgres") as prepare:
+                    with self.assertRaisesRegex(ValueError, "ticket_create_receipts"):
+                        import_snapshot(snapshot, "unused")
+                    prepare.assert_not_called()

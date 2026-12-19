@@ -10,7 +10,7 @@ from taskboard_server.migrate import (
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, rollout_storage, worker_runs
+from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -134,6 +134,8 @@ def import_snapshot(path, dsn):
                 raise ValueError("Missing or invalid release_tasks_by_task index in snapshot.")
         if receipt and receipt[0] == TICKET_CREATES and "ticket_create_receipts" not in tables:
             raise ValueError("Missing ticket_create_receipts. Restore a verified backup before import.")
+        if "ticket_create_receipts" in tables:
+            ticket_receipts.require_sqlite(source)
         if receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES):
             for table in ("attention_requests", "attention_fyi_revisions"):
                 columns = source.execute(f"PRAGMA table_info({table})")

@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 
 import tasks_storage
+from taskboard_server.migrations import ticket_receipts
 
 
 @dataclass(frozen=True)
@@ -19,7 +20,8 @@ class Intent:
         return cls(sha256(key.encode()).hexdigest(), sha256(json.dumps(payload).encode()).hexdigest())
 
     def replay(self, db, args):
-        if not tasks_storage.has_table(db, "ticket_create_receipts"):
+        revision = db.execute(f"SELECT version_num FROM {tasks_storage.SCHEMA_REVISION_TABLE}").fetchone()
+        if not revision or revision[0] != ticket_receipts.REVISION or not tasks_storage.has_table(db, ticket_receipts.TABLE):
             raise ValueError("Upgrade the board to revision 0025 before using ticket creation keys.")
         row = db.execute("""
             SELECT payload_digest, ticket_key, receipt, tasks.project_prefix
