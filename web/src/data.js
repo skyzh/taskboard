@@ -287,12 +287,27 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
   const [result, setResult] = useState(null)
   const retry = useCallback(() => setAttempt(value => value + 1), [])
 
+  // A slow read can span several polls. Only a change of scope or an explicit
+  // retry should cancel it. Keep just the newest revision for the next read.
+  const refresh = useRef(null)
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
-    const read = trace?.(revision)
-    const complete = outcome => {
-      if (outcome.data) read?.('receive', outcome.data)
+    let busy = false
+    let latest
+    async function load(revision) {
+      latest = revision
+      if (busy) return
+      busy = true
+      const read = trace?.(revision)
+      let outcome
+      try {
+        const data = await request(path, { signal: controller.signal, localErrorCode })
+        read?.('receive', data)
+        outcome = { data }
+      } catch (error) {
+        outcome = { error }
+      }
       if (controller.signal.aborted) {
         read?.(outcome.error ? 'abort' : 'stale')
         return
@@ -303,12 +318,18 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
         ...(isBackendError(outcome.error) && previous?.path === path && { data: previous.data }),
         ...outcome,
       }))
+      busy = false
+      if (latest !== revision) load(latest)
     }
-    request(path, { signal: controller.signal, localErrorCode }).then(
-      data => complete({ data }),
-      error => complete({ error }),
-    )
-    return () => controller.abort()
+    refresh.current = load
+    return () => {
+      refresh.current = null
+      controller.abort()
+    }
+  }, [path, attempt, localErrorCode, trace])
+
+  useEffect(() => {
+    refresh.current?.(revision)
   }, [path, revision, attempt, localErrorCode, trace])
 
   const samePath = result != null && result.path === path
