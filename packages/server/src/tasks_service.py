@@ -9909,43 +9909,6 @@ def create_app(
             subjects.append(project)
         return scope, subjects
 
-    @app.route("/api/v1/projects/<project>/highlights", methods=("GET", "PUT"))
-    def project_highlights(project):
-        saving = request.method == "PUT"
-        actor = current_actor(write=saving, required=saving or not (portal_reader or local_readonly))
-        data = json_body({"revision", "blocks"}) if saving else None
-        return highlights_layout(project, actor, data)
-
-    def highlights_layout(project, actor, data=None):
-        from taskboard_server import highlights
-
-        saving = data is not None
-        with (tasks_storage.write if saving else tasks_storage.read)(db()) as connection:
-            project = project_filter({"project": project})
-            key = actor_key()
-            editor = key is not None and (
-                actor["kind"] == "human" or (actor["kind"] == "agent" and projects.manages(connection, project, key))
-            )
-            if saving:
-                if not editor:
-                    raise RequestError("Only people and this project's manager agents can edit Highlights.", 403)
-                require_active_project(connection, project)
-            layout = highlights.load(connection, project)
-            directory = reporting_directory(connection, project)
-            if saving:
-                layout = highlights.validate(connection, project, directory, layout, data)
-                connection.execute(
-                    """INSERT INTO board_settings (key, value) VALUES (?, ?)
-                       ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
-                    (f"highlights:{project}", json.dumps(layout)),
-                )
-                audit.record(connection, scope="private", actor=actor_key(), operation="set-highlights",
-                             record_type="project", record_id=project, at=ledger.timestamp())
-                ledger.bump_revision(connection, project)
-            return {"project": project, "revision": layout["revision"],
-                    "editable": editor and projects.archived_at(connection, project) is None,
-                    "blocks": [highlights.visible(connection, project, directory, item) for item in layout["blocks"]]}
-
     def reporting_directory(connection, project):
         scope, bindings = assignee_scope(connection, project)
         if tasks_storage.has_table(connection, "local_dris"):
@@ -11077,18 +11040,6 @@ def create_app(
                 actor = current_actor(write=write, required=True)
         if write:
             data = validate_advisory_reasons(data, actor)
-        if name == "highlights":
-            return highlights_layout(text(data, "project", maximum=8), actor)
-        if name == "set-highlights":
-            project = text(data, "project", maximum=8)
-            try:
-                layout = json.loads(text(data, "layout", maximum=None))
-            except ValueError as error:
-                raise RequestError("Supply the Highlights layout as JSON.") from error
-            if not isinstance(layout, dict) or layout.keys() != {"revision", "blocks"}:
-                raise RequestError("Send the Highlights revision and ordered blocks.")
-            result = highlights_layout(project, actor, layout)
-            return {**result, "receipt": f"{project} · Highlights saved at revision {result['revision']}"}
         if name == "reports-summary":
             return report_projection(data, actor, answer_projection, summary=True)
         if name == "shared-asks":

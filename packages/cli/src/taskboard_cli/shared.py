@@ -45,7 +45,7 @@ ADVANCES = {
     "start", "update", "wait", "resume", "done", "park", "remind", "unpark",
     "assign-human", "redirect-decision", "withdraw-decision",
 }
-READS = {"highlights", "context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
+READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
          "search", "search-results", "search-result", "pull-brain", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
          "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
@@ -59,7 +59,7 @@ WRITES = ADVANCES | {
     "set-reporting-line",
     "confirm-blocker", "create-project", "set-project-icon", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
-    "set-highlights", "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
+    "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
     "add", "transfer", "log", "delete-activity", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "save-relationship", "remove-relationship", "remove-ticket-link",
     "tag", "close", "edit", "checklist", "save-goal", "goal-review-time", "goal-complete", "goal-exploration", "raft-channel-set",
@@ -1488,16 +1488,6 @@ def run_shared_action(board, args, context, *, local_dri=None):
         if args.include_self:
             params["include_self"] = "true"
         return json.dumps(board.invoke(command, params), ensure_ascii=False)
-    if command in {"highlights", "set-highlights"}:
-        project = projects.prefix(args.project)
-        if command == "highlights":
-            return json.dumps(board.invoke(command, {"project": project}), ensure_ascii=False)
-        raw = sys.stdin.read() if args.layout_file == "-" else Path(args.layout_file).read_text(encoding="utf-8")
-        layout = json.loads(raw)
-        if not isinstance(layout, dict) or layout.get("project") != project or not {"revision", "blocks"} <= layout.keys():
-            raise ValueError("Edit the JSON from highlights for this project, keeping project, revision and blocks.")
-        params = {"project": project, "layout": json.dumps({"revision": layout["revision"], "blocks": layout["blocks"]})}
-        return json.dumps(board.invoke(command, params, write=True), ensure_ascii=False)
     if command == "field-guidance":
         query = {"project": projects.prefix(args.project)} if args.project else {}
         result = board.invoke(command, query)
