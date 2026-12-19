@@ -264,6 +264,7 @@ def copy_table(source, destination, table):
         "agent_delivery_enrollments": "owner",
         "extension_health": "project, extension_id",
         "knowledge_archive_state": "task_id",
+        "ticket_rollouts": "task_id",
         "provider_collection_cursors": "project, provider",
         "provider_collection_attempts": "project, provider, operation",
     }

@@ -113,7 +113,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
-from taskboard_server.migrations import checklist, notification_preferences
+from taskboard_server.migrations import checklist, notification_preferences, rollout_storage
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
@@ -293,7 +293,6 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
 def prepare_attention_dependents(db):
     # These foreign keys need the table installed by revision 0018.
     db.execute(tasks_fyi.SCHEMA)
-    db.execute(rollouts.SCHEMA)
 
 
 def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
@@ -972,6 +971,7 @@ def create_app(
         connection.execute(tasks_recurring.RETIREMENT_SCHEMA[0])
         connection.execute(ATTENTION_SCHEMA)
         connection.execute(ATTENTION_WAIT_SCHEMA)
+        connection.execute(rollout_storage.CREATE)
         prepare_attention_dependents(connection)
         prepare_features(connection)
 
