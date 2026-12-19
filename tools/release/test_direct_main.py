@@ -534,6 +534,24 @@ class MainReleaseTest(unittest.TestCase):
                 if expected is not None:
                     self.assertEqual(caught.exception.retry_at, expected)
 
+    def test_selected_development_failure_is_not_retried(self):
+        layout, digest = self.prepare_target()
+        commit = "c" * 40
+        self.github_responses(commit)
+        records = self.ci.state / "hosted-deployments"
+        records.mkdir(exist_ok=True)
+        stamp = "2026-11-21T00:00:00Z"
+        build = {"commit": commit, "candidate": digest, "built_at": stamp}
+        (records / f"{commit}.json").write_text(json.dumps({"build": build}))
+        outcome = {"status": "fix_forward", "active": digest, "candidate": digest, "at": stamp, "commit": commit}
+        operate = Mock(return_value={"outcome": outcome, "active": digest})
+        for status in ("fix_forward", "unchanged"):
+            result = deploy_once(self.config, tip=lambda _: commit, read=self.fail, fetch=self.fail, operate=operate)
+            self.assertEqual(result["status"], status)
+            self.assertEqual(release_info(layout.current)["commit"], commit)
+        operate.assert_called_once()
+        self.assertTrue(operate.call_args.kwargs["read_state"])
+
     def test_hosted_checks_build_once_and_rollback_keeps_running_metadata(self):
         layout, before = self.prepare_target()
         self.ci.write("web/src/title.txt", "Built from protected main")
