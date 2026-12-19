@@ -89,7 +89,7 @@ export default function Settings(props) {
 function SettingsContent({
   previewLimit = defaultPreviewLimit, choosePreviewLimit, session, theme, accent, timeZonePreference, chooseTimeZone, showWelcomeBanner, chooseWelcomeBanner,
   onProfileSaved, project, projects, projectDirectory, historicalPermissions,
-  inboxPreview, askPreview, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
+  askPreview, revision, onProjectCreated, onPermissionProjectChange, fragment = '#settings',
 }) {
   const celebrations = useAnswerCelebrations()
   const trackRefresh = useContext(PageRefreshRegistration)
@@ -125,20 +125,15 @@ function SettingsContent({
           Answer celebrations
         </label>
       </AppearanceSettings>],
-    canEdit && (inboxPreview || askPreview) && ['options', 'Options',
+    canEdit && askPreview && ['options', 'Options',
       <section className="panel settings-panel personal-options" aria-labelledby="options-heading">
         <h2 id="options-heading">Options</h2>
-        <p>These choices apply to you in this browser.</p>
-        {inboxPreview && <label className="settings-preference settings-welcome-banner">
-          <input type="checkbox" checked={inboxPreview.enabled}
-            onChange={event => inboxPreview.choose(event.currentTarget.checked)} />
-          Preview upcoming Asks and FYIs in Inbox
-        </label>}
-        {askPreview && <label className="settings-preference settings-welcome-banner">
+        <p>This choice applies to you in this browser.</p>
+        <label className="settings-preference settings-welcome-banner">
           <input type="checkbox" checked={askPreview.enabled}
             onChange={event => askPreview.choose(event.currentTarget.checked)} />
-          Show Ask content below titles in Needs you
-        </label>}
+          Show Question and FYI previews in Needs you
+        </label>
       </section>],
     (canEdit || session.pending || session.error || session.data?.sign_in_available) && ['profile', 'Profile',
       <section className="panel settings-panel" aria-labelledby="profile-heading">

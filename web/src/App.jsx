@@ -428,8 +428,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const sessionResource = useResource('/session')
   const canWatch = ['human', 'agent'].includes(sessionResource.data?.actor?.kind)
   const legacyGoalActivity = requestedAssigneeView === 'goal-activity'
-  const inboxPreview = usePersonalOption('inbox-preview', sessionResource.data?.actor?.id)
-  const askPreview = usePersonalOption('needs-you-ask-preview', sessionResource.data?.actor?.id)
+  const askPreview = usePersonalOption('needs-you-ask-preview', sessionResource.data?.actor?.id, true)
   const showAskPreview = canWatch && askPreview.enabled
   const reportTabs = useReportTabs(canWatch)
   const firstTab = reportTabs.tabs[0]
@@ -937,7 +936,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     </>
   }
   return (
-    <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider><InboxPreviewEnabled.Provider value={canWatch && inboxPreview.enabled}>
+    <BoardOutageContext.Provider value={boardUnavailable}><TimeZoneContext.Provider value={timeZoneFormatters}><AnswerCelebrationsProvider><InboxPreviewEnabled.Provider value={canWatch}>
       <header ref={appHeader} className={view === 'board' ? 'app-header tasks-header' : 'app-header'}>
         {!preview && !boardUnavailable && <PageRefreshAnnouncement loading={pageLoading} checking={connection.checking} />}
         <div className="masthead">
@@ -1100,7 +1099,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
           {view === 'settings' && <Settings previewLimit={previewLimit} choosePreviewLimit={choosePreviewLimit} session={session} theme={theme} accent={accent} timeZonePreference={timeZonePreference}
             chooseTimeZone={chooseTimeZone} showWelcomeBanner={showWelcomeBanner} chooseWelcomeBanner={chooseWelcomeBanner}
             onProfileSaved={actor => { setSavedActor(actor); refresh() }}
-            inboxPreview={inboxPreview} askPreview={askPreview} project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
+            askPreview={askPreview} project={visibleProjects ? settingsProject : undefined} fragment={`#${fragment}`}
             projects={visibleProjects} projectDirectory={projectList} historicalPermissions={historicalPermissions}
             revision={revision} onProjectCreated={refresh}
             onPermissionProjectChange={value => {

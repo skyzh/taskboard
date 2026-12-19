@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { effectiveTheme, projectColor, projectColors } from './theme.js'
 import { browserTimeZone } from './timeZone.js'
+import { usePersonalOption } from './usePersonalOption.js'
 
 let vite
 let Profile
@@ -91,6 +92,26 @@ test('pre-paint scheme and React agree on explicit, system and unavailable stora
     assert.equal(meta.content, expected)
     assert.equal(effectiveTheme(preference, systemDark), expected === 'dark' ? 'night' : 'day')
   }
+})
+
+test('Needs you defaults to previews and respects an explicit opt-out independently of Inbox', t => {
+  t.after(() => { delete globalThis.window })
+  function Preference() {
+    const option = usePersonalOption('needs-you-ask-preview', 'viewer', true)
+    return option.enabled ? 'on' : 'off'
+  }
+  const render = () => renderToStaticMarkup(React.createElement(Preference))
+  assert.equal(render(), 'on')
+  for (const saved of [null, 'false', 'true']) {
+    globalThis.window = { localStorage: { getItem: () => saved } }
+    assert.equal(render(), saved === 'false' ? 'off' : 'on')
+  }
+  delete globalThis.window
+  const settings = renderToStaticMarkup(React.createElement(Settings, {
+    session: agent, theme, fragment: '#settings?section=options', askPreview: { enabled: true },
+  }))
+  assert.match(settings, /Show Question and FYI previews in Needs you/)
+  assert.doesNotMatch(settings, /Preview upcoming Asks and FYIs in Inbox/)
 })
 
 test('profile actions use a native disclosure button while editing lives in Settings', () => {

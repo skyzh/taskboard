@@ -536,7 +536,7 @@ function PersonalRequests({ showAskPreview, rows, controls, selection, heading, 
   return <section aria-labelledby="report-question-title">
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} headingEnd={controls}>
       {rows.map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
-        preview={showAskPreview && item.intent === 'ask' && item.detail?.trim()}
+        preview={showAskPreview && (item.intent === 'ask' || item.intent === 'fyi') && item.detail?.trim()}
         title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
         choices={item.has_choices} priority={item.effective_priority} tags={item.tags}
         requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
