@@ -1,3 +1,4 @@
+import OriginalQuestion from './OriginalQuestion.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, useLoadedPages, useResource } from './data.js'
@@ -25,18 +26,12 @@ function AnswerText({ answer }) {
 }
 
 function AnswerHistory({ path, revision, history }) {
-  const { question, versions } = history
+  const { versions } = history
   const page = useLoadedPages(path, historyFilters, revision, {
     cursorParam: 'before_generation', readPage: readVersions, firstPage: versions,
   })
   return <details>
     <summary>Answer history</summary>
-    <p><strong>Original question</strong></p>
-    <Markdown text={question.note} />
-    {question.details && <Markdown text={question.details} />}
-    {question.choices?.length > 0 && <ul className="context-list">
-      {question.choices.map(choice => <li key={choice}><MarkdownInline text={choice} links={false} /></li>)}
-    </ul>}
     <ol className="context-list">
       {page.data.items.map(version => <li key={version.generation}>
         <p><strong>{version.generation === 1 ? 'Original answer' : `Version ${version.generation}`}</strong>
@@ -48,7 +43,7 @@ function AnswerHistory({ path, revision, history }) {
   </details>
 }
 
-export default function DecisionAnswerReceipt({ path, requestId, receipt, fallback, resolverProfile, revision, onChanged, receiptAction }) {
+export default function DecisionAnswerReceipt({ path, requestId, receipt, fallback, originalQuestion, resolverProfile, revision, onChanged, receiptAction }) {
   const [draft, setDraft] = useState(null)
   const [feedback, setFeedback] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -62,6 +57,12 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
   const decisionEvent = useResource(resolver && !knownProfile ? `/activity/${answer.event_id}` : null, revision)
   const resolverName = resolver && profileName(resolver, knownProfile || decisionEvent.data?.actor_profile)
   const history = data?.history
+  // Older receipts and viewers other than the responder have no edit history.
+  const question = history?.question || originalQuestion
+  const request = useResource(!question && answer && requestId ? `/activity/${requestId}` : null, revision)
+  const event = request.data?.event || request.data
+  const visiblePrompt = event?.id === Number(requestId) && ['assign-human', 'redirect-decision'].includes(event.action)
+    ? event : null
   const choices = history?.question.choices || []
   const multiple = history?.question.selection_mode === 'multiple'
   const eligible = data?.answer?.can_edit === true && history?.question.event_id === Number(requestId)
@@ -128,6 +129,7 @@ export default function DecisionAnswerReceipt({ path, requestId, receipt, fallba
         {answer && <> <BoardLink href={eventHref(answer.event_id)}>{resolver ? 'View answer' : 'View your answer'}</BoardLink></>}
         {answer?.at && <> · <ReportTime at={answer.at} /></>}</p>
       {answer && <AnswerText answer={answer} />}
+      <OriginalQuestion question={question || visiblePrompt} />
       {history && <AnswerHistory path={path} revision={revision} history={history} />}
       {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
       {draft && !eligible && !receipt.pending && !receipt.lastError

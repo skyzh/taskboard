@@ -2529,7 +2529,7 @@ test('a linked decision keeps the requested event through sign-in and never answ
       versions: { items: [], next_cursor: null },
     },
   } }
-  assert.match(render(replacement), /Answer history.*Original question.*Edit answer/)
+  assert.match(render(replacement), /Original question and options.*Original question.*Answer history.*Edit answer/)
   fixture.resources[path].data.answer.can_edit = false
   assert.doesNotMatch(render(replacement), /Edit answer/)
   fixture.resources[path] = { error: { status: 404 } }
@@ -5786,7 +5786,7 @@ test('Team briefing separates delivery evidence from work dependencies', () => {
   }
 })
 
-test('ticket Feedback precedes Asks and only older closed Asks start collapsed', () => {
+test('ticket Feedback precedes Asks and older answers stay visible with collapsible prompts', () => {
   const at = '2026-11-21T07:00:00Z'
   const ask = (id, fields) => ({ id, task_id: 1, sender: 'Avery', audience: 'team',
     reason: 'Review sample ' + id, raised_at: at, links: [], ...fields })
@@ -5803,10 +5803,10 @@ test('ticket Feedback precedes Asks and only older closed Asks start collapsed',
     }))
   }
   const mixed = render([ask(1), ask(4, closed), ask(2, closed), ask(3)])
-  assert.match(mixed, /<h2[^>]*>Feedback.*Any changes.*<h2>Ask.*Review sample 4.*Looks good.*Review sample 3.*<details class="past-ask"><summary>.*Review sample 2.*<\/summary>.*Looks good.*<\/details>.*Review sample 1/)
-  assert.equal(mixed.match(/class="past-ask"/g).length, 1)
+  assert.match(mixed, /<h2[^>]*>Feedback.*Any changes.*<h2>Ask.*Review sample 4.*Looks good.*Review sample 3.*Original question and options.*Review sample 2.*<\/details>.*Looks good.*Review sample 1/)
+  assert.doesNotMatch(mixed, /class="past-ask"/)
   const all = render([ask(1, closed), ask(2, { canceled_at: at }), ask(3, closed)])
-  assert.equal(all.match(/<details class="past-ask">/g).length, 2)
+  assert.equal(all.match(/<details class="past-ask">/g).length, 1)
   assert.match(all, /Review sample 3.*Looks good.*<summary>.*Canceled by sender/)
   assert.doesNotMatch(render([]), /<h2>Ask|past-ask/)
 })

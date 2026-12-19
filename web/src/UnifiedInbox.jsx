@@ -1,3 +1,4 @@
+import OriginalQuestion from './OriginalQuestion.jsx'
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import { useReportingLines } from './ReportingLines.jsx'
 import { driFilter } from './driGroups.js'
@@ -134,7 +135,7 @@ function InboxMessage({ row, showAnswerOptions = true }) {
   )
 }
 
-function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
+export function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
   inboxType, selection }) {
   const { formatTimestamp } = useTimeZone()
   const { celebrate } = useAnswerCelebrations()
@@ -149,6 +150,7 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
   const actionFocus = useRef(null)
   const advanceAfterRead = useRef(false)
   const advanceInbox = useInboxAdvance(project, row.key, selection)
+  const answered = state === 'history' && type === 'question' && row.receipt?.status === 'answered'
   const compact = !verbose && !focused && !row.demoExample
   const verboseQuestion = verbose && !focused && kind === 'request' && type === 'question'
     && item.choices?.length > 0 && !item.rollout_check
@@ -239,14 +241,19 @@ function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision
       {type !== 'question' && <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…'
         : mutation.saving ? 'Marking message read…' : undefined} />}
       {compact ? <CompactWorkLine title={title} metadata={metadata} actions={rowActions}
-        detail={update && <p className="compact-work-excerpt">
+        detail={!answered && update && <p className="compact-work-excerpt">
           <MarkdownInline text={update} links={false} />
         </p>} /> : <>
         {title}
         {metadata}
-        <InboxMessage row={row} showAnswerOptions={!inlineReply || !replyOpen} />
+        {!answered && <InboxMessage row={row} showAnswerOptions={!inlineReply || !replyOpen} />}
         {rowActions}
       </>}
+      {answered && <div className="unified-inbox-message">
+        <InboxReceipt row={row} />
+        <OriginalQuestion question={item} />
+        {kind === 'request' && <AttentionImpact item={item} />}
+      </div>}
       {inlineReply && <>
         <div id={replyRegion} hidden={!replyOpen}>
           <AskReplyForm id={id} choices={item.choices} multiple={item.selection_mode === 'multiple'}

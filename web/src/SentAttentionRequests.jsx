@@ -1,3 +1,4 @@
+import OriginalQuestion from './OriginalQuestion.jsx'
 import React, { useId } from 'react'
 import { ReportTime } from './ReportTime.jsx'
 import { AttentionAnswer } from './AttentionRequests.jsx'
@@ -27,7 +28,9 @@ export default function SentAttentionRequests({ ticket, revision }) {
               <span>To {profileName(item.recipient, item.recipient_profile)}</span>
               <ReportTime at={item.raised_at} />
             </p>
-            <Markdown text={item.reason} />
+            {item.answer || item.selected_choices?.length
+              ? <OriginalQuestion question={item} />
+              : <Markdown text={item.reason} />}
             {item.intent === 'fyi' && <EvidenceLinks links={item.links} />}
             {(item.answer || item.selected_choices?.length > 0) && <>
               <p className="event-meta">Answered <ReportTime at={item.handled_at} /></p>
