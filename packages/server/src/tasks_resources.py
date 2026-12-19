@@ -11,6 +11,7 @@ import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
+from taskboard_server import storage_schema
 
 
 RELEASE_POLICIES = ("explicit_or_expiry", "expiry_only")
@@ -119,29 +120,7 @@ def ensure_weighted_write_guards(db):
               AND resource.resource_key = NEW.resource_key AND resource.capacity IS NOT NULL AND {current_write}
         )"""
         message = "Weighted resources require a compatible Taskboard server."
-        if isinstance(db, tasks_storage.Postgres):
-            db.execute(f"""
-                CREATE OR REPLACE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN
-                    IF {blocked} THEN
-                        RAISE EXCEPTION '{message}' USING ERRCODE = '23514';
-                    END IF;
-                    RETURN NEW;
-                END;
-                $$
-            """)
-            db.execute(f"""
-                CREATE OR REPLACE TRIGGER {name} BEFORE INSERT ON {table}
-                FOR EACH ROW EXECUTE FUNCTION {name}()
-            """)
-        else:
-            db.execute(f"""
-                CREATE TRIGGER IF NOT EXISTS {name} BEFORE INSERT ON {table}
-                WHEN {blocked}
-                BEGIN
-                    SELECT RAISE(ABORT, '{message}');
-                END
-            """)
+        storage_schema.guard_insert(db, table, name, blocked, message)
 
 
 def ensure_schema(db):

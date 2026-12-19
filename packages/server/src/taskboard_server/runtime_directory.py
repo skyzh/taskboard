@@ -40,7 +40,8 @@ class ScanAlreadyClaimed(DirectoryError):
 
 
 def _scan_root(db, environ):
-    if isinstance(db, tasks_storage.Postgres):
+    ledger_path = tasks_storage.local_ledger_path(db)
+    if ledger_path is None:
         # The file-backed delivery host cannot share a PostgreSQL board.
         # Keep the original standalone operator unless a claim store is configured.
         if not environ.get("TASKS_RUNTIME_SCAN_DIR"):
@@ -48,7 +49,7 @@ def _scan_root(db, environ):
         root = Path(environ["TASKS_RUNTIME_SCAN_DIR"])
     else:
         # Both hosts derive the same state from the board, independent of release paths.
-        ledger = Path(db.execute("PRAGMA database_list").fetchone()[2])
+        ledger = Path(ledger_path)
         root = ledger.parent / ".taskboard-stats"
         root.mkdir(mode=0o700, exist_ok=True)
     if not root.is_absolute() or not root.is_dir() or root.stat().st_mode & 0o077:
@@ -85,12 +86,7 @@ def _open_window(moment, window):
 
 def _bound_writer(db, current, deadline):
     milliseconds = max(1, int((deadline - current).total_seconds() * 1000))
-    if isinstance(db, tasks_storage.Postgres):
-        budget = f"{milliseconds}ms"
-        db.execute("SELECT set_config('lock_timeout', ?, false), set_config('statement_timeout', ?, false)",
-                   (budget, budget))
-    else:
-        db.execute(f"PRAGMA busy_timeout = {milliseconds}")
+    tasks_storage.bound_writer(db, milliseconds)
 
 
 def _request(origin, path, authorization, transport, body=None):

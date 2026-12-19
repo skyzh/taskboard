@@ -491,7 +491,7 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit, visible_only=Fals
     # SQLite otherwise repeats a board-wide scan of log actions for each
     # older owner's receipt. The existing task index bounds each lookup.
     owner = goals.activity_owner(
-        "event", "ticket.dri", "goal.goal_id", index_by_task=not isinstance(db, tasks_storage.Postgres),
+        "event", "ticket.dri", "goal.goal_id", ownership=tasks_storage.review_ownership_source(db),
     )
     visible = activity_deletions.visible_sql(db, "completed.id") if visible_only else "TRUE"
     return db.execute(f"""

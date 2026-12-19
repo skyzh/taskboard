@@ -8,6 +8,7 @@ from uuid import UUID
 
 import tasks_ring1 as ring1
 import tasks_storage
+from taskboard_server import storage_schema
 
 from taskboard_client.references import DEFAULT, MAX_ID, identifier, prefix
 
@@ -106,39 +107,6 @@ TICKET_ALIASES_SCHEMA = """
     )
 """
 
-SQLITE_ALIAS_RESERVATION = """
-    CREATE TRIGGER IF NOT EXISTS reserve_task_project_alias
-    AFTER INSERT ON tasks
-    WHEN EXISTS (
-        SELECT 1 FROM task_project_aliases
-        WHERE project_prefix = NEW.project_prefix AND project_number = NEW.project_number
-    )
-    BEGIN
-        UPDATE tasks SET project_number = (
-            SELECT MAX(project_number) + 1 FROM task_project_aliases
-            WHERE project_prefix = NEW.project_prefix
-        ) WHERE id = NEW.id;
-    END
-"""
-
-POSTGRES_ALIAS_RESERVATION = """
-    CREATE OR REPLACE FUNCTION reserve_task_project_alias() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-        IF EXISTS (
-            SELECT 1 FROM task_project_aliases
-            WHERE project_prefix = NEW.project_prefix AND project_number = NEW.project_number
-        ) THEN
-            NEW.project_number := (
-                SELECT MAX(project_number) + 1 FROM task_project_aliases
-                WHERE project_prefix = NEW.project_prefix
-            );
-        END IF;
-        RETURN NEW;
-    END;
-    $$
-"""
-
-
 def release_queue_enabled(project):
     return project in PROJECT_FIELDS
 
@@ -225,15 +193,7 @@ def roster_profile(owner, name):
 def ensure_alias_schema(db):
     db.execute(TICKET_ALIASES_SCHEMA)
     db.execute("CREATE INDEX IF NOT EXISTS task_project_aliases_task ON task_project_aliases (task_id)")
-    # A predecessor server computes the next number using the current tasks alone.
-    if isinstance(db, tasks_storage.Postgres):
-        db.execute(POSTGRES_ALIAS_RESERVATION)
-        db.execute(
-            """CREATE OR REPLACE TRIGGER reserve_task_project_alias BEFORE INSERT ON tasks
-               FOR EACH ROW EXECUTE FUNCTION reserve_task_project_alias()"""
-        )
-    else:
-        db.execute(SQLITE_ALIAS_RESERVATION)
+    storage_schema.reserve_aliases(db)
 
 
 def ensure_schema(db, *, seed_legacy=True):

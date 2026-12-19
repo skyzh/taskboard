@@ -7,7 +7,7 @@ import json
 import tasks_app_wake_activity as app_wake_activity
 import tasks_ring1 as ring1
 import tasks_runtime_observations as runtime_observations
-from tasks_storage import Postgres, table_columns
+from tasks_storage import has_foreign_key, table_columns
 
 MECHANISMS = frozenset({"raft_app", "off"})
 DEFAULT_MECHANISM = "raft_app"
@@ -36,18 +36,7 @@ def ensure_schema(db):
     db.execute(_ENROLLMENT_SCHEMA)
     db.execute(_RUNTIME_SCHEMA.format(table="agent_delivery_runtime"))
     # An observation belongs to the agent even before a choice has been saved.
-    if isinstance(db, Postgres):
-        legacy = db.execute(
-            """SELECT 1 FROM pg_constraint WHERE contype = 'f'
-               AND conrelid = 'agent_delivery_runtime'::regclass
-               AND confrelid = 'agent_delivery_enrollments'::regclass""",
-        ).fetchone()
-    else:
-        legacy = db.execute(
-            """SELECT 1 FROM pragma_foreign_key_list('agent_delivery_runtime')
-               WHERE "table" = 'agent_delivery_enrollments'""",
-        ).fetchone()
-    if legacy:
+    if has_foreign_key(db, "agent_delivery_runtime", "agent_delivery_enrollments"):
         db.execute(_RUNTIME_SCHEMA.format(table="agent_delivery_runtime_upgrade"))
         db.execute("INSERT INTO agent_delivery_runtime_upgrade SELECT * FROM agent_delivery_runtime")
         db.execute("DROP TABLE agent_delivery_runtime")

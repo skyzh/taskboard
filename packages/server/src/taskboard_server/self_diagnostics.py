@@ -10,7 +10,7 @@ import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_runtime_observations as runtime
-from tasks_storage import Postgres
+from tasks_storage import row_lock
 
 PREFIX = "self-diagnostics:"
 LIMITS = {"daily_limit": 100, "open_limit": 100, "ready_minutes": 1440, "in_progress_minutes": 1440}
@@ -315,7 +315,7 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
 
 
 def tick(db, at, touched, *, project=None, enrollments=None, roster=None):
-    lock = " FOR UPDATE" if isinstance(db, Postgres) else ""
+    lock = row_lock(db)
     if project is None:
         rows = db.execute("SELECT key, value FROM board_settings WHERE key LIKE ? ORDER BY key" + lock,
                           (PREFIX + "%",)).fetchall()

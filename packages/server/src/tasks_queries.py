@@ -199,11 +199,7 @@ def attention_tags(row):
     return {}
 
 
-def request_tag_match(db, column):
-    """Exact membership in a JSON array, including literal punctuation."""
-    if isinstance(db, tasks_storage.Postgres):
-        return f"jsonb_exists(CAST({column} AS jsonb), ?)"
-    return f"EXISTS (SELECT 1 FROM json_each({column}) AS request_tag WHERE request_tag.value = ?)"
+request_tag_match = tasks_storage.json_array_contains
 
 
 def team_ask_scope(alias, project):
@@ -1680,7 +1676,7 @@ class BoardQueries:
         if tag == DECISION_RECORD_TAG:
             terms.append(knowledge.active_sql(self.db, "tasks.id"))
         filter_search = None
-        sqlite_search = search is not None and not isinstance(self.db, tasks_storage.Postgres)
+        scalar_search = search is not None and tasks_storage.supports_scalar_functions(self.db)
         event_context = "events.context" if ledger.has_event_context(self.db) else "'{}'"
         display_state = ledger.display_state_sql(event_context)
         for column, value in (
@@ -1826,10 +1822,10 @@ class BoardQueries:
             terms.append("events.id < ?")
             args.append(before)
         snapshot = tasks_storage.read(self.db) if (
-            (waiting_selector is not None or (sqlite_search and answer_projection is not None)) and not self.db.in_transaction
+            (waiting_selector is not None or (scalar_search and answer_projection is not None)) and not self.db.in_transaction
         ) else nullcontext()
         with snapshot:
-            if sqlite_search and (answer_projection is None or not decision_edits.has_tracked_answers(self.db)):
+            if scalar_search and (answer_projection is None or not decision_edits.has_tracked_answers(self.db)):
                 self.db.create_function("matches_task_search", 6, matches)
                 terms.append(f"""(tasks.id = ? OR matches_task_search(
                     tasks.title, events.state, events.action, events.note, {event_context},
@@ -1852,10 +1848,8 @@ class BoardQueries:
                         source = closing(self.inbox_ready_rows(
                             filtered, args, before, None, ready_order_at, legacy_ready_order=legacy_ready_order,
                         ))
-                    elif isinstance(self.db, tasks_storage.Postgres):
-                        source = self.db.search_cursor(filtered + f" ORDER BY {order}", args)
                     else:
-                        source = closing(self.db.execute(filtered + f" ORDER BY {order}", args))
+                        source = tasks_storage.search_cursor(self.db, filtered + f" ORDER BY {order}", args)
                     with source as cursor:
                         rows, rendered = self.waiting_rows(cursor, waiting_selector, limit, render)
                 elif ready_order_at is not None:
@@ -1959,7 +1953,7 @@ class BoardQueries:
         base = ledger.current_tasks_sql(
             self.db, include_knowledge=True, include_activity=include_activity, staged_activity=staged_activity,
             activity_filter=activity_filter,
-            lookup_current=stream_search and isinstance(self.db, tasks_storage.Postgres),
+            lookup_current=stream_search and tasks_storage.supports_streaming_search(self.db),
         )
         if search:
             needle = search.casefold()
@@ -2200,7 +2194,7 @@ class BoardQueries:
             rows.extend(row for row in batch if matches(row))
 
         with snapshot:
-            stream_search = stream_search and isinstance(self.db, tasks_storage.Postgres)
+            stream_search = stream_search and tasks_storage.supports_streaming_search(self.db)
             base = base_sql or ledger.current_tasks_sql(
                 self.db, include_knowledge=include_knowledge, lookup_current=stream_search,
             )
@@ -2208,7 +2202,7 @@ class BoardQueries:
                 where = " WHERE " + " AND ".join(terms)
                 # Keep one ordered plan across sparse pages instead of rebuilding
                 # and sorting the latest state for every task at each batch.
-                with self.db.search_cursor(base + where + f" ORDER BY {order}", args) as stream:
+                with tasks_storage.search_cursor(self.db, base + where + f" ORDER BY {order}", args) as stream:
                     while len(rows) <= limit and (batch := stream.fetchmany(batch_size)):
                         append_matches(batch)
                 return rows[:limit + 1]
@@ -2706,15 +2700,7 @@ class BoardQueries:
         return events
 
     def outcome_day_sql(self, time_zone):
-        if isinstance(self.db, tasks_storage.Postgres):
-            self.db.execute("SELECT set_config('TimeZone', ?, false)", (time_zone.key,))
-            return "CAST(CAST(CAST(events.at AS timestamptz) AS date) AS text)"
-        self.db.create_function(
-            "outcome_day", 1,
-            lambda at: datetime.fromisoformat(at).astimezone(time_zone).date().isoformat(),
-            deterministic=True,
-        )
-        return "outcome_day(events.at)"
+        return tasks_storage.outcome_day_sql(self.db, time_zone)
 
     def outcome_rows(self, rows, *, answer_projection):
         outcomes = self.event_rows(rows, answer_projection=answer_projection)
@@ -2910,12 +2896,10 @@ class BoardQueries:
         if outcomes:
             terms.append(OUTCOME_ACTIONS)
         elif feed in ("outcomes", "reports"):
-            if isinstance(self.db, tasks_storage.Postgres):
-                acknowledge = r"(regexp_replace(events.note, '^\s+|\s+$', '', 'g') ~* ?)"
-                args.append("^" + ROUTINE_ACKNOWLEDGMENT.pattern + "$")
-            else:
-                self.db.create_function("routine_acknowledgment", 1, is_routine_acknowledgment, deterministic=True)
-                acknowledge = "routine_acknowledgment(events.note)"
+            acknowledge, parameters = tasks_storage.acknowledgment_sql(
+                self.db, ROUTINE_ACKNOWLEDGMENT.pattern, is_routine_acknowledgment,
+            )
+            args.extend(parameters)
             if feed == "reports":
                 terms.append(report_activity_sql(
                     acknowledge, project_scoped=project is not None, action_scoped=action is not None,
@@ -3020,14 +3004,14 @@ class BoardQueries:
                             return matches
             return matches
 
-        if isinstance(self.db, tasks_storage.Postgres):
+        if tasks_storage.supports_streaming_search(self.db):
             sql = f"""
                 SELECT {fields}
                 FROM events JOIN tasks ON tasks.id = events.task_id
                 WHERE {event_filter}{project_filter} AND {scope}
                 ORDER BY events.id DESC
             """
-            with self.db.search_cursor(sql, (through, *event_args, *project_args, *bindings)) as stream:
+            with tasks_storage.search_cursor(self.db, sql, (through, *event_args, *project_args, *bindings)) as stream:
                 return collect(iter(lambda: stream.fetchmany(500), []))
 
         # Page by primary key before joining in SQLite so a sparse search does
@@ -3713,7 +3697,7 @@ class BoardQueries:
         scope = f"""tasks.dri = ? AND tasks.project_prefix = ?
             AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}
             AND {activity_deletions.visible_sql(self.db)}"""
-        if combined_active and not isinstance(self.db, tasks_storage.Postgres):
+        if combined_active and not tasks_storage.batch_combined_outcomes(self.db):
             # Keep SQLite's outer scan on this owner's tasks as the combined view traverses projects.
             return self.db.execute(
                 f"""
@@ -4035,7 +4019,7 @@ class BoardQueries:
             for project, row in owners[owner].items():
                 rows_by_project.setdefault(project, []).append(row)
         outcomes = None
-        if summary_view == "active" and isinstance(self.db, tasks_storage.Postgres):
+        if summary_view == "active" and tasks_storage.batch_combined_outcomes(self.db):
             if timing is not None:
                 started = timing.begin()
             outcomes = self.combined_active_outcomes(rows_by_project, hide_requests)
@@ -4292,10 +4276,7 @@ class BoardQueries:
             if view == "active":
                 view_filter += " AND summary_activity_recent"
         rollup_current = f"current AS ({current})"
-        # All projects requests every owner with view="all" before ranking across projects.
-        # Keep its PostgreSQL plan unchanged after slower tail timings with narrow rows.
-        postgres_all = view == "all" and isinstance(self.db, tasks_storage.Postgres)
-        if summary_view == "active" and not watcher and not postgres_all:
+        if summary_view == "active" and not watcher and tasks_storage.narrow_rollup(self.db, view):
             # Task hydration still reads the full rows for the selected owners.
             rollup_current = f"""current AS MATERIALIZED (
                 SELECT id, dri, state, display_state, at, context, waiting_on, project_prefix
@@ -4373,23 +4354,20 @@ class BoardQueries:
         parameters = (project, project, *watch_args, *watch_args, *summary_args, *owner_args, *recent_args, *goal_args,
                       *rank_args, *activity_args, before or "", *filter_args, *owner_filter_args, *roster_args,
                       *paging_args)
-        if (summary_view == "active" and not watcher and not roster
-                and isinstance(self.db, tasks_storage.Postgres) and getattr(self.db, "release", None) is not None):
-            rows = self.db.prepared_read(statement, parameters)
-        else:
-            rows = self.db.execute(statement, parameters).fetchall()
+        rows = tasks_storage.summary_rows(
+            self.db, statement, parameters, prepare=summary_view == "active" and not watcher and not roster,
+        )
         if timing is not None:
             timing.add("owner", started)
 
         def render(visible, *, combining=False, local_watchers=None, outcomes_by_pair=None):
             people = [row["dri"] for row in visible]
             activities = None
-            if summary_view == "active" and project and not isinstance(self.db, tasks_storage.Postgres):
+            if summary_view == "active" and project:
                 eligible = [
                     row["dri"] for row in visible if human_cutoff is None or not row["summary_human"]
                 ]
-                # Only the ten-owner page showed a consistent gain in SQLite replays.
-                if len(eligible) == 10:
+                if tasks_storage.batch_last_activity(self.db, len(eligible)):
                     if timing is not None:
                         started = timing.begin()
                     activities = self.report_last_activity(eligible, project)

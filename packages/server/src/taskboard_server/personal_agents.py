@@ -6,7 +6,7 @@ import re
 from secrets import token_urlsafe
 from uuid import uuid4
 
-from tasks_storage import Postgres
+from tasks_storage import save_publishing_instructions as save_publishing_instructions
 
 
 API_TOKEN_PREFIX = "tbpa_"
@@ -49,25 +49,6 @@ def publishing_instructions(db, owner):
         "SELECT instructions FROM personal_agent_instructions WHERE owner = ?", (owner,),
     ).fetchone()
     return row["instructions"] if row is not None else ""
-
-
-def save_publishing_instructions(db, owner, instructions):
-    if instructions == "" or isinstance(db, Postgres):
-        db.execute("DELETE FROM personal_agent_instructions WHERE owner = ?", (owner,))
-        if instructions:
-            # PostgreSQL can log bound values. COPY keeps the text out of SQL
-            # statements and parameter tracing. The caller holds the writer lock.
-            with db.connection.cursor() as cursor, cursor.copy(
-                "COPY personal_agent_instructions (owner, instructions) FROM STDIN"
-            ) as copy:
-                copy.write_row((owner, instructions))
-    else:
-        db.execute(
-            """
-            INSERT INTO personal_agent_instructions (owner, instructions) VALUES (?, ?)
-            ON CONFLICT (owner) DO UPDATE SET instructions = excluded.instructions
-            """, (owner, instructions),
-        )
 
 
 def utc_now():

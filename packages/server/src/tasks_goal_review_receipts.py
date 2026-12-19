@@ -45,7 +45,7 @@ def exact_key(key, ticket):
 def inventory(db, after, through):
     key = "json_extract(event.context, '$.goal_occurrence')"
     ownership = goals.activity_owner(
-        "event", "task.dri", "goal.goal_id", index_by_task=not isinstance(db, tasks_storage.Postgres),
+        "event", "task.dri", "goal.goal_id", ownership=tasks_storage.review_ownership_source(db),
     )
     return db.execute(f"""
         SELECT event.id AS event_id, event.actor, event.backfill, {key} AS occurrence_key,
