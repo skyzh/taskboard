@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 19, 18:00–24:00 UTC · Reports navigation.** After upgrading the web app, old Highlights links open Team in the same scope. Stored layouts and browser preferences remain intact. To add project-specific content, [apply and test a downstream Reports patch](EXTENDING-REPORTS.md).
+
 - **December 16, 06:00–12:00 UTC · Wait evidence.** Upgrade the server and CLI before [enabling ticket evidence](ADVANCED-SETTINGS.md#agent-wait-evidence). Check the blocking ticket’s current event and explain which action depends on its result. Existing reviewed triggers keep their own proof.
 
 - **December 16, 06:00–12:00 UTC · Highlights management.** Signed project managers can [edit the shared layout](INTERFACE-PARITY.md#project-highlights). SQLite checks covered reorder, restore, scoped denial and stale revisions. Upgrade the server and CLI and verify the registered `highlights` and `set-highlights` actions with a reversible manager edit.
