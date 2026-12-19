@@ -3521,6 +3521,25 @@ test('a single line or exactly repeated explicit details need no disclosure', ()
   }
 })
 
+test('Only trimmed All summaries request presence and retain scoped outcome links', () => {
+  for (const project of ['T', undefined]) {
+    for (const present of [true, false]) {
+      fixture.state = []
+      fixture.pages = { '/reports': filters => {
+        assert.deepEqual(filters, { view: 'all', summary: true, outcome_presence: true,
+          ...(project ? { project } : { scope: 'all' }) })
+        return { data: { items: [{ owner: 'Avery', has_recent_outcomes: present }] } }
+      } }
+      const html = renderToStaticMarkup(React.createElement(Reports, {
+        team: true, project, projects: project ? undefined : [{ prefix: 'T' }], assigneeView: 'all',
+      }))
+      assert.equal(html.includes('All outcomes'), present)
+      if (present) assert.ok(html.includes('section=outcomes-title&amp;' + (project ? 'project=T' : 'scope=all')))
+      assert.doesNotMatch(html, /Recent outcomes/)
+    }
+  }
+})
+
 test('Summary uses the route’s assignee filter, including when the project has a configured roster', () => {
   function render(project, roster, assigneeView, expectedView) {
     fixture.state = [false]

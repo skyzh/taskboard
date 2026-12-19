@@ -6707,6 +6707,7 @@ def create_app(
         before = text(args, "before", optional=True, maximum=162 if view == "all" or personal_owner or watching else 160)
         limit = integer(args.get("limit", 10), "limit", maximum=20)
         board = query()
+        board.report_outcome_presence = summary and args.get("view") == "all" and args.get("outcome_presence") == "true"
         board.report_preview_limit = integer(args.get("preview_limit", 3), "preview_limit", maximum=10)
         if report_probe is not None and board.public_reader:
             board.report_timing = g.get("report_timing")

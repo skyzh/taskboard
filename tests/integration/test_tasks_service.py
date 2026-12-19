@@ -19572,6 +19572,35 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([row["task_key"] for row in rows[blake_id]["legacy_peer_waits"]], [ordinary_wait])
         self.assertEqual(watched_keys(rows[avery_id]), [watched_wait])
 
+    def test_summary_outcome_presence_respects_visible_projects(self):
+        app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
+        sam, _ = self.login(app, "Sam")
+        agent, owner = self.login(app, "Avery")
+        public = app.test_client()
+        self.call(sam, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Limited", "visibility": "ring1",
+        })
+        self.call(sam, "/api/v1/projects/LAB/ring1", method="PUT", json={"principal": owner, "allowed": True})
+        self.seed_ticket("Public work", project="T", dri=owner, step="Read")
+        key = self.seed_ticket("Private result", project="LAB", dri=owner, step="Read")
+        for step in ("start", "done"):
+            self.action(agent, "advance-task", {"id": key, "transition": step, "note": "Finished review."})
+
+        def report(client, scope, options):
+            rows = self.call(client, f"/api/v1/reports?{scope}&view=all{options}").json["items"]
+            return next(row for row in rows if row["owner"] == owner)
+
+        for client, scope, visible in ((public, "scope=all", False), (sam, "scope=all", True),
+                                        (sam, "project=T", False), (sam, "project=LAB", True)):
+            for limit in (1, 10):
+                query = f"&summary=true&preview_limit={limit}"
+                full = report(client, scope, query)
+                compact = report(client, scope, query + "&outcome_presence=true")
+                self.assertEqual(bool(full.pop("recent_outcomes")), visible)
+                self.assertIs(compact.pop("has_recent_outcomes"), visible)
+                self.assertEqual(compact, full)
+        self.assertIn("recent_outcomes", report(sam, "scope=all", "&outcome_presence=true"))
+
     def test_reports_keep_the_latest_mixed_outcomes_in_project_and_combined_summary(self):
         app = self.app()
         owner, owner_key = self.login(app, "Avery")

@@ -560,6 +560,7 @@ def without_wait_target(context):
 class BoardQueries:
     report_timing = None
     report_preview_limit = 3
+    report_outcome_presence = False
 
     def __init__(self, db, base, *, local_links=False, project_roster=None,
                  standing_exploration=goals.STANDING_EXPLORATION, principal=None, source_icon_rules=(),
@@ -3728,6 +3729,12 @@ class BoardQueries:
         scope = f"""tasks.dri = ? AND tasks.project_prefix = ?
             AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}
             AND {activity_deletions.visible_sql(self.db)}"""
+        if self.report_outcome_presence:
+            # Use the preview's visibility predicates without reading event bodies.
+            return self.db.execute(
+                "SELECT 1 FROM tasks JOIN events ON events.task_id = tasks.id "
+                f"WHERE {OUTCOME_ACTIONS} AND {scope} LIMIT 1", (owner, project, *watch_args),
+            ).fetchall()
         if combined_active and not tasks_storage.batch_combined_outcomes(self.db):
             # Keep SQLite's outer scan on this owner's tasks as the combined view traverses projects.
             return self.db.execute(
@@ -4079,9 +4086,9 @@ class BoardQueries:
             selected = self.summary_preview(work, summary_view)
         else:
             selected = [task for _, _, task in sorted(work, key=lambda row: row[:2])[:10]]
-        outcomes = sorted((event for entry in entries for event in entry["recent_outcomes"]),
+        outcomes = sorted((event for entry in entries for event in entry.get("recent_outcomes", ())),
                           key=lambda event: event["id"], reverse=True)[:self.report_preview_limit]
-        if summary_view:
+        if summary_view and outcomes:
             # Combined summaries only render the outcomes they return.
             outcomes = self.event_rows(outcomes, answer_projection=answer_projection, disclose_answers=False)
         if answer_projection is not None:
@@ -4109,7 +4116,8 @@ class BoardQueries:
             "legacy_peer_waits": waits[:10],
             "task_count": sum(entry["task_count"] for entry in entries),
             "task_counts": {state: sum(entry["task_counts"][state] for entry in entries) for state in WORK_STATES},
-            "recent_outcomes": outcomes,
+            **({"has_recent_outcomes": any(entry["has_recent_outcomes"] for entry in entries)}
+               if self.report_outcome_presence else {"recent_outcomes": outcomes}),
             "worker_counts": {key: sum(entry["worker_counts"][key] for entry in entries)
                               for key in entries[0]["worker_counts"]},
             "pending_reports": pending["items"],
@@ -4500,7 +4508,10 @@ class BoardQueries:
                         timing.add("recent", started)
                 else:
                     outcomes = outcomes_by_pair[project, person]
-                if not (summary_view and combining):
+                if self.report_outcome_presence:
+                    has_outcomes = bool(outcomes)
+                    outcomes = []
+                elif not (summary_view and combining):
                     outcomes = self.event_rows(outcomes, answer_projection=answer_projection, disclose_answers=False)
                 if answer_projection is not None and not combining:
                     answer_projection.disclose_loaded(task["event_id"] for task in tasks)
@@ -4518,7 +4529,7 @@ class BoardQueries:
                     )["items"] if row["has_legacy_waits"] else [],
                     "task_count": row["task_count"],
                     "task_counts": {state: row[state] for state in WORK_STATES},
-                    "recent_outcomes": outcomes,
+                    **({"has_recent_outcomes": has_outcomes} if self.report_outcome_presence else {"recent_outcomes": outcomes}),
                     "worker_counts": worker_counts(row),
                     "pending_reports": pending["items"],
                     "pending_reports_before": pending["next_cursor"],
