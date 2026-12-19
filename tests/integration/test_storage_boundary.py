@@ -34,6 +34,8 @@ def violations(source):
                     part.attr == "Postgres" or ast.unparse(part) in {"sqlite3.Connection", "sqlite3.IntegrityError"}
                 ):
                     yield node.lineno, "concrete ledger type"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "create_function":
+            yield node.lineno, "driver function registration"
         if isinstance(node, ast.Compare) and any(
             isinstance(part, ast.Attribute) and part.attr == "dialect" for part in ast.walk(node)
         ):
@@ -62,6 +64,7 @@ class StorageBoundaryTest(TestCase):
             "isinstance(db, tasks_storage.Postgres)",
             "from tasks_storage import Postgres as Driver\nisinstance(db, Driver)",
             "isinstance(db, sqlite3.Connection)",
+            'self.db.create_function("matches_task_search", 6, matches)',
             'db.dialect.name == "postgresql"',
             'statement = f"SELECT * FROM {table} FOR UPDATE"',
         ):

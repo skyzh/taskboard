@@ -1826,11 +1826,9 @@ class BoardQueries:
         ) else nullcontext()
         with snapshot:
             if scalar_search and (answer_projection is None or not decision_edits.has_tracked_answers(self.db)):
-                self.db.create_function("matches_task_search", 6, matches)
-                terms.append(f"""(tasks.id = ? OR matches_task_search(
-                    tasks.title, events.state, events.action, events.note, {event_context},
-                    {activity_deletions.visible_sql(self.db)}
-                ))""")
+                terms.append(tasks_storage.task_search_sql(
+                    self.db, matches, event_context, activity_deletions.visible_sql(self.db),
+                ))
                 args.append(task_id)
                 filter_search = None
             sql = ledger.current_tasks_sql(self.db, include_knowledge=include_knowledge, include_completion=completion_order)

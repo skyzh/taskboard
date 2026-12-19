@@ -388,6 +388,14 @@ def supports_scalar_functions(db):
     return not isinstance(db, Postgres)
 
 
+def task_search_sql(db, matches, event_context, visible):
+    """Register the scalar matcher only for the local search plan."""
+    db.create_function("matches_task_search", 6, matches)
+    return f"""(tasks.id = ? OR matches_task_search(
+        tasks.title, events.state, events.action, events.note, {event_context}, {visible}
+    ))"""
+
+
 def summary_rows(db, statement, parameters, *, prepare):
     if prepare and isinstance(db, Postgres) and getattr(db, "release", None) is not None:
         return db.prepared_read(statement, parameters)
