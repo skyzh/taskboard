@@ -278,6 +278,27 @@ class MountedCliTest(unittest.TestCase):
         self.assertIsNone(second["next_cursor"])
         self.assertEqual(page(blake, other_env), {"items": [], "next_cursor": None})
 
+    def test_reporting_line_admin_cli(self):
+        origin, _, team = self.mount(direct_reads=True, project_admin=True)
+        admin, _ = local_reader(origin, team, self.folder, self.public_cert, human_session(origin, "Sam"))
+        local = admin.pop("TASKBOARD_LOCAL_DRI")
+
+        def run(*args):
+            return json.loads(cli_success(sys.executable, ROOT, admin, *args))
+
+        lines = run("reporting-lines", "T")
+        self.assertTrue(lines["editable"])
+        agent = next(item["key"] for item in lines["items"] if item["kind"] == "team_dri")
+        parent = next(item["key"] for item in lines["items"] if item["kind"] == "human")
+        for args, expected in ((("--reports-to", parent), parent), (("--clear",), None)):
+            saved = run("set-reporting-line", agent, *args)
+            self.assertEqual(saved["reports_to"], expected)
+            for project in ("T", "COURSE"):
+                rows = run("reporting-lines", project)["items"]
+                self.assertEqual(next(row["reports_to"] for row in rows if row["key"] == agent), expected)
+            denied = cli(sys.executable, ROOT, admin, "--local-dri", local, "set-reporting-line", agent, *args)
+            self.assertNotEqual(denied.returncode, 0)
+
     def test_project_reads_and_postboards_match_team_and_local_cli(self):
         origin, cookie, team = self.mount(direct_reads=True, runtime_coverage=True, project_admin=True)
         sam = human_session(origin, "Sam")
@@ -343,7 +364,7 @@ class MountedCliTest(unittest.TestCase):
                 agent = next(item["key"] for item in lines["items"] if item["kind"] == "team_dri")
                 denied = cli(sys.executable, ROOT, team, "set-reporting-line", agent, "--clear")
                 self.assertNotEqual(denied.returncode, 0)
-                self.assertIn("administrator", denied.stderr)
+                self.assertIn("Settings → Reports to", denied.stderr)
                 health = compare("project-extension-health", "COURSE", project="COURSE")
                 browser = read_json(origin, MOUNT + "/api/v1/projects/COURSE/extension-health", cookie=cookie)
                 self.assertEqual({k: v for k, v in health.items() if k != "next_step"}, browser)

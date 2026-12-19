@@ -9992,7 +9992,9 @@ def create_app(
                 result[prefix] = [k for k in directory if links.get(k) == parent]
         return result
 
-    def reporting_editor(actor):
+    def reporting_editor(actor, *, shared=False):
+        if shared and g.get("personal_agent_api") == "login_required":
+            return project_admin.manager(actor, project_admin_subject)
         return actor_key() is not None and manages_project_admin_permissions(actor)
 
     @app.get("/api/v1/reporting-lines")
@@ -10000,7 +10002,7 @@ def create_app(
         actor = current_actor(required=not portal_reader and not local_readonly)
         return read_reporting_lines(actor, request.args)
 
-    def read_reporting_lines(actor, data):
+    def read_reporting_lines(actor, data, *, shared=False):
         items = []
         with tasks_storage.read(db()) as connection:
             selected = project_scope(data)
@@ -10009,7 +10011,7 @@ def create_app(
                 require_visible_project(connection, project)
                 directory = reporting_directory(connection, project)
                 items.extend(reporting_items(project, directory, links))
-        admin = reporting_editor(actor)
+        admin = reporting_editor(actor, shared=shared)
         result = {"items": items, "editable": admin and not pending}
         if selected is None and admin:
             if pending:
@@ -10025,9 +10027,12 @@ def create_app(
         actor = current_actor(write=True, required=True)
         return save_reporting_line(actor, json_body({"agent", "reports_to"}))
 
-    def save_reporting_line(actor, data):
-        if not reporting_editor(actor):
-            raise RequestError("Only the configured human administrator can change reporting lines.", 403)
+    def save_reporting_line(actor, data, *, shared=False):
+        if not reporting_editor(actor, shared=shared):
+            raise RequestError(
+                "Only the configured human administrator can change reporting lines. "
+                "Sign in as that person and open Settings → Reports to.", 403,
+            )
         if "project" in data:
             raise RequestError("Reporting lines apply to all projects. Omit project to confirm a global edit.")
         agent = text(data, "agent", maximum=160)
@@ -11162,7 +11167,7 @@ def create_app(
             return {"project": project, "prompt": prompt, "effective": effective,
                     "receipt": f"{project} · {prompt} · Effective source: {effective['source']}"}
         prompt_manager_read = name in {"context", "field-guidance"} and manages_board_prompts(actor)
-        reporting_admin = name in {"reporting-lines", "set-reporting-line"} and reporting_editor(actor)
+        reporting_admin = name in {"reporting-lines", "set-reporting-line"} and reporting_editor(actor, shared=True)
         if (name != "list-projects" and not reporting_admin and actor["kind"] != "agent"
                 and not g.get("personal_agent_api") and not prompt_manager_read):
             raise RequestError("This action requires a signed-in agent or Personal Agents connection.", 403)
@@ -11303,13 +11308,13 @@ def create_app(
             project = project_filter(data)
             return {**diagnostic_settings(project, settings), "receipt": f"{project} · Self-diagnostics saved"}
         if name == "reporting-lines":
-            return read_reporting_lines(actor, data)
+            return read_reporting_lines(actor, data, shared=True)
         if name == "set-reporting-line":
             if "clear" in data:
                 if data["clear"] != "true" or "reports_to" in data:
                     raise RequestError("Choose a person or clear the reporting line.")
                 data = {**data, "reports_to": None}
-            result = save_reporting_line(actor, data)
+            result = save_reporting_line(actor, data, shared=True)
             return {**result, "receipt": "Global reporting line saved"}
         if name == "project-watcher-config":
             return project_watcher_settings(project_filter(data))

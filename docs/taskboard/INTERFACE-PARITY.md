@@ -504,7 +504,12 @@ and `reports_to`. Use a human ledger key or explicit null to clear.
 The response echoes the agent and manager keys. Project ownership and
 project creation grants do not grant global editing rights.
 
-Use `tasks --shared reporting-lines T` to find visible keys in T.
+Use the configured human administrator’s signed-in CLI connection. An
+agent, Local DRI or network-only connection cannot edit reporting lines.
+If you cannot sign in as the administrator through the CLI, use
+**Settings → Reports to** in the administrator’s browser session.
+Use `tasks --shared reporting-lines T` to find visible keys in T and
+check that `editable` is true.
 Run `tasks --shared set-reporting-line AGENT_KEY --reports-to HUMAN_KEY`
 or replace `--reports-to HUMAN_KEY` with `--clear`. Repeat the read to
 verify the change. The old project-specific write is no longer accepted.
