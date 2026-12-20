@@ -5,12 +5,12 @@ export default function MermaidDiagram({ text }) {
   const [loadedImage, setLoadedImage] = useState(null)
 
   useEffect(() => {
-    let current = true
-    import('./mermaidRenderer.js').then(({ renderMermaid }) => renderMermaid(text)).then(
-      image => { if (current) setDiagram(image) },
-      () => { if (current) setDiagram(null) },
+    const controller = new AbortController()
+    import('./mermaidRenderer.js').then(({ renderMermaid }) => renderMermaid(text, controller.signal)).then(
+      image => { if (!controller.signal.aborted) setDiagram(image) },
+      () => { if (!controller.signal.aborted) setDiagram(null) },
     )
-    return () => { current = false }
+    return () => controller.abort()
   }, [text])
 
   const failed = diagram === null
