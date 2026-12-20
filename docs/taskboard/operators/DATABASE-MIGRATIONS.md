@@ -23,6 +23,20 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve interval review history
+
+Keep `goal_interval_review_history` together with the board settings and
+wake receipts. When someone moves a review time, an interrupted review
+can have a delivery receipt even though it was never missed. An empty
+replacement table can make that review appear missed.
+
+Revision 0005 shipped before and after interval history was introduced.
+If upgrade or import cannot establish that a board predates the table,
+preserve the original ledger and restore a verified backup. Never remove
+the revision stamp or create an empty table to bypass the check. If an
+older release genuinely lacked this table, retain its release details
+for a separate adoption decision.
+
 ## Preserve review clock handoffs
 
 A handoff pauses a recurring review and activates its replacement Goal

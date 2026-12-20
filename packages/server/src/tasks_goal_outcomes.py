@@ -93,7 +93,6 @@ def ensure_schema(db):
     if not goal_work.uses_relationships(db):
         for statement in goal_work.LEGACY_SCHEMA:
             db.execute(statement)
-    db.execute(intervals.HISTORY_SCHEMA)
     columns = tasks_storage.table_columns(db, "goal_outcomes")
     for name in ("legacy_disposition_event_id", "work_conversion_event_id"):
         if name not in columns:
