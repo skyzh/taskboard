@@ -192,7 +192,6 @@ def roster_profile(owner, name):
 
 def ensure_alias_schema(db):
     db.execute(TICKET_ALIASES_SCHEMA)
-    db.execute("CREATE INDEX IF NOT EXISTS task_project_aliases_task ON task_project_aliases (task_id)")
     storage_schema.reserve_aliases(db)
 
 
