@@ -119,3 +119,47 @@ class IdleOfferImportTest(unittest.TestCase):
                         import_snapshot(path, "unused")
                     prepare.assert_not_called()
                 self.assertEqual(path.read_bytes(), before)
+
+
+class ClosedOfferLedgerTest(unittest.TestCase):
+    def test_invalid_offers_do_not_enable_wal_before_refusal(self):
+        for damage in (
+            "DROP TABLE goal_idle_offers",
+            "DROP INDEX goal_idle_offers_task; CREATE INDEX goal_idle_offers_task ON goal_idle_offers(owner, task_id)",
+            "UPDATE goal_idle_offers SET offered_at='invalid'",
+        ):
+            with self.subTest(damage=damage):
+                board = fixture.TasksServiceTest()
+                board.setUp()
+                self.addCleanup(board.doCleanups)
+                client, _ = board.login(board.app(portal_reader=True), "Avery")
+                board.action(client, "save-goal", {"kind": "standing", "summary": "Check a closed ledger."})
+                board.action(client, "idle-goal-offer", {"handoff_id": str(uuid4())})
+                with closing(sqlite3.connect(board.database)) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM goal_idle_offers").fetchone()[0], 1)
+                    db.executescript(damage)
+                    self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+                original = board.database.read_bytes()
+                for mode in ("check", "check-upgrade", "upgrade", "auto"):
+                    board.provider = fixture.FixtureRaft()
+                    options = {} if mode == "auto" else {"schema_operation": mode}
+                    with self.assertRaisesRegex(ValueError, "goal_idle_offers"):
+                        board.app(portal_reader=True, **options)
+                    self.assertTrue(board.database.read_bytes() == original, mode)
+
+    def test_cli_seed_with_goal_storage_preserves_delete_mode_on_refusal(self):
+        from taskboard_server.migrations.settings import CREATE_SETTINGS
+        import tasks_core
+
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        with closing(sqlite3.connect(board.database)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute(CREATE_SETTINGS)
+            tasks_core.ensure_schema(db)
+            db.execute("CREATE TABLE task_goals (task_id INTEGER PRIMARY KEY)")
+        original = board.database.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Missing goal_idle_offers"):
+            board.app()
+        self.assertTrue(board.database.read_bytes() == original)

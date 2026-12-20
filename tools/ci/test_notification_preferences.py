@@ -2092,7 +2092,15 @@ class StorageReplayTest(unittest.TestCase):
             db.execute(f"DROP TABLE {SCHEMA_REVISION_TABLE}")
             db.execute("DROP TABLE board_standing_goals, board_goal_milestones, notification_log, peer_asks")
             db.execute("DROP TABLE wake_subscriptions")
-            db.execute("DROP TABLE goal_idle_offers")
+            # Version 1 alone cannot distinguish lost offers from pre-offer history.
+            db.execute("ALTER TABLE goal_idle_offers RENAME TO saved_idle_offers")
+            db.execute("ALTER INDEX goal_idle_offers_task RENAME TO saved_idle_offers_task")
+        with self.assertRaisesRegex(ValueError, "Missing goal_idle_offers"):
+            self.postgres_app(dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertIsNone(db.execute("SELECT to_regclass('goal_idle_offers')").fetchone()[0])
+            db.execute("ALTER TABLE saved_idle_offers RENAME TO goal_idle_offers")
+            db.execute("ALTER INDEX saved_idle_offers_task RENAME TO goal_idle_offers_task")
 
         client, _ = self.board.login(self.postgres_app(dsn), "Avery")
         profile = f"/api/v1/assignee?owner={owner}"

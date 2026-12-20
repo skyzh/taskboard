@@ -209,7 +209,6 @@ def sqlite_engine(path, *, initialize=False, readonly=False):
         db = sqlite3.connect(path)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
-        db.execute("PRAGMA journal_mode = WAL")
         return db
 
     return create_engine("sqlite+pysqlite://", creator=connect, poolclass=NullPool)
@@ -217,6 +216,22 @@ def sqlite_engine(path, *, initialize=False, readonly=False):
 
 def postgres_engine(dsn):
     return create_engine("postgresql+psycopg://", creator=lambda: Postgres.connect(dsn), poolclass=NullPool)
+
+
+def enable_sqlite_wal(connection):
+    # WAL persists outside the transaction. Inspect existing offer storage before
+    # changing a closed ledger, then validate again under BEGIN IMMEDIATE.
+    if connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
+        return
+    tables = set(inspect(connection).get_table_names())
+    if tables and not checklist.pre_priority(connection):
+        seed = "task_goals" not in tables and rollout_storage.standalone_cli(connection)
+        if not seed and "goal_idle_offers" not in tables:
+            # Keep the original journal and let the locked checks diagnose the
+            # first missing prerequisite, including incomplete legacy seeds.
+            return
+        goal_idle_offers.layout(connection, upgrade=True, seed=seed)
+    connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
 
 
 def prepare_connection(connection, *, timing=None):
@@ -938,6 +953,8 @@ def revision_report(connection, *, upgrade_preflight=False):
 def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False,
               attachments=False, push_enabled=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
+        if prepare is not None and connection.dialect.name == "sqlite":
+            enable_sqlite_wal(connection)
         prepare_connection(connection, timing=timing)
         push_width = browser_push.layout(connection.connection.driver_connection)
         has_attachments = attachment_storage.check(connection.connection.driver_connection)
