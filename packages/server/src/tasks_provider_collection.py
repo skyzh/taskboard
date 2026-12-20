@@ -31,8 +31,6 @@ SCHEMA = (
         committed_at TEXT,
         PRIMARY KEY (project, provider, operation)
     )""",
-    """CREATE INDEX IF NOT EXISTS provider_collection_active
-        ON provider_collection_attempts (project, provider, state, deadline)""",
 )
 
 
