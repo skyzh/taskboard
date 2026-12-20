@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import checklist, notification_preferences, rollout_storage, worker_runs
+from taskboard_server.migrations import checklist, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -59,7 +59,8 @@ REFERENCE_LOOKUP = "0021_reference_lookup"
 WAKE_AUDIT = "0022_wake_audit"
 RELEASE_LOOKUP = "0023_release_lookup"
 REQUEST_TAGS = "0024_request_tags"
-AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS)
+TICKET_CREATES = ticket_receipts.REVISION
+AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES)
 REFERENCE_REVISIONS = (REFERENCE_LOOKUP, *AUDIT_REVISIONS)
 WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, *REFERENCE_REVISIONS)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
@@ -436,9 +437,11 @@ def migration_receipt(connection):
         require_queue_uniqueness(connection)
     if recorded in AUDIT_REVISIONS:
         require_wake_audit(connection)
-    if recorded == REQUEST_TAGS:
+    if recorded == TICKET_CREATES:
+        ticket_receipts.require(connection)
+    if recorded in (REQUEST_TAGS, TICKET_CREATES):
         require_request_tags(connection)
-    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS):
+    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES):
         require_release_lookup(connection)
     if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
@@ -966,6 +969,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 report["target_revision"] = RELEASE_LOOKUP
             elif apply and explicit_upgrade and current == RELEASE_LOOKUP:
                 report["target_revision"] = REQUEST_TAGS
+            elif apply and explicit_upgrade and current == REQUEST_TAGS:
+                report["target_revision"] = TICKET_CREATES
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS

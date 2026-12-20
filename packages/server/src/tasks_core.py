@@ -592,7 +592,10 @@ def add_task(db, args, links):
                      record_id=str(row["id"]), at=timestamp())
         if origin.project != args.project:
             bump_revision(db, origin.project)
-    return f"{args.created_key} created · {args.dri} · {args.title}"
+    receipt = f"{args.created_key} created · {args.dri} · {args.title}"
+    if intent := getattr(args, "create_intent", None):
+        intent.save(db, args, number, receipt)
+    return receipt
 
 
 def find_task(db, number):
@@ -2792,6 +2795,9 @@ def save_task(db, args, links, *, committed_events=None):
         elif args.command == peer_asks.COMMAND:
             output = peer_asks.change(db, args, links)
         elif args.command == "add":
+            if intent := getattr(args, "create_intent", None):
+                if receipt := intent.replay(db, args):
+                    return receipt
             output = add_task(db, args, links)
         elif args.command == "priority":
             output = change_priority(db, args)

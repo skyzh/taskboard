@@ -193,9 +193,22 @@ on a closed copy with a verified backup.
    fallback. A reader that predates 0022 support cannot open it. If either
    index fails validation, stop and preserve the ledger for recovery.
 
+### Ticket creation receipts
+
+Fresh ledgers install `0025_ticket_creates`. Existing 0024 ledgers retain
+their revision on startup. Both unkeyed routes still work. Keyed creation
+returns a conflict until the explicit upgrade installs the receipt table.
+
+Before upgrading 0024, verify both readers and the installed fallback selector
+support 0025. Back up the ledger and rehearse the upgrade on a restored copy.
+Check the revision, [retry one keyed creation](../INTERFACE-PARITY.md#retry-ordinary-ticket-creation)
+on the other reader and confirm one ticket, one creation notice and the same
+receipt. Keep the receipt table with the ledger when switching readers or
+importing a snapshot. Do not restore an empty table over missing receipts.
+
 ### Request tags
 
-Fresh ledgers install `0024_request_tags`. Existing 0022 and 0023 boards
+Revision `0024_request_tags` adds request tags. Existing 0022 and 0023 boards
 retain their revision on automatic startup and validation. They continue
 to accept untagged requests and reject explicit tag writes. An explicit
 upgrade from 0022 stops at 0023. Check that result before planning the

@@ -235,6 +235,8 @@ class TasksTest(unittest.TestCase):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         for command, action, fields in (
             (["add", "Check", "--step", "Read"], "create-task", {"title": "Check", "step": "Read"}),
+            (["add", "Check", "--step", "Read", "--request-key", "try_1"], "create-task",
+             {"title": "Check", "step": "Read", "request_key": "try_1"}),
             (["add", "Check", "--step", "Read", "--origin-ticket", "T-9"], "create-task",
              {"title": "Check", "step": "Read", "origin_ticket": "T-9"}),
             (["save-relationship", "--ticket", "T-8", "--kind", "part_of", "--target-id", "LAB-5"],

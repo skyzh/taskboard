@@ -69,6 +69,13 @@ class SharedConnectionTest(unittest.TestCase):
                 direct.request("/api/v1/tasks/T-5", token="fixture-only")
                 self.assertEqual(send.call_args.args[0].get_header("X-taskboard-work-ticket"), "T-7, OPS-2")
 
+    def test_create_timeout_keeps_key_out_of_retry_hint(self):
+        data = {"title": "Review", "step": "Read.", "request_key": "private-key"}
+        with patch("taskboard_client.connection.subprocess.run", side_effect=subprocess.TimeoutExpired([], 1)):
+            with self.assertRaisesRegex(RuntimeError, "original request key") as caught:
+                SharedBoard("fixture").invoke("create-task", data, write=True)
+        self.assertNotIn(data["request_key"], str(caught.exception))
+
     def test_goal_work_writes_validate_the_native_acknowledgment(self):
         shared = SharedBoard("fixture")
         direct = DirectBoard("https://board.example/tasks")

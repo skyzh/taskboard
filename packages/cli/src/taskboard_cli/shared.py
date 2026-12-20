@@ -470,6 +470,8 @@ def shared_write(board, args, *, context):
     elif command == "add":
         action = "create-task"
         data.update(title=ledger.task_title(args.title), step=args.step, brief=args.brief, project=args.project)
+        if args.request_key is not None:
+            data["request_key"] = args.request_key
         if args.origin is not None:
             data["origin"] = args.origin
         if args.origin_ticket is not None:

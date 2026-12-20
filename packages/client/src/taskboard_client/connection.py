@@ -51,6 +51,8 @@ def work_ticket_context():
 
 
 def write_retry_hint(action, params):
+    if action == "create-task" and (params or {}).get("request_key"):
+        return "Ticket creation outcome unknown. Retry the same fields with the original request key."
     if action == "raise-attention" and (key := (params or {}).get("request_key")):
         return f"Attention request outcome unknown. Retry the same request with key {key}."
     if action == "edit-fyi":

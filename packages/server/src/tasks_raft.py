@@ -459,7 +459,8 @@ _ACTIONS = {
     "create-task": _Action("POST", "Create a task you will own.", {
         "title": "Short, actionable task title. Read field-guidance for the project’s wording and example.",
         "step": "First step for the owner.",
-    }, {"brief": "Background and scope of the work.", "origin_ticket": "Optional originating ticket key.",
+    }, {"request_key": "Reuse this key only for retries of the same ticket creation.",
+        "brief": "Background and scope of the work.", "origin_ticket": "Optional originating ticket key.",
         "origin": "Optional project origin choice from field-guidance. Independent of origin_ticket.",
         **_PROJECT, **_EVIDENCE, **_TEXT_OVERRIDE}),
     "knowledge-areas": _Action("GET", "List knowledge area indexes on the signed-in board.", optional=_PROJECT | {
