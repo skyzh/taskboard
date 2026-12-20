@@ -107,6 +107,25 @@ class DeploymentTrialTest(release.ReleaseFixture):
         self.assertEqual(self.logs(), [(task, saved)])
         self.assertEqual(self.sender.fixture.receipts(), receipts)
 
+    def test_trial_preserves_original_proof_time_across_replay(self):
+        deployment = self.prepare()
+        self.sender.fixture.now = self.sender.origin + 20
+        self.assertEqual(self.apply(deployment), {"recorded": 1, "resumed": 1})
+
+        def receipts():
+            with closing(self.board.connect()) as db:
+                rows = db.execute("SELECT context FROM events WHERE task_id = 1 "
+                                  "AND actor = 'watcher:T:github-events' ORDER BY id")
+                logged, resumed = [json.loads(row[0]) for row in rows]
+            return logged["release_watch"], resumed["verified_github_wait"]["release"]
+
+        original = receipts()
+        self.assertEqual([(item["at"], item.get("observed_at")) for item in original],
+                         [(deployment["deployed_at"], deployment["observed_at"])] * 2)
+        self.sender.restart()
+        self.assertEqual(self.apply({**deployment, "observed_at": self.sender.stamp(19)}), release.NONE)
+        self.assertEqual(receipts(), original)
+
     def test_stale_grant_ancestor_or_unrelated_watch_cannot_project(self):
         deployment = self.prepare()
         waiting = self.read("T-1")["task"]

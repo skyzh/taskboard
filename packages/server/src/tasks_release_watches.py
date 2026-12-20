@@ -234,6 +234,7 @@ def apply(db, config, item):
             if not resume:
                 raise ValueError("The exact reviewed deployment wait is no longer active.")
             evidence["grant_id"] = trial["grant_id"]
+            evidence["observed_at"] = item["observed_at"]
         note = f"Protected main selected {commit} for release." if condition == "eligible" else f"Deployed {commit}."
         links = [("Selected revision", f"https://github.com/{repo}/commit/{commit}")]
         saved = extensions.record_observation(
