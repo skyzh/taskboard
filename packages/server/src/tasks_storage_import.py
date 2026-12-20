@@ -98,6 +98,8 @@ def import_snapshot(path, dsn):
         tables = {row[0] for row in source.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         )}
+        if {"browser_push_subscriptions", "browser_push_receipts"} & tables:
+            raise ValueError("Snapshot import does not support private browser push storage, even when empty.")
         if not {"tasks", "events"} <= tables or tables - set(TABLES) - NON_PORTABLE_TABLES:
             raise ValueError("This snapshot does not have a supported Taskboard schema.")
         attachments = attachment_storage.check(source)

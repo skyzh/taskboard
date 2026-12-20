@@ -62,6 +62,9 @@ def validate_connection(connection, required, *, public_url, server_id, issuer, 
     present = columns_by_table(connection.exec_driver_sql(POSTGRES_COLUMNS if postgres else SQLITE_COLUMNS))
     _, report = revision_report(connection, upgrade_preflight=upgrade_preflight)
     for table, columns in sorted(required.items()):
+        if upgrade_preflight and table in ("browser_push_subscriptions", "browser_push_receipts"):
+            # revision_report verified absence or a supported pair. Upgrade can install missing preferences.
+            continue
         if table == "task_steps" and upgrade_preflight:
             # revision_report already verified the exact supported layout and rows.
             continue
