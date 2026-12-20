@@ -23,6 +23,20 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve imported reviews
+
+Keep `goal_recurring_review_imports` with the original recurring runs, events
+and Goal history. An empty table is valid when no imported runs exist.
+If a binding is missing, contradictory or attached to a duplicate completion,
+restore a verified backup before upgrading or copying the snapshot.
+Do not infer the destination Goal from the current project of the source ticket.
+
+Fresh ledgers and verified layouts before revision 0005 without imported
+runs can install the table. Revision 0005 spans the first mapping writer.
+A missing table at that revision or later requires recovery even if empty.
+Readers omit unresolved imports from history and pagination. Moving the
+source outside the Goal project hides the review but preserves its binding.
+
 ## Preserve interval review history
 
 Keep `goal_interval_review_history` together with the board settings and

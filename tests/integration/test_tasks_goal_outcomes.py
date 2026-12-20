@@ -443,6 +443,7 @@ def replay_recurring_review_import(test, board, app, connect, cli_options):
     test.assertEqual(board.call(reviewer, paths[0]).json["items"], [before])
     test.assertEqual(board.call(goal_owner, paths[0], query_string={"event_id": original_event}).json,
                      {"items": [], "next_cursor": None})
+    return paths, source_id, original_event, before, imported, goal_owner, reviewer, goal_owner_id
 
 
 def replay_review_added_after_migration(test, board, app, connect):

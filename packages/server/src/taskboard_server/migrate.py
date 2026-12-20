@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, review_clock_handoffs, rollout_storage, ticket_receipts, watcher_health, worker_runs
+from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, review_clock_handoffs, review_imports, rollout_storage, ticket_receipts, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -243,9 +243,10 @@ def enable_sqlite_wal(connection):
             missing_cues(connection, recorded, upgrade=True, seed=seed)
             missing_watcher_health(connection, recorded, upgrade=True, seed=seed)
         goal_review_times.missing(connection, seed=seed)
-        recorded = None if {"review_clock_handoffs", "goal_interval_review_history"} <= tables or seed else migration_receipt(connection)[1]
+        recorded = None if {"review_clock_handoffs", "goal_interval_review_history", "goal_recurring_review_imports"} <= tables or seed else migration_receipt(connection)[1]
         missing_handoffs(connection, recorded, upgrade=True, seed=seed)
         missing_interval_history(connection, recorded, upgrade=True, seed=seed)
+        missing_review_imports(connection, recorded, upgrade=True, seed=seed)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
 
 
@@ -1004,6 +1005,20 @@ def compatible_revision(recorded, recognized):
             or (recorded == PROFILE_SHORT_ROLE and recognized == RECURRING_REVIEW_TICKETS))
 
 
+def missing_review_imports(connection, recorded, *, upgrade, seed=False):
+    if review_imports.present(connection):
+        return False
+    if not seed:
+        # Both sides of the first mapping writer recorded 0005.
+        observed = recognized_revision(connection)
+        if (observed not in THROUGH_WATCHED_FYI[1:-1] or not compatible_revision(recorded, observed)
+                or inspect(connection).has_index("events", "events_task_current")):
+            raise ValueError("Missing goal_recurring_review_imports. Restore a verified backup.")
+    if not upgrade:
+        raise ValueError("Missing goal_recurring_review_imports. Run a schema upgrade.")
+    return True
+
+
 def missing_interval_history(connection, recorded, *, upgrade, seed=False):
     if interval_history.present(connection):
         return False
@@ -1039,6 +1054,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     goal_review_times.missing(connection)
     missing_handoffs(connection, recorded, upgrade=upgrade_preflight)
     missing_interval_history(connection, recorded, upgrade=upgrade_preflight)
+    missing_review_imports(connection, recorded, upgrade=upgrade_preflight)
     return config, schema_report(connection, config, recorded)
 
 
@@ -1088,6 +1104,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         install_times = goal_review_times.missing(connection, seed=new or cli_seed)
         install_handoffs = missing_handoffs(connection, current, upgrade=apply, seed=new or cli_seed)
         install_interval_history = missing_interval_history(connection, current, upgrade=apply, seed=new or cli_seed)
+        install_review_imports = missing_review_imports(connection, current, upgrade=apply, seed=new or cli_seed)
         bootstrap_writer(connection, initialize=prepare is not None)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
@@ -1103,6 +1120,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             review_clock_handoffs.install(connection)
         if apply and install_interval_history:
             interval_history.install(connection)
+        if apply and install_review_imports:
+            review_imports.install(connection)
         if apply and install_watch_index:
             connection.exec_driver_sql(WATCH_INDEX)
         if apply and width != 12:
