@@ -967,7 +967,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             require_queue_uniqueness(connection)
             if not has_index and apply and not explicit_upgrade:
                 require_merge_queue_index(connection)
-        wake_width = goal_receipt_layout(connection, current, upgrade=apply, seed=new or standalone)
+        wake_width = goal_receipt_layout(connection, current, upgrade=apply,
+                                         seed=new or (standalone and prepare is not None))
         bootstrap_writer(connection, initialize=prepare is not None)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
