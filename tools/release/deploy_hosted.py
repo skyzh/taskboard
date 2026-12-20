@@ -320,8 +320,11 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                 proof = proof_for_active_release(settings, gate, read, layout.current, base, policy, python)
                 if proof is not None:
                     matrix_inputs = {"public_proof": proof, "browser_version": CHROMIUM_VERSION}
-            matrix = run_matrix(artifact, candidate, predecessor, base, policy, python, **matrix_inputs)
-            verify_policy_receipt(matrix, candidate, base, policy, predecessor)
+            scope = {}
+            if config.get("slots", {}).get("development_fix_forward") is True:
+                scope["development_fix_forward"] = True
+            matrix = run_matrix(artifact, candidate, predecessor, base, policy, python, **matrix_inputs, **scope)
+            verify_policy_receipt(matrix, candidate, base, policy, predecessor, **scope)
             finish_stage("compatibility")
             evidence = {"build": build, "compatibility": matrix,
                         "preparation_started_at": preparation_started_at, "timings_ms": timings}
@@ -332,7 +335,7 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
 
             def retry_preflight():
                 require_protected_tip(settings, commit, read)
-                verify_policy_receipt(matrix, candidate, base, policy, predecessor)
+                verify_policy_receipt(matrix, candidate, base, policy, predecessor, **scope)
 
             def report_preflight():
                 report.require_open()

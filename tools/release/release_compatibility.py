@@ -123,7 +123,7 @@ def verify_rollback_ledger(python, predecessor, candidate):
                    "The prior release did not observe the upgraded ledger revision.")
 
 
-def candidate_pair(artifact, candidate, predecessor, base, policy, root, tls, python):
+def candidate_pair(artifact, candidate, predecessor, base, policy, root, tls, python, *, development_fix_forward=False):
     with fixture_server(python, predecessor, root / "predecessor", *tls) as old:
         origin, cookie, database, env = old
         actor = seed(python, predecessor, origin, cookie, database)
@@ -132,9 +132,10 @@ def candidate_pair(artifact, candidate, predecessor, base, policy, root, tls, py
         verify_cli(python, artifact, env, origin, cookie, actor)
         with fixture_server(python, artifact, root / "candidate-contract", *tls) as current:
             candidate_actions = actions(read_json(current[0], MANIFEST))
-        verify_contract(previous_actions, candidate_actions)
+        retired = verify_contract(previous_actions, candidate_actions, development_fix_forward=development_fix_forward)
         unavailable = verify_missing_action(policy, artifact, candidate_actions, previous_actions, old, python)
     return {"client": candidate, "server": base, "roles": ["candidate"],
+            **({"retired_highlights": True} if retired else {}),
             "workflow": "start-wait-resume", "unavailable_action": unavailable}
 
 
@@ -206,7 +207,7 @@ def applicable_public_proof(proof, candidate, base, policy, predecessor, browser
 
 
 def run_matrix(artifact, candidate_sha, predecessor, base_sha, policy, python=sys.executable, *,
-               public_proof=None, browser_version=None):
+               public_proof=None, browser_version=None, development_fix_forward=False):
     """Run the full matrix unless a verified protected-run proof applies exactly."""
     artifact, predecessor = Path(artifact).resolve(strict=True), Path(predecessor).resolve(strict=True)
     verify_manifest(artifact, candidate_sha)
@@ -219,7 +220,10 @@ def run_matrix(artifact, candidate_sha, predecessor, base_sha, policy, python=sy
         root = Path(temporary)
         tls = certificate(root)
         if not reuse:
-            pairings.append(candidate_pair(artifact, candidate_sha, predecessor, base_sha, policy, root, tls, python))
+            pairings.append(candidate_pair(
+                artifact, candidate_sha, predecessor, base_sha, policy, root, tls, python,
+                development_fix_forward=development_fix_forward,
+            ))
         for index, (digest, client) in enumerate(clients.items()):
             if reuse and client["roles"] == ["predecessor"]:
                 continue
@@ -232,10 +236,12 @@ def run_matrix(artifact, candidate_sha, predecessor, base_sha, policy, python=sy
 
 
 def verify_receipt(receipt, candidate, base, *, legacy, first_real=None,
-                   browser_required=True, unavailable_action=None):
+                   browser_required=True, unavailable_action=None, development_fix_forward=False):
     expect((receipt.get("schema"), receipt.get("status"), receipt.get("candidate"), receipt.get("base"))
            == (SCHEMA, "pass", candidate, base), "Compatibility receipt does not match the exact candidate and base.")
     rows = receipt["pairings"]
+    expect(development_fix_forward is True or not any(pair.get("retired_highlights") for pair in rows),
+           "The Highlights retirement receipt requires development fix-forward.")
     required = {("candidate", candidate, base), ("legacy", legacy, candidate),
                 ("predecessor", base, candidate)}
     if first_real is not None:
@@ -257,10 +263,11 @@ def verify_receipt(receipt, candidate, base, *, legacy, first_real=None,
            "The compatibility receipt is missing the predecessor browser pairing.")
 
 
-def verify_policy_receipt(receipt, candidate, base, policy, predecessor):
+def verify_policy_receipt(receipt, candidate, base, policy, predecessor, *, development_fix_forward=False):
     first = policy.get("first_real_client")
     unavailable = policy.get("unavailable_action")
-    verify_receipt(receipt, candidate, base, legacy=policy["legacy_client"]["manifest"],
+    verify_receipt(receipt, candidate, base, development_fix_forward=development_fix_forward,
+                   legacy=policy["legacy_client"]["manifest"],
                    first_real=first["manifest"] if first else None,
                    browser_required=(predecessor / "web/dist/index.html").is_file(),
                    unavailable_action=unavailable["action"] if unavailable else None)

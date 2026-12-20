@@ -68,6 +68,38 @@ class ReleaseCompatibilityTest(unittest.TestCase):
             with self.subTest(pin=pin):
                 self.assertIn(pin, steps)
 
+    def test_only_paired_highlights_retirement_is_development_compatible(self):
+        action = {"endpoint": {"method": "GET", "path": "/tasks/api/v1/raft/context"},
+                  "parameters": {"detail": {"type": "string", "required": False}}}
+        previous = {name: action for name in ("context", "highlights", "set-highlights")}
+        current = {"context": action}
+        self.assertTrue(verify_contract(previous, current, development_fix_forward=True))
+        with self.assertRaisesRegex(CompatibilityFailure, "missing"):
+            verify_contract(previous, current)
+        for retained in ("highlights", "set-highlights"):
+            with self.assertRaisesRegex(CompatibilityFailure, "missing"):
+                verify_contract(previous, {**current, retained: action}, development_fix_forward=True)
+        with self.assertRaisesRegex(CompatibilityFailure, "missing"):
+            verify_contract(previous, {}, development_fix_forward=True)
+        for path, value in (
+            (("endpoint", "path"), "/changed"),
+            (("endpoint", "method"), "POST"),
+            (("parameters", "detail", "type"), "boolean"),
+            (("parameters", "detail", "required"), True),
+        ):
+            changed = deepcopy(current)
+            field = changed["context"]
+            for key in path[:-1]:
+                field = field[key]
+            field[path[-1]] = value
+            with self.subTest(path=path), self.assertRaises(CompatibilityFailure):
+                verify_contract(previous, changed, development_fix_forward=True)
+        receipt = fixture_receipt()
+        receipt["pairings"][0]["retired_highlights"] = True
+        verify_receipt(receipt, HEAD, BASE, legacy=LEGACY, development_fix_forward=True)
+        with self.assertRaisesRegex(CompatibilityFailure, "development fix-forward"):
+            verify_receipt(receipt, HEAD, BASE, legacy=LEGACY)
+
     def test_mounted_shared_cli_keeps_its_default_routes_and_receipts(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

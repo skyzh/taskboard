@@ -77,8 +77,12 @@ def io_action(origin, name, *, cookie, data=None, query=None):
     return read_json(origin, MOUNT + "/api/v1/raft/" + name, data=data, query=query, cookie=cookie)
 
 
-def verify_contract(predecessor, candidate):
+def verify_contract(predecessor, candidate, *, development_fix_forward=False):
+    retired = {"highlights", "set-highlights"}
+    removal = development_fix_forward is True and predecessor.keys() - candidate.keys() == retired
     for name, prior in predecessor.items():
+        if removal and name in retired:
+            continue
         expect(name in candidate, f"Shared action {name} is missing from the candidate.")
         current = candidate[name]
         expect(current["endpoint"] == prior["endpoint"], f"Shared action {name} changed method or route.")
@@ -89,6 +93,7 @@ def verify_contract(predecessor, candidate):
         for field, new in new_params.items():
             expect(not new["required"] or old_params.get(field, {}).get("required"),
                    f"Shared action {name} added required parameter {field}.")
+    return removal
 
 
 def run_raft(arguments):
