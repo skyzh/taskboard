@@ -16,7 +16,10 @@ export function useDropdownPosition() {
     const bottom = top + (viewport?.height ?? clientHeight)
     const edge = 8
     const gap = 4
-    const width = Math.min(Math.max(anchor.width, 216), right - left - edge * 2)
+    const available = Math.max(0, right - left - edge * 2)
+    panel.style.minWidth = `${Math.min(Math.max(anchor.width, 216), available)}px`
+    panel.style.maxWidth = `${available}px`
+    const width = panel.getBoundingClientRect().width
     const above = anchor.top - top - edge - gap
     const below = bottom - anchor.bottom - edge - gap
     const openAbove = below < 384 && above > below
@@ -25,7 +28,6 @@ export function useDropdownPosition() {
       left: `${Math.max(left + edge, Math.min(start, right - width - edge))}px`,
       top: openAbove ? 'auto' : `${anchor.bottom + gap}px`,
       bottom: openAbove ? `${clientHeight - anchor.top + gap}px` : 'auto',
-      width: `${width}px`,
     })
     panel.style.setProperty('--available-height', `${Math.max(0, openAbove ? above : below)}px`)
   }, [])
@@ -34,11 +36,15 @@ export function useDropdownPosition() {
       if (popup.current?.matches(':popover-open')) positionPopup()
     }
     const viewport = window.visualViewport
+    // The panel becomes measurable after beforetoggle and can grow as options arrive.
+    const observer = new ResizeObserver(reposition)
+    observer.observe(popup.current)
     window.addEventListener('scroll', reposition, { passive: true })
     window.addEventListener('resize', reposition)
     viewport?.addEventListener('scroll', reposition, { passive: true })
     viewport?.addEventListener('resize', reposition)
     return () => {
+      observer.disconnect()
       window.removeEventListener('scroll', reposition)
       window.removeEventListener('resize', reposition)
       viewport?.removeEventListener('scroll', reposition)

@@ -153,7 +153,26 @@ async function checkPickerFocus(page, base) {
   await page.evaluate(() => window.scrollTo(0, 0))
   const picker = page.locator('.project-switcher .queue-status-trigger')
   await page.locator('.report-project-slot .project-switcher').waitFor()
-  await picker.focus()
+  const triggerWidth = (await picker.boundingBox()).width
+  await picker.press('End')
+  const menu = page.locator('.project-switcher :popover-open')
+  const last = menu.locator('button').last()
+  await last.waitFor()
+  const initialWidth = (await menu.boundingBox()).width
+  // Simulate a longer title arriving after the picker opened.
+  await last.evaluate(node => { node.querySelector('span').textContent = 'Design'.repeat(20) })
+  await page.waitForFunction(() => {
+    const menu = document.querySelector('.project-switcher :popover-open')
+    const box = menu.getBoundingClientRect()
+    return box.width >= innerWidth - 17 && box.left >= 7 && box.right <= innerWidth - 7
+  }, null, { timeout: 3000 })
+  assert.ok((await menu.boundingBox()).width > initialWidth)
+  assert.ok(await menu.evaluate(node => node.scrollWidth <= node.clientWidth))
+  assert.ok(await last.evaluate(node => node === document.activeElement))
+  assert.equal((await picker.boundingBox()).width, triggerWidth)
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  assert.ok(await picker.evaluate(node => node === document.activeElement))
   await page.evaluate(() => window.scrollTo(0, 180))
   for (const width of [390, 1100, 390]) {
     await page.setViewportSize({ width, height: 500 })

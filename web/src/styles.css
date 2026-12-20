@@ -1028,6 +1028,7 @@ button:disabled { opacity: .57; }
 .queue-status-trigger:focus-visible { border-color: var(--green); }
 .queue-status-popup {
   position: fixed;
+  width: max-content;
   inset: auto;
   min-inline-size: 0;
   max-block-size: min(24rem, var(--available-height, 100vh));
