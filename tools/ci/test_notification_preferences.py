@@ -323,6 +323,26 @@ class StorageReplayTest(unittest.TestCase):
             lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
         )
 
+    def test_interval_history_import_preserves_interrupted_slots(self):
+        from test_interval_history_storage import assert_reviews, seed
+
+        seed(self.board, self.board.app(portal_reader=True))
+        path = self.board.scratch / "interval.sqlite"
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(path)) as dest:
+            source.backup(dest)
+            rows = source.execute("SELECT * FROM goal_interval_review_history ORDER BY occurrence_key").fetchall()
+        before = path.read_bytes()
+        dsn = self.postgres_fixture()
+        self.assertEqual(import_snapshot(path, dsn)["goal_interval_review_history"], 3)
+        with closing(Postgres(dsn)) as db:
+            copied = db.execute("SELECT * FROM goal_interval_review_history ORDER BY occurrence_key").fetchall()
+            self.assertEqual([tuple(row) for row in copied], rows)
+        with self.assertRaisesRegex(ValueError, "empty PostgreSQL"):
+            import_snapshot(path, dsn)
+        self.assertTrue(path.read_bytes() == before)
+        owner, _ = self.board.login(self.postgres_app(dsn), "Avery")
+        assert_reviews(self.board, owner)
+
     def test_handoff_import_retries_and_preserves_exact_signed_replay(self):
         from test_review_clock_storage import transfer
 

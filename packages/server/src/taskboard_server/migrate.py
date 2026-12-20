@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, notification_preferences, review_clock_handoffs, rollout_storage, ticket_receipts, watcher_health, worker_runs
+from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, review_clock_handoffs, rollout_storage, ticket_receipts, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -243,8 +243,9 @@ def enable_sqlite_wal(connection):
             missing_cues(connection, recorded, upgrade=True, seed=seed)
             missing_watcher_health(connection, recorded, upgrade=True, seed=seed)
         goal_review_times.missing(connection, seed=seed)
-        recorded = None if "review_clock_handoffs" in tables or seed else migration_receipt(connection)[1]
+        recorded = None if {"review_clock_handoffs", "goal_interval_review_history"} <= tables or seed else migration_receipt(connection)[1]
         missing_handoffs(connection, recorded, upgrade=True, seed=seed)
+        missing_interval_history(connection, recorded, upgrade=True, seed=seed)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
 
 
@@ -997,6 +998,31 @@ def missing_handoffs(connection, recorded, *, upgrade, seed=False):
     return True
 
 
+def compatible_revision(recorded, recognized):
+    # Legacy startup installed recurring review tables before advancing 0002.
+    return (recorded is None or recorded == recognized
+            or (recorded == PROFILE_SHORT_ROLE and recognized == RECURRING_REVIEW_TICKETS))
+
+
+def missing_interval_history(connection, recorded, *, upgrade, seed=False):
+    if interval_history.present(connection):
+        return False
+    if not seed:
+        # Both sides of the first interval history writer recorded 0005.
+        # A cutoff also proves the writer has already edited a clock.
+        earlier = THROUGH_WATCHED_FYI[1:-1]
+        observed = recognized_revision(connection)
+        if (observed not in earlier or not compatible_revision(recorded, observed)
+                or inspect(connection).has_index("events", "events_task_current")
+                or connection.execute(text(
+                    "SELECT 1 FROM board_settings WHERE key LIKE 'goal-review-interval-cutoff:%' LIMIT 1"
+                )).first()):
+            raise ValueError("Missing goal_interval_review_history. Cannot prove pre-history layout. Restore a verified backup.")
+    if not upgrade:
+        raise ValueError("Missing goal_interval_review_history. Run a schema upgrade.")
+    return True
+
+
 def revision_report(connection, *, upgrade_preflight=False):
     browser_push.layout(connection.connection.driver_connection)
     attachment_storage.check(connection.connection.driver_connection)
@@ -1012,6 +1038,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     missing_watcher_health(connection, recorded, upgrade=upgrade_preflight)
     goal_review_times.missing(connection)
     missing_handoffs(connection, recorded, upgrade=upgrade_preflight)
+    missing_interval_history(connection, recorded, upgrade=upgrade_preflight)
     return config, schema_report(connection, config, recorded)
 
 
@@ -1060,6 +1087,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         install_health = missing_watcher_health(connection, current, upgrade=apply, seed=new or cli_seed)
         install_times = goal_review_times.missing(connection, seed=new or cli_seed)
         install_handoffs = missing_handoffs(connection, current, upgrade=apply, seed=new or cli_seed)
+        install_interval_history = missing_interval_history(connection, current, upgrade=apply, seed=new or cli_seed)
         bootstrap_writer(connection, initialize=prepare is not None)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
@@ -1073,6 +1101,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 goal_review_times.install(connection)
         if apply and install_handoffs:
             review_clock_handoffs.install(connection)
+        if apply and install_interval_history:
+            interval_history.install(connection)
         if apply and install_watch_index:
             connection.exec_driver_sql(WATCH_INDEX)
         if apply and width != 12:
@@ -1092,8 +1122,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 report["target_revision"] = TICKET_CREATES
             baseline = report["recognized_revision"]
             target = report["target_revision"]
-            legacy_startup_upgrade = current == PROFILE_SHORT_ROLE and baseline == RECURRING_REVIEW_TICKETS
-            if current is not None and current != baseline and not legacy_startup_upgrade:
+            if not compatible_revision(current, baseline):
                 raise ValueError("The recorded Taskboard revision does not match the recognized schema.")
         if not apply:
             yield connection, report

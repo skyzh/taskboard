@@ -8,16 +8,6 @@ from tasks_recurring import utc_text
 
 PREFIX = "goal-review-interval:"
 
-HISTORY_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS goal_interval_review_history (
-        task_id BIGINT NOT NULL REFERENCES tasks (id),
-        recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
-        occurrence_key TEXT NOT NULL,
-        disposition TEXT NOT NULL CHECK (disposition IN ('expired', 'interrupted', 'reopened')),
-        PRIMARY KEY (task_id, recipient, occurrence_key)
-    )
-"""
-
 
 def read(db, number):
     row = db.execute("SELECT value FROM board_settings WHERE key = ?", (PREFIX + str(number),)).fetchone()
