@@ -231,9 +231,15 @@ def enable_sqlite_wal(connection):
             # first missing prerequisite, including incomplete legacy seeds.
             return
         goal_idle_offers.layout(connection, upgrade=True, seed=seed)
-        if not set(cue_storage.TABLES) <= tables and (not seed or "cue_pauses" in tables):
-            return  # Keep the journal unchanged until locked provenance checks.
-        cue_storage.validate(connection)
+        if set(cue_storage.TABLES) <= tables:
+            cue_storage.validate(connection)
+        else:
+            # A supported predecessor needs WAL on its first successful start.
+            # Establish absence before the persistent change, then recheck under lock.
+            if not seed:
+                rollout_storage.require(connection)
+            _, recorded = migration_receipt(connection)
+            missing_cues(connection, recorded, upgrade=True, seed=seed)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
 
 

@@ -128,6 +128,36 @@ class CueStorageTest(fixture.BackendTestCase):
 
 
 class CueSnapshotTest(unittest.TestCase):
+    def test_supported_upgrade_allows_commit_with_an_active_reader(self):
+        from taskboard_server.migrate import AGENT_API_USAGE
+
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        client, _ = board.login(board.app(), "Avery")
+        board.action(client, "create-task", dict(title="Fixture", step="Check the journal."))
+        with closing(sqlite3.connect(board.database)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+            db.executescript(f"""
+                INSERT INTO cue_pauses VALUES (1, 'former', 'goal', 'Expired', '2024-01-01T00:00:00Z');
+                DROP TABLE stalled_cue_acknowledgments;
+                DROP INDEX events_task_current;
+                DROP TABLE watched_fyi_receipts;
+                DROP TABLE watched_fyi_preferences;
+                UPDATE {SCHEMA_REVISION_TABLE} SET version_num = '{AGENT_API_USAGE}';
+            """)
+        board.provider = fixture.FixtureRaft()
+        board.app()
+        with closing(sqlite3.connect(board.database)) as reader, closing(sqlite3.connect(board.database, timeout=1)) as writer:
+            reader.execute("BEGIN")
+            self.assertEqual(reader.execute("SELECT reason FROM cue_pauses").fetchone(), ("Expired",))
+            with writer:
+                writer.execute("UPDATE cue_pauses SET reason='Updated'")
+            self.assertEqual(reader.execute("SELECT reason FROM cue_pauses").fetchone(), ("Expired",))
+            reader.rollback()
+            self.assertEqual(reader.execute("SELECT reason FROM cue_pauses").fetchone(), ("Updated",))
+            self.assertEqual(reader.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+
     def test_no_wal_or_destination_for_damaged_storage(self):
         board = fixture.TasksServiceTest()
         board.setUp()
