@@ -19825,6 +19825,40 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(app.test_client().get(BASE + path, base_url=ORIGIN).status_code, 403)
         self.call(app.test_client(), path, query_string={"owner": avery_id}, status=401)
 
+    def test_active_summary_keeps_completed_worker_history_with_sqlite_filter(self):
+        import tasks_storage
+
+        app = self.app(portal_reader=True)
+        client, actor = self.login(app, "Avery")
+        reported, active = [
+            self.action(client, "create-task", {"title": title, "step": "Check counts."})["key"]
+            for title in ("Reported work", "Still active")
+        ]
+        self.action(client, "advance-task", {"id": active, "transition": "start", "note": "Working."})
+        run = self.action(client, "delegate", {
+            "id": reported, "worker": actor, "role": "review", "brief": "Check counts.",
+        })["receipt"].split()[0]
+        self.action(client, "worker-handoff", {
+            "run": run, "transition": "start", "handle": "fixture", "subagent": True,
+        })
+        self.action(client, "worker-handoff", {
+            "run": run, "transition": "report", "result": "completed", "note": "Checked.",
+        })
+        with closing(self.connect()) as db, write(db):
+            record(db, resolve(db, reported), "done", actor, "done", "Finished.", None, [], {})
+
+        with patch.object(tasks_storage, "summary_rows", wraps=tasks_storage.summary_rows) as capture:
+            page = self.call(app.test_client(), "/api/v1/reports", query_string={
+                "view": "active", "summary": "true", "project": "T",
+            }).json
+        self.assertEqual(len(page["items"]), 1)
+        row = page["items"][0]
+        self.assertEqual((row["worker_counts"]["recorded"], row["report_count"]), (1, 1))
+        capture.assert_called_once()
+        statement = capture.call_args.args[1]
+        self.assertEqual("OR id IN (SELECT task_id FROM worker_runs)" in statement,
+                         not self.postgres_dsn)
+
     def test_worker_launch_rollups_preserve_receipts_scope_and_time_windows(self):
         self.replay_worker_launch_rollups(self.app(portal_reader=True), self.connect)
 

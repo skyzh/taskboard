@@ -4377,7 +4377,7 @@ class BoardQueries:
             # Task hydration still reads the full rows for the selected owners.
             rollup_current = f"""current AS MATERIALIZED (
                 SELECT id, dri, state, display_state, at, context, waiting_on, project_prefix
-                FROM ({current})
+                FROM ({current}){tasks_storage.active_rollup_filter(self.db)}
             )"""
         if timing is not None:
             started = timing.begin()

@@ -417,6 +417,14 @@ def narrow_rollup(db, view):
     return view != "all" or not isinstance(db, Postgres)
 
 
+def active_rollup_filter(db):
+    # PostgreSQL can switch from project-local probes to hashing unrelated events.
+    if isinstance(db, sqlite3.Connection):
+        # Completed tasks still contribute worker reports and launch receipts.
+        return " WHERE state <> 'done' OR id IN (SELECT task_id FROM worker_runs)"
+    return ""
+
+
 def batch_last_activity(db, count):
     # Only ten-owner pages showed a consistent gain in SQLite replays.
     return count == 10 and not isinstance(db, Postgres)
