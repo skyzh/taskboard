@@ -1868,8 +1868,21 @@ class StorageReplayTest(unittest.TestCase):
             current.backup(backup)
             self.assertEqual(backup.execute("SELECT COUNT(*) FROM watcher_health").fetchone()[0], 1)
 
+        clean_target = self.postgres_fixture()
+        self.assertNotIn("watcher_health", import_snapshot(snapshot, clean_target))
+        with closing(Postgres(clean_target)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM watcher_health").fetchone()[0], 0)
+
+        # Runtime observations never travel. A malformed local report is not
+        # a reason to reject otherwise portable records or change the source.
+        with closing(sqlite3.connect(snapshot)) as db, db:
+            db.execute("UPDATE watcher_health SET revision='old', reported_at='invalid'")
+        before = snapshot.read_bytes()
         dsn = self.postgres_fixture()
         self.assertNotIn("watcher_health", import_snapshot(snapshot, dsn))
+        self.assertTrue(snapshot.read_bytes() == before)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM watcher_health").fetchone()[0], 0)
         target = self.postgres_app(dsn)
         avery, _ = self.board.login(target, "Avery")
         path = "/api/v1/reports/watchers"

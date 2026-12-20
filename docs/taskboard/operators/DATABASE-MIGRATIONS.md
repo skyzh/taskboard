@@ -23,6 +23,26 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve local watcher health
+
+An upgrade keeps the latest report for each project and owner, including
+stale reports and reports without a Git revision. Back up the complete
+ledger before upgrading. Revision 0004 shipped both before and after
+`watcher_health` appeared. Its stamp alone cannot show that a missing
+table was never installed.
+
+If validation fails, keep the original closed and inspect a disposable
+copy. Verify project and principal references, the project and owner key,
+the optional 40-character lowercase Git revision, the running or exited
+state, both binary flags and the UTC report time. Restore a consistent
+backup or request provenance review. Do not create an empty table or
+change the revision stamp to bypass validation.
+
+Snapshot import starts the destination with no watcher observations.
+The first local report supplies its status. An invalid report time on
+the source does not block import. Global snapshot checks, including
+foreign key checks, still apply.
+
 ## Preserve watcher cue history
 
 Back up `cue_pauses` and `stalled_cue_acknowledgments` with their tasks and
