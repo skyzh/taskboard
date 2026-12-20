@@ -210,7 +210,7 @@ class ActiveSummaryHumanCutoffTest(unittest.TestCase):
     postgres_dsn = None
 
     @patch("tasks_core.timestamp", return_value="2026-12-13T09:00:00Z")
-    def test_active_summary_batches_exactly_ten_eligible_sqlite_owners_per_project(self, timestamp):
+    def test_active_summary_batches_eight_or_ten_eligible_sqlite_owners_per_project(self, timestamp):
         board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
@@ -240,7 +240,7 @@ class ActiveSummaryHumanCutoffTest(unittest.TestCase):
             mark_private(db, "LAB", [human])
             projects.register(db, "OPS", "Public", viewer)
             ticket(db, human)
-            for owner in owners[:9]:
+            for owner in owners[:6]:
                 ticket(db, owner)
             for owner in owners[:3]:
                 ticket(db, owner, "OPS")
@@ -251,10 +251,10 @@ class ActiveSummaryHumanCutoffTest(unittest.TestCase):
             ticket(db, owners[0], "LAB")
             queries = BoardQueries(db, "https://board.example/", public_reader=True)
             self.assertEqual(queries.report_last_activity(owners, "LAB"), {})
-            self.assertEqual(queries.report_last_activity(owners[9:], "T"), {})
+            self.assertEqual(queries.report_last_activity(owners[6:], "T"), {})
 
-        for count in (9, 10, 11):
-            if count > 9:
+        for count in range(6, 12):
+            if count > 6:
                 with closing(board.connect()) as db, write(db):
                     ticket(db, owners[count - 1])
             for client in (public, signed):
@@ -263,7 +263,7 @@ class ActiveSummaryHumanCutoffTest(unittest.TestCase):
                         with patch.object(BoardQueries, "report_last_activity", autospec=True,
                                           side_effect=BoardQueries.report_last_activity) as batch:
                             actual = read(client, scope)
-                        if count == 10 and not self.postgres_dsn:
+                        if count in (8, 10) and not self.postgres_dsn:
                             batch.assert_called_once()
                             _, people, project = batch.call_args.args
                             self.assertEqual(project, "T")

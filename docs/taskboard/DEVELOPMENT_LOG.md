@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20 · Active Summary.** SQLite now reads Last activity in one query for projects with eight eligible owners, as it already did for ten.
+
 - **December 20, 06:00–12:00 UTC · Goal indexes.** [Check both Goal indexes](operators/DATABASE-MIGRATIONS.md#check-goal-indexes) before upgrading or importing. Missing indexes can be installed safely. Conflicting definitions require inspection.
 
 - **December 20, 06:00–12:00 UTC · Imported reviews.** [Check recurring review mappings](operators/DATABASE-MIGRATIONS.md#preserve-imported-reviews) before upgrading or copying a board. Review history hides unverified imports even when the board is already open.
