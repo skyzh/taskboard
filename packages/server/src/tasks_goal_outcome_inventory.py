@@ -51,12 +51,19 @@ def _review_schedule(row, flag):
     return None
 
 
-def _linked_work(db, row, flag):
+def legacy_work_ids(raw):
     try:
-        ids = json.loads(row["ticket_ids"])
+        ids = json.loads(raw)
         if not isinstance(ids, list) or any(type(ticket_id) is not int or ticket_id <= 0 for ticket_id in ids):
             raise ValueError("Invalid linked work IDs.")
     except (TypeError, ValueError):
+        return None
+    return ids
+
+
+def _linked_work(db, row, flag):
+    ids = legacy_work_ids(row["ticket_ids"])
+    if ids is None:
         flag("invalid_linked_work")
         return []
     if not ids:
@@ -89,7 +96,7 @@ def _linked_work(db, row, flag):
     return links
 
 
-def _event_context(event, flag):
+def legacy_context(event, flag=None):
     if event is None:
         return {}
     try:
@@ -98,7 +105,8 @@ def _event_context(event, flag):
             return data
     except (TypeError, ValueError):
         pass
-    flag("invalid_event_context", event_id=event["id"])
+    if flag is not None:
+        flag("invalid_event_context", event_id=event["id"])
     return {}
 
 
@@ -111,7 +119,7 @@ def _history(db, task_id, flag, *, include_wakes):
            WHERE task_id = ? ORDER BY id""", (task_id,),
     ):
         event_ids.append(event["id"])
-        context = _event_context(event, flag)
+        context = legacy_context(event, flag)
         if event["action"] == "add" and authored is None:
             authored = event
         if event["action"] not in ("source-event", "log"):
@@ -136,6 +144,14 @@ def _history(db, task_id, flag, *, include_wakes):
     return authored, current, current_context, history
 
 
+def legacy_goal_state(state, context, *, retired=False, has_event=True):
+    if state == "done":
+        return "stopped" if isinstance(context.get("closure"), dict) else "completed"
+    if state == "closed" or retired:
+        return "stopped"
+    return "open" if has_event else None
+
+
 def _item(db, row, exceptions, *, include_wakes):
     goal_id = f"G-{row['id']}"
 
@@ -148,14 +164,7 @@ def _item(db, row, exceptions, *, include_wakes):
         flag("missing_owner")
     if authored is not None and not authored["actor"]:
         flag("missing_author")
-    if (legacy_state == "done" and isinstance(context.get("closure"), dict)) or legacy_state == "closed":
-        state = "stopped"
-    elif legacy_state == "done":
-        state = "completed"
-    elif row["retired"]:
-        state = "stopped"
-    else:
-        state = "open" if current else None
+    state = legacy_goal_state(legacy_state, context, retired=row["retired"], has_event=current is not None)
     if state == "open":
         flag("completion_check_unspecified")
     criterion = row["exploration_criterion"]

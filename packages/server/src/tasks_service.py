@@ -4794,8 +4794,10 @@ def create_app(
         ]
         _, legacy_completions, _ = goal_cadence.review_history(connection, legacy_anchors)
         progress_targets = []
+        summaries = goal_outcomes.list_inputs(connection, records, principal, progress_targets)
         items = [
             goal_outcomes.presented(connection, goal, principal, now, legacy_completions=legacy_completions,
+                                    summary=summaries.get(goal["goal_id"]),
                                     progress_targets=progress_targets)
             for goal in records
         ]
