@@ -864,6 +864,8 @@ def apply_stage(db, entry, stage, actor, base, *, writer=False, exact_review=Non
             evidence.append(("Recurring Review completion", f"{base}/#event-{review_event}-log"))
     edit = Namespace(
         id=number, by=actor, title=None, brief=stage["proposed_brief"], note="Applied a settled Knowledge correction.",
+        # stage() already checked the length of this exact stored brief, including any confirmation.
+        force_text=True,
     )
     if exact_review is not None:
         context[APPLIED_STAGE] = exact_review

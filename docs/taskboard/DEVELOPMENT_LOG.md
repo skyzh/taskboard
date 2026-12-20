@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 20, 00:00–06:00 UTC · Ticket search.** PostgreSQL ticket lists now fetch sparse text matches from one ordered cursor per request. Check the next page for a rare title after upgrading. Existing filters and page cursors still apply.
 
+- **December 20, 00:00–06:00 UTC · Knowledge revisions.** After upgrading the server, maintainers can [retry a reconciliation](SHARED-BOARD.md#organize-and-maintain-knowledge) that stopped on a confirmed long proposal. Check the applied entries and their source links. No client or settings changes are required.
+
 - **December 20, 00:00–06:00 UTC · Attachment storage.** Before upgrading or importing, [check the attachment tables](operators/DATABASE-MIGRATIONS.md#preserve-ticket-attachments) even if uploads are disabled. Restore damaged storage from a verified backup. Confirm that an authorized reader can download a previously saved file.
 
 - **December 19, 18:00–24:00 UTC · Highlights retirement.** Upgrade the Reports web client before the server and signed action manifest. Remove calls to the project Highlights endpoint and the `highlights` and `set-highlights` commands. Confirm old links open Team without a Highlights request. Stored layouts, settings and Goal schedules remain intact. For custom content, follow the [Reports extension guide](EXTENDING-REPORTS.md).

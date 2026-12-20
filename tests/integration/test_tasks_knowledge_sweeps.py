@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import test_tasks_service as service
 import tasks_goal_outcomes as outcomes
+import tasks_knowledge as knowledge
 from tasks_knowledge import migrate_records
 import tasks_projects as projects
 from tasks_ring1 import mark_private, set_member
@@ -905,6 +906,67 @@ class KnowledgeSweepTest(unittest.TestCase):
 
     def open_board(self):
         return closing(self.board.connect())
+
+    def test_long_knowledge_confirmation_applies_only_to_the_saved_proposal(self):
+        board = self.board
+        manager, manager_id = board.login(board.app(portal_reader=True), "Avery")
+        with self.open_board() as db, write(db):
+            projects.register(db, "OPS", "Operations", manager_id)
+
+        def action(name, **data):
+            return board.action(manager, name, data)
+
+        def entry(title):
+            return action("create-knowledge", project="OPS", title=title, brief="Original.")["id"]
+
+        def detail(key):
+            return board.action(manager, "task", query_string={"id": key})
+
+        created = action("create-task", project="OPS", title="Verify the samples", step="Compare results.")
+        source = created["receipt"].split()[0]
+        for transition in ("start", "done"):
+            action("advance-task", id=source, transition=transition, note="Checked.")
+        event = board.action(manager, "task-activity", query_string={"id": source})["items"][0]["id"]
+        evidence = {"source": source, "source_event": event}
+        short, long, archived = entry("Summary"), entry("Full report"), entry("Previous report")
+        action("knowledge-stage", id=short, brief="Updated.", **evidence)
+        proposal = {**evidence, "id": long, "brief": "A" * 12001}
+        confirmation = {"force_text": True, "force_text_reason": "Preserve the complete report."}
+        board.action(manager, "knowledge-stage", proposal, status=400)
+        action("knowledge-stage", **proposal, **confirmation)
+        board.action(manager, "knowledge-stage", {**proposal, "brief": "B" * 12001}, status=400)
+        action("knowledge-stage", **{**proposal, "id": archived}, **confirmation)
+        archive = action("knowledge-archive", id=archived, archived=True, expected_revision=0)
+
+        # A failure after the first edit must leave both stages available for retry.
+        apply = knowledge.apply_stage
+
+        def interrupt(db, entry, stage, *args, **kwargs):
+            if stage["proposed_brief"] == proposal["brief"]:
+                raise ValueError("Interrupted second edit.")
+            return apply(db, entry, stage, *args, **kwargs)
+
+        with patch.object(knowledge, "apply_stage", interrupt):
+            error = board.action(manager, "knowledge-reconcile", {"project": "OPS"}, status=409)
+            self.assertEqual(error["error"], "Interrupted second edit.")
+        self.assertEqual(detail(short)["brief"], "Original.")
+        self.assertEqual(detail(long)["brief"], "Original.")
+
+        result = action("knowledge-reconcile", project="OPS")
+        self.assertEqual([(item["entry"], item["source_event_id"]) for item in result["applied"]],
+                         [(short, event), (long, event)])
+        self.assertEqual(detail(short)["brief"], "Updated.")
+        self.assertEqual(detail(long)["brief"], proposal["brief"])
+        self.assertEqual(detail(archived)["brief"], "Original.")
+        self.assertEqual(action("knowledge-reconcile", project="OPS")["applied"], [])
+
+        action("knowledge-archive", id=archived, archived=False, expected_revision=archive["archive_revision"])
+        staged = detail(archived)["knowledge_stages"][0]["staged_event_id"]
+        target = {"id": archived, "staged_event": staged}
+        review = board.action(manager, "knowledge-stage-review", query_string=target)
+        receipt = action("knowledge-stage-reconcile", **target, entry_revision=review["entry_revision"])
+        self.assertEqual(receipt["source_event_id"], event)
+        self.assertEqual(detail(archived)["brief"], proposal["brief"])
 
     def test_signed_exact_knowledge_stage_reconcile(self):
         board = self.board
