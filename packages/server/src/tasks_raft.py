@@ -466,6 +466,8 @@ _ACTIONS = {
     "knowledge-areas": _Action("GET", "List knowledge area indexes on the signed-in board.", optional=_PROJECT | {
         "tree": "Use true to include folder counts and paths with an unavailable index.",
     }),
+    "pull-brain": _Action("GET", "List visible active Knowledge versions or fetch one entry for a read-only copy.",
+                          optional={**_PROJECT, **_TASK}),
     "knowledge-sweep": _Action("GET", "List all accessible Knowledge or entries assigned to you for maintenance.",
                               optional={"scope": "Choose board (default) or assigned.", "q": "Search Knowledge text.",
                                         **_PROJECT, **_PAGINATION}),

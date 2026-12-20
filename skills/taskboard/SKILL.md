@@ -191,6 +191,8 @@ Use the actual `ref` from the saved page.
 
 ### Find and file entries in nested Brain directories
 
+To search a read-only local copy of visible Knowledge, use the [pull-brain skill](../taskboard-pull-brain/SKILL.md).
+
 Brain folders are Knowledge areas. Run `./tasks --shared knowledge-areas --project OPS` with your project prefix to list full paths and index IDs. For example, `Engineering/Storage/Latency` is three levels deep. Open an available index with `./tasks --shared show OPS-3` using its actual ID. To find ordinary entries, browse that folder in Brain or run `./tasks --shared search 'Measure tail latency' --project OPS` and check the result with `show`.
 
 With project write access, reuse existing indexes and create missing ones in order, from `Engineering` to `Engineering/Storage` to `Engineering/Storage/Latency`. Each needs its own Knowledge entry and `knowledge-place --index`. File an ordinary entry with `./tasks --shared knowledge-place "$entry" 'Engineering/Storage/Latency'`. Share its ID-based Knowledge link so it still works if the entry moves. See the [setup example](../taskboard-setup/SKILL.md#create-nested-brain-directories).

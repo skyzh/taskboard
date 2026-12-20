@@ -1882,6 +1882,39 @@ class BoardQueries:
             result["next_cursor"] = f"{last['completion_sort_at']}|{last['completion_id']}"
         return result
 
+    def pull_brain(self, project, entry):
+        """Use the stored content event for both revision and time, including same-second edits."""
+        scope, bindings = self.project_visibility()
+        filters = [maintained_record_scope(self.db), knowledge.active_sql(self.db, "tasks.id"), scope]
+        args = [DECISION_RECORD_TAG, *bindings]
+        if project is not None:
+            filters.append("tasks.project_prefix = ?")
+            args.append(project)
+        if entry is not None:
+            filters.append("tasks.id = ?")
+            args.append(entry)
+        detail = ", tasks.title, tasks.brief" if entry is not None else ""
+        rows = self.db.execute(f"""
+            SELECT tasks.id, tasks.project_prefix, tasks.project_number,
+                   content.id AS version, content.at AS modified_at {detail}
+            FROM tasks
+            JOIN events ON events.id = (
+                SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {ledger.CURRENT_STATE_EVENT}
+            )
+            JOIN events AS content ON content.id = (
+                SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {knowledge.CONTENT_EVENT}
+            )
+            WHERE {" AND ".join(filters)}
+            ORDER BY tasks.id
+        """, args).fetchall()
+        items = []
+        for row in rows:
+            item = {"key": projects.row_reference(row), "version": row["version"], "modified_at": row["modified_at"]}
+            if entry is not None:
+                item.update(title=row["title"], brief=row["brief"] or "")
+            items.append(item)
+        return {"items": items}
+
     def maintained_decision_rows(self, *, search=None, entry=None, source_ticket=None, before=None, limit,
                                  github_url=None, project=None, maintenance_dri=None,
                                  include_activity=False, updated_order=False, area=None, unfiled=False,

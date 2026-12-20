@@ -11921,6 +11921,9 @@ def create_app(
             )
         if name == "knowledge-areas":
             return knowledge_directory(project_filter(data), tree=data.get("tree") == "true")
+        if name == "pull-brain":
+            entry = text(data, "id", optional=True, maximum=28)
+            return query().pull_brain(project_filter(data), task_number(entry) if entry else None)
         if name == "knowledge-sweep":
             return knowledge_page(actor, data, active_only=True)
         if name == "knowledge-archive":

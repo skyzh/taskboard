@@ -3,6 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -1048,6 +1051,78 @@ class KnowledgeSweepTest(unittest.TestCase):
         board = self.board
         replay_knowledge_stage_acknowledgment(self, board, board.app(portal_reader=True),
                                              self.open_board)
+
+    def test_pull_brain(self):
+        board = self.board
+        app = board.app(portal_reader=True)
+        manager, manager_id = board.login(app, "Avery")
+        reader, reader_id = board.login(app, "Blake")
+        with self.open_board() as db, write(db):
+            projects.register(db, "T", "Taskboard", manager_id)
+            projects.register(db, "LAB", "Restricted", manager_id)
+            mark_private(db, "LAB", [manager_id, reader_id])
+
+        def create(project):
+            return board.action(manager, "create-knowledge", {
+                "project": project, "title": "Guide", "brief": f"{project} guidance ☕",
+            })["id"]
+
+        key, private = create("T"), create("LAB")
+        public = board.call(app.test_client(), "/api/v1/knowledge").json["items"]
+        self.assertEqual([row["key"] for row in public], [key])
+        index = board.action(reader, "pull-brain")["items"]
+        self.assertEqual([item["key"] for item in index], [key, private])
+        self.assertEqual(set(index[0]), {"key", "version", "modified_at"})
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / f"{key}.md"
+            other = root / f"{private}.md"
+
+            def sync(expected, *args):
+                actions = []
+                status, output, errors = board.shared_cli(reader, "pull-brain", directory, *args, actions=actions)
+                self.assertEqual(status, 0, errors)
+                self.assertEqual(actions.count("pull-brain"), 1 + expected)
+                self.assertIn(f"{expected} downloaded", output)
+                return errors
+
+            sync(2)
+            original = path.read_text()
+            meta = tomllib.loads(original.split("+++")[1])
+            self.assertEqual(meta["modified_at"], index[0]["modified_at"])
+            self.assertTrue(meta["synced_at"])
+            self.assertIn("T guidance ☕", original)
+            self.assertIn("LAB guidance", other.read_text())
+            sync(0)
+            self.assertEqual(path.read_text(), original)
+            board.action(manager, "edit-task-details", {
+                "id": key, "brief": "Revised", "reason": "Correct rule.",
+                "force": True, "force_reason": "Correct before assignment.",
+            })
+            sync(0, "--project", "lab")
+            self.assertEqual(path.read_text(), original)
+            sync(1)
+            self.assertIn("Revised", path.read_text())
+            path.write_text(original + "Local note")
+            self.assertIn("modified locally", sync(0))
+            self.assertEqual(path.read_text(), original + "Local note")
+            with self.open_board() as db, write(db):
+                set_member(db, "LAB", reader_id, False)
+            board.action(reader, "pull-brain", query_string={"id": private}, status=404)
+            sync(0)
+            self.assertFalse(other.exists())
+            self.assertEqual(list(root.glob("*.md")), [path])
+            self.assertIn("LAB guidance", next((root / ".withdrawn").glob("*.txt")).read_text())
+            path.unlink()  # Remove the edited fixture to exercise a missing entry.
+            sync(1)
+            self.assertIn("Revised", path.read_text())
+            board.action(manager, "knowledge-archive", {
+                "id": key, "archived": True, "expected_revision": 0,
+            })
+            sync(0)
+            self.assertFalse(path.exists())
+            self.assertEqual(board.action(reader, "pull-brain", query_string={"id": key})["items"], [])
 
     def test_signed_knowledge_sweeps(self):
         board = self.board
