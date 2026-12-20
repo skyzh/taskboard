@@ -8,18 +8,6 @@ import tasks_ring1 as ring1
 TTL = 45
 AGENT_WINDOW = timedelta(minutes=5)
 
-SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS reports_presence (
-        viewer TEXT NOT NULL REFERENCES board_principals (ledger_key),
-        view_id TEXT NOT NULL,
-        visit BIGINT NOT NULL,
-        active BOOLEAN NOT NULL,
-        project TEXT NOT NULL,
-        expires_at BIGINT NOT NULL,
-        PRIMARY KEY (viewer, view_id)
-    )""",
-)
-
 
 def update(db, viewer, view_id, visit, project, *, leave):
     now = int(time())
