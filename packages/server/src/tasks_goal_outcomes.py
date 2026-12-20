@@ -105,13 +105,12 @@ def ensure_schema(db):
 
 def ensure_run_columns(db):
     columns = tasks_storage.table_columns(db, "goal_outcome_runs")
-    if_not_exists = "IF NOT EXISTS " if isinstance(db, tasks_storage.Postgres) else ""
     for name, definition in (
         ("start_before", "TEXT"),
         ("includes_advance", "INTEGER NOT NULL DEFAULT 0 CHECK (includes_advance IN (0, 1))"),
     ):
         if name not in columns:
-            db.execute(f"ALTER TABLE goal_outcome_runs ADD COLUMN {if_not_exists}{name} {definition}")
+            tasks_storage.add_column(db, "goal_outcome_runs", name, definition)
 
 
 def reconcile_legacy_milestones(db):
@@ -1334,7 +1333,7 @@ def presented_reviews(db, goal, principal, *, before, limit, event_evidence, eve
             db, goal, principal, _legacy_ticket(db, goal, principal), completed_event_id=event_id,
         )
     # Keep the same cursor position across database locales and ledger engines.
-    collation = '"C"' if isinstance(db, tasks_storage.Postgres) else "BINARY"
+    collation = tasks_storage.binary_collation(db)
     sort_at = "COALESCE(" + ledger.event_time_sql("COALESCE(due_at, completed_at)") + f", '') COLLATE {collation}"
     sort_key = f"key COLLATE {collation}"
     cursor = f"AND ({sort_at}, {sort_key}) < (?, ?)" if before is not None else ""

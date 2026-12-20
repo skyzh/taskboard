@@ -376,9 +376,7 @@ def main():
         if not 1 <= args.hours <= 168 or not COMMIT.fullmatch(config.baseline):
             raise ValueError("Use a full reviewed baseline commit and a window from 1 to 168 hours.")
         provider = Provider(config.repository, os.environ["TASKS_DEMO_ACTIONS_TOKEN"])
-        db = storage.Postgres(os.environ["TASKS_POSTGRES_DSN"]) if args.postgres else storage.open_sqlite(
-            args.db.expanduser().resolve(), write_existing=args.commit
-        )
+        db = storage.operator_ledger(args.db, write_existing=args.commit)
         since = (datetime.now(timezone.utc) - timedelta(hours=args.hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
         with closing(db):
             result = poll(db, provider, config, since=since, dry_run=not args.commit)

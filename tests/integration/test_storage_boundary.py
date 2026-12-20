@@ -1,0 +1,72 @@
+"""Keep ledger dialect choices out of feature code on both sides of the API."""
+
+import ast
+import re
+from unittest import TestCase
+
+from tools.checkout import ROOT
+
+
+# These modules implement storage, bootstrap/import or schema verification.
+STORAGE = {
+    "tasks_storage.py", "tasks_storage_import.py", "taskboard_server/storage_schema.py",
+    "taskboard_server/migrate.py", "taskboard_server/startup_schema.py",
+    "taskboard_server/postgres_runtime.py", "taskboard_server/summary_sql.py",
+}
+DIALECT_SQL = re.compile(
+    r"\b(?:INDEXED BY|FOR UPDATE|pg_constraint|jsonb_exists|pragma_foreign_key_list|plpgsql)\b", re.I,
+)
+
+
+def violations(source):
+    tree = ast.parse(source)
+    drivers = {"Postgres"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "tasks_storage":
+            drivers.update(item.asname or item.name for item in node.names if item.name == "Postgres")
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ("isinstance", "issubclass") and len(node.args) == 2):
+            for part in ast.walk(node.args[1]):
+                if isinstance(part, ast.Name) and part.id in drivers:
+                    yield node.lineno, "concrete ledger type"
+                if isinstance(part, ast.Attribute) and (
+                    part.attr == "Postgres" or ast.unparse(part) in {"sqlite3.Connection", "sqlite3.IntegrityError"}
+                ):
+                    yield node.lineno, "concrete ledger type"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "create_function":
+            yield node.lineno, "driver function registration"
+        if isinstance(node, ast.Compare) and any(
+            isinstance(part, ast.Attribute) and part.attr == "dialect" for part in ast.walk(node)
+        ):
+            yield node.lineno, "ledger dialect comparison"
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if match := DIALECT_SQL.search(node.value):
+                yield node.lineno, match[0]
+
+
+class StorageBoundaryTest(TestCase):
+    def test_ledger_choices_stay_in_storage(self):
+        findings = []
+        for package in ("server", "cli", "client"):
+            root = ROOT / "packages" / package / "src"
+            for path in sorted(root.rglob("*.py")):
+                name = path.relative_to(root).as_posix()
+                if package == "server" and (name in STORAGE or name.startswith("taskboard_server/migrations/")):
+                    continue
+                for line, detail in violations(path.read_text(encoding="utf-8")):
+                    findings.append(f"{package}/{name}:{line} {detail}")
+        self.assertEqual(findings, [])
+
+    def test_guard_distinguishes_mentions_from_branches(self):
+        self.assertFalse(list(violations('message = "Use SQLite or PostgreSQL"')))
+        for example in (
+            "isinstance(db, tasks_storage.Postgres)",
+            "from tasks_storage import Postgres as Driver\nisinstance(db, Driver)",
+            "isinstance(db, sqlite3.Connection)",
+            'self.db.create_function("matches_task_search", 6, matches)',
+            'db.dialect.name == "postgresql"',
+            'statement = f"SELECT * FROM {table} FOR UPDATE"',
+        ):
+            with self.subTest(example=example):
+                self.assertTrue(list(violations(example)))

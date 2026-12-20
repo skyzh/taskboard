@@ -3,7 +3,6 @@
 import argparse
 from contextlib import closing
 import json
-import os
 from pathlib import Path
 
 import tasks_core as ledger
@@ -91,8 +90,7 @@ def main():
     parser.add_argument("operation", choices=("check", "apply", "rollback"))
     args = parser.parse_args()
     writing = args.operation != "check"
-    connection = (storage.Postgres(os.environ["TASKS_POSTGRES_DSN"]) if args.postgres else
-                  storage.open_sqlite(args.db.resolve(), write_existing=writing))
+    connection = storage.operator_ledger(args.db, write_existing=writing)
     with closing(connection) as db, (storage.write if writing else storage.read)(db):
         result = convert(db, args.operation)
     print(json.dumps(result))

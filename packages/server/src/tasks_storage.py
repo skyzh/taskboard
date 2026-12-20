@@ -1,7 +1,9 @@
 """Storage operations shared by the SQLite ledger and PostgreSQL adapter."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
+from datetime import datetime
+import os
 import re
 import sqlite3
 
@@ -191,6 +193,13 @@ class Postgres:
             raise
 
 
+def operator_ledger(path, *, write_existing=True):
+    """The operator parsers require exactly one of --db or --postgres."""
+    if path is None:
+        return Postgres(os.environ["TASKS_POSTGRES_DSN"])
+    return open_sqlite(path.expanduser().resolve(), write_existing=write_existing)
+
+
 def open_sqlite(path, *, write_existing=True, factory=sqlite3.Connection):
     mode = "rw" if write_existing else "ro"
     db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, factory=factory)
@@ -314,3 +323,139 @@ def find_text(db, value, term):
 
 def greatest(db):
     return "GREATEST" if isinstance(db, Postgres) else "MAX"
+
+
+def review_ownership_source(db):
+    # Only the two inventory queries run after revision 0011 and need this hint.
+    source = "events AS ownership"
+    return source if isinstance(db, Postgres) else source + " INDEXED BY events_task"
+
+
+def binary_collation(db):
+    return '"C"' if isinstance(db, Postgres) else "BINARY"
+
+
+def violates_constraint(error, name):
+    return (getattr(getattr(error, "diag", None), "constraint_name", None) == name
+            or (isinstance(error, sqlite3.IntegrityError) and name in str(error)))
+
+
+def row_lock(db):
+    return " FOR UPDATE" if isinstance(db, Postgres) else ""
+
+
+def add_column(db, table, name, definition):
+    guard = "IF NOT EXISTS " if isinstance(db, Postgres) else ""
+    db.execute(f"ALTER TABLE {table} ADD COLUMN {guard}{name} {definition}")
+
+
+def local_ledger_path(db):
+    if not isinstance(db, Postgres):
+        return db.execute("PRAGMA database_list").fetchone()[2]
+
+
+def bound_writer(db, milliseconds):
+    if isinstance(db, Postgres):
+        budget = f"{milliseconds}ms"
+        db.execute("SELECT set_config('lock_timeout', ?, false), set_config('statement_timeout', ?, false)",
+                   (budget, budget))
+    else:
+        db.execute(f"PRAGMA busy_timeout = {milliseconds}")
+
+
+def has_foreign_key(db, table, target):
+    if isinstance(db, Postgres):
+        return db.execute(
+            """SELECT 1 FROM pg_constraint WHERE contype = 'f'
+               AND conrelid = CAST(? AS regclass) AND confrelid = CAST(? AS regclass)""", (table, target),
+        ).fetchone() is not None
+    return db.execute(
+        'SELECT 1 FROM pragma_foreign_key_list(?) WHERE "table" = ?', (table, target),
+    ).fetchone() is not None
+
+
+def search_cursor(db, statement, parameters):
+    if isinstance(db, Postgres):
+        return db.search_cursor(statement, parameters)
+    return closing(db.execute(statement, parameters))
+
+
+def supports_streaming_search(db):
+    return isinstance(db, Postgres)
+
+
+def supports_scalar_functions(db):
+    return not isinstance(db, Postgres)
+
+
+def task_search_sql(db, matches, event_context, visible):
+    """Register the scalar matcher only for the local search plan."""
+    db.create_function("matches_task_search", 6, matches)
+    return f"""(tasks.id = ? OR matches_task_search(
+        tasks.title, events.state, events.action, events.note, {event_context}, {visible}
+    ))"""
+
+
+def summary_rows(db, statement, parameters, *, prepare):
+    if prepare and isinstance(db, Postgres) and getattr(db, "release", None) is not None:
+        return db.prepared_read(statement, parameters)
+    return db.execute(statement, parameters).fetchall()
+
+
+def batch_combined_outcomes(db):
+    return isinstance(db, Postgres)
+
+
+def narrow_rollup(db, view):
+    # Narrow rows regressed tail latency for all-owner reads on PostgreSQL.
+    return view != "all" or not isinstance(db, Postgres)
+
+
+def batch_last_activity(db, count):
+    # Only ten-owner pages showed a consistent gain in SQLite replays.
+    return count == 10 and not isinstance(db, Postgres)
+
+
+def outcome_day_sql(db, time_zone):
+    if isinstance(db, Postgres):
+        db.execute("SELECT set_config('TimeZone', ?, false)", (time_zone.key,))
+        return "CAST(CAST(CAST(events.at AS timestamptz) AS date) AS text)"
+    db.create_function(
+        "outcome_day", 1,
+        lambda at: datetime.fromisoformat(at).astimezone(time_zone).date().isoformat(),
+        deterministic=True,
+    )
+    return "outcome_day(events.at)"
+
+
+def acknowledgment_sql(db, pattern, matches):
+    if isinstance(db, Postgres):
+        return r"(regexp_replace(events.note, '^\s+|\s+$', '', 'g') ~* ?)", ("^" + pattern + "$",)
+    db.create_function("routine_acknowledgment", 1, matches, deterministic=True)
+    return "routine_acknowledgment(events.note)", ()
+
+
+def save_publishing_instructions(db, owner, instructions):
+    if instructions == "" or isinstance(db, Postgres):
+        db.execute("DELETE FROM personal_agent_instructions WHERE owner = ?", (owner,))
+        if instructions:
+            # PostgreSQL can log bound values. COPY keeps the text out of SQL
+            # statements and parameter tracing. The caller holds the writer lock.
+            with db.connection.cursor() as cursor, cursor.copy(
+                "COPY personal_agent_instructions (owner, instructions) FROM STDIN"
+            ) as copy:
+                copy.write_row((owner, instructions))
+    else:
+        db.execute(
+            """
+            INSERT INTO personal_agent_instructions (owner, instructions) VALUES (?, ?)
+            ON CONFLICT (owner) DO UPDATE SET instructions = excluded.instructions
+            """, (owner, instructions),
+        )
+
+
+def json_array_contains(db, column):
+    """Exact membership in a JSON array, including literal punctuation."""
+    if isinstance(db, Postgres):
+        return f"jsonb_exists(CAST({column} AS jsonb), ?)"
+    return f"EXISTS (SELECT 1 FROM json_each({column}) AS request_tag WHERE request_tag.value = ?)"
