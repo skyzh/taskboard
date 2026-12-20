@@ -23,6 +23,19 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Check Goal indexes
+
+The schema check requires `goal_outcomes_project` on `(project, goal_id)`
+in that order and `goal_outcome_runs_completion` on `(completed_event_id)`
+with the predicate `WHERE completed_event_id IS NOT NULL`.
+An upgrade installs missing indexes after their parent tables in the same
+transaction. A snapshot may omit either index. Import creates both on
+a fresh PostgreSQL destination without changing the source.
+
+If a name is already used by a conflicting object, inspect the named
+definition and resolve the discrepancy before retrying. The migration
+will not drop or replace it.
+
 ## Preserve imported reviews
 
 Keep `goal_recurring_review_imports` with the original recurring runs, events

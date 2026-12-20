@@ -1,0 +1,128 @@
+"""Verify Goal indexes on both ledger engines and before snapshot preparation."""
+
+from contextlib import closing
+import sqlite3
+from unittest.mock import patch
+
+from taskboard_server import migrate
+import tasks_ring1 as ring1
+from tasks_storage import write
+from tasks_storage_import import import_snapshot
+from test_review_import_storage import seed
+import test_tasks_service as fixture
+
+
+PROJECT = "goal_outcomes_project"
+COMPLETION = "goal_outcome_runs_completion"
+
+
+class GoalIndexTest(fixture.BackendTestCase):
+    def setUp(self):
+        self.board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        self.app = self.start()
+
+    def start(self, **options):
+        self.board.provider = fixture.FixtureRaft()
+        return self.board.app(portal_reader=True, **options)
+
+    def change(self, *statements):
+        with closing(self.board.connect()) as db, write(db):
+            for statement in statements:
+                db.execute(statement)
+
+    def definitions(self):
+        if self.postgres_dsn:
+            query = "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname"
+        else:
+            query = "SELECT name, sql FROM sqlite_schema WHERE type='index' AND name"
+        with closing(self.board.connect()) as db:
+            return {row[0]: row[1] for row in db.execute(f"{query} IN (?, ?)", (PROJECT, COMPLETION))}
+
+    def test_fresh_and_repaired_indexes_keep_populated_history(self):
+        expected = self.definitions()
+        self.assertTrue(expected[PROJECT].endswith("(project, goal_id)"))
+        self.assertIn("(completed_event_id) WHERE completed_event_id IS NOT NULL",
+                      expected[COMPLETION].replace("WHERE (completed_event_id IS NOT NULL)", "WHERE completed_event_id IS NOT NULL"))
+        paths, source, _, native, imported, _, _, member = seed(self.board, self.app)
+        self.change(f"UPDATE tasks SET project_prefix='T', project_number={source} WHERE id={source}")
+        for names in ((PROJECT,), (COMPLETION,), (PROJECT, COMPLETION)):
+            self.change(*(f"DROP INDEX {name}" for name in names))
+            with self.assertRaisesRegex(ValueError, f"Missing {names[0]}"):
+                self.start(schema_operation="check")
+            self.start(schema_operation="check-upgrade")
+            self.assertFalse(set(names) & self.definitions().keys())
+            for mode in ("upgrade", "upgrade", "check"):
+                self.start(schema_operation=mode)
+                self.assertEqual(self.definitions(), expected)
+        app = self.start()
+        self.assertEqual(self.board.call(app.test_client(), paths[0]).json["items"], [imported, native])
+        with closing(self.board.connect()) as db, write(db):
+            ring1.mark_private(db, "T", [member])
+        app = self.start()
+        owner, _ = self.board.login(app, "Avery")
+        peer, _ = self.board.login(app, "Blake")
+        self.assertEqual(self.board.call(owner, paths[1]).json["items"], [imported, native])
+        for client in (app.test_client(), peer):
+            self.board.call(client, paths[1], status=404)
+
+    def test_adopt_released_completion_definition_without_replacing_it(self):
+        self.change(f"DROP INDEX {COMPLETION}", f"""CREATE INDEX IF NOT EXISTS {COMPLETION}
+            ON goal_outcome_runs (completed_event_id)
+            WHERE completed_event_id IS NOT NULL""")
+        before = self.definitions()
+        with patch.object(migrate, "install_goal_indexes") as install:
+            self.start(schema_operation="check")
+            self.start(schema_operation="upgrade")
+            install.assert_not_called()
+        self.assertEqual(self.definitions(), before)
+
+    def test_failed_install_rolls_back_both_indexes(self):
+        self.change(f"DROP INDEX {PROJECT}", f"DROP INDEX {COMPLETION}")
+        install = migrate.install_goal_indexes
+
+        def fail(connection, statements):
+            install(connection, statements)
+            self.assertEqual(migrate.missing_goal_indexes(connection), [])
+            raise RuntimeError("after index installation")
+
+        with patch.object(migrate, "install_goal_indexes", fail), self.assertRaisesRegex(RuntimeError, "after index"):
+            self.start(schema_operation="upgrade")
+        self.assertEqual(self.definitions(), {})
+        self.start()
+        self.assertEqual(set(self.definitions()), {PROJECT, COMPLETION})
+
+    def test_conflicts_stop_before_writer_wal_or_destination(self):
+        self.change(f"DROP INDEX {PROJECT}", f"DROP INDEX {COMPLETION}")
+        for name, definition in (
+            (PROJECT, "goal_outcomes (goal_id, project)"),
+            (PROJECT, "goal_outcome_runs (goal_id)"),
+            (COMPLETION, "goal_outcome_runs (completed_event_id)"),
+            (COMPLETION, "goal_outcome_runs (completed_event_id) WHERE completed_event_id IS NULL"),
+            (COMPLETION, "goal_outcome_runs (goal_id) WHERE completed_event_id IS NOT NULL"),
+        ):
+            with self.subTest(definition=definition):
+                self.change(f"CREATE INDEX {name} ON {definition}")
+                before = self.definitions()
+                for options in ({}, {"schema_operation": "check-upgrade"}, {"schema_operation": "upgrade"}):
+                    with patch.object(migrate, "bootstrap_writer") as writer, self.assertRaisesRegex(
+                        ValueError, f"Conflicting {name}"
+                    ):
+                        self.start(**options)
+                    writer.assert_not_called()
+                self.assertEqual(self.definitions(), before)
+                if not self.postgres_dsn:
+                    self.check_closed_snapshot(name)
+                self.change(f"DROP INDEX {name}")
+
+    def check_closed_snapshot(self, name):
+        with closing(sqlite3.connect(self.board.database)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone(), ("delete",))
+        before = self.board.database.read_bytes()
+        with patch("tasks_storage_import.prepare_postgres") as prepare, self.assertRaisesRegex(ValueError, name):
+            import_snapshot(self.board.database, "unused")
+        prepare.assert_not_called()
+        with self.assertRaisesRegex(ValueError, name):
+            self.start(schema_operation="upgrade")
+        self.assertTrue(before == self.board.database.read_bytes())

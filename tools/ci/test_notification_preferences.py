@@ -323,6 +323,26 @@ class StorageReplayTest(unittest.TestCase):
             lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
         )
 
+    def test_missing_goal_indexes_are_installed_on_snapshot_transfer(self):
+        from test_review_import_storage import seed
+
+        paths, source_id, _, native, imported, _, _, _ = seed(self.board, self.board.app(portal_reader=True))
+        path = self.board.scratch / "indexes.sqlite"
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(path)) as dest, dest:
+            source.backup(dest)
+            dest.execute("UPDATE tasks SET project_prefix='T', project_number=? WHERE id=?", (source_id, source_id))
+            dest.execute("DROP INDEX goal_outcomes_project")
+            dest.execute("DROP INDEX goal_outcome_runs_completion")
+        before = path.read_bytes()
+        dsn = self.postgres_fixture()
+        import_snapshot(path, dsn)
+        self.postgres_app(dsn, schema_operation="check")
+        with self.assertRaisesRegex(ValueError, "empty PostgreSQL"):
+            import_snapshot(path, dsn)
+        self.assertTrue(path.read_bytes() == before)
+        app = self.postgres_app(dsn)
+        self.assertEqual(self.board.call(app.test_client(), paths[0]).json["items"], [imported, native])
+
     def test_earlier_and_empty_review_mapping_snapshots(self):
         from taskboard_server.migrate import AGENT_API_USAGE
 
