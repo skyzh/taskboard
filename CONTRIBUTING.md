@@ -51,6 +51,46 @@ GitHub’s classic branch protection for `main` requires a pull request and both
 - **Portable checks** builds the app, checks Python, JavaScript and HTML, and runs the Python, Node.js, disposable mount, and synthetic client compatibility tests. The workflow also runs the required OpenID Connect fixture tests with locked dependencies and fails if any are skipped.
 - **SQLite and PostgreSQL preference replay** runs shared backend tests on a disposable PostgreSQL 16 service with the locked driver. The job also replays database upgrades, imports, mounted clients and server recovery. Both required jobs report test counts in their summaries.
 
+### Concurrent local checks on macOS
+
+Use a fresh scratch copy for each run. For repeated checks, one owner can
+prepare a new read-only installation outside the checkout. Consumers under
+the same OS account can reuse it from separate worktrees. Use an agreed
+private parent directory, the same system Python and the pinned pnpm version.
+Keep logs in a separate evidence directory.
+
+```sh
+pool="$HOME/.cache/taskboard-checks-v1"
+python3 tools/local_test.py --shared "$pool" --prepare
+python3 tools/local_test.py --shared "$pool" -- python -B tools/test_python.py test_local_test
+python3 tools/local_test.py --shared "$pool" -- sh -ec 'cd web && vite build --base ./ && node --test src/activityControls.test.mjs'
+```
+
+The runner uses the uv cache and pnpm store. It compares the manifests,
+lockfiles, platform, Python, Node, package managers, extras and install
+options before reuse. Lint and websocket support are included. Repeat
+`--extra NAME` before `--` to request more Python extras. A mismatch or
+omitted pool creates a disposable install. Prepare a new path when changing
+dependencies. Never update a pool in use. Only the owner retires it after
+all consumers have exited.
+
+Stage new source files before testing. The copy uses tracked working files,
+including unstaged edits, and excludes Git metadata and untracked files.
+Use ordinary foreground tests that keep children in the command group.
+Use relative SQLite files or temporary directories and bind test listeners
+to loopback port zero. Keep any PostgreSQL lifecycle inside a dedicated
+disposable fixture. The runner clears inherited board and test PostgreSQL
+connection settings. Run Git-dependent checks separately.
+
+Each run owns its temporary files, writable caches, web build and process
+group. Redirect output outside the runner for evidence. Success, failure,
+SIGINT, SIGHUP and SIGTERM stop remaining group members before cleanup.
+If shutdown cannot be confirmed, the runner reports the retained path.
+Check process ownership before removing anything there. Force kills and
+detached processes require operator cleanup.
+
+### Reproduce CI locally
+
 To reproduce the core checks, install dependencies from the lockfiles and build the web assets before running the service tests. The workflow records the exact tool versions.
 
 ```sh
