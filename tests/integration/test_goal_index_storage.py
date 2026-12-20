@@ -19,7 +19,8 @@ WAKE = "wake_log_recipient"
 STAGE = "knowledge_stage_source"
 RECURRING = "knowledge_recurring_stage_source"
 MAINTENANCE = "knowledge_maintenance_dri"
-INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE)
+ALIAS = "task_project_aliases_task"
+INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE, ALIAS)
 
 
 class GoalIndexTest(fixture.BackendTestCase):
@@ -94,6 +95,9 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_maintenance_index_is_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((MAINTENANCE,), "(dri, task_id)")
 
+    def test_project_alias_index_is_preserved_or_installed_only_on_upgrade(self):
+        self.check_upgrade((ALIAS,), "(task_id)")
+
     def check_upgrade(self, names, keys):
         expected = self.definitions()
         for name in names:
@@ -137,6 +141,10 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_conflicts_stop_before_writer_wal_or_destination(self):
         self.change(*(f"DROP INDEX {name}" for name in INDEXES))
         for name, definition in (
+            (ALIAS, "task_project_aliases (project_number)"),
+            (ALIAS, "task_project_aliases (task_id DESC)"),
+            (ALIAS, "task_project_aliases (task_id) WHERE task_id > 1"),
+            (ALIAS, "events (task_id)"),
             (MAINTENANCE, "knowledge_maintenance_assignments (task_id, dri)"),
             (MAINTENANCE, "knowledge_maintenance_assignments (dri, task_id) WHERE task_id > 1"),
             (STAGE, "knowledge_stages (entry_id)"),
@@ -169,17 +177,22 @@ class GoalIndexTest(fixture.BackendTestCase):
                 self.change(f"DROP INDEX {name}")
 
     def test_unique_maintainer_cannot_block_multiple_assignments(self):
-        self.change(f"DROP INDEX {MAINTENANCE}",
-                    f"CREATE UNIQUE INDEX {MAINTENANCE} ON knowledge_maintenance_assignments (dri)")
+        self.check_unique_conflict(MAINTENANCE, "knowledge_maintenance_assignments (dri)")
+
+    def test_unique_task_id_cannot_block_multiple_aliases(self):
+        self.check_unique_conflict(ALIAS, "task_project_aliases (task_id)")
+
+    def check_unique_conflict(self, name, definition):
+        self.change(f"DROP INDEX {name}", f"CREATE UNIQUE INDEX {name} ON {definition}")
         before = self.definitions()
         with patch.object(migrate, "bootstrap_writer") as writer, self.assertRaisesRegex(
-            ValueError, f"Conflicting {MAINTENANCE}"
+            ValueError, f"Conflicting {name}"
         ):
             self.start(schema_operation="upgrade")
         writer.assert_not_called()
         self.assertEqual(self.definitions(), before)
         if not self.postgres_dsn:
-            self.check_closed_snapshot(MAINTENANCE)
+            self.check_closed_snapshot(name)
 
     def check_closed_snapshot(self, name):
         with closing(sqlite3.connect(self.board.database)) as db:
