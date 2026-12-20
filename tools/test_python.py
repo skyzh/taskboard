@@ -161,7 +161,8 @@ def main():
         suite = loader.loadTestsFromNames(args.tests)
     else:
         suite = unittest.TestSuite(loader.discover(str(ROOT / directory)) for directory in TEST_DIRS)
-    cases = list(test_cases(suite))
+    # Let unittest release completed cases and their fixtures as the suite runs.
+    discovered = suite.countTestCases()
     excluded, separate = [], Counter()
     if args.backend == "postgres":
         dsn = os.environ.get("TASKBOARD_TEST_POSTGRES_DSN")
@@ -171,7 +172,7 @@ def main():
             for error in loader.errors:
                 print(error, file=sys.stderr)
             return 1
-        selected, excluded, separate = select_backend(cases, dsn)
+        selected, excluded, separate = select_backend(test_cases(suite), dsn)
         if args.shard is not None:
             index, total = args.shard
             selected = selected[index - 1::total]
@@ -183,7 +184,7 @@ def main():
     else:
         result = TestRun.from_result(unittest.TextTestRunner(**runner_options).run(suite))
     if args.backend == "postgres" or args.matrix_summary:
-        report_results(args.backend, len(cases), selected_count, result, excluded, separate, args.matrix_summary)
+        report_results(args.backend, discovered, selected_count, result, excluded, separate, args.matrix_summary)
     require_no_skips = args.require_no_skips or args.backend == "postgres"
     return not result.complete(require_no_skips=require_no_skips)
 
