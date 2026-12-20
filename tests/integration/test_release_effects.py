@@ -104,6 +104,7 @@ class ReleaseEffectsTest(ReleaseFixture):
         self.assertEqual(self.apply({**deployment, "observed_at": self.observe(offset=30)["observed_at"]}), NONE)
         self.assertEqual(ledger.get_task(self.db, 1)["event_id"], ready["event_id"])
         (ticket, receipt), = self.logs()
+        self.assertNotIn("observed_at", receipt)
         self.assertEqual((ticket, receipt["generation"], receipt["ready_owner"]), (1, generation, waiting["dri"]))
 
     def test_shared_pull_matches_only_registered_tickets_with_verified_merge(self):
