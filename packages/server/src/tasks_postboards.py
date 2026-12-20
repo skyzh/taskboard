@@ -5,27 +5,6 @@ import json
 import tasks_projects as projects
 
 
-SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS dri_postboards (
-        project TEXT NOT NULL REFERENCES projects (prefix),
-        dri TEXT NOT NULL REFERENCES board_principals (ledger_key),
-        autonomous_enabled INTEGER NOT NULL CHECK (autonomous_enabled IN (0, 1)),
-        PRIMARY KEY (project, dri)
-    )""",
-    """CREATE TABLE IF NOT EXISTS dri_postboard_revisions (
-        project TEXT NOT NULL,
-        dri TEXT NOT NULL,
-        revision_id BIGINT NOT NULL,
-        content TEXT NOT NULL,
-        source_ids TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        updated_by TEXT NOT NULL REFERENCES board_principals (ledger_key),
-        PRIMARY KEY (project, dri, revision_id),
-        FOREIGN KEY (project, dri) REFERENCES dri_postboards (project, dri)
-    )""",
-)
-
-
 def revisions(db, project, dri, *, before=None, limit=1):
     return db.execute(
         """SELECT revision_id, content, source_ids, updated_at, updated_by

@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, review_clock_handoffs, review_imports, rollout_storage, ticket_receipts, watcher_health, worker_runs
+from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, review_clock_handoffs, review_imports, rollout_storage, ticket_receipts, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -1056,6 +1056,20 @@ def compatible_revision(recorded, recognized):
             or (recorded == PROFILE_SHORT_ROLE and recognized == RECURRING_REVIEW_TICKETS))
 
 
+def missing_postboards(connection, recorded, *, upgrade, seed=False):
+    if postboard_storage.present(connection):
+        return False
+    # The first postboard writer and its predecessor both recorded 0005.
+    if not seed:
+        observed = recognized_revision(connection)
+        if (observed not in THROUGH_WATCHED_FYI[1:-1] or not compatible_revision(recorded, observed)
+                or inspect(connection).has_index("events", "events_task_current")):
+            raise ValueError("Missing dri_postboards history. Cannot prove a pre-postboard ledger.")
+    if not upgrade:
+        raise ValueError("Missing dri_postboards. Run a schema upgrade.")
+    return True
+
+
 def missing_review_imports(connection, recorded, *, upgrade, seed=False):
     if review_imports.present(connection):
         return False
@@ -1107,6 +1121,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     missing_handoffs(connection, recorded, upgrade=upgrade_preflight)
     missing_interval_history(connection, recorded, upgrade=upgrade_preflight)
     missing_review_imports(connection, recorded, upgrade=upgrade_preflight)
+    missing_postboards(connection, recorded, upgrade=upgrade_preflight)
     return config, schema_report(connection, config, recorded)
 
 
@@ -1158,6 +1173,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         install_handoffs = missing_handoffs(connection, current, upgrade=apply, seed=new or cli_seed)
         install_interval_history = missing_interval_history(connection, current, upgrade=apply, seed=new or cli_seed)
         install_review_imports = missing_review_imports(connection, current, upgrade=apply, seed=new or cli_seed)
+        install_postboards = missing_postboards(connection, current, upgrade=apply, seed=new or cli_seed)
         bootstrap_writer(connection, initialize=prepare is not None)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
@@ -1175,6 +1191,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             interval_history.install(connection)
         if apply and install_review_imports:
             review_imports.install(connection)
+        if apply and install_postboards:
+            postboard_storage.install(connection)
         if apply and ledger_indexes:
             install_ledger_indexes(connection, ledger_indexes)
         if apply and install_watch_index:

@@ -923,6 +923,22 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_watched_fyi_acknowledgment(self):
         self.board.replay_watched_fyi(self.postgres_app(self.postgres_fixture()))
 
+    def test_postboard_snapshot_preserves_owners_and_history(self):
+        app = self.board.app(portal_reader=True, project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        replay_postboards(self, self.board, app)
+        path = self.board.database
+        queries = ("SELECT * FROM dri_postboards ORDER BY project, dri",
+                   "SELECT * FROM dri_postboard_revisions ORDER BY project, dri, revision_id")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE dri_postboards SET autonomous_enabled=1 WHERE project='LAB'")
+            before = [db.execute(query).fetchall() for query in queries]
+        dsn = self.postgres_fixture()
+        counts = import_snapshot(path, dsn)
+        self.assertEqual((counts["dri_postboards"], counts["dri_postboard_revisions"]), (3, 4))
+        self.postgres_app(dsn, schema_operation="check")
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual([[tuple(row) for row in db.execute(query)] for query in queries], before)
+
     def test_postgres_signed_postboard_revisions(self):
         replay_postboards(self, self.board, self.postgres_app(
             self.postgres_fixture(), project_admin_subject=fixture.FixtureRaft().people["Sam"]["sub"],

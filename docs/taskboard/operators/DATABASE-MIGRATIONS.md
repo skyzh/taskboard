@@ -831,7 +831,15 @@ rollback build requires the existing nonunique `events_action` index on
 `events (action, id)` and the preceding schema. If either is missing or
 incompatible, restore the pre-upgrade backup before using an older build.
 
-Project postboards add their own tables in the existing startup transaction.
+Migration checks the project and DRI key in `dri_postboards` together with
+the composite foreign key and revision history in `dri_postboard_revisions`.
+Fresh boards install both in one transaction. An upgrade can install a missing
+pair on a verified pre-0005 layout. Revision 0005 spans the introduction of
+postboards, so a missing pair there or later requires investigation. Stop if
+either table alone is missing or the definitions differ. Verify the original
+settings and revision history before proceeding. Creating empty replacements
+can hide lost data.
+
 The tables preserve the project opt-in and revision history during database
 backup and SQLite-to-PostgreSQL snapshot import. The postboard tables do not
 advance the core schema revision, so the previous release can still serve its
