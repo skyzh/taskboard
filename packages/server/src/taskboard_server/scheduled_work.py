@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from fcntl import LOCK_EX, LOCK_NB, flock
+from functools import partial
 import os
 from threading import Condition
 from time import time
@@ -24,10 +25,10 @@ def ownership(ledger, job="schedule"):
 class ScheduledWork:
     """Catch up once on startup and then follow UTC half-minute boundaries."""
 
-    def __init__(self, ledger, *, clock=time, issue=tick):
+    def __init__(self, ledger, *, server=None, clock=time, issue=tick):
         self.ledger = ledger
         self.clock = clock
-        self.issue = issue
+        self.issue = partial(issue, server=server) if server else issue
         self.condition = Condition()
         self.finished = None
         self.jobs = {name: {"status": "starting"} for name in ("full", "deferrals")}

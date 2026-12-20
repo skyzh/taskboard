@@ -187,6 +187,17 @@ class DueWorkTest(fixture.BackendTestCase):
                     self.assertEqual(due, DUE)
                     self.assertEqual(self.board.action(self.owner, "my-next")["work"]["goal_run"]["key"], key)
 
+    def test_loaded_watcher_rechecks_binding_before_every_write(self):
+        host = job_host.load(self.board.scratch / "plan", "watcher")
+        with patch.object(job_host.service, "serve") as serve:
+            host.run()
+        work = serve.call_args.kwargs["scheduled_work"]
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("DELETE FROM board_settings WHERE key = 'raft_server_id'")
+        for mode in ("full", "deferrals"):
+            self.assertEqual(work._attempt(mode, DUE)["status"], "failed")
+        self.assertEqual(self.reviews(), [])
+
     def test_watcher_rejects_wrong_or_missing_pin_before_due_review(self):
         path = self.board.scratch / "plan"
         with (patch("tasks_core.timestamp", return_value=DUE),
@@ -200,8 +211,5 @@ class DueWorkTest(fixture.BackendTestCase):
                 path.chmod(0o600)
                 with self.assertRaisesRegex(ValueError, "fixed Raft board"):
                     job_host.load(path, "watcher")
-                if self.postgres_dsn and server == fixture.SERVER:
-                    with self.assertRaisesRegex(ValueError, "fixed Raft board"):
-                        tick(self.ledger, DUE)
                 self.assertEqual(self.reviews(), [])
                 verify.assert_not_called()

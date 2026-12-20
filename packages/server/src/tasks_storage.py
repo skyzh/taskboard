@@ -199,18 +199,17 @@ class Postgres:
 class ScheduleBoard:
     """Keep the connection setting out of plan files, status and diagnostics."""
     plan: Path
-    server: str
     dsn: str = field(repr=False)
 
 
-def job_ledger(value, plan, server, jobs, *, serving, database, postgres_dsn):
+def job_ledger(value, plan, jobs, *, serving, database, postgres_dsn):
     if value == "postgres":
         dsn = os.environ.get("TASKS_POSTGRES_DSN")
         if set(jobs) != {"schedule"} or not dsn:
             raise ValueError("Use a schedule-only plan and set TASKS_POSTGRES_DSN.")
         if serving and (database is not None or postgres_dsn != dsn):
             raise ValueError("Jobs must use the serving board.")
-        return ScheduleBoard(plan.resolve(strict=True), server, dsn)
+        return ScheduleBoard(plan.resolve(strict=True), dsn)
     if not isinstance(value, str) or not Path(value).is_absolute():
         raise ValueError("Job paths must be absolute.")
     ledger = Path(value).resolve(strict=True)

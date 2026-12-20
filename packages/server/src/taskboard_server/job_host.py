@@ -62,7 +62,7 @@ def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=
     if not isinstance(plan["server"], str):
         raise ValueError("Supply a canonical Raft server ID.")
     server, slug = _uuid(plan["server"]), plan["slug"]
-    ledger = job_ledger(plan["ledger"], path, server, jobs, serving=host == "server",
+    ledger = job_ledger(plan["ledger"], path, jobs, serving=host == "server",
                         database=database, postgres_dsn=postgres_dsn)
     if not isinstance(slug, str) or not slug:
         raise ValueError("Supply the server slug.")
@@ -116,7 +116,7 @@ class Host:
                 except BlockingIOError:
                     pass
                 else:
-                    schedule = ScheduledWork(self.ledger) if "schedule" in self.selected else None
+                    schedule = ScheduledWork(self.ledger, server=self.server) if "schedule" in self.selected else None
                     stats = partial(sender_stats.run, transfer=self.transfer) if "stats" in self.selected else None
                     service.serve(self.status, CHECKOUT or PACKAGE, self.ledger, self.server, self.slug,
                                   self.scopes, self.stop, self.secret, stats=stats, scheduled_work=schedule,
