@@ -331,6 +331,34 @@ def moved_review_source(db):
     return "events" if isinstance(db, Postgres) else "events INDEXED BY events_goal_occurrence"
 
 
+def schedule_review_source(db, placeholders):
+    """Return the candidate CTEs, event source and selected ticket IDs."""
+    if isinstance(db, Postgres):
+        return "", "events AS event", placeholders
+
+    # Drive both lookups from the selected tickets. A completed run can also
+    # carry a legacy occurrence, so deduplicate IDs before ranking receipts.
+    candidates = f"""selected(id) AS MATERIALIZED (
+            SELECT id FROM tasks WHERE id IN ({placeholders})
+        ), candidates(id) AS (
+            SELECT legacy.id FROM selected
+            CROSS JOIN events AS legacy INDEXED BY events_goal_occurrence
+            WHERE legacy.task_id = selected.id AND legacy.action = 'log'
+                AND json_extract(legacy.context, '$.goal_occurrence') IS NOT NULL
+            UNION
+            SELECT typed.completed_event_id FROM selected
+            CROSS JOIN goal_outcomes AS bound
+            CROSS JOIN goal_outcome_runs AS typed
+            WHERE bound.legacy_task_id = selected.id AND typed.goal_id = bound.goal_id
+                AND typed.completed_event_id IS NOT NULL
+        ),"""
+    return (
+        candidates,
+        "candidates CROSS JOIN events AS event ON event.id = candidates.id",
+        "SELECT id FROM selected",
+    )
+
+
 def review_ownership_source(db):
     # Only the two inventory queries run after revision 0011 and need this hint.
     source = "events AS ownership"

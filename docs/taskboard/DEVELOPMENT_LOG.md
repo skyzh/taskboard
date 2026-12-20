@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20, 06:00–12:00 UTC · Scheduled reviews.** SQLite looks up completed reviews for the selected goals before ranking receipts. Synthetic checks found faster summaries with many unrelated logs and a small slowdown when selected goals had many repeated receipts. No setup change is needed.
+
 - **December 20, 06:00–12:00 UTC · Managed deployment observations.** The [offline trial](../../tools/release/README.md#managed-deployment-observation-trial-offline-only) verifies the original worker and preserves the time of that check. Operator integration and activation remain separate.
 
 - **December 20, 06:00–12:00 UTC · Deployment checks.** Portable CI now runs the [deployment grant tests](../../tools/release/test_deployment_grant.py) with disposable inputs. No live deployment is required.
