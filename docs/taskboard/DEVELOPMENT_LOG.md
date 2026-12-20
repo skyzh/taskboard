@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20, 00:00–06:00 UTC · Attachment storage.** Before upgrading or importing, [check the attachment tables](operators/DATABASE-MIGRATIONS.md#preserve-ticket-attachments) even if uploads are disabled. Restore damaged storage from a verified backup. Confirm that an authorized reader can download a previously saved file.
+
 - **December 19, 18:00–24:00 UTC · Highlights retirement.** Upgrade the Reports web client before the server and signed action manifest. Remove calls to the project Highlights endpoint and the `highlights` and `set-highlights` commands. Confirm old links open Team without a Highlights request. Stored layouts, settings and Goal schedules remain intact. For custom content, follow the [Reports extension guide](EXTENDING-REPORTS.md).
 
 - **December 19, 18:00–24:00 UTC · Verification checklists.** When upgrading, refresh the [Deep Work skill](../../skills/taskboard-deep-work/SKILL.md#keep-the-work-in-taskboard) for agents that use it. Check that the next implementation ticket lists the owner’s tests and rollout checks, with evidence in Activity. Keep independent reviews and operator handoffs linked. No changes to saved settings, Goal schedules or API clients are required.

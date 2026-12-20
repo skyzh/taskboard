@@ -113,7 +113,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
-from taskboard_server.migrations import checklist, notification_preferences, rollout_storage
+from taskboard_server.migrations import attachment_storage as attachment_schema, checklist, notification_preferences, rollout_storage
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
@@ -267,7 +267,8 @@ def marketplace_marker(db):
 
 
 def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
-            require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None, explicit_upgrade=False):
+            require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None, explicit_upgrade=False,
+            attachments=False):
     if marketplace and database.exists():
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as existing:
             existing.row_factory = sqlite3.Row
@@ -287,7 +288,7 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
     return prepare_and_upgrade(sqlite_engine(database, initialize=True), partial(
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
-    ), timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade)
+    ), timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade, attachments=attachments)
 
 
 def prepare_attention_dependents(db):
@@ -365,7 +366,8 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
 
 
 def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
-                     require_initial=False, finish=None, verify=None, snapshot_import=False, explicit_upgrade=False):
+                     require_initial=False, finish=None, verify=None, snapshot_import=False, explicit_upgrade=False,
+                     attachments=False):
     def finish_postgres(connection):
         db = tasks_storage.Postgres(connection=connection)
         prepare_attention_dependents(db)
@@ -376,7 +378,8 @@ def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=N
     return prepare_and_upgrade(postgres_engine(dsn), partial(
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
-    ), finish=finish_postgres, verify=verify, snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade)
+    ), finish=finish_postgres, verify=verify, snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade,
+       attachments=attachments)
 
 
 def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_project, require_initial):
@@ -953,9 +956,6 @@ def create_app(
                 connection.execute(statement)
         if external_agent_pilot:
             connection.execute(wake_reports.SCHEMA)
-        if attachment_storage is not None:
-            connection.execute(tasks_attachments.METADATA_SCHEMA)
-            connection.execute(tasks_attachments.BYTE_SCHEMA)
         if browser_push_config is not None:
             browser_push.ensure_schema(connection)
 
@@ -973,6 +973,8 @@ def create_app(
         connection.execute(ATTENTION_WAIT_SCHEMA)
         connection.execute(rollout_storage.CREATE)
         prepare_attention_dependents(connection)
+        if attachment_storage is not None:
+            attachment_schema.install(connection)
         prepare_features(connection)
 
     def prepare_board(dsn):
@@ -998,13 +1000,13 @@ def create_app(
         verify = verify_upgrade if required is not None else None
         if dsn:
             return prepare_postgres(dsn, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
-                                    require_initial=True, finish=prepare_optional_features, verify=verify,
+                                    require_initial=True, finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                                     explicit_upgrade=schema_operation == "upgrade")
         timing = SQLiteStartupTiming() if not local_readonly and schema_operation is None else None
         with timing.report(app.logger) if timing is not None else nullcontext():
             return prepare(path, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
                            require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
-                           finish=prepare_optional_features, verify=verify,
+                           finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                            explicit_upgrade=schema_operation == "upgrade")
 
     push_sign_in = member_mode == "oidc" or (uses_raft_auth and raft_config.get("server_id"))

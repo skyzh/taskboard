@@ -10,14 +10,13 @@ from taskboard_server.migrate import (
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import checklist, decision_reminders, notification_preferences, rollout_storage, ticket_receipts, worker_runs
+from taskboard_server.migrations import attachment_storage, checklist, decision_reminders, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
 from taskboard_server.migrations.ask_rechecks import require_sqlite_rechecks
 from taskboard_server.migrations.merge_queue import require_snapshot_queue
 from taskboard_server.migrations.settings import require_sqlite_settings
-from tasks_attachments import BYTE_SCHEMA, METADATA_SCHEMA
 from tasks_goal_review_receipts import upgrade as upgrade_goal_review_receipts
 from tasks_goals import migrate_goal_tickets
 from tasks_knowledge import migrate_records
@@ -63,7 +62,6 @@ TABLES = (
     "dri_postboards", "dri_postboard_revisions", "knowledge_publications", "knowledge_publication_files",
     "project_resources", "project_resource_events", "project_resource_queue", "project_resource_reservations",
 )
-ATTACHMENT_TABLES = {"ticket_attachments", "ticket_attachment_bytes"}
 # Ephemeral deployment records and migration history belong to the source database.
 NON_PORTABLE_TABLES = {
     "personal_agent_connections", "personal_agent_cli_approvals", "local_dri_watchers", "reports_presence",
@@ -102,8 +100,7 @@ def import_snapshot(path, dsn):
         )}
         if not {"tasks", "events"} <= tables or tables - set(TABLES) - NON_PORTABLE_TABLES:
             raise ValueError("This snapshot does not have a supported Taskboard schema.")
-        if tables & ATTACHMENT_TABLES and not ATTACHMENT_TABLES <= tables:
-            raise ValueError("The source snapshot has incomplete attachment tables.")
+        attachments = attachment_storage.check(source)
         worker_runs.sqlite_layout(source, allow_legacy=True)
         notification_preferences.require_sqlite(source)
         if source.execute("PRAGMA foreign_key_check").fetchone():
@@ -167,6 +164,7 @@ def import_snapshot(path, dsn):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
         revisions = AUDIT_REVISIONS if wake_audit else REFERENCE_REVISIONS if lookup else ()
         return prepare_postgres(dsn, None, None, snapshot_import=True, explicit_upgrade=lookup,
+                                attachments=attachments,
                                 finish=partial(copy_snapshot, source, tables, settings, revisions))
 
 
@@ -195,9 +193,6 @@ def copy_snapshot(source, tables, settings, revisions, connection):
     if issuer := settings.get("oidc_issuer"):
         bind_issuer(destination, issuer)
         destination.execute("DELETE FROM board_settings WHERE key = 'oidc_issuer'")
-    if ATTACHMENT_TABLES <= tables:
-        destination.execute(METADATA_SCHEMA)
-        destination.execute(BYTE_SCHEMA)
     if settings.get("raft_server_id"):
         # Fixed-server Personal Agents need empty stores, never copied credentials.
         destination.execute(personal_agents.SCHEMA)

@@ -32,6 +32,59 @@ class AttachmentTest(unittest.TestCase):
         self.storage = FilesystemStorage(self.root)
         self.options = {"project_admin_subject": self.board.provider.people["Sam"]["sub"]}
 
+    def test_disabled_storage_is_not_created_or_repaired(self):
+        self.board.app()
+        with closing(sqlite3.connect(self.board.database)) as db:
+            def tables():
+                return db.execute("SELECT name FROM sqlite_schema WHERE name LIKE 'ticket_attach%'").fetchall()
+
+            self.assertEqual(tables(), [])
+            from taskboard_server.migrations import attachment_storage
+            with patch.dict(attachment_storage.TABLES, {"ticket_attachment_bytes": "INVALID DDL"}):
+                with self.assertRaises(sqlite3.OperationalError):
+                    self.board.app(attachment_storage=self.storage)
+            self.assertEqual(tables(), [])
+            self.board.app(attachment_storage=self.storage)
+            self.board.app(attachment_storage=self.storage, schema_startup="validate-only")
+            db.execute("DROP TABLE ticket_attachment_bytes")
+            for storage in (None, self.storage):
+                for policy in ("validate-only", "auto"):
+                    with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
+                        self.board.app(attachment_storage=storage, schema_startup=policy)
+            self.assertEqual(tables(), [("ticket_attachments",)])
+
+    def test_snapshot_refuses_missing_database_bytes_before_destination(self):
+        from tasks_storage_import import import_snapshot
+
+        self.configure()
+        self.upload(self.create(), uuid4().hex)
+        # SQLite hosts a synthetic portable row, not a database-backed deployment.
+        snapshot = self.board.database.with_name("snapshot.sqlite3")
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db:
+            source.backup(db)
+            db.execute("UPDATE ticket_attachments SET backend='postgres'")
+            db.commit()
+        before = snapshot.read_bytes()
+        with patch("tasks_storage_import.prepare_postgres") as prepare:
+            with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
+                import_snapshot(snapshot, "unused")
+            prepare.assert_not_called()
+        self.assertEqual(snapshot.read_bytes(), before)
+
+    def test_malformed_pair_is_refused_before_startup(self):
+        from taskboard_server.migrations import attachment_storage
+
+        self.board.app()
+        for clause in (" ON DELETE CASCADE", " REFERENCES tasks (id)", " CHECK (size_bytes >= 0)",
+                       ",\n    UNIQUE (task_id, upload_id)", " PRIMARY KEY"):
+            with self.subTest(clause=clause), closing(sqlite3.connect(self.board.database)) as db:
+                db.execute("DROP TABLE IF EXISTS ticket_attachment_bytes")
+                db.execute("DROP TABLE IF EXISTS ticket_attachments")
+                for ddl in attachment_storage.TABLES.values():
+                    db.execute(ddl.replace(clause, ""))
+                with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
+                    self.board.app(attachment_storage=self.storage)
+
     def configure(self):
         self.app = self.board.app(attachment_storage=self.storage, **self.options)
         self.avery, self.avery_id = self.board.login(self.app, "Avery")
@@ -327,3 +380,52 @@ class PostgresAttachmentTest(unittest.TestCase):
         self.assertEqual(board.call(avery, download).data, b"postgres\0bytes")
         board.call(avery, path + "/" + item["id"], method="DELETE", status=204)
         board.call(avery, download, status=404)
+
+    def test_retained_empty_file_requires_its_byte_row_even_when_disabled(self):
+        import psycopg
+
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        board.database = None
+        app = board.app(postgres_dsn=self.dsn, attachment_storage=PostgresStorage())
+        avery, _ = board.login(app, "Avery")
+        ticket = board.action(avery, "create-task", {"title": "Empty file", "step": "Read."})["receipt"].split()[0]
+        board.call(avery, f"/api/v1/tasks/{ticket}/attachments", method="POST", status=201, data={
+            "file": (BytesIO(b""), "empty.txt"), "upload_id": uuid4().hex,
+        })
+        board.app(postgres_dsn=self.dsn)
+        with psycopg.connect(self.dsn) as db:
+            self.assertEqual(db.execute("SELECT contents FROM ticket_attachment_bytes").fetchone(), (b"",))
+            db.execute("DELETE FROM ticket_attachment_bytes")
+        for policy in ("validate-only", "auto"):
+            with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
+                board.app(postgres_dsn=self.dsn, schema_startup=policy)
+        with psycopg.connect(self.dsn) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ticket_attachments").fetchone(), (1,))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ticket_attachment_bytes").fetchone(), (0,))
+
+    def test_import_rejects_missing_cascade_before_copy(self):
+        import psycopg
+        from tasks_storage_import import import_snapshot
+
+        board = fixtures.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        board.app(attachment_storage=FilesystemStorage(board.scratch))
+        snapshot = board.database.with_name("source.sqlite3")
+        with closing(sqlite3.connect(board.database)) as source, closing(sqlite3.connect(snapshot)) as target:
+            source.backup(target)
+        board.database = None
+        board.provider = fixtures.FixtureRaft()
+        board.app(postgres_dsn=self.dsn, attachment_storage=PostgresStorage())
+        with psycopg.connect(self.dsn) as db:
+            db.execute("ALTER TABLE ticket_attachment_bytes DROP CONSTRAINT ticket_attachment_bytes_attachment_id_fkey")
+            db.execute("ALTER TABLE ticket_attachment_bytes ADD FOREIGN KEY (attachment_id) REFERENCES ticket_attachments(id)")
+            before = db.execute("SELECT * FROM board_settings ORDER BY key").fetchall()
+        with patch("tasks_storage_import.copy_snapshot") as copy:
+            with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
+                import_snapshot(snapshot, self.dsn)
+            copy.assert_not_called()
+        with psycopg.connect(self.dsn) as db:
+            self.assertEqual(db.execute("SELECT * FROM board_settings ORDER BY key").fetchall(), before)
