@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20, 06:00–12:00 UTC · Reports Summary.** SQLite skips completed tasks without worker runs when calculating active owner totals. Completed tasks with worker runs still contribute reports and launch counts. PostgreSQL keeps its existing query.
+
 - **December 20, 06:00–12:00 UTC · Watcher health.** [Check local watcher history](operators/DATABASE-MIGRATIONS.md#preserve-local-watcher-health) before upgrading. Existing reports stay on the upgraded ledger. Imported boards start without observations from the source.
 
 - **December 20, 00:00–06:00 UTC · Watcher cues.** [Verify pause and acknowledgment history](operators/DATABASE-MIGRATIONS.md#preserve-watcher-cue-history) before setup or import. Keep expired pauses and earlier acknowledgments for the same ticket.
