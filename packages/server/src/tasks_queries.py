@@ -2838,11 +2838,56 @@ class BoardQueries:
             args.extend(stage_args)
         return terms, args
 
+    def _recent_activity(self, where, args, event_time, count, before):
+        # A visible backfill changes the whole feed to occurrence order. Narrow
+        # the sort with the write-time index, keeping the entire boundary second
+        # for fractional timestamps and equivalent +00:00/Z spellings.
+        upper, end = "", ()
+        cursor, key = "", ()
+        if before is not None:
+            instant = self.db.execute(
+                f"SELECT {event_time} FROM events JOIN tasks ON tasks.id = events.task_id"
+                + where + " AND events.id = ?", (*args, before),
+            ).fetchone()
+            if instant is None:
+                return []
+            upper, end = "WHERE at <= ?", (instant[0][:19] + "Z",)
+            cursor, key = f"AND ({event_time}, events.id) < (?, ?)", (instant[0], before)
+
+        size = count * 2
+        order = f"ORDER BY {event_time} DESC, events.id DESC LIMIT ?"
+        while True:
+            edge = self.db.execute(
+                f"SELECT at FROM events {upper} ORDER BY at DESC LIMIT 1 OFFSET ?", (*end, size - 1),
+            ).fetchone()
+            if edge is None:
+                return self.db.execute(
+                    ACTIVITY_SELECT + where + f" {cursor} {order}", (*args, *key, count),
+                ).fetchall()
+            start = edge[0][:19]
+            # Include backfills independently of write time, then rank IDs
+            # before applying the full visibility and context predicates.
+            candidates = f"""
+                SELECT id FROM (
+                    SELECT id, at, occurred_at FROM events {upper or "WHERE TRUE"} AND at >= ? AND NOT backfill
+                    UNION ALL SELECT id, at, occurred_at FROM events WHERE backfill
+                ) AS events WHERE COALESCE(occurred_at, at) >= ? {cursor} {order}
+            """
+            rows = self.db.execute(
+                ACTIVITY_SELECT + where + f" AND events.id IN ({candidates}) {order}",
+                (*args, *end, start, start, *key, size, count),
+            ).fetchall()
+            if len(rows) == count:
+                return rows
+            size *= 4
+
     def events(self, *, number=None, event_id=None, actor=None, action=None, before=None,
                limit=20, outcomes=False, watcher=None, owner_or_watcher=None,
                dri=None, feed=None, day=None, project=None, time_zone=PACIFIC, hide_requests=False, work_only=False,
                newest_first=False, answer_projection=None, include_remaining_count=False, omit_deleted=False,
                brief_changes=False, public_knowledge=False, dri_group=None):
+        unfiltered = (number is None and actor is None and action is None and dri_group is None
+                      and day is None and not brief_changes)
         terms, args = self.activity_visibility(public_knowledge=public_knowledge)
         visible_activity = activity_deletions.visible_sql(self.db)
         if omit_deleted or brief_changes or outcomes or feed in ("outcomes", "reports") or actor is not None or dri_group is not None:
@@ -2963,6 +3008,7 @@ class BoardQueries:
                 SELECT 1 FROM events JOIN tasks ON tasks.id = events.task_id
                 WHERE events.backfill AND {scope} LIMIT 1
             """, args).fetchone() is not None
+        recent = occurrence_order and unfiltered
         if before is not None and not (newest_first or occurrence_order):
             terms.append("events.id < ?")
             args.append(before)
@@ -2971,7 +3017,7 @@ class BoardQueries:
             event_time = ledger.event_time_sql("COALESCE(events.occurred_at, events.at)" if occurrence_order else "events.at",
                                               trim_fractional_zeros=occurrence_order)
             order = f"{event_time} DESC, events.id DESC"
-            if before is not None:
+            if before is not None and not recent:
                 # The cursor must resolve within the same visible feed. Event IDs
                 # break ties between outcomes recorded in the same second.
                 cursor_scope = " AND ".join(terms)
@@ -2981,11 +3027,14 @@ class BoardQueries:
                 )
                 args.extend((before, *args))
         where = " WHERE " + " AND ".join(terms)
-        sql = ACTIVITY_SELECT + where + f" ORDER BY {order} LIMIT ?"
         # Read beyond the page in its existing filtered query. At the cap the
         # count means "at least ten"; only the requested page gets serialized.
         lookahead = REMAINING_COUNT_CAP if include_remaining_count else 1
-        rows = self.db.execute(sql, (*args, limit + lookahead)).fetchall()
+        if recent:
+            rows = self._recent_activity(where, args, event_time, limit + lookahead, before)
+        else:
+            sql = ACTIVITY_SELECT + where + f" ORDER BY {order} LIMIT ?"
+            rows = self.db.execute(sql, (*args, limit + lookahead)).fetchall()
         render = self.outcome_rows if outcomes else self.event_rows
 
         def present(visible):
