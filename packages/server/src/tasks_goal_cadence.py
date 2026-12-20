@@ -491,21 +491,22 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit, visible_only=Fals
         "event", "ticket.dri", "goal.goal_id", ownership=tasks_storage.review_ownership_source(db),
     )
     visible = activity_deletions.visible_sql(db, "completed.id") if visible_only else "TRUE"
+    candidates, events, selected = tasks_storage.schedule_review_source(db, placeholders)
     return db.execute(f"""
-        WITH completed AS (
+        WITH {candidates} completed AS (
             SELECT event.*, COALESCE(run.due_at, json_extract(event.context, '$.goal_review_due_at')) AS review_due_at,
               ROW_NUMBER() OVER (
                 PARTITION BY event.task_id, COALESCE({legacy_key}, CAST(event.id AS TEXT))
                 ORDER BY event.id
             ) AS receipt_position
-            FROM events AS event
+            FROM {events}
             JOIN tasks AS ticket ON ticket.id = event.task_id
             LEFT JOIN goal_outcomes AS goal ON goal.legacy_task_id = ticket.id AND goal.project = ticket.project_prefix
             LEFT JOIN goal_outcome_runs AS run ON run.goal_id = goal.goal_id AND run.key = {typed_key}
             LEFT JOIN goal_review_receipts AS receipt ON receipt.event_id = event.id
                 AND receipt.task_id = ticket.id AND receipt.occurrence_key = {legacy_key}
                 AND (receipt.goal_id IS NULL OR receipt.goal_id = goal.goal_id)
-            WHERE ticket.id IN ({placeholders}) AND event.action = 'log' AND (
+            WHERE ticket.id IN ({selected}) AND event.action = 'log' AND (
                 ({legacy_key} LIKE 'review:' || ticket.project_prefix || '-'
                     || COALESCE(ticket.project_number, ticket.id) || ':_%'
                     AND (receipt.event_id IS NOT NULL OR {owner}))
