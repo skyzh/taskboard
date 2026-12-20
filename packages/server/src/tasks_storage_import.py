@@ -1,14 +1,16 @@
 """Copy a closed SQLite board snapshot into an empty PostgreSQL board."""
 
-from contextlib import closing
 from functools import partial
 import sqlite3
+
+from sqlalchemy import create_engine
+from sqlalchemy.pool import NullPool
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import (
     REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
-    IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
+    goal_receipt_layout, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
 from taskboard_server.migrations import attachment_storage, checklist, decision_reminders, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
@@ -94,7 +96,9 @@ def reset_identity(destination, table, column):
 
 
 def import_snapshot(path, dsn):
-    with closing(source_snapshot(path)) as source:
+    engine = create_engine("sqlite+pysqlite://", creator=lambda: source_snapshot(path), poolclass=NullPool)
+    with engine.connect() as connection:
+        source = connection.connection.driver_connection
         tables = {row[0] for row in source.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         )}
@@ -119,6 +123,7 @@ def import_snapshot(path, dsn):
         if len(receipts) > 1 or (receipts and receipts[0][0] not in IMPORT_REVISIONS):
             raise ValueError("Unsupported or conflicting Taskboard snapshot revision. Use a matching importer.")
         receipt = receipts[0] if receipts else None
+        goal_receipt_layout(connection, receipt[0] if receipt else None, upgrade=True)
         if receipt and receipt[0] in (RELEASE_WATCHES, *REFERENCE_REVISIONS) and "github_release_watches" not in tables:
             raise ValueError("Missing github_release_watches. Restore a verified backup before import.")
         if receipt and receipt[0] in SOURCE_AND_LINK_REVISIONS:

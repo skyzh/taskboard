@@ -346,7 +346,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         decision_edits.ensure_schema(db)
     db.execute(NOTIFICATION_PREFERENCES)
     db.execute(wake_subscriptions.SCHEMA)
-    tasks_goal_wake_receipts.ensure_schema(db)
     notification_log.ensure_schema(db)
     wake_members.ensure_schema(db)
     wake_plan_receipts.ensure_schema(db)
@@ -450,7 +449,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         knowledge_records.ensure_schema(db)
         knowledge_records.migrate_records(db)
         db.execute(wake_subscriptions.SCHEMA)
-        tasks_goal_wake_receipts.ensure_schema(db)
         db.execute(watches.ASSIGNEE_SCHEMA)
         peer_asks.refresh_generated_titles(db)
 

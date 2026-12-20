@@ -23,6 +23,24 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve goal wake receipts
+
+Keep `goal_wake_receipts` with the ledger. These rows tell the scheduler which
+goal occurrences it already tried to deliver. A fresh ledger or a recognized
+pre-0005 layout gets the table and its task and occurrence index together.
+A schema upgrade can add a missing index to a valid table. A snapshot import
+builds the index on the destination and leaves the source unchanged.
+
+Revision 0005 shipped both with and without receipt storage. A missing table at
+that revision can also mean lost delivery history. If the provenance check
+stops an upgrade or import, restore a verified backup that includes the table.
+For an original pre-receipt 0005 ledger, retain the source and request a
+separate provenance review. The same precaution applies to an unversioned
+ledger without a recognized earlier layout. From 0006 onward the table is
+required. Never create empty replacement receipts or change a revision stamp
+to get past the check. Restore damaged keys, rows or index definitions from
+a verified backup before retrying.
+
 ## Preserve browser push storage
 
 Enabled initialization installs subscriptions, the recipient index and delivery
