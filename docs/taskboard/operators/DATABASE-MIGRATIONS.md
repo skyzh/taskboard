@@ -23,6 +23,26 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve idle goal offers
+
+Back up `goal_idle_offers` with the rest of the ledger. The original owner,
+handoff UUID, goal and UTC timestamp identify what a runner received. Keep
+rows after ownership changes. The service rejects replay by a former owner
+and excludes their offers from the new owner's counts.
+
+Idle offers shipped before schema versioning. An unversioned server with no
+offer table can look identical to a board that lost its history. If the table
+is missing or damaged, preserve the original and restore a verified backup.
+For a board that predates offers, request a separate provenance review.
+Do not create an empty replacement or change the revision stamp. Only fresh
+setup and service initialization of a recognized pre-service seed can install
+the table. Existing rollout storage requirements still apply.
+
+If only `goal_idle_offers_task` is missing, run a schema upgrade to rebuild
+the index on `task_id` then `owner`. Checks leave the ledger unchanged.
+Snapshot import validates offers before opening PostgreSQL and builds the
+index on the destination. A reversed or incompatible index needs restoration.
+
 ## Preserve goal wake receipts
 
 Keep `goal_wake_receipts` with the ledger. These rows tell the scheduler which

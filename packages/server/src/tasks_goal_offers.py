@@ -4,18 +4,6 @@ import tasks_projects as projects
 import tasks_storage
 
 
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS goal_idle_offers (
-        owner TEXT NOT NULL REFERENCES board_principals (ledger_key),
-        handoff_id TEXT NOT NULL,
-        task_id INTEGER NOT NULL REFERENCES task_goals (task_id),
-        offered_at TEXT NOT NULL,
-        PRIMARY KEY (owner, handoff_id)
-    )
-"""
-INDEX = "CREATE INDEX IF NOT EXISTS goal_idle_offers_task ON goal_idle_offers (task_id, owner)"
-
-
 def read_offer(db, owner, handoff_id):
     row = db.execute(
         """SELECT t.id, t.project_prefix, t.project_number, t.title, t.dri, o.offered_at

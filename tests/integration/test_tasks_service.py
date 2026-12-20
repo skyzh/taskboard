@@ -6778,9 +6778,8 @@ class TasksServiceTest(BackendTestCase):
         self.call(avery, path, query_string={"project": "OTHER"}, status=404)
 
         with closing(self.connect()) as db, transaction(db):
-            db.execute(tasks_goal_offers.SCHEMA)
             for handoff, stamp in enumerate(("2026-11-22T00:00:00Z", "2026-11-22T00:03:00Z", "2026-11-22T00:07:00Z")):
-                tasks_goal_offers.record(db, owner, str(handoff), standing["id"], stamp)
+                tasks_goal_offers.record(db, owner, str(UUID(int=handoff)), standing["id"], stamp)
         observed = {row["key"]: row for row in self.call(avery, path).json["items"]}
         self.assertEqual((observed["T-1"]["idle_offers"], observed["T-1"]["completed_checks"]), (3, 2))
         self.assertIsNone(observed["T-4"]["idle_offers"])
