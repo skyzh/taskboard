@@ -1108,7 +1108,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         push_width = browser_push.layout(connection.connection.driver_connection)
         has_attachments = attachment_storage.check(connection.connection.driver_connection)
         config, current = migration_receipt(connection)
-        goal_indexes = missing_goal_indexes(connection, allow_missing=apply)
         install_watch_index = watch_index_missing(connection, allow_missing=explicit_upgrade or current is None)
         initialized = prepare is not None and bootstrap_settings(connection, snapshot_import=snapshot_import)
         new = current is None and prepare is not None and (initialized or checklist.pre_priority(connection))
@@ -1137,6 +1136,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 require_merge_queue_index(connection)
         wake_width = goal_receipt_layout(connection, current, upgrade=apply,
                                          seed=new or (standalone and prepare is not None))
+        goal_indexes = missing_goal_indexes(connection, allow_missing=apply)
         # Offers predate all revision stamps. An unversioned server may have lost history.
         cli_seed = (standalone and prepare is not None and not inspect(connection).has_table("task_goals"))
         offer_width = goal_idle_offers.layout(connection, upgrade=apply, seed=new or cli_seed)
