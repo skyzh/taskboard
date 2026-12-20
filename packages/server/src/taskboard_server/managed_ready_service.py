@@ -564,7 +564,7 @@ def command(argv, *, stats=None, release=None):
                     if not scopes[0].board_wide:
                         raise ValueError("Scheduled work requires the server-wide sender.")
                     stack.enter_context(ownership(ledger))
-                    scheduled_work = ScheduledWork(ledger)
+                    scheduled_work = ScheduledWork(ledger, server=server)
                 serve(args.status, release or Path(__file__).resolve().parents[4], ledger, server, slug,
                       scopes, stop, slot_secret, stats=stats, scheduled_work=scheduled_work)
     except (OSError, ValueError, TypeError, AttributeError):

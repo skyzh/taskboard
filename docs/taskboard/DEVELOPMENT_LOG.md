@@ -34,6 +34,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 20, 00:00–06:00 UTC · Development release checks.** Before deploying a build that retires both Highlights actions, verify the installed hosted checker recognizes the paired removal in development fix-forward mode. Strict release checks still require every previous action. Install the reviewed operator changes separately.
 
+- **December 20, 00:00–06:00 UTC · Scheduled work.** A fixed Raft PostgreSQL board can run [scheduled work](JOB-PLACEMENT.md) in the server or watcher. Share one private plan on one host and verify one due Review after handoff. Existing SQLite plans are unchanged. Delivery and Stats still need their existing setup.
+
 - **December 19, 18:00–24:00 UTC · Highlights retirement.** Upgrade the Reports web client before the server and signed action manifest. Remove calls to the project Highlights endpoint and the `highlights` and `set-highlights` commands. Confirm old links open Team without a Highlights request. Stored layouts, settings and Goal schedules remain intact. For custom content, follow the [Reports extension guide](EXTENDING-REPORTS.md).
 
 - **December 20, 00:00–06:00 UTC · Signed CLI errors.** Check the HTTP status and signed identity when a command is refused. Select an owned Local DRI with `--local-dri` before the command. If a write outcome is unknown, check the saved record before retrying.

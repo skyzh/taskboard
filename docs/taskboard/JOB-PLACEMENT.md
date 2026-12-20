@@ -37,9 +37,19 @@ Set `TASKS_JOB_PLAN=/var/lib/taskboard/private/jobs.json` in the normal
 `taskboard-serve` environment. Waitress starts jobs with the server.
 Gunicorn starts them inside workers after fork. The ledger and Raft server ID
 must match the serving configuration. Schema commands do not start jobs.
-Local previews, Marketplace, OpenID-only and PostgreSQL boards lack the
-fixed Raft binding or shared SQLite transactions, journal paths and file
-locks this runner uses. Keep their existing operators.
+Local previews, Marketplace and OpenID-only boards lack the fixed Raft
+binding. Keep their existing operators.
+
+For **PostgreSQL scheduling**, set `"ledger": "postgres"` in the example
+above and provide the existing board’s `TASKS_POSTGRES_DSN` in the private
+service environment. Start the serving process with `--postgres` or use
+the watcher below. Leave the connection string out of the plan. Use one
+shared plan path on one machine for every candidate, including rotating
+slots. PostgreSQL schedules lock beside that plan. Separate copies or
+machines do not share the lock. The scheduler checks the stored Raft
+binding again in each write transaction. Verify one due Review in signed
+Inbox after switching hosts. Stop the previous scheduler before switching
+plans. Delivery and Stats still require the SQLite plan and journals.
 
 For one independent watcher change the default to `watcher`. Launch
 `taskboard-jobs --plan /var/lib/taskboard/private/jobs.json` under a
@@ -77,7 +87,7 @@ per-board watcher settings still apply.
 
 ## Check ownership and roll back
 
-Each candidate acquires its selected locks beside the resolved ledger in
+SQLite candidates acquire their selected locks beside the resolved ledger in
 schedule, delivery, stats order. A busy candidate drops partial locks and
 tries again in two seconds. Multiple workers and rotating slots sharing a
 plan elect one active owner per job. A standby can take over when that

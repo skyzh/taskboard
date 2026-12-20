@@ -2257,8 +2257,8 @@ def ensure_checklist_schema(db):
 
 
 def check_operator_schema(db):
-    """Refuse SQLite operator writes if an existing checklist cannot be read safely."""
-    columns = dict(db.execute("SELECT lower(name), pk FROM pragma_table_info('task_steps', 'main')"))
+    """Refuse operator writes if an existing checklist cannot be read safely."""
+    columns = tasks_storage.checklist_columns(db)
     key = sorted((position, name) for name, position in columns.items() if position)
     if not {"task_id", "position", "label", "checked"} <= columns.keys() or key != [(1, "task_id"), (2, "position")]:
         raise ValueError(

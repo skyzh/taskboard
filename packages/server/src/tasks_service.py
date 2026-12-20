@@ -12709,9 +12709,10 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
         if schema_operation is None and os.environ.get("TASKS_JOB_PLAN"):
             from taskboard_server import job_host
 
-            if local_readonly or marketplace or postgres_dsn:
-                raise ValueError("Job placement requires a fixed shared SQLite board.")
-            jobs = job_host.load(os.environ["TASKS_JOB_PLAN"], "server", database=database, raft=config)
+            if local_readonly or marketplace:
+                raise ValueError("Job placement requires a fixed shared board.")
+            jobs = job_host.load(os.environ["TASKS_JOB_PLAN"], "server", database=database,
+                                 postgres_dsn=postgres_dsn, raft=config)
         if (local_readonly or (jobs and not websocket_revisions)) and current_thread() is main_thread():
             def terminate(signum, frame):
                 raise SystemExit(128 + signum)
