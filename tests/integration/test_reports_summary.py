@@ -364,6 +364,53 @@ class ReportsSummaryTest(unittest.TestCase):
         self.assertNotIn("Updated owner", str(first))
         self.assertIn("Updated owner", str(second))
 
+    def test_worker_rollup_batches_receipts_for_runs_sharing_a_task(self):
+        from tasks_stats import recorded_subagent_launches
+
+        start, end = "2026-06-01T10:00:00Z", "2026-06-01T11:00:00Z"
+        task = self.recent_progress
+
+        def launch(task_id, run, at):
+            ledger.record(db, task_id, "log", self.owner, "in_progress", "Started.", None, [],
+                          {"audit": {"action": "worker-start", "run_id": run, "subagent": True}}, at=at)
+
+        with closing(self.board.connect()) as db, write(db):
+            queries = BoardQueries(db, "https://board.example/", public_reader=True)
+            steps = []
+            # One missing receipt, a repeated launch at the upper time bound and a mismatched task.
+            for run in range(1, 129):
+                db.execute("""
+                    INSERT INTO worker_runs (id, task_id, worker, role, brief, effort, status, handle,
+                                             assigned_at, started_at)
+                    VALUES (?, ?, ?, 'build', 'Check.', 'medium', 'running', 'fixture', ?, ?)
+                """, (run, task, self.viewer, start, start))
+                if run == 1:
+                    launch(self.waits[0], run, start)
+                else:
+                    launch(task, run, end if run == 3 else start)
+                if run == 2:
+                    launch(task, run, end)
+                if run not in (32, 128):
+                    continue
+
+                ticks = []
+                if not isinstance(db, Postgres):
+                    db.set_progress_handler(lambda: ticks.append(1), 100)
+                try:
+                    rows, _, _ = queries.project_reports("active", None, None, "T", False, None, summary_view="active")
+                finally:
+                    if not isinstance(db, Postgres):
+                        db.set_progress_handler(None, 0)
+                        steps.append(len(ticks))
+                self.assertEqual([(r["dri"], r["recorded_runs"], r["launched_builds"], r["running_builds"])
+                                  for r in rows if r["recorded_runs"]], [(self.owner, run, run, run)])
+            # Four times as many runs should stay well below a quadratic increase in SQLite VM work.
+            if steps:
+                self.assertLess(steps[1], 8 * steps[0])
+            scope = ("SELECT id FROM tasks WHERE project_prefix = ?", ("T",))
+            self.assertEqual(recorded_subagent_launches(db, (start, end), scope), 126)
+            self.assertEqual(recorded_subagent_launches(db, (end, "2026-06-01T12:00:00Z"), scope), 2)
+
     def test_active_owner_rollup_reuses_only_the_required_current_fields(self):
         with closing(self.board.connect()) as db:
             traced = Mock(spec=type(db), wraps=db)
