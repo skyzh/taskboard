@@ -223,7 +223,7 @@ def enable_sqlite_wal(connection):
     # changing a closed ledger, then validate again under BEGIN IMMEDIATE.
     if connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
         return
-    missing_goal_indexes(connection, allow_missing=True)
+    missing_ledger_indexes(connection, allow_missing=True)
     tables = set(inspect(connection).get_table_names())
     if tables and not checklist.pre_priority(connection):
         seed = "task_goals" not in tables and rollout_storage.standalone_cli(connection)
@@ -583,17 +583,19 @@ def install_retirements(connection):
     require_retirements(connection)
 
 
-GOAL_INDEXES = (
+LEDGER_INDEXES = (
     ("goal_outcomes_project", "goal_outcomes", "(project, goal_id)", ""),
     ("goal_outcome_runs_completion", "goal_outcome_runs", "(completed_event_id)", "completed_event_id IS NOT NULL"),
+    ("notification_log_recipient", "notification_log", "(recipient, source_event_id DESC)", ""),
+    ("wake_log_recipient", "wake_log", "(recipient, source_event_id DESC)", ""),
 )
 
 
-def missing_goal_indexes(connection, *, allow_missing=False):
+def missing_ledger_indexes(connection, *, allow_missing=False):
     """Only an unused name is repairable. Never replace a conflicting object."""
     sqlite = connection.dialect.name == "sqlite"
     missing = []
-    for name, table, keys, predicate in GOAL_INDEXES:
+    for name, table, keys, predicate in LEDGER_INDEXES:
         statement = f"CREATE INDEX {name} ON {table} {keys}"
         if predicate:
             statement += f" WHERE {predicate}"
@@ -616,7 +618,7 @@ def missing_goal_indexes(connection, *, allow_missing=False):
     return missing
 
 
-def install_goal_indexes(connection, statements):
+def install_ledger_indexes(connection, statements):
     for statement in statements:
         connection.exec_driver_sql(statement)
 
@@ -1080,7 +1082,7 @@ def missing_interval_history(connection, recorded, *, upgrade, seed=False):
 def revision_report(connection, *, upgrade_preflight=False):
     browser_push.layout(connection.connection.driver_connection)
     attachment_storage.check(connection.connection.driver_connection)
-    missing_goal_indexes(connection, allow_missing=upgrade_preflight)
+    missing_ledger_indexes(connection, allow_missing=upgrade_preflight)
     watch_index_missing(connection, allow_missing=upgrade_preflight)
     checklist.layout(connection, allow_legacy=upgrade_preflight)
     worker_runs.layout(connection, allow_legacy=upgrade_preflight)
@@ -1136,7 +1138,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 require_merge_queue_index(connection)
         wake_width = goal_receipt_layout(connection, current, upgrade=apply,
                                          seed=new or (standalone and prepare is not None))
-        goal_indexes = missing_goal_indexes(connection, allow_missing=apply)
+        ledger_indexes = missing_ledger_indexes(connection, allow_missing=apply)
         # Offers predate all revision stamps. An unversioned server may have lost history.
         cli_seed = (standalone and prepare is not None and not inspect(connection).has_table("task_goals"))
         offer_width = goal_idle_offers.layout(connection, upgrade=apply, seed=new or cli_seed)
@@ -1163,8 +1165,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             interval_history.install(connection)
         if apply and install_review_imports:
             review_imports.install(connection)
-        if apply and goal_indexes:
-            install_goal_indexes(connection, goal_indexes)
+        if apply and ledger_indexes:
+            install_ledger_indexes(connection, ledger_indexes)
         if apply and install_watch_index:
             connection.exec_driver_sql(WATCH_INDEX)
         if apply and width != 12:

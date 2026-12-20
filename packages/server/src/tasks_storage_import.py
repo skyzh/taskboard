@@ -10,7 +10,7 @@ from taskboard_server import external_agents, github_wait_watcher, goal_work, pe
 from taskboard_server.migrate import (
     REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
-    goal_receipt_layout, missing_goal_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
+    goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
 from taskboard_server.migrations import attachment_storage, checklist, decision_reminders, goal_idle_offers, goal_review_times, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
@@ -106,7 +106,7 @@ def import_snapshot(path, dsn):
             raise ValueError("Snapshot import does not support private browser push storage, even when empty.")
         if not {"tasks", "events"} <= tables or tables - set(TABLES) - NON_PORTABLE_TABLES:
             raise ValueError("This snapshot does not have a supported Taskboard schema.")
-        missing_goal_indexes(connection, allow_missing=True)
+        missing_ledger_indexes(connection, allow_missing=True)
         attachments = attachment_storage.check(source)
         worker_runs.sqlite_layout(source, allow_legacy=True)
         notification_preferences.require_sqlite(source)

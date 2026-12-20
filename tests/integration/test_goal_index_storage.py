@@ -1,4 +1,4 @@
-"""Verify Goal indexes on both ledger engines and before snapshot preparation."""
+"""Verify Goal and recipient indexes on both ledger engines and before snapshot preparation."""
 
 from contextlib import closing
 import sqlite3
@@ -14,6 +14,9 @@ import test_tasks_service as fixture
 
 PROJECT = "goal_outcomes_project"
 COMPLETION = "goal_outcome_runs_completion"
+NOTICE = "notification_log_recipient"
+WAKE = "wake_log_recipient"
+INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE)
 
 
 class GoalIndexTest(fixture.BackendTestCase):
@@ -38,7 +41,7 @@ class GoalIndexTest(fixture.BackendTestCase):
         else:
             query = "SELECT name, sql FROM sqlite_schema WHERE type='index' AND name"
         with closing(self.board.connect()) as db:
-            return {row[0]: row[1] for row in db.execute(f"{query} IN (?, ?)", (PROJECT, COMPLETION))}
+            return {row[0]: row[1] for row in db.execute(f"{query} IN (?, ?, ?, ?)", INDEXES)}
 
     def test_fresh_and_repaired_indexes_keep_populated_history(self):
         expected = self.definitions()
@@ -72,30 +75,58 @@ class GoalIndexTest(fixture.BackendTestCase):
             ON goal_outcome_runs (completed_event_id)
             WHERE completed_event_id IS NOT NULL""")
         before = self.definitions()
-        with patch.object(migrate, "install_goal_indexes") as install:
+        with patch.object(migrate, "install_ledger_indexes") as install:
             self.start(schema_operation="check")
             self.start(schema_operation="upgrade")
             install.assert_not_called()
         self.assertEqual(self.definitions(), before)
 
-    def test_failed_install_rolls_back_both_indexes(self):
-        self.change(f"DROP INDEX {PROJECT}", f"DROP INDEX {COMPLETION}")
-        install = migrate.install_goal_indexes
+    def test_recipient_indexes_are_preserved_or_installed_only_on_upgrade(self):
+        names = (NOTICE, WAKE)
+        expected = self.definitions()
+        for name in names:
+            self.assertTrue(expected[name].endswith("(recipient, source_event_id DESC)"))
+        with patch.object(migrate, "install_ledger_indexes") as install:
+            self.start(schema_operation="upgrade")
+            install.assert_not_called()
+        for missing in ((NOTICE,), (WAKE,), names):
+            self.change(*(f"DROP INDEX {name}" for name in missing))
+            with self.assertRaisesRegex(ValueError, f"Missing {missing[0]}"):
+                self.start(schema_operation="check")
+            self.start(schema_operation="check-upgrade")
+            self.assertEqual(set(self.definitions()), set(INDEXES) - set(missing))
+            engine = (migrate.postgres_engine(self.board.postgres_dsn) if self.postgres_dsn
+                      else migrate.sqlite_engine(self.board.database))
+            try:
+                migrate.migrate(engine, apply=True)
+            finally:
+                engine.dispose()
+            self.start(schema_operation="check")
+            self.assertEqual(self.definitions(), expected)
+
+    def test_failed_install_rolls_back_all_indexes(self):
+        self.change(*(f"DROP INDEX {name}" for name in INDEXES))
+        install = migrate.install_ledger_indexes
 
         def fail(connection, statements):
             install(connection, statements)
-            self.assertEqual(migrate.missing_goal_indexes(connection), [])
+            self.assertEqual(migrate.missing_ledger_indexes(connection), [])
             raise RuntimeError("after index installation")
 
-        with patch.object(migrate, "install_goal_indexes", fail), self.assertRaisesRegex(RuntimeError, "after index"):
+        with patch.object(migrate, "install_ledger_indexes", fail), self.assertRaisesRegex(RuntimeError, "after index"):
             self.start(schema_operation="upgrade")
         self.assertEqual(self.definitions(), {})
         self.start()
-        self.assertEqual(set(self.definitions()), {PROJECT, COMPLETION})
+        self.assertEqual(set(self.definitions()), set(INDEXES))
 
     def test_conflicts_stop_before_writer_wal_or_destination(self):
-        self.change(f"DROP INDEX {PROJECT}", f"DROP INDEX {COMPLETION}")
+        self.change(*(f"DROP INDEX {name}" for name in INDEXES))
         for name, definition in (
+            (NOTICE, "notification_log (recipient, source_event_id ASC)"),
+            (WAKE, "wake_log (recipient, source_event_id ASC)"),
+            (NOTICE, "notification_log (source_event_id DESC, recipient)"),
+            (WAKE, "wake_log (recipient)"),
+            (NOTICE, "wake_log (recipient, source_event_id DESC)"),
             (PROJECT, "goal_outcomes (goal_id, project)"),
             (PROJECT, "goal_outcome_runs (goal_id)"),
             (COMPLETION, "goal_outcome_runs (completed_event_id)"),

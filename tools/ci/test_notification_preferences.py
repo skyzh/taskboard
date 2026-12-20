@@ -333,6 +333,8 @@ class StorageReplayTest(unittest.TestCase):
             dest.execute("UPDATE tasks SET project_prefix='T', project_number=? WHERE id=?", (source_id, source_id))
             dest.execute("DROP INDEX goal_outcomes_project")
             dest.execute("DROP INDEX goal_outcome_runs_completion")
+            dest.execute("DROP INDEX notification_log_recipient")
+            dest.execute("DROP INDEX wake_log_recipient")
         before = path.read_bytes()
         dsn = self.postgres_fixture()
         import_snapshot(path, dsn)
