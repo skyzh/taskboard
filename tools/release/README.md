@@ -601,6 +601,28 @@ The timer retries deployment evidence without redeploying. An observation
 error logs the failing step and exception type and leaves the operator's
 release decision unchanged. There is no separate poller or historical replay.
 
+#### Managed deployment observation trial (offline only)
+
+The managed trial covers one synchronous rotation of the approved 18-recipient
+board roster. The sender holds an exclusive lock on its published status file
+until it replaces the file or exits. During startup the first publication can
+still be pending. Once opened, the snapshot must still belong to the same
+worker and path when readiness is accepted. An explicit grant identity must
+match the PID, monotonic start time and invocation together.
+
+The operator must carry the same in-memory handoff from candidate readiness
+through the completed tick and final verification under the queue and release
+locks. A worker replacement before verification cannot use its predecessor's
+tick. A later restart alone does not invalidate completed proof. The trial
+passes the verified observation time to the CLI. The durable deployment time
+still describes the web release.
+
+The stock timer supplies no managed handoff. It cannot reconstruct one from
+a saved receipt. This repository change does not install the operator wrapper,
+arm a grant, enable reporting or authorize delivery. Keep the trial disabled
+until separate operator integration and acceptance. Ordinary reporting and
+the independently pinned verifier use their existing startup paths.
+
 #### Verify an independently pinned sender on a disposable fixture
 
 Keep reporting off. The optional `release_observation_worker` setting

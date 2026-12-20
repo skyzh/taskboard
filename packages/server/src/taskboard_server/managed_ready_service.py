@@ -389,18 +389,33 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
 
 
 def _write_status(path, data):
-    with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as output:
-        temporary = Path(output.name)
-        try:
-            json.dump(data, output)
-            output.write("\n")
-        except BaseException:
-            temporary.unlink()
-            raise
+    output = NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
+    temporary = Path(output.name)
     try:
+        json.dump(data, output)
+        output.write("\n")
+        output.flush()
+        flock(output, LOCK_EX | LOCK_NB)
         os.replace(temporary, path)
-    finally:
+        return output
+    except BaseException:
+        output.close()
         temporary.unlink(missing_ok=True)
+        raise
+
+
+class _Publisher:
+    held = None
+
+    def publish(self, path, data):
+        old = self.held
+        self.held = _write_status(path, data)
+        if old is not None:
+            old.close()
+
+    def close(self):
+        if self.held is not None:
+            self.held.close()
 
 
 def _read_slot_credential(scopes, credential):
@@ -458,7 +473,7 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
         if scopes and scopes[0].board_wide:
             for row in rows:
                 row["scope"] = "board"
-        _write_status(path, {
+        publisher.publish(path, {
             "pid": os.getpid(), "manifest": manifest, "commit": read_build(),
             "enrolled": len(rows), "active": sum(row["status"] not in _NON_RUNNING for row in rows),
             "scopes": rows,
@@ -467,44 +482,45 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             **({"scheduler_counts": counts.snapshot()} if counts else {}),
         })
 
-    snapshot()
-    workers = len(scopes) + int(stats is not None) + int(scheduled_work is not None)
-    with ThreadPoolExecutor(max_workers=workers) as pool, ExitStack() as cleanup:
-        cleanup.callback(stop.set)
-        if scheduled_work:
-            pool.submit(scheduled_work.run, stop)
-        # Every scope uses this service's Raft context. Verify it once while
-        # keeping recipient resolution, grant checks and Idle polling per scope.
-        identity_verified = False
-        while scopes or stats:
-            try:
-                _verify_raft_server(server, slug)
-                identity_verified = True
-                break
-            except (OSError, SubprocessError, ValueError, KeyError, TypeError) as error:
-                reason = "raft_identity_timeout" if isinstance(error, TimeoutExpired) else "raft_identity_check_failed"
-                for scope in scopes:
-                    report(scope, "failed", reason=reason)
-                if stats:
-                    report_stats({"status": "identity_failed"})
-                snapshot()
-                if not planned or stop.wait(30):
+    with closing(_Publisher()) as publisher:
+        snapshot()
+        workers = len(scopes) + int(stats is not None) + int(scheduled_work is not None)
+        with ThreadPoolExecutor(max_workers=workers) as pool, ExitStack() as cleanup:
+            cleanup.callback(stop.set)
+            if scheduled_work:
+                pool.submit(scheduled_work.run, stop)
+            # Every scope uses this service's Raft context. Verify it once while
+            # keeping recipient resolution, grant checks and Idle polling per scope.
+            identity_verified = False
+            while scopes or stats:
+                try:
+                    _verify_raft_server(server, slug)
+                    identity_verified = True
                     break
-        if identity_verified:
-            # A lone scope costs less to poll directly. Keep diagnostic timing
-            # comparable with the full legacy poll.
-            schedule = SenderSchedule(_POLL_SECONDS, counts=counts) if shared else None
-            for scope in scopes:
-                pool.submit(_run_scope, ledger, server, slug, scope, stop,
-                            lambda status, scope=scope, **details: report(scope, status, **details),
-                            transport, slot_secret, read_build,
-                            PollTiming() if scope is timed_scope else None,
-                            legacy_private_stalled=timed_scope is not None,
-                            schedule=schedule if scope.board_wide else None, scheduled_work=scheduled_work)
-            if stats:
-                pool.submit(stats, ledger, server, stop, report_stats)
-        while not stop.wait(1):
-            snapshot()
+                except (OSError, SubprocessError, ValueError, KeyError, TypeError) as error:
+                    reason = "raft_identity_timeout" if isinstance(error, TimeoutExpired) else "raft_identity_check_failed"
+                    for scope in scopes:
+                        report(scope, "failed", reason=reason)
+                    if stats:
+                        report_stats({"status": "identity_failed"})
+                    snapshot()
+                    if not planned or stop.wait(30):
+                        break
+            if identity_verified:
+                # A lone scope costs less to poll directly. Keep diagnostic timing
+                # comparable with the full legacy poll.
+                schedule = SenderSchedule(_POLL_SECONDS, counts=counts) if shared else None
+                for scope in scopes:
+                    pool.submit(_run_scope, ledger, server, slug, scope, stop,
+                                lambda status, scope=scope, **details: report(scope, status, **details),
+                                transport, slot_secret, read_build,
+                                PollTiming() if scope is timed_scope else None,
+                                legacy_private_stalled=timed_scope is not None,
+                                schedule=schedule if scope.board_wide else None, scheduled_work=scheduled_work)
+                if stats:
+                    pool.submit(stats, ledger, server, stop, report_stats)
+            while not stop.wait(1):
+                snapshot()
     path.unlink(missing_ok=True)
 
 

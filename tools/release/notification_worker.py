@@ -131,16 +131,28 @@ def exec_notification_worker(config, layout, scope_config, status, *, worker_pin
         exec_worker(python, [*command, "--slot-credential", client, str(fd)])
 
 
-def _private_json(path, *, expected_sha256=None):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def _private_json(path, *, expected_sha256=None, verify_file=None, verify_snapshot=None):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        # Only the first candidate snapshot can still be unpublished.
+        # All reads and verification after a successful open remain strict.
+        if verify_snapshot is not None and path.parent.is_dir():
+            return False
+        raise
     with os.fdopen(fd, "rb") as source:
         info = os.fstat(source.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError("Use an operator-owned private notification file.")
         raw = source.read()
+        if verify_file is not None:
+            verify_file(info)
         if expected_sha256 is not None and sha256(raw).hexdigest() != expected_sha256:
             raise ValueError("The private notification file changed.")
-        return json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"))
+        if verify_snapshot:
+            return verify_snapshot(info, data)
+        return data
 
 
 def _roster(scopes, *, board_wide=False):
@@ -150,9 +162,10 @@ def _roster(scopes, *, board_wide=False):
     return identities
 
 
-def _matches(path, expected, pid, enrollment, *, board_wide=False, schedule=()):
+def _matches(path, expected, pid, enrollment, *, board_wide=False, schedule=(), data=None):
     try:
-        data = _private_json(path)
+        if data is None:
+            data = _private_json(path)
         scopes = data["scopes"]
         if (data["manifest"] != expected or data["pid"] != pid or not schedule_matches(data, schedule)
                 or data["enrolled"] != len(enrollment) or _roster(scopes, board_wide=board_wide) != enrollment
@@ -165,7 +178,7 @@ def _matches(path, expected, pid, enrollment, *, board_wide=False, schedule=()):
 
 
 def checked_worker(healthy, unit, status, scope_config, restart, *, schedule=(), run=subprocess.run,
-                   pause=time.sleep):
+                   pause=time.sleep, candidate_check=None):
     path = Path(status)
     scope_config = Path(scope_config)
     if not path.is_absolute() or not scope_config.is_absolute():
@@ -180,8 +193,12 @@ def checked_worker(healthy, unit, status, scope_config, restart, *, schedule=(),
         result = run(["systemctl", "--user", "show", "--value", "--property=MainPID", unit],
                      capture_output=True, text=True, check=True, timeout=5)
         pid = int(result.stdout.strip())
-        return pid > 0 and _matches(path, expected, pid, enrollment, board_wide=board_wide,
-                                    schedule=schedule)
+        def matches(data=None):
+            return _matches(path, expected, pid, enrollment, board_wide=board_wide,
+                            schedule=schedule, data=data)
+        if pid <= 0:
+            return False
+        return matches() if candidate_check is None else candidate_check(expected, pid, matches)
 
     def checked(expected):
         if not healthy(expected):
