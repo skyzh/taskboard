@@ -14,18 +14,6 @@ import tasks_wake_members as wake_members
 from tasks_wake_subscriptions import MANAGED_READY_PROJECTS, subscriptions
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS watcher_health (
-    project TEXT NOT NULL REFERENCES projects (prefix),
-    owner TEXT NOT NULL REFERENCES board_principals (ledger_key),
-    revision TEXT,
-    state TEXT NOT NULL CHECK (state IN ('running', 'exited')),
-    stalled INTEGER NOT NULL CHECK (stalled IN (0, 1)),
-    goals INTEGER NOT NULL CHECK (goals IN (0, 1)),
-    reported_at TEXT NOT NULL,
-    PRIMARY KEY (project, owner)
-)
-"""
 FRESHNESS = timedelta(minutes=25)
 
 

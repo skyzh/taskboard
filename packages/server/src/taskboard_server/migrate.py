@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_wake_receipts, notification_preferences, rollout_storage, ticket_receipts, worker_runs
+from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_wake_receipts, notification_preferences, rollout_storage, ticket_receipts, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -219,7 +219,7 @@ def postgres_engine(dsn):
 
 
 def enable_sqlite_wal(connection):
-    # WAL persists outside the transaction. Inspect existing offer and cue storage before
+    # WAL persists outside the transaction. Inspect local history before
     # changing a closed ledger, then validate again under BEGIN IMMEDIATE.
     if connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
         return
@@ -231,8 +231,9 @@ def enable_sqlite_wal(connection):
             # first missing prerequisite, including incomplete legacy seeds.
             return
         goal_idle_offers.layout(connection, upgrade=True, seed=seed)
-        if set(cue_storage.TABLES) <= tables:
+        if "watcher_health" in tables and set(cue_storage.TABLES) <= tables:
             cue_storage.validate(connection)
+            watcher_health.present(connection)
         else:
             # A supported predecessor needs WAL on its first successful start.
             # Establish absence before the persistent change, then recheck under lock.
@@ -240,6 +241,7 @@ def enable_sqlite_wal(connection):
                 rollout_storage.require(connection)
             _, recorded = migration_receipt(connection)
             missing_cues(connection, recorded, upgrade=True, seed=seed)
+            missing_watcher_health(connection, recorded, upgrade=True, seed=seed)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
 
 
@@ -962,6 +964,21 @@ def missing_cues(connection, recorded, *, upgrade, seed=False):
     return missing
 
 
+def missing_watcher_health(connection, recorded, *, upgrade, seed=False):
+    if watcher_health.present(connection):
+        return False
+    if not seed:
+        # Both the last pre-health release and the first writer recorded 0004.
+        earlier = (PROFILE_BASELINE, PROFILE_SHORT_ROLE, RECURRING_REVIEW_TICKETS)
+        if (recorded not in (None, *earlier) or recognized_revision(connection) not in earlier
+                or inspect(connection).has_index("events", "events_task_current")
+                or inspect(connection).has_table("cue_pauses")):
+            raise ValueError("Missing watcher_health. Cannot prove pre-0004 history. Restore a verified backup.")
+    if not upgrade:
+        raise ValueError("Missing watcher_health. Run a schema upgrade.")
+    return True
+
+
 def revision_report(connection, *, upgrade_preflight=False):
     browser_push.layout(connection.connection.driver_connection)
     attachment_storage.check(connection.connection.driver_connection)
@@ -974,6 +991,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
     goal_idle_offers.layout(connection, upgrade=upgrade_preflight)
     missing_cues(connection, recorded, upgrade=upgrade_preflight)
+    missing_watcher_health(connection, recorded, upgrade=upgrade_preflight)
     return config, schema_report(connection, config, recorded)
 
 
@@ -1019,6 +1037,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         cli_seed = (standalone and prepare is not None and not inspect(connection).has_table("task_goals"))
         offer_width = goal_idle_offers.layout(connection, upgrade=apply, seed=new or cli_seed)
         cues = missing_cues(connection, current, upgrade=apply, seed=new or cli_seed)
+        install_health = missing_watcher_health(connection, current, upgrade=apply, seed=new or cli_seed)
         bootstrap_writer(connection, initialize=prepare is not None)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
@@ -1078,6 +1097,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         goal_wake_receipts.install(connection, wake_width)
         goal_idle_offers.install(connection, offer_width)
         cue_storage.install(connection, cues)
+        if install_health:
+            watcher_health.install(connection)
         if push_enabled:
             browser_push.install(connection.connection.driver_connection, push_width)
         if attachments and not has_attachments:
