@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20, 00:00–06:00 UTC · Goal delivery history.** [Check goal wake receipts](operators/DATABASE-MIGRATIONS.md#preserve-goal-wake-receipts) before upgrade or import. Migration can restore a missing index. A missing table at revision 0005 needs a verified backup or a separate provenance review.
+
 - **December 20, 00:00–06:00 UTC · Browser push storage.** [Check retained browser push storage](operators/DATABASE-MIGRATIONS.md#preserve-browser-push-storage) before upgrading, even if notifications are off. Restore damaged storage from a verified backup. SQLite snapshot import still refuses browser push tables, including empty ones.
 
 - **December 20, 00:00–06:00 UTC · Ticket search.** PostgreSQL ticket lists now fetch sparse text matches from one ordered cursor per request. Check the next page for a rare title after upgrading. Existing filters and page cursors still apply.

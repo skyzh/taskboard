@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import attachment_storage, browser_push, checklist, notification_preferences, rollout_storage, ticket_receipts, worker_runs
+from taskboard_server.migrations import attachment_storage, browser_push, checklist, goal_wake_receipts, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -904,6 +904,22 @@ def schema_report(connection, config, recorded):
     }
 
 
+def goal_receipt_layout(connection, recorded, *, upgrade, seed=False):
+    storage = goal_wake_receipts
+    width = (storage.sqlite_layout(connection) if connection.dialect.name == "sqlite"
+             else storage.postgres_layout(connection))
+    if width == 0 and not seed:
+        # Both sides of the first receipt release used 0005 with otherwise identical catalogs.
+        earlier = THROUGH_WATCHED_FYI[1:-1]
+        if (recorded not in (None, *earlier) or recognized_revision(connection) not in earlier
+                or inspect(connection).has_index("events", "events_task_current")):
+            raise ValueError("Missing goal_wake_receipts. Cannot establish pre-receipt provenance. "
+                             "Restore a verified backup before migration or import.")
+    if width < 2 and not upgrade:
+        raise ValueError("Incomplete goal_wake_receipts storage. Run a schema upgrade.")
+    return width
+
+
 def revision_report(connection, *, upgrade_preflight=False):
     browser_push.layout(connection.connection.driver_connection)
     attachment_storage.check(connection.connection.driver_connection)
@@ -913,6 +929,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     notification_preferences.require(connection)
     rollout_storage.require(connection)
     config, recorded = migration_receipt(connection)
+    goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
     return config, schema_report(connection, config, recorded)
 
 
@@ -934,7 +951,6 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                       and rollout_storage.standalone_cli(connection))
         if not new and not standalone:
             rollout_storage.require(connection)
-        bootstrap_writer(connection, initialize=prepare is not None)
         legacy = current not in WAIT_LINK_REVISIONS
         fresh = current is None and prepare is not None and initial_queue(connection)
         if legacy and not fresh and (current or apply):
@@ -951,6 +967,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             require_queue_uniqueness(connection)
             if not has_index and apply and not explicit_upgrade:
                 require_merge_queue_index(connection)
+        wake_width = goal_receipt_layout(connection, current, upgrade=apply, seed=new or standalone)
+        bootstrap_writer(connection, initialize=prepare is not None)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
         if prepare is not None:
@@ -1006,6 +1024,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         # Rollout checks reference attention_requests from revision 0018.
         if new or standalone:
             rollout_storage.install(connection)
+        goal_wake_receipts.install(connection, wake_width)
         if push_enabled:
             browser_push.install(connection.connection.driver_connection, push_width)
         if attachments and not has_attachments:

@@ -7,30 +7,6 @@ import tasks_ring1 as ring1
 import tasks_storage
 
 
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS goal_wake_receipts (
-        recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
-        occurrence_key TEXT NOT NULL,
-        task_id BIGINT NOT NULL REFERENCES tasks (id),
-        acceptance TEXT NOT NULL CHECK (acceptance IN ('pending', 'accepted', 'unknown', 'unsendable')),
-        attempts INTEGER NOT NULL,
-        first_attempt DOUBLE PRECISION NOT NULL,
-        retry_at DOUBLE PRECISION NOT NULL,
-        renewed INTEGER NOT NULL CHECK (renewed IN (0, 1)),
-        observed_at TEXT NOT NULL,
-        PRIMARY KEY (recipient, occurrence_key)
-    )
-"""
-
-
-def ensure_schema(db):
-    db.execute(SCHEMA)
-    db.execute("""
-        CREATE INDEX IF NOT EXISTS goal_wake_receipts_task_occurrence
-        ON goal_wake_receipts (task_id, occurrence_key)
-    """)
-
-
 def receipt(db, owner, occurrence_key):
     return db.execute(
         "SELECT * FROM goal_wake_receipts WHERE recipient = ? AND occurrence_key = ?",
