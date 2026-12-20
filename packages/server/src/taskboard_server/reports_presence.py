@@ -18,8 +18,6 @@ SCHEMA = (
         expires_at BIGINT NOT NULL,
         PRIMARY KEY (viewer, view_id)
     )""",
-    "CREATE INDEX IF NOT EXISTS reports_presence_expiry ON reports_presence (expires_at)",
-    "CREATE INDEX IF NOT EXISTS reports_presence_project ON reports_presence (project, expires_at, viewer)",
 )
 
 

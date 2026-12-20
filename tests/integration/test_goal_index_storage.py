@@ -23,7 +23,11 @@ ALIAS = "task_project_aliases_task"
 FIFO = "project_resource_queue_fifo"
 GOAL_WATCH = "goal_watches_watcher"
 PROVIDER = "provider_collection_active"
-INDEXES = (PROVIDER, GOAL_WATCH, PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE, ALIAS, FIFO)
+EXPIRY = "reports_presence_expiry"
+SCOPE = "reports_presence_project"
+INDEXES = (
+    EXPIRY, SCOPE, PROVIDER, GOAL_WATCH, PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE, ALIAS, FIFO,
+)
 
 
 class GoalIndexTest(fixture.BackendTestCase):
@@ -110,6 +114,16 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_provider_index_is_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((PROVIDER,), "(project, provider, state, deadline)")
 
+    def test_presence_indexes_are_preserved_or_installed_only_on_upgrade(self):
+        self.check_upgrade((EXPIRY,), "(expires_at)")
+        self.check_upgrade((SCOPE,), "(project, expires_at, viewer)")
+
+    def test_presence_indexes_allow_same_second_viewers_and_tabs(self):
+        self.change(f"DROP INDEX {SCOPE}")
+        self.check_unique_conflict(EXPIRY, "reports_presence (expires_at)")
+        self.change(f"DROP INDEX {EXPIRY}", f"CREATE INDEX {SCOPE} ON reports_presence (project, expires_at, viewer)")
+        self.check_unique_conflict(SCOPE, "reports_presence (project, expires_at, viewer)")
+
     def check_upgrade(self, names, keys):
         expected = self.definitions()
         for name in names:
@@ -153,6 +167,8 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_conflicts_stop_before_writer_wal_or_destination(self):
         self.change(*(f"DROP INDEX {name}" for name in INDEXES))
         for name, definition in (
+            (EXPIRY, "reports_presence (expires_at DESC)"),
+            (SCOPE, "reports_presence (project, viewer, expires_at)"),
             (PROVIDER, "provider_collection_attempts (provider, project, state, deadline)"),
             (PROVIDER, "provider_collection_cursors (project, provider)"),
             (GOAL_WATCH, "goal_watches (task_id, watcher)"),
