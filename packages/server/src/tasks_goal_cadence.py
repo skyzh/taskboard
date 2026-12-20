@@ -190,7 +190,9 @@ def apply_move(db, number, schedule, now, *, moves=None):
         else:
             key = intervals.occurrence_key(projects.for_task(db, number), target)
             consumed = False
-        schedule["next_at"] = move["following"] if consumed or occurrence_receipt(db, number, key) else move["target"]
+        if not consumed:
+            consumed = occurrence_receipt(db, number, key, summary=moves is not None) is not None
+        schedule["next_at"] = move["following"] if consumed else move["target"]
     return schedule
 
 
@@ -323,9 +325,10 @@ def schedules(db, owner, project, now):
     return result
 
 
-def occurrence_receipt(db, number, occurrence_key):
+def occurrence_receipt(db, number, occurrence_key, *, summary=False):
+    source = tasks_storage.moved_review_source(db) if summary else "events"
     return db.execute(
-        """SELECT id, at, context FROM events WHERE task_id = ? AND action = 'log'
+        f"""SELECT id, at, context FROM {source} WHERE task_id = ? AND action = 'log'
            AND json_extract(context, '$.goal_occurrence') = ?
            ORDER BY id LIMIT 1""",
         (number, occurrence_key),

@@ -40,6 +40,41 @@ class GoalOwnerTransferTest(BackendTestCase):
             at=TRANSFERRED,
         )
 
+    def test_moved_summary_uses_first_exact_receipt_across_owners(self):
+        ticket = self.fixture.action(self.owner, "save-goal", {
+            "kind": "standing", "summary": "Keep receipts after reassignment",
+        })["ticket"]
+        target, following = "2030-04-02T02:00:00Z", "2030-04-02T17:00:00Z"
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+            number = projects.resolve(db, ticket)
+            moves = {f"legacy:{number}": {"target": target, "following": following}}
+
+            def due(kind, at):
+                schedule = {"state": "active", "cadence": kind, "next_at": "unchanged"}
+                cadence.apply_move(db, number, schedule, utc(at), moves=moves)
+                return schedule["next_at"]
+
+            def log(actor, key):
+                return db.execute(
+                    """INSERT INTO events (task_id, action, actor, at, state, note, links, context)
+                       VALUES (?, 'log', ?, ?, 'ready', 'Reviewed', '[]', ?) RETURNING id""",
+                    (number, actor, FIRST, json.dumps({"goal_occurrence": key})),
+                ).fetchone()["id"]
+
+            key = f"review:{ticket}:2030-04-01"
+            log(self.owner_id, key + "0")
+            self.assertEqual(due("daily", target), target)
+            self.assertEqual(due("daily", "2030-04-02T07:00:00Z"), following)
+            first = log(self.owner_id, key)
+            self.transfer(db, outcomes.read_for_ticket(db, number, self.owner_id))
+            log(self.peer_id, key)
+            self.assertEqual(cadence.occurrence_receipt(db, number, key, summary=True)["id"], first)
+            self.assertEqual(due("daily", target), following)
+            self.assertEqual(due("interval", target), target)
+            log(self.peer_id, f"review:{ticket}:{target}")
+            self.assertEqual(due("interval", target), following)
+            self.assertEqual(due("interval", following), "unchanged")
+
     def test_legacy_transfer_keeps_linked_work_review_assessment_and_saved_occurrence(self):
         self.fixture.action(self.owner, "create-task", {"title": "Linked effort", "step": "Check the result."})
         with patch.object(outcomes, "materialize_created_goal"):

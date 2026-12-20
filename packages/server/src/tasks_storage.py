@@ -325,6 +325,12 @@ def greatest(db):
     return "GREATEST" if isinstance(db, Postgres) else "MAX"
 
 
+def moved_review_source(db):
+    # On migrated boards, scan just this ticket's occurrence entries. The actor
+    # column precedes the key, but a previous owner may have completed the slot.
+    return "events" if isinstance(db, Postgres) else "events INDEXED BY events_goal_occurrence"
+
+
 def review_ownership_source(db):
     # Only the two inventory queries run after revision 0011 and need this hint.
     source = "events AS ownership"
