@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 20, 06:00–12:00 UTC · Deployment checks.** Portable CI now runs the [deployment grant tests](../../tools/release/test_deployment_grant.py) with disposable inputs. No live deployment is required.
 
+- **December 20, 06:00–12:00 UTC · Review clock handoffs.** [Preserve the original handoff receipt and event](operators/DATABASE-MIGRATIONS.md#preserve-review-clock-handoffs) during upgrade and import so a superseded recurring review stays paused.
+
 - **December 20, 06:00–12:00 UTC · Goal review times.** [Check saved review times](operators/DATABASE-MIGRATIONS.md#preserve-goal-review-times) before upgrade or import. Restore damaged history from a verified backup to avoid losing daily reminders.
 
 - **December 20, 06:00–12:00 UTC · Reports Summary.** SQLite skips completed tasks without worker runs when calculating active owner totals. Completed tasks with worker runs still contribute reports and launch counts. PostgreSQL keeps its existing query.

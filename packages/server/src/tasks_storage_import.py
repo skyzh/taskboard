@@ -10,7 +10,7 @@ from taskboard_server import external_agents, github_wait_watcher, goal_work, pe
 from taskboard_server.migrate import (
     REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
-    goal_receipt_layout, missing_cues, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
+    goal_receipt_layout, missing_cues, missing_handoffs, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
 from taskboard_server.migrations import attachment_storage, checklist, decision_reminders, goal_idle_offers, goal_review_times, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
@@ -127,6 +127,7 @@ def import_snapshot(path, dsn):
         goal_idle_offers.layout(connection, upgrade=True)
         missing_cues(connection, receipt[0] if receipt else None, upgrade=True)
         goal_review_times.missing(connection)
+        missing_handoffs(connection, receipt[0] if receipt else None, upgrade=True)
         if receipt and receipt[0] in (RELEASE_WATCHES, *REFERENCE_REVISIONS) and "github_release_watches" not in tables:
             raise ValueError("Missing github_release_watches. Restore a verified backup before import.")
         if receipt and receipt[0] in SOURCE_AND_LINK_REVISIONS:

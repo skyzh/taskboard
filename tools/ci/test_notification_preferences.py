@@ -323,6 +323,32 @@ class StorageReplayTest(unittest.TestCase):
             lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
         )
 
+    def test_handoff_import_retries_and_preserves_exact_signed_replay(self):
+        from test_review_clock_storage import transfer
+
+        request, receipt = transfer(self.board, self.board.app(portal_reader=True))
+        path = self.board.scratch / "handoff.sqlite"
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(path)) as dest:
+            source.backup(dest)
+        before = path.read_bytes()
+        dsn = self.postgres_fixture()
+
+        def interrupt(source, destination, table):
+            count = copy_table(source, destination, table)
+            if table == "review_clock_handoffs":
+                raise RuntimeError("after handoff")
+            return count
+
+        with patch("tasks_storage_import.copy_table", interrupt), self.assertRaisesRegex(RuntimeError, "after handoff"):
+            import_snapshot(path, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM pg_tables WHERE schemaname=current_schema()").fetchone()[0], 0)
+        self.assertEqual(import_snapshot(path, dsn)["review_clock_handoffs"], 1)
+        self.assertTrue(path.read_bytes() == before)
+        owner, _ = self.board.login(self.postgres_app(dsn), "Avery")
+        self.assertEqual(self.board.action(owner, "handoff-review-clock", request), receipt)
+        self.board.action(owner, "handoff-review-clock", dict(request, digest="0" * 64), status=409)
+
     def test_postgres_review_clock_handoffs(self):
         for reusable in (False, True):
             with self.subTest(reusable=reusable):

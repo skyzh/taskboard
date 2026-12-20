@@ -322,7 +322,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     with startup_phase(timing, "goal_migration"):
         goals.migrate_goal_tickets(db)
     goal_outcomes.ensure_schema(db)
-    db.execute(review_clock_handoff.SCHEMA)
     db.execute(goal_review_receipts.SCHEMA)
     runtime_observations.ensure_schema(db)
     db.execute(profiles.IMPORT_SCHEMA)
@@ -424,7 +423,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         goals.ensure_extended_schema(db)
         goals.migrate_goal_tickets(db)
         goal_outcomes.ensure_schema(db)
-        db.execute(review_clock_handoff.SCHEMA)
         db.execute(goal_review_receipts.SCHEMA)
         goal_review_receipts.upgrade(db)
         runtime_observations.ensure_schema(db)
