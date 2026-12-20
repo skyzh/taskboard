@@ -32,8 +32,6 @@ SCHEMA = (
         attachment_id TEXT NOT NULL,
         UNIQUE (publication_id, attachment_id)
     )""",
-    """CREATE INDEX IF NOT EXISTS knowledge_publication_order
-        ON knowledge_publications (active, published_at, public_id)""",
 )
 
 OPAQUE_ID = re.compile(r"[0-9a-f]{32}")
