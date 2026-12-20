@@ -188,13 +188,19 @@ WORKERS = """
     from tasks_revision_socket import serve_revision_socket
     from types import SimpleNamespace
 
+    def publish_pid(name, pid):
+        # Readers treat existence as readiness. Publish only a complete PID.
+        pending = root / (name + ".tmp")
+        pending.write_text(str(pid))
+        pending.replace(root / name)
+
     def run_child(worker):
         if worker.age == 1:
             assert probe.timer is not None
             os.kill(os.getpid(), signal.SIGSTOP)
         else:
             assert probe.timer is None
-            (root / "replacement").write_text(str(os.getpid()))
+            publish_pid("replacement", os.getpid())
             time.sleep(8)
 
     def run_master(application):
@@ -212,7 +218,7 @@ WORKERS = """
             pid, status = os.waitpid(first, os.WUNTRACED)
             if case != "early":
                 assert os.WIFSTOPPED(status)
-                (root / "armed").write_text(str(pid))
+                publish_pid("armed", pid)
                 limit = time.monotonic() + 6
                 while True:
                     if (root / "test-kernel/expired").exists() or (root / "cancel").exists():
@@ -227,7 +233,7 @@ WORKERS = """
             else:
                 assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
             child = None
-            (root / "reaped").write_text(str(first))
+            publish_pid("reaped", first)
             arbiter.WORKERS.pop(first).tmp.close()
             child = arbiter.spawn_worker()
             limit = time.monotonic() + 6
