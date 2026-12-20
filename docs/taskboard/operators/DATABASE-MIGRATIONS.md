@@ -23,6 +23,22 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve browser push storage
+
+Enabled initialization installs subscriptions, the recipient index and delivery
+receipts together. An enabled upgrade adds missing detail consent and category
+preference columns to supported older layouts. Existing enrollments and receipts
+stay in place. Turning push off leaves retained storage unchanged.
+
+Run the upgrade preflight before upgrading and the schema check afterward.
+If a table, receipt key, cascade or recipient index is missing or incompatible,
+restore a verified backup. Recreating empty receipts can cause duplicate alerts.
+
+SQLite snapshot import refuses a snapshot containing either browser push table,
+even when empty. That check happens before connecting to PostgreSQL. Disabling
+notifications does not make device state portable. Keep the original ledger
+intact and plan the transition with its operator.
+
 ## Preserve ticket attachments
 
 The migration transaction creates both attachment tables when uploads are enabled

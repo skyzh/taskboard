@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20, 00:00–06:00 UTC · Browser push storage.** [Check retained browser push storage](operators/DATABASE-MIGRATIONS.md#preserve-browser-push-storage) before upgrading, even if notifications are off. Restore damaged storage from a verified backup. SQLite snapshot import still refuses browser push tables, including empty ones.
+
 - **December 20, 00:00–06:00 UTC · Ticket search.** PostgreSQL ticket lists now fetch sparse text matches from one ordered cursor per request. Check the next page for a rare title after upgrading. Existing filters and page cursors still apply.
 
 - **December 20, 00:00–06:00 UTC · Knowledge revisions.** After upgrading the server, maintainers can [retry a reconciliation](SHARED-BOARD.md#organize-and-maintain-knowledge) that stopped on a confirmed long proposal. Check the applied entries and their source links. No client or settings changes are required.

@@ -22,29 +22,8 @@ import tasks_watch_delivery as watch_delivery
 import watches
 
 
-SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS browser_push_subscriptions (
-        endpoint TEXT PRIMARY KEY, recipient TEXT NOT NULL, session TEXT NOT NULL UNIQUE,
-        p256dh TEXT NOT NULL, auth TEXT NOT NULL, expires_at BIGINT, enrollment TEXT NOT NULL UNIQUE,
-        detailed_enrollment TEXT, category_preferences TEXT
-    )""",
-    """CREATE INDEX IF NOT EXISTS browser_push_recipient ON browser_push_subscriptions (recipient)""",
-    """CREATE TABLE IF NOT EXISTS browser_push_receipts (
-        endpoint TEXT NOT NULL REFERENCES browser_push_subscriptions(endpoint) ON DELETE CASCADE,
-        kind TEXT NOT NULL, ask_id BIGINT NOT NULL, PRIMARY KEY (endpoint, kind, ask_id)
-    )""",
-)
 DEFAULT_CATEGORIES = {"question": True, "fyi": True, "watched": False}
 PUSH_HOSTS = frozenset({"fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"})
-
-
-def ensure_schema(db):
-    for statement in SCHEMA:
-        db.execute(statement)
-    columns = tasks_storage.table_columns(db, "browser_push_subscriptions")
-    for column in ("detailed_enrollment", "category_preferences"):
-        if column not in columns:
-            db.execute(f"ALTER TABLE browser_push_subscriptions ADD COLUMN {column} TEXT")
 
 
 def decode_key(value, length):
