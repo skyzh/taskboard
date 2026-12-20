@@ -1622,6 +1622,38 @@ class StorageReplayTest(unittest.TestCase):
         due, = action(owner, "my-wake-workers", query_string=args)["items"]
         self.assertEqual((due["id"], due["check_event"], due["check_mode"]), (1, saved["id"], "report"))
 
+    def test_cue_history_survives_import_and_failed_copy_rolls_back(self):
+        client, owner = self.board.login(self.board.app(), "Avery")
+        self.board.action(client, "create-task", dict(title="Cue fixture", step="Review."))
+        snapshot = self.board.scratch / "cues.sqlite"
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db, db:
+            source.backup(db)
+            event = db.execute("SELECT MIN(id) FROM events WHERE task_id=1").fetchone()[0]
+            stamp = "2024-02-29T01:02:03Z"
+            pauses = [(1, "former", "goal", "Expired", stamp), (1, owner, "goal", "Café", stamp),
+                      (1, owner, "stalled", "Waiting", stamp)]
+            acks = [(1, "former", event, stamp), (1, owner, event, stamp)]
+            db.executemany("INSERT INTO cue_pauses VALUES (?,?,?,?,?)", pauses)
+            db.executemany("INSERT INTO stalled_cue_acknowledgments VALUES (?,?,?,?)", acks)
+        before = snapshot.read_bytes()
+        dsn = self.postgres_fixture()
+
+        def interrupt(source, destination, table):
+            count = copy_table(source, destination, table)
+            if table == "stalled_cue_acknowledgments":
+                raise RuntimeError("interrupted")
+            return count
+
+        with patch("tasks_storage_import.copy_table", interrupt), self.assertRaisesRegex(RuntimeError, "interrupted"):
+            import_snapshot(snapshot, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM pg_tables WHERE schemaname=current_schema()").fetchone()[0], 0)
+        import_snapshot(snapshot, dsn)
+        with closing(Postgres(dsn)) as db:
+            for name, expected in (("cue_pauses", pauses), ("stalled_cue_acknowledgments", acks)):
+                self.assertCountEqual([tuple(row) for row in db.execute(f"SELECT * FROM {name}")], expected)
+        self.assertTrue(before == snapshot.read_bytes())
+
     def test_wake_subscriptions_and_idle_offers_survive_sqlite_import(self):
         source_app = self.board.app(portal_reader=True)
         client, owner = self.board.login(source_app, "Avery")

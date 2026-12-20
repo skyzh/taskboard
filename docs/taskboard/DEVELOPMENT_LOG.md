@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20, 00:00–06:00 UTC · Watcher cues.** [Verify pause and acknowledgment history](operators/DATABASE-MIGRATIONS.md#preserve-watcher-cue-history) before setup or import. Keep expired pauses and earlier acknowledgments for the same ticket.
+
 - **December 20, 00:00–06:00 UTC · Idle goal offers.** [Check offer history](operators/DATABASE-MIGRATIONS.md#preserve-idle-goal-offers) before upgrading or importing. Keep offers from previous owners. A missing server table needs a verified backup or provenance review.
 
 - **December 20, 00:00–06:00 UTC · Reports Summary.** SQLite now checks moved Goal reviews through the existing occurrence index. A review completed by a previous owner still counts. No schedule or client changes are needed.

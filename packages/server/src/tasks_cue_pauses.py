@@ -2,28 +2,6 @@
 
 import tasks_projects as projects
 
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS cue_pauses (
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        owner TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('stalled', 'goal')),
-        reason TEXT NOT NULL,
-        until_at TEXT NOT NULL,
-        PRIMARY KEY (task_id, owner, kind)
-    )
-"""
-
-
-ACKNOWLEDGMENTS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS stalled_cue_acknowledgments (
-        task_id INTEGER NOT NULL REFERENCES tasks (id),
-        owner TEXT NOT NULL,
-        source_event_id INTEGER NOT NULL REFERENCES events (id),
-        acknowledged_at TEXT NOT NULL,
-        PRIMARY KEY (task_id, owner)
-    )
-"""
-
 
 def acknowledged(db, owner):
     return db.execute(
