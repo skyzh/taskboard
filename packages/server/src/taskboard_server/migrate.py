@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import checklist, notification_preferences, rollout_storage, ticket_receipts, worker_runs
+from taskboard_server.migrations import attachment_storage, checklist, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -905,6 +905,7 @@ def schema_report(connection, config, recorded):
 
 
 def revision_report(connection, *, upgrade_preflight=False):
+    attachment_storage.check(connection.connection.driver_connection)
     watch_index_missing(connection, allow_missing=upgrade_preflight)
     checklist.layout(connection, allow_legacy=upgrade_preflight)
     worker_runs.layout(connection, allow_legacy=upgrade_preflight)
@@ -915,9 +916,11 @@ def revision_report(connection, *, upgrade_preflight=False):
 
 
 @contextmanager
-def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False):
+def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False,
+              attachments=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
         prepare_connection(connection, timing=timing)
+        has_attachments = attachment_storage.check(connection.connection.driver_connection)
         config, current = migration_receipt(connection)
         install_watch_index = watch_index_missing(connection, allow_missing=explicit_upgrade or current is None)
         initialized = prepare is not None and bootstrap_settings(connection, snapshot_import=snapshot_import)
@@ -1001,6 +1004,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         # Rollout checks reference attention_requests from revision 0018.
         if new or standalone:
             rollout_storage.install(connection)
+        if attachments and not has_attachments:
+            attachment_storage.install(connection.connection.driver_connection)
         yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
@@ -1047,10 +1052,10 @@ def migrate_extension(engine, name, scripts, *, apply=False):
 
 
 def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None, snapshot_import=False,
-                        explicit_upgrade=False):
+                        explicit_upgrade=False, attachments=False):
     try:
         with migration(engine, apply=True, prepare=prepare, timing=timing,
-                       snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade) as (connection, report):
+                       snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade, attachments=attachments) as (connection, report):
             result = finish(connection.connection.driver_connection) if finish is not None else None
             return verify(connection) if verify is not None else result
     except SQLAlchemyError as error:

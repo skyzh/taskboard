@@ -7,26 +7,6 @@ from typing import Protocol
 from uuid import UUID
 
 
-METADATA_SCHEMA = """CREATE TABLE IF NOT EXISTS ticket_attachments (
-    id TEXT PRIMARY KEY,
-    task_id BIGINT NOT NULL REFERENCES tasks (id),
-    upload_id TEXT NOT NULL,
-    filename TEXT NOT NULL,
-    content_type TEXT NOT NULL,
-    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
-    sha256 TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    backend TEXT NOT NULL,
-    UNIQUE (task_id, upload_id)
-)"""
-
-BYTE_SCHEMA = """CREATE TABLE IF NOT EXISTS ticket_attachment_bytes (
-    attachment_id TEXT PRIMARY KEY REFERENCES ticket_attachments (id) ON DELETE CASCADE,
-    contents BYTEA NOT NULL
-)"""
-
-
 class Storage(Protocol):
     """The caller authorizes access and owns the metadata transaction."""
 

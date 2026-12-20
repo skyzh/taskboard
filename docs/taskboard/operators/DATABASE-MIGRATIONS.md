@@ -23,6 +23,19 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve ticket attachments
+
+The migration transaction creates both attachment tables when uploads are enabled
+or a snapshot supplies the pair. New boards with uploads disabled keep neither
+table. Disabling uploads preserves existing data. Validation never installs tables.
+
+Run the schema check before upgrading. If either table is missing from a pair,
+its constraints are incompatible, or a PostgreSQL attachment lacks its contents
+row, stop and restore a verified backup. Creating an empty table cannot recover
+file contents. A zero-byte file still has a contents row. Filesystem attachments
+use a separate private directory. Restore it alongside the ledger and verify
+an authorized download after startup.
+
 ## Preserve notification choices
 
 Startup, schema checks and SQLite snapshot import validate existing notification
