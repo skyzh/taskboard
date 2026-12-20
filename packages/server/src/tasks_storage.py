@@ -2,8 +2,10 @@
 
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime
 import os
+from pathlib import Path
 import re
 import sqlite3
 
@@ -191,6 +193,72 @@ class Postgres:
             if committing and postgres_disconnected(error, self.connection):
                 raise PostgresCommitUnknown from None
             raise
+
+
+@dataclass(frozen=True)
+class ScheduleBoard:
+    """Keep the connection setting out of plan files, status and diagnostics."""
+    plan: Path
+    server: str
+    dsn: str = field(repr=False)
+
+
+def job_ledger(value, plan, server, jobs, *, serving, database, postgres_dsn):
+    if value == "postgres":
+        dsn = os.environ.get("TASKS_POSTGRES_DSN")
+        if set(jobs) != {"schedule"} or not dsn:
+            raise ValueError("Use a schedule-only plan and set TASKS_POSTGRES_DSN.")
+        if serving and (database is not None or postgres_dsn != dsn):
+            raise ValueError("Jobs must use the serving board.")
+        return ScheduleBoard(plan.resolve(strict=True), server, dsn)
+    if not isinstance(value, str) or not Path(value).is_absolute():
+        raise ValueError("Job paths must be absolute.")
+    ledger = Path(value).resolve(strict=True)
+    if not ledger.is_file() or (serving and (
+        postgres_dsn or not database or Path(database).resolve(strict=True) != ledger
+    )):
+        raise ValueError("Use the existing board ledger matching the serving configuration.")
+    return ledger
+
+
+def job_lock_path(ledger, job):
+    anchor = ledger.plan if isinstance(ledger, ScheduleBoard) else ledger
+    return anchor.with_name(anchor.name + f".{job}.lock")
+
+
+def open_job_ledger(ledger, *, write_existing=True):
+    if isinstance(ledger, ScheduleBoard):
+        return Postgres(ledger.dsn)
+    return open_sqlite(ledger, write_existing=write_existing)
+
+
+def check_job_binding(db, server):
+    bindings = dict(db.execute(
+        "SELECT key, value FROM board_settings "
+        "WHERE key IN ('raft_server_id', 'marketplace_server_id', 'oidc_issuer')"
+    ))
+    if bindings != {"raft_server_id": server}:
+        raise ValueError("Jobs require an existing fixed Raft board matching the plan.")
+
+
+def verify_job_ledger(ledger, server):
+    try:
+        with closing(open_job_ledger(ledger, write_existing=False)) as db, read(db):
+            check_job_binding(db, server)
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("Cannot read the board binding.") from None
+
+
+def checklist_columns(db):
+    if isinstance(db, Postgres):
+        return dict(db.execute("""
+            SELECT a.attname, COALESCE(array_position(i.indkey::smallint[], a.attnum) + 1, 0)
+            FROM pg_attribute a LEFT JOIN pg_index i ON i.indrelid = a.attrelid AND i.indisprimary
+            WHERE a.attrelid = to_regclass('task_steps') AND a.attnum > 0 AND NOT a.attisdropped
+        """))
+    return dict(db.execute("SELECT lower(name), pk FROM pragma_table_info('task_steps', 'main')"))
 
 
 def operator_ledger(path, *, write_existing=True):

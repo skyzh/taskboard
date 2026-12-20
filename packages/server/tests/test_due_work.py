@@ -1,13 +1,14 @@
-"""Exercise the bundled scheduler against a disposable signed SQLite board."""
+"""Exercise the bundled scheduler against a disposable signed board."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
 import json
+import os
 from threading import Barrier, Event
-from unittest import TestCase
 from unittest.mock import patch
 
+from tasks_storage import write
 from taskboard_server import job_host
 from taskboard_server.due_work import tick
 from taskboard_server.scheduled_work import ScheduledWork
@@ -19,18 +20,68 @@ DUE = "2030-04-01T17:01:00Z"
 RESTART = "2030-04-01T17:12:00Z"
 
 
-class DueWorkTest(TestCase):
+class DueWorkTest(fixture.BackendTestCase):
     def setUp(self):
-        self.board = fixture.TasksServiceTest()
+        self.board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         self.owner, _ = self.board.login(self.board.app(portal_reader=True), "Avery")
+        self.database = None if self.postgres_dsn else self.board.database
+        self.source = "postgres" if self.postgres_dsn else str(self.database)
+        if self.postgres_dsn:
+            context = patch.dict(os.environ, TASKS_POSTGRES_DSN=self.board.postgres_dsn)
+            context.start()
+            self.addCleanup(context.stop)
+        self.ledger = self.plan()
         with patch("tasks_core.timestamp", return_value=SETUP):
             self.board.action(self.owner, "save-goal", {"kind": "standing", "summary": "Review the sample."})
             self.board.action(self.owner, "save-goal-schedule", {
                 "goal_id": "G-1", "action": "review", "state": "active", "cadence": "interval",
                 "time_zone": "UTC", "cadence_hours": 1, "anchor_at": DUE,
             })
+
+    def plan(self):
+        path = self.board.scratch / "plan"
+        path.write_text(json.dumps(dict(default="watcher", jobs={"schedule": "default"},
+                                        ledger=self.source, server=fixture.SERVER, slug="fixture")))
+        path.chmod(0o600)
+        return job_host.load(path, "watcher").ledger
+
+    def test_server_rejects_different_ledger(self):
+        with self.assertRaisesRegex(ValueError, "serving"):
+            job_host.load(self.board.scratch / "plan", "server", database=self.board.scratch,
+                          raft={"server_id": fixture.SERVER})
+
+    def test_postgres_plan_requires_explicit_schedule_only_target(self):
+        path = self.board.scratch / "plan"
+        data = json.loads(path.read_text())
+        data["ledger"] = "postgres"
+        path.write_text(json.dumps(data))
+        with patch.dict(os.environ, TASKS_POSTGRES_DSN=""):
+            with self.assertRaisesRegex(ValueError, "TASKS_POSTGRES_DSN"):
+                job_host.load(path, "watcher")
+        data.update(jobs={"delivery": "default"}, scope_config="unused")
+        path.write_text(json.dumps(data))
+        with patch.dict(os.environ, TASKS_POSTGRES_DSN="unused"):
+            with self.assertRaisesRegex(ValueError, "schedule-only"):
+                job_host.load(path, "watcher")
+
+    def test_competing_owners_use_one_lock_and_release_it(self):
+        with job_host.ownership(self.ledger):
+            with self.assertRaises(BlockingIOError), job_host.ownership(self.plan()):
+                self.fail("second owner acquired lock")
+        with job_host.ownership(self.plan()):
+            tick(self.ledger, DUE)
+        self.assertEqual(len(self.reviews()), 1)
+
+    def test_incompatible_checklist_blocks_tick(self):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("ALTER TABLE task_steps RENAME TO old_steps")
+            db.execute("CREATE TABLE task_steps(task_id INTEGER, position INTEGER, label TEXT, checked INTEGER, "
+                       "PRIMARY KEY(position, task_id))")
+        with self.assertRaisesRegex(ValueError, "checklist"):
+            tick(self.ledger, DUE)
+        self.assertEqual(self.reviews(), [])
 
     def reviews(self):
         with closing(self.board.connect()) as db:
@@ -46,23 +97,23 @@ class DueWorkTest(TestCase):
             self.board.action(self.owner, "advance-task", {
                 "id": ticket, "transition": "park", "note": "Check at the agreed time.", "defer_until": DUE,
             })
-        tick(self.board.database, SETUP)
-        tick(self.board.database, DUE, deferrals_only=True)
+        tick(self.ledger, SETUP)
+        tick(self.ledger, DUE, deferrals_only=True)
         self.assertEqual(self.reviews(), [])
         with closing(self.board.connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE action = 'unpark'").fetchone()[0], 1)
         with patch("tasks_core.timestamp", return_value=RESTART), patch("tasks_core._collect_operator_stats") as stats:
-            tick(self.board.database, RESTART)
+            tick(self.ledger, RESTART)
             (key, due), = self.reviews()
             self.assertEqual(due, DUE)
-            tick(self.board.database, RESTART)
+            tick(self.ledger, RESTART)
             self.assertEqual(self.reviews(), [(key, DUE)])
             stats.assert_not_called()
 
     def test_service_issues_review_between_half_hour_operator_ticks(self):
         # A downstream timer last ran at 17:00 and will not run until 17:30.
         # Only the service crosses the 17:01 deadline.
-        tick(self.board.database, SETUP)
+        tick(self.ledger, SETUP)
         stop = Event()
 
         def issue(*args, **kwargs):
@@ -72,14 +123,14 @@ class DueWorkTest(TestCase):
                 stop.set()
 
         with patch("tasks_core.timestamp", return_value=DUE):
-            work = ScheduledWork(self.board.database, clock=lambda: datetime.fromisoformat(DUE).timestamp(),
+            work = ScheduledWork(self.ledger, clock=lambda: datetime.fromisoformat(DUE).timestamp(),
                                  issue=issue)
             work.run(stop)
             work.before_delivery()
             (key, due), = self.reviews()
             self.assertEqual(due, DUE)
             self.assertEqual(self.board.action(self.owner, "my-next")["work"]["goal_run"]["key"], key)
-        tick(self.board.database, "2030-04-01T17:30:00Z")
+        tick(self.ledger, "2030-04-01T17:30:00Z")
         self.assertEqual(self.reviews(), [(key, DUE)])
 
     def test_competing_full_ticks_issue_one_review_visible_in_signed_inbox(self):
@@ -87,7 +138,7 @@ class DueWorkTest(TestCase):
 
         def run():
             ready.wait(timeout=5)
-            tick(self.board.database, DUE)
+            tick(self.ledger, DUE)
 
         with patch("tasks_core.timestamp", return_value=DUE):
             with ThreadPoolExecutor(max_workers=2) as workers:
@@ -102,21 +153,21 @@ class DueWorkTest(TestCase):
     def test_failed_full_tick_rolls_back_and_next_tick_catches_up(self):
         with patch("tasks_core.rollouts.sweep", side_effect=RuntimeError("fixture failure")):
             with self.assertRaisesRegex(RuntimeError, "fixture failure"):
-                tick(self.board.database, DUE)
+                tick(self.ledger, DUE)
         self.assertEqual(self.reviews(), [])
-        tick(self.board.database, RESTART)
+        tick(self.ledger, RESTART)
         (_, due), = self.reviews()
         self.assertEqual(due, DUE)
 
     def test_host_switch_preserves_one_signed_review_and_skips_raft_for_schedule(self):
         server = fixture.SERVER
         path = self.board.scratch / "plan"
-        ledger = self.board.database
         for owner, at in (("watcher", SETUP), ("server", DUE), ("watcher", RESTART)):
             path.write_text(json.dumps(dict(default=owner, jobs={"schedule": "default"},
-                                            ledger=str(ledger), server=server, slug="fixture")))
+                                            ledger=self.source, server=server, slug="fixture")))
             path.chmod(0o600)
-            host = job_host.load(str(path), owner, database=ledger, raft={"server_id": server})
+            host = job_host.load(str(path), owner, database=self.database,
+                                 postgres_dsn=self.board.postgres_dsn, raft={"server_id": server})
 
             def issue(*args, **kwargs):
                 try:
@@ -124,7 +175,7 @@ class DueWorkTest(TestCase):
                 finally:
                     host.stop.set()
 
-            work = ScheduledWork(ledger, clock=lambda: datetime.fromisoformat(at).timestamp(), issue=issue)
+            work = ScheduledWork(host.ledger, clock=lambda: datetime.fromisoformat(at).timestamp(), issue=issue)
             with (patch("tasks_core.timestamp", return_value=at),
                   patch.object(job_host, "ScheduledWork", return_value=work),
                   patch.object(job_host.service, "_verify_raft_server") as verify):
@@ -142,12 +193,15 @@ class DueWorkTest(TestCase):
               patch.object(job_host.service, "_verify_raft_server") as verify):
             for server in ("00000000-0000-4000-8000-000000000001", fixture.SERVER):
                 if server == fixture.SERVER:
-                    with closing(self.board.connect()) as db, db:
+                    with closing(self.board.connect()) as db, write(db):
                         db.execute("DELETE FROM board_settings WHERE key = 'raft_server_id'")
                 path.write_text(json.dumps(dict(default="watcher", jobs={"schedule": "default"},
-                                                ledger=str(self.board.database), server=server, slug="fixture")))
+                                                ledger=self.source, server=server, slug="fixture")))
                 path.chmod(0o600)
                 with self.assertRaisesRegex(ValueError, "fixed Raft board"):
                     job_host.load(path, "watcher")
+                if self.postgres_dsn and server == fixture.SERVER:
+                    with self.assertRaisesRegex(ValueError, "fixed Raft board"):
+                        tick(self.ledger, DUE)
                 self.assertEqual(self.reviews(), [])
                 verify.assert_not_called()
