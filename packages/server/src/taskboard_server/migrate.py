@@ -223,6 +223,7 @@ def enable_sqlite_wal(connection):
     # changing a closed ledger, then validate again under BEGIN IMMEDIATE.
     if connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
         return
+    missing_goal_indexes(connection, allow_missing=True)
     tables = set(inspect(connection).get_table_names())
     if tables and not checklist.pre_priority(connection):
         seed = "task_goals" not in tables and rollout_storage.standalone_cli(connection)
@@ -580,6 +581,44 @@ def install_retirements(connection):
         connection.exec_driver_sql(RETIREMENT_SCHEMA[0])
     connection.exec_driver_sql(RETIREMENT_SCHEMA[1])
     require_retirements(connection)
+
+
+GOAL_INDEXES = (
+    ("goal_outcomes_project", "goal_outcomes", "(project, goal_id)", ""),
+    ("goal_outcome_runs_completion", "goal_outcome_runs", "(completed_event_id)", "completed_event_id IS NOT NULL"),
+)
+
+
+def missing_goal_indexes(connection, *, allow_missing=False):
+    """Only an unused name is repairable. Never replace a conflicting object."""
+    sqlite = connection.dialect.name == "sqlite"
+    missing = []
+    for name, table, keys, predicate in GOAL_INDEXES:
+        statement = f"CREATE INDEX {name} ON {table} {keys}"
+        if predicate:
+            statement += f" WHERE {predicate}"
+        actual = index_definition(connection, table, name)
+        if actual is None:
+            lookup = ("SELECT name FROM main.sqlite_schema WHERE name = :name COLLATE NOCASE"
+                      if sqlite else "SELECT to_regclass(:name)")
+            if connection.execute(text(lookup), {"name": name}).scalar() is None:
+                if not allow_missing:
+                    raise ValueError(f"Missing {name}. Run a schema upgrade.")
+                missing.append(statement)
+                continue
+        elif sqlite:
+            # The released completion index includes a line break before WHERE.
+            if checklist.tokens(actual.lower()) == checklist.tokens(statement.lower()):
+                continue
+        elif actual == f"btree {keys}" + (f" WHERE ({predicate})" if predicate else ""):
+            continue
+        raise ValueError(f"Conflicting {name}. Check its definition before upgrading.")
+    return missing
+
+
+def install_goal_indexes(connection, statements):
+    for statement in statements:
+        connection.exec_driver_sql(statement)
 
 
 WATCH_INDEX = "CREATE INDEX task_watches_watcher ON task_watches (watcher, task_id)"
@@ -1041,6 +1080,7 @@ def missing_interval_history(connection, recorded, *, upgrade, seed=False):
 def revision_report(connection, *, upgrade_preflight=False):
     browser_push.layout(connection.connection.driver_connection)
     attachment_storage.check(connection.connection.driver_connection)
+    missing_goal_indexes(connection, allow_missing=upgrade_preflight)
     watch_index_missing(connection, allow_missing=upgrade_preflight)
     checklist.layout(connection, allow_legacy=upgrade_preflight)
     worker_runs.layout(connection, allow_legacy=upgrade_preflight)
@@ -1068,6 +1108,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         push_width = browser_push.layout(connection.connection.driver_connection)
         has_attachments = attachment_storage.check(connection.connection.driver_connection)
         config, current = migration_receipt(connection)
+        goal_indexes = missing_goal_indexes(connection, allow_missing=apply)
         install_watch_index = watch_index_missing(connection, allow_missing=explicit_upgrade or current is None)
         initialized = prepare is not None and bootstrap_settings(connection, snapshot_import=snapshot_import)
         new = current is None and prepare is not None and (initialized or checklist.pre_priority(connection))
@@ -1122,6 +1163,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             interval_history.install(connection)
         if apply and install_review_imports:
             review_imports.install(connection)
+        if apply and goal_indexes:
+            install_goal_indexes(connection, goal_indexes)
         if apply and install_watch_index:
             connection.exec_driver_sql(WATCH_INDEX)
         if apply and width != 12:

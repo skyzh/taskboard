@@ -60,7 +60,6 @@ SCHEMA = (
         CHECK ((cadence = 'daily' AND local_time IS NOT NULL AND cadence_hours IS NULL AND anchor_at IS NULL)
             OR (cadence = 'interval' AND local_time IS NULL AND cadence_hours > 0 AND anchor_at IS NOT NULL))
     )""",
-    "CREATE INDEX IF NOT EXISTS goal_outcomes_project ON goal_outcomes (project, goal_id)",
     """CREATE TABLE IF NOT EXISTS goal_outcome_runs (
         goal_id TEXT NOT NULL REFERENCES goal_outcomes (goal_id),
         key TEXT NOT NULL,
@@ -82,8 +81,6 @@ SCHEMA = (
         decision_answered_event_id BIGINT REFERENCES events (id),
         PRIMARY KEY (goal_id, key)
     )""",
-    """CREATE INDEX IF NOT EXISTS goal_outcome_runs_completion ON goal_outcome_runs (completed_event_id)
-       WHERE completed_event_id IS NOT NULL""",
 )
 
 

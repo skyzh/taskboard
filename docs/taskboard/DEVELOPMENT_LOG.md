@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20, 06:00–12:00 UTC · Goal indexes.** [Check both Goal indexes](operators/DATABASE-MIGRATIONS.md#check-goal-indexes) before upgrading or importing. Missing indexes can be installed safely. Conflicting definitions require inspection.
+
 - **December 20, 06:00–12:00 UTC · Imported reviews.** [Check recurring review mappings](operators/DATABASE-MIGRATIONS.md#preserve-imported-reviews) before upgrading or copying a board. Review history hides unverified imports even when the board is already open.
 
 - **December 20, 06:00–12:00 UTC · Interval reviews.** [Preserve interval review history](operators/DATABASE-MIGRATIONS.md#preserve-interval-review-history) during upgrade and import so an interrupted review does not appear missed.
