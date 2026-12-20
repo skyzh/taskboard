@@ -1,4 +1,4 @@
-"""Verify Goal and recipient indexes on both ledger engines and before snapshot preparation."""
+"""Verify ledger indexes on both ledger engines and before snapshot preparation."""
 
 from contextlib import closing
 import sqlite3
@@ -16,7 +16,9 @@ PROJECT = "goal_outcomes_project"
 COMPLETION = "goal_outcome_runs_completion"
 NOTICE = "notification_log_recipient"
 WAKE = "wake_log_recipient"
-INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE)
+STAGE = "knowledge_stage_source"
+RECURRING = "knowledge_recurring_stage_source"
+INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING)
 
 
 class GoalIndexTest(fixture.BackendTestCase):
@@ -41,7 +43,7 @@ class GoalIndexTest(fixture.BackendTestCase):
         else:
             query = "SELECT name, sql FROM sqlite_schema WHERE type='index' AND name"
         with closing(self.board.connect()) as db:
-            return {row[0]: row[1] for row in db.execute(f"{query} IN (?, ?, ?, ?)", INDEXES)}
+            return {row[0]: row[1] for row in db.execute(f"{query} IN (?, ?, ?, ?, ?, ?)", INDEXES)}
 
     def test_fresh_and_repaired_indexes_keep_populated_history(self):
         expected = self.definitions()
@@ -82,14 +84,19 @@ class GoalIndexTest(fixture.BackendTestCase):
         self.assertEqual(self.definitions(), before)
 
     def test_recipient_indexes_are_preserved_or_installed_only_on_upgrade(self):
-        names = (NOTICE, WAKE)
+        self.check_upgrade((NOTICE, WAKE), "(recipient, source_event_id DESC)")
+
+    def test_knowledge_source_indexes_are_preserved_or_installed_only_on_upgrade(self):
+        self.check_upgrade((STAGE, RECURRING), "(source_id)")
+
+    def check_upgrade(self, names, keys):
         expected = self.definitions()
         for name in names:
-            self.assertTrue(expected[name].endswith("(recipient, source_event_id DESC)"))
+            self.assertTrue(expected[name].endswith(keys))
         with patch.object(migrate, "install_ledger_indexes") as install:
             self.start(schema_operation="upgrade")
             install.assert_not_called()
-        for missing in ((NOTICE,), (WAKE,), names):
+        for missing in ((names[0],), (names[1],), names):
             self.change(*(f"DROP INDEX {name}" for name in missing))
             with self.assertRaisesRegex(ValueError, f"Missing {missing[0]}"):
                 self.start(schema_operation="check")
@@ -122,6 +129,10 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_conflicts_stop_before_writer_wal_or_destination(self):
         self.change(*(f"DROP INDEX {name}" for name in INDEXES))
         for name, definition in (
+            (STAGE, "knowledge_stages (entry_id)"),
+            (RECURRING, "knowledge_recurring_stages (entry_id, source_id)"),
+            (STAGE, "knowledge_recurring_stages (source_id)"),
+            (RECURRING, "knowledge_recurring_stages (source_id DESC)"),
             (NOTICE, "notification_log (recipient, source_event_id ASC)"),
             (WAKE, "wake_log (recipient, source_event_id ASC)"),
             (NOTICE, "notification_log (source_event_id DESC, recipient)"),
