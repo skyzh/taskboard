@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 20, 06:00–12:00 UTC · Imported reviews.** [Check recurring review mappings](operators/DATABASE-MIGRATIONS.md#preserve-imported-reviews) before upgrading or copying a board. Review history hides unverified imports even when the board is already open.
+
 - **December 20, 06:00–12:00 UTC · Interval reviews.** [Preserve interval review history](operators/DATABASE-MIGRATIONS.md#preserve-interval-review-history) during upgrade and import so an interrupted review does not appear missed.
 
 - **December 20, 06:00–12:00 UTC · Scheduled reviews.** SQLite looks up completed reviews for the selected goals before ranking receipts. Synthetic checks found faster summaries with many unrelated logs and a small slowdown when selected goals had many repeated receipts. No setup change is needed.

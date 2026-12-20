@@ -98,7 +98,6 @@ def ensure_schema(db):
         if name not in columns:
             db.execute(f"ALTER TABLE goal_outcomes ADD COLUMN {name} BIGINT REFERENCES events (id)")
     ensure_run_columns(db)
-    db.execute(review_import.SCHEMA)
     reconcile_legacy_milestones(db)
 
 

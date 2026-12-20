@@ -323,6 +323,47 @@ class StorageReplayTest(unittest.TestCase):
             lambda **options: self.postgres_app(dsn, portal_reader=False, **options), lambda: Postgres(dsn),
         )
 
+    def test_earlier_and_empty_review_mapping_snapshots(self):
+        from taskboard_server.migrate import AGENT_API_USAGE
+
+        self.board.app()
+        for earlier in (False, True):
+            path = self.board.scratch / f"mapping-{earlier}.sqlite"
+            with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(path)) as dest, dest:
+                source.backup(dest)
+                if earlier:
+                    dest.execute("DROP TABLE goal_recurring_review_imports")
+                    dest.execute("DROP INDEX events_task_current")
+                    dest.execute("DROP TABLE watched_fyi_receipts")
+                    dest.execute("DROP TABLE watched_fyi_preferences")
+                    dest.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num=?", (AGENT_API_USAGE,))
+            before = path.read_bytes()
+            dsn = self.postgres_fixture()
+            copied = import_snapshot(path, dsn)
+            self.assertEqual(copied.get("goal_recurring_review_imports"), None if earlier else 0)
+            self.assertTrue(path.read_bytes() == before)
+            with closing(Postgres(dsn)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM goal_recurring_review_imports").fetchone()[0], 0)
+
+    def test_moved_review_mapping_survives_transfer_and_repeat_refusal(self):
+        from test_review_import_storage import seed
+
+        paths, _, _, native, _, _, _, _ = seed(self.board, self.board.app(portal_reader=True))
+        path = self.board.scratch / "mapping.sqlite"
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(path)) as dest:
+            source.backup(dest)
+        before = path.read_bytes()
+        dsn = self.postgres_fixture()
+        self.assertEqual(import_snapshot(path, dsn)["goal_recurring_review_imports"], 1)
+        with self.assertRaisesRegex(ValueError, "empty PostgreSQL"):
+            import_snapshot(path, dsn)
+        self.assertTrue(path.read_bytes() == before)
+        with closing(Postgres(dsn)) as db:
+            row = db.execute("SELECT definition_id, goal_id FROM goal_recurring_review_imports").fetchone()
+            self.assertEqual(tuple(row), (1, "G-1"))
+        app = self.postgres_app(dsn)
+        self.assertEqual(self.board.call(app.test_client(), paths[0]).json["items"], [native])
+
     def test_interval_history_import_preserves_interrupted_slots(self):
         from test_interval_history_storage import assert_reviews, seed
 

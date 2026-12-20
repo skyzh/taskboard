@@ -4,19 +4,12 @@ from datetime import datetime
 from hashlib import sha256
 import json
 
+from taskboard_server.review_binding import NATIVE, RECEIPT
 import tasks_core as ledger
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
 from tasks_recurring import utc
-
-
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS goal_recurring_review_imports (
-        definition_id BIGINT PRIMARY KEY NOT NULL REFERENCES recurring_definitions (id),
-        goal_id TEXT NOT NULL REFERENCES goal_outcomes (goal_id)
-    )
-"""
 
 
 def review_key(definition, due):
@@ -161,17 +154,9 @@ def exact_run(row, goal_id, key, due, at, event_id):
 
 def visible_history(db, principal, project_sql, project_args=()):
     if not tasks_storage.has_table(db, "goal_recurring_review_imports"):
-        return "TRUE", ()
+        return NATIVE, ()
     visible, bindings = ring1.visibility(db, "source.project_prefix", principal)
-    return f"""(native.key NOT LIKE 'recurring-review:R-%' OR EXISTS (
-        SELECT 1 FROM goal_recurring_review_imports AS mapping
-        JOIN recurring_review_runs AS recurring ON recurring.definition_id = mapping.definition_id
-        JOIN events AS event ON event.id = recurring.completed_event_id
-        JOIN tasks AS source ON source.id = event.task_id
-        WHERE mapping.goal_id = native.goal_id AND recurring.completed_event_id = native.completed_event_id
-          AND native.key = 'recurring-review:R-' || mapping.definition_id || ':' || recurring.due_at
-          AND source.project_prefix = {project_sql} AND {visible}
-    ))""", (*project_args, *bindings)
+    return f"({NATIVE} OR EXISTS ({RECEIPT} AND source.project_prefix = {project_sql} AND {visible}))", (*project_args, *bindings)
 
 
 def review_events(db, goal, principal, event_ids):
