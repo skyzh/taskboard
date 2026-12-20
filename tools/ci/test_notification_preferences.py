@@ -923,6 +923,72 @@ class StorageReplayTest(unittest.TestCase):
     def test_postgres_watched_fyi_acknowledgment(self):
         self.board.replay_watched_fyi(self.postgres_app(self.postgres_fixture()))
 
+    def test_postboard_storage_requires_permanent_tables(self):
+        from taskboard_server.migrations import postboard_storage
+
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn, project_admin_subject=fixture.FixtureRaft().people["Sam"]["sub"])
+        data = replay_postboards(self, self.board, app)
+        app = self.postgres_app(dsn)
+        owner, _ = self.board.login(app, "Avery")
+        path = f"/api/v1/projects/T/postboards/{data['owner']}/revisions"
+        self.board.call(owner, path, method="POST", json={
+            "content": "Fifth signed revision", "expected_revision_id": 1, "source_ticket_ids": [],
+        })
+        engine = postgres_engine(dsn)
+
+        def snapshot():
+            with engine.connect() as conn:
+                return [conn.exec_driver_sql(query).all() for query in (
+                    "SELECT * FROM dri_postboards ORDER BY project, dri",
+                    "SELECT * FROM dri_postboard_revisions ORDER BY project, dri, revision_id",
+                    f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}",
+                    "SELECT relname, relpersistence, relfilenode FROM pg_class "
+                    "WHERE relnamespace = current_schema()::regnamespace "
+                    "AND relname IN ('dri_postboards', 'dri_postboard_revisions') ORDER BY relname",
+                )]
+
+        modes = ({}, {"schema_operation": "check"}, {"schema_operation": "check-upgrade"},
+                 {"schema_operation": "upgrade"})
+        logged = snapshot()
+        self.assertEqual([len(rows) for rows in logged], [3, 5, 1, 2])
+        # PostgreSQL requires the referencing table to be unlogged first.
+        for table in ("dri_postboard_revisions", "dri_postboards"):
+            with engine.begin() as conn:
+                conn.exec_driver_sql(f"ALTER TABLE {table} SET UNLOGGED")
+            before = snapshot()
+            self.assertEqual(before[:3], logged[:3])
+            with engine.connect() as conn, self.subTest(table=table), self.assertRaisesRegex(ValueError, "dri_postboard"):
+                postboard_storage.postgres_table(conn, table)
+            for mode in modes:
+                with self.subTest(table=table, mode=mode):
+                    with self.assertRaisesRegex(ValueError, "dri_postboard"):
+                        self.postgres_app(dsn, **mode)
+                    self.assertEqual(snapshot(), before)
+
+        with engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE dri_postboards SET LOGGED")
+            conn.exec_driver_sql("ALTER TABLE dri_postboard_revisions SET LOGGED")
+        for mode in modes:
+            self.postgres_app(dsn, **mode)
+            self.assertEqual(snapshot()[:3], logged[:3])
+
+    def test_postboard_snapshot_preserves_owners_and_history(self):
+        app = self.board.app(portal_reader=True, project_admin_subject=self.board.provider.people["Sam"]["sub"])
+        replay_postboards(self, self.board, app)
+        path = self.board.database
+        queries = ("SELECT * FROM dri_postboards ORDER BY project, dri",
+                   "SELECT * FROM dri_postboard_revisions ORDER BY project, dri, revision_id")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE dri_postboards SET autonomous_enabled=1 WHERE project='LAB'")
+            before = [db.execute(query).fetchall() for query in queries]
+        dsn = self.postgres_fixture()
+        counts = import_snapshot(path, dsn)
+        self.assertEqual((counts["dri_postboards"], counts["dri_postboard_revisions"]), (3, 4))
+        self.postgres_app(dsn, schema_operation="check")
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual([[tuple(row) for row in db.execute(query)] for query in queries], before)
+
     def test_postgres_signed_postboard_revisions(self):
         replay_postboards(self, self.board, self.postgres_app(
             self.postgres_fixture(), project_admin_subject=fixture.FixtureRaft().people["Sam"]["sub"],
