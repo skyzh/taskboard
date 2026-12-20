@@ -23,6 +23,26 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve review clock handoffs
+
+A handoff pauses a recurring review and activates its replacement Goal
+schedule. Its receipt prevents the old clock from resuming. Keep the
+complete ledger, including the original event and occurrence, together
+when backing up or restoring a board.
+
+Revision 0005 shipped both before and after the first handoff. If
+`review_clock_handoffs` is absent on an ambiguous or newer board, stop.
+Preserve the original and restore a verified backup. For an older board
+without a stamp or one at 0005, verify the originating release and its
+history before a separate adoption decision. Removing the stamp or
+creating an empty table can leave two active clocks.
+
+Startup and import compare each receipt with the original event plan,
+including the definition, due time, Goal, schedule and request digest.
+Later edits to the schedule are preserved. If a pair is incomplete or
+inconsistent, recover it from a verified backup. Current settings cannot
+reconstruct the original request.
+
 ## Preserve goal review times
 
 Back up the complete ledger before upgrading. The service stored daily

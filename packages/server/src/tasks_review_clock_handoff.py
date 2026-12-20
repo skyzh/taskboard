@@ -11,19 +11,6 @@ import tasks_projects as projects
 import tasks_recurring as recurring
 
 
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS review_clock_handoffs (
-        definition_id BIGINT PRIMARY KEY REFERENCES recurring_definitions (id),
-        due_at TEXT NOT NULL,
-        goal_id TEXT NOT NULL REFERENCES goal_outcomes (goal_id),
-        schedule_id TEXT NOT NULL UNIQUE REFERENCES goal_outcome_schedules (schedule_id),
-        request_digest TEXT NOT NULL,
-        event_id BIGINT NOT NULL UNIQUE REFERENCES events (id),
-        FOREIGN KEY (definition_id, due_at) REFERENCES recurring_occurrences (definition_id, due_at)
-    )
-"""
-
-
 def source_scope(db, principal, goal, definition_id, source_ticket):
     definition = db.execute(
         "SELECT * FROM recurring_definitions WHERE id = ?", (definition_id,),
