@@ -76,6 +76,9 @@ def permission_denial(body, *, unselected_local=False):
         return "Select an owned Local DRI with --local-dri LOCAL_DRI_ID and verify it with context."
     if reason in (
         ACTIVITY_WRITE_DENIAL, ATTENTION_OWNER_DENIAL, EXTENSION_MANAGER_EXPLANATION,
+        "Taskboard project creation permission is required.",
+        "Only the goal owner can start or complete its runs.",
+        "Only the goal owner or project manager can change its linked work.",
         "Only this project's manager can access its Raft channel setting.",
         "Only the configured human administrator can change reporting lines. "
         "Sign in as that person and open Settings → Reports to.",
