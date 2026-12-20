@@ -22,7 +22,8 @@ MAINTENANCE = "knowledge_maintenance_dri"
 ALIAS = "task_project_aliases_task"
 FIFO = "project_resource_queue_fifo"
 GOAL_WATCH = "goal_watches_watcher"
-INDEXES = (GOAL_WATCH, PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE, ALIAS, FIFO)
+PROVIDER = "provider_collection_active"
+INDEXES = (PROVIDER, GOAL_WATCH, PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE, ALIAS, FIFO)
 
 
 class GoalIndexTest(fixture.BackendTestCase):
@@ -106,6 +107,9 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_goal_watch_index_is_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((GOAL_WATCH,), "(watcher, task_id)")
 
+    def test_provider_index_is_preserved_or_installed_only_on_upgrade(self):
+        self.check_upgrade((PROVIDER,), "(project, provider, state, deadline)")
+
     def check_upgrade(self, names, keys):
         expected = self.definitions()
         for name in names:
@@ -149,6 +153,8 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_conflicts_stop_before_writer_wal_or_destination(self):
         self.change(*(f"DROP INDEX {name}" for name in INDEXES))
         for name, definition in (
+            (PROVIDER, "provider_collection_attempts (provider, project, state, deadline)"),
+            (PROVIDER, "provider_collection_cursors (project, provider)"),
             (GOAL_WATCH, "goal_watches (task_id, watcher)"),
             (GOAL_WATCH, "task_watches (watcher, task_id)"),
             (FIFO, "project_resource_queue (project, state, resource_key, id)"),
@@ -203,6 +209,10 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_one_watcher_can_follow_multiple_goals(self):
         self.check_unique_conflict(GOAL_WATCH, "goal_watches (watcher)")
         self.check_unique_conflict(GOAL_WATCH, "goal_watches (watcher, task_id)")
+
+    def test_provider_index_must_allow_repeated_commits(self):
+        self.check_unique_conflict(PROVIDER, "provider_collection_attempts (project, provider, state)")
+        self.check_unique_conflict(PROVIDER, "provider_collection_attempts (project, provider, state, deadline)")
 
     def check_unique_conflict(self, name, definition):
         self.change(f"DROP INDEX {name}", f"CREATE UNIQUE INDEX {name} ON {definition}")
