@@ -60,6 +60,9 @@ def reference_columns(prepare):
 def validate_connection(connection, required, *, public_url, server_id, issuer, upgrade_preflight=False):
     postgres = connection.dialect.name == "postgresql"
     present = columns_by_table(connection.exec_driver_sql(POSTGRES_COLUMNS if postgres else SQLITE_COLUMNS))
+    # An older ledger can lack the whole table, not just its lookup index.
+    if "goal_watches" in required and "goal_watches" not in present:
+        raise ValueError(f"Taskboard schema is missing goal_watches. {UPGRADE}")
     _, report = revision_report(connection, upgrade_preflight=upgrade_preflight)
     for table, columns in sorted(required.items()):
         if upgrade_preflight and table in ("browser_push_subscriptions", "browser_push_receipts"):
