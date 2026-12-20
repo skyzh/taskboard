@@ -503,6 +503,10 @@ def summary_rows(db, statement, parameters, *, prepare):
     return db.execute(statement, parameters).fetchall()
 
 
+def batch_project_outcomes(db, count):
+    return count > 1 and isinstance(db, sqlite3.Connection)
+
+
 def batch_combined_outcomes(db):
     return isinstance(db, Postgres)
 

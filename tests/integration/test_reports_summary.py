@@ -497,6 +497,90 @@ class ReportsSummaryTest(unittest.TestCase):
                     else:
                         self.assertEqual(batches, [])
 
+    def test_active_project_outcomes_resume_below_the_last_visible_row(self):
+        people = [f"raft:agent:owner-{i}" for i in range(6)]
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "LAB", "Example", self.viewer)
+            for person in people:
+                self.create(db, "Ongoing", "in_progress", project="LAB", owner=person)
+            tasks = [self.create(db, "Result", "done", project="LAB", owner=person) for person in people]
+
+            def record(index, action):
+                return ledger.record(db, tasks[index], action, self.viewer, "done", "Result", None, [],
+                                     at="2026-12-20T00:00:00Z")
+
+            oldest = record(-1, "done")
+            deleted = record(-1, "decide")
+            db.execute("INSERT INTO activity_deletions VALUES (?, ?, ?)", (deleted, self.viewer, ledger.timestamp()))
+            below = record(-1, "decide")
+            cutoff = record(-1, "done")
+            for i in range(35):
+                record(i % 5, "done" if i % 2 else "decide")
+
+            queries = BoardQueries(db, "https://board.example/", public_reader=True)
+            for surplus in (False, True):
+                # Six owners × three slots × two. Row 37 must survive even
+                # when row 36 belongs to an owner whose preview was full.
+                if surplus:
+                    db.execute("UPDATE events SET task_id = ? WHERE id = ?", (tasks[0], cutoff))
+                with patch.object(queries, "recent_report_outcomes", wraps=queries.recent_report_outcomes) as resume:
+                    page = queries.reports(view="active", before=None, limit=6, project="LAB", summary=True)
+                if isinstance(db, Postgres):
+                    self.assertEqual(resume.call_count, len(people))
+                else:
+                    resume.assert_called_once_with(people[-1], "LAB", exclude_requests="", before_id=cutoff,
+                                                   limit=3 if surplus else 2)
+                previews = {row["owner"]: self.ids(row["recent_outcomes"]) for row in page["items"]}
+                self.assertEqual(previews[people[-1]], [below, oldest] if surplus else [cutoff, below, oldest])
+
+    def test_active_project_outcome_scan_respects_scope_and_peer_filter(self):
+        with closing(self.board.connect()) as db, write(db):
+            self.create(db, "Other owner", "in_progress", project="OPS", owner="raft:agent:other")
+            peer = ledger.record(db, self.peer, "decide", self.owner, "done", "Peer", None, [])
+            projects.register(db, "LAB", "Restricted", self.owner)
+            mark_private(db, "LAB", [self.owner])
+            hidden = self.create(db, "Hidden", "done", project="LAB")
+            ledger.record(db, hidden, "done", self.owner, "done", "Private", None, [])
+            queries = BoardQueries(db, "https://board.example/", public_reader=True)
+
+            def read(project="OPS", view="active", summary=True, limit=10, **kwargs):
+                return queries.reports(view=view, before=None, limit=limit, project=project, summary=summary, **kwargs)
+
+            with patch.object(queries, "active_project_outcomes", wraps=queries.active_project_outcomes) as batch:
+                read(project=None)
+                read(view="all")
+                read(summary=False)
+                read(limit=1)
+                queries.report_outcome_presence = True
+                read()
+                queries.report_outcome_presence = False
+                batch.assert_not_called()
+                for hide in (False, True):
+                    page = read(hide_requests=hide)
+                    row = next(item for item in page["items"] if item["owner"] == self.owner)
+                    self.assertEqual(self.ids(row["recent_outcomes"]), [] if hide else [peer])
+                self.assertEqual(batch.call_count, 0 if isinstance(db, Postgres) else 2)
+
+    def test_active_project_outcomes_follow_current_owner_across_pages(self):
+        people = [f"raft:agent:reader-{i}" for i in range(5)]
+
+        def previews():
+            rows = self.rows("reports", project="LAB", view="active", summary="true")
+            self.assertCountEqual([row["owner"] for row in rows], people)
+            return {row["owner"]: self.ids(row["recent_outcomes"]) for row in rows}
+
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "LAB", "Example", self.viewer)
+            for person in people:
+                self.create(db, "Ongoing", "in_progress", project="LAB", owner=person)
+            task = self.create(db, "Delivered", "done", project="LAB", owner=people[0])
+            first = ledger.record(db, task, "done", people[0], "done", "First", None, [])
+        self.assertEqual(previews()[people[0]], [first])
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("UPDATE tasks SET dri = ? WHERE id = ?", (people[1], task))
+            fresh = ledger.record(db, task, "decide", people[1], "done", "Updated", None, [])
+        self.assertEqual(previews(), {person: [fresh, first] if person == people[1] else [] for person in people})
+
     def test_combined_outcomes_filter_before_ranking_by_event_id(self):
         def recent(**params):
             return self.ids(self.summary(view="active", scope="all", **params)["recent_outcomes"])
