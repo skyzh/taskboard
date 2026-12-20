@@ -1,6 +1,7 @@
 """Run checkout tests in a disposable POSIX process group and source copy."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -78,15 +79,39 @@ def stop_group(child):
     raise ShutdownError("Cannot confirm child shutdown.")
 
 
-def run(command, cwd, env):
-    child = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+@contextmanager
+def launching():
+    # A signal may arrive after fork but before Popen returns the child.
+    # Use temporary handlers so the child inherits no blocked signal mask.
+    pending = []
+
+    def defer(number, _frame):
+        pending.append(number)
+
+    previous = {}
     try:
+        for sig in SIGNALS:
+            previous[sig] = signal.signal(sig, defer)
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if pending:
+        cancel(pending[0], None)
+
+
+def run(command, cwd, env):
+    child = None
+    try:
+        with launching():
+            child = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
         status = child.wait()
     finally:
         previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in SIGNALS}
         try:
-            stop_group(child)
-            child.wait()
+            if child is not None:
+                stop_group(child)
+                child.wait()
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             raise ShutdownError("Cannot verify child shutdown.") from error
         finally:

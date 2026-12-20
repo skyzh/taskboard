@@ -67,6 +67,56 @@ class LocalTest(unittest.TestCase):
             self.assertFalse(args.shared.exists())
             self.assertTrue(marker.exists())
 
+    def test_cancel_at_launch_reaps_before_removing_install_or_command_directory(self):
+        original = subprocess.Popen
+        remove = runner.shutil.rmtree
+
+        def snapshot(_, source):
+            for name in runner.INPUTS:
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+
+        def launch(command, **options):
+            if not options.get("start_new_session"):
+                return original(command, **options)
+            child = original([sys.executable, "-c", "import time; time.sleep(30)"], **options)
+            children.append(child)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return child
+
+        def cleanup(path):
+            self.assertIsNotNone(children[0].returncode, "cleanup started before child was reaped")
+            remove(path)
+
+        for install in (True, False):
+            with self.subTest(install=install):
+                children = []
+                scratch = self.root / str(install)
+                scratch.mkdir()
+                handlers = {sig: signal.getsignal(sig) for sig in runner.SIGNALS}
+                try:
+                    with (patch.object(sys, "argv", ["local_test", "--", "test"]),
+                          patch.object(runner.tempfile, "mkdtemp", return_value=str(scratch)),
+                          patch.object(runner, "snapshot", snapshot), patch.object(runner, "signature"),
+                          patch.object(subprocess, "Popen", launch), patch.object(runner.shutil, "rmtree", cleanup),
+                          patch.object(runner, "install", runner.install if install else self.fake_install),
+                          self.assertRaises(SystemExit) as stopped):
+                        runner.main()
+                    self.assertEqual(stopped.exception.code, 143)
+                    self.assertFalse(scratch.exists())
+                finally:
+                    for sig, handler in handlers.items():
+                        signal.signal(sig, handler)
+                    for child in children:
+                        if child.poll() is None:
+                            child.kill()
+                        child.wait()
+
+    @staticmethod
+    def fake_install(source, directory, extras, env):
+        (directory / "web/node_modules").mkdir(parents=True)
+
     def test_command_exit_and_cancellation_stop_children_and_remove_scratch(self):
         for status in (0, 7, 143):
             receipt = self.root / str(status)
