@@ -1859,7 +1859,7 @@ class BoardQueries:
                     rows = self.db.execute(sql + where + f" ORDER BY {order} LIMIT ?", (*args, limit + 1)).fetchall()
             else:
                 rows = self.search_rows(
-                    terms, args, order, limit, priority_order, filter_search, base_sql=sql,
+                    terms, args, order, limit, priority_order, filter_search, base_sql=sql, stream_search=True,
                     answer_projection=answer_projection, completion_order=completion_order, mark_deleted_activity=True,
                 )
             result = page(rows, limit, "event_id", render if rendered is None else lambda _: rendered[:limit])
