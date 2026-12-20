@@ -12,7 +12,7 @@ from taskboard_server.migrate import (
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     goal_receipt_layout, missing_cues, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import attachment_storage, checklist, decision_reminders, goal_idle_offers, notification_preferences, rollout_storage, ticket_receipts, worker_runs
+from taskboard_server.migrations import attachment_storage, checklist, decision_reminders, goal_idle_offers, goal_review_times, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -126,6 +126,7 @@ def import_snapshot(path, dsn):
         goal_receipt_layout(connection, receipt[0] if receipt else None, upgrade=True)
         goal_idle_offers.layout(connection, upgrade=True)
         missing_cues(connection, receipt[0] if receipt else None, upgrade=True)
+        goal_review_times.missing(connection)
         if receipt and receipt[0] in (RELEASE_WATCHES, *REFERENCE_REVISIONS) and "github_release_watches" not in tables:
             raise ValueError("Missing github_release_watches. Restore a verified backup before import.")
         if receipt and receipt[0] in SOURCE_AND_LINK_REVISIONS:

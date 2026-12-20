@@ -23,6 +23,22 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve goal review times
+
+Back up the complete ledger before upgrading. The service stored daily
+Pacific review times before database versioning began. An unstamped
+server may already have saved times. If `goal_review_times` is missing,
+has a damaged key or reference, or contains a value outside `00:00` through
+`23:59` in 24-hour `HH:MM` format, restore a verified backup. Keep the
+original for inspection. Creating an empty replacement would silently
+discard daily reminders.
+
+The migration creates the table when initializing goal storage on a new
+board or a recognized pre-service seed. Upgrades and snapshot imports
+preserve explicit times and paused settings. A goal without an active row
+can still have a deadline review at 09:00 Pacific. Adding a daily 09:00
+row would change its schedule.
+
 ## Preserve local watcher health
 
 An upgrade keeps the latest report for each project and owner, including
