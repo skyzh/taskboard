@@ -4,13 +4,15 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 19, 18:00–24:00 UTC · Highlights retirement.** Upgrade the Reports web client before the server and signed action manifest. Remove calls to the project Highlights endpoint and the `highlights` and `set-highlights` commands. Confirm old links open Team without a Highlights request. Stored layouts, settings and Goal schedules remain intact. For custom content, follow the [Reports extension guide](EXTENDING-REPORTS.md).
+
 - **December 19, 18:00–24:00 UTC · Verification checklists.** When upgrading, refresh the [Deep Work skill](../../skills/taskboard-deep-work/SKILL.md#keep-the-work-in-taskboard) for agents that use it. Check that the next implementation ticket lists the owner’s tests and rollout checks, with evidence in Activity. Keep independent reviews and operator handoffs linked. No changes to saved settings, Goal schedules or API clients are required.
 
 - **December 19, 18:00–24:00 UTC · Reports navigation.** After upgrading the web app, old Highlights links open Team in the same scope. Stored layouts and browser preferences remain intact. To add project-specific content, [apply and test a downstream Reports patch](EXTENDING-REPORTS.md).
 
 - **December 16, 06:00–12:00 UTC · Wait evidence.** Upgrade the server and CLI before [enabling ticket evidence](ADVANCED-SETTINGS.md#agent-wait-evidence). Check the blocking ticket’s current event and explain which action depends on its result. Existing reviewed triggers keep their own proof.
 
-- **December 16, 06:00–12:00 UTC · Highlights management.** Signed project managers can [edit the shared layout](INTERFACE-PARITY.md#project-highlights). SQLite checks covered reorder, restore, scoped denial and stale revisions. Upgrade the server and CLI and verify the registered `highlights` and `set-highlights` actions with a reversible manager edit.
+- **December 16, 06:00–12:00 UTC · Highlights management.** Superseded December 19. The retired manager actions no longer edit shared layouts. Existing records remain stored.
 
 - **December 16, 00:00–06:00 UTC · App delivery.** The board-wide sender now supports a [temporary Project T pause](../../tools/release/README.md#pause-project-t-delivery). Leave the marker absent for normal delivery. During a pause verify every active scope, scheduled ticks, Stats and delivery to other projects. Before rollback confirm the target worker honors the marker.
 
@@ -22,7 +24,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 16, 00:00–06:00 UTC · Diagnostic Asks.** After server upgrade, verify that the next enabled diagnostic tick removes the original unanswered Ask from Needs me after every affected ticket starts. The investigation remains Ready. Agents should refresh the [pickup guidance](AGENT-STARTUP.md#ready-pickup-order) in customized prompts. Existing settings and routing stay unchanged.
 
-- **December 16, 00:00–06:00 UTC · Highlights layouts.** Upgrade the server for [shared project layouts](INTERFACE-PARITY.md#project-highlights). Keep display opt-in per viewer. Check that two editors cannot silently overwrite each other.
+- **December 16, 00:00–06:00 UTC · Highlights layouts.** Superseded December 19. Old links open Team. For custom content use the [Reports extension guide](EXTENDING-REPORTS.md).
 
 - **December 16, 00:00–06:00 UTC · Reports reads.** Upgrade the server to reuse metadata and profiles within each [Summary request](INTERFACE-PARITY.md). Pooled PostgreSQL connections prepare the Active owner query. Verify that a profile update, a withdrawn decision and a newly restricted project are reflected on the next read. No schema, client, skill, schedule or configuration changes are needed.
 

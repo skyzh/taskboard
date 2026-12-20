@@ -51,8 +51,6 @@ class RaftActionRoutesTest(unittest.TestCase):
         self.assertNotIn("docs_url", manifest)
         expected = {
             "context": ("GET", "", "cli_version"),
-            "highlights": ("GET", "project", ""),
-            "set-highlights": ("POST", "project layout", ""),
             "project-resources": ("GET", "project", ""),
             "resource-history": ("GET", "project key", "before limit"),
             "define-resource": ("POST", "project key title conditions max_minutes", "capacity per_dri_cap release_policy"),
