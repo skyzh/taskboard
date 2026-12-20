@@ -70,8 +70,6 @@ SCHEMA = (
         FOREIGN KEY (project, resource_key) REFERENCES project_resources (project, resource_key)
     )
     """,
-    """CREATE INDEX IF NOT EXISTS project_resource_queue_fifo
-       ON project_resource_queue (project, resource_key, state, id)""",
     """
     CREATE TABLE IF NOT EXISTS project_resource_reservations (
         project TEXT NOT NULL,

@@ -592,6 +592,7 @@ LEDGER_INDEXES = (
     ("knowledge_recurring_stage_source", "knowledge_recurring_stages", "(source_id)", ""),
     ("knowledge_maintenance_dri", "knowledge_maintenance_assignments", "(dri, task_id)", ""),
     ("task_project_aliases_task", "task_project_aliases", "(task_id)", ""),
+    ("project_resource_queue_fifo", "project_resource_queue", "(project, resource_key, state, id)", ""),
 )
 
 
