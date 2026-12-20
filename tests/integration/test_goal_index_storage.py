@@ -20,7 +20,8 @@ STAGE = "knowledge_stage_source"
 RECURRING = "knowledge_recurring_stage_source"
 MAINTENANCE = "knowledge_maintenance_dri"
 ALIAS = "task_project_aliases_task"
-INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE, ALIAS)
+FIFO = "project_resource_queue_fifo"
+INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE, ALIAS, FIFO)
 
 
 class GoalIndexTest(fixture.BackendTestCase):
@@ -98,6 +99,9 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_project_alias_index_is_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((ALIAS,), "(task_id)")
 
+    def test_resource_queue_index_is_preserved_or_installed_only_on_upgrade(self):
+        self.check_upgrade((FIFO,), "(project, resource_key, state, id)")
+
     def check_upgrade(self, names, keys):
         expected = self.definitions()
         for name in names:
@@ -141,6 +145,10 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_conflicts_stop_before_writer_wal_or_destination(self):
         self.change(*(f"DROP INDEX {name}" for name in INDEXES))
         for name, definition in (
+            (FIFO, "project_resource_queue (project, state, resource_key, id)"),
+            (FIFO, "project_resource_queue (project, resource_key, state, id DESC)"),
+            (FIFO, "project_resource_queue (project, resource_key, state, id) WHERE state = 'waiting'"),
+            (FIFO, "events (id)"),
             (ALIAS, "task_project_aliases (project_number)"),
             (ALIAS, "task_project_aliases (task_id DESC)"),
             (ALIAS, "task_project_aliases (task_id) WHERE task_id > 1"),
@@ -181,6 +189,10 @@ class GoalIndexTest(fixture.BackendTestCase):
 
     def test_unique_task_id_cannot_block_multiple_aliases(self):
         self.check_unique_conflict(ALIAS, "task_project_aliases (task_id)")
+
+    def test_resource_queue_allows_multiple_waiting_requests(self):
+        self.check_unique_conflict(FIFO, "project_resource_queue (project, resource_key, state)")
+        self.check_unique_conflict(FIFO, "project_resource_queue (project, resource_key, state, id)")
 
     def check_unique_conflict(self, name, definition):
         self.change(f"DROP INDEX {name}", f"CREATE UNIQUE INDEX {name} ON {definition}")

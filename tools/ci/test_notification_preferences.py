@@ -339,6 +339,7 @@ class StorageReplayTest(unittest.TestCase):
             dest.execute("DROP INDEX knowledge_recurring_stage_source")
             dest.execute("DROP INDEX knowledge_maintenance_dri")
             dest.execute("DROP INDEX task_project_aliases_task")
+            dest.execute("DROP INDEX project_resource_queue_fifo")
         before = path.read_bytes()
         dsn = self.postgres_fixture()
         import_snapshot(path, dsn)
