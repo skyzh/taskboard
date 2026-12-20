@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import attachment_storage, browser_push, checklist, goal_wake_receipts, notification_preferences, rollout_storage, ticket_receipts, worker_runs
+from taskboard_server.migrations import attachment_storage, browser_push, checklist, goal_idle_offers, goal_wake_receipts, notification_preferences, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -930,6 +930,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     rollout_storage.require(connection)
     config, recorded = migration_receipt(connection)
     goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
+    goal_idle_offers.layout(connection, upgrade=upgrade_preflight)
     return config, schema_report(connection, config, recorded)
 
 
@@ -969,6 +970,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 require_merge_queue_index(connection)
         wake_width = goal_receipt_layout(connection, current, upgrade=apply,
                                          seed=new or (standalone and prepare is not None))
+        # Offers predate all revision stamps. An unversioned server may have lost history.
+        cli_seed = (standalone and prepare is not None and not inspect(connection).has_table("task_goals"))
+        offer_width = goal_idle_offers.layout(connection, upgrade=apply, seed=new or cli_seed)
         bootstrap_writer(connection, initialize=prepare is not None)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
@@ -1026,6 +1030,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         if new or standalone:
             rollout_storage.install(connection)
         goal_wake_receipts.install(connection, wake_width)
+        goal_idle_offers.install(connection, offer_width)
         if push_enabled:
             browser_push.install(connection.connection.driver_connection, push_width)
         if attachments and not has_attachments:
