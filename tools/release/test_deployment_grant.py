@@ -3,12 +3,18 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
+import os
+from types import SimpleNamespace
 from pathlib import Path
 import sqlite3
 from unittest import TestCase
 from unittest.mock import patch
 
 import deployment_trial as trial
+import release_observation as observation
+import notification_worker as notification
+from operator_deploy import checked_main_receipt
+from taskboard_server.managed_ready_service import _Publisher
 import fallback_worker as worker
 from local_queue import queue_lock
 from release_plan import ReleaseRejected, file_hash, release_lock, write_json
@@ -55,6 +61,7 @@ class DeploymentGrantTest(TestCase):
                           expires_at=(datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat().replace("+00:00", "Z"))
         if mode:
             self.grant["approved_roster"] = c.plan["approved_roster"]
+        self.publisher = self.enterContext(closing(_Publisher())) if mode else None
         self.bind()
         self.mount = self.enterContext(patch.object(trial, "read_mount_status", return_value=(
             {"commit": commit, "deployed_at": independent.AT}, {"status": "ok"})))
@@ -67,14 +74,136 @@ class DeploymentGrantTest(TestCase):
         c.config["deployment_trial"] = {"path": str(grant), "sha256": file_hash(grant)}
         write_json(c.path, c.config)
 
+    def publish(self):
+        c = self.c
+        self.publisher.publish(c.status, json.loads(c.status.read_text()))
+        info = os.fstat(self.publisher.held.fileno())
+        key = f"{os.major(info.st_dev):x}:{os.minor(info.st_dev):x}:{info.st_ino}"
+        c.locks[19:] = [f"20: FLOCK ADVISORY WRITE 99 {key} 0 EOF"]
+
+    def capture(self):
+        c = self.c
+        candidate = c.plan["manifest"]
+        receipt = checked_main_receipt(c.config, self.grant["commit"])
+        pending = receipt.with_suffix(".future")
+        receipt.rename(pending)
+        try:
+            self.publish()
+            handoff = trial.Handoff(c.config, c.path, self.grant, candidate)
+            if not handoff.capture(candidate, 99, lambda status: True):
+                raise ValueError("No snapshot.")
+            return handoff
+        finally:
+            pending.rename(receipt)
+
     def observe(self):
         c = self.c
+        handoff = self.capture() if self.publisher else None
         with queue_lock(c.records) as queue:
-            trial.observe_trial(c.config, c.path, c.layout, c.records, "b" * 40, queue)
+            trial.observe_trial(c.config, c.path, c.layout, c.records, "b" * 40, queue, handoff=handoff)
+
+    def test_candidate_startup_waits_for_publication_and_pins_the_first_snapshot(self):
+        self.prepare(True, 18)
+        c = self.c
+        receipt = checked_main_receipt(c.config, self.grant["commit"])
+        receipt.unlink()
+        c.status.unlink()
+        candidate = c.plan["manifest"]
+        handoff = trial.Handoff(c.config, c.path, self.grant, candidate)
+        unit = c.config["notification_worker"]["unit"]
+        calls = []
+
+        def publish(seconds):
+            calls.append(seconds)
+            write_json(c.status, c.snapshot)
+            self.publish()
+
+        ready = notification.checked_worker(
+            lambda _: True, unit, c.status, c.scopes, lambda: calls.append("restart"),
+            schedule=notification.schedule_args(c.config, c.layout), candidate_check=handoff.capture,
+            run=lambda *a, **kw: SimpleNamespace(stdout="99"), pause=publish,
+        )
+        self.assertTrue(ready(candidate))
+        self.assertEqual(calls, ["restart", 1])
+        self.assertEqual(handoff.first.invocation_id, c.props["InvocationID"])
+        with self.assertRaisesRegex(ValueError, "Repeated"):
+            handoff.capture(candidate, 99, lambda _: True)
+        first = self.publisher.held
+        self.publish()
+        self.assertTrue(first.closed)
+        self.assertFalse(self.publisher.held.closed)
+
+    def test_managed_capture_requires_complete_roster_and_respects_optional_pin(self):
+        self.prepare(True, 17)
+        with self.assertRaisesRegex(ValueError, "Wrong rotation"):
+            self.capture()
+        self.doCleanups()
+        self.prepare(True, 18)
+        props = self.c.props
+        pin = dict(pid=int(props["MainPID"]), start_us=int(props["ExecMainStartTimestampMonotonic"]),
+                   invocation_id=props["InvocationID"])
+        invalid = [None, [], {}, "worker", dict(pin, pid=True), dict(pin, pid=float(pin["pid"])),
+                   dict(pin, start_us=float(pin["start_us"])), dict(pin, pid=100),
+                   dict(pin, start_us=pin["start_us"] + 1), dict(pin, invocation_id="2" * 32)]
+        invalid.extend({k: v for k, v in pin.items() if k != missing} for missing in pin)
+        for value in invalid:
+            with self.subTest(value=value):
+                self.grant["worker_identity"] = value
+                self.bind()
+                with self.assertRaisesRegex(ValueError, "approved worker identity"):
+                    self.observe()
+                self.project.assert_not_called()
+        self.grant["worker_identity"] = pin
+        self.bind()
+        self.observe()
+        self.project.assert_called_once()
+
+    def test_supersession_and_replacement_before_proof_never_project(self):
+        self.prepare(True, 18)
+        c = self.c
+        handoff = self.capture()
+        with queue_lock(c.records) as queue:
+            def observe(active):
+                trial.observe_trial(c.config, c.path, c.layout, c.records, active, queue, handoff=handoff)
+
+            observe("c" * 40)
+            self.assertFalse(handoff.spent)
+            c.props["InvocationID"] = "2" * 32
+            with self.assertRaisesRegex(ValueError, "originally approved worker"):
+                observe(self.grant["commit"])
+            with self.assertRaisesRegex(ValueError, "spent"):
+                observe(self.grant["commit"])
+        self.project.assert_not_called()
+
+    def test_proof_time_survives_delayed_projection_and_later_restart(self):
+        self.prepare(True, 18)
+        self.observe()
+        config, layout, records, item = self.project.call_args.args
+        proof = item["observed_at"]
+        self.c.props["InvocationID"] = "2" * 32
+        staged = []
+
+        def inspect(command, **kwargs):
+            staged.append(json.loads(Path(command[-1]).read_text())["observed_at"])
+
+        later = datetime.fromisoformat(proof) + timedelta(seconds=10)
+        with (patch.dict(os.environ, TASKS_PROJECT_EXTENSIONS="offline"),
+              patch.object(observation, "datetime", wraps=datetime) as clock,
+              patch.object(observation.subprocess, "run", side_effect=inspect)):
+            clock.now.return_value = later
+            observation.project(config, layout, records, item)
+            without_time = {k: v for k, v in item.items() if k != "observed_at"}
+            for bad in (without_time, dict(item, observed_at="invalid"),
+                        dict(item, observed_at="2000-01-01T00:00:00Z"),
+                        dict(item, observed_at=(later + timedelta(seconds=1)).isoformat())):
+                with self.assertRaises(ValueError):
+                    observation.project(config, layout, records, bad)
+            observation.project(config, layout, records, {k: v for k, v in item.items() if k != "trial"})
+        self.assertEqual(staged, [proof, later.isoformat().replace("+00:00", "Z")])
 
     def test_verified_rosters_and_locks(self):
         for mode in (True, False):
-            for count in (17, 18):
+            for count in ((18,) if mode else (17, 18)):
                 with self.subTest(managed=mode, count=count):
                     self.prepare(mode, count)
 
@@ -109,7 +238,7 @@ class DeploymentGrantTest(TestCase):
     def test_pre_activation_membership_changes_invalidate_even_after_restoration(self):
         for mode in (True, False):
             for name in ("scopes", "status"):
-                self.prepare(mode, 17)
+                self.prepare(mode, 18 if mode else 17)
                 c = self.c
                 path = getattr(c, name)
                 before = path.read_bytes()
@@ -150,7 +279,7 @@ class DeploymentGrantTest(TestCase):
     def test_restore_before_final_read_still_requires_new_grant(self):
         original = worker.worker_matches
         for mode in (True, False):
-            for count in (17, 18):
+            for count in ((18,) if mode else (17, 18)):
                 with self.subTest(managed=mode, count=count):
                     self.prepare(mode, count)
                     status = self.c.status
@@ -202,7 +331,7 @@ class DeploymentGrantTest(TestCase):
         self.project.assert_called_once()
 
     def test_drift_requires_fresh_grant(self):
-        self.prepare(True, 17)
+        self.prepare(True, 18)
         c = self.c
         old = c.scopes.read_bytes()
         original = worker.worker_matches
@@ -249,7 +378,7 @@ class DeploymentGrantTest(TestCase):
         self.project.assert_not_called()
 
     def test_interrupted_receipt_never_reissues(self):
-        self.prepare(True, 17)
+        self.prepare(True, 18)
 
         def interrupt(*args, **kwargs):
             with closing(sqlite3.connect(self.c.layout.database)) as db, db:
@@ -264,7 +393,7 @@ class DeploymentGrantTest(TestCase):
         self.project.assert_called_once()
 
     def test_wrong_attempt_unhealthy_or_wrong_mount(self):
-        self.prepare(True, 17)
+        self.prepare(True, 18)
         served, health = self.mount.return_value
         for record, change in ((served, {"commit": "d"*40}), (health, {"status": "failed"}),
                                (self.grant, {"attempt": "11:22:44"})):

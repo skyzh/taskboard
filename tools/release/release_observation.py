@@ -114,7 +114,13 @@ def project(config, layout, records, observation, *, locks=()):
         raise ValueError("Configure the same project extensions as the serving board.")
     with TemporaryDirectory(prefix=".observation-", dir=records) as directory:
         path = Path(directory) / "observation.json"
-        observed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        now = datetime.now(timezone.utc)
+        if "trial" in observation:
+            observed_at = event_time({"at": observation.get("observed_at")})
+            if not datetime.fromisoformat(observation["deployed_at"]) <= datetime.fromisoformat(observed_at) <= now:
+                raise ValueError("Invalid trial observation time.")
+        else:
+            observed_at = now.isoformat().replace("+00:00", "Z")
         write_json(path, {**observation, "observed_at": observed_at})
         subprocess.run([config.get("python", sys.executable), "-B", layout.current / "tasks",
                         "--db", layout.database, "release-observation", path],
