@@ -10421,7 +10421,7 @@ class TasksServiceTest(BackendTestCase):
             for status in (502, 503, 504)
         ] + [
             (401, "integration_action", "http-401", False, f"raft integration login --service {service}"),
-            (403, "integration_action", "http-403", False, "Permission denied by the fixture policy."),
+            (403, "integration_action", "http-403", False, "Permission denied. Check your signed identity"),
             (503, "integration_action_transport", "raft-action-transport", False, "Shared read failed."),
             (503, None, "carrier-no-reply", False, "Shared read failed."),
         ]
@@ -10433,7 +10433,7 @@ class TasksServiceTest(BackendTestCase):
                 reply = json.dumps({"ok": False, "error": {
                     "code": "INTEGRATION_INVOKE_FAILED", "message": message, "fault_domain": domain,
                     "details": {
-                        "response_body": {"error": read_hint if status == 403 else private_detail},
+                        "response_body": {"error": private_detail},
                         "upstream": private_detail,
                     },
                 }})
@@ -10470,6 +10470,9 @@ class TasksServiceTest(BackendTestCase):
                     self.assertIn(unavailable, errors)
                     self.assertIn(retry, errors)
                     self.assertNotIn(context_failure, errors)
+                elif domain == "integration_action":
+                    self.assertIn(f"HTTP {status}", errors)
+                    self.assertIn(read_hint, errors)
                 else:
                     self.assertIn(context_failure, errors)
                     self.assertNotIn(unavailable, errors)
@@ -20545,7 +20548,7 @@ class TasksServiceTest(BackendTestCase):
         with patch.object(DirectBoard, "request", return_value=(403, direct)) as request:
             with self.assertRaises(SharedReadError) as denied:
                 DirectBoard(ORIGIN + BASE).invoke(action, project)
-            self.assertEqual((str(denied.exception), denied.exception.reason), (message, "http-403"))
+            self.assertEqual((str(denied.exception), denied.exception.reason), (message + " (HTTP 403)", "http-403"))
             request.assert_called_once()
 
     def test_summary_links_are_project_scoped_and_manager_configured(self):

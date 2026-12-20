@@ -14,6 +14,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 19, 18:00–24:00 UTC · Highlights retirement.** Upgrade the Reports web client before the server and signed action manifest. Remove calls to the project Highlights endpoint and the `highlights` and `set-highlights` commands. Confirm old links open Team without a Highlights request. Stored layouts, settings and Goal schedules remain intact. For custom content, follow the [Reports extension guide](EXTENDING-REPORTS.md).
 
+- **December 20, 00:00–06:00 UTC · Signed CLI errors.** Check the HTTP status and signed identity when a command is refused. Select an owned Local DRI with `--local-dri` before the command. If a write outcome is unknown, check the saved record before retrying.
+
 - **December 19, 18:00–24:00 UTC · Verification checklists.** When upgrading, refresh the [Deep Work skill](../../skills/taskboard-deep-work/SKILL.md#keep-the-work-in-taskboard) for agents that use it. Check that the next implementation ticket lists the owner’s tests and rollout checks, with evidence in Activity. Keep independent reviews and operator handoffs linked. No changes to saved settings, Goal schedules or API clients are required.
 
 - **December 19, 18:00–24:00 UTC · Reports navigation.** After upgrading the web app, old Highlights links open Team in the same scope. Stored layouts and browser preferences remain intact. To add project-specific content, [apply and test a downstream Reports patch](EXTENDING-REPORTS.md).

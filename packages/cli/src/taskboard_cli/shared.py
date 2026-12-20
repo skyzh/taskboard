@@ -75,6 +75,8 @@ def assert_actor(value, actor):
         return
     names = {actor.get(field, "").casefold() for field in ("id", "name", "username")}
     if value.removeprefix("@").casefold() not in names:
+        if actor.get("kind") == "human" and value.startswith("local-dri:"):
+            raise ValueError("Select the owned identity with --local-dri LOCAL_DRI_ID before the command.")
         raise ValueError(f"Shared work uses the signed-in actor {actor['name']}.")
 
 
@@ -1051,6 +1053,8 @@ def managed_context(board, selected_url, agent_id):
     except SharedServiceUnavailable:
         raise
     except (SharedActionUnavailable, SharedReadError) as error:
+        if isinstance(error, SharedReadError) and error.reason in ("http-401", "http-403", "raft-client-binding"):
+            raise
         raise ValueError("Could not verify this Raft agent. Check its signed Taskboard integration session.") from error
     if board_url(context["board"]) != board_url(selected_url):
         raise ValueError("The requested URL is outside this agent's registered Taskboard. Check tasks --shared context.")
