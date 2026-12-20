@@ -744,6 +744,20 @@ class TasksTest(unittest.TestCase):
                 "id": "T-8", "github_url": "https://github.com/example/tasks/issues/9",
             }, write=True)
 
+    def test_direct_human_cannot_select_a_local_identity_with_by(self):
+        context = {"actor": {"kind": "human", "name": "Sam"}, "board": "https://board.example/tasks/"}
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            patch("taskboard_cli.shared.DirectBoard.invoke", return_value=context) as invoke,
+            redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as error,
+        ):
+            self.assertEqual(main(["--url", context["board"], "priority", "T-2", "High",
+                                   "--by", "local-dri:00000000-0000-0000-0000-000000000001"]), 1)
+            self.assertIn("--local-dri", error.getvalue())
+            self.assertEqual(output.getvalue(), "")
+            invoke.assert_called_once()
+            self.assertEqual(invoke.call_args.args[0], "context")
+
     def test_priority_uses_the_signed_owner_and_canonical_value(self):
         context = {"actor": {"kind": "agent", "name": "Avery"}, "board": "https://board.example/tasks/"}
         with (

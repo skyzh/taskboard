@@ -64,6 +64,29 @@ def write_retry_hint(action, params):
     return None
 
 
+def permission_denial(body, *, unselected_local=False):
+    """Use only recognized permission explanations, never arbitrary hints or feedback."""
+    reason = body.get("error")
+    if isinstance(reason, dict):
+        reason = reason.get("message")
+    if unselected_local and reason in (
+        "Select an owned Local DRI to report watcher readiness.",
+        "Record historical Activity with a signed agent connection.",
+    ):
+        return "Select an owned Local DRI with --local-dri LOCAL_DRI_ID and verify it with context."
+    if reason in (
+        ACTIVITY_WRITE_DENIAL, ATTENTION_OWNER_DENIAL, EXTENSION_MANAGER_EXPLANATION,
+        "Only this project's manager can access its Raft channel setting.",
+        "Only the configured human administrator can change reporting lines. "
+        "Sign in as that person and open Settings → Reports to.",
+        "This action requires a standing Raft agent.",
+        "This ticket requires project write access.",
+        "Use your own signed identity without selecting a Local DRI for this read.",
+    ):
+        return reason
+    return "Permission denied. Check your signed identity with context and confirm project access."
+
+
 def postgres_write_error(status, body):
     if status == 503:
         code = body.get("code")
@@ -473,10 +496,12 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
                 f"Run `raft integration login --service {quote(service)}`, then verify the account and board "
                 "with `./tasks --shared context`."
             )
-            return reason, status, None, feedback
+            return reason, status, None, []
         explanation = body.get("error")
         if status == 403 and (body.get("code") == "WRONG_RAFT_CLIENT" or explanation == "WRONG_RAFT_CLIENT"):
-            return RAFT_BINDING_GUIDANCE, status, "raft-client-binding", feedback
+            return RAFT_BINDING_GUIDANCE, status, "raft-client-binding", []
+        if status == 403:
+            return permission_denial(body), status, None, []
         if isinstance(explanation, dict):
             explanation = explanation.get("message")
         for text in (body.get("hint"), explanation):
@@ -637,7 +662,9 @@ class SharedBoard:
                 reason = f"{reason} ({diagnostic})"
             if write:
                 if category == "postgres":
-                    raise RuntimeError(reason or unknown)
+                    raise RuntimeError(f"{reason or unknown} (HTTP {status})")
+                if status in TEMPORARY_READ_STATUS:
+                    raise RuntimeError(f"{unknown} (HTTP {status})")
                 message = f"Shared write rejected. {reason}" if reason else unknown
                 if feedback:
                     raise SharedFeedbackError(message, status=status, feedback=feedback)

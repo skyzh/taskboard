@@ -18,7 +18,7 @@ import webbrowser
 
 from .connection import (
     APP_REJECTION, WORK_TICKET_HEADER, SharedBoard, SharedFeedbackError, SharedReadError, TEMPORARY_READ_STATUS,
-    confirms_write, postgres_write_error, reply_json, response_feedback, work_ticket_context,
+    confirms_write, permission_denial, postgres_write_error, reply_json, response_feedback, work_ticket_context,
     write_retry_hint,
 )
 from .references import prefix as project_prefix
@@ -196,9 +196,16 @@ class DirectBoard(SharedBoard):
                 raise RuntimeError(retry_hint) from error
             raise
         if not 200 <= status < 300:
-            feedback = response_feedback(result) if status in APP_REJECTION else []
+            feedback = response_feedback(result) if status in APP_REJECTION - {401, 403} else []
             if status == 401:
-                message = self.authentication_error
+                message = f"{self.authentication_error} (HTTP 401)"
+            elif status == 403:
+                reason = permission_denial(result, unselected_local=(
+                    self.local_dri is None and parsed.path.startswith("/api/v1/raft/")
+                ))
+                message = f"{reason} (HTTP 403)"
+            elif status in TEMPORARY_READ_STATUS:
+                message = f"Taskboard is temporarily unavailable (HTTP {status}). Retry the read when available."
             else:
                 message = result.get("error") if status in APP_REJECTION else None
                 message = " ".join(message.split())[:300] if isinstance(message, str) else f"Taskboard returned HTTP {status}."
@@ -206,8 +213,10 @@ class DirectBoard(SharedBoard):
                 raise SharedReadError(message, reason=f"http-{status}", retryable=status in TEMPORARY_READ_STATUS,
                                       status=status if feedback else None, feedback=feedback)
             if status not in APP_REJECTION:
-                raise RuntimeError(postgres_write_error(status, result) or retry_hint
-                                   or "Shared write outcome unknown. Read the record before retrying.")
+                reason = postgres_write_error(status, result) or retry_hint or (
+                    "Shared write outcome unknown. Read the record before retrying."
+                )
+                raise RuntimeError(f"{reason} (HTTP {status})")
             if feedback:
                 raise SharedFeedbackError(message, status=status, feedback=feedback)
             raise RuntimeError(message)
