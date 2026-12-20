@@ -23,6 +23,27 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Preserve watcher cue history
+
+Back up `cue_pauses` and `stalled_cue_acknowledgments` with their tasks and
+events. Keep expired pauses, exact UTC timestamps, reasons, former owners
+and earlier events for the same ticket. Removing a pause may resume a cue
+early. Losing an acknowledgment may repeat a notification.
+
+Pauses first appeared during revision 0004 and acknowledgments during 0005.
+Each revision also shipped without its respective table. Neither that stamp
+nor the other table establishes that history never existed. The migration
+installs both on fresh initialization. Existing servers need independently
+older schema evidence for each absent table. Acknowledgments without pause
+storage are inconsistent. Existing rollout history checks still apply.
+
+If validation stops, keep the original closed. Compare a disposable copy
+with a verified backup from the same ledger. Check the owner and task keys,
+the pause kind, the timestamps and whether each event belongs to its task.
+Restore the consistent ledger from backup and run the upgrade checks again
+before retrying. If provenance is unclear, stop for operator review. Do not
+create empty tables, change revision stamps or discard old rows to proceed.
+
 ## Preserve idle goal offers
 
 Back up `goal_idle_offers` with the rest of the ledger. The original owner,
