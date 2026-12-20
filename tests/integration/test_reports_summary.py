@@ -180,6 +180,31 @@ def replay_active_summary_goal_completions(test, board, app, connect):
         board.action(viewer, "reports-summary", query_string={"project": "LAB"}, status=404)
 
 
+class MovedReviewReadTest(unittest.TestCase):
+    def test_missing_receipt_skips_unrelated_sqlite_logs(self):
+        import tasks_goal_cadence as cadence
+
+        board = fixtures.TasksServiceTest()
+        self.addCleanup(board.doCleanups)
+        board.setUp()
+        app = board.app(portal_reader=True)
+        owner, actor = board.login(app, "Avery")
+        ticket = board.action(owner, "save-goal", {"kind": "standing", "summary": "Check delivery"})["ticket"]
+        with closing(board.connect()) as db, write(db):
+            number = projects.resolve(db, ticket)
+            db.executemany(
+                """INSERT INTO events (task_id, action, actor, at, state, note, links)
+                   VALUES (?, 'log', ?, '2030-04-01T17:00:00Z', 'ready', 'Update', '[]')""",
+                [(number, actor)] * 1000,
+            )
+            # A full history scan needs thousands of VM steps even for an absent key.
+            db.set_progress_handler(lambda: 1, 1000)
+            try:
+                self.assertIsNone(cadence.occurrence_receipt(db, number, f"review:{ticket}:2030-04-01", summary=True))
+            finally:
+                db.set_progress_handler(None, 0)
+
+
 class ActiveSummaryHumanCutoffTest(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
