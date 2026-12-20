@@ -100,6 +100,38 @@ class ReviewImportTest(fixture.BackendTestCase):
         hidden()
         self.refused()
 
+    def test_review_issuance_window_and_exact_imported_run(self):
+        paths, source, event, native, imported, owner, peer, _ = seed(self.board, self.app)
+        self.change(f"UPDATE tasks SET project_prefix='T', project_number={source} WHERE id={source}")
+        public = self.app.test_client()
+        ready = f"UPDATE events SET at=? WHERE id=(SELECT ready_event_id FROM recurring_review_runs WHERE completed_event_id={event})"
+        run = f"UPDATE goal_outcome_runs SET missed_at=? WHERE completed_event_id={event}"
+
+        def set_times(issued, missed=None):
+            with closing(self.board.connect()) as db, write(db):
+                db.execute(ready, (issued,))
+                db.execute(run, (missed,))
+
+        # A completion after the deadline is valid. The issuance bounds are inclusive.
+        for issued in ("2030-04-01T20:00:00+00:00", "2030-04-02T00:15:00.000Z"):
+            set_times(issued)
+            self.assertEqual(self.board.call(public, paths[0]).json["items"], [imported, native])
+            self.start(schema_operation="check")
+        for issued, missed in (
+            ("2030-04-02T00:15:00.000001Z", None),
+            ("2030-04-01T19:59:59.999999Z", None),
+            ("2030-04-01T20:00:00Z", "2030-04-02T00:16:00Z"),
+        ):
+            with self.subTest(issued=issued, missed=missed):
+                set_times(issued, missed)
+                for client in (public, owner, peer):
+                    for path in paths:
+                        self.assertEqual(self.board.call(client, path, query_string={"limit": 1}).json,
+                                         {"items": [native], "next_cursor": None})
+                        self.assertEqual(self.board.call(client, path, query_string={"event_id": event}).json,
+                                         {"items": [], "next_cursor": None})
+                self.refused()
+
     def test_valid_moved_source_survives_upgrades_and_membership_stays_required(self):
         paths, source, _, native, imported, _, _, member = seed(self.board, self.app)
         for mode in ("check", "check-upgrade", "upgrade", "upgrade"):

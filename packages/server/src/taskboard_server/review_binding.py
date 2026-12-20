@@ -1,7 +1,9 @@
 """One receipt check for imported reviews, independent of current project visibility."""
 
-NATIVE = "native.key NOT LIKE 'recurring-review:R-%'"
+from tasks_core import event_time_sql
 
+
+NATIVE = "native.key NOT LIKE 'recurring-review:R-%'"
 
 
 def completion(alias):
@@ -10,6 +12,10 @@ def completion(alias):
       AND CAST(json_extract({alias}.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')
       AND json_extract({alias}.context, '$.recurring') = 'R-' || mapping.definition_id
       AND json_extract({alias}.context, '$.due_at') = run.due_at)"""
+
+
+def instant(column):
+    return event_time_sql(column, trim_fractional_zeros=True)
 
 
 # Correlate by the stored completion, never by the current project of a movable ticket.
@@ -23,6 +29,12 @@ RECEIPT = f"""
       AND native.key = 'recurring-review:R-' || mapping.definition_id || ':' || run.due_at
       AND native.due_at = run.due_at AND native.completed_at = event.at
       AND native.action = 'review' AND native.schedule_id IS NULL AND native.includes_advance = 0
+      AND native.start_before IS NULL AND native.delivered_at IS NULL AND native.delivered_event_id IS NULL
+      AND native.started_at IS NULL AND native.started_event_id IS NULL
+      AND native.missed_at IS NULL AND native.missed_event_id IS NULL
+      AND native.decision_task_id IS NULL AND native.decision_requested_event_id IS NULL
+      AND native.decision_answered_event_id IS NULL
+      AND {instant("ready.at")} BETWEEN {instant("run.due_at")} AND {instant("event.at")}
       AND ready.id < event.id AND ready.action IN ('add', 'unpark') AND ready.state = 'ready' AND NOT ready.backfill
       AND json_extract(ready.context, '$.recurring') = 'R-' || mapping.definition_id
       AND json_extract(ready.context, '$.due_at') = run.due_at

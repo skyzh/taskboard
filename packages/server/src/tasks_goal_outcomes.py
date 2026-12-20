@@ -416,14 +416,17 @@ def listing(db, project, principal, *, owner=None, owners=None, open_only=False)
                 SELECT events.at FROM events JOIN tasks AS anchor ON anchor.id = events.task_id
                 WHERE events.id = goal_outcomes.creation_event_id AND {anchor_scope}
                 UNION ALL
-                SELECT delivered_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
+                SELECT delivered_at FROM goal_outcome_runs AS native
+                WHERE native.goal_id = goal_outcomes.goal_id AND {review_import.NATIVE}
                 UNION ALL
-                SELECT started_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
+                SELECT started_at FROM goal_outcome_runs AS native
+                WHERE native.goal_id = goal_outcomes.goal_id AND {review_import.NATIVE}
                 UNION ALL
                 SELECT completed_at FROM goal_outcome_runs AS native
                 WHERE native.goal_id = goal_outcomes.goal_id AND {import_scope}
                 UNION ALL
-                SELECT missed_at FROM goal_outcome_runs WHERE goal_id = goal_outcomes.goal_id
+                SELECT missed_at FROM goal_outcome_runs AS native
+                WHERE native.goal_id = goal_outcomes.goal_id AND {review_import.NATIVE}
             ) AS activity
         ) AS last_activity_at, health_source.project_number AS source_ticket_number,
           assessment.id AS assessment_event_id, assessment.at AS assessment_at,
