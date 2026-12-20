@@ -250,6 +250,8 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
             resolve = f"resolve-question {task['key']} {request}"
             if question.get("selection_mode") == "multiple":
                 text.append(f"  Use {resolve} --select LABEL (repeat for each choice), or {resolve} --other ANSWER.")
+            elif task.get("context", {}).get("choices"):
+                text.append(f"  Use {resolve} --choice LABEL, or {resolve} --other ANSWER.")
             else:
                 text.append(f"  Resolve from this ticket with {resolve} ANSWER.")
     if not workers_only and (rollout := (detail.get("rollout") or {}).get("current")):
