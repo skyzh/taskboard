@@ -44,7 +44,6 @@ SCHEMA = (
         failed_at TEXT
     )
     """,
-    "CREATE INDEX IF NOT EXISTS notification_log_recipient ON notification_log (recipient, source_event_id DESC)",
     f"""
     CREATE TABLE IF NOT EXISTS wake_log (
         source_event_id INTEGER PRIMARY KEY REFERENCES events (id),
@@ -60,7 +59,6 @@ SCHEMA = (
         {WAKE_CARRIER_COLUMN}
     )
     """,
-    "CREATE INDEX IF NOT EXISTS wake_log_recipient ON wake_log (recipient, source_event_id DESC)",
 )
 STATUS = """
     CASE WHEN acknowledged_at IS NOT NULL THEN 'acknowledged'
