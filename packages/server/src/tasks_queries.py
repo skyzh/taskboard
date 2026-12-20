@@ -105,29 +105,26 @@ def decode_ready_order_cursor(value):
     return at, (priority, int(bucket), int(event_id))
 
 
-def subagent_launch_join(db, *, match_by_run=False):
-    event = "receipt" if match_by_run else "launch"
+def subagent_receipt(db, *, indexed=False):
     has_context = ledger.has_event_context(db)
-    context = f"{event}.context" if has_context else "'{}'"
+    context = "launch.context" if has_context else "'{}'"
+    if indexed and has_context:
+        action = ledger.WORKER_START_RECEIPT.format(event="launch.")
+    else:
+        action = f"launch.action = 'log' AND json_extract({context}, '$.audit.action') = 'worker-start'"
+    return (
+        f"CAST(json_extract({context}, '$.audit.run_id') AS BIGINT)",
+        f"({action}) AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')",
+    )
+
+
+def subagent_launch_join(db):
+    run_id, receipt = subagent_receipt(db)
     exclude_peer = ""
     if watches.has_table(db, "peer_asks"):
         exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
-    audit_match = f"""
-          json_extract({context}, '$.audit.action') = 'worker-start'
-          AND CAST(json_extract({context}, '$.audit.run_id') AS BIGINT) = worker_runs.id
-          AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')
-    """
-    if match_by_run:
-        # Narrow the task-keyed seek to worker-start logs when context is available.
-        receipt_filter = f"AND ({ledger.WORKER_START_RECEIPT.format(event='receipt.')})" if has_context else ""
-        match = f"""launch.id IN (
-            SELECT receipt.id FROM events AS receipt
-            WHERE receipt.task_id = worker_runs.task_id {receipt_filter}
-              AND CASE WHEN receipt.action = 'log' THEN ({audit_match}) ELSE FALSE END
-        )"""
-    else:
-        match = f"launch.task_id = worker_runs.task_id AND launch.action = 'log' AND {audit_match}"
-    return f"JOIN events AS launch ON {match} {exclude_peer}"
+    return f"""JOIN events AS launch ON launch.task_id = worker_runs.task_id
+               AND {receipt} AND {run_id} = worker_runs.id {exclude_peer}"""
 
 
 def title_suggestion_rank(needle, words, title):
@@ -4323,6 +4320,7 @@ class BoardQueries:
             )"""
         if timing is not None:
             started = timing.begin()
+        run_id, receipt = subagent_receipt(self.db, indexed=True)
         statement = f"""
             WITH {rollup_current},
                  project_tasks AS (
@@ -4352,12 +4350,20 @@ class BoardQueries:
                        {unlinked_reports}
                      GROUP BY current.dri
                  ),
+                 launches AS MATERIALIZED (
+                     -- Parse receipts once per scoped task. Repeated launch events count separately.
+                     SELECT launch.task_id, launch.actor, {run_id} AS run_id, current.display_state
+                     FROM (SELECT DISTINCT task_id FROM worker_runs) AS run_tasks
+                     CROSS JOIN current CROSS JOIN events AS launch
+                     WHERE current.id = run_tasks.task_id AND launch.task_id = run_tasks.task_id
+                       AND {receipt}
+                 ),
                  runs AS (
-                     SELECT launch.actor AS dri, {WORKER_COUNTS}
-                     FROM worker_runs CROSS JOIN current
-                     {subagent_launch_join(self.db, match_by_run=True)}
-                     WHERE current.id = worker_runs.task_id
-                     GROUP BY launch.actor
+                     SELECT current.actor AS dri, {WORKER_COUNTS}
+                     FROM launches AS current CROSS JOIN worker_runs
+                     WHERE worker_runs.id = current.run_id AND worker_runs.task_id = current.task_id
+                       {unlinked_reports}
+                     GROUP BY current.actor
                  ),
                  {roster_cte}
                  owners(dri) AS ({owner_source}),
