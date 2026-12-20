@@ -14,7 +14,7 @@ STORAGE = {
     "taskboard_server/postgres_runtime.py", "taskboard_server/summary_sql.py",
 }
 DIALECT_SQL = re.compile(
-    r"\b(?:INDEXED BY|FOR UPDATE|pg_constraint|jsonb_exists|pragma_foreign_key_list|plpgsql)\b", re.I,
+    r"\b(?:INDEXED BY|FOR UPDATE|pg_constraint|pg_attribute|pragma_table_info|jsonb_exists|pragma_foreign_key_list|plpgsql)\b", re.I,
 )
 
 
@@ -66,6 +66,8 @@ class StorageBoundaryTest(TestCase):
             "isinstance(db, sqlite3.Connection)",
             'self.db.create_function("matches_task_search", 6, matches)',
             'db.dialect.name == "postgresql"',
+            'db.execute("SELECT * FROM pragma_table_info(?)")',
+            'db.execute("SELECT attname FROM pg_attribute")',
             'statement = f"SELECT * FROM {table} FOR UPDATE"',
         ):
             with self.subTest(example=example):

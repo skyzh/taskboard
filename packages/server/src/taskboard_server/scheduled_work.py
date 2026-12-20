@@ -3,18 +3,20 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from fcntl import LOCK_EX, LOCK_NB, flock
+from functools import partial
 import os
 from threading import Condition
 from time import time
 
 from taskboard_server.due_work import tick
+from tasks_storage import job_lock_path
 
 
 @contextmanager
 def ownership(ledger, job="schedule"):
     # Multiple sender configurations can have different status files. Serialize
     # scheduling by the resolved board path, independently of delivery journals.
-    path = ledger.with_name(ledger.name + f".{job}.lock")
+    path = job_lock_path(ledger, job)
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "rb") as lock:
         flock(lock, LOCK_EX | LOCK_NB)
         yield
@@ -23,10 +25,10 @@ def ownership(ledger, job="schedule"):
 class ScheduledWork:
     """Catch up once on startup and then follow UTC half-minute boundaries."""
 
-    def __init__(self, ledger, *, clock=time, issue=tick):
+    def __init__(self, ledger, *, server=None, clock=time, issue=tick):
         self.ledger = ledger
         self.clock = clock
-        self.issue = issue
+        self.issue = partial(issue, server=server) if server else issue
         self.condition = Condition()
         self.finished = None
         self.jobs = {name: {"status": "starting"} for name in ("full", "deferrals")}

@@ -1,17 +1,16 @@
 """Opt-in placement for board-wide jobs in a web worker or a single watcher."""
 
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import partial
 import json
 import os
 from pathlib import Path
 import signal
-import sqlite3
 import sys
 from threading import Event, Thread
 
 import tasks_runtime_observations as runtime
-from tasks_storage import open_sqlite
+from tasks_storage import job_ledger, verify_job_ledger
 from taskboard_server import managed_ready_service as service, runtime_directory, sender_stats
 from taskboard_server.paths import CHECKOUT, PACKAGE
 from taskboard_server.ready_wake_operator import _Parser, _private_file, _uuid
@@ -35,21 +34,7 @@ def _path(value):
     return Path(value)
 
 
-def _check_binding(ledger, server):
-    # Scheduling starts independently of Raft I/O. Never initialize or repin a ledger here.
-    try:
-        with closing(open_sqlite(ledger, write_existing=False)) as db:
-            bindings = dict(db.execute(
-                "SELECT key, value FROM board_settings "
-                "WHERE key IN ('raft_server_id', 'marketplace_server_id', 'oidc_issuer')"
-            ))
-    except sqlite3.Error as error:
-        raise ValueError("Cannot read the board binding.") from error
-    if bindings != {"raft_server_id": server}:
-        raise ValueError("Jobs require an existing fixed Raft board matching the plan.")
-
-
-def load(path, host, *, database=None, raft=None, credential=None):
+def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=None):
     """Validate the common plan, loading credentials only for local delivery."""
     path = _path(str(path))
     directory = path.parent.stat()
@@ -74,20 +59,20 @@ def load(path, host, *, database=None, raft=None, credential=None):
         transfer = tuple(map(_path, transfer))
     selected = {job for job, target in jobs.items()
                 if (plan["default"] if target == "default" else target) == host}
-    ledger = _path(plan["ledger"]).resolve(strict=True)
     if not isinstance(plan["server"], str):
         raise ValueError("Supply a canonical Raft server ID.")
     server, slug = _uuid(plan["server"]), plan["slug"]
-    if not ledger.is_file() or not isinstance(slug, str) or not slug:
-        raise ValueError("Supply the existing SQLite ledger and server slug.")
-    if host == "server" and (not database or Path(database).resolve(strict=True) != ledger
-                             or not raft or raft.get("server_id") != server):
-        raise ValueError("Server jobs require this fixed Raft board and its SQLite ledger.")
+    ledger = job_ledger(plan["ledger"], path, jobs, serving=host == "server",
+                        database=database, postgres_dsn=postgres_dsn)
+    if not isinstance(slug, str) or not slug:
+        raise ValueError("Supply the server slug.")
+    if host == "server" and (not raft or raft.get("server_id") != server):
+        raise ValueError("Server jobs require this fixed Raft board.")
     if not selected:
         if host == "watcher":
             raise ValueError("No jobs are assigned to the watcher.")
         return None
-    _check_binding(ledger, server)
+    verify_job_ledger(ledger, server)
     scopes, secret = [], None
     if "delivery" in selected:
         board, identity, name, scopes = service._config(_path(plan["scope_config"]))
@@ -131,7 +116,7 @@ class Host:
                 except BlockingIOError:
                     pass
                 else:
-                    schedule = ScheduledWork(self.ledger) if "schedule" in self.selected else None
+                    schedule = ScheduledWork(self.ledger, server=self.server) if "schedule" in self.selected else None
                     stats = partial(sender_stats.run, transfer=self.transfer) if "stats" in self.selected else None
                     service.serve(self.status, CHECKOUT or PACKAGE, self.ledger, self.server, self.slug,
                                   self.scopes, self.stop, self.secret, stats=stats, scheduled_work=schedule,
