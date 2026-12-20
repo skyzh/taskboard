@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 20, 00:00–06:00 UTC · Ticket search.** PostgreSQL ticket lists now fetch sparse text matches from one ordered cursor per request. Check the next page for a rare title after upgrading. Existing filters and page cursors still apply.
 
+- **December 20, 00:00–06:00 UTC · Knowledge revisions.** After upgrading the server, maintainers can [retry a reconciliation](SHARED-BOARD.md#organize-and-maintain-knowledge) that stopped on a confirmed long proposal. Check the applied entries and their source links. No client or settings changes are required.
+
 - **December 20, 00:00–06:00 UTC · Attachment storage.** Before upgrading or importing, [check the attachment tables](operators/DATABASE-MIGRATIONS.md#preserve-ticket-attachments) even if uploads are disabled. Restore damaged storage from a verified backup. Confirm that an authorized reader can download a previously saved file.
 
 - **December 20, 00:00–06:00 UTC · Development release checks.** Before deploying a build that retires both Highlights actions, verify the installed hosted checker recognizes the paired removal in development fix-forward mode. Strict release checks still require every previous action. Install the reviewed operator changes separately.

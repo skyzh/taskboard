@@ -1660,6 +1660,11 @@ After recording the conclusion in the work ticket's Activity, supply its event I
   --brief 'Use the revised baseline and collect twenty samples.' --source-event 17
 ```
 
+If the proposal exceeds the recommended length, review the complete text and
+confirm that staging request with `--force-text` and `--force-text-reason`.
+Reconciliation uses the saved proposal. If you change the text, stage it again
+and confirm its length if prompted.
+
 During maintenance, run the signed reconciliation for each project where you
 can write. Limit a per-DRI pass to entries assigned to the given exact identity
 key.
