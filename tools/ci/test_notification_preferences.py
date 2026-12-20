@@ -1856,6 +1856,44 @@ class StorageReplayTest(unittest.TestCase):
         self.assertEqual(self.board.call(sam, route, method="POST", headers=ORIGIN, json=unopened_view).json,
                          {"count": 0, "active_agents": 0})
 
+    def test_review_time_import_validates_source_before_opening_destination(self):
+        app = self.board.app(portal_reader=True)
+        for name in ("Avery", "Blake"):
+            owner, _ = self.board.login(app, name)
+            self.board.action(owner, "save-goal", dict(kind="standing", summary="Review sample."))
+        snapshot = self.board.scratch / "times.sqlite"
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db, db:
+            source.backup(db)
+            db.execute("INSERT INTO goal_review_times VALUES (1, '09:00')")
+            db.execute("INSERT INTO board_settings VALUES ('goal-review-inactive:2', '00:00')")
+        before = snapshot.read_bytes()
+        dsn = self.postgres_fixture()
+
+        def interrupt(source, destination, table):
+            count = copy_table(source, destination, table)
+            if table == "goal_review_times":
+                raise RuntimeError("after times")
+            return count
+
+        with patch("tasks_storage_import.copy_table", interrupt), self.assertRaisesRegex(RuntimeError, "after times"):
+            import_snapshot(snapshot, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM pg_tables WHERE schemaname=current_schema()").fetchone()[0], 0)
+        self.assertEqual(import_snapshot(snapshot, dsn)["goal_review_times"], 1)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM goal_review_times")], [(1, "09:00")])
+            self.assertEqual(db.execute("SELECT value FROM board_settings WHERE key='goal-review-inactive:2'").fetchone()[0],
+                             "00:00")
+        self.assertTrue(snapshot.read_bytes() == before)
+        for statement in ("UPDATE goal_review_times SET review_time='25:60'", "DROP TABLE goal_review_times"):
+            with closing(sqlite3.connect(snapshot)) as db, db:
+                db.execute(statement)
+            damaged = snapshot.read_bytes()
+            with patch("tasks_storage_import.prepare_postgres") as prepare, self.assertRaisesRegex(ValueError, "goal_review_times"):
+                import_snapshot(snapshot, dsn)
+            prepare.assert_not_called()
+            self.assertTrue(snapshot.read_bytes() == damaged)
+
     def test_watcher_health_is_reestablished_after_sqlite_import(self):
         source = self.board.app(portal_reader=True)
         avery, _ = self.board.login(source, "Avery")

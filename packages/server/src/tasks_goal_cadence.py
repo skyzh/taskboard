@@ -17,12 +17,6 @@ from tasks_workflow_settings import routine_explore_paused
 from tasks_recurring import checked_slot, clear_move, moved_slot, moved_slots, utc, utc_text
 
 
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS goal_review_times (
-        task_id INTEGER PRIMARY KEY REFERENCES task_goals (task_id),
-        review_time TEXT NOT NULL
-    )
-"""
 DEADLINE_TIME = "09:00"
 
 

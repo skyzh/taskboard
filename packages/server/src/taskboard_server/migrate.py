@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_wake_receipts, notification_preferences, rollout_storage, ticket_receipts, watcher_health, worker_runs
+from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, notification_preferences, rollout_storage, ticket_receipts, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -242,6 +242,7 @@ def enable_sqlite_wal(connection):
             _, recorded = migration_receipt(connection)
             missing_cues(connection, recorded, upgrade=True, seed=seed)
             missing_watcher_health(connection, recorded, upgrade=True, seed=seed)
+        goal_review_times.missing(connection, seed=seed)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
 
 
@@ -992,6 +993,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     goal_idle_offers.layout(connection, upgrade=upgrade_preflight)
     missing_cues(connection, recorded, upgrade=upgrade_preflight)
     missing_watcher_health(connection, recorded, upgrade=upgrade_preflight)
+    goal_review_times.missing(connection)
     return config, schema_report(connection, config, recorded)
 
 
@@ -1038,6 +1040,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         offer_width = goal_idle_offers.layout(connection, upgrade=apply, seed=new or cli_seed)
         cues = missing_cues(connection, current, upgrade=apply, seed=new or cli_seed)
         install_health = missing_watcher_health(connection, current, upgrade=apply, seed=new or cli_seed)
+        install_times = goal_review_times.missing(connection, seed=new or cli_seed)
         bootstrap_writer(connection, initialize=prepare is not None)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
@@ -1047,6 +1050,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 require_tasknote_snapshots(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
+            if install_times:
+                goal_review_times.install(connection)
         if apply and install_watch_index:
             connection.exec_driver_sql(WATCH_INDEX)
         if apply and width != 12:
