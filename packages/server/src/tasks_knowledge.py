@@ -66,7 +66,6 @@ SCHEMA = (
         dri TEXT NOT NULL REFERENCES board_principals (ledger_key)
     )
     """,
-    "CREATE INDEX IF NOT EXISTS knowledge_maintenance_dri ON knowledge_maintenance_assignments (dri, task_id)",
     """
     CREATE TABLE IF NOT EXISTS knowledge_archive_state (
         task_id BIGINT PRIMARY KEY REFERENCES tasks (id),

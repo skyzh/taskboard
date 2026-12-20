@@ -590,6 +590,7 @@ LEDGER_INDEXES = (
     ("wake_log_recipient", "wake_log", "(recipient, source_event_id DESC)", ""),
     ("knowledge_stage_source", "knowledge_stages", "(source_id)", ""),
     ("knowledge_recurring_stage_source", "knowledge_recurring_stages", "(source_id)", ""),
+    ("knowledge_maintenance_dri", "knowledge_maintenance_assignments", "(dri, task_id)", ""),
 )
 
 

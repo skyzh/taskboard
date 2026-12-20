@@ -18,7 +18,8 @@ NOTICE = "notification_log_recipient"
 WAKE = "wake_log_recipient"
 STAGE = "knowledge_stage_source"
 RECURRING = "knowledge_recurring_stage_source"
-INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING)
+MAINTENANCE = "knowledge_maintenance_dri"
+INDEXES = (PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING, MAINTENANCE)
 
 
 class GoalIndexTest(fixture.BackendTestCase):
@@ -43,7 +44,8 @@ class GoalIndexTest(fixture.BackendTestCase):
         else:
             query = "SELECT name, sql FROM sqlite_schema WHERE type='index' AND name"
         with closing(self.board.connect()) as db:
-            return {row[0]: row[1] for row in db.execute(f"{query} IN (?, ?, ?, ?, ?, ?)", INDEXES)}
+            placeholders = ", ".join("?" for _ in INDEXES)
+            return {row[0]: row[1] for row in db.execute(f"{query} IN ({placeholders})", INDEXES)}
 
     def test_fresh_and_repaired_indexes_keep_populated_history(self):
         expected = self.definitions()
@@ -89,6 +91,9 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_knowledge_source_indexes_are_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((STAGE, RECURRING), "(source_id)")
 
+    def test_maintenance_index_is_preserved_or_installed_only_on_upgrade(self):
+        self.check_upgrade((MAINTENANCE,), "(dri, task_id)")
+
     def check_upgrade(self, names, keys):
         expected = self.definitions()
         for name in names:
@@ -96,7 +101,10 @@ class GoalIndexTest(fixture.BackendTestCase):
         with patch.object(migrate, "install_ledger_indexes") as install:
             self.start(schema_operation="upgrade")
             install.assert_not_called()
-        for missing in ((names[0],), (names[1],), names):
+        cases = [(name,) for name in names]
+        if len(names) > 1:
+            cases.append(names)
+        for missing in cases:
             self.change(*(f"DROP INDEX {name}" for name in missing))
             with self.assertRaisesRegex(ValueError, f"Missing {missing[0]}"):
                 self.start(schema_operation="check")
@@ -129,6 +137,8 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_conflicts_stop_before_writer_wal_or_destination(self):
         self.change(*(f"DROP INDEX {name}" for name in INDEXES))
         for name, definition in (
+            (MAINTENANCE, "knowledge_maintenance_assignments (task_id, dri)"),
+            (MAINTENANCE, "knowledge_maintenance_assignments (dri, task_id) WHERE task_id > 1"),
             (STAGE, "knowledge_stages (entry_id)"),
             (RECURRING, "knowledge_recurring_stages (entry_id, source_id)"),
             (STAGE, "knowledge_recurring_stages (source_id)"),
@@ -157,6 +167,19 @@ class GoalIndexTest(fixture.BackendTestCase):
                 if not self.postgres_dsn:
                     self.check_closed_snapshot(name)
                 self.change(f"DROP INDEX {name}")
+
+    def test_unique_maintainer_cannot_block_multiple_assignments(self):
+        self.change(f"DROP INDEX {MAINTENANCE}",
+                    f"CREATE UNIQUE INDEX {MAINTENANCE} ON knowledge_maintenance_assignments (dri)")
+        before = self.definitions()
+        with patch.object(migrate, "bootstrap_writer") as writer, self.assertRaisesRegex(
+            ValueError, f"Conflicting {MAINTENANCE}"
+        ):
+            self.start(schema_operation="upgrade")
+        writer.assert_not_called()
+        self.assertEqual(self.definitions(), before)
+        if not self.postgres_dsn:
+            self.check_closed_snapshot(MAINTENANCE)
 
     def check_closed_snapshot(self, name):
         with closing(sqlite3.connect(self.board.database)) as db:
