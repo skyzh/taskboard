@@ -127,6 +127,27 @@ class MountedCliTest(unittest.TestCase):
         self.actor = seed(sys.executable, ROOT, origin, cookie, self.database, postgres_dsn=dsn)
         return origin, cookie, env
 
+    def test_single_choice_question_shows_signed_resolution_commands(self):
+        origin, cookie, env = self.mount()
+        human_session(origin, "Sam")
+
+        def run(*args):
+            return cli_success(sys.executable, ROOT, env, *args)
+
+        for ticket, args in (("T-1", ("--choice", "Alpha")), ("T-2", ("--other", "Gamma"))):
+            run("start", ticket, "Check the options.")
+            run("assign-human", ticket, "Which sample?", "--on", "Sam", "--selection-mode", "single",
+                "--option", "Alpha", "--option", "Beta")
+            detail = io_action(origin, "task", cookie=cookie, query={"id": ticket})
+            request_id = str(detail["ticket_question"]["request_id"])
+            command = ("resolve-question", ticket, request_id)
+            shown = run("show", ticket)
+            self.assertIn(" ".join(command) + " --choice LABEL", shown)
+            self.assertIn(" ".join(command) + " --other ANSWER", shown)
+            answer = json.loads(run(*command, *args))
+            retry = json.loads(run(*command, *args))
+            self.assertEqual(answer["answer_event_id"], retry["answer_event_id"])
+
     def test_activity_normalization_across_mounted_writers(self):
         origin, cookie, team = self.mount(direct_reads=True, project_admin=True)
         local, headers = local_reader(origin, team, self.folder, self.public_cert, human_session(origin, "Sam"))
