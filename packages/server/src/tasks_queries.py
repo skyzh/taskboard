@@ -1278,8 +1278,10 @@ class BoardQueries:
                 self.db, project, self.principal, today, owner=owner, originals=bool(originals),
             )
             pending.update(originals[number] for number in pending_originals if number in originals)
-        summaries = goal_outcomes.summary_inputs(self.db, records, self.principal) if not include_work else {}
         progress_targets = []
+        summaries = (goal_outcomes.list_inputs(self.db, records, self.principal, progress_targets) if include_work
+                     else goal_outcomes.summary_inputs(self.db, records, self.principal))
+        dispositions = []
         items = []
         for row in records:
             goal_id = row["goal_id"]
@@ -1308,10 +1310,20 @@ class BoardQueries:
                 if schedule["action"] == "review" and schedule["state"] == "active" and schedule["next_at"]), None)
             item["latest_review"] = latest.get(goal_id)
             if row["state"] != "open" and not item["latest_review"] and not item["assessment"]:
-                outcome = goal_outcomes.presented_outcome(self.db, row, self.principal, evidence)
-                if outcome and not activity_deletions.contains(self.db, outcome["event_id"]):
-                    item["lifecycle_evidence"] = {key: outcome[key] for key in ("event_id", "at")}
+                dispositions.append((row, item))
             items.append(item)
+        if dispositions:
+            inputs = goal_outcomes.outcome_inputs(self.db, [row for row, _ in dispositions], self.principal)
+            _, events = inputs
+            deleted = activity_deletions.deleted_ids(self.db, (key for group in events.values() for key in group))
+
+            def timestamps(rows):
+                return {event["id"]: {"event_id": event["id"], "at": event["at"]} for event in rows}
+
+            for row, item in dispositions:
+                outcome = goal_outcomes.presented_outcome(self.db, row, self.principal, timestamps, inputs=inputs)
+                if outcome and outcome["event_id"] not in deleted:
+                    item["lifecycle_evidence"] = {key: outcome[key] for key in ("event_id", "at")}
         owner_progress.attach(self.db, progress_targets, self.principal)
         return items
 

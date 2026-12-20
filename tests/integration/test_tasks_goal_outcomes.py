@@ -2264,10 +2264,7 @@ class GoalOutcomeTest(TestCase):
                 self.assertIsNone(row.get("latest_review"))
                 self.assertEqual((row["assessment"]["reason"], row["assessment"]["next_action"]), ("", ""))
 
-    def test_reports_summary_batches_goal_schedule_reads(self):
-        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
-            projects.register(db, "LAB", "Another public project", self.owner_id)
-        statements = []
+    def trace_goal_reads(self, statements):
         if self.postgres_dsn:
             execute = tasks_storage.Postgres.execute
 
@@ -2275,7 +2272,7 @@ class GoalOutcomeTest(TestCase):
                 statements.append(statement)
                 return execute(db, statement, parameters)
 
-            tracing = patch.object(tasks_storage.Postgres, "execute", trace)
+            return patch.object(tasks_storage.Postgres, "execute", trace)
         else:
             connect = sqlite3.connect
 
@@ -2284,8 +2281,13 @@ class GoalOutcomeTest(TestCase):
                 db.set_trace_callback(statements.append)
                 return db
 
-            tracing = patch.object(sqlite3, "connect", trace)
+            return patch.object(sqlite3, "connect", trace)
 
+    def test_reports_summary_batches_goal_schedule_reads(self):
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Another public project", self.owner_id)
+        statements = []
+        tracing = self.trace_goal_reads(statements)
         counts = {}
         portal = self.app.test_client()
         for prior, total in ((0, 2), (2, 12)):
@@ -2309,6 +2311,71 @@ class GoalOutcomeTest(TestCase):
                         counts[key] = len(statements)
                     else:
                         self.assertLessEqual(len(statements), counts[key] + 4)
+
+    def test_goal_list_batches_settings_and_work_without_changing_responses(self):
+        portal = self.app.test_client()
+        path = "/api/v1/goals"
+        self.assertEqual(self.fixture.call(portal, path).json["items"], [])
+        work = self.action("create-task", {"title": "Shared milestone work", "step": "Check progress."})
+        ticket = work["receipt"].split()[0]
+        self.action("advance-task", {"id": ticket, "transition": "start", "note": "Checking."})
+        statements, counts = [], {}
+        for number in range(1, 13):
+            self.action("save-goal", {
+                "kind": "dated", "summary": f"Milestone {number}", "deadline": "2030-04-04",
+            })
+            self.action("set-goal-review-time", {"id": f"T-{number + 1}", "time": "09:00"})
+            if number % 2:
+                self.action("change-goal-work", {"goal_id": f"G-{number + 1}", "ticket": ticket, "change": "link"})
+            if number not in (2, 12):
+                continue
+            for scope in ({"project": "T"}, {"scope": "all"}):
+                for reader in (self.peer, portal):
+                    statements.clear()
+                    with self.trace_goal_reads(statements):
+                        actual = self.fixture.call(reader, path, query_string=scope).json
+                    key = reader, tuple(scope.items())
+                    if number == 2:
+                        counts[key] = len(statements)
+                    else:
+                        self.assertLessEqual(len(statements), counts[key] + 2)
+                    with patch.object(outcomes, "list_inputs", return_value={}):
+                        expected = self.fixture.call(reader, path, query_string=scope).json
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(len(actual["items"]), number)
+                    self.assertEqual(sum(len(row["linked_work"]) for row in actual["items"]), number // 2)
+
+    def test_goal_list_batches_historical_tickets_and_completed_outcomes(self):
+        ticket = self.action("create-task", {"title": "Review work", "step": "Check results."})
+        work = ticket["receipt"].split()[0]
+        path = "/api/v1/goals"
+        counts = {}
+        portal = self.app.test_client()
+        for number in range(1, 7):
+            self.action("save-goal", {"kind": "dated", "summary": f"Done {number}", "deadline": "2030-04-05"})
+            for transition in ("start", "done"):
+                self.action("advance-task", {"id": f"T-{2 * number}", "transition": transition, "note": "Verified."})
+            with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+                goals.create_goal_ticket(db, "T", self.owner_id, "original", f"Historical {number}",
+                                         "2030-04-06", json.dumps([projects.resolve(db, work)]))
+            if number not in (1, 6):
+                continue
+            for reader in (self.peer, portal):
+                statements = []
+                with self.trace_goal_reads(statements):
+                    items = self.fixture.call(reader, path).json["items"]
+                if number == 1:
+                    counts[reader] = len(statements)
+                else:
+                    self.assertLessEqual(len(statements), counts[reader] + 2)
+                self.assertEqual(len(items), 2 * number)
+                for row in items[:number]:
+                    self.assertEqual(row["state"], "completed")
+                    self.assertEqual(row["lifecycle_evidence"]["at"], row["last_activity_at"])
+                for row in items[number:]:
+                    self.assertEqual(row["state"], "open")
+                    self.assertEqual([item["ticket"] for item in row["linked_work"]], [work])
+                    self.assertFalse(row["can_edit"])
 
     def migrate_goal(self):
         self.action("save-goal", {"kind": "standing", "summary": "Verify additive goal outcomes"})
