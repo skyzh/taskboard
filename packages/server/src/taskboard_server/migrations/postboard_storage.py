@@ -46,12 +46,15 @@ def sqlite_table(connection, name, ddl):
 
 def postgres_table(connection, name):
     relation = connection.exec_driver_sql("""
-        SELECT oid, relkind FROM pg_class
+        SELECT oid, relkind, relpersistence FROM pg_class
         WHERE relnamespace = current_schema()::regnamespace AND relname = %s
     """, (name,)).first()
     if not relation:
         return False
-    oid, kind = relation
+    oid, kind, persistence = relation
+    # UNLOGGED tables have the same columns and keys but lose rows after a crash.
+    if kind != "r" or persistence != "p":
+        raise ValueError(INVALID)
     columns = connection.exec_driver_sql("""
         SELECT attname, format_type(atttypid, atttypmod), attnotnull AND NOT atthasdef AND attidentity = ''
         FROM pg_attribute WHERE attrelid = %s AND attnum > 0 AND NOT attisdropped ORDER BY attnum
@@ -76,7 +79,7 @@ def postgres_table(connection, name):
     constraints = connection.exec_driver_sql("""
         SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = %s AND contype <> 'n'
     """, (oid,)).scalars()
-    if kind != "r" or columns != expected or sorted(constraints) != keys:
+    if columns != expected or sorted(constraints) != keys:
         raise ValueError(INVALID)
     if connection.exec_driver_sql("""
         SELECT 1 FROM pg_index WHERE indrelid = %s AND (NOT indisvalid OR (indisunique AND NOT indisprimary))
