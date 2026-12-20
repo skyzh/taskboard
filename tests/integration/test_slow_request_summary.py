@@ -91,6 +91,32 @@ class SlowRequestSummaryTest(unittest.TestCase):
             "coverage": "no_coverage", "malformed_markers": 0, "groups": [],
         })
 
+    def test_names_only_exact_signed_read_templates(self):
+        routes = ["/api/v1/raft/" + name for name in ("context", "my-next", "my-queue", "task")]
+        summary = self.summarize(*(record(route=route) for route in routes),
+                                 record(route=routes[1], app_elapsed_ms=900))
+        self.assertEqual([group["route"] for group in summary["groups"]], routes)
+        inbox = summary["groups"][1]
+        self.assertEqual((inbox["slow_count"], inbox["max_app_elapsed_ms"]), (2, 900))
+
+    def test_signed_lookalikes_stay_private(self):
+        unknown = ["/api/v1/raft/task/private-fixture", "/api/v1/raft/my-next-private-fixture",
+                   "/api/v1/raft/<name>", "/api/v1/raft/private-fixture"]
+        summary = self.summarize(
+            *(record(route=route) for route in unknown),
+            record(route="/api/v1/raft/my-next", method="POST"),
+            record(route="/api/v1/raft/my-next?actor=private-fixture"),
+            record(route="/api/v1/raft/task/T-321"),
+            record(route="/api/v1/raft/task", actor="private-fixture"),
+        )
+        self.assertEqual(summary["malformed_markers"], 3)
+        groups = summary["groups"]
+        self.assertEqual(sorted(row["route"] for row in groups if row["method"] == "GET"),
+                         sorted(map(route_id, unknown)))
+        self.assertEqual(len(groups), 5)
+        self.assertTrue(all(row["route"].startswith("route-sha256:") for row in groups))
+        self.assertNotIn("private-fixture", json.dumps(summary))
+
     def test_window_requires_an_increasing_utc_pair(self):
         for args in (
             ("--from", "2026-11-29T19:00:00Z"),
