@@ -3781,7 +3781,55 @@ class BoardQueries:
                 outcomes[event.pop("outcome_project"), event.pop("outcome_owner")].append(event)
         return outcomes
 
-    def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None, combined_active=False):
+    def active_project_outcomes(self, people, project, exclude_requests):
+        # Merge the two action scans in descending ID order. A busy owner can
+        # crowd out the others, so spend at most twice the page's capacity.
+        limit = self.report_preview_limit
+        outcomes = {(project, person): [] for person in people}
+        remaining = dict.fromkeys(people, limit)
+        cap = 2 * len(remaining) * limit
+        branch = f"""
+            SELECT events.id AS eid, tasks.dri FROM events
+            CROSS JOIN tasks ON tasks.id = events.task_id
+            WHERE events.action = ? AND tasks.project_prefix = ?
+                AND tasks.dri IN ({", ".join("?" for _ in people)})
+                AND {ledger.work_records_sql(self.db)} {exclude_requests}
+                AND {activity_deletions.visible_sql(self.db)}
+        """
+        args = (project, *people)
+        winners = {}
+        cutoff = None
+        with closing(self.db.execute(
+            f"{branch} UNION ALL {branch} ORDER BY eid DESC", ("done", *args, "decide", *args),
+        )) as rows:
+            for count, (event_id, person) in enumerate(rows, 1):
+                if person in remaining:
+                    winners[event_id] = person
+                    remaining[person] -= 1
+                    if not remaining[person]:
+                        del remaining[person]
+                if not remaining:
+                    break
+                if count == cap:
+                    # Resume below the last yielded row, even if it was surplus.
+                    cutoff = event_id
+                    break
+
+        if winners:
+            marks = ", ".join("?" for _ in winners)
+            for row in self.db.execute(
+                f"{ACTIVITY_SELECT} WHERE events.id IN ({marks}) ORDER BY events.id DESC", tuple(winners),
+            ):
+                outcomes[project, winners[row["id"]]].append(row)
+        if cutoff is not None:
+            for person, needed in remaining.items():
+                outcomes[project, person].extend(self.recent_report_outcomes(
+                    person, project, exclude_requests=exclude_requests, before_id=cutoff, limit=needed,
+                ))
+        return outcomes
+
+    def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None, combined_active=False,
+                               before_id=None, limit=None):
         exclude_watched = f"AND NOT {self.ticket_watch_sql('tasks')}" if watcher else ""
         watch_args = (watcher,) if watcher else ()
         scope = f"""tasks.dri = ? AND tasks.project_prefix = ?
@@ -3809,6 +3857,12 @@ class BoardQueries:
             ).fetchall()
 
         # Read each action in event ID order before combining the small results.
+        args = (owner, project, *watch_args)
+        if before_id is not None:
+            scope += " AND events.id < ?"
+            args += (before_id,)
+        if limit is None:
+            limit = self.report_preview_limit
         recent_ids = f"""
             SELECT events.id FROM events JOIN tasks ON tasks.id = events.task_id
             WHERE events.action = ? AND {scope}
@@ -3820,8 +3874,7 @@ class BoardQueries:
             {ACTIVITY_SELECT}
             WHERE events.id IN (SELECT id FROM completions UNION ALL SELECT id FROM decisions)
             ORDER BY events.id DESC LIMIT ?
-            """, ("done", owner, project, *watch_args, self.report_preview_limit,
-                  "decide", owner, project, *watch_args, self.report_preview_limit, self.report_preview_limit),
+            """, ("done", *args, limit, "decide", *args, limit, limit),
         ).fetchall()
 
     @staticmethod
@@ -4468,6 +4521,13 @@ class BoardQueries:
 
         def render(visible, *, combining=False, local_watchers=None, outcomes_by_pair=None):
             people = [row["dri"] for row in visible]
+            if (summary_view == "active" and project and not combining and not watcher
+                    and not self.report_outcome_presence and tasks_storage.batch_project_outcomes(self.db, len(people))):
+                if timing is not None:
+                    started = timing.begin()
+                outcomes_by_pair = self.active_project_outcomes(people, project, exclude_requests)
+                if timing is not None:
+                    timing.add("recent", started)
             activities = None
             if summary_view == "active" and project:
                 eligible = [
