@@ -94,6 +94,8 @@ jobs:
           uv run --no-sync python -B -W error::ResourceWarning -m unittest discover -s tools/release -p test_attended_launch_log.py
           uv run --no-sync python -B -W error::ResourceWarning -m unittest discover -s tools/release -p test_publish_release_wait.py
           uv run --no-sync python -B -W error::ResourceWarning -m unittest discover -s tools/release -p test_release_observation.py
+          test -f tools/release/test_deployment_grant.py
+          env PYTHONPATH=packages/client/src uv run --no-sync python -B -W error::ResourceWarning -m unittest discover -s tools/release -p test_deployment_grant.py
 
       - name: Run the OpenID Connect fixture tests
         run: |
