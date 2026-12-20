@@ -166,7 +166,6 @@ def ensure_reference_schema(db):
 
 def ensure_watch_schema(db):
     db.execute(GOAL_WATCH_SCHEMA)
-    db.execute("CREATE INDEX IF NOT EXISTS goal_watches_watcher ON goal_watches (watcher, task_id)")
     columns = tasks_storage.table_columns(db, "task_watches")
     if "watch_mode" not in columns:
         db.execute(f"ALTER TABLE task_watches ADD COLUMN {WATCH_MODE_COLUMN}")
