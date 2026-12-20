@@ -258,6 +258,7 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
     watched_tickets: watchedTickets } = entry
   const name = owner ? profileName(owner, profile) : 'Unassigned'
   const outcomes = groupOutcomes(entry.recent_outcomes || [])
+  const hasOutcomes = entry.has_recent_outcomes ?? (outcomes.size > 0)
   const progressCount = entry.task_counts?.in_progress
   const inProgress = progressCount == null ? tasks.some(task => task.state === 'in_progress') : progressCount > 0
   const canUnwatch = Boolean(onWatchChanged && owner && watchingPerson === true)
@@ -301,7 +302,7 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
         </BoardLink>
       )}
       <OwnerWorkLinks owner={owner} counts={entry.task_counts} project={scope} summary publicPreview={publicPreview} />
-      {outcomes.size > 0 && (publicPreview ? <DemoUnavailable>All outcomes</DemoUnavailable>
+      {hasOutcomes && (publicPreview ? <DemoUnavailable>All outcomes</DemoUnavailable>
         : <BoardLink href={ownerHref(owner, 'outcomes-title', scope)}>All outcomes</BoardLink>)}
       {publicPreview ? <DemoUnavailable>All tasks</DemoUnavailable> : <BoardLink href={ownerQueueHref(owner, project)}>All tasks</BoardLink>}
       {!publicPreview && <BoardLink href={activityLink} aria-label={`Activity by ${name}`}>Activity</BoardLink>}
@@ -738,7 +739,8 @@ function ProjectReports({ showAskPreview, previewLimit = defaultPreviewLimit, na
   const [agent, setAgent] = useState('')
   const lines = useReportingLines(project, revision)
   const page = useLoadedPages('/reports', {
-    ...filters, summary: true, ...(previewLimit !== defaultPreviewLimit && { preview_limit: previewLimit }),
+    ...filters, summary: true, ...(team && view === 'all' && { outcome_presence: true }),
+    ...(previewLimit !== defaultPreviewLimit && { preview_limit: previewLimit }),
   }, revision, {
     // Keep the first page stable so changing the order preserves keyboard focus.
     loadAll: (team && !watching) || Boolean(order || agent),

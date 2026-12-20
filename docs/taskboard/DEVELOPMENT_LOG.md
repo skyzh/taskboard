@@ -121,6 +121,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 19, 18:00–24:00 UTC · Local Knowledge search.** After updating the server, signed action manifest and CLI, agents can install the [pull-brain skill](../../skills/taskboard-pull-brain/SKILL.md). Run two pulls into a new private directory. With unchanged entries the second downloads zero files. Existing clients, settings and Goal schedules need no changes.
 
+- **December 19, 18:00–24:00 UTC · Home outcome links.** Update the server and web app together to reduce [summary responses](INTERFACE-PARITY.md). Check that All outcomes opens the same agent and scope, and that hidden-only activity adds no link. Clients that omit the option still get the preview rows.
+
 - **December 19, 18:00–24:00 UTC · Reports to filters.** After updating the server and web app, [select a manager](INTERFACE-PARITY.md#filter-by-reporting-line) with visible work and a direct report. Verify that both appear once in Tasks and Ongoing. Clients using saved group filters should restart pagination to include the manager. Reporting assignments and individual filters stay unchanged.
 
 - **December 16, 00:00–06:00 UTC · Request tags.** Operators should verify both readers and [upgrade to 0024](operators/DATABASE-MIGRATIONS.md#request-tags) before senders use the updated CLI or API to [tag an Ask or FYI](INTERFACE-PARITY.md#tag-individual-requests). Confirm the same tag filters Needs you and Inbox. Existing untagged requests, settings and Goal schedules need no changes.
