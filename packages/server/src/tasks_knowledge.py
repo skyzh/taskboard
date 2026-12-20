@@ -45,7 +45,6 @@ SCHEMA = (
         PRIMARY KEY (entry_id, source_id)
     )
     """,
-    "CREATE INDEX IF NOT EXISTS knowledge_stage_source ON knowledge_stages (source_id)",
     """
     CREATE TABLE IF NOT EXISTS knowledge_recurring_stages (
         entry_id BIGINT NOT NULL REFERENCES tasks (id),
@@ -61,7 +60,6 @@ SCHEMA = (
         PRIMARY KEY (entry_id, source_id, review_event_id)
     )
     """,
-    "CREATE INDEX IF NOT EXISTS knowledge_recurring_stage_source ON knowledge_recurring_stages (source_id)",
     """
     CREATE TABLE IF NOT EXISTS knowledge_maintenance_assignments (
         task_id BIGINT PRIMARY KEY REFERENCES tasks (id),
