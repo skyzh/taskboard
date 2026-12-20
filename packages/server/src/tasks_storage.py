@@ -521,8 +521,8 @@ def active_rollup_filter(db):
 
 
 def batch_last_activity(db, count):
-    # Only ten-owner pages showed a consistent gain in SQLite replays.
-    return count == 10 and not isinstance(db, Postgres)
+    # Keep batching limited to the eligible owner counts supported by SQLite replays.
+    return count in (8, 10) and not isinstance(db, Postgres)
 
 
 def outcome_day_sql(db, time_zone):
