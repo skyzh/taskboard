@@ -2,8 +2,13 @@
 
 from contextlib import closing
 import json
+import sqlite3
 from unittest.mock import patch
 
+from taskboard_server.migrations import field_receipts
+from tasks_storage import write, SCHEMA_REVISION_TABLE
+from tasks_storage_import import import_snapshot
+import tasks_activity_deletions
 import test_tasks_service as fixtures
 
 
@@ -119,3 +124,178 @@ class TicketOriginTest(fixtures.BackendTestCase):
         self.assertEqual(self.detail(key)["ticket_fields"]["fields"][0]["value"], "Human request")
         old = self.board.call(self.agent, f"/api/v1/tasks/{key}/ticket-fields?event={first['event_id']}").json
         self.assertEqual(old["value"], "Agent initiative")
+
+    def history(self):
+        with closing(self.board.connect()) as db:
+            return [tuple(row) for row in db.execute(field_receipts.ROWS)]
+
+    def populate(self):
+        self.configure([ORIGIN])
+        self.board.action(self.agent, "create-task", WORK)
+        key = self.board.action(self.agent, "create-task", {**WORK, "origin": "Human request"})["key"]
+        update = {"id": key, "field": "origin", "method": "declared", "value": "Agent initiative",
+                  "basis": "Updated.", "url": "https://example.test/first"}
+        first = self.board.action(self.agent, "set-ticket-field", update)
+        update["url"] = "https://example.test/second"
+        last = self.board.action(self.agent, "set-ticket-field", update)
+        self.assertNotEqual(first["event_id"], last["event_id"])
+        self.assertEqual(last, self.board.action(self.agent, "set-ticket-field", update))
+        return key, first["event_id"], last["event_id"]
+
+    def restart(self, **options):
+        self.board.provider = fixtures.FixtureRaft()
+        return self.board.app(portal_reader=True, **options)
+
+    def test_history_survives_configuration_changes_and_deletion(self):
+        key, first, last = self.populate()
+        original = self.history()
+        self.assertEqual(len(original), 3)
+        self.configure([{**ORIGIN, "choices": ["Other"], "label": "Changed"}])
+        field, = self.detail(key)["ticket_fields"]["fields"]
+        self.assertEqual((field["label"], field["value"]), ("Changed", "Agent initiative"))
+        self.configure([{"key": "origin", "kind": "text", "prompt": "Where?", "label": "Place"}])
+        self.assertEqual(self.detail(key)["ticket_fields"]["fields"][0]["method"], "unknown")
+        self.configure([])
+        self.assertNotIn("ticket_fields", self.detail(key))
+        path = f"/api/v1/tasks/{key}/ticket-fields?event={first}"
+        self.assertEqual(self.board.call(self.agent, path).json["links"][0]["url"], "https://example.test/first")
+        self.configure([ORIGIN])
+        field, = self.detail(key)["ticket_fields"]["fields"]
+        self.assertEqual((field["event_id"], field["links"][0]["url"]), (last, "https://example.test/second"))
+        with closing(self.board.connect()) as db, write(db):
+            tasks_activity_deletions.delete(db, last, self.agent_id, "2026-01-01T00:00:00Z")
+        field, = self.detail(key)["ticket_fields"]["fields"]
+        self.assertEqual((field["basis"], field["links"], field["value"]), ("", [], "Agent initiative"))
+        moved = self.board.call(self.agent, f"/api/v1/tasks/{key}/project", method="POST",
+                                json={"project": "OPS"}).json["key"]
+        self.assertNotIn("ticket_fields", self.detail(moved))
+        returned = self.board.call(self.agent, f"/api/v1/tasks/{moved}/project", method="POST",
+                                   json={"project": "T"}).json["key"]
+        self.assertEqual(self.detail(returned)["ticket_fields"]["fields"][0]["event_id"], last)
+        self.restart(schema_operation="check")
+        self.restart(schema_operation="upgrade")
+        public = self.restart().test_client()
+        payload = self.board.call(public, f"/api/v1/tasks/{returned}").json
+        self.assertNotIn("ticket_fields", payload)
+        self.assertNotIn("example.test/second", json.dumps(payload))
+        self.board.call(public, path, status=401)
+        self.assertEqual(original, self.history())
+
+    def damage(self, statement):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute(statement)
+
+    def refuse(self, message):
+        if not self.postgres_dsn:
+            with closing(sqlite3.connect(self.board.database)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+            original = self.board.database.read_bytes()
+            with patch("tasks_storage_import.prepare_postgres") as destination:
+                with self.assertRaisesRegex(ValueError, message):
+                    import_snapshot(self.board.database, "unused")
+                destination.assert_not_called()
+        for mode in ("check", "check-upgrade", "upgrade"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, message):
+                self.restart(schema_operation=mode)
+        if not self.postgres_dsn:
+            self.assertEqual(self.board.database.read_bytes(), original)
+
+    def test_missing_service_table(self):
+        self.populate()
+        self.damage("DROP TABLE ticket_field_receipts")
+        self.refuse("Missing ticket_field_receipts")
+        with self.assertRaisesRegex(ValueError, "Missing ticket_field_receipts"):
+            self.restart()
+        self.damage(f"DROP TABLE {SCHEMA_REVISION_TABLE}")
+        with self.assertRaisesRegex(ValueError, "Missing ticket_field_receipts"):
+            self.restart()
+
+    def test_required_receipt_is_checked_offline(self):
+        _, _, last = self.populate()
+        self.damage(f"DELETE FROM ticket_field_receipts WHERE event_id={last}")
+        self.refuse("Missing required ticket_field_receipts")
+        with patch.object(field_receipts, "history", side_effect=AssertionError("startup history scan")):
+            self.restart()
+            self.restart(schema_startup="validate-only")
+        self.assertEqual(len(self.history()), 2)
+
+    def test_invalid_late_evidence(self):
+        _, _, last = self.populate()
+        for raw in ('[["broken"]]', 'not JSON'):
+            self.damage(f"UPDATE ticket_field_receipts SET links='{raw}' WHERE event_id={last}")
+            self.refuse("Invalid ticket_field_receipts")
+        self.restart()
+        self.assertEqual(self.history()[-1][-1], "not JSON")
+
+    def test_missing_correction_pointer(self):
+        _, _, last = self.populate()
+        context = json.dumps({"audit": {"action": "set-ticket-field"}})
+        self.damage(f"UPDATE events SET context='{context}' WHERE id={last}")
+        self.refuse("Invalid ticket_field_receipts")
+
+    def test_receipt_layout_rechecked_after_writer_lock(self):
+        from taskboard_server import migrate
+
+        self.populate()
+        before = self.history()
+        lock = migrate.prepare_connection
+
+        def changed(connection, **options):
+            lock(connection, **options)
+            connection.exec_driver_sql("ALTER TABLE ticket_field_receipts RENAME COLUMN links TO evidence")
+
+        with patch.object(migrate, "prepare_connection", changed), patch.object(migrate, "bootstrap_writer") as writer:
+            with self.assertRaisesRegex(ValueError, "Invalid ticket_field_receipts"):
+                self.restart()
+            writer.assert_not_called()
+        self.restart(schema_operation="check")
+        self.assertEqual(self.history(), before)
+
+    def test_conflicting_key(self):
+        self.populate()
+        self.damage("CREATE UNIQUE INDEX accidental ON ticket_field_receipts (links, event_id)")
+        self.refuse("Invalid ticket_field_receipts")
+        with self.assertRaisesRegex(ValueError, "Invalid ticket_field_receipts"):
+            self.restart()
+
+    def test_malformed_late_value(self):
+        _, _, last = self.populate()
+        self.damage(f"UPDATE ticket_field_receipts SET value='{{}}' WHERE event_id={last}")
+        self.refuse("Invalid ticket_field_receipts")
+
+    def test_orphan_project(self):
+        self.populate()
+        if self.postgres_dsn:
+            self.damage("ALTER TABLE ticket_field_receipts DROP CONSTRAINT ticket_field_receipts_project_prefix_fkey")
+            self.damage("UPDATE ticket_field_receipts SET project_prefix='MISSING'")
+            self.damage("ALTER TABLE ticket_field_receipts ADD FOREIGN KEY (project_prefix) REFERENCES projects(prefix) NOT VALID")
+        else:
+            with closing(sqlite3.connect(self.board.database)) as db, db:
+                db.execute("PRAGMA foreign_keys=OFF")
+                db.execute("UPDATE ticket_field_receipts SET project_prefix='MISSING'")
+        self.refuse("Invalid ticket_field_receipts")
+
+    def test_routine_receipt_check_reads_only_catalogs(self):
+        from sqlalchemy import event
+        from taskboard_server import migrate
+
+        self.populate()
+        engine = (migrate.postgres_engine(self.board.postgres_dsn) if self.postgres_dsn
+                  else migrate.sqlite_engine(self.board.database))
+        self.addCleanup(engine.dispose)
+        reads = []
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            reads.append(" ".join(statement.lower().split()))
+
+        with engine.connect() as connection:
+            event.listen(connection, "before_cursor_execute", record)
+            self.assertFalse(field_receipts.missing(connection))
+            self.assertTrue(reads)
+            for statement in reads:
+                self.assertRegex(statement, r"from (pg_|main.sqlite_schema|temp.sqlite_schema)|^pragma main.index_list")
+                self.assertNotRegex(statement, r"(from|join) (main\.)?(events|ticket_field_receipts)\b")
+            shadow = "CREATE TEMP TABLE ticket_field_receipts (event_id INTEGER)"
+            connection.exec_driver_sql(shadow)
+            with self.assertRaisesRegex(ValueError, "Invalid ticket_field_receipts"):
+                field_receipts.missing(connection)
