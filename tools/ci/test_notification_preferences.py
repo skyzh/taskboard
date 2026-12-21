@@ -1323,6 +1323,42 @@ class StorageReplayTest(unittest.TestCase):
         self.assertEqual((profile["name"], profile["role"]), ("Avery", "Fictional release tester"))
         self.assertEqual((task["title"], task["dri"]), ("Verify the original ticket", owner_id))
 
+    def test_assignee_watch_snapshot_preserves_pairs_or_adopts_empty(self):
+        self.board.app(portal_reader=True)
+        pairs = [("a", "x"), ("a", "y"), ("b", "x")]
+        snapshot = self.board.scratch / "people.sqlite"
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db, db:
+            source.backup(db)
+            db.executemany("INSERT INTO assignee_watches VALUES (?, ?)", pairs)
+        dsn = self.postgres_fixture()
+        before = snapshot.read_bytes()
+        with patch("tasks_storage_import.copy_table") as copy:
+            def interrupt(source, destination, table):
+                count = copy_table(source, destination, table)
+                if table == "assignee_watches":
+                    raise RuntimeError("after pairs")
+                return count
+
+            copy.side_effect = interrupt
+            with self.assertRaisesRegex(RuntimeError, "after pairs"):
+                import_snapshot(snapshot, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertIsNone(db.execute("SELECT to_regclass('assignee_watches')").fetchone()[0])
+        self.assertEqual(import_snapshot(snapshot, dsn)["assignee_watches"], 3)
+        self.assertTrue(snapshot.read_bytes() == before)
+        with closing(Postgres(dsn)) as db:
+            rows = db.execute("SELECT * FROM assignee_watches ORDER BY watcher, owner")
+            self.assertEqual([tuple(row) for row in rows], pairs)
+        with closing(sqlite3.connect(snapshot)) as db, db:
+            db.execute("DROP TABLE assignee_watches")
+        dsn = self.postgres_fixture()
+        before = snapshot.read_bytes()
+        with self.assertLogs("taskboard_server.migrations.assignee_watches", level="WARNING"):
+            self.assertNotIn("assignee_watches", import_snapshot(snapshot, dsn))
+        self.assertTrue(snapshot.read_bytes() == before)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM assignee_watches").fetchone()[0], 0)
+
     def test_postgres_watching_upgrades_a_ledger_with_existing_ticket_watches(self):
         dsn = self.postgres_fixture()
         app = self.postgres_app(dsn)

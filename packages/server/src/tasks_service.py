@@ -113,7 +113,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
-from taskboard_server.migrations import attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, rollout_storage
+from taskboard_server.migrations import assignee_watches, attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, rollout_storage
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
@@ -431,7 +431,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         knowledge_records.ensure_schema(db)
         knowledge_records.migrate_records(db)
         db.execute(wake_subscriptions.SCHEMA)
-        db.execute(watches.ASSIGNEE_SCHEMA)
         peer_asks.refresh_generated_titles(db)
 
 
@@ -939,6 +938,7 @@ def create_app(
 
     def reference_schema(connection):
         connection.execute(CREATE_SETTINGS)
+        connection.execute(assignee_watches.TABLE)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(workers.SCHEMA[0])
         connection.execute(checklist.CREATE)

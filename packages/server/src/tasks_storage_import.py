@@ -12,7 +12,7 @@ from taskboard_server.migrate import (
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_postboards, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import attachment_storage, checklist, decision_reminders, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, rollout_storage, ticket_receipts, worker_runs
+from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, rollout_storage, ticket_receipts, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -108,6 +108,8 @@ def import_snapshot(path, dsn):
             raise ValueError("This snapshot does not have a supported Taskboard schema.")
         missing_ledger_indexes(connection, allow_missing=True)
         presence_storage.missing(connection)
+        if not assignee_watches.present(connection):
+            assignee_watches.warn_missing()
         attachments = attachment_storage.check(source)
         worker_runs.sqlite_layout(source, allow_legacy=True)
         notification_preferences.require_sqlite(source)

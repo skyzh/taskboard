@@ -64,13 +64,6 @@ GOAL_WATCH_SCHEMA = f"CREATE TABLE IF NOT EXISTS goal_watches ({WATCH_COLUMNS})"
 TICKET_ACTIVITY_EVENT_FILTER = (
     "NOT events.backfill AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')"
 )
-ASSIGNEE_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS assignee_watches (
-        watcher TEXT NOT NULL,
-        owner TEXT NOT NULL,
-        PRIMARY KEY (watcher, owner)
-    )
-"""
 LINK_EXCLUSIONS_SCHEMA = """
     CREATE TABLE IF NOT EXISTS task_link_exclusions (
         task_id INTEGER NOT NULL REFERENCES tasks (id),
@@ -89,7 +82,6 @@ REFERENCE_SCHEMA = """
     )
     """
 SCHEMA = (
-    ASSIGNEE_SCHEMA,
     """
     CREATE TABLE IF NOT EXISTS sources (
         id INTEGER PRIMARY KEY,
