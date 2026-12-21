@@ -116,6 +116,7 @@ from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
 from taskboard_server.migrations import assignee_watches, attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, rollout_storage
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
+from taskboard_server.migrations.source_storage import INTAKE_ERRORS
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server import done_evidence, startup_schema
@@ -174,15 +175,6 @@ ADVANCES = frozenset({
 })
 TRANSITION_OVERRIDE_FIELDS = {"force", "force_reason"}
 WORKER_TRANSITIONS = frozenset({"start", "report", "collect", "stop"})
-INTAKE_ERRORS = """
-    CREATE TABLE IF NOT EXISTS intake_errors (
-        source_id INTEGER NOT NULL REFERENCES sources (id),
-        stage TEXT NOT NULL,
-        error TEXT NOT NULL,
-        at TEXT NOT NULL,
-        PRIMARY KEY (source_id, stage)
-    )
-"""
 
 
 RESOURCE_ACTIONS = {
@@ -323,7 +315,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     db.execute(goal_review_receipts.SCHEMA)
     runtime_observations.ensure_schema(db)
     db.execute(profiles.IMPORT_SCHEMA)
-    db.execute(INTAKE_ERRORS)
     extensions.ensure_schema(db)
     for statement in (*provider_collection.SCHEMA, *github_webhooks.SCHEMA, *public_knowledge.SCHEMA):
         db.execute(statement)
@@ -940,6 +931,7 @@ def create_app(
         connection.execute(assignee_watches.TABLE)
         for statement in watches.SCHEMA:
             connection.execute(statement)
+        connection.execute(INTAKE_ERRORS)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(watches.TICKET_TABLE)
         connection.execute(watches.REFERENCE_SCHEMA)

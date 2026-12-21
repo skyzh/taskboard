@@ -163,3 +163,97 @@ class LocalPreviewTest(unittest.TestCase):
         self.assertEqual(second.test_client().get("/api/v1/tasks/1").json["task"]["note"], "Next")
         second.extensions["local_preview"].cleanup()
         self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_cli_intake_preparation_and_preview_are_separate(self):
+        from uuid import UUID
+        from taskboard_server.migrations import source_storage
+
+        writer = self.seed()
+        tasks_service.bind_owner(self.path, str(UUID(int=17)), "agent", str(UUID(int=40)), "Avery")
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("UPDATE events SET note='Committed CLI note'")
+        writer.commit()
+        self.assertGreater(Path(f"{self.path}-wal").stat().st_size, 0)
+        before = list(writer.iterdump())
+        self.assertFalse(tasks_service.tasks_storage.has_table(writer, "intake_errors"))
+        app = self.preview()
+        self.assertEqual(app.test_client().get("/api/v1/tasks/1").json["task"]["note"], "Committed CLI note")
+        with closing(sqlite3.connect(Path(app.extensions["local_preview"].name) / "preview.sqlite3")) as copy:
+            self.assertEqual(copy.execute("SELECT count(*) FROM intake_errors").fetchone()[0], 0)
+        app.extensions["local_preview"].cleanup()
+        self.assertEqual(list(writer.iterdump()), before)
+
+        install = source_storage.install_intake
+
+        def interrupted(connection):
+            install(connection)
+            raise RuntimeError("after intake")
+
+        with patch.object(source_storage, "install_intake", interrupted), self.assertRaisesRegex(RuntimeError, "after intake"):
+            tasks_service.prepare(self.path, None, None)
+        self.assertEqual(list(writer.iterdump()), before)
+        writer.close()
+        tasks_service.prepare(self.path, None, None, require_initial=True)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM intake_errors").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT note FROM events").fetchone()[0], "Committed CLI note")
+
+    def test_plain_cli_can_install_intake_without_config(self):
+        self.seed().close()
+        tasks_service.prepare(self.path, None, None, require_initial=True)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM intake_errors").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT note FROM events").fetchone()[0], "Original")
+
+    def test_release_watch_history_prevents_empty_intake_repair(self):
+        from argparse import Namespace
+        from importlib import import_module
+        from sqlalchemy import create_engine, URL
+        from taskboard_server import migrate
+        import tasks_core
+        from tasks_storage_import import import_snapshot
+
+        writer = self.seed()
+        tasks_core.save_task(writer, Namespace(
+            command="link-source", id=1, by="Avery", kind="github", key="Example/Tasks#1",
+            target="https://github.com/Example/Tasks/issues/1",
+        ), [])
+        writer.close()
+        release = import_module("taskboard_server.migrations.versions.0020_release_watches")
+        engine = create_engine(URL.create("sqlite", database=str(self.path)))
+        with engine.begin() as connection, patch.object(release.op, "get_bind", return_value=connection):
+            release.upgrade()
+            connection.exec_driver_sql("""
+                INSERT INTO github_release_watches (task_id, source_id, condition, action, generation)
+                SELECT 1, 1, 'deployed', 'notify', min(id) FROM events
+            """)
+        engine.dispose()
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+            before = list(db.iterdump())
+        original = self.path.read_bytes()
+
+        def unchanged():
+            self.assertEqual(self.path.read_bytes(), original)
+            with closing(sqlite3.connect(self.path)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+                self.assertEqual(list(db.iterdump()), before)
+
+        with patch.object(tasks_service, "prepare_ledger", wraps=tasks_service.prepare_ledger) as prepare:
+            with patch.object(migrate, "prepare_connection", wraps=migrate.prepare_connection) as lock:
+                with self.assertRaisesRegex(ValueError, "Missing intake_errors"):
+                    tasks_service.prepare(self.path, None, None)
+                lock.assert_not_called()
+                unchanged()
+                # Bypass the preflight to exercise the independent locked check.
+                with patch.object(migrate, "enable_sqlite_wal"), self.assertRaisesRegex(ValueError, "Missing intake_errors"):
+                    tasks_service.prepare(self.path, None, None)
+                lock.assert_called_once()
+            prepare.assert_not_called()
+            unchanged()
+        with patch("tasks_storage_import.prepare_postgres") as destination:
+            with self.assertRaises(ValueError):
+                import_snapshot(self.path, "unused")
+            destination.assert_not_called()
+        unchanged()

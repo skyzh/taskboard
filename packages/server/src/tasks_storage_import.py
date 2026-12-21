@@ -116,6 +116,7 @@ def import_snapshot(path, dsn):
         worker_runs.sqlite_layout(source, allow_legacy=True)
         notification_preferences.require_sqlite(source)
         source_storage.require(connection)
+        source_storage.missing_intake(connection)
         if source.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("The source snapshot contains a broken reference.")
         checklist.sqlite_layout(source, allow_legacy=True)

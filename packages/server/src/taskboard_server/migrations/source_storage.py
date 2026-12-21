@@ -23,14 +23,25 @@ KEYS = {
 }
 
 
-def sqlite_valid(connection, table, ddl):
+INTAKE_ERRORS = """
+    CREATE TABLE IF NOT EXISTS intake_errors (
+        source_id INTEGER NOT NULL REFERENCES sources (id),
+        stage TEXT NOT NULL,
+        error TEXT NOT NULL,
+        at TEXT NOT NULL,
+        PRIMARY KEY (source_id, stage)
+    )
+"""
+
+
+def sqlite_valid(connection, table, ddl, fields):
     # Compare the installed definition, including collations, FK actions and
     # rowid allocation. SQLite quotes identifiers after a table rename.
     run = connection.exec_driver_sql
     definition = run("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table,)).scalar()
     if not definition:
         return False
-    for name in (*TABLES, "tasks"):
+    for name in (*TABLES, "tasks", "intake_errors"):
         definition = definition.replace(f'"{name}"', name)
     if re.findall(r"\w+|[^\s]", definition.lower()) != re.findall(r"\w+|[^\s]", ddl.replace("IF NOT EXISTS ", "").lower()):
         return False
@@ -43,7 +54,7 @@ def sqlite_valid(connection, table, ddl):
     try:
         db = connection.connection.driver_connection
         for row in db.execute(f"SELECT * FROM main.{table}"):
-            for field, value in zip(TABLES[table], row, strict=True):
+            for field, value in zip(fields, row, strict=True):
                 if field in ("id", "source_id", "task_id"):
                     if not isinstance(value, int):
                         return False
@@ -55,7 +66,7 @@ def sqlite_valid(connection, table, ddl):
     return True
 
 
-def postgres_valid(connection, table):
+def postgres_valid(connection, table, fields, constraints):
     run = connection.exec_driver_sql
     columns = run("""
         SELECT attname, format_type(atttypid, atttypmod), attnotnull, attidentity,
@@ -65,7 +76,7 @@ def postgres_valid(connection, table):
         ORDER BY attnum
     """, (table,)).all()
     expected = [(name, "bigint" if name in ("id", "source_id", "task_id") else "text",
-                 name != "digest", "d" if name == "id" else "", True) for name in TABLES[table]]
+                 name != "digest", "d" if name == "id" else "", True) for name in fields]
     if columns != expected:
         return False
     # Compare actual keys, not their names. A second unique arbiter can
@@ -74,7 +85,7 @@ def postgres_valid(connection, table):
         SELECT pg_get_constraintdef(oid), convalidated AND NOT condeferrable
         FROM pg_constraint WHERE conrelid = to_regclass(%s) AND contype IN ('p','u','f','x')
     """, (table,)).all()
-    if len(keys) != len(KEYS[table]) or {key for key, valid in keys if valid} != KEYS[table]:
+    if len(keys) != len(constraints) or {key for key, valid in keys if valid} != constraints:
         return False
     indexes = run("""
         SELECT indisvalid AND indisready AND indimmediate FROM pg_index
@@ -131,7 +142,8 @@ def require(connection, *, fresh=False):
             continue
         if table not in tables:
             raise ValueError(f"Missing {table}. Restore a verified backup before startup, upgrade or import.")
-        if not (sqlite_valid(connection, table, ddl) if sqlite else postgres_valid(connection, table)):
+        if not (sqlite_valid(connection, table, ddl, TABLES[table]) if sqlite
+                else postgres_valid(connection, table, TABLES[table], KEYS[table])):
             raise ValueError(invalid)
     if fresh:
         return
@@ -158,3 +170,52 @@ def install(connection):
 
     for ddl in (CREATE_TASKS, *watches.SCHEMA):
         connection.exec_driver_sql(postgres_ddl(ddl) if connection.dialect.name == "postgresql" else ddl)
+
+
+def missing_intake(connection, *, seed=False):
+    """Only service preparation can introduce this table on a new or standalone ledger."""
+    name = "intake_errors"
+    fields = ("source_id", "stage", "error", "at")
+    constraints = {"PRIMARY KEY (source_id, stage)", "FOREIGN KEY (source_id) REFERENCES sources(id)"}
+    invalid = "Invalid intake_errors. Stop for operator review. Preserve unresolved failures."
+    run = connection.exec_driver_sql
+    sqlite = connection.dialect.name == "sqlite"
+    if sqlite:
+        if run("SELECT 1 FROM temp.sqlite_schema WHERE name='intake_errors' COLLATE NOCASE").first():
+            raise ValueError(invalid)
+        kind = run("SELECT type FROM main.sqlite_schema WHERE name='intake_errors' COLLATE NOCASE").scalar()
+        if kind is not None and kind != "table":
+            raise ValueError(invalid)
+    else:
+        kind = run("""
+            SELECT relnamespace = current_schema()::regnamespace AND relkind = 'r' AND relpersistence = 'p'
+            FROM pg_class WHERE oid = to_regclass('intake_errors')
+        """).scalar()
+        if kind is False:
+            raise ValueError(invalid)
+    if kind is None:
+        # An unstamped CLI layout can still carry service release history.
+        # Check the durable ledger both before WAL and under the writer lock.
+        if seed and sqlite and run("""
+            SELECT 1 FROM main.sqlite_schema
+            WHERE type='table' AND name='github_release_watches' COLLATE NOCASE
+        """).first():
+            seed = run("SELECT 1 FROM main.github_release_watches LIMIT 1").first() is None
+        if seed:
+            return True
+        raise ValueError("Missing intake_errors. Restore a verified backup before startup, upgrade or import.")
+    if sqlite:
+        valid = sqlite_valid(connection, name, INTAKE_ERRORS, fields)
+    else:
+        valid = postgres_valid(connection, name, fields, constraints) and not run("""
+            SELECT 1 FROM intake_errors e LEFT JOIN sources s ON s.id=e.source_id WHERE s.id IS NULL LIMIT 1
+        """).first()
+    if not valid:
+        raise ValueError(invalid)
+    return False
+
+
+def install_intake(connection):
+    ddl = INTAKE_ERRORS.replace("IF NOT EXISTS ", "")
+    connection.exec_driver_sql(postgres_ddl(ddl) if connection.dialect.name == "postgresql" else ddl)
+    missing_intake(connection)
