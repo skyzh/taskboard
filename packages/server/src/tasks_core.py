@@ -146,7 +146,9 @@ PARENTS = (
     activity_deletions.SCHEMA,
 ) + watches.SCHEMA
 DEPENDENTS = tasks_recurring.SCHEMA + peer_asks.SCHEMA
-SCHEMA = PARENTS + workers.SCHEMA + DEPENDENTS + (assignee_watches.LOCAL_TABLE, watches.TICKET_TABLE)
+SCHEMA = PARENTS + workers.SCHEMA + DEPENDENTS + (
+    assignee_watches.LOCAL_TABLE, watches.TICKET_TABLE, watches.REFERENCE_SCHEMA, watches.LINK_EXCLUSIONS_SCHEMA,
+)
 CURRENT_TASKS = """
     SELECT tasks.id, tasks.title, {dri} AS dri, tasks.brief, {priority} AS priority, {eta} AS eta,
            {record_kind} AS record_kind,
@@ -1808,6 +1810,7 @@ def change_subscription(db, args, links):
 
     if args.command in ("link-source", "link-reference"):
         task = get_task(db, args.id)
+        watches.require_links(db, args.id)
         if args.command == "link-reference":
             check = getattr(args, "can_edit_content", None)
 
@@ -2046,13 +2049,8 @@ def task_reference_resolver(db, board_url, *, principal=None):
 
 
 def link_exclusions(db, number):
-    if not tasks_storage.has_table(db, "task_link_exclusions"):
-        return set()
-    return {
-        (row["kind"], row["target"]) for row in db.execute(
-            "SELECT kind, target FROM task_link_exclusions WHERE task_id = ?", (number,),
-        )
-    }
+    rows = watches.exclusion_rows(db, (number,))
+    return None if rows is None else {(kind, target) for _, kind, target in rows}
 
 
 def source_exclusion(url):
@@ -2061,7 +2059,9 @@ def source_exclusion(url):
     return None
 
 
-def task_links(db, task, steps, board_url, history=None, *, principal=None, excluded=()):
+def task_links(db, task, steps, board_url, history=None, *, principal=None, excluded):
+    if excluded is None:
+        return [], list(watches.explicit_source_links(db, task["id"]))
     if history is None:
         history = list(activity(db, task["id"]))
     deleted = activity_deletions.deleted_ids(db, (event["id"] for event in history))
@@ -2088,6 +2088,8 @@ def task_links(db, task, steps, board_url, history=None, *, principal=None, excl
 
 
 def listed_related(related, excluded):
+    if excluded is None:
+        return []
     return [item for item in related if ("related", str(item["id"])) not in excluded]
 
 
@@ -2140,6 +2142,11 @@ def remove_ticket_link(db, task, kind, selected, actor):
             "INSERT INTO task_link_exclusions (task_id, kind, target) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
             (number, *exclusion),
         )
+        # An unrelated unique constraint can consume ON CONFLICT. Compare the
+        # exact stored values, including on re-removal after reattachment.
+        stored = link_exclusions(db, number)
+        if stored is None or exclusion not in stored:
+            raise watches.SuppressionError(watches.LINK_REVIEW)
     record(db, number, "log", actor, task["state"], note, None, [], {"audit": {"action": audit_action}})
 
 
@@ -2208,10 +2215,11 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         db.execute(sql)
     if not versioned:
         workers.ensure_runtime_schema(db)
-    watches.ensure_reference_schema(db)
     db.execute(watches.GOAL_WATCH_SCHEMA)
     if not versioned:
         watches.ensure_local_ticket_columns(db)
+        if "icon" not in tasks_storage.table_columns(db, "task_references"):
+            db.execute("ALTER TABLE task_references ADD COLUMN icon TEXT")
     if not has_event_context(db):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
     historical_activity.ensure_schema(db, versioned=versioned)

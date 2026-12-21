@@ -869,6 +869,8 @@ def apply_stage(db, entry, stage, actor, base, *, writer=False, exact_review=Non
     if writer or exact_review is not None:
         edit.can_edit_content = lambda connection, task: writer or can_reconcile_stage(connection, task, actor)
     ledger.edit_task_details(db, edit, evidence)
+    if evidence:
+        watches.require_links(db, number)
     for label, url in evidence:
         if db.execute("SELECT 1 FROM task_references WHERE task_id = ? AND url = ?",
                       (number, url)).fetchone() is None:

@@ -385,7 +385,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute("UPDATE taskboard_writer SET schema_version = 1 WHERE id = 1")
     else:
         ledger.ensure_record_kind(db)
-        watches.ensure_reference_schema(db)
         db.execute(watches.GOAL_WATCH_SCHEMA)
         historical_activity.ensure_schema(db, versioned=True)
         db.execute(activity_deletions.SCHEMA)
@@ -941,6 +940,8 @@ def create_app(
         connection.execute(assignee_watches.TABLE)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(watches.TICKET_TABLE)
+        connection.execute(watches.REFERENCE_SCHEMA)
+        connection.execute(watches.LINK_EXCLUSIONS_SCHEMA)
         connection.execute(workers.SCHEMA[0])
         connection.execute(checklist.CREATE)
         connection.execute(CREATE_QUEUE)
@@ -6036,8 +6037,11 @@ def create_app(
             require_editable_archive_state(connection, number)
             if not can_edit_shared_content(connection, actor, task, project):
                 raise RequestError("You do not have permission to edit this ticket.", 403)
+            try:
+                excluded = watches.require_links(connection, number)
+            except ValueError as error:
+                raise RequestError(str(error), 409) from error
             revision = ledger.link_removal_revision(connection, number)
-            excluded = ledger.link_exclusions(connection, number)
             related, sources = editable_links(connection, task, excluded)
             for kind, items in (("source", sources), ("related", ledger.listed_related(related, excluded))):
                 for selected in items:
@@ -6047,7 +6051,10 @@ def create_app(
                         require_visible_task(connection, selected["id"])
                     elif blocker := ledger.source_removal_blocker(task, selected):
                         raise RequestError(blocker, 409)
-                    ledger.remove_ticket_link(connection, task, kind, selected, actor["ledger_key"])
+                    try:
+                        ledger.remove_ticket_link(connection, task, kind, selected, actor["ledger_key"])
+                    except watches.SuppressionError as error:
+                        raise RequestError(str(error), 409) from error
                     ledger.bump_revision(connection, project)
                     return {"receipt": "Ticket link removed.", "removed": True}
             raise RequestError("This link selection changed. Refresh the ticket and select it again.", 409)
