@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import assignee_watches, attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, review_clock_handoffs, review_imports, rollout_storage, ticket_receipts, watcher_health, worker_runs
+from taskboard_server.migrations import assignee_watches, attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, review_clock_handoffs, review_imports, rollout_storage, ticket_receipts, ticket_watches, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -218,16 +218,19 @@ def postgres_engine(dsn):
     return create_engine("postgresql+psycopg://", creator=lambda: Postgres.connect(dsn), poolclass=NullPool)
 
 
-def enable_sqlite_wal(connection):
+def enable_sqlite_wal(connection, *, explicit_upgrade):
     # WAL persists outside the transaction. Inspect local history before
     # changing a closed ledger, then validate again under BEGIN IMMEDIATE.
     if connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
         return
+    existing = ticket_watches.layout(connection, allow_missing=True)
+    if watch_index_missing(connection, allow_missing=True) and existing is not None and not explicit_upgrade:
+        watch_index_missing(connection, allow_missing=migration_receipt(connection)[1] is None)
     missing_ledger_indexes(connection, allow_missing=True)
     tables = set(inspect(connection).get_table_names())
     if tables and not checklist.pre_priority(connection):
         seed = "task_goals" not in tables and rollout_storage.standalone_cli(connection)
-        if not seed and "goal_idle_offers" not in tables:
+        if not seed and not {"goal_idle_offers", "task_watches"} <= tables:
             # Keep the original journal and let the locked checks diagnose the
             # first missing prerequisite, including incomplete legacy seeds.
             return
@@ -1108,6 +1111,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     browser_push.layout(connection.connection.driver_connection)
     attachment_storage.check(connection.connection.driver_connection)
     missing_ledger_indexes(connection, allow_missing=upgrade_preflight)
+    ticket_watches.layout(connection)
     watch_index_missing(connection, allow_missing=upgrade_preflight)
     checklist.layout(connection, allow_legacy=upgrade_preflight)
     worker_runs.layout(connection, allow_legacy=upgrade_preflight)
@@ -1136,12 +1140,15 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         # Check before persistent WAL changes and re-read after acquiring the ledger lock.
         assignee_watches.present(connection)
         if prepare is not None and connection.dialect.name == "sqlite":
-            enable_sqlite_wal(connection)
+            enable_sqlite_wal(connection, explicit_upgrade=explicit_upgrade)
         prepare_connection(connection, timing=timing)
+        ticket_fields = ticket_watches.layout(connection, allow_missing=True)
         install_assignees = not assignee_watches.present(connection)
         push_width = browser_push.layout(connection.connection.driver_connection)
         has_attachments = attachment_storage.check(connection.connection.driver_connection)
         config, current = migration_receipt(connection)
+        if ticket_fields is None and (current is not None or prepare is None):
+            raise ValueError(ticket_watches.MISSING)
         install_watch_index = watch_index_missing(connection, allow_missing=explicit_upgrade or current is None)
         initialized = prepare is not None and bootstrap_settings(connection, snapshot_import=snapshot_import)
         new = current is None and prepare is not None and (initialized or checklist.pre_priority(connection))
@@ -1173,6 +1180,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         ledger_indexes = missing_ledger_indexes(connection, allow_missing=apply)
         # Offers predate all revision stamps. An unversioned server may have lost history.
         cli_seed = (standalone and prepare is not None and not inspect(connection).has_table("task_goals"))
+        if ticket_fields is None and not (new or cli_seed):
+            raise ValueError(ticket_watches.MISSING)
         offer_width = goal_idle_offers.layout(connection, upgrade=apply, seed=new or cli_seed)
         cues = missing_cues(connection, current, upgrade=apply, seed=new or cli_seed)
         install_health = missing_watcher_health(connection, current, upgrade=apply, seed=new or cli_seed)
@@ -1201,6 +1210,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             review_imports.install(connection)
         if apply and install_postboards:
             postboard_storage.install(connection)
+        if apply:
+            ticket_watches.install(connection, ticket_fields)
         if apply and install_assignees:
             if not (new or cli_seed):
                 assignee_watches.warn_missing()

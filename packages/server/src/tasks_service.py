@@ -386,7 +386,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
     else:
         ledger.ensure_record_kind(db)
         watches.ensure_reference_schema(db)
-        watches.ensure_watch_schema(db)
+        db.execute(watches.GOAL_WATCH_SCHEMA)
         historical_activity.ensure_schema(db, versioned=True)
         db.execute(activity_deletions.SCHEMA)
         profiles.ensure_principals(db, versioned=True)
@@ -940,6 +940,7 @@ def create_app(
         connection.execute(CREATE_SETTINGS)
         connection.execute(assignee_watches.TABLE)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
+        connection.execute(watches.TICKET_TABLE)
         connection.execute(workers.SCHEMA[0])
         connection.execute(checklist.CREATE)
         connection.execute(CREATE_QUEUE)

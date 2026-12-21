@@ -61,6 +61,12 @@ WATCH_COLUMNS = f"""
     PRIMARY KEY (task_id, watcher)
 """
 GOAL_WATCH_SCHEMA = f"CREATE TABLE IF NOT EXISTS goal_watches ({WATCH_COLUMNS})"
+TICKET_TABLE = f"CREATE TABLE IF NOT EXISTS task_watches ({WATCH_COLUMNS})"
+TICKET_ADDITIONS = {
+    "watch_mode": WATCH_MODE_COLUMN,
+    "inbox_after_event": "inbox_after_event INTEGER",
+    "summary_enabled": SUMMARY_ENABLED_COLUMN,
+}
 TICKET_ACTIVITY_EVENT_FILTER = (
     "NOT events.backfill AND events.action NOT IN ('add', 'assign-human', 'redirect-decision', 'withdraw-decision', 'decide')"
 )
@@ -108,7 +114,6 @@ SCHEMA = (
         PRIMARY KEY (source_id, delivery_key)
     )
     """,
-    f"CREATE TABLE IF NOT EXISTS task_watches ({WATCH_COLUMNS})",
 )
 
 
@@ -156,15 +161,11 @@ def ensure_reference_schema(db):
         db.execute("ALTER TABLE task_references ADD COLUMN icon TEXT")
 
 
-def ensure_watch_schema(db):
-    db.execute(GOAL_WATCH_SCHEMA)
+def ensure_local_ticket_columns(db):
     columns = tasks_storage.table_columns(db, "task_watches")
-    if "watch_mode" not in columns:
-        db.execute(f"ALTER TABLE task_watches ADD COLUMN {WATCH_MODE_COLUMN}")
-    if "inbox_after_event" not in columns:
-        db.execute("ALTER TABLE task_watches ADD COLUMN inbox_after_event INTEGER")
-    if "summary_enabled" not in columns:
-        db.execute(f"ALTER TABLE task_watches ADD COLUMN {SUMMARY_ENABLED_COLUMN}")
+    for name, field in TICKET_ADDITIONS.items():
+        if name not in columns:
+            db.execute(f"ALTER TABLE task_watches ADD COLUMN {field}")
 
 
 def link_reference(db, task_id, url, label, *, icon=None):
