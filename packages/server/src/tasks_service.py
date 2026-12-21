@@ -938,6 +938,8 @@ def create_app(
     def reference_schema(connection):
         connection.execute(CREATE_SETTINGS)
         connection.execute(assignee_watches.TABLE)
+        for statement in watches.SCHEMA:
+            connection.execute(statement)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
         connection.execute(watches.TICKET_TABLE)
         connection.execute(watches.REFERENCE_SCHEMA)

@@ -144,9 +144,9 @@ PARENTS = (
     )
     """,
     activity_deletions.SCHEMA,
-) + watches.SCHEMA
+)
 DEPENDENTS = tasks_recurring.SCHEMA + peer_asks.SCHEMA
-SCHEMA = PARENTS + workers.SCHEMA + DEPENDENTS + (
+SCHEMA = PARENTS + watches.SCHEMA + workers.SCHEMA + DEPENDENTS + (
     assignee_watches.LOCAL_TABLE, watches.TICKET_TABLE, watches.REFERENCE_SCHEMA, watches.LINK_EXCLUSIONS_SCHEMA,
 )
 CURRENT_TASKS = """

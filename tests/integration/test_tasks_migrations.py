@@ -1365,8 +1365,8 @@ def replay_stamped_intake_errors(test, restart, engine):
     restart()
     with engine.begin() as db:
         test.assertEqual(db.exec_driver_sql("SELECT COUNT(*) FROM intake_errors").scalar(), 0)
-        db.exec_driver_sql("""INSERT INTO sources (id, kind, source_key, target)
-                              VALUES (1, 'github', 'example/tasks#1', 'test')""")
+        db.exec_driver_sql("""INSERT INTO sources (kind, source_key, target)
+                              VALUES ('github', 'example/tasks#1', 'test')""")
         test.assertEqual(db.exec_driver_sql("SELECT COUNT(*) FROM source_deliveries").scalar(), 0)
         db.exec_driver_sql("INSERT INTO source_deliveries VALUES (1, 'github:comment:1')")
         db.exec_driver_sql("""INSERT INTO intake_errors VALUES

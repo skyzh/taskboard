@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import assignee_watches, attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, reference_storage, review_clock_handoffs, review_imports, rollout_storage, ticket_receipts, ticket_watches, watcher_health, worker_runs
+from taskboard_server.migrations import assignee_watches, attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, ticket_receipts, ticket_watches, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -228,7 +228,9 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
         watch_index_missing(connection, allow_missing=migration_receipt(connection)[1] is None)
     missing_ledger_indexes(connection, allow_missing=True)
     tables = set(inspect(connection).get_table_names())
-    if tables and not checklist.pre_priority(connection):
+    if not tables or checklist.pre_priority(connection):
+        source_storage.require(connection, fresh=True)
+    else:
         seed = "task_goals" not in tables and rollout_storage.standalone_cli(connection)
         if not seed and not {"goal_idle_offers", "task_watches"} <= tables:
             # Keep the original journal and let the locked checks diagnose the
@@ -255,6 +257,7 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
         if not reference_storage.TABLES.keys() <= tables:
             # Keep the journal unchanged. Diagnose incomplete predecessors under lock.
             return
+        source_storage.require(connection)
         reference_storage.layout(connection)
         if migration_receipt(connection)[1] not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
@@ -1124,6 +1127,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     notification_preferences.require(connection)
     rollout_storage.require(connection)
     config, recorded = migration_receipt(connection)
+    source_storage.require(connection)
     reference_storage.layout(connection)
     goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
     goal_idle_offers.layout(connection, upgrade=upgrade_preflight)
@@ -1198,6 +1202,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         install_review_imports = missing_review_imports(connection, current, upgrade=apply, seed=new or cli_seed)
         install_postboards = missing_postboards(connection, current, upgrade=apply, seed=new or cli_seed)
         install_presence = presence_storage.missing(connection, seed=new or cli_seed)
+        source_storage.require(connection, fresh=new)
         add_icon = reference_storage.layout(connection, fresh=new)
         if not new and current not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
@@ -1208,6 +1213,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             # Reject a damaged snapshot table or foreign task reference before preparing the ledger.
             if current in (TASKNOTE_SNAPSHOTS, ATTENTION_INDEXES, *WAIT_LINK_REVISIONS):
                 require_tasknote_snapshots(connection)
+            if new:
+                source_storage.install(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
             reference_storage.install(connection, fresh=new, add_icon=add_icon)

@@ -866,6 +866,115 @@ class StorageReplayTest(unittest.TestCase):
         history = self.board.action(manager, "resource-history", query_string={**project, "key": "bench"})["items"]
         self.assertEqual([row["action"] for row in history], ["release", "claim", "expire", "renew", "claim"])
 
+    def test_postgres_source_identity_adoption(self):
+        import watches
+        from test_source_storage import graph, populate
+
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn)
+        owner, _ = self.board.login(app, "Avery")
+        for title in ("First", "Second"):
+            self.board.action(owner, "create-task", {"title": title, "step": "Read."})
+        # Complete unrelated one-time upgrade receipts before comparing settings.
+        self.postgres_app(dsn, schema_operation="upgrade")
+        with closing(Postgres(dsn)) as db, write(db):
+            populate(db)
+            db.execute('ALTER SEQUENCE sources_id_seq RENAME TO "Source Generator"')
+
+        def state():
+            with closing(Postgres(dsn)) as db:
+                seq = tuple(db.execute('SELECT last_value, is_called FROM "Source Generator"').fetchone())
+                settings = [tuple(row) for row in db.execute("SELECT * FROM board_settings ORDER BY key")]
+                revision = db.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()[0]
+                return seq, graph(db), settings, revision
+
+        def check(expected, *, refused):
+            before = state()
+            self.assertEqual(before[0], expected)
+            for options in ({"schema_startup": "validate-only"}, {"schema_operation": "upgrade"},
+                            {}, {"schema_operation": "check"}, {"schema_operation": "check-upgrade"}):
+                with self.subTest(sequence=expected, options=options, refused=refused):
+                    if refused:
+                        with self.assertRaisesRegex(ValueError, "Unsafe sources.id sequence"):
+                            self.postgres_app(dsn, **options)
+                    else:
+                        self.postgres_app(dsn, **options)
+                    self.assertEqual(state(), before)
+
+        check((1, False), refused=True)
+        with closing(Postgres(dsn)) as db:
+            db.execute("INSERT INTO sources VALUES (1,'jira','existing','demo',NULL)")
+        check((1, False), refused=True)
+        for last, called, refused in ((41, True, True), (42, False, True), (42, True, False),
+                                      (50, False, False), (60, True, False)):
+            with closing(Postgres(dsn)) as db:
+                db.execute("SELECT setval(pg_get_serial_sequence('sources','id'), ?, ?)", (last, called))
+            check((last, called), refused=refused)
+            if not refused:
+                with closing(Postgres(dsn)) as db, write(db):
+                    self.assertEqual(watches.link_source(db, 1, "jira", f"new-{last}", "demo"), last + int(called))
+
+        with closing(Postgres(dsn)) as db:
+            db.execute('ALTER SEQUENCE "Source Generator" MAXVALUE 61')
+        check((61, True), refused=True)
+
+    def test_source_graph_import_and_sequence_rollback(self):
+        from taskboard_server.migrations import source_storage
+        from test_source_storage import graph, populate
+
+        app = self.board.app(portal_reader=True)
+        owner, _ = self.board.login(app, "Avery")
+        for title in ("First", "Second"):
+            self.board.action(owner, "create-task", {"title": title, "step": "Read."})
+        with closing(sqlite3.connect(self.board.database)) as db, db:
+            populate(db)
+            before = graph(db)
+        original = self.board.database.read_bytes()
+        dsn = self.postgres_fixture()
+
+        def interrupt(source, destination, table):
+            count = copy_table(source, destination, table)
+            if table == "task_sources":
+                raise RuntimeError("after links")
+            return count
+
+        with patch("tasks_storage_import.copy_table", interrupt), self.assertRaisesRegex(RuntimeError, "after links"):
+            import_snapshot(self.board.database, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertFalse(db.has_table("sources"))
+            self.assertIsNone(db.execute("SELECT to_regclass('sources_id_seq')").fetchone()[0])
+
+        # On an already initialized empty destination setval survives rollback.
+        tasks_service.prepare_postgres(dsn, None, None, snapshot_import=True)
+        sequence = "SELECT last_value, is_called FROM sources_id_seq"
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(tuple(db.execute(sequence).fetchone()), (1, False))
+        with patch("tasks_storage_import.migrate_goal_tickets", side_effect=RuntimeError("after resets")):
+            with self.assertRaisesRegex(RuntimeError, "after resets"):
+                import_snapshot(self.board.database, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertFalse(any(graph(db).values()))
+            self.assertEqual(tuple(db.execute(sequence).fetchone()), (42, True))
+
+        # An empty graph with a sequence ahead after rollback is not lag.
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+        with engine.connect() as connection:
+            source_storage.require(connection)
+            self.assertEqual(tuple(connection.exec_driver_sql(sequence).one()), (42, True))
+
+        # Use a different empty destination for the successful transfer.
+        dsn = self.postgres_fixture()
+        counts = import_snapshot(self.board.database, dsn)
+        self.assertEqual({name: counts[name] for name in before}, {k: len(v) for k, v in before.items()})
+        self.assertTrue(self.board.database.read_bytes() == original)
+        self.postgres_app(dsn, schema_startup="validate-only")
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(graph(db), before)
+            self.assertEqual(tuple(db.execute(sequence).fetchone()), (42, True))
+            row = db.execute("INSERT INTO sources (kind,source_key,target) VALUES ('jira','next','example') RETURNING id")
+            self.assertEqual(row.fetchone()[0], 43)
+
     def test_reference_import_preserves_exclusions_and_rolls_back(self):
         app = self.board.app(portal_reader=True)
         author, _ = self.board.login(app, "Avery")
