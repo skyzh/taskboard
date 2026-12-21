@@ -24,13 +24,18 @@ def populate(db):
     db.execute("INSERT INTO task_sources VALUES (1,11),(1,42),(2,11),(2,15)")
     db.execute("""INSERT INTO source_deliveries VALUES
         (11,'github:opened:1'),(11,'second'),(15,'second'),(30,'detached')""")
+    db.execute("""INSERT INTO intake_errors VALUES
+        (11,'timeline','timeline failure','2026-12-01T00:00:03Z'),
+        (11,'reviews','review failure','2026-12-01T00:00:02Z'),
+        (15,'timeline','restricted failure','2026-12-01T00:00:01Z'),
+        (30,'status','detached failure','2026-12-01T00:00:04Z')""")
     db.execute("""INSERT INTO github_release_watches (task_id,source_id,condition,action,generation)
                   SELECT 1,11,'deployed','notify',min(id) FROM events""")
 
 
 def graph(db):
     return {table: [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1,2")]
-            for table in ("sources", "task_sources", "source_deliveries", "github_release_watches")}
+            for table in ("sources", "task_sources", "source_deliveries", "github_release_watches", "intake_errors")}
 
 
 class SourceStorageTest(fixtures.BackendTestCase):
@@ -90,7 +95,7 @@ class SourceStorageTest(fixtures.BackendTestCase):
         for client in (public, owner):
             response = self.board.call(client, path + "T-1")
             self.assertIn("GitHub · Legacy", [link["label"] for link in response.json["sources"]])
-            for private in (b"private-key", b"private-digest", b"example.txt", b"github:opened:1"):
+            for private in (b"private-key", b"private-digest", b"example.txt", b"github:opened:1", b"failure"):
                 self.assertNotIn(private, response.data)
         self.board.call(public, path + "LAB-1", status=404)
         self.board.call(owner, path + "LAB-1")
@@ -141,6 +146,49 @@ class SourceStorageTest(fixtures.BackendTestCase):
                 db.execute("PRAGMA foreign_keys=OFF")
                 db.execute(f"DROP TABLE {table}")
         self.refused(table)
+
+    def test_missing_unstamped_intake(self):
+        self.missing("intake_errors")
+
+    def test_invalid_intake_key(self):
+        self.change("CREATE UNIQUE INDEX accidental ON intake_errors (error)")
+        self.refused("intake_errors")
+
+    def test_wrong_intake_layout(self):
+        self.change("ALTER TABLE intake_errors RENAME COLUMN stage TO phase")
+        self.refused("intake_errors")
+
+    def test_intake_rechecked_under_lock(self):
+        original = migrate.prepare_connection
+
+        def changed(connection, **options):
+            original(connection, **options)
+            connection.exec_driver_sql("ALTER TABLE intake_errors RENAME COLUMN stage TO phase")
+
+        with patch.object(migrate, "prepare_connection", changed), self.assertRaisesRegex(ValueError, "intake_errors"):
+            self.start()
+        self.start(schema_operation="check")
+        with closing(self.board.connect()) as db:
+            self.assertEqual(graph(db), self.before)
+
+    def test_private_intake_pages(self):
+        app = self.start(schema_startup="validate-only")
+        owner, _ = self.board.login(app, "Avery")
+        other, _ = self.board.login(app, "Blake")
+        self.board.call(app.test_client(), "/api/v1/my-activity", status=401)
+        self.assertFalse(self.board.action(other, "my-activity")["source_errors"])
+        self.board.action(other, "watch-task", {"id": "T-1"})
+        with closing(self.board.connect()) as db, write(db):
+            for note in ("First", "Second"):
+                fixtures.record(db, 1, "source-event", "GitHub", "ready", note, None, [])
+        for client in (owner, other):
+            page = self.board.action(client, "my-activity", query_string={"project": "T", "limit": 1})
+            self.assertEqual([row["error"] for row in page["source_errors"]], ["timeline failure", "review failure"])
+            self.assertTrue(page["next_cursor"])
+            more = self.board.action(client, "my-activity", query_string={
+                "project": "T", "limit": 1, "before": page["next_cursor"]})
+            self.assertEqual(more["source_errors"], page["source_errors"])
+        self.assertEqual(len(self.board.action(other, "my-activity")["source_errors"]), 2)
 
     def test_missing_unstamped_sources(self):
         self.missing("sources")
@@ -224,3 +272,37 @@ class SourceStorageTest(fixtures.BackendTestCase):
         else:
             self.change("UPDATE source_deliveries SET delivery_key=CAST(x'80' AS TEXT) WHERE source_id=30")
         self.refused("source_deliveries")
+
+    def test_intake_refresh_scope(self):
+        from tasks_github import RefreshDeferred
+
+        if self.postgres_dsn:
+            self.board.action(self.owner, "fetch-github", {"id": "T-1"}, status=503)
+            with closing(self.board.connect()) as db:
+                self.assertEqual(graph(db), self.before)
+            return
+
+        app = self.start(github=object())
+        owner, _ = self.board.login(app, "Avery")
+
+        def refresh(result, status=200):
+            with patch("tasks_github.ingest_linked_github", side_effect=[result]):
+                self.board.action(owner, "fetch-github", {"id": "T-1"}, status=status)
+
+        def errors():
+            with closing(self.board.connect()) as db:
+                return graph(db)["intake_errors"]
+
+        before = errors()
+        refresh(RefreshDeferred("budget"), 503)
+        self.assertEqual(errors(), before)
+        failure = {"source_key": "Legacy", "stage": "timeline", "error": "partial"}
+        refresh({"items": [], "errors": [failure, dict(failure, error="latest"),
+                                        dict(failure, source_key=None)]})
+        after = errors()
+        self.assertEqual(after[0][:3], (11, "timeline", "latest"))
+        self.assertEqual(after[1:], before[2:])
+        refresh({"items": [{"source_key": "Legacy"}], "errors": []})
+        self.assertEqual(errors(), before[2:])
+        page = self.board.action(owner, "my-activity", query_string={"project": "T"})
+        self.assertEqual(page["source_errors"], [])

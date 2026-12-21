@@ -230,6 +230,7 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
     tables = set(inspect(connection).get_table_names())
     if not tables or checklist.pre_priority(connection):
         source_storage.require(connection, fresh=True)
+        source_storage.missing_intake(connection, seed=True)
     else:
         seed = "task_goals" not in tables and rollout_storage.standalone_cli(connection)
         if not seed and not {"goal_idle_offers", "task_watches"} <= tables:
@@ -258,6 +259,7 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
             # Keep the journal unchanged. Diagnose incomplete predecessors under lock.
             return
         source_storage.require(connection)
+        source_storage.missing_intake(connection, seed=seed)
         reference_storage.layout(connection)
         if migration_receipt(connection)[1] not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
@@ -1128,6 +1130,7 @@ def revision_report(connection, *, upgrade_preflight=False):
     rollout_storage.require(connection)
     config, recorded = migration_receipt(connection)
     source_storage.require(connection)
+    source_storage.missing_intake(connection)
     reference_storage.layout(connection)
     goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
     goal_idle_offers.layout(connection, upgrade=upgrade_preflight)
@@ -1203,6 +1206,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         install_postboards = missing_postboards(connection, current, upgrade=apply, seed=new or cli_seed)
         install_presence = presence_storage.missing(connection, seed=new or cli_seed)
         source_storage.require(connection, fresh=new)
+        install_intake = source_storage.missing_intake(connection, seed=new or cli_seed)
         add_icon = reference_storage.layout(connection, fresh=new)
         if not new and current not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
@@ -1215,6 +1219,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 require_tasknote_snapshots(connection)
             if new:
                 source_storage.install(connection)
+            if install_intake:
+                source_storage.install_intake(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
             reference_storage.install(connection, fresh=new, add_icon=add_icon)
