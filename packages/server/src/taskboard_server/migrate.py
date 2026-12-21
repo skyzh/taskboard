@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, review_clock_handoffs, review_imports, rollout_storage, ticket_receipts, watcher_health, worker_runs
+from taskboard_server.migrations import assignee_watches, attachment_storage, browser_push, checklist, cue_storage, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, review_clock_handoffs, review_imports, rollout_storage, ticket_receipts, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -1124,6 +1124,8 @@ def revision_report(connection, *, upgrade_preflight=False):
     missing_review_imports(connection, recorded, upgrade=upgrade_preflight)
     missing_postboards(connection, recorded, upgrade=upgrade_preflight)
     presence_storage.missing(connection)
+    if not assignee_watches.present(connection):
+        raise ValueError(assignee_watches.MISSING)
     return config, schema_report(connection, config, recorded)
 
 
@@ -1131,9 +1133,12 @@ def revision_report(connection, *, upgrade_preflight=False):
 def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False,
               attachments=False, push_enabled=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
+        # Check before persistent WAL changes and re-read after acquiring the ledger lock.
+        assignee_watches.present(connection)
         if prepare is not None and connection.dialect.name == "sqlite":
             enable_sqlite_wal(connection)
         prepare_connection(connection, timing=timing)
+        install_assignees = not assignee_watches.present(connection)
         push_width = browser_push.layout(connection.connection.driver_connection)
         has_attachments = attachment_storage.check(connection.connection.driver_connection)
         config, current = migration_receipt(connection)
@@ -1196,6 +1201,10 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             review_imports.install(connection)
         if apply and install_postboards:
             postboard_storage.install(connection)
+        if apply and install_assignees:
+            if not (new or cli_seed):
+                assignee_watches.warn_missing()
+            connection.exec_driver_sql(assignee_watches.TABLE)
         if apply and install_presence:
             connection.exec_driver_sql(presence_storage.TABLE)
         if apply and ledger_indexes:

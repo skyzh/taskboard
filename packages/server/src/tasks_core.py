@@ -43,6 +43,7 @@ import tasks_rollouts as rollouts
 import tasks_readiness as readiness
 import tasks_wait_changes as wait_changes
 import watches
+from taskboard_server.migrations import assignee_watches
 import workers
 import tasks_storage
 import tasks_ticket_fields as ticket_fields
@@ -145,7 +146,7 @@ PARENTS = (
     activity_deletions.SCHEMA,
 ) + watches.SCHEMA
 DEPENDENTS = tasks_recurring.SCHEMA + peer_asks.SCHEMA
-SCHEMA = PARENTS + workers.SCHEMA + DEPENDENTS
+SCHEMA = PARENTS + workers.SCHEMA + DEPENDENTS + (assignee_watches.LOCAL_TABLE,)
 CURRENT_TASKS = """
     SELECT tasks.id, tasks.title, {dri} AS dri, tasks.brief, {priority} AS priority, {eta} AS eta,
            {record_kind} AS record_kind,
