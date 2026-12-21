@@ -146,7 +146,7 @@ PARENTS = (
     activity_deletions.SCHEMA,
 ) + watches.SCHEMA
 DEPENDENTS = tasks_recurring.SCHEMA + peer_asks.SCHEMA
-SCHEMA = PARENTS + workers.SCHEMA + DEPENDENTS + (assignee_watches.LOCAL_TABLE,)
+SCHEMA = PARENTS + workers.SCHEMA + DEPENDENTS + (assignee_watches.LOCAL_TABLE, watches.TICKET_TABLE)
 CURRENT_TASKS = """
     SELECT tasks.id, tasks.title, {dri} AS dri, tasks.brief, {priority} AS priority, {eta} AS eta,
            {record_kind} AS record_kind,
@@ -2209,7 +2209,9 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     if not versioned:
         workers.ensure_runtime_schema(db)
     watches.ensure_reference_schema(db)
-    watches.ensure_watch_schema(db)
+    db.execute(watches.GOAL_WATCH_SCHEMA)
+    if not versioned:
+        watches.ensure_local_ticket_columns(db)
     if not has_event_context(db):
         db.execute("ALTER TABLE events ADD COLUMN context TEXT NOT NULL DEFAULT '{}'")
     historical_activity.ensure_schema(db, versioned=versioned)
