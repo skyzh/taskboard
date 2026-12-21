@@ -866,6 +866,39 @@ class StorageReplayTest(unittest.TestCase):
         history = self.board.action(manager, "resource-history", query_string={**project, "key": "bench"})["items"]
         self.assertEqual([row["action"] for row in history], ["release", "claim", "expire", "renew", "claim"])
 
+    def test_reference_import_preserves_exclusions_and_rolls_back(self):
+        app = self.board.app(portal_reader=True)
+        author, _ = self.board.login(app, "Avery")
+        self.board.action(author, "create-task", {"title": "Sample", "step": "Check."})
+        for legacy in (True, False):
+            snapshot = self.board.scratch / f"links-{legacy}.sqlite"
+            with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as db, db:
+                source.backup(db)
+                db.execute("INSERT INTO task_references VALUES (1,'https://example.test','Keep','raft')")
+                db.execute("INSERT INTO task_link_exclusions VALUES (1,'future','retain')")
+                if legacy:
+                    db.execute("ALTER TABLE task_references DROP COLUMN icon")
+            before = snapshot.read_bytes()
+            dsn = self.postgres_fixture()
+
+            def interrupt(source, destination, table):
+                count = copy_table(source, destination, table)
+                if table == "task_link_exclusions":
+                    raise RuntimeError("after exclusions")
+                return count
+
+            with patch("tasks_storage_import.copy_table", interrupt), self.assertRaisesRegex(RuntimeError, "after exclusions"):
+                import_snapshot(snapshot, dsn)
+            with closing(Postgres(dsn)) as db:
+                self.assertIsNone(db.execute("SELECT to_regclass('task_references')").fetchone()[0])
+            self.assertEqual(import_snapshot(snapshot, dsn)["task_link_exclusions"], 1)
+            self.assertTrue(snapshot.read_bytes() == before)
+            self.postgres_app(dsn, schema_startup="validate-only")
+            with closing(Postgres(dsn)) as db:
+                self.assertEqual(tuple(db.execute("SELECT * FROM task_references").fetchone()),
+                                 (1, "https://example.test", "Keep", None if legacy else "raft"))
+                self.assertEqual(tuple(db.execute("SELECT * FROM task_link_exclusions").fetchone()), (1, "future", "retain"))
+
     def test_legacy_ticket_watch_import_preserves_both_cutoffs_and_rolls_back(self):
         app = self.board.app(portal_reader=True)
         author, _ = self.board.login(app, "Avery")

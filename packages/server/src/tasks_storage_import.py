@@ -12,7 +12,7 @@ from taskboard_server.migrate import (
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     watch_index_missing, goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_postboards, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, rollout_storage, ticket_receipts, ticket_watches, worker_runs
+from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, reference_storage, rollout_storage, ticket_receipts, ticket_watches, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -141,6 +141,7 @@ def import_snapshot(path, dsn):
             raise ValueError("Missing github_release_watches. Restore a verified backup before import.")
         if receipt and receipt[0] in SOURCE_AND_LINK_REVISIONS:
             require_source_and_link_tables(tables)
+        reference_storage.layout(connection)
         lookup = bool(receipt and receipt[0] in REFERENCE_REVISIONS)
         wake_audit = bool(receipt and receipt[0] in AUDIT_REVISIONS)
         release_index = source.execute(
@@ -164,7 +165,7 @@ def import_snapshot(path, dsn):
             ).fetchone()
             if not index or " ".join(index[0].split()) != SQLITE_WAKE_AUDIT:
                 raise ValueError("Missing or invalid audit_events_wake index in snapshot.")
-        if lookup and source.execute(SQLITE_REFERENCE_CONFLICT).fetchone():
+        if source.execute(SQLITE_REFERENCE_CONFLICT).fetchone():
             raise ValueError("Conflicting unique reference key in snapshot. Restore a verified backup before import.")
         if lookup and not source.execute(SQLITE_REFERENCE_LOOKUP).fetchone():
             raise ValueError("Missing reference lookup in snapshot. Restore a verified backup before import.")

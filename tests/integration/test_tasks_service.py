@@ -7334,7 +7334,7 @@ class TasksServiceTest(BackendTestCase):
             record(db, 1, "wait", actor, "waiting", "Wait for the pull request.", None, [], {
                 "external_wait": {"github": {"source_id": provider_id}},
             })
-            db.execute("DROP TABLE task_references")
+            db.execute("ALTER TABLE task_references RENAME TO saved_references")
         rows = detail_sources()
         provider = next(row for row in rows if row["url"] == github)
         self.assertNotIn("removal_key", provider)
@@ -7343,6 +7343,9 @@ class TasksServiceTest(BackendTestCase):
         local = next(row for row in rows if row["label"] == "Local file")
         self.assertIsNone(local["url"])
         self.assertNotIn(file.name, json.dumps(local))
+        self.action(avery, "remove-ticket-link", {"id": "T-1", "removal_key": local["removal_key"]}, status=409)
+        with closing(self.connect()) as db, write(db):
+            db.execute("ALTER TABLE saved_references RENAME TO task_references")
         response = self.action(avery, "remove-ticket-link", {"id": "T-1", "removal_key": local["removal_key"]})
         self.assertTrue(response["removed"])
         self.assertEqual([row["url"] for row in detail_sources()], [github])
@@ -20163,7 +20166,7 @@ class TasksServiceTest(BackendTestCase):
             return self.call(client, f"/api/v1/tasks/{number}").get_json()["sources"]
 
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("DROP TABLE task_references")
+            db.execute("ALTER TABLE task_references RENAME TO saved_references")
         initial = read_sources(avery, 1)
         for link in initial:
             self.assertRegex(link.pop("removal_key"), r"^[0-9a-f]{64}$")
@@ -20187,6 +20190,12 @@ class TasksServiceTest(BackendTestCase):
 
         thread = "https://raft.example.test/shared-thread?workspace=sample%20release#request"
         raft_task = "https://raft.example.test/shared-task?workspace=sample#handoff"
+        # A running server cannot distinguish a provider-only predecessor from loss.
+        status, _, error = self.shared_cli(avery, "link-reference", "T-1", "Original request", thread)
+        self.assertNotEqual(status, 0)
+        self.assertIn("operator review", error)
+        with closing(self.connect()) as db, write(db):
+            db.execute("ALTER TABLE saved_references RENAME TO task_references")
         status, receipt, error = self.shared_cli(avery, "link-reference", "T-1", "Original request", thread)
         self.assertEqual((status, error), (0, ""))
         self.assertIn("T-1 linked to Original request.", receipt)

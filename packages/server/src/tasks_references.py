@@ -1,7 +1,7 @@
 """Recognize pasted ticket references and provider links without opening them."""
 
 import re
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
 PROJECT = r"[A-Za-z][A-Za-z0-9]{0,7}"
@@ -87,3 +87,25 @@ def pasted_source(url):
             return None
         return (host, link.path, fields["msg"], thread, link.fragment), "Raft conversation"
     return None
+
+
+def valid_source_key(key):
+    """Round-trip the persisted destination through the same parser used by the writer."""
+    if not isinstance(key, list):
+        return False
+    if len(key) == 3:
+        url, query, fragment = key
+    elif len(key) == 4 and key[0] == "stamp.build":
+        host, path, query, fragment = key
+        url = f"https://{host}{path}"
+    elif len(key) == 5 and key[0] == "app.raft.build":
+        host, path, message, thread, fragment = key
+        url = f"https://{host}{path}"
+        fields = {"msg": message}
+        if thread is not None:
+            fields["thread"] = thread
+        query = urlencode(fields)
+    else:
+        return False
+    match = pasted_source(f"{url}?{query}#{fragment}")
+    return match is not None and match[0] == tuple(key)

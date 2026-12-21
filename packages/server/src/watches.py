@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
+import tasks_references
 import tasks_storage
 
 
@@ -105,8 +106,6 @@ SCHEMA = (
         PRIMARY KEY (task_id, source_id)
     )
     """,
-    REFERENCE_SCHEMA,
-    LINK_EXCLUSIONS_SCHEMA,
     """
     CREATE TABLE IF NOT EXISTS source_deliveries (
         source_id INTEGER NOT NULL REFERENCES sources (id),
@@ -136,6 +135,7 @@ def find_source(db, kind, key):
 
 def link_source(db, task_id, kind, key, target):
     """Return the source ID when this task gains a link."""
+    require_links(db, task_id)
     if kind not in PROVIDERS:
         raise ValueError("Choose a GitHub or Jira source.")
     source = find_source(db, kind, key)
@@ -155,10 +155,48 @@ def link_source(db, task_id, kind, key, target):
     return source_id if attached.rowcount else None
 
 
-def ensure_reference_schema(db):
-    db.execute(LINK_EXCLUSIONS_SCHEMA)
-    if "icon" not in tasks_storage.table_columns(db, "task_references"):
-        db.execute("ALTER TABLE task_references ADD COLUMN icon TEXT")
+LINK_REVIEW = "Link storage unavailable. Stop for operator review and restore verified references and exclusions."
+
+
+class SuppressionError(ValueError):
+    """The requested suppression did not persist in the current transaction."""
+
+
+def valid_exclusion(kind, target):
+    # Preserve opaque legacy kinds, but never infer from unreadable suppression keys.
+    if not isinstance(kind, str) or not isinstance(target, str):
+        return False
+    if kind == "related":
+        return target.isascii() and target.isdecimal() and len(target) <= 19 and not target.startswith("0")
+    if kind == "source":
+        try:
+            key = json.loads(target)
+            return json.dumps(key) == target and tasks_references.valid_source_key(key)
+        except (ValueError, RecursionError):
+            return False
+    return True
+
+
+def exclusion_rows(db, numbers):
+    """An unreadable suppression set must never look like a valid empty set."""
+    def read():
+        if not tasks_storage.stored_table(db, "task_link_exclusions"):
+            return None
+        marks = ", ".join("?" for _ in numbers)
+        rows = db.execute(
+            f"SELECT task_id, kind, target FROM task_link_exclusions WHERE task_id IN ({marks})", numbers,
+        ).fetchall()
+        return rows if all(valid_exclusion(kind, target) for _, kind, target in rows) else None
+
+    return tasks_storage.optional_read(db, read)
+
+
+def require_links(db, task_id):
+    excluded = exclusion_rows(db, (task_id,))
+    if (excluded is None or not tasks_storage.stored_table(db, "task_references")
+            or tasks_storage.table_columns(db, "task_references") != {"task_id", "url", "label", "icon"}):
+        raise ValueError(LINK_REVIEW)
+    return {(kind, target) for _, kind, target in excluded}
 
 
 def ensure_local_ticket_columns(db):
@@ -170,10 +208,7 @@ def ensure_local_ticket_columns(db):
 
 def link_reference(db, task_id, url, label, *, icon=None):
     """Attach or edit a reference in the caller's ledger write transaction."""
-    # Older SQLite ledgers may have provider links but no reference table.
-    if not has_table(db, "task_references"):
-        db.execute(REFERENCE_SCHEMA)
-        ensure_reference_schema(db)
+    require_links(db, task_id)
     previous = db.execute(
         "SELECT label, icon FROM task_references WHERE task_id = ? AND url = ?", (task_id, url),
     ).fetchone()

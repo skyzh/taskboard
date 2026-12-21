@@ -341,6 +341,35 @@ def _has_table(db, table):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
 
 
+def stored_table(db, name):
+    """Require an actual table in the current ledger, not a replacement view."""
+    if isinstance(db, Postgres):
+        return db.execute("""
+            SELECT 1 FROM pg_class WHERE oid = to_regclass(?) AND relnamespace = current_schema()::regnamespace
+            AND relkind = 'r' AND relpersistence = 'p'
+        """, (name,)).fetchone() is not None
+    return has_table(db, name)
+
+
+def optional_read(db, lookup):
+    """Return None on a failed database lookup without losing the outer snapshot."""
+    if isinstance(db, Postgres):
+        import psycopg
+
+        try:
+            # Recover the enclosing read snapshot after a failed lookup.
+            with db.connection.transaction():
+                return lookup()
+        except psycopg.DatabaseError as error:
+            if postgres_disconnected(error, db.connection):
+                raise
+            return None
+    try:
+        return lookup()
+    except sqlite3.DatabaseError:
+        return None
+
+
 def insert_id(db, statement, parameters):
     if isinstance(db, Postgres):
         return db.insert_id(statement, parameters)

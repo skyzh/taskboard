@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
+import watches
 import tasks_decision_edits as decision_edits
 import tasks_knowledge as knowledge
 import tasks_projects as projects
@@ -79,7 +80,8 @@ def source_target(db, url, base, principal):
 
 def supporting_details(db, number, record, base, principal, project=None):
     """Resolve the entry's own supporting links without scanning the graph."""
-    authored = dict.fromkeys(key for key, _ in content_keys(record["brief"], base))
+    excluded = ledger.link_exclusions(db, number)
+    authored = dict.fromkeys(key for key, _ in content_keys(record["brief"], base)) if excluded is not None else {}
     sources = [(source, source_key(source["url"], base) if source["url"] else None)
                for source in record["sources"]]
     targets = resolve_source_keys(db, set(authored) | {key for _, key in sources if key is not None}, principal)
@@ -106,7 +108,6 @@ def supporting_details(db, number, record, base, principal, project=None):
     for item in record["relationships"]:
         if isinstance(target := item["target"]["id"], int):
             add(target)
-    excluded = ledger.link_exclusions(db, number)
     for key in authored:
         target = targets.get(key)
         if ("related", str(target)) not in excluded:
@@ -190,14 +191,14 @@ def content_edges(db, entries, base, principal, *, public_reader=False):
         for key, target in resolved.items()
         for source, kind in requested[key] if source != target
     }
-    related_sources = sorted({source for source, _, kind in edges if kind == "related"})
-    for offset in range(0, len(related_sources), QUERY_BATCH):
-        batch = related_sources[offset:offset + QUERY_BATCH]
-        marks = ", ".join("?" for _ in batch)
-        for source, target in db.execute(f"""
-            SELECT task_id, target FROM task_link_exclusions WHERE kind = 'related' AND task_id IN ({marks})
-        """, batch):
-            edges.discard((source, int(target), "related"))
+    sources = sorted({source for source, _, _ in edges})
+    for offset in range(0, len(sources), QUERY_BATCH):
+        exclusions = watches.exclusion_rows(db, sources[offset:offset + QUERY_BATCH])
+        if exclusions is None:
+            return set()
+        for source, kind, target in exclusions:
+            if kind == "related":
+                edges.discard((source, int(target), "related"))
     return {edge for edge in edges if edge[2] != "related" or (*edge[:2], "content") not in edges}
 
 
@@ -246,24 +247,25 @@ def relationships(db, center, base, principal, *, project=None, after=0, active_
             source, target = (number, row["id"]) if outgoing else (row["id"], number)
             edges.add((source, target, kind))
 
-    outgoing = {
-        target for url, in db.execute("SELECT url FROM task_references WHERE task_id = ?", (number,))
-        if (target := source_target(db, url, base, principal)) is not None
-    }
-    if outgoing:
-        marks = ", ".join("?" for _ in outgoing)
-        add(f"SELECT id AS task_id FROM tasks WHERE id IN ({marks})", tuple(sorted(outgoing)), "source", outgoing=True)
-    urls = source_urls(db, center, base, principal)
-    marks = ", ".join("?" for _ in urls)
-    add(f"SELECT task_id FROM task_references WHERE url IN ({marks})", urls, "source", outgoing=False)
-    add("""
-        SELECT reference.task_id FROM events
-        JOIN task_references AS reference ON reference.url IN (
-            ? || '/#event-' || events.id || '-log', ? || '#event-' || events.id || '-log',
-            ? || '/activity/events/' || events.id
-        )
-        WHERE events.task_id = ?
-    """, (base, base, base, number), "source", outgoing=False)
+    if watches.has_table(db, "task_references"):
+        outgoing = {
+            target for url, in db.execute("SELECT url FROM task_references WHERE task_id = ?", (number,))
+            if (target := source_target(db, url, base, principal)) is not None
+        }
+        if outgoing:
+            marks = ", ".join("?" for _ in outgoing)
+            add(f"SELECT id AS task_id FROM tasks WHERE id IN ({marks})", tuple(sorted(outgoing)), "source", outgoing=True)
+        urls = source_urls(db, center, base, principal)
+        marks = ", ".join("?" for _ in urls)
+        add(f"SELECT task_id FROM task_references WHERE url IN ({marks})", urls, "source", outgoing=False)
+        add("""
+            SELECT reference.task_id FROM events
+            JOIN task_references AS reference ON reference.url IN (
+                ? || '/#event-' || events.id || '-log', ? || '#event-' || events.id || '-log',
+                ? || '/activity/events/' || events.id
+            )
+            WHERE events.task_id = ?
+        """, (base, base, base, number), "source", outgoing=False)
     stages = knowledge.stage_rows(db)
     add(f"SELECT entry_id AS task_id FROM ({stages}) AS stage WHERE source_id = ?", (number,), "stage", outgoing=True)
     add(f"SELECT source_id AS task_id FROM ({stages}) AS stage WHERE entry_id = ?", (number,), "stage", outgoing=False)
@@ -310,6 +312,8 @@ def render_edges(visible, edges):
 
 def incoming_sources(db, targets, base, principal, *, sources=None):
     """Find saved direct and Activity links with the indexed reference URL."""
+    if not watches.has_table(db, "task_references"):
+        return
     marks = ", ".join("?" for _ in targets)
     urls = [(url, target) for target, row in targets.items() for url in source_urls(db, row, base, principal)]
     for offset in range(0, len(urls), QUERY_BATCH):
