@@ -257,3 +257,52 @@ class LocalPreviewTest(unittest.TestCase):
                 import_snapshot(self.path, "unused")
             destination.assert_not_called()
         unchanged()
+
+    def test_field_history_blocks_seed_before_wal_and_under_lock(self):
+        from taskboard_server import migrate
+
+        for conflict in ("settings", "log"):
+            with self.subTest(conflict=conflict):
+                self.path = self.root / f"{conflict}.db"
+                writer = self.seed()
+                if conflict == "settings":
+                    writer.execute("INSERT INTO board_settings VALUES ('ticket-fields:T', '[]')")
+                else:
+                    writer.execute("UPDATE events SET action='log', context=?",
+                                   ('{"audit":{"action":"set-ticket-field"}}',))
+                writer.commit()
+                writer.execute("PRAGMA journal_mode=DELETE")
+                writer.close()
+                before = self.path.read_bytes()
+                with patch.object(migrate, "prepare_connection", wraps=migrate.prepare_connection) as lock:
+                    with self.assertRaisesRegex(ValueError, "Missing ticket_field_receipts"):
+                        tasks_service.prepare(self.path, None, None)
+                    lock.assert_not_called()
+                    with patch.object(migrate, "enable_sqlite_wal"), self.assertRaisesRegex(
+                        ValueError, "Missing ticket_field_receipts"
+                    ):
+                        tasks_service.prepare(self.path, None, None)
+                    lock.assert_called_once()
+                self.assertEqual(self.path.read_bytes(), before)
+                with self.assertRaisesRegex(ValueError, "Missing ticket_field_receipts"):
+                    self.preview()
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_field_installation_rolls_back_after_parent_creation(self):
+        from taskboard_server.migrations import field_receipts
+
+        writer = self.seed()
+        before = list(writer.iterdump())
+        install = field_receipts.install
+
+        def interrupt(connection):
+            install(connection)
+            connection.exec_driver_sql("SELECT id FROM events LIMIT 1")
+            connection.exec_driver_sql("SELECT prefix FROM projects LIMIT 1")
+            raise RuntimeError("after field DDL")
+
+        with patch.object(field_receipts, "install", interrupt), self.assertRaisesRegex(RuntimeError, "after field DDL"):
+            tasks_service.prepare(self.path, None, None)
+        self.assertEqual(list(writer.iterdump()), before)
+        self.preview()
+        self.assertEqual(list(writer.iterdump()), before)

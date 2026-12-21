@@ -75,7 +75,7 @@ def postgres_valid(connection, table, fields, constraints):
         WHERE attrelid = to_regclass(%s) AND attnum > 0 AND NOT attisdropped
         ORDER BY attnum
     """, (table,)).all()
-    expected = [(name, "bigint" if name in ("id", "source_id", "task_id") else "text",
+    expected = [(name, "bigint" if name in ("id", "source_id", "task_id", "event_id") else "text",
                  name != "digest", "d" if name == "id" else "", True) for name in fields]
     if columns != expected:
         return False

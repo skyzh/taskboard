@@ -292,7 +292,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
                    require_initial=False, legacy_preview=False, timing=None):
     with startup_phase(timing, "ledger_schema"):
         ledger.ensure_schema(db, seed_legacy_project=legacy_preview and initial_project is None, versioned=True)
-    db.execute(ticket_fields.SCHEMA)
     relationships.ensure_schema(db)
     projects.bootstrap(db, initial_project, required=require_initial)
     if marketplace:
@@ -384,7 +383,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         agent_delivery.ensure_schema(db)
         db.execute(unified_inbox.WATCHED_DEFERRALS)
         decision_edits.ensure_schema(db)
-        db.execute(ticket_fields.SCHEMA)
         relationships.ensure_schema(db)
         projects.bootstrap(db, initial_project, required=require_initial)
         tasks_recurring.ensure_project_binding(db)
@@ -933,6 +931,7 @@ def create_app(
             connection.execute(statement)
         connection.execute(INTAKE_ERRORS)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
+        connection.execute(ticket_fields.SCHEMA)
         connection.execute(watches.TICKET_TABLE)
         connection.execute(watches.REFERENCE_SCHEMA)
         connection.execute(watches.LINK_EXCLUSIONS_SCHEMA)
@@ -965,7 +964,7 @@ def create_app(
             # check, serving and post-upgrade validation still require the full layout.
             return startup_schema.validate(path, dsn, reference_schema, upgrade_preflight=True, **bindings)
         if schema_operation == "check" or (schema_operation is None and schema_startup == "validate-only"):
-            return startup_schema.validate(path, dsn, reference_schema, **bindings)
+            return startup_schema.validate(path, dsn, reference_schema, exhaustive=schema_operation == "check", **bindings)
 
         required = startup_schema.reference_columns(reference_schema) if schema_operation == "upgrade" else None
 

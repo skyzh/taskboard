@@ -57,13 +57,13 @@ def reference_columns(prepare):
         return columns_by_table(reference.execute(SQLITE_COLUMNS))
 
 
-def validate_connection(connection, required, *, public_url, server_id, issuer, upgrade_preflight=False):
+def validate_connection(connection, required, *, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True):
     postgres = connection.dialect.name == "postgresql"
     present = columns_by_table(connection.exec_driver_sql(POSTGRES_COLUMNS if postgres else SQLITE_COLUMNS))
     # An older ledger can lack the whole table, not just its lookup index.
     if "goal_watches" in required and "goal_watches" not in present:
         raise ValueError(f"Taskboard schema is missing goal_watches. {UPGRADE}")
-    _, report = revision_report(connection, upgrade_preflight=upgrade_preflight)
+    _, report = revision_report(connection, upgrade_preflight=upgrade_preflight, exhaustive=exhaustive)
     for table, columns in sorted(required.items()):
         if upgrade_preflight and table in ("browser_push_subscriptions", "browser_push_receipts"):
             # revision_report verified absence or a supported pair. Upgrade can install missing preferences.
@@ -121,7 +121,7 @@ def validate_connection(connection, required, *, public_url, server_id, issuer, 
     return report
 
 
-def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upgrade_preflight=False):
+def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True):
     if not dsn and not path.is_file():
         raise ValueError(f"Taskboard ledger is missing. {UPGRADE}")
     required = reference_columns(prepare_reference)
@@ -132,7 +132,7 @@ def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upg
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if dsn else "BEGIN"
             )
             return validate_connection(connection, required, public_url=public_url, server_id=server_id,
-                                       issuer=issuer, upgrade_preflight=upgrade_preflight)
+                                       issuer=issuer, upgrade_preflight=upgrade_preflight, exhaustive=exhaustive)
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)
         if dsn and postgres_disconnected(underlying):

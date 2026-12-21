@@ -2512,7 +2512,33 @@ class StorageReplayTest(unittest.TestCase):
             current.backup(backup)
 
         dsn = self.postgres_fixture()
+        from taskboard_server.migrations import field_receipts
+
+        with closing(sqlite3.connect(snapshot)) as db:
+            expected = db.execute(field_receipts.ROWS).fetchall()
+            maximum = db.execute("SELECT max(id) FROM events").fetchone()[0]
+
+        def damage_copy(source, destination):
+            destination.execute("UPDATE ticket_field_receipts SET links='[]'")
+            verify(source, destination)
+
+        verify = field_receipts.verify_copy
+        with patch.object(field_receipts, "verify_copy", damage_copy):
+            with self.assertRaisesRegex(ValueError, "Copied ticket_field_receipts"):
+                import_snapshot(snapshot, dsn)
+            with closing(Postgres(dsn)) as db:
+                self.assertFalse(db.has_table("ticket_field_receipts"))
+            tasks_service.prepare_postgres(dsn, None, None, snapshot_import=True)
+            with self.assertRaisesRegex(ValueError, "Copied ticket_field_receipts"):
+                import_snapshot(snapshot, dsn)
+            with closing(Postgres(dsn)) as db:
+                self.assertFalse(db.execute(field_receipts.ROWS).fetchall())
+                self.assertFalse(db.execute("SELECT 1 FROM events").fetchall())
+                self.assertEqual(tuple(db.execute("SELECT last_value, is_called FROM events_id_seq").fetchone()),
+                                 (maximum, True))
         self.assertEqual(import_snapshot(snapshot, dsn)["ticket_field_receipts"], 2)
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual([tuple(row) for row in db.execute(field_receipts.ROWS)], expected)
         destination = self.postgres_app(dsn)
         agent, _ = self.board.login(destination, "Avery")
         self.assertEqual(self.board.call(agent, settings).json["fields"], [definition])
