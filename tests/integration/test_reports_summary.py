@@ -276,6 +276,68 @@ class ActiveSummaryHumanCutoffTest(unittest.TestCase):
                         self.assertEqual(set(rows), {human, *owners[:count]})
                         self.assertEqual(rows[owners[0]]["last_activity"], {"id": latest, "at": timestamp.return_value})
 
+    @patch("tasks_core.timestamp", return_value="2026-11-28T12:00:00Z")
+    def test_active_summary_follows_the_latest_visible_event_across_human_tasks(self, clock):
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(board.doCleanups)
+        board.setUp()
+        app = board.app(portal_reader=True)
+        public = app.test_client()
+        writer, agent = board.login(app, "Avery")
+        member, human = board.login(app, "Sam")
+        now = clock.return_value
+        old = "2026-11-26T12:00:00Z"
+
+        def ticket(db, owner):
+            args = Namespace(title="Example", dri=owner, brief="", project="T", by=owner, step="Read")
+            return ledger.create_task_record(db, args, [], state="in_progress", at=now)
+
+        def activity(client, **scope):
+            args = dict(scope, view="active", summary="true", limit=1)
+            owners = {}
+            for _ in range(2):
+                response = board.call(client, "/api/v1/reports", query_string=args)
+                self.assertTrue(response.cache_control.no_store)
+                page = response.json
+                self.assertEqual(len(page["items"]), 1)
+                row = page["items"][0]
+                self.assertNotIn(row["owner"], owners)
+                owners[row["owner"]] = row["last_activity"]
+                args["before"] = page["next_cursor"]
+                if not args["before"]:
+                    break
+            self.assertIsNone(args["before"])
+            self.assertIn(agent, owners)
+            if human in owners:
+                self.assertIsNotNone(owners[human])
+            return owners.get(human)
+
+        with closing(board.connect()) as db, write(db):
+            projects.register(db, "LAB", "Restricted", human)
+            mark_private(db, "LAB", [human])
+            ticket(db, agent)
+            first, second = ticket(db, human), ticket(db, human)
+            latest = ledger.record(db, first, "log", agent, "in_progress", "Same time", None, [], at=now)
+            imported = ledger.record(db, second, "log", agent, "in_progress", "Imported", None, [], at=old)
+            db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (imported,))
+
+        expected = {"id": latest, "at": now}
+        self.assertEqual(activity(public, project="T"), expected)
+        self.assertEqual(activity(writer, scope="all"), expected)
+        with closing(board.connect()) as db, write(db):
+            # A higher ID wins even when its timestamp predates the cutoff.
+            ledger.record(db, second, "log", agent, "in_progress", "Older", None, [], at=old)
+        self.assertIsNone(activity(public, scope="all"))
+        with closing(board.connect()) as db, write(db):
+            projects.move(db, db.execute("SELECT * FROM tasks WHERE id = ?", (second,)).fetchone(), "LAB")
+        self.assertEqual(activity(public, scope="all"), expected)
+        self.assertEqual(activity(writer, scope="all"), expected)
+        self.assertIsNone(activity(member, scope="all"))
+        self.assertEqual(activity(member, project="T"), expected)
+        with closing(board.connect()) as db, write(db):
+            db.execute("UPDATE events SET backfill = TRUE WHERE task_id = ?", (first,))
+        self.assertIsNone(activity(public, project="T"))
+
     def test_active_summary_uses_the_scoped_human_activity_cutoff(self):
         board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)

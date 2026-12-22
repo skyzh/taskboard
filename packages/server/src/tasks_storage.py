@@ -526,6 +526,25 @@ def task_search_sql(db, matches, event_context, visible):
     ))"""
 
 
+def summary_human_activity_sql(db):
+    if isinstance(db, Postgres):
+        # Probe events_task per task. A backward walk of all events can rescan
+        # project_tasks for every event before finding an inactive owner's last update.
+        return """
+            SELECT MAX((
+                SELECT e.id FROM events e
+                WHERE e.task_id = project_tasks.id AND NOT e.backfill
+                ORDER BY e.id DESC LIMIT 1
+            ))
+            FROM project_tasks WHERE project_tasks.dri = summary.dri
+        """
+    return """
+        SELECT events.id FROM project_tasks JOIN events ON events.task_id = project_tasks.id
+        WHERE project_tasks.dri = summary.dri AND NOT events.backfill
+        ORDER BY events.id DESC LIMIT 1
+    """
+
+
 def summary_rows(db, statement, parameters, *, prepare):
     if prepare and isinstance(db, Postgres) and getattr(db, "release", None) is not None:
         return db.prepared_read(statement, parameters)
