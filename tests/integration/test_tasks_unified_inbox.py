@@ -199,6 +199,15 @@ def replay_ask_priority(case, service, app, connect):
         case.assertEqual([row["key"] for row in rows], expected)
         case.assertEqual([(row["priority"], row["effective_priority"]) for row in rows],
                          [("high", "high"), (None, "high"), (None, "normal"), ("normal", "normal"), ("low", "low")])
+        summary = service.call(sam, "/api/v1/notifications/needs-you", query_string={"limit": 10}).json
+        case.assertEqual([row["id"] for row in summary["items"]], [decision_key, low_key, tied_key, legacy_key, first_key])
+        for feed, field in ((rows, "key"), (summary["items"], "id")):
+            by_key = {row[field]: row for row in feed}
+            for key in (first_key, tied_key, decision_key, low_key):
+                row = by_key[key]
+                case.assertEqual((row["effort"], row["points"], row["needed_by"]), ("S", 1, None))
+            case.assertIsNone(by_key[tied_key].get("priority"))
+            case.assertEqual(by_key[tied_key]["effective_priority"], "normal")
         case.assertEqual([row["key"] for row in page(after_kind="request", after_id=first_id)["items"]], expected[1:])
         cursor = page(limit=1)["next_cursor"]
         case.assertEqual(json.loads(cursor), [rows[0]["at"], "request", first_id, "high"])
@@ -232,3 +241,79 @@ class UnifiedInboxTest(test_tasks_service.BackendTestCase):
         self.addCleanup(service.doCleanups)
         app = service.app(portal_reader=True, project_admin_subject=service.provider.people["Quinn"]["sub"])
         replay_ask_priority(self, service, app, service.connect)
+
+    def test_ask_capacity_precedes_pagination_across_decisions_and_questions(self):
+        service = test_tasks_service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        service.setUp()
+        self.addCleanup(service.doCleanups)
+        app = service.app(portal_reader=True)
+        avery, _ = service.login(app, "Avery")
+        sam, recipient = service.login(app, "Sam")
+        quinn, _ = service.login(app, "Quinn")
+
+        def send(index, priority, day, decision=False):
+            ticket = service.action(avery, "create-task", {
+                "title": f"Request {index}", "step": "Choose the export.",
+            })["receipt"].split()[0]
+            data = {"id": ticket, "priority": priority, "effort": "M", "time_zone": "America/Los_Angeles",
+                    "needed_by": day, "request_key": f"capacity-{index}", "options": '["CSV", "JSON"]'}
+            with patch("tasks_core.timestamp", return_value=f"2026-11-29T12:0{index}:00Z"):
+                if decision:
+                    service.action(avery, "advance-task", {"id": ticket, "transition": "start", "note": "Check the export."})
+                    service.action(avery, "advance-task", {
+                        **data, "transition": "assign-human", "on": recipient, "note": "Choose an export format.",
+                    })
+                    return f"decision:{service.task_event(avery, ticket)['event']}"
+                result = service.action(avery, "raise-attention", {
+                    **data, "intent": "ask", "recipient": recipient, "reason": "Choose an export format.",
+                })
+                return f"request:{result['id']}"
+
+        later = send(1, "normal", "2026-12-04")
+        older = send(2, "normal", "2026-12-02", decision=True)
+        newer = send(3, "normal", "2026-12-02")
+        urgent = send(4, "high", "2026-12-06")
+        expected = [urgent, older, newer, later]
+        with patch("tasks_core.timestamp", return_value="2026-12-03T22:00:00Z"):
+            for endpoint, filters, field in (
+                ("needs-you", {}, "id"),
+                ("inbox", {"view": "unified", "state": "active", "track_deadline": "true"}, "key"),
+            ):
+                path = "/api/v1/notifications/" + endpoint
+                rows = []
+                cursor = None
+                for _ in expected:
+                    page = service.call(sam, path, query_string={
+                        **filters, "limit": 1, **({"before": cursor} if cursor else {}),
+                    }).json
+                    self.assertEqual(page["capacity"]["used"], 8)
+                    self.assertEqual(len(page["items"]), 1)
+                    rows.extend(page["items"])
+                    cursor = page["next_cursor"]
+                self.assertIsNone(cursor)
+                self.assertEqual([row[field] for row in rows], expected)
+                self.assertEqual([row["overdue"] for row in rows], [False, True, True, False])
+                for row in rows:
+                    self.assertEqual((row["effort"], row["points"], row["time_zone"]), ("M", 2, "America/Los_Angeles"))
+                    self.assertEqual(row["effective_priority"], row["priority"])
+                other = service.call(quinn, path, query_string=filters).json
+                self.assertEqual(other["items"], [])
+                self.assertEqual(other["capacity"]["used"], 0)
+
+            service.call(sam, f"/api/v1/notifications/requests/{urgent.split(':')[1]}/reminder",
+                         method="PUT", json={"date": "2026-12-10"})
+            summary = service.call(sam, "/api/v1/notifications/needs-you", query_string={"limit": 10}).json
+            self.assertEqual(summary["capacity"]["used"], 8)
+            self.assertEqual([row["id"] for row in summary["items"]], expected[1:])
+
+            # A sender's adjustment changes the pre-pagination order while the
+            # original request remains intact for retry.
+            service.action(avery, "adjust-ask", {
+                "id": "T-1", "request_id": int(later.split(":")[1]), "expected_revision": 0,
+                "kind": "request", "priority": "high", "effort": "S",
+            })
+            for endpoint, filters, field in (("needs-you", {}, "id"), ("inbox", {"view": "unified"}, "key")):
+                page = service.call(sam, "/api/v1/notifications/" + endpoint, query_string={**filters, "limit": 1}).json
+                row, = page["items"]
+                self.assertEqual((row[field], row["priority"], row["points"]), (later, "high", 1))
+                self.assertEqual(page["capacity"]["used"], 7)

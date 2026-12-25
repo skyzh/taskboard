@@ -106,24 +106,21 @@ def replay_ask_policy(test, board, app, open_board):
         test.assertEqual((status, errors), (0, ""))
         test.assertIn("Decision requested", output)
         action(peer, "advance-task", {**blocking, "note": "Different request with the same key."}, status=409)
-        full = action(owner, "raise-attention", {**first, "request_key": "at-cap"}, status=409)
-        test.assertEqual(full["code"], "ask_recipient_limit")
-        test.assertEqual(full["feedback"], [{
-            "level": "error", "code": full["code"], "message": full["error"],
-        }])
-        test.assertEqual(full["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-08T12:00:00Z")
+        # Rolling counts remain visible, but reaching the limit no longer blocks a new Ask.
+        extra = action(owner, "create-task", {"title": "Check the warning", "step": "Read the fixture."})["key"]
+        at_cap = question(extra, sam, "at-cap")
+        full = action(owner, "raise-attention", at_cap)
+        test.assertEqual(full["ask_policy"]["recipient"]["remaining"], 0)
+        test.assertEqual(full["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-08T12:01:00Z")
         test.assertEqual(full["ask_policy"]["ticket"], saved["ask_policy"]["ticket"])
         duplicate_at_cap = question(second_ticket, sam, "pending-at-cap")
-        for override in ({}, OVERRIDE):
-            denied = action(peer, "raise-attention", {**duplicate_at_cap, **override}, status=409)
-            test.assertEqual(denied["code"], "ask_recipient_limit")
-            test.assertEqual(denied["feedback"][0]["level"], "error")
-            test.assertNotIn("override", denied["feedback"][0])
-        web = board.call(owner, f"/api/v1/tasks/{first_ticket}/needs-you", method="POST", json={
-            "kind": "attention", "recipient": sam, "request_key": "browser-at-cap",
-            "options": ["Run it"], "reason": "May we run the browser fixture?",
-        }, status=409).json
-        test.assertEqual(web, {key: value for key, value in full.items() if key not in ("feedback", "next_step")})
+        assert_ask_advisory(test, action(peer, "raise-attention", duplicate_at_cap, status=409))
+        web = board.call(owner, f"/api/v1/tasks/{extra}/needs-you", method="POST", json={
+            "kind": "attention", "recipient": sam, "request_key": at_cap["request_key"],
+            "options": json.loads(at_cap["options"]), "reason": at_cap["reason"],
+        }).json
+        test.assertEqual(web["id"], full["id"])
+        test.assertEqual(web["capacity"], full["capacity"])
         test.assertEqual(action(owner, "raise-attention", first)["ask_policy"], full["ask_policy"])
 
         elsewhere = action(owner, "raise-attention", question(other_project, sam, "other-project"))
@@ -161,12 +158,17 @@ def replay_ask_policy(test, board, app, open_board):
         test.assertNotIn("ask_warning", after_warning)
 
         clock.return_value = "2026-12-08T11:59:59Z"
-        request = question(technical_ticket, sam, "after-boundary")
-        action(peer, "raise-attention", request, status=409)
+        request = question(technical_ticket, sam, "across-boundary")
+        earlier = action(peer, "raise-attention", request)
         clock.return_value = "2026-12-08T12:00:00Z"
         next_request = action(peer, "raise-attention", request)
+        test.assertEqual(next_request["id"], earlier["id"])
         test.assertEqual(next_request["ask_policy"]["recipient"]["remaining"], 0)
         test.assertEqual(next_request["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-08T12:01:00Z")
+        clock.return_value = "2026-12-08T12:01:00Z"
+        expired = action(peer, "raise-attention", request)
+        test.assertEqual(expired["ask_policy"]["recipient"]["remaining"], 1)
+        test.assertEqual(expired["capacity"], earlier["capacity"])
 
 
 def replay_ask_concurrency(test, board, app, open_board):
@@ -188,10 +190,11 @@ def replay_ask_concurrency(test, board, app, open_board):
     with ThreadPoolExecutor(max_workers=2) as pool:
         sends = (pool.submit(send, owner, "raise-attention", question("T-1", recipient, "race-question")),
                  pool.submit(send, peer, "advance-task", decision("T-2", recipient, "race-decision")))
-        responses = {response.status_code: response.json for response in (send.result() for send in sends)}
-    test.assertEqual(set(responses), {200, 409}, responses)
-    test.assertEqual(responses[409]["code"], "ask_recipient_limit")
-    test.assertEqual(responses[200]["ask_policy"]["recipient"], responses[409]["ask_policy"]["recipient"])
+        responses = [send.result() for send in sends]
+    test.assertEqual([result.status_code for result in responses], [200, 200])
+    test.assertCountEqual([result.json["capacity"]["used"] for result in responses], [1, 2])
+    for result in responses:
+        test.assertEqual(result.json["ask_policy"]["recipient"]["remaining"], 0)
 
 
 def replay_linked_ask_escalation(test, board, app, open_board):
@@ -207,7 +210,14 @@ def replay_linked_ask_escalation(test, board, app, open_board):
         if intent == "fyi":
             body.pop("options")
             body["intent"] = "fyi"
+        else:
+            body.update(priority="low", effort="L", needed_by="2026-12-03", time_zone="America/Los_Angeles")
         request = action(owner, "raise-attention", body)
+        if intent == "ask":
+            action(owner, "adjust-ask", {
+                "id": ticket, "kind": "request", "request_id": request["id"], "expected_revision": 0,
+                "priority": "high", "effort": "M",
+            })
         return escalation_body(open_board, ticket, owner_key, recipient, request)
 
     with patch("tasks_core.timestamp") as clock:
@@ -217,18 +227,24 @@ def replay_linked_ask_escalation(test, board, app, open_board):
         test.assertEqual(result["ask_policy"]["recipient"]["remaining"], 0)
         test.assertEqual(result["ask_policy"]["ticket"]["count"], 1)
         test.assertEqual(action(owner, "escalate-request-to-question", charged), result)
+        carried = action(owner, "ask-capacity", query_string={
+            "id": charged["id"], "recipient": recipient, "effort": "S",
+        })
+        item, = carried["editable"]
+        test.assertEqual((item["kind"], item["priority"], item["effort"], item["points"]),
+                         ("decision", "high", "M", 2))
+        test.assertEqual((item["needed_by"], item["time_zone"]), ("2026-12-03", "America/Los_Angeles"))
+        test.assertEqual(carried["capacity"]["used"], 2)
 
         uncharged = linked_ask("fyi")
-        rejected = action(owner, "escalate-request-to-question", uncharged, status=409)
-        test.assertEqual(rejected["code"], "ask_recipient_limit")
-        task = action(owner, "task", query_string={"id": uncharged["id"]})["task"]
-        test.assertEqual(task["event_id"], uncharged["wait_event"])
-
-        clock.return_value = "2026-12-08T12:00:00Z"
         converted = action(owner, "escalate-request-to-question", uncharged)
         test.assertEqual(converted["ask_policy"]["recipient"]["remaining"], 0)
-        test.assertEqual(converted["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-15T12:00:00Z")
+        test.assertEqual(converted["ask_policy"]["recipient"]["next_eligible_at"], "2026-12-08T12:00:00Z")
         test.assertEqual(action(owner, "escalate-request-to-question", uncharged), converted)
+        preview = action(owner, "ask-capacity", query_string={
+            "id": uncharged["id"], "recipient": recipient, "effort": "S",
+        })
+        test.assertEqual(preview["capacity"]["used"], 3)
 
 
 def assert_ask_advisory(test, response):

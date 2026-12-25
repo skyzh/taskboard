@@ -399,11 +399,12 @@ runtime prompt.
 When the same human already has an unanswered Ask on the ticket, a second
 Question or Decision returns HTTP 409 with advisory code `ASK_ALREADY_PENDING`.
 Deferred unanswered Asks count. The provisional send creates no request and
-spends no quota. For a deliberate second send, retry the same payload and
+uses no points. For a deliberate second send, retry the same payload and
 `request_key` with `force: true` and a nonempty `force_reason`. In the CLI,
 provide `--request-key` on the original send and add `--force --force-reason`
 to the confirmed retry. The browser retains the draft and key for confirmation.
-The historical Ask-count warning and recipient quota still apply.
+The historical Ask-count warning and recipient count are advisory. Exceeding
+capacity alone never requires a force flag.
 
 The attention receipt includes the request ID. After an unknown attention
 send outcome, reuse the same `request_key` and fields. Senders with the
@@ -428,6 +429,53 @@ The response uses the current route and the original request link. The read
 returns 404 when the request is closed, belongs to a different sender, or
 does not match the ticket. The recipient manages their preferences in their
 own signed session.
+
+### Preview and adjust Ask capacity
+
+On a work ticket you own, preview the recipient’s open Questions and Decisions
+before sending. Each person has one shared budget across senders. By default,
+S, M and L take 1, 2 and 3 points against a six-point budget. An M Ask at 5/6
+projects 7/6. **You can still send.** The preview includes other senders’ work
+only in totals. Its `editable` list shows your own open Asks on editable tickets,
+starting with lower urgency and later dates.
+
+```sh
+tasks --shared ask-capacity T-43 --on @sam --effort M
+tasks --shared raise-attention T-43 "Which checks should we run?" --on @sam \
+  --option "Phone layout" --option "Keyboard navigation" --selection-mode multiple \
+  --priority normal --effort M --needed-by 2030-04-02 --time-zone America/Los_Angeles \
+  --request-key t43-checks-1
+```
+
+Supply all five scheduling and retry fields together for a named Question
+or a blocking `assign-human` Decision. Signed actions use `priority`, `effort`, `needed_by`, `time_zone` and `request_key`.
+Older clients can omit all scheduling fields. Those Asks count as S with no
+due date. FYIs cost zero.
+
+Concurrent sends can change the total between preview and send. The receipt
+records points at send time. On an uncertain outcome, retry with the same key
+and fields to recover that receipt without charging again. Run `ask-capacity`
+for current usage.
+
+Use the ticket, kind, ID and revision from a fresh preview. For example,
+narrowing an M Question to S frees one point under the default weights.
+
+```sh
+tasks --shared adjust-ask T-43 123 --kind request --expected-revision 0 --effort S
+```
+
+Use `--kind decision` for a Decision. Changing `--priority` only reorders the
+Ask. Refresh the preview after a revision conflict. Deferral keeps the points.
+An answer, `cancel-attention` for a Question or `withdraw-decision` for a
+Decision releases them.
+
+Read the board policy with `tasks --shared ask-policy`. Only the board
+administrator can change it. Lowering the limit preserves all open Asks.
+
+```sh
+tasks --shared save-ask-policy --limit 6 --weights '{"S":1,"M":2,"L":3}' \
+  --labels '{"high":"Urgent","normal":"Normal","low":"Low"}'
+```
 
 ### Read shared asks
 
@@ -668,10 +716,10 @@ When replacing a linked Request with a Question, `escalate-request-to-question`
 accepts the same optional priority. Retry
 with the same priority and the original linked Request and wait identifiers.
 
-Open Questions and Decisions in the recipient’s Inbox are ordered High,
-Normal, Low, with the existing order within each group. **Next** follows
-that same order. Pass the signed Inbox `next_cursor` back unchanged with the
-same filters.
+The default recipient Inbox order puts high priority first, then normal,
+then low. Within each group, dated Asks come first by earliest needed-by
+date, then oldest request for a tied date. Pass the signed Inbox `next_cursor`
+back unchanged with the same filters.
 
 ### Remove ticket links
 

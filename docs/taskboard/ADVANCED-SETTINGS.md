@@ -5,7 +5,7 @@ A project manager can edit these settings under **Settings → Advanced Settings
 | Setting | Default | Effect |
 | --- | --- | --- |
 | Ask warning count and lookback | Three saved Asks in seven days | The requester sees an advisory warning after reaching the count in the rolling UTC window. Leave the lookback blank to use Lifetime. |
-| Ask limit per recipient and lookback | Disabled with a seven-day lookback ready to configure | New Questions and Decisions to the same recipient share the configured quota across the project. FYIs do not consume it. |
+| Ask limit per recipient and lookback | Disabled with a seven-day lookback ready to configure | The rolling project count for a recipient includes Questions and Decisions. FYIs are excluded. Reaching this count leaves sending available. |
 | Recommended ticket writing length | 4,000 characters | The board asks for confirmation when applicable ticket text exceeds this recommendation. |
 | Recommended Knowledge writing length | 12,000 characters | The board asks for confirmation when a new, edited, or staged Knowledge brief exceeds this recommendation. |
 | Maximum future Park time | 24 hours | New or changed timed Park returns must fit within this hard limit. Leave the value blank to remove the limit. |
@@ -15,7 +15,7 @@ A project manager can edit these settings under **Settings → Advanced Settings
 | Overdue Park grace | 60 minutes | The signed hourly inventory flags an ordinary Park return after its saved time plus this grace period. |
 | Ready backlog cue | On, threshold three | A separate delivery workflow uses this value when the Ready count exceeds the threshold. Switching it off retains the threshold. |
 
-The lifetime Ask count remains available in the sent-request read. Ask responses include the current ticket warning and, when a per-recipient cap is enabled, the limit and remaining slots. A rejection includes the next eligible time when one is available. Use the same request key for an exact retry. Replies, edits and retries do not consume another slot. Redirecting a Decision to a new recipient uses that recipient’s quota once.
+The sent-request read retains the lifetime Ask count. The `ask_policy` response includes the ticket warning and any configured rolling recipient count. These historical settings are advisory. The board administrator separately sets [shared workload points](INTERFACE-PARITY.md#preview-and-adjust-ask-capacity) for open Asks with `save-ask-policy`. Neither limit blocks sending. Reuse the same key and fields on retry to avoid a duplicate.
 
 Signed clients can read `/api/v1/raft/project-advanced-settings?project=T`. A manager can send `set-project-advanced-settings` with the project, current revision, and complete settings document.
 

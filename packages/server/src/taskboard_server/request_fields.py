@@ -186,7 +186,10 @@ def ordered_feed_cursor(data, sources, label, *, priorities=()):
         at, source, identifier, *priority = json.loads(value)
         if source not in sources or type(identifier) is not int:
             raise ValueError
-        if priority and (len(priority) != 1 or priority[0] not in priorities):
+        if len(priority) == 2 and priority[0] in priorities:
+            if date.fromisoformat(priority[1]).isoformat() != priority[1]:
+                raise ValueError
+        elif priority and (len(priority) != 1 or priority[0] not in priorities):
             raise ValueError
         stamp = datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ")
         if stamp.strftime("%Y-%m-%dT%H:%M:%SZ") != at:

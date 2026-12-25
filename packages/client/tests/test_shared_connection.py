@@ -76,6 +76,14 @@ class SharedConnectionTest(unittest.TestCase):
                 SharedBoard("fixture").invoke("create-task", data, write=True)
         self.assertNotIn(data["request_key"], str(caught.exception))
 
+    def test_decision_timeout_advises_same_request_without_resending(self):
+        data = {"id": "T-7", "transition": "assign-human", "request_key": "sample-key", "effort": "M"}
+        with patch("taskboard_client.connection.subprocess.run", side_effect=subprocess.TimeoutExpired([], 1)) as invoke:
+            with self.assertRaisesRegex(RuntimeError, "original request key") as caught:
+                SharedBoard("fixture").invoke("advance-task", data, write=True)
+            self.assertNotIn(data["request_key"], str(caught.exception))
+            invoke.assert_called_once()
+
     def test_goal_work_writes_validate_the_native_acknowledgment(self):
         shared = SharedBoard("fixture")
         direct = DirectBoard("https://board.example/tasks")

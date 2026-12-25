@@ -13550,7 +13550,9 @@ class TasksServiceTest(BackendTestCase):
                 self.call(recipient, decision_path, method="PUT", status=400, json={**local, "at": local_at})
             for path, value in ((decision_path, local), (question_path, {"at": due}), (fyi_path, {"at": due})):
                 self.assertEqual(self.call(recipient, path, method="PUT", json=value).json["remind_on"], due)
-            self.assertEqual(self.call(recipient, inbox).json, {
+            deferred = self.call(recipient, inbox).json
+            self.assertEqual(deferred.pop("capacity")["used"], 2)
+            self.assertEqual(deferred, {
                 "items": [], "next_cursor": None, "deferral_refresh_ms": 1000,
             })
             self.assertNotIn("deferral_refresh_ms", self.call(other, inbox).json)

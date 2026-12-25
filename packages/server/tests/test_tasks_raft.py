@@ -183,7 +183,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "escalate-wait-cycle": ("POST", "id prerequisite_ticket source_event", "note force_delivery force_text"),
             "advance-task": (
                 "POST", "id transition note",
-                "on on_name attention_request_id feedback_prompt_id blocked_by blocker_event blocked_action blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode priority tags request_key automation "
+                "on on_name attention_request_id feedback_prompt_id blocked_by blocker_event blocked_action blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode priority effort needed_by time_zone tags request_key automation "
                 "review_after defer_until defer_minutes confirm_long_park review_on review_criteria reviewed_event feature_deferred steps started checked eta "
                 "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verified_by remaining verification_attempt verification_revision wake_member wait_attempt_id",
             ),
@@ -225,8 +225,13 @@ class RaftActionRoutesTest(unittest.TestCase):
             "watch-task": ("POST", "id", "watch watch_mode"),
             "my-watches": ("GET", "", "project scope before limit"),
             "my-activity": ("GET", "", "project scope before limit"),
+            "ask-capacity": ("GET", "id effort", "recipient recipient_name"),
+            "ask-policy": ("GET", "", ""),
+            "save-ask-policy": ("POST", "limit weights labels", ""),
+            "adjust-ask": ("POST", "id request_id expected_revision kind", "priority effort"),
             "raise-attention": ("POST", "id reason",
-                                "audience recipient recipient_name request_key intent options selection_mode priority tags unblocks url label force_text force force_reason"),
+                                "audience recipient recipient_name request_key intent options selection_mode priority "
+                                "effort needed_by time_zone tags unblocks url label force_text force force_reason"),
             "cancel-attention": ("POST", "id request_id", ""),
             "my-sent-requests": ("GET", "id", "before limit include_answered include_fyi_history"),
             "edit-fyi": ("POST", "id request_id expected_revision reason", "tags url label force_text"),

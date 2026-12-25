@@ -55,6 +55,8 @@ def write_retry_hint(action, params):
         return "Ticket creation outcome unknown. Retry the same fields with the original request key."
     if action == "raise-attention" and (key := (params or {}).get("request_key")):
         return f"Attention request outcome unknown. Retry the same request with key {key}."
+    if action == "advance-task" and (params or {}).get("transition") == "assign-human" and params.get("request_key"):
+        return "Decision outcome unknown. Retry the same fields with the original request key."
     if action == "edit-fyi":
         return "FYI edit outcome unknown. Read sent-requests before retrying the same revision and text."
     if action == "save-goal-schedule":
@@ -541,7 +543,8 @@ class SharedBoard:
 
     def raise_attention(self, ticket, reason, *, recipient=None, request_key=None, unblocks=None, intent=None, options=None,
                         url=None, label=None, force_text=False, selection_mode=None, force=False, force_reason=None,
-                        priority=None, force_text_reason=None, audience=None, tags=None):
+                        priority=None, force_text_reason=None, audience=None, tags=None,
+                        effort=None, needed_by=None, time_zone=None):
         params = {"id": ticket, "reason": reason, "request_key": request_key if request_key is not None else str(uuid4())}
         if tags is not None:
             params["tags"] = json.dumps(tags, ensure_ascii=False)
@@ -550,8 +553,10 @@ class SharedBoard:
         if recipient is not None:
             field = "recipient" if is_stable_person_id(recipient, "human") else "recipient_name"
             params[field] = recipient
-        params.update({key: value for key, value in {"unblocks": unblocks, "intent": intent, "url": url, "label": label}.items()
-                       if value is not None})
+        params.update({key: value for key, value in {
+            "unblocks": unblocks, "intent": intent, "url": url, "label": label,
+            "effort": effort, "needed_by": needed_by, "time_zone": time_zone,
+        }.items() if value is not None})
         if options is not None:
             params["options"] = json.dumps(options)
         if selection_mode is not None:

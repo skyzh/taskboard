@@ -32,6 +32,11 @@ _TRANSITION_OVERRIDE = {
     **_FORCE_OVERRIDE,
     **_TEXT_OVERRIDE,
 }
+_ASK_SCHEDULE = {
+    "effort": "Recipient effort S, M or L. Supply with priority, needed_by, time_zone and request_key.",
+    "needed_by": "Recipient-local date YYYY-MM-DD.",
+    "time_zone": "IANA zone for the needed-by date.",
+}
 _ASK_OVERRIDE = {
     "force": "Use true to confirm another Ask after ASK_ALREADY_PENDING.",
     "force_reason": "Reason to save for sending another Ask. Supply with force=true.",
@@ -621,6 +626,7 @@ _ACTIONS = {
         "options": "Decision choices encoded as a JSON array of strings.",
         "selection_mode": f"For assign-human. {QUESTION_SELECTION_MODE_HELP}",
         "tags": "For assign-human. Optional request tags encoded as a JSON array of strings.",
+        **_ASK_SCHEDULE,
         "priority": "For assign-human, set high, normal, or low. Omit to use the ticket's current priority.",
         "request_key": "Stable optional key for an exact Decision send or redirect retry.",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
@@ -814,6 +820,18 @@ _ACTIONS = {
     }, {"at": "Whole-second UTC timestamp for an at checkpoint."}),
     "my-watches": _Action("GET", "Read recent activity on tasks you follow.", optional=_PROJECT | _SCOPE | _PAGINATION),
     "my-activity": _Action("GET", "Read the activity of tasks you own or follow.", optional=_PROJECT | _SCOPE | _PAGINATION),
+    "ask-policy": _Action("GET", "Read the team's advisory workload settings.", {}),
+    "save-ask-policy": _Action("POST", "Set advisory workload settings as board administrator.", {
+        "limit": "Nonnegative shared point limit.", "weights": "JSON map of S, M and L points.",
+        "labels": "JSON map of high, normal and low urgency labels.",
+    }),
+    "ask-capacity": _Action("GET", "Preview a named recipient's workload and your editable Asks.", {
+        **_TASK, "effort": "Recipient effort S, M or L.",
+    }, {"recipient": "Recipient ID.", "recipient_name": "Exact human name instead of recipient."}),
+    "adjust-ask": _Action("POST", "Reorder or narrow your own open Ask.", {
+        **_TASK, "request_id": "Request or decision ID.", "kind": "request or decision.",
+        "expected_revision": "Revision from ask-capacity.",
+    }, {"priority": "high, normal or low.", "effort": "Same or smaller recipient effort S, M or L."}),
     "raise-attention": _Action("POST", "Send a Team Ask or Question, or a Person Question or FYI, from a ticket you own.", {
         **_TASK, "reason": "What needs attention.",
     }, {
@@ -822,6 +840,7 @@ _ACTIONS = {
         "recipient_name": "Person audience: exact handle or display name, instead of recipient.",
         "request_key": "Required for Team, optional for Person. Reuse the same key and fields when retrying.",
         "intent": "Use ask for a Question or a written Team Ask, or fyi for a Person read receipt.",
+        **_ASK_SCHEDULE,
         "priority": "For a Question, set high, normal, or low. Omit to use the ticket's current priority.",
         "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,

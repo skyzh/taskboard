@@ -1,6 +1,6 @@
 """Signed human Inbox selections and watched-update dispositions."""
 
-from datetime import datetime
+from datetime import date, datetime
 import json
 
 import tasks_activity_deletions as activity_deletions
@@ -84,10 +84,49 @@ def watch_visible(board, recipient, event_id):
     """, (recipient, recipient, recipient, event_id, *bindings)).fetchone()
 
 
+def _due_order(needed_by, asked_at):
+    # All cursor comparisons are descending. A dated Ask comes before undated
+    # items of the same urgency, with the oldest request first on a tied date.
+    if not needed_by:
+        return 0, 0
+    return ((date.max - date.fromisoformat(needed_by)).days + 1,
+            -int(datetime.fromisoformat(asked_at).timestamp()))
+
+
+def has_schedule(row):
+    return row["needed_by"] is not None or row["revision"] > 0
+
+
+def ask_fields(row):
+    fields = {name: row[name] for name in ("effort", "points", "needed_by", "time_zone", "overdue")}
+    # Legacy Asks can inherit priority from the task. Expose the effort without
+    # turning inherited priority into an explicit sender choice.
+    if has_schedule(row):
+        fields.update(priority=row["priority"], effective_priority=row["priority"])
+    return fields
+
+
+def summary_item(row):
+    """Return the Needs you projection without the full Inbox item or answer."""
+    item = row["item"]
+    decision = row["kind"] == "decision"
+    sender = "requester" if decision else "sender"
+    return {
+        "id": row["key"], "kind": row["kind"], "asked_at": row["at"],
+        "ticket": item["key" if decision else "task_key"], "title": item["title" if decision else "task_title"],
+        "detail": item["note" if decision else "reason"],
+        "requester": item[sender], "requester_profile": item[sender + "_profile"],
+        **({} if decision else {"intent": item["intent"]}),
+        **({"has_choices": True} if not decision and item.get("choices") else {}),
+        **{key: row[key] for key in ("tags", "priority", "effective_priority", "effort", "points",
+                                       "needed_by", "time_zone", "overdue") if key in row},
+    }
+
+
 def _candidates(board, recipient, *, state, category, project, now, before, limit, event_id, after, count,
-                track_deadline, prioritized, include_team, agents, sort, agent_options, dri_group, tag):
+                track_deadline, prioritized, include_team, agents, sort, agent_options, dri_group, tag, snapshot, summary):
     current, bindings = board.current_visible_tasks()
-    scope, scope_args = board.project_visibility()
+    scope, scope_args = board.project_visibility(active_only=summary and project is None)
     if state == "history":
         decisions = f"""
             SELECT answer.at, 'decision', original.id, original.task_id, 'question', NULL, answer.at,
@@ -137,12 +176,15 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
             team = f"({team}) AND {projects.active_sql('visible.project_prefix')}"
         audience = f"({audience} OR ({team}))"
     args = [recipient] * (3 if state == "history" else 7)
+    candidate_args = len(args)
     filters = []
     if state in ("open", "deferred"):
         filters.append(REMINDER_DEFERRED if state == "deferred" else ATTENTION_DUE)
         args.extend((pacific_day(now), now))
     state_filters = len(filters)
     state_args = len(args)
+    if summary:
+        filters.append("source <> 'watched'")
     if category:
         filters.append("category = ?")
         args.append(category)
@@ -159,7 +201,25 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
     deadline_filters = filters[state_filters:]
     deadline_values = args[state_args:]
     order = ("asked_at" if sort else "at", "source", "id")
+    rank_cte = rank_join = rank_fields = ""
+    rank_args = []
     if prioritized:
+        scheduled = [(key, row) for key, row in snapshot["rows"].items() if has_schedule(row)]
+        rank_fields = f", {PRIORITY_RANK_SQL} AS priority_rank"
+        if scheduled or (before and len(before) == 5):
+            order = ("due_rank", "age_rank", *order)
+            if scheduled:
+                # Only rank already-visible candidates. No sender or ticket data
+                # from the team-wide capacity snapshot enters the visible feed.
+                marks = ", ".join("(?, CAST(? AS INTEGER), CAST(? AS INTEGER), CAST(? AS BIGINT))" for _ in scheduled)
+                rank_cte = f"scheduled (ask_key, urgency, due, age) AS (VALUES {marks}),"
+                for key, row in scheduled:
+                    rank_args.extend((key, PRIORITY_RANKS[row["priority"]], *_due_order(row["needed_by"], row["asked_at"])))
+                rank_join = "LEFT JOIN scheduled ON ask_key = source || ':' || CAST(id AS TEXT)"
+                rank_fields = (f", COALESCE(urgency, {PRIORITY_RANK_SQL}) AS priority_rank,"
+                               " COALESCE(due, 0) AS due_rank, COALESCE(age, 0) AS age_rank")
+            else:
+                rank_fields += ", 0 AS due_rank, 0 AS age_rank"
         order = ("priority_rank", *order)
     ascending = sort == "oldest"
     direction = "ASC" if ascending else "DESC"
@@ -174,6 +234,8 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
             # The same ticket may have changed rank since its cursor was saved.
             filters.append("NOT (source = ? AND id = ?)")
             args.extend((source, number, PRIORITY_RANKS[saved_priority]))
+            if "due_rank" in order:
+                args.extend(_due_order(priority[1] if len(priority) > 1 else None, at))
         filters.append(f"({order_fields}) {comparison} ({', '.join('?' for _ in order)})")
         args.extend((at, source, number))
     where = "WHERE " + " AND ".join(filters) if filters else ""
@@ -252,10 +314,11 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
         options = [{"key": key, "profile": people.get(key)} for key in keys if key]
     rows = board.db.execute(f"""
         {candidates},
-        ordered_candidates AS (SELECT *{f', {PRIORITY_RANK_SQL} AS priority_rank' if prioritized else ''} FROM candidates),
+        {rank_cte}
+        ordered_candidates AS (SELECT candidates.*{rank_fields} FROM candidates {rank_join}),
         eligible AS (SELECT * FROM ordered_candidates {where})
         {ordered}
-    """, (*base, *args, *deadline_args, *selection_args, limit + 1)).fetchall()
+    """, (*base, *args[:candidate_args], *rank_args, *args[candidate_args:], *deadline_args, *selection_args, limit + 1)).fetchall()
     return rows, options, sorted(tags)
 
 
@@ -288,17 +351,22 @@ def _payloads(board, rows, state, answer_projection):
 
 def listing(board, recipient, *, state, category, project, now, before, limit, answer_projection,
             event_id=None, after=None, count=False, track_deadline=False, include_team=False,
-            agents=(), sort=None, agent_options=False, dri_group=None, tag=None):
+            agents=(), sort=None, agent_options=False, dri_group=None, tag=None, summary_snapshot=None):
     # The first active page already reports the deadline for the entire list.
     # A later page may be read after that deadline and must not replace it.
     if state == "active" and before is not None:
         track_deadline = False
+    snapshot = summary_snapshot
+    if snapshot is None and recipient is not None and state != "history" and category in (None, "question"):
+        import tasks_capacity
+        snapshot = tasks_capacity.snapshot(board.db, recipient)
     prioritized = priority_ordered(state, category, sort)
     candidates, options, tag_options = _candidates(
         board, recipient, state=state, category=category, project=project,
         now=now, before=before, limit=limit, event_id=event_id, after=after, count=count,
         track_deadline=track_deadline, prioritized=prioritized, include_team=include_team,
         agents=agents, sort=sort, agent_options=agent_options, dri_group=dri_group, tag=tag,
+        snapshot=snapshot or {"rows": {}}, summary=summary_snapshot is not None,
     )
     deadlines = []
     if track_deadline:
@@ -345,6 +413,8 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
                 "priority": row["ask_priority"],
                 "effective_priority": row["ask_priority"] or row["ticket_priority"],
             }
+            if snapshot and (ask := snapshot["rows"].get(f"{source}:{number}")):
+                priority_fields.update(ask_fields(ask))
         tags = json.loads(row["request_tags"]) if row["request_tags"] else []
         items.append({
             **({"tags": tags} if tags else {}),
@@ -359,8 +429,12 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
         position = [rows[-1][field] for field in ("asked_at" if sort else "at", "source", "id")]
         if prioritized:
             position.append(items[-1].get("effective_priority", ledger.DEFAULT_PRIORITY))
+            if due := items[-1].get("needed_by"):
+                position.append(due)
         cursor = json.dumps(position)
     page = {"items": items, "next_cursor": cursor}
+    if snapshot:
+        page["capacity"] = snapshot["capacity"]
     if agent_options:
         page["agent_options"] = options
         page["tag_options"] = tag_options
