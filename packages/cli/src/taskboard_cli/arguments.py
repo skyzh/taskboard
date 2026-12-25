@@ -441,6 +441,12 @@ def arguments(argv=None):
             if action == "assign-human":
                 add_request_tags(command)
                 add_ask_metadata(command)
+                command.add_argument("--review-needed", type=nonblank, metavar="REASON",
+                                     help="During agent review, explain why a person must decide.")
+                command.add_argument("--recommendation", type=nonblank, metavar="TEXT",
+                                     help="During agent review, recommend a choice.")
+                command.add_argument("--delay-cost", type=nonblank, metavar="TEXT",
+                                     help="During agent review, explain the cost of waiting.")
                 command.add_argument("--priority", type=str.lower, choices=ASK_PRIORITIES,
                                      help="Shared Decision priority. If omitted, use the ticket's current priority.")
         if action == "withdraw-decision":
@@ -535,6 +541,10 @@ def arguments(argv=None):
             add_ownership_conditions(command)
             command.add_argument("--dri", required=True, type=nonblank,
                                  help="New accountable owner. Changing another person's assignment returns an advisory.")
+            command.add_argument("--review-action", choices=("review", "changes", "approve"),
+                                 help="Send the ticket to a reviewer, or return it to the author for changes or remaining checks.")
+            command.add_argument("--expected-event", type=int, metavar="NUMBER",
+                                 help="With --review-action, supply the current event from show.")
         if action == "reopen":
             command.add_argument("--dri", type=nonblank,
                                  help="New accountable owner. Only a project manager can change ownership on reopen.")
@@ -1382,6 +1392,13 @@ def arguments(argv=None):
                 parser.error("A shared recurring-tick requires --project and uses server time.")
         elif args.as_of is None or args.project is not None:
             parser.error("An operator recurring-tick requires --as-of and runs across the ledger.")
+    if args.command == "reassign" and (args.review_action or args.expected_event is not None):
+        if not args.review_action or not args.expected_event or args.expected_event < 1:
+            parser.error("Use --review-action with a positive --expected-event from show.")
+    if args.command == "assign-human":
+        review = (args.review_needed, args.recommendation, args.delay_cost)
+        if any(review) and not all(review):
+            parser.error("Use --review-needed, --recommendation and --delay-cost together.")
     if args.command == "wait" and (args.prerequisite_ticket is not None or args.force_delivery):
         parser.error("Use --blocked-by for an exact prerequisite or open an explicit peer request.")
     if args.command == "wait" and (args.blocked_action is not None or args.blocker_event is not None):

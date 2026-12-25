@@ -145,7 +145,7 @@ function TimelineRow({ row, project, now }) {
     <div className="timeline-info">
       <Assignee task={owner} compact />
       {waiting ? <span>{waitTarget(item)}</span>
-        : task ? <Status state={taskState(item)} /> : <span className="timeline-action" data-done={history && action === 'done' || undefined}>{timelineAction(row)}</span>}
+        : task ? <Status state={taskState(item)} stage={item.stage} /> : <span className="timeline-action" data-done={history && action === 'done' || undefined}>{timelineAction(row)}</span>}
       {row.scheduledParent ? <span className="timeline-action">
         {row.scheduledParent} run · {item.state === 'parked' ? 'Review after done' : 'Waiting for completion'}
       </span> : recheck && Number.isFinite(time) && <span className="timeline-action">{label}</span>}

@@ -64,6 +64,9 @@ def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wa
         else:
             resolution = {}
         title = work["title"] if "goal_run" in work else ""
+        if kind == "ready" and work.get("stage"):
+            label = "Agent review" if work["stage"] == "agent_review" else "Implementation"
+            title = f"{label} · {work['title']}"
         items.append(InboxWakeItem(kind, work["key"], key or f"{kind}:{source_event}", source_event, title,
                                    due_at=work.get("due_at"), feedback_event=work.get("feedback_event"),
                                    feedback_previous_park_reason=work.get("feedback_previous_park_reason") or "",

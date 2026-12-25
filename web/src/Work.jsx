@@ -454,7 +454,7 @@ function TicketIdentity({ task, state, goalHealth }) {
     <>
       <div className="detail-owner"><Assignee task={task} /></div>
       <p className="detail-meta ticket-status-meta">
-        <Status state={state} />
+        <Status state={state} stage={task.stage} />
         <LastReported task={task} />
         <PriorityCue priority={task.priority} />
       </p>
@@ -474,6 +474,8 @@ function ticketProperties({ task, goal, goal_health: goalHealth, recurrence, rec
   const reviewTime = reviewSchedule?.review_time ?? goal?.review_time
   const deferLabel = state === 'waiting' ? 'Recheck at' : 'Defer until'
   return [
+    task.stage === 'agent_review' && task.return_owner_profile &&
+      ['Return to', profileName(task.return_owner, task.return_owner_profile)],
     deferUntil ? [goal ? 'Explore after' : deferLabel, <Timestamp at={deferUntil} />] :
       reviewDate && ['Review date', <time dateTime={reviewDate}>{reviewDate}</time>],
     state === 'parked' && readiness?.source_key && ['Review after done',

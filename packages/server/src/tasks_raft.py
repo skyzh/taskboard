@@ -646,6 +646,9 @@ _ACTIONS = {
     "advance-task": _Action("POST", "Advance ordinary work in a project where you can write.", {
         **_TASK, "transition": "Task transition, such as start, update, wait, resume, or done.", "note": _NOTE,
     }, {
+        "review_needed": "Why this agent review needs a human decision.",
+        "recommendation": "Recommended decision.",
+        "delay_cost": "Effect of waiting for a decision.",
         "wake_member": "Exact signed Inbox offer reference for Start.",
         "on": "Exceptional named agent or legacy external label. Provide force and a reason. Ordinarily use blocked_by or a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
@@ -756,6 +759,8 @@ _ACTIONS = {
     "change-ownership": _Action("POST", "Reopen a ticket, reassign it with project write access, or clear its owner as project manager.", {
         **_TASK, "action": "Choose unassign, reassign, or reopen.", "reason": "Reason for the change.",
     }, {"owner": "New owner's stable ID for reassign or manager reassignment during reopen. Omit to keep the owner.",
+        "review_action": "For project T reassign, choose review, changes or approve.",
+        "expected_event": "Current event_id for a review handoff.",
         **OWNERSHIP_CONDITIONS, **_EVIDENCE, **_TRANSITION_OVERRIDE}),
     "close-task": _Action("POST", "Close unfinished work in a project where you can write.", {
         **_TASK, "reason": "Short reason for closing the task.",

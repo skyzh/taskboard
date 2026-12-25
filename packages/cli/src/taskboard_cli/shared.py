@@ -115,6 +115,16 @@ def feedback_received_line(url, event):
     return f"Feedback received · {url}#event-{event}-log"
 
 
+def review_stage_label(stage, state):
+    if stage not in ("implementation", "agent_review") or state in ("done", "closed"):
+        return None
+    if state == "in_progress":
+        return "Reviewing" if stage == "agent_review" else "Implementing"
+    if state == "ready" and stage == "agent_review":
+        return "Ready for agent review"
+    return "Agent review" if stage == "agent_review" else "Implementation"
+
+
 def task_lines(task, board_url, *, feedback_event=None):
     if task.get("record_kind") == "knowledge":
         return [f"{task['key']} · Knowledge · {task['title']}"]
@@ -123,6 +133,14 @@ def task_lines(task, board_url, *, feedback_event=None):
     state = task.get("display_state", task["state"])
     title = f"{reference} · {ledger.STATES[state]} · {owner} · {task['title']}"
     lines = [title, f"  Priority: {task.get('priority', ledger.DEFAULT_PRIORITY).capitalize()}"]
+    if label := review_stage_label(task.get("stage"), state):
+        lines.append(f"  Stage · {label}")
+        if task["stage"] == "agent_review" and (author := task.get("return_owner")):
+            lines.append(f"  Return owner · {author}")
+        if state == "human_review" and (context := task.get("context", {})).get("review_needed"):
+            lines.extend((f"  Why a person must decide · {context['review_needed']}",
+                          f"  Recommendation · {context['recommendation']}",
+                          f"  Cost of waiting · {context['delay_cost']}"))
     if eta := task.get("eta"):
         lines.append(f"  Estimated: {ledger.local_eta(eta)}")
     if reminder := ledger.review_after_text(task.get("context", {})):
@@ -559,6 +577,8 @@ def shared_write(board, args, *, context):
         action = "change-ownership"
         reference = task_ref(args.id)
         data.update(id=reference, action=command, reason=args.note)
+        if command == "reassign" and args.review_action:
+            data.update(review_action=args.review_action, expected_event=args.expected_event)
         if command != "unassign" and args.dri is not None:
             data["owner"] = board.person(args.dri, None, reference)
     elif command == "knowledge-add":
@@ -749,6 +769,8 @@ def shared_write(board, args, *, context):
                     data["blocked_by"] = task_ref(args.blocked_by)
                     if args.blocker_event is not None:
                         data.update(blocker_event=args.blocker_event, blocked_action=args.blocked_action)
+            if command == "assign-human" and args.review_needed:
+                data.update(review_needed=args.review_needed, recommendation=args.recommendation, delay_cost=args.delay_cost)
             if command == "assign-human" and args.request_tags:
                 data["tags"] = json.dumps(args.request_tags, ensure_ascii=False)
             if command == "assign-human" and args.option:
@@ -1009,6 +1031,8 @@ def other_inbox_lines(result, url):
             if ticket == ask.get("ticket"):
                 continue
         label = labels.get(kind, "Start Ready work")
+        if kind in ("ready", "in_progress") and (stage := review_stage_label(item.get("stage"), kind)):
+            label = stage
         exact = f" · {occurrence}" if occurrence else ""
         instruction = f" · {item['instruction']}" if item.get("instruction") else ""
         lines.append(f"  {ticket} · {label} · {item['title']}{exact}{instruction}")

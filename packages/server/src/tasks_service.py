@@ -2609,6 +2609,8 @@ def create_app(
         else:
             payload = [command, args.on, args.note, args.option, args.selection_mode, links,
                        getattr(args, "details", None), getattr(args, "reason", None)]
+            if getattr(args, "review_rationale", None):
+                payload.append(args.review_rationale)
             if priority := getattr(args, ledger.ASK_PRIORITY_FIELD, None):
                 payload.append(priority)
             if getattr(args, "request_tags", None):
@@ -2954,6 +2956,10 @@ def create_app(
             if not key:
                 raise RequestError("Provide a request key or omit it.")
             args.create_intent = ticket_creates.Intent.from_request(key, args, data, links)
+        if any(field in data for field in ledger.REVIEW_FIELDS):
+            if command != "assign-human" or not direct_ask:
+                raise RequestError("Use review rationale only when sending a Decision.")
+            args.review_rationale = {field: writing_text(data, field) for field in ledger.REVIEW_FIELDS if field in data}
         retry_decision = prepare_decision_ask(command, actor, args, links, data) if direct_ask else None
         decision_write = direct_ask or fields.get("human_wait")
         previous = ledger.find_task(db(), args.id) if decision_write else None
@@ -3198,8 +3204,17 @@ def create_app(
             owner = None if not manager else require_person(text(data, "owner", maximum=160), task_id=number)
         else:
             owner = None
+        review = {}
+        if "review_action" in data or "expected_event" in data:
+            step = text(data, "review_action", maximum=16)
+            if action != "reassign" or step not in ("review", "changes", "approve"):
+                raise RequestError("Use reassign with review, changes or approve.")
+            if actor["kind"] != "agent":
+                raise RequestError("A review handoff requires an agent owner.", 403)
+            require_person(owner, "agent", task_id=number)
+            review = dict(review_action=step, expected_event=integer(data.get("expected_event"), "expected_event"))
         return mutate(action, actor, data, id=number, note=reason, dri=owner,
-                      guard=ownership_guard(number, data, action))
+                      guard=ownership_guard(number, data, action), **review)
 
     def close_ticket(actor, number, data):
         related = text(data, "related", optional=True, maximum=28)
@@ -11189,6 +11204,8 @@ def create_app(
             if wake_members.open_ready_offer(connection, member, at):
                 ledger.bump_revision(connection, member["project"])
             work = {"kind": "ready", "id": task["id"], "key": member["ticket"], "title": task["title"]}
+            if project_stage := ledger.review_handoffs(connection, [task["id"]]).get(task["id"]):
+                work.update({k: project_stage[k] for k in ("stage", "return_owner") if k in project_stage})
             work.update(tasks_feedback.ready_cue(connection, task, ledger.event_context(task).get("ticket_feedback")))
             return {
                 "receipt": f"{member['ticket']} · Exact Ready offer opened",
@@ -11225,7 +11242,7 @@ def create_app(
         if "goal_run" in work:
             fields += ("goal_run", "occurrence_key")
         result = {key: work[key] for key in fields}
-        for field in ("feedback_event", "feedback_previous_park_reason"):
+        for field in ("feedback_event", "feedback_previous_park_reason", "stage", "return_owner"):
             if field in work:
                 result[field] = work[field]
         if work["kind"] == "wait-review" and "due_at" in work:

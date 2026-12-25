@@ -213,7 +213,7 @@ class RaftActionRoutesTest(unittest.TestCase):
                 "POST", "id transition note",
                 "on on_name attention_request_id feedback_prompt_id blocked_by blocker_event blocked_action blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode priority effort needed_by time_zone tags request_key automation "
                 "review_after defer_until defer_minutes confirm_long_park review_on review_criteria reviewed_event feature_deferred steps started checked eta "
-                "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verified_by remaining verification_attempt verification_revision wake_member wait_attempt_id",
+                "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verified_by remaining verification_attempt verification_revision review_needed recommendation delay_cost wake_member wait_attempt_id",
             ),
             "set-wait-review-policy": ("POST", "project required", ""),
             "propose-wait": ("POST", "id attempt_key reviewer wait", "url label force force_reason force_text"),
@@ -228,7 +228,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "peer-ask": ("POST", "id transition note", "recipient title prerequisite_ticket review review_pr review_head review_base resume_source park_source_until label url force_text force_delivery"),
             "handoff": ("POST", "id note", "owner owner_name url label force_text expected_owner expected_state expected_event_id"),
             "change-ownership": ("POST", "id action reason",
-                                 "owner url label force force_reason force_text expected_owner expected_state expected_event_id"),
+                                 "owner review_action expected_event url label force force_reason force_text expected_owner expected_state expected_event_id"),
             "close-task": ("POST", "id reason", "related verified_by remaining url label force force_reason force_text"),
             "set-ticket-field": ("POST", "id field method basis", "value currency coverage url label"),
             "set-rollout-status": (
