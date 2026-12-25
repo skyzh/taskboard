@@ -921,6 +921,24 @@ test('the scoped profile offers a new standing Goal alongside existing editable 
   assert.match(markup, /Add standing goal/)
 })
 
+test('Needs you shows shared capacity and deadline metadata without deriving totals from visible rows', () => {
+  const items = [
+    { id: 'decision:9', kind: 'decision', ticket: 'T-1', title: 'Approve window', requester: 'Avery',
+      priority: 'high', effort: 'S', points: 1, overdue: true, needed_by: '2026-12-25', time_zone: 'America/Los_Angeles' },
+    { id: 'request:4', kind: 'request', intent: 'ask', ticket: 'T-3', title: 'Review layout', requester: 'Sam',
+      priority: 'normal', effort: 'M', points: 2, needed_by: '2026-12-29', time_zone: 'Asia/Tokyo' },
+  ]
+  for (const [used, label] of [[5, '1 free'], [6, 'Full'], [7, '1 over'], [5, '1 free']]) {
+    const capacity = { used, limit: 6, labels: { high: 'Immediate' } }
+    const page = { pending: true, data: { items, capacity } }
+    const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
+    assert.ok(html.includes(`${used} of 6 points used · ${label}`))
+    assert.match(html, /Immediate.*Effort S · 1 point<.*Overdue .*Dec 25, 2026.*America\/Los_Angeles/)
+    assert.match(html, /Review layout.*Normal.*Effort M · 2 points.*Needed by .*Dec 29, 2026.*Asia\/Tokyo/)
+    assert.doesNotMatch(html, /Loading|Withdraw|Send anyway/)
+  }
+})
+
 test('Reports keeps due decisions, FYIs and asks in server order with a scoped Inbox link', () => {
   const page = { data: { items: [
     { id: 'decision:9', asked_at: selected.at, effective_priority: 'high', kind: 'decision', ticket: 'T-1', requester: 'Avery', title: 'Move the meeting', detail: 'Is Friday okay?' },
@@ -2026,6 +2044,22 @@ test('sent FYIs remain visible during a refresh without authoring controls', () 
   }
 })
 
+test('full and over-capacity sent receipts advise without restoring browser authoring', () => {
+  try {
+    for (const used of [5, 6, 7]) {
+      const item = { id: 8, intent: 'ask', recipient: 'Sam', reason: 'Choose a date.',
+        raised_at: '2026-11-26T16:00:00Z', capacity: { used, limit: 6 }, effort: 'M', points: 2 }
+      fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [item] } } }
+      const html = renderToStaticMarkup(React.createElement(SentAttentionRequests, { ticket: 'LAB-1' }))
+      assert.equal(html.includes('You can still send.'), used >= 6)
+      assert.match(html, /To Sam.*Effort M · 2 points.*Recipient capacity/)
+      assert.doesNotMatch(html, /<form|<textarea|Send anyway/)
+    }
+  } finally {
+    fixture.pages = {}
+  }
+})
+
 test('sent requests keep open requests and saved answers readable', () => {
   const open = { id: 8, intent: 'ask', recipient: 'Sam', reason: 'Check the old sample.',
     raised_at: '2026-11-26T16:00:00Z' }
@@ -2359,6 +2393,28 @@ test('shared asks use signed project scopes without mounting the personal Inbox 
   assert.doesNotMatch(empty, /Choose a format|Load more asks/)
 
   assert.match(asks({}, null), /Sign in with Raft to view all asks/)
+})
+
+test('Inbox keeps the signed Ask totals, deadline, choices and Defer during a retained refresh', () => {
+  const item = { id: 14, task_id: 8, task_key: 'T-8', task_title: 'Review copy', reason: 'When?',
+    sender: 'Avery', choices: ['Today', 'Tomorrow'], links: [] }
+  const row = { key: 'request:14', id: 14, type: 'question', kind: 'request', state: 'open', item,
+    at: '2026-11-26T12:00:00Z', effort: 'M', points: 2, priority: 'low', needed_by: '2026-12-27' }
+  const session = { data: { actor: { id: 'sam', kind: 'human' } } }
+  fixture.pages = { '/notifications/inbox': filters => filters.state === 'active'
+    ? { pending: true, data: { capacity: { used: 7, limit: 6 }, items: [row] } } : { data: { items: [] } } }
+  try {
+    for (const mode of ['compact', 'verbose']) {
+      fixture.state = [mode]
+      const html = renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
+      assert.match(html, /7 of 6 points used · 1 over.*Low.*Effort M · 2 points.*Dec 27, 2026/)
+      assert.match(html, /Answer.*Defer/)
+      if (mode === 'verbose') assert.match(html, /Today · Tomorrow · Other/)
+    }
+  } finally {
+    fixture.pages = {}
+    fixture.state = []
+  }
 })
 
 test('Inbox shows scoped actions from the unified list and expands the same items in Verbose', () => {

@@ -1,3 +1,4 @@
+import { AskCapacity, AskMetadata } from './AskCapacity.jsx'
 import OriginalQuestion from './OriginalQuestion.jsx'
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import { useReportingLines } from './ReportingLines.jsx'
@@ -17,7 +18,6 @@ import InboxReceiptActions, { inboxItemHref, useInboxAdvance } from './InboxRece
 import InlineMedia from './InlineMedia.jsx'
 import MarkReadButton from './MarkReadButton.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
-import PriorityCue from './PriorityCue.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import RequestFilters, { RequestTags, requestOrder } from './RequestFilters.jsx'
 import RequestKind from './RequestKind.jsx'
@@ -135,7 +135,7 @@ function InboxMessage({ row, showAnswerOptions = true }) {
   )
 }
 
-export function InboxItem({ row, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
+export function InboxItem({ row, capacity, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
   inboxType, selection }) {
   const { formatTimestamp } = useTimeZone()
   const { celebrate } = useAnswerCelebrations()
@@ -230,7 +230,7 @@ export function InboxItem({ row, project, verbose, onChanged, onRead, focused, r
   const metadata = <div className="unified-inbox-meta">
     <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />
     {team && <span className="unified-inbox-status">Team</span>}
-    <PriorityCue priority={row.effective_priority} />
+    <AskMetadata row={row} capacity={capacity} />
     <RequestTags tags={row.tags} />
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
     {!focusedWatched && <>{deferred}{receipt}</>}
@@ -292,7 +292,7 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
       <h2>Inbox message</h2>
       <ResourceStatus resource={page} label="this Inbox message" />
       {row && <ol className="unified-inbox-list" role="list">
-        <InboxItem key={row.key} row={row} project={project} revision={revision} focused showActions refreshing={page.pending} onChanged={onChanged}
+        <InboxItem capacity={page.data?.capacity} key={row.key} row={row} project={project} revision={revision} focused showActions refreshing={page.pending} onChanged={onChanged}
           onRead={(_, receipt, { defer } = {}) => setNotice({ message: dispositionMessage(receipt, defer, formatTimestamp) })} />
       </ol>}
       <StableActionStatus message={notice?.message} receiptKey={notice} />
@@ -411,6 +411,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
           options={audiences} onChange={changeAudience} />}
         <SegmentedControl label="Inbox presentation" value={mode} options={modes} onChange={setMode} />
       </div>
+      {!teamOnly && !error && (!type || type === 'question') && <AskCapacity capacity={data?.capacity} />}
       <StableActionStatus message={visibleNotice?.message} receiptKey={visibleNotice} />
       {Object.entries(states).filter(([state]) => !teamOnly || state !== 'deferred').map(([state, label]) => {
         const historical = state === 'history'
@@ -425,7 +426,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
             {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{tag ? 'No matching items.' : teamOnly
               ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
             {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
-              {rows.map(row => <InboxItem key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type} selection={selection}
+              {rows.map(row => <InboxItem capacity={page.data?.capacity} key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type} selection={selection}
                 showActions={!historical && !portalTeam} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending}
                 allowQuestionReply={allowQuestionReply} />)}
             </ol>}

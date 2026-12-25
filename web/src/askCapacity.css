@@ -1,0 +1,5 @@
+.ask-capacity { margin: .35rem 0 .6rem; font-size: .875rem; overflow-wrap: anywhere; }
+.ask-capacity strong { margin-inline-end: .35rem; }
+.ask-metadata { display: inline-flex; flex-wrap: wrap; gap: .15rem .65rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.ask-metadata [data-overdue], .ask-capacity[data-over] { color: var(--ink); font-weight: var(--weight-emphasis); }
+.needs-you-action:has(.ask-metadata) { flex-wrap: wrap; }

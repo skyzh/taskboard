@@ -1,3 +1,4 @@
+import { AskCapacity, AskMetadata } from './AskCapacity.jsx'
 import { defaultPreviewLimit } from './reportPreview.js'
 import { driFilter, groupValue, matchesDri } from './driGroups.js'
 import { useReportingLines } from './ReportingLines.jsx'
@@ -26,7 +27,6 @@ import ReportsLayout from './ReportsLayout.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import RequestFilters, { RequestTags, usePersonalRequests } from './RequestFilters.jsx'
 import RequestKind from './RequestKind.jsx'
-import PriorityCue from './PriorityCue.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -514,7 +514,7 @@ function RequestList({ id, heading, title, count, headingEnd, status, children }
   </>
 }
 
-function RequestRow({ href, title, preview, ticket, kind, choices, priority, tags, requester, profile, at }) {
+function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices, tags, requester, profile, at }) {
   return <li>
     <BoardLink href={href}>
       <span className="needs-you-subject">
@@ -523,7 +523,7 @@ function RequestRow({ href, title, preview, ticket, kind, choices, priority, tag
       </span>
       <span className="needs-you-action">
         <RequestKind kind={kind} hasChoices={choices} />
-        <PriorityCue priority={priority} />
+        <AskMetadata row={row} capacity={capacity} />
         <RequestTags tags={tags} />
         <RequestParticipant identity={requester} profile={profile} />
         <span className="ticket-id">{ticket}</span>
@@ -533,13 +533,14 @@ function RequestRow({ href, title, preview, ticket, kind, choices, priority, tag
   </li>
 }
 
-function PersonalRequests({ showAskPreview, rows, controls, selection, heading, project }) {
+function PersonalRequests({ capacity, showAskPreview, rows, controls, selection, heading, project }) {
   return <section aria-labelledby="report-question-title">
+    <AskCapacity capacity={capacity} />
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} headingEnd={controls}>
-      {rows.map(item => <RequestRow key={item.id} href={needsYouHref(item, project, selection)}
+      {rows.map(item => <RequestRow row={item} capacity={capacity} key={item.id} href={needsYouHref(item, project, selection)}
         preview={showAskPreview && (item.intent === 'ask' || item.intent === 'fyi') && item.detail?.trim()}
         title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
-        choices={item.has_choices} priority={item.effective_priority} tags={item.tags}
+        choices={item.has_choices} tags={item.tags}
         requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
     </RequestList>
     {!rows.length && selection.tag && <p role="status">No matching requests.</p>}
@@ -569,7 +570,7 @@ export function ReportRequests({ showAskPreview, previewLimit = defaultPreviewLi
     {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
       <div className="report-request-panels">
         {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-        {items?.length > 0 && <PersonalRequests showAskPreview={showAskPreview} {...personal} heading={heading} project={project} />}
+        {items?.length > 0 && <PersonalRequests capacity={page.data.capacity} showAskPreview={showAskPreview} {...personal} heading={heading} project={project} />}
         {teamAsks && <TeamAsksSection page={team} project={project} lines={lines}
           filters={teamFilters || {}} keepFilters={keepTeamFilters}
           onChange={(key, value) => setTeamFilters({ ...teamFilters, [key]: value })} returnFocus={assigneeControl || focus} />}
@@ -621,6 +622,7 @@ function NeedsYouSection({ page, project, revision }) {
         <h2 id="reports-needs-you-title">Needs you · {rows.length}</h2>
         {controls}
       </div>
+      {!error && <AskCapacity capacity={page.data?.capacity} />}
       {(loading || error) && <ResourceStatus resource={page}
         label="work that needs you" />}
       {!rows.length && selection.tag && <p role="status">No matching requests.</p>}
@@ -634,7 +636,7 @@ function NeedsYouSection({ page, project, revision }) {
                 </span>
                 <span className="needs-you-action">
                   <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
-                  <PriorityCue priority={item.effective_priority} />
+                  <AskMetadata row={item} capacity={page.data.capacity} />
                   <RequestTags tags={item.tags} />
                   <RequestParticipant identity={item.requester} profile={item.requester_profile} />
                   {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
@@ -713,10 +715,13 @@ function TeamAsksSection({ page, project, lines, filters, keepFilters, onChange,
         {!page.data && !failure && <ResourceStatus resource={page} label="team asks" />}
         {page.data && !items.length && !failure && <p role="status">No matching Team asks.</p>}
       </>}>
-      {items.map(({ item, effective_priority: priority, tags }) => <RequestRow key={item.id}
-        href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}
-        title={item.task_title} ticket={item.task_key} kind="ask" choices={item.choices?.length > 0}
-        priority={priority} tags={tags} requester={item.sender} profile={item.sender_profile} at={item.raised_at} />)}
+      {items.map(row => {
+        const { item, tags } = row
+        return <RequestRow row={row} key={item.id}
+          href={attentionTicketHref(item.task_id, item.task_key, item.id, project || 'all')}
+          title={item.task_title} ticket={item.task_key} kind="ask" choices={item.choices?.length > 0}
+          tags={tags} requester={item.sender} profile={item.sender_profile} at={item.raised_at} />
+      })}
     </RequestList> : <>
       <h2 id="reports-team-asks-title" ref={heading} tabIndex={-1}>Team asks</h2>
       <ResourceStatus resource={{ ...page, retry }} label="team asks" />
