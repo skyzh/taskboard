@@ -4416,11 +4416,9 @@ class BoardQueries:
                 latest.id AS summary_activity_id, latest.at AS summary_activity_at,
                 CASE WHEN person.kind = 'human' THEN COALESCE({ledger.event_time_sql('latest.at')} > ?, FALSE)
                      ELSE TRUE END AS summary_activity_recent"""
-            activity_join = """LEFT JOIN board_principals AS person ON person.ledger_key = summary.dri
+            activity_join = f"""LEFT JOIN board_principals AS person ON person.ledger_key = summary.dri
                 LEFT JOIN events AS latest ON latest.id = CASE WHEN person.kind = 'human' THEN (
-                    SELECT events.id FROM project_tasks JOIN events ON events.task_id = project_tasks.id
-                    WHERE project_tasks.dri = summary.dri AND NOT events.backfill
-                    ORDER BY events.id DESC LIMIT 1
+                    {tasks_storage.summary_human_activity_sql(self.db)}
                 ) END"""
             activity_args = (human_cutoff,)
             if view == "active":
