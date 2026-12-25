@@ -2601,6 +2601,9 @@ def create_app(
             raise AskAlreadyPending()
         return reason
 
+    def review_rationale(data):
+        return {field: writing_text(data, field) for field in ledger.REVIEW_FIELDS if field in data}
+
     def prepare_decision_ask(command, actor, args, links, data):
         schedule = capacity.metadata(data)
         key = getattr(args, "decision_request_key", None)
@@ -2959,7 +2962,7 @@ def create_app(
         if any(field in data for field in ledger.REVIEW_FIELDS):
             if command != "assign-human" or not direct_ask:
                 raise RequestError("Use review rationale only when sending a Decision.")
-            args.review_rationale = {field: writing_text(data, field) for field in ledger.REVIEW_FIELDS if field in data}
+            args.review_rationale = review_rationale(data)
         retry_decision = prepare_decision_ask(command, actor, args, links, data) if direct_ask else None
         decision_write = direct_ask or fields.get("human_wait")
         previous = ledger.find_task(db(), args.id) if decision_write else None
@@ -9129,6 +9132,7 @@ def create_app(
         details = activity_details(note, data["details"]) if "details" in data else None
         links = one_link(data)
         owner = actor["ledger_key"]
+        rationale = review_rationale(data)
         escalation = {"request_id": request_id, "wait_event": wait_event}
         with tasks_storage.write(db()) as connection:
             task = ledger.find_task(connection, number)
@@ -9164,6 +9168,7 @@ def create_app(
                     if (saved != (note, [list(link) for link in links], options, details)
                             or context.get("tags", []) != tags
                             or context.get("submitted_priority", context.get(ledger.ASK_PRIORITY_FIELD)) != priority
+                            or any(context.get(key) != rationale.get(key) for key in ledger.REVIEW_FIELDS)
                             or not question_selection_matches(context, selection_mode)):
                         raise RequestError("This linked Request was already replaced with a different Question.", 409)
                     return {**receipt, **ask_receipt(connection, owner, recipient, "decision", event["id"], retry=True),
@@ -9176,7 +9181,8 @@ def create_app(
             require_question_choices(options)
             capacity.require_enabled(connection, project, priority)
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
-                             details=details, attention_escalation=escalation, escalation_ask_project=project, request_tags=tags,
+                             details=details, review_rationale=rationale, attention_escalation=escalation,
+                             escalation_ask_project=project, request_tags=tags,
                              selection_mode=selection_mode or default_question_selection_mode(actor), ask_priority=priority)
             extras = {}
             if original := capacity.snapshot(connection, recipient)["rows"].get(f"request:{request_id}"):

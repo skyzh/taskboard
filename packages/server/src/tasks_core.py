@@ -806,14 +806,21 @@ REVIEW_FIELDS = ("review_needed", "recommendation", "delay_cost")
 
 
 def review_handoffs(db, ids):
-    """The most recent transfer owns the stage. Pauses and pickups leave it intact."""
+    """Only the latest ownership change can set a stage. A project move ends it."""
     if not ids or not has_event_context(db):
         return {}
     marks = ",".join("?" for _ in ids)
     rows = db.execute(f"""
-        SELECT task_id, context FROM events WHERE id IN (
+        SELECT handoff.task_id, handoff.context FROM events AS handoff
+        WHERE handoff.id IN (
             SELECT MAX(id) FROM events WHERE task_id IN ({marks}) AND action = 'transfer'
             GROUP BY task_id
+        ) AND json_type(handoff.context, '$.review_handoff') IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM events AS later
+            WHERE later.task_id = handoff.task_id AND later.id > handoff.id AND later.action = 'log'
+              AND (json_extract(later.context, '$.ownership_action') IN ('unassign', 'reassign')
+                   OR json_extract(later.context, '$.audit.action') = 'move-project')
         )
     """, ids)
     return {row["task_id"]: handoff for row in rows

@@ -217,3 +217,40 @@ class ReviewStageTest(service.BackendTestCase):
         task = self.board.call(self.reader, path).json["task"]
         self.assertEqual((task["state"], task["dri"]), ("ready", self.reviewer_id))
         self.assertNotIn("stage", task)
+
+    def test_project_move_ends_review(self):
+        with closing(self.board.connect()) as db, write(db):
+            service.register(db, "T", "Taskboard", self.author_id)
+            service.register(db, "LAB", "Other work", self.author_id)
+        self.move()
+        self.ticket = self.board.action(self.author, "move-task", {"id": self.ticket, "project": "LAB"})["key"]
+        self.path = f"/api/v1/tasks/{self.ticket}"
+        self.assertNotIn("stage", self.task())
+        self.advance(self.reviewer, "start")
+        self.advance(self.reviewer, "assign-human", on=self.person_id, options='["CSV", "JSON"]')
+
+    def test_paused_ordinary_reassignment_ends_review(self):
+        self.move()
+        self.advance(self.reviewer, "start")
+        self.advance(self.reviewer, "park", defer_until=self.sender.stamp(600))
+        self.board.action(self.reviewer, "change-ownership", {
+            "id": self.ticket, "action": "reassign", "owner": self.author_id, "reason": "Resume as author.",
+        })
+        self.assertNotIn("stage", self.task())
+        self.assertEqual(self.task()["state"], "parked")
+
+    def test_escalation_requires_same_review_assessment_on_retry(self):
+        self.move()
+        self.advance(self.reviewer, "start")
+        request = self.board.action(self.reviewer, "raise-attention", {
+            "id": self.ticket, "recipient": self.person_id, "reason": "Check the format.", "intent": "fyi",
+        })["id"]
+        self.board.seed_legacy_request_wait(self.task()["id"], self.reviewer_id, request, "Wait for feedback.")
+        action = "escalate-request-to-question"
+        data = {"id": self.ticket, "request_id": request, "wait_event": self.task()["event_id"],
+                "recipient": self.person_id, "note": "Which format?", "options": '["CSV", "JSON"]'}
+        self.board.action(self.reviewer, action, data, status=409)
+        data.update(review_needed="The owner decides.", recommendation="CSV", delay_cost="Later release.")
+        result = self.board.action(self.reviewer, action, data)
+        self.assertEqual(self.board.action(self.reviewer, action, data), result)
+        self.board.action(self.reviewer, action, {**data, "recommendation": "JSON"}, status=409)
