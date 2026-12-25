@@ -7175,6 +7175,31 @@ class TasksServiceTest(BackendTestCase):
             set_member(db, "COURSE", reader_id, False)
         self.assertEqual([event["related_tasks"] for event in activity(20)], [[visible, linked]] * 20)
 
+    def test_ticket_event_sources_follow_activity_visibility(self):
+        app = self.app(portal_reader=True)
+        avery, owner = self.login(app, "Avery")
+        self.action(avery, "create-task", {"title": "Review", "step": "Check the link."})
+        self.cli("register-project", "LAB", "Example lab", "--dri", owner)
+        self.action(avery, "create-task", {"project": "LAB", "title": "Original", "step": "Review."})
+        event = self.task_event(avery, "LAB-1")["event"]
+        url = f"{ORIGIN}{BASE}/#event-{event}-log"
+        for label, href in (("Original", url), ("Missing", f"{ORIGIN}{BASE}/activity/events/999999"),
+                            ("Other", "https://example.org/#event-1-log")):
+            self.action(avery, "link-reference", {"id": "T-1", "label": label, "url": href})
+
+        def sources(client):
+            detail = self.call(client, "/api/v1/tasks/T-1").json
+            return [item["url"] for item in detail["sources"] if item.get("event_source")]
+
+        reader = app.test_client()
+        self.assertEqual(sources(reader), [url])
+        self.assertEqual(sources(avery), [url])
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "LAB", [owner])
+        self.assertEqual(sources(reader), [])
+        self.assertNotIn(url, str(self.call(reader, "/api/v1/tasks/T-1").json["sources"]))
+        self.assertEqual(sources(avery), [url])
+
     def test_pasted_ticket_and_provider_links_surface_without_changing_visibility(self):
         app = self.app(portal_reader=True)
         avery, owner = self.login(app, "Avery")
@@ -7220,6 +7245,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([row["key"] for row in detail["related_tasks"]], ["COURSE-1", "T-2"])
         self.assertEqual({link["url"]: link["label"] for link in detail["sources"]}, expected_sources)
         self.assertEqual(len(detail["sources"]), len(expected_sources))
+        self.assertEqual([link["url"] for link in detail["sources"] if link.get("event_source")], [github])
         status, output, errors = self.shared_cli(avery, "show", "T-1")
         self.assertEqual((status, errors), (0, ""))
         self.assertIn("COURSE-1 · Course ticket", output)
@@ -20111,10 +20137,11 @@ class TasksServiceTest(BackendTestCase):
             self.action(reopened_agent, "link-reference", {**native, "url": unsafe}, status=409)
 
         mount = ORIGIN + BASE
+        event = self.task_event(reopened_agent, "T-1")["event"]
         board_links = {
             "Board root": (mount + "?scope=all", "taskboard"),
             "Ticket": (mount + "/tickets/T-100", "taskboard"),
-            "Activity": (mount + "/#event-100-log", "taskboard"),
+            "Activity": (mount + f"/#event-{event}-log", "taskboard"),
             "Mount sibling": (mount + "-other/tickets/T-100", "link"),
             "Other installation": ("https://other.example.test/tasks/tickets/T-100", "link"),
             "Explicit override": (mount + "/activity", "link"),
@@ -20173,7 +20200,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertRegex(link.pop("row_key"), r"^[0-9a-f]{64}$")
         self.assertEqual(initial, [
             {"label": "GitHub · Example/Tasks#1", "url": github_issue, "unavailable": False,
-             "generated": True, "icon": "github"},
+             "generated": True, "icon": "github", "event_source": True},
             {"label": "Local file", "url": None, "unavailable": True},
         ])
         history = self.call(avery, "/api/v1/tasks/1/activity").get_json()
@@ -20229,6 +20256,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(len(sources), len(expected))
         self.assertEqual({link["label"]: link["url"] for link in sources}, expected)
         self.assertFalse(any(link.get("generated") for link in sources))
+        self.assertEqual({link["url"] for link in sources if link.get("event_source")}, {github_issue, github_pull})
         self.assertEqual({link["label"]: link["url"] for link in read_sources(blake, 2)}, {
             "Context from release": thread, "Upstream tracker": github_issue,
         })

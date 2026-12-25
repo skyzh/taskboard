@@ -2295,6 +2295,23 @@ class BoardQueries:
             **projects.project_features(project),
         }
 
+    def activity_source_visibility(self, sources):
+        from tasks_knowledge_relationships import source_key
+
+        # Only explicit references can establish an Activity source. Pasted evidence cannot.
+        events = {source.url: key for source in sources if source.reference
+                  and isinstance(key := source_key(source.url, self.base), int)}
+        if not events:
+            return {}
+        terms, args = self.activity_visibility()
+        terms.append(activity_deletions.visible_sql(self.db))
+        marks = ", ".join("?" for _ in events)
+        visible = {row[0] for row in self.db.execute(
+            f"SELECT events.id FROM events JOIN tasks ON tasks.id = events.task_id "
+            f"WHERE events.id IN ({marks}) AND {' AND '.join(terms)}", (*events.values(), *args),
+        )}
+        return {url: key in visible for url, key in events.items()}
+
     def detail(self, number, *, project_extensions=None, owner=None, answer_projection=None, worker_viewer=None,
                link_editor=False):
         row = ledger.get_task(self.db, number)
@@ -2329,13 +2346,18 @@ class BoardQueries:
             from tasks_extensions import source_states
 
             github = source_states(self.db, number)
+        activity_sources = self.activity_source_visibility(source_links)
         for source in source_links:
             url = source.url
+            if activity_sources.get(url) is False:
+                continue
             link, = self.links([(source.label, url)], allow_slack=True)
             if link["url"] and urlsplit(url).scheme in source_icons.REFERENCE_SCHEMES:
                 link["icon"] = source_icons.resolve(
                     url, source.icon, self.source_icon_rules, taskboard=self.taskboard_source_prefix,
                 )
+            if (source.source_id is not None and urlsplit(url).scheme in ("https", "http")) or url in activity_sources:
+                link["event_source"] = True
             if source.generated:
                 link["generated"] = True
             if url in github:

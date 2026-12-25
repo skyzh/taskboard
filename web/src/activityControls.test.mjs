@@ -3865,6 +3865,30 @@ test('the portal can open a public ticket graph without relationship edits', () 
   }
 })
 
+test('ticket title links only to available event sources, keeping all links in Sources', () => {
+  const task = { id: 7, key: 'T-7', title: 'Review the import', state: 'ready' }
+  const first = { url: '#event-15-log', label: 'Original request', event_source: true }
+  const second = { url: 'https://github.com/example/board/issues/8', label: 'Follow-up', event_source: true }
+  const other = [{ ...first, event_source: false }, { ...first, unavailable: true, url: null },
+    { ...second, url: 'javascript:void(0)' }]
+  function render(sources) {
+    fixture.state = []
+    fixture.pages = {}
+    fixture.resources = { '/tasks/T-7': { data: { task, checklist: [], sources, workers: [] } } }
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: 'T-7', session: {} }))
+  }
+  try {
+    assert.doesNotMatch(render(other), /ticket-event-source/)
+    assert.doesNotMatch(render([first]), /\+1/)
+    const html = render([...other, first, second])
+    assert.match(html, /<\/h1><p class="ticket-event-source"><span>Source event ·<\/span><a href="#event-15-log">Original request · Activity #15<\/a><span>\+1<\/span><\/p>/)
+    assert.match(html, /Sources · 5/)
+    assert.match(html, /href="https:\/\/github.com\/example\/board\/issues\/8"/)
+  } finally {
+    fixture.resources = {}
+  }
+})
+
 test('ticket detail keeps Goal health separate from workflow status and links the completed Review', () => {
   const at = '2026-11-23T17:00:00Z'
   const task = { id: 7, key: 'T-7', title: 'Track the fixture', state: 'parked', summary_label: 'Review' }
