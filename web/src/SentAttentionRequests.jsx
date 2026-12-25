@@ -1,3 +1,4 @@
+import { AskCapacity, AskMetadata } from './AskCapacity.jsx'
 import OriginalQuestion from './OriginalQuestion.jsx'
 import React, { useId } from 'react'
 import { ReportTime } from './ReportTime.jsx'
@@ -26,8 +27,11 @@ export default function SentAttentionRequests({ ticket, revision }) {
             <p className="event-meta">
               <RequestKind kind={item.intent || 'request'} />
               <span>To {profileName(item.recipient, item.recipient_profile)}</span>
+              {item.intent === 'ask' && <AskMetadata row={item} capacity={item.capacity} />}
               <ReportTime at={item.raised_at} />
             </p>
+            {item.intent === 'ask' && !item.handled_at && !item.canceled_at &&
+              <AskCapacity capacity={item.capacity} sender />}
             {item.answer || item.selected_choices?.length
               ? <OriginalQuestion question={item} />
               : <Markdown text={item.reason} />}
