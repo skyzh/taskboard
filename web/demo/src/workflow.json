@@ -2349,6 +2349,7 @@
         },
         "sources": [
           {
+            "event_source": true,
             "icon": "github",
             "label": "Public example of this workflow",
             "unavailable": false,
