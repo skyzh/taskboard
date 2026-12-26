@@ -12,6 +12,7 @@ import tasks_ring1 as ring1
 import tasks_storage as storage
 import workers
 import test_tasks_service as fixtures
+from tasks_queries import BoardQueries
 
 
 class ReportPendingBatchTest(fixtures.BackendTestCase):
@@ -42,6 +43,39 @@ class ReportPendingBatchTest(fixtures.BackendTestCase):
             return db
 
         return patch.object(sqlite3, "connect", traced_connection)
+
+    def assert_receipt_batches(self, statements, sizes):
+        reads = [sql for sql in statements if "$.worker_report_id" in sql and "OR note =" in sql]
+        self.assertEqual([sql.count("$.worker_report_id") for sql in reads], sizes)
+        # Other Summary sections also check deletions. Count only the lookup
+        # covering this page of matched reports.
+        lookups = [sql for sql in statements if "SELECT event_id FROM activity_deletions WHERE event_id IN (" in sql]
+        self.assertEqual(sum(sql.count(",") + 1 == sum(sizes) for sql in lookups), 1)
+
+    def test_receipts_keep_matching_and_redaction_across_the_batch_boundary(self):
+        owner, worker = self.owners
+        with closing(self.board.connect()) as db, storage.write(db):
+            args = SimpleNamespace(project="T", title="Batch", step="Check.", brief="", by=owner, dri=owner)
+            ticket = ledger.create_task_record(db, args, [], state="in_progress")
+            other = ledger.create_task_record(db, args, [], state="in_progress")
+            runs = []
+            expected = {}
+            for number in range(1, 102):
+                run = dict(id=number, task_id=ticket, worker=worker, role="review", result="completed", report="OK")
+                runs.append(run)
+                expected[number] = ledger.record(db, ticket, "log", worker, "in_progress", workers.report_note(run),
+                                                 None, [], {} if number == 101 else {"worker_report_id": number})
+            # Newer lookalikes must not replace the last typed or first legacy receipt.
+            ledger.record(db, other, "log", worker, "in_progress", "Other task", None, [], {"worker_report_id": 100})
+            ledger.record(db, ticket, "log", owner, "in_progress", workers.report_note(runs[-1]), None, [])
+            deletions.delete(db, expected[101], worker, ledger.timestamp())
+
+        statements = []
+        with self.trace(statements), closing(self.board.connect()) as db:
+            receipts = BoardQueries(db, fixtures.BASE).summary_receipts(runs)
+        self.assert_receipt_batches(statements, [100, 1])
+        self.assertEqual({key: event["id"] for key, (event, _) in receipts.items()}, expected)
+        self.assertEqual([key for key, (_, deleted) in receipts.items() if deleted], [101])
 
     def test_active_summary_batches_pending_selection_and_pages_each_owner(self):
         expected = {owner: [] for owner in self.owners}
@@ -94,6 +128,7 @@ class ReportPendingBatchTest(fixtures.BackendTestCase):
                         selections = [sql for sql in statements if "worker_runs.status = 'reported'" in sql
                                       and "worker_runs.id <" in sql]
                         self.assertEqual(len(selections), 1)
+                        self.assert_receipt_batches(statements, [10 * limit])
                         self.assertEqual(len(page["items"]), limit)
                         self.assertNotIn("LAB review", str(page))
                         for row in page["items"]:
