@@ -131,6 +131,16 @@ def _signals(db, now):
     return (tuple(common), int(now // 60)), owners, deadlines
 
 
+def _children_cpu_ns():
+    # A single cumulative reading, never a sum of overlapping per-call deltas.
+    try:
+        import resource
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    except (ImportError, AttributeError, OSError, ValueError):
+        return None
+    return round((usage.ru_utime + usage.ru_stime) * 1_000_000_000)
+
+
 class SchedulerCounts:
     """Process-wide totals for the normal shared path, with no scope labels."""
 
@@ -145,7 +155,7 @@ class SchedulerCounts:
     def snapshot(self):
         with self.lock:
             return {"monotonic_ns": monotonic_ns(), "parent_cpu_ns": process_time_ns(),
-                    "events": dict(self.events)}
+                    "children_cpu_ns": _children_cpu_ns(), "events": dict(self.events)}
 
 
 class SenderSchedule:

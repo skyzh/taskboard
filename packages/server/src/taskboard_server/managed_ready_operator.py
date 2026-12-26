@@ -91,14 +91,40 @@ def _raft(*args):
     ).stdout
 
 
-def _verify_raft_server(server_id, server_slug):
-    auth = json.loads(_raft("auth", "whoami"))["data"]
+def _service_raft(counts, site, *args):
+    if counts is None:
+        return _raft(*args)
+    # Cover spawn through reap so a snapshot can flag either partial edge.
+    counts.add("launches_in_flight")
+    try:
+        command = ["raft", *args]
+        try:
+            child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError:
+            counts.add(site + "_failures")
+            raise
+        with child:
+            counts.add(site + "_starts")
+            try:
+                stdout, stderr = child.communicate(timeout=5)
+            except BaseException:
+                child.kill()
+                raise  # Popen.__exit__ waits for the killed child.
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, command, stdout, stderr)
+            return stdout
+    finally:
+        counts.add("launches_in_flight", -1)
+
+
+def _verify_raft_server(server_id, server_slug, *, counts=None):
+    auth = json.loads(_service_raft(counts, "startup", "auth", "whoami"))["data"]
     server = auth["server"]
     if not auth["serverConfirmed"] or (server["id"], server["slug"]) != (server_id, server_slug):
         raise ValueError("Raft must resolve the enrolled server.")
 
 
-def _recipient_status(db, identity, *, allow_online=False):
+def _recipient_status(db, identity, *, allow_online=False, counts=None):
     principal = for_identity(db, identity)
     handle = principal["username"] if principal else ""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", handle):
@@ -107,7 +133,7 @@ def _recipient_status(db, identity, *, allow_online=False):
     @timed("raft_presence", cpu=False)
     def read_status():
         try:
-            text = _raft("user", "info", f"@{handle}", "--limit", "1")
+            text = _service_raft(counts, "presence", "user", "info", f"@{handle}", "--limit", "1")
         except subprocess.SubprocessError:
             return "unknown"
         status = named_status(text, handle)
