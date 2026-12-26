@@ -22,6 +22,16 @@ const acceptanceLabels = {
   unsendable: 'Cue could not be prepared',
 }
 
+function WakeDiagnostics({ project, agent }) {
+  const scoped = project && project !== 'all'
+  return <>
+    <BoardLink href={wakeDiagnosticsHref(project, agent)}>
+      {scoped ? `Wake diagnostics for ${project}` : 'Wake diagnostics'}
+    </BoardLink>
+    {scoped && <span>These records cover this project only.</span>}
+  </>
+}
+
 export function AppDelivery({ data, pause, project, agent }) {
   const { cues, latest, last_signed_activity: activity } = data
   const goal = latest?.reason === 'goal_review' || latest?.reason === 'goal_explore' || latest?.reason === 'goal_advance'
@@ -33,11 +43,11 @@ export function AppDelivery({ data, pause, project, agent }) {
     <p className="event-meta">
       <strong>{cues.length ? 'Saved cue preferences' : 'No saved cue preferences'}</strong>
       {cues.length > 0 && <span>{cues.map(cue => cueLabels[cue] || cue).join(' · ')}</span>}
-      <BoardLink href={wakeDiagnosticsHref(project, agent)}>Wake diagnostics</BoardLink>
+      <WakeDiagnostics project={project} agent={agent} />
     </p>
     {pause?.paused && <p className="event-meta">
-      <strong>App delivery paused</strong>
-      <span>{pause.accepted_count} accepted app events without signed work</span>
+      <strong>{project} delivery paused</strong>
+      <span>{pause.accepted_count} accepted notifications since the last reset</span>
       <Timestamp at={pause.paused_at} />
     </p>}
     {!pause?.paused && pause?.latest_recovery_at && <p className="event-meta">
@@ -66,8 +76,8 @@ export function AppDelivery({ data, pause, project, agent }) {
         </BoardLink>
       </dd></div>}
       {latest.acceptance === 'accepted' && !latest.delivery && <div><dt>Delivery</dt><dd>Unconfirmed</dd></div>}
-    </dl> : <p className="event-meta">The sender has no dispatch record for this agent.</p>}
-    {activity && <p className="event-meta">Last verified signed wake activity{' '}
+    </dl> : <p className="event-meta">No recent dispatch is shown for this project.</p>}
+    {activity && <p className="event-meta">Last verified signed wake activity in {project}{' '}
       {activity.event_id ? <BoardLink href={projectHref(eventHref(activity.event_id), project)}>
         {activity.ticket} · <Timestamp at={activity.at} />
       </BoardLink> : <Timestamp at={activity.at} />}
@@ -293,7 +303,7 @@ export default function AgentManagement({ project, revision, signedIn, sharedRea
         <BackLink href={agentDeliveryHref(project)}>Back to agents</BackLink>
         <AppDeliveryHistory project={project} recipient={selected.agent_id} revision={readRevision} />
         {signedIn && <InboxDeliveryPreview project={project} recipient={selected.agent_id} revision={readRevision} />}
-        <BoardLink href={wakeDiagnosticsHref(project, selected.agent_id)}>Wake diagnostics</BoardLink>
+        <p className="event-meta"><WakeDiagnostics project={project} agent={selected.agent_id} /></p>
       </section>}
       {selectedAgent && roster.data && !selected &&
         <p className="section-message">This agent is unavailable for the selected project.</p>}

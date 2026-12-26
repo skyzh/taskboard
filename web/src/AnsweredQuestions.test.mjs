@@ -89,3 +89,15 @@ test('a decision receipt shows the saved prompt independently of answer versions
   assert.ok(limited.includes(answer.note))
   assert.doesNotMatch(limited, /Original question and options|CSV|JSON|Edit answer/)
 })
+
+test('open ticket questions show configured urgency, effort and tags without inventing missing fields', async () => {
+  const { TicketAskMetadata } = await vite.ssrLoadModule('/src/RequestMetadata.jsx')
+  const render = row => renderToStaticMarkup(React.createElement(TicketAskMetadata, { row }))
+  assert.equal(render({}), '')
+  assert.doesNotMatch(render({ tags: ['release'] }), /ask-size|ask-bars/)
+  const html = render({ tags: ['release'], urgency_level: 3, urgency_scale: 4, urgency_label: 'Review today',
+    effort: 'M', points: 2, priority: 'high' })
+  assert.match(html, /Review today · urgency 3 of 4/)
+  assert.match(html, /Effort M · 2 points/)
+  assert.match(html, /class="request-tag">release/)
+})

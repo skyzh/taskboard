@@ -5,6 +5,7 @@ import { decisionRequest, isUncertainDecision, watchDecision } from './decisionR
 import DecisionAnswerFields, { answerIsIncomplete, decisionAnswerBody, emptyAnswer } from './DecisionAnswerFields.jsx'
 import DecisionAnswerReceipt, { decisionReceiptPath } from './DecisionAnswerReceipt.jsx'
 import { Markdown } from './Markdown.jsx'
+import { TicketAskMetadata } from './RequestMetadata.jsx'
 import { ReportTime } from './ReportTime.jsx'
 import { EvidenceLinks, Options, profileName, ResourceStatus, signInHref, taskHref, useSignInHref } from './shared.jsx'
 import InboxReceiptActions, { InboxReply, useInboxAdvance } from './InboxReceiptActions.jsx'
@@ -34,6 +35,7 @@ export function QuestionPrompt({ task, question, children }) {
     {question && <p>Waiting on <strong>{profileName(question.recipient, question.recipient_profile)}</strong>
       {task.at && <> · <ReportTime at={task.at} /></>}
       {!question.assigned_to_viewer && '. You can also resolve it.'}</p>}
+    {question && <TicketAskMetadata row={question} tags={task.context?.tags} />}
     {question && task.edited && <span className="event-meta">Edited</span>}
     <Markdown text={task.note} />
     {review_needed && <dl className="ticket-properties">

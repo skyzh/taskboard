@@ -13,7 +13,6 @@ from pathlib import Path
 import re
 import signal
 import sqlite3
-from subprocess import SubprocessError, TimeoutExpired
 from tempfile import NamedTemporaryFile
 from threading import Event, Lock
 from time import monotonic
@@ -154,12 +153,12 @@ def _config(path):
     return ledger, _uuid(data["server"]), slug, scopes
 
 
-def _delivery_gate(db, identity, enrolled, counts=None):
+def _delivery_gate(db, identity, enrolled, presence=None):
     # Active trials use their ticket-only path until the configured deadline.
     online_after = enrolled.online_ready.expires_at if enrolled.online_ready else 0
     return SampledIdleGate(
-        _recipient_status(db, identity, allow_online=enrolled.board_wide, counts=counts),
-        clock=monotonic, include_boundary=True,
+        _recipient_status(db, identity, allow_online=enrolled.board_wide, presence=presence),
+        clock=monotonic, include_boundary=True, board_presence=presence is not None,
         online_after=online_after if enrolled.board_wide else None,
     )
 
@@ -238,7 +237,7 @@ def _backlog_settings(db, project):
 
 
 def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build,
-               timing=None, *, legacy_private_stalled=False, schedule=None, scheduled_work=None):
+               timing=None, *, legacy_private_stalled=False, schedule=None, scheduled_work=None, presence=None):
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
     scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
     failure_reason = "journal_setup_failed"
@@ -272,7 +271,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             if not enrolled.board_wide:
                 _operator_delivery_status(db, state, scope, resume=False)
             counts = schedule.counts if schedule else None
-            gate = _delivery_gate(db, identity, enrolled, counts)
+            gate = _delivery_gate(db, identity, enrolled, presence)
             secret = slot_secret if enrolled.secret is None else _read_token(_private_file(enrolled.secret))
             grant = ManagedReadyGrant(enrolled.client, secret, server_slug=slug, identity=identity, transport=transport)
             del secret
@@ -310,8 +309,11 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 if plan and current_pause != paused:
                                     plan.reset("reset_project_pause")
                                 paused = current_pause
-                                with read(db):
-                                    enrollment = agent_delivery.get(db, saved["owner"])
+                                if schedule:
+                                    enrollment = schedule.enrollment(db, saved["owner"])
+                                else:
+                                    with read(db):
+                                        enrollment = agent_delivery.get(db, saved["owner"])
                                 if enrollment != last_enrollment:
                                     if plan:
                                         plan.reset("reset_enrollment")
@@ -327,9 +329,6 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 outcome = "enrollment_off"
                             elif plan and not plan.poll(db, gate):
                                 skipped = True
-                                # Preserve continuous presence sampling even between empty scans.
-                                if not plan.waiting_for_idle and enrolled.app_delivery != "inbox":
-                                    gate.eligible()
                                 outcome = "awaiting_idle" if plan.waiting_for_idle else "idle"
                             else:
                                 poll_step = "delivery"
@@ -494,11 +493,11 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             identity_verified = False
             while scopes or stats:
                 try:
-                    _verify_raft_server(server, slug, counts=counts)
+                    presence = _verify_raft_server(server, slug, counts=counts)
                     identity_verified = True
                     break
-                except (OSError, SubprocessError, ValueError, KeyError, TypeError) as error:
-                    reason = "raft_identity_timeout" if isinstance(error, TimeoutExpired) else "raft_identity_check_failed"
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    reason = "raft_identity_timeout" if isinstance(error, TimeoutError) else "raft_identity_check_failed"
                     for scope in scopes:
                         report(scope, "failed", reason=reason)
                     if stats:
@@ -509,14 +508,16 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             if identity_verified:
                 # A lone scope costs less to poll directly. Keep diagnostic timing
                 # comparable with the full legacy poll.
-                schedule = SenderSchedule(_POLL_SECONDS, counts=counts) if shared else None
+                board = (server, tuple(scope.recipient for scope in scopes))
+                schedule = SenderSchedule(_POLL_SECONDS, counts=counts, board=board) if shared else None
                 for scope in scopes:
                     pool.submit(_run_scope, ledger, server, slug, scope, stop,
                                 lambda status, scope=scope, **details: report(scope, status, **details),
                                 transport, slot_secret, read_build,
                                 PollTiming() if scope is timed_scope else None,
                                 legacy_private_stalled=timed_scope is not None,
-                                schedule=schedule if scope.board_wide else None, scheduled_work=scheduled_work)
+                                schedule=schedule if scope.board_wide else None, scheduled_work=scheduled_work,
+                                presence=presence)
                 if stats:
                     pool.submit(stats, ledger, server, stop, report_stats)
             while not stop.wait(1):

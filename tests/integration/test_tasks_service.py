@@ -5778,6 +5778,17 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(paused["runtime"]["state"], "running")
         self.assertEqual(paused["delivery"]["state"], "paused")
         self.assertEqual(paused["project_scopes"], ["T"])
+        self.assertIn("across projects after three counted notifications", paused["delivery"]["reason"])
+        self.assertIn("logging a checkpoint won’t restart delivery", paused["delivery"]["reason"])
+        self.assertNotIn("LAB", paused["delivery"]["reason"])
+        public, = self.call(visitor, endpoint).json["items"]
+        self.assertEqual(public["delivery"], paused["delivery"])
+
+        def project_record():
+            row, = self.call(quinn, "/api/v1/reports/watchers", query_string={"project": "T"}).json["items"]
+            return row
+
+        self.assertEqual(project_record()["app_pause"]["accepted_count"], 0)
         self.assertEqual({(row["state"], row["reason"]) for row in paused["cues"]}, {
             ("disabled", paused["delivery"]["reason"]),
         })
@@ -5786,6 +5797,18 @@ class TasksServiceTest(BackendTestCase):
         recovered, = self.call(quinn, endpoint).json["items"]
         self.assertEqual(recovered["delivery"], {"state": "enabled"})
         self.assertEqual({row["state"] for row in recovered["cues"]}, {"enabled"})
+
+        # A later signed step elsewhere clears the board count but leaves T's history intact.
+        with closing(self.connect()) as connection, transaction(connection):
+            for index in range(4):
+                record_acceptance(connection, owner, "T", f"project-{index}", f"2026-11-28T17:29:1{index}Z")
+            signed_recovery(connection, owner, "TINYLLM", 2, "2026-11-28T17:29:14Z")
+        self.assertEqual(self.call(visitor, avery_path).json["delivery"], {"state": "enabled"})
+        project = project_record()
+        self.assertIsNone(project["app_delivery"]["latest"])
+        self.assertTrue(project["app_pause"]["paused"])
+        self.assertEqual(project["app_pause"]["accepted_count"], 4)
+        self.assertEqual(project["app_pause"]["paused_at"], "2026-11-28T17:29:12Z")
 
         off = self.call(sam, avery_path, method="PUT", json={"mechanism": "off", "revision": 1}).json
         self.assertEqual((off["mechanism"], off["revision"], off["runtime"]["state"]), ("off", 2, "unknown"))

@@ -169,7 +169,11 @@ def status(db, entry, *, can_edit, now):
     elif recovery_profile is None and app_wake_activity.status(
         db, owner, None, now=now, quiet_inbox=bool(observed and observed["quiet_inbox"]),
     )["paused"]:
-        reason = "Three Raft app acceptances counted without subsequent signed Taskboard activity."
+        reason = (
+            "App delivery paused across projects after three counted notifications. "
+            "Checking Inbox or logging a checkpoint won’t restart delivery. "
+            "A signed task step or completed Goal occurrence can clear the pause. Leave valid waits in place."
+        )
         delivery = {"state": "paused", "reason": reason}
         cue = {"state": "disabled", "reason": reason}
     elif runtime["mode"] == "raft_app" and runtime["state"] == "running":

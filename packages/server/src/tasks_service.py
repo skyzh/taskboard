@@ -2215,7 +2215,7 @@ def create_app(
         request_id = decision_request_id(task, actor)
         task["decision_request_id"] = request_id
         if request_id is not None:
-            capacity.correct_prompts(db(), "decision", [task], "event_id", "note")
+            edits = capacity.correct_prompts(db(), "decision", [task], "event_id", "note")
         if request_id is not None and (day := decision_reminder_day(request_id)) is not None:
             task["remind_on"] = day
         if key is not None:
@@ -2243,6 +2243,12 @@ def create_app(
                     "recipient_profile": profiles.visible_by_keys(db(), [recipient], base).get(recipient),
                     "assigned_to_viewer": recipient == key,
                 }
+                if request_id is not None and not task["context"].get("human_wait"):
+                    config = capacity.policy(db())
+                    question = result["ticket_question"]
+                    question.update(capacity.ticket_schedule(task["context"], task["priority"],
+                                                             edits.get(request_id, {}), config))
+                    question.update(capacity.urgency(db(), project, question["priority"], labels=config["labels"]))
                 if task["context"].get("selection_mode") == "multiple":
                     result["ticket_question"]["selection_mode"] = "multiple"
         goal = None

@@ -6383,12 +6383,17 @@ class BoardQueries:
         result = []
         urgency_cache = {}
         items = self.attention_rows(rows)
-        capacity.correct_prompts(self.db, "request", (
+        config = None
+        edits = capacity.correct_prompts(self.db, "request", (
             item for row, item in zip(rows, items, strict=True) if viewer in (row["sender"], row["recipient"])
         ), "id", "reason", include_priority=True)
         for row, item in zip(rows, items, strict=True):
             if item.get("rollout_check"):
                 continue
+            if viewer and viewer == row["recipient"] and not item["handled_at"] and row["question"]:
+                config = config or capacity.policy(self.db)
+                item.update(capacity.ticket_schedule(json.loads(row["question"]), row["ticket_priority"],
+                                                     edits.get(item["id"], {}), config))
             if item.get("audience") == "team" or viewer in (row["sender"], row["recipient"]):
                 prefix, _ = projects.identifier(item["task_key"])
                 item.update(capacity.urgency(self.db, prefix, item.get("priority") or row["ticket_priority"],

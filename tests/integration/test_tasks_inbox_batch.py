@@ -35,6 +35,8 @@ import test_tasks_service as service
 
 class InboxBatchTest(service.BackendTestCase):
     sqlite_only = {
+        "test_no_board_presence_on_empty_full_and_skipped_polls_then_cold_wake":
+            "Runs a file-backed SQLite sender against its locked journal.",
         "test_scope_resumes_after_marker_removal_without_ledger_change":
             "Starts the shared sender on its SQLite file and checks scheduler invalidation.",
         "test_unchanged_ready_samples_presence_until_eligible_then_reselects":
@@ -576,6 +578,40 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(fixture.board.invoke("open-ready-wake", {"wake_member": f"{third}:000000"}, write=True)
                          ["work"]["key"], ready["task"])
 
+    def test_no_board_presence_on_empty_full_and_skipped_polls_then_cold_wake(self):
+        fixture = self.fixture
+        self.origin = fixture.now = int(self.origin // 60) * 60
+        enrollment = Enrollment(fixture.identity.subject, fixture.scope.project, fixture.state,
+                                "fixture-client", None, True, True, board_wide=True)
+        samples = []
+        counts = SchedulerCounts()
+        clock = lambda: fixture.now
+        schedule = SenderSchedule(10, clock=clock, wall=clock, counts=counts)
+        stop, report, presence = Mock(), Mock(), Mock()
+        stop.is_set.side_effect = lambda: fixture.now >= self.origin + 120
+
+        def advance(seconds):
+            fixture.now += seconds
+            if fixture.now == self.origin + 80:
+                fixture.create()
+
+        def read(handle, subject, *, fresh=False, allow_online=False):
+            self.assertEqual(subject, fixture.identity.subject)
+            samples.append((fixture.now - self.origin, fresh))
+            return "idle"
+
+        presence.read.side_effect = read
+        stop.wait.side_effect = advance
+        with (patch("taskboard_server.managed_ready_service.monotonic", clock),
+              patch("taskboard_server.managed_ready_service.ManagedReadySender",
+                    side_effect=lambda *args, **kw: ManagedReadySender(*args, **kw, clock=clock))):
+            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+                       report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule,
+                       presence=presence)
+        self.assertEqual(samples, [(80, False), (90, False), (100, False), (110, False), (110, True)])
+        self.assertEqual(len(self.wire), 1)
+        self.assertGreater(counts.snapshot()["events"]["skips"], 0)
+
     def test_unchanged_ready_samples_presence_until_eligible_then_reselects(self):
         fixture = self.fixture
         self.origin = fixture.now = int(self.origin // 60) * 60
@@ -1055,15 +1091,15 @@ class InboxBatchTest(service.BackendTestCase):
         ready = fixture.create()
         observation = "Status: active; online"
 
-        def raft_read(*args):
-            if args == ("auth", "whoami"):
-                return json.dumps({"data": {"serverConfirmed": True, "server": {
-                    "id": fixture.identity.server_id, "slug": "fixture",
-                }}})
-            self.assertEqual(args, ("user", "info", f"@{managed.RECIPIENT.lower()}", "--limit", "1"))
-            return f"## User\nUser: @{managed.RECIPIENT}\nKind: agent\n{observation}\n"
+        presence = operator.BoardPresence(fixture.identity.server_id, "sender", "fixture", clock=lambda: fixture.now)
 
-        with patch.object(operator, "_raft", side_effect=raft_read), closing(fixture.service.connect()) as db:
+        def raft_read(*args):
+            return {"runtimeContext": {"agentId": "sender", "serverId": fixture.identity.server_id},
+                    "agents": [{"name": managed.RECIPIENT, "id": fixture.identity.subject, "status": "active", "activity": "online",
+                                "activityDetail": "Idle" if observation.endswith(": Idle") else None}]}
+
+        with (patch.object(operator, "_verify_raft_server", return_value=presence),
+              patch("taskboard_server.sender_presence._get", side_effect=raft_read), closing(fixture.service.connect()) as db):
             read_status = operator._pilot_status(db, fixture.identity, "fixture")
             self.gate = SampledIdleGate(read_status, clock=lambda: fixture.now - self.origin, include_boundary=True)
             self.assertEqual(read_status(), "unknown")

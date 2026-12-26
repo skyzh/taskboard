@@ -155,3 +155,70 @@ class SenderScheduleTest(unittest.TestCase):
             self.first.observe(sender, outcome, {"pending": pending, "retry_at": retry})
             self.assertTrue(self.first.poll(self.db))
             self.assertFalse(self.first.poll(self.db))
+
+    def test_board_filter_shares_enrollment_and_staggers_safety_checks(self):
+        from tasks_agent_delivery import save
+
+        identity = self.fixture.identity
+        _, other = self.fixture.service.login(self.fixture.service.app(portal_reader=True), "Blake")
+        self.assertNotEqual(other, self.fixture.owner)
+        subject = self.db.execute("SELECT subject FROM board_principals WHERE ledger_key = ?", (other,)).fetchone()[0]
+        counts = sender_schedule.SchedulerCounts()
+        board = (identity.server_id, (identity.subject, subject))
+        shared = SenderSchedule(10, board=board, clock=lambda: self.now, wall=lambda: self.now, counts=counts)
+        plans = [ScopeSchedule(shared, key) for key in sorted((self.fixture.owner, other))]
+        self.now += 55
+        with patch.object(sender_schedule.delivery, "get", side_effect=AssertionError("per-agent read")):
+            for plan in plans:
+                self.assertEqual(shared.enrollment(self.db, plan.owner)["revision"], 0)
+                self.assertTrue(plan.poll(self.db))
+            self.assertIsNone(shared.plan(self.db, "outside"))
+            for offset in range(1, 7):
+                self.now += 10
+                self.assertEqual([plan.poll(self.db) for plan in plans], [offset == 6, offset == 5])
+            self.assertEqual(counts.snapshot()["events"]["board_polls"], 7)
+        with write(self.db):
+            self.assertTrue(save(self.db, other, "off", 0))
+        self.now += 10
+        self.assertEqual(shared.enrollment(self.db, other), {"mechanism": "off", "revision": 1})
+        self.assertTrue(shared.plan(self.db, other))
+
+    def test_board_refresh_detects_new_work_before_cache_expiry(self):
+        identity = self.fixture.identity
+        shared = SenderSchedule(10, board=(identity.server_id, (identity.subject,)),
+                                clock=lambda: self.now, wall=lambda: self.now)
+        plan = ScopeSchedule(shared, self.fixture.owner)
+        self.assertTrue(plan.poll(self.db))
+        self.now += 10
+        self.assertFalse(plan.poll(self.db))
+        self.fixture.create()
+        self.now += 10
+        self.assertTrue(plan.poll(self.db))
+        self.now += 10
+        self.assertFalse(plan.poll(self.db))
+
+    def test_minute_is_quiet_but_pacific_review_slot_is_not(self):
+        self.fixture.now = self.now - 86400
+        self.fixture.create()
+        with write(self.db):
+            number = self.db.execute("SELECT MAX(id) FROM tasks WHERE dri = ?", (self.fixture.owner,)).fetchone()[0]
+            self.db.execute("INSERT INTO task_goals (task_id, kind, ticket_ids) VALUES (?, 'standing', '[]')", (number,))
+            self.db.execute("INSERT INTO goal_review_times (task_id, review_time) VALUES (?, '16:01')", (number,))
+        self.assertEqual(self.poll(45), (True, True))
+        self.assertEqual(self.poll(), (False, False))
+        self.assertEqual(self.poll(), (True, False))
+        self.assertEqual(self.poll(), (False, False))
+
+    def test_wall_clock_crossing_and_rollback_recheck_the_affected_owner(self):
+        with write(self.db):
+            self.db.execute("INSERT INTO ask_recheck_deferrals (requester, cue_key, deferred_until) VALUES (?, ?, ?)",
+                            (self.fixture.owner, "fixture", "2026-01-01T00:01:30Z"))
+        start = self.now
+        self.shared.wall = lambda: start
+        self.assertEqual(self.poll(0), (True, True))
+        start += 100
+        self.assertEqual(self.poll(), (True, False))
+        start -= 40
+        self.assertEqual(self.poll(), (True, False))
+        start += 30
+        self.assertEqual(self.poll(), (True, False))

@@ -5,12 +5,17 @@ authorize a send or advance a journal. A full poll remains the source of truth.
 """
 
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
+import json
 import sqlite3
 from threading import Lock
 from time import monotonic, monotonic_ns, process_time_ns, time
 
 from taskboard_server.managed_ready import IDLE_RECOVERY_PROFILES
+import tasks_agent_delivery as delivery
+import tasks_goal_intervals as intervals
+import tasks_goals as goals
+from tasks_goal_cadence import DEADLINE_TIME
 from tasks_app_wake_activity import IDLE_RECOVERY_INTERVAL
 from tasks_core import CURRENT_STATE_EVENT
 from tasks_storage import has_table, read
@@ -23,13 +28,52 @@ from workers import LATEST_WAKE_CHECK
 RECONCILE_SECONDS = 60
 
 
-def _signals(db, now):
+def _task_rows(db, agents, watchers, cache, now, policies):
+    # Current event lookup dominates quiet snapshots on boards with long
+    # histories. Cache only these routing tuples, never authorization or due
+    # decisions. Read settings, enrollment and non-event lanes every round.
+    if cache is not None:
+        revision = db.execute("""
+            SELECT MAX(id), (SELECT value FROM board_settings WHERE key = 'revision') FROM events
+        """).fetchone()
+        key = (tuple(revision), tuple(agents), tuple(watchers), policies)
+        if cache.get("key") == key and now < cache["expires"]:
+            return cache["rows"]
+    # A watched ticket or a wait can belong to someone outside the filter.
+    scope, params = "", ()
+    if agents:
+        marks = ",".join("?" for _ in agents)
+        watched = f" OR tasks.id IN ({','.join('?' for _ in watchers)})" if watchers else ""
+        scope = f"AND (COALESCE(tasks.dri, '') = '' OR tasks.dri IN ({marks}) OR e.waiting_on IN ({marks}){watched})"
+        params = (*agents, *agents, *watchers)
+    rows = db.execute(f"""
+        SELECT tasks.id, tasks.dri, tasks.project_prefix, tasks.priority, e.id, e.state, e.at, e.waiting_on,
+               CASE WHEN e.state IN ('parked', 'waiting') THEN COALESCE(
+                   json_extract(e.context, '$.defer_until'), json_extract(e.context, '$.external_wait.recheck_at'),
+                   json_extract(e.context, '$.review_after')) END,
+               (SELECT MAX(id) FROM events WHERE task_id = tasks.id)
+        FROM tasks JOIN events e ON e.id = (
+            SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {CURRENT_STATE_EVENT}
+        ) WHERE tasks.record_kind = 'work' {scope} ORDER BY tasks.id
+    """, params)
+    if cache is None:
+        return rows
+    cache.update(key=key, rows=[tuple(row) for row in rows], expires=now + RECONCILE_SECONDS)
+    return cache["rows"]
+
+
+def _signals(db, now, agents=None, task_cache=None):
     """Read one consistent, content-free routing snapshot across all scopes."""
     common = []
     owners = defaultdict(list)
     deadlines = {}
 
+    instant = datetime.fromtimestamp(now, timezone.utc)
+    today = instant.astimezone(goals.PACIFIC).date()
+
     def deadline(owner, at, delay=0):
+        if isinstance(at, str) and len(at) == 10:
+            at = goals.review_slot(date.fromisoformat(at), "00:00").isoformat()
         if isinstance(at, str) and len(at) > 10:
             due = datetime.fromisoformat(at).timestamp() + delay
             if due > now and (owner not in deadlines or due < deadlines[owner]):
@@ -62,14 +106,10 @@ def _signals(db, now):
         """):
             owners[row[0]].append(tuple(row))
 
-    for row in db.execute(f"""
-        SELECT tasks.id, tasks.dri, tasks.project_prefix, tasks.priority, e.id, e.state, e.at, e.waiting_on,
-               (SELECT MAX(id) FROM events WHERE task_id = tasks.id)
-        FROM tasks JOIN events e ON e.id = (
-            SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {CURRENT_STATE_EVENT}
-        ) WHERE tasks.record_kind = 'work' ORDER BY tasks.id
-    """):
-        _, owner, _, _, _, state, at, waiting, _ = row
+    for row in _task_rows(db, agents, watchers, task_cache, now, tuple(common)):
+        _, owner, _, _, _, state, at, waiting, reminder, _ = row
+        if reminder:
+            deadline(owner, reminder)
         if not owner:
             common.append(tuple(row))
         else:
@@ -117,7 +157,8 @@ def _signals(db, now):
     for query in (
         "SELECT owner, project, event_type FROM wake_subscriptions ORDER BY owner, project, event_type",
         "SELECT requester, cue_key FROM ask_recheck_acknowledgments ORDER BY requester, cue_key",
-        "SELECT owner, mechanism, revision FROM agent_delivery_enrollments ORDER BY owner",
+        *(("SELECT owner, mechanism, revision FROM agent_delivery_enrollments ORDER BY owner",)
+          if agents is None else ()),
     ):
         for row in db.execute(query):
             owners[row[0]].append(tuple(row))
@@ -127,8 +168,34 @@ def _signals(db, now):
         GROUP BY actor
     """):
         owners[row[0]].append(tuple(row))
-    # A minute boundary covers local-date and minute-based review schedules.
-    return (tuple(common), int(now // 60)), owners, deadlines
+    # Native runs above carry exact due times. Legacy reviews follow Pacific
+    # calendar slots (including DST gaps) or a saved anchor and interval.
+    for row in db.execute("""
+        SELECT t.dri, t.id, g.deadline, r.review_time, i.value
+        FROM task_goals g JOIN tasks t ON g.task_id = t.id
+        LEFT JOIN goal_review_times r ON r.task_id = t.id
+        LEFT JOIN board_settings i ON i.key = 'goal-review-interval:' || CAST(t.id AS TEXT)
+        WHERE g.retired = 0 ORDER BY t.id
+    """):
+        owner, _, day, daily, interval = row
+        if agents is not None and owner not in agents:
+            continue
+        owners[owner].append(tuple(row))
+        if interval:
+            schedule = json.loads(interval)
+            if not schedule["paused"]:
+                deadline(owner, intervals.next_after(schedule, instant).isoformat())
+        elif daily or day:
+            when = today if daily else date.fromisoformat(day)
+            slot = goals.review_slot(when, daily or DEADLINE_TIME)
+            if slot <= instant:
+                slot = goals.review_slot(today + timedelta(days=1), daily or DEADLINE_TIME)
+            deadline(owner, slot.isoformat())
+    if agents is not None:
+        for owner, enrollment in agents.items():
+            owners[owner].append((owner, enrollment["mechanism"], enrollment["revision"]))
+        owners = {key: value for key, value in owners.items() if key in agents}
+    return tuple(common), owners, deadlines
 
 
 def _children_cpu_ns():
@@ -161,8 +228,12 @@ class SchedulerCounts:
 class SenderSchedule:
     """Coalesce concurrent reads without sharing connections or delivery state."""
 
-    def __init__(self, interval, *, clock=monotonic, wall=time, counts=None):
+    def __init__(self, interval, *, clock=monotonic, wall=time, counts=None, board=None):
         self.counts = counts
+        self.board = board
+        self.task_cache = {} if board else None
+        self.enrollments = {}
+        self.slots = {}
         self.interval = interval
         self.clock = clock
         self.wall = wall
@@ -170,18 +241,49 @@ class SenderSchedule:
         self.snapshot = None
         self.refresh = 0
 
+    def _refresh(self, db):
+        now = self.clock()
+        if self.snapshot is not None and now < self.refresh:
+            return
+        try:
+            with read(db):
+                agents = None
+                if self.board:
+                    server, recipients = self.board
+                    agents = {
+                        owner: {"mechanism": mechanism or delivery.DEFAULT_MECHANISM, "revision": revision or 0}
+                        for owner, mechanism, revision in db.execute(f"""
+                            SELECT p.ledger_key, e.mechanism, e.revision FROM board_principals p
+                            LEFT JOIN agent_delivery_enrollments e ON e.owner = p.ledger_key
+                            WHERE p.server_id = ? AND p.kind = 'agent'
+                              AND p.subject IN ({','.join('?' for _ in recipients)})
+                            ORDER BY p.ledger_key
+                        """, (server, *recipients))
+                    }
+                self.snapshot = _signals(db, self.wall(), agents, self.task_cache)
+                self.enrollments = agents or {}
+                self.slots = {owner: index for index, owner in enumerate(self.enrollments)}
+        except (sqlite3.Error, ValueError, OSError):
+            self.snapshot = None
+            self.enrollments = {}
+            return
+        if self.counts and self.board:
+            self.counts.add("board_polls")
+        self.refresh = now + (self.interval if self.board else self.interval / 2)
+
+    def enrollment(self, db, owner):
+        with self.lock:
+            self._refresh(db)
+            if owner in self.enrollments:
+                return self.enrollments[owner]
+        with read(db):
+            return delivery.get(db, owner)
+
     def plan(self, db, owner):
         with self.lock:
-            now, wall = self.clock(), self.wall()
-            if self.snapshot is None or now >= self.refresh:
-                try:
-                    with read(db):
-                        self.snapshot = _signals(db, wall)
-                except (sqlite3.Error, ValueError, OSError):
-                    # The normal poll can still work with an older ledger.
-                    self.snapshot = None
-                    return None
-                self.refresh = now + self.interval / 2
+            self._refresh(db)
+            if self.snapshot is None or (self.board and owner not in self.enrollments):
+                return None
             common, owners, deadlines = self.snapshot
             return common, owners.get(owner), deadlines.get(owner)
 
@@ -196,6 +298,7 @@ class ScopeSchedule:
         self.previous = None
         self.waiting_for_idle = False
         self.due = 0
+        self.reconcile = None
 
     def poll(self, db, gate=None):
         current = self.shared.plan(db, self.owner)
@@ -221,7 +324,14 @@ class ScopeSchedule:
             else:
                 self.counts.add("deadline")
         self.previous = current
-        self.due = now + RECONCILE_SECONDS
+        # Spread safety checks across rounds even after a board-wide change.
+        if self.reconcile is None:
+            rounds = max(1, int(RECONCILE_SECONDS / self.shared.interval))
+            offset = self.shared.slots.get(self.owner, 0) % rounds
+            self.reconcile = now + RECONCILE_SECONDS - offset * self.shared.interval
+        elif now >= self.reconcile:
+            self.reconcile = now + RECONCILE_SECONDS
+        self.due = self.reconcile
         if current is not None and current[2] is not None:
             self.due = min(self.due, now + current[2] - self.shared.wall())
         return True

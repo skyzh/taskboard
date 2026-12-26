@@ -80,3 +80,27 @@ test('keeps the prior signed pickup visible after opening a later accepted offer
   row.app_delivery.last_signed_activity = pickup
   assert.doesNotMatch(render(), /Last verified pickup/)
 })
+
+test('project evidence never substitutes for board or Idle recovery status', () => {
+  const paused_at = '2030-04-01T16:00:00Z'
+  function render(paused, splitRecovery = false) {
+    const row = {
+      agent: 'sample', app_delivery: { cues: [] },
+      app_pause: { paused, accepted_count: paused ? 4 : 0, paused_at: paused ? paused_at : null },
+    }
+    return renderToStaticMarkup(React.createElement(ProjectDelivery, { row, project: 'T', splitRecovery }))
+  }
+
+  const project = render(true)
+  assert.match(project, /Wake diagnostics for T/)
+  assert.match(project, /These records cover this project only/)
+  assert.match(project, /T delivery paused/)
+  assert.match(project, /No recent dispatch is shown for this project/)
+  assert.doesNotMatch(project, /no dispatch record for this agent/)
+  assert.match(project, /4 accepted notifications since the last reset/)
+  assert.ok(project.includes(paused_at))
+  assert.doesNotMatch(project, /across projects|without signed work|Resume/)
+  for (const other of [render(false), render(true, true)]) {
+    assert.doesNotMatch(other, /delivery paused|accepted notifications|2030-04-01/)
+  }
+})
