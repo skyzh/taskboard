@@ -5,6 +5,7 @@ import sqlite3
 from unittest.mock import patch
 
 from taskboard_server import migrate
+from tasks_projects import resolve
 import tasks_ring1 as ring1
 from tasks_storage import write
 from tasks_storage_import import import_snapshot
@@ -109,6 +110,30 @@ class GoalIndexTest(fixture.BackendTestCase):
 
     def test_resource_queue_index_is_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((FIFO,), "(project, resource_key, state, id)")
+
+    def test_incomplete_goal_watches_stop_before_wal_writer_or_import(self):
+        board = self.board
+        owner, _ = board.login(self.app, "Avery")
+        ticket = board.action(owner, "save-goal", {"kind": "standing", "summary": "Sample Goal"})["ticket"]
+        with closing(board.connect()) as db, write(db):
+            db.execute("INSERT INTO goal_watches VALUES (?, 'reader', 7, 'summary_and_inbox', 13, 0)",
+                       (resolve(db, ticket),))
+            db.execute("ALTER TABLE goal_watches DROP COLUMN summary_enabled")
+        if not self.postgres_dsn:
+            with closing(sqlite3.connect(board.database)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+            before = board.database.read_bytes()
+            with patch("tasks_storage_import.prepare_postgres") as prepare:
+                with self.assertRaisesRegex(ValueError, "goal_watches.*summary_enabled"):
+                    import_snapshot(board.database, "unused")
+                prepare.assert_not_called()
+        for options in ({}, {"schema_operation": "upgrade"}):
+            with patch.object(migrate, "bootstrap_writer") as writer:
+                with self.assertRaisesRegex(ValueError, "goal_watches.*summary_enabled"):
+                    self.start(**options)
+                writer.assert_not_called()
+        if not self.postgres_dsn:
+            self.assertTrue(before == board.database.read_bytes())
 
     def test_goal_watch_index_is_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((GOAL_WATCH,), "(watcher, task_id)")
