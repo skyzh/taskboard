@@ -233,17 +233,27 @@ def enrich_sent(db, items):
 
 
 def correct_prompts(db, kind, items, identifier, field, *, include_priority=False):
-    """Apply corrections to already authorized sender or recipient rows."""
+    """Apply prompt corrections and return the matching edits for authorized rows."""
     targets = {f"ask_adjustment:{kind}:{item[identifier]}": item for item in items if item.get(field)}
     if not targets:
-        return
+        return {}
+    edits = {}
     marks = ", ".join("?" for _ in targets)
     for row in db.execute(f"SELECT key, value FROM board_settings WHERE key IN ({marks})", tuple(targets)):
         edit = json.loads(row["value"])
+        edits[targets[row["key"]][identifier]] = edit
         if include_priority and "priority" in edit:
             targets[row["key"]]["priority"] = edit["priority"]
         if prompt := edit.get("prompt"):
             targets[row["key"]].update({field: prompt, "edited": True})
+
+    return edits
+
+
+def ticket_schedule(payload, ticket_priority, edit, config):
+    """Use the Inbox calculation for one open question without loading the recipient's other work."""
+    values = fields(payload, ticket_priority, edit, config, datetime.fromisoformat(ledger.timestamp()))
+    return {key: values[key] for key in ("priority", "effort", "points", "needed_by", "time_zone", "overdue")}
 
 
 def correct_history(db, items):

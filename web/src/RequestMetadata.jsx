@@ -1,4 +1,6 @@
 import React from 'react'
+import { AskMetadata } from './AskCapacity.jsx'
+import { RequestTags } from './RequestFilters.jsx'
 import RequestKind from './RequestKind.jsx'
 import { InlineProfile, profileName } from './shared.jsx'
 
@@ -9,6 +11,14 @@ export function RequestMetadata({ kind, hasChoices, receipt, time, children }) {
     {time}
     {children}
   </>
+}
+
+export function TicketAskMetadata({ row, tags = row.tags }) {
+  if (!row.effort && !row.urgency_level && !tags?.length) return null
+  return <p className="event-meta">
+    <AskMetadata row={row} />
+    <RequestTags tags={tags} />
+  </p>
 }
 
 export function RequestParticipant({ identity, profile, fallback, className, nameClassName, showAvatar = true, standalone }) {

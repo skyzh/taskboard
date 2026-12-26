@@ -192,3 +192,39 @@ class AskUrgencyTest(service.BackendTestCase):
             "view": "unified", "type": "fyi", "project": "T",
         }).json["items"]
         self.assertNotIn("over_capacity", fyi)
+
+    def test_ticket_questions_match_inbox_after_sender_adjustment(self):
+        other, _ = self.board.login(self.app, "Quinn")
+        self.save(self.admin, [dict(row, enabled=row["priority"] in LEGACY) for row in DEFAULTS])
+        for kind in ("request", "decision"):
+            ticket = self.ticket()
+            if kind == "decision":
+                self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Review."})
+                body = decision(ticket, self.sam, kind)
+                action = "advance-task"
+            else:
+                body = question(ticket, self.sam, kind)
+                action = "raise-attention"
+            body.update(priority="normal", effort="L", needed_by="2031-01-02", time_zone="UTC", tags='["release"]')
+            self.action(self.owner, action, body)
+            row = next(item for item in self.inbox() if item["kind"] == kind)
+            self.action(self.owner, "adjust-ask", {
+                "id": ticket, "kind": kind, "request_id": row["id"], "expected_revision": 0,
+                "priority": "high", "effort": "M",
+            })
+            row = next(item for item in self.inbox() if item["kind"] == kind)
+            path = f"/api/v1/tasks/{ticket}"
+            detail = self.board.call(self.admin, path).json
+            peer = self.board.call(other, path).json
+            if kind == "decision":
+                item = detail["ticket_question"]
+                self.assertEqual(detail["task"]["context"]["tags"], row["tags"])
+                self.assertNotIn("effort", peer["ticket_question"])
+            else:
+                item, = detail["ticket_asks"]
+                self.assertEqual(item["tags"], row["tags"])
+                self.assertNotIn("effort", peer["ticket_asks"][0])
+            for field in ("priority", "effort", "points", "needed_by", "time_zone", "overdue",
+                          "urgency_level", "urgency_scale", "urgency_label"):
+                self.assertEqual(item[field], row[field], field)
+            self.assertNotIn("capacity", item)

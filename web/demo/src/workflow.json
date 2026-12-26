@@ -5023,6 +5023,11 @@
         },
         "ticket_question": {
           "assigned_to_viewer": true,
+          "effort": "S",
+          "needed_by": null,
+          "overdue": false,
+          "points": 1,
+          "priority": "normal",
           "recipient": "raft:human:00000000-0000-0000-0000-00000000002a",
           "recipient_profile": {
             "avatar_url": null,
@@ -5034,7 +5039,11 @@
             "short_role": null,
             "username": "sam"
           },
-          "request_id": 23
+          "request_id": 23,
+          "time_zone": "UTC",
+          "urgency_label": "Normal",
+          "urgency_level": 3,
+          "urgency_scale": 6
         },
         "transition_actions": [],
         "watching": false,

@@ -11,7 +11,7 @@ import { deferralDeadline, deferralLabel } from './inboxDeferrals.js'
 import { useTimeZone } from './timeZone.js'
 import { WaitAge } from './WaitAge.jsx'
 import { ReportTime } from './ReportTime.jsx'
-import { RequestMetadata, RequestParticipant } from './RequestMetadata.jsx'
+import { RequestMetadata, RequestParticipant, TicketAskMetadata } from './RequestMetadata.jsx'
 import { BoardOutageContext } from './BoardOutage.jsx'
 import { isBackendError } from './boardAvailability.js'
 import { projectFilters, projectHref } from './projectScope.js'
@@ -332,6 +332,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
           {item.edited && <span>Edited</span>}
         </RequestMetadata>
       </p>
+      {onTicket && kind === 'ask' && !closedAt && <TicketAskMetadata row={item} />}
       {deferredAsks.has(item.id) && recipientAsk(item) && <p className="attention-deferral" role="status">
         <strong>Deferred until</strong> <time dateTime={item.remind_on}>{deferralLabel(item.remind_on, formatTimestamp)}</time>
       </p>}

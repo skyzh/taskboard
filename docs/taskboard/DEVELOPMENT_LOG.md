@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26, 18:00–24:00 UTC · Ticket questions.** Recipients can see tags, urgency, effort and due dates above open questions. Update the service and web app together, then compare the same Ask in Inbox, Reports and ticket detail. Existing replies, permissions and settings need no migration.
+
 - **December 26, 18:00–24:00 UTC · Project owners.** SQLite and PostgreSQL service migrations now install storage for additional project owners. If owner history is missing, stop before startup, upgrade or snapshot import and verify the original ledger. An empty table cannot prove that all grants survived. Existing project owners and permissions need no changes.
 
 - **December 26, 18:00–24:00 UTC · Ask and FYI rows.** Reports → Needs you and Compact Inbox use smaller matching headlines and sender text. FYIs lead with the update when previews are enabled. Only Asks show effort and urgency. Refresh the web app and compare a Question and FYI on a phone and desktop. Check Answer, Mark read and Defer. No settings or data migration is required.
