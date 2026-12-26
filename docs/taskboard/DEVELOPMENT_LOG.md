@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 26 · Conditional handoffs.** After upgrading the server, action manifest and CLI, automation can supply `--expected-owner`, `--expected-state` and `--expected-event-id` together to shared `transfer` or `reassign`. Use the last read ticket’s dri, state and event_id. If rejected, read the current assignment before retrying. Verify the new owner in Activity. Omitting all three keeps the prior behavior.
 
+- **December 25 · Local DRI Activity.** A Local DRI can use `record-activity` without an override on an unassigned Knowledge entry it created in its project. Check the author in Activity. Another creator or an assigned peer still triggers confirmation.
+
 - **December 20 · Project postboards.** Migration now checks owners and revision history together before startup or snapshot import. A partial pair or missing history on an ambiguous ledger stops the upgrade. The core revision and signed write rules stay unchanged.
 
 - **December 20 · Slow request summaries.** When using the updated summarizer, operators will see names for the signed GET actions `context`, `my-next`, `my-queue` and `task`. Match these groups by template instead of hash. The log format is unchanged.

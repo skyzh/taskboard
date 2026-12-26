@@ -2555,6 +2555,9 @@ def create_app(
             return {}
         if reason is not None:
             return ledger.override_audit(action, reason, owner)
+        if (not owner and action == "record-activity" and g.get("local_dri") and ledger.is_knowledge(task)
+                and knowledge_records.creator(connection, task["id"]) == key):
+            return {}
         reference = projects.row_reference(task)
         if owner:
             profile = maintainer or profiles.get(connection, owner)
@@ -10942,7 +10945,8 @@ def create_app(
             return record_github_merge(actor, number, data)
         github_task(db(), actor, number)
         if github_reader is None:
-            raise RequestError("GitHub fetching is disabled for this board.", 503)
+            raise RequestError("GitHub fetching is disabled for this board. "
+                               "Ask the board operator to enable GitHub fetching before retrying.", 503)
         try:
             result = ingest_linked_github(db(), number, github_reader, project_extensions=project_extensions)
         except RefreshDeferred as error:
@@ -12027,6 +12031,10 @@ def create_app(
             return typed_search(data, answer_projection)
         if name == "search-result":
             return typed_search_detail(actor, text(data, "ref", maximum=32), answer_projection)
+        if name == "suggest-duplicates":
+            project = project_filter(data, use_default=True)
+            title = text(data, "title", maximum=160)
+            return {"items": query().task_suggestions(title, project=project, duplicates=True)}
         if name == "search-tasks":
             project = project_filter(data)
             result = query().tasks(

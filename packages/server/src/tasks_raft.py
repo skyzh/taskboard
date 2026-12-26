@@ -489,7 +489,10 @@ _ACTIONS = {
         "title": "Project display title.",
     }, {"dri": "Exact verified project owner ID. Defaults to the signed creator.",
         "visibility": "Choose shared (default) or ring1."}),
-    "create-task": _Action("POST", "Create a task you will own.", {
+    "suggest-duplicates": _Action("GET", "Preview up to five similar open tickets before creation.", {
+        "title": "Proposed ticket title.",
+    }, _PROJECT),
+    "create-task": _Action("POST", "Create a task you will own. Use suggest-duplicates to check for similar work first.", {
         "title": "Short, actionable task title. Read field-guidance for the project’s wording and example.",
         "step": "First step for the owner.",
     }, {"request_key": "Reuse this key only for retries of the same ticket creation.",

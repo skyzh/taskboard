@@ -662,7 +662,7 @@ class ParkLimitExceeded(ValueError):
     def __init__(self, limit_hours, latest_at):
         unit = "hour" if limit_hours == 1 else "hours"
         super().__init__(f"Choose a Park time no more than {limit_hours:,} {unit} in the future for this project. "
-                         f"Use {latest_at} or an earlier time.")
+                         f"Confirmation cannot extend this limit. Use {latest_at} or an earlier time.")
         self.max_park_hours = limit_hours
         self.latest_park_at = latest_at
 
@@ -672,8 +672,9 @@ class ParkAdvisoryConfirmationRequired(ValueError):
 
     def __init__(self, suggested_latest_at):
         super().__init__(f"Suggested latest revisit: {suggested_latest_at}. "
-                         "Choose an earlier time or confirm the longer Park with "
-                         "--confirm-long-park in the CLI or confirm_long_park=true in the API.")
+                         "Choose this time or earlier, or confirm the longer Park. "
+                         "Agents must give a reason with --confirm-long-park and --confirm-long-park-reason "
+                         "in the CLI or confirm_long_park=true and confirm_long_park_reason in the API.")
         self.suggested_latest_at = suggested_latest_at
 
 
