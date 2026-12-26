@@ -33,14 +33,6 @@ CLI_SCHEMA = """
         expires_at TEXT NOT NULL
     )
 """
-
-
-INSTRUCTIONS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS personal_agent_instructions (
-        owner TEXT PRIMARY KEY REFERENCES board_principals (ledger_key),
-        instructions TEXT NOT NULL
-    )
-"""
 MAX_INSTRUCTIONS = 8000
 
 

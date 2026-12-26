@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26, 12:00–18:00 UTC · Personal Agent publishing instructions.** SQLite and PostgreSQL now install the publishing instructions table during service migration. Existing instructions stay with their owners across restarts and supported imports. Read-only checks still require the table. If a check reports it missing, verify the ledger and its history before upgrading. Creating an empty table cannot recover lost instructions. No settings or schedule changes are required.
+
 - **December 26, 12:00–18:00 UTC · Fixed-server PostgreSQL imports.** Operators moving a Raft board from SQLite should use an empty PostgreSQL target. The import migration checks both Personal Agent stores before copying and again before commit. If either store is incomplete, incompatible or populated, preserve the target for review and retry on a fresh empty target. Run the configured schema check before serving. Publishing instructions carry over. Connections and CLI approvals stay behind. Existing servers need no settings or schedule changes.
 
 - **December 26 · Ask urgency.** Upgrade the server and CLI together before using the six Ask levels. Check `tasks --shared ask-policy --project LAB` with a visible project, then verify low and critical show levels 1 and 6 at the same effort. Existing Asks and board capacity need no migration. Needs you and Inbox also mark Asks beyond the recipient’s point limit. Check the same Ask across project filters and pages. Browser settings and collapsing overflow are separate changes.

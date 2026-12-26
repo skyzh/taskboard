@@ -2307,6 +2307,54 @@ class StorageReplayTest(unittest.TestCase):
         self.assertEqual(self.board.call(destination.test_client(), "/api/v1/tasks/DEV-1").json[
             "task"]["title"], "Check a build")
 
+    def test_instruction_install_rolls_back_and_reference_checks_require_it(self):
+        from taskboard_server.migrations import publishing_instructions
+
+        dsn = self.postgres_fixture()
+        for backend in ("sqlite", "postgres"):
+            with self.subTest(backend=backend):
+                def reopen(**options):
+                    if backend == "postgres":
+                        return self.postgres_app(dsn, **options)
+                    self.board.provider = fixture.FixtureRaft()
+                    return self.board.app(portal_reader=True, **options)
+
+                def connect():
+                    return Postgres(dsn) if backend == "postgres" else self.board.connect()
+
+                reopen()
+                with closing(connect()) as db, write(db):
+                    db.execute("DROP TABLE personal_agent_instructions")
+                install = publishing_instructions.install
+
+                def interrupt(connection):
+                    install(connection)
+                    raise RuntimeError("stop after instructions")
+
+                with patch.object(publishing_instructions, "install", interrupt):
+                    with self.assertRaisesRegex(RuntimeError, "stop after instructions"):
+                        reopen()
+                for options in ({"schema_operation": "check"}, {"schema_operation": "check-upgrade"},
+                                {"schema_startup": "validate-only"}):
+                    with self.assertRaisesRegex(ValueError, "personal_agent_instructions"):
+                        reopen(**options)
+                reopen()
+                reopen(schema_startup="validate-only")
+
+    def test_publishing_instructions_preserve_each_owner_on_import_and_reopen(self):
+        source = self.board.app(portal_reader=True)
+        expected = {"Sam": INSTRUCTIONS, "Quinn": {"instructions": "Another owner\n  Keep spacing.\n"}}
+        for name, value in expected.items():
+            client, _ = self.board.login(source, name)
+            self.assertEqual(self.board.call(client, PUBLISHING, method="PUT", headers=ORIGIN, json=value).json, value)
+        dsn = self.postgres_fixture()
+        self.assertEqual(import_snapshot(self.board.database, dsn)["personal_agent_instructions"], 2)
+        for mode in ("validate-only", "auto"):
+            app = self.postgres_app(dsn, schema_startup=mode)
+            for name, value in expected.items():
+                client, _ = self.board.login(app, name)
+                self.assertEqual(self.board.call(client, PUBLISHING).json, value)
+
     def test_postgres_upgrades_and_reopens_saved_publishing_instructions(self):
         dsn = self.postgres_fixture()
         app = self.postgres_app(dsn)
