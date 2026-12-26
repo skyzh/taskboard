@@ -162,6 +162,7 @@ export default function RuntimeTimeline({ timeline, bucketSeconds, stats }) {
                       </li>
                     ))}
                   </ul> : <ReadingsStatus resource={details} />)}
+                  {intervals && show && details.error && <ReadingsStatus resource={details} />}
                 </details>
               </li>
             )

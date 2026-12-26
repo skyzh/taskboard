@@ -111,7 +111,7 @@ export default function DeliveryLatency({ shared, scoped, stats }) {
                         {open && <tr><td colSpan={4} className="stats-readings">
                           {points ? <ul>
                             {points.map(({ index, samples, p50_ms, p95_ms }) => {
-                              const bucket = stats.buckets[index]
+                              const bucket = details.buckets[index]
                               return <li key={index}>
                                 {formatTimestamp(bucket.from, true)} to {formatTimestamp(bucket.to, true)}
                                 {' · '}{counts.format(samples)} {samples === 1 ? 'sample' : 'samples'}
@@ -119,6 +119,7 @@ export default function DeliveryLatency({ shared, scoped, stats }) {
                               </li>
                             })}
                           </ul> : <ReadingsStatus resource={details} />}
+                          {points && details.error && <ReadingsStatus resource={details} />}
                         </td></tr>}
                       </React.Fragment>
                     )

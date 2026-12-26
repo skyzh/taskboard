@@ -862,6 +862,8 @@ period with no recorded cues has an empty `groups` array. `delivery_latency` and
 `stats-delivery-latency` action continue to use the recipient and
 project-manager scope, including restricted projects when authorized.
 
+### Stats readings
+
 The web board requests `readings=summary` to replace runtime timestamps with
 `reading_count` on each interval. Expanding a row requests
 `GET /api/v1/stats/readings` for the same `period`, `from`, `to` and optional
