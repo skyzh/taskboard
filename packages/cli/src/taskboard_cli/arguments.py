@@ -36,6 +36,12 @@ def add_ask_metadata(parser):
     parser.add_argument("--time-zone", type=nonblank, help="IANA zone for --needed-by, for example America/Los_Angeles.")
 
 
+def add_ownership_conditions(parser):
+    parser.add_argument("--expected-owner", help="Exact task.dri you read, or an empty string for unassigned.")
+    parser.add_argument("--expected-state", choices=STATES, help="Exact task.state you read.")
+    parser.add_argument("--expected-event-id", type=int, help="Exact task.event_id you read. Supply all three conditions or none.")
+
+
 def add_request_tags(parser):
     parser.add_argument("--tag", dest="request_tags", type=nonblank, action="append", metavar="TAG",
                         help="Tag this request, for example size:s. Repeat for multiple tags.")
@@ -472,6 +478,7 @@ def arguments(argv=None):
             command.add_argument("--feature-deferred", action="store_true",
                                  help="Record an explicit feature deferral for dependent tickets.")
         if action == "transfer":
+            add_ownership_conditions(command)
             command.add_argument("--dri", required=True, type=nonblank, help="New accountable owner.")
         if action == "update":
             estimate = command.add_mutually_exclusive_group()
@@ -504,6 +511,7 @@ def arguments(argv=None):
         command.add_argument("note", type=nonblank, metavar="REASON")
         command.add_argument("--by", type=nonblank)
         if action == "reassign":
+            add_ownership_conditions(command)
             command.add_argument("--dri", required=True, type=nonblank,
                                  help="New accountable owner. Changing another person's assignment returns an advisory.")
         if action == "reopen":
@@ -1323,6 +1331,10 @@ def arguments(argv=None):
         parser.error("Ticket commands require a running Taskboard server. Use TASKBOARD_URL or the registered Raft app.")
     else:
         args.mode = "shared"
+    if args.command in ("transfer", "reassign"):
+        conditions = (args.expected_owner, args.expected_state, args.expected_event_id)
+        if any(value is not None for value in conditions) and (None in conditions or args.expected_event_id < 1):
+            parser.error("Use --expected-owner, --expected-state and a positive --expected-event-id together.")
     if getattr(args, "defer_minutes", None) is not None:
         if args.mode != "shared" or args.defer_minutes <= 0 or args.reviewed_event is not None:
             parser.error("--in-minutes requires a positive shared Park duration without a dependency review.")

@@ -770,6 +770,9 @@ def shared_write(board, args, *, context):
                 data.update(defer_minutes=args.defer_minutes, reviewed_event=args.reviewed_event)
                 if args.feature_deferred:
                     data["feature_deferred"] = "true"
+    if command in ("transfer", "reassign") and args.expected_event_id is not None:
+        data.update(expected_owner=args.expected_owner, expected_state=args.expected_state,
+                    expected_event_id=args.expected_event_id)
     data.update(transition_override(args))
     for flag in ("force_delivery", "force_text", "confirm_long_park"):
         data.update(advisory_confirmation(args, flag))

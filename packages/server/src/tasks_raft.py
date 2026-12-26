@@ -32,6 +32,11 @@ _TRANSITION_OVERRIDE = {
     **_FORCE_OVERRIDE,
     **_TEXT_OVERRIDE,
 }
+OWNERSHIP_CONDITIONS = {
+    "expected_owner": "Exact task.dri at read time, or empty for unassigned. Supply all three conditions or none.",
+    "expected_state": "Exact task.state at read time. Conditions apply to handoff and reassign only.",
+    "expected_event_id": "Exact task.event_id at read time. A mismatch leaves the ticket unchanged.",
+}
 _ASK_SCHEDULE = {
     "effort": "Recipient effort S, M or L. Supply with priority, needed_by, time_zone and request_key.",
     "needed_by": "Recipient-local date YYYY-MM-DD.",
@@ -715,12 +720,12 @@ _ACTIONS = {
     }, {
         "owner": "New owner's stable ID. Supply this or owner_name.",
         "owner_name": "New owner's exact handle or display name. Supply this or owner.",
-        **_EVIDENCE, **_TEXT_OVERRIDE,
+        **OWNERSHIP_CONDITIONS, **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
     "change-ownership": _Action("POST", "Reopen a ticket, reassign it with project write access, or clear its owner as project manager.", {
         **_TASK, "action": "Choose unassign, reassign, or reopen.", "reason": "Reason for the change.",
     }, {"owner": "New owner's stable ID for reassign or manager reassignment during reopen. Omit to keep the owner.",
-        **_EVIDENCE, **_TRANSITION_OVERRIDE}),
+        **OWNERSHIP_CONDITIONS, **_EVIDENCE, **_TRANSITION_OVERRIDE}),
     "close-task": _Action("POST", "Close unfinished work in a project where you can write.", {
         **_TASK, "reason": "Short reason for closing the task.",
     }, {
