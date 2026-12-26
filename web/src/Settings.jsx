@@ -3,6 +3,7 @@ import { previewLimits, defaultPreviewLimit } from './reportPreview.js'
 import Dropdown from './Dropdown.jsx'
 import React, { useContext, useId } from 'react'
 import { useAnswerCelebrations } from './AnswerCelebrations.jsx'
+import AskUrgencySettings from './AskUrgencySettings.jsx'
 import AskDestinationSettings from './AskDestinationSettings.jsx'
 import { NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import DiagnosticsSettings from './DiagnosticsSettings.jsx'
@@ -77,6 +78,7 @@ const headingSections = {
   'stamp-reviews-heading': 'stamp-reviews',
   'writing-guidance-heading': 'writing-guidance',
   'advanced-settings-heading': 'advanced-settings',
+  'ask-urgency-heading': 'ask-urgency',
   'ask-destination-heading': 'agent-decisions',
   'codex-usage-heading': 'codex-usage',
 }
@@ -105,6 +107,7 @@ function SettingsContent({
   const stampProjects = canEdit && params.get('scope') !== 'all'
     ? (projects || []).filter(item => item.can_manage_stamp_reviews === true) : []
   const stampProject = stampProjects.find(item => item.prefix === params.get('project'))?.prefix || ''
+  const askProject = params.get('scope') === 'all' ? '' : projects?.find(item => item.prefix === project)?.prefix || ''
   const sections = [
     ['appearance', 'Appearance',
       <AppearanceSettings theme={theme} accent={accent} projects={projects}
@@ -150,6 +153,9 @@ function SettingsContent({
       <PermissionSettings actor={actor} project={project}
         projects={historicalPermissions ? [...projects, historicalPermissions] : projects} revision={revision}
         active={requested === 'permissions'} onProjectChange={onPermissionProjectChange} onChanged={onProjectCreated} />],
+    canEdit && projects?.length > 0 && ['ask-urgency', 'Ask urgency',
+      <AskUrgencySettings key={askProject} project={askProject} projects={projects} revision={revision}
+        active={requested === 'ask-urgency'} onProjectChange={value => navigateSection('ask-urgency', value)} />],
     canEdit && ['reporting-lines', 'Reports to', requested === 'reporting-lines' &&
       <ReportingLines revision={revision} />],
     canEdit && ['watcher-settings', 'Watcher settings', <>
@@ -191,6 +197,7 @@ function SettingsContent({
   function sectionHref(id, selectedProject) {
     const query = new URLSearchParams(params)
     query.set('section', id)
+    if (id === 'ask-urgency' && selectedProject) query.delete('scope')
     if (selectedProject) query.set('project', selectedProject)
     else if (selectedProject === '') query.delete('project')
     return `#settings?${query}`

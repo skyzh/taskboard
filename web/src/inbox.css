@@ -66,14 +66,7 @@
 .unified-inbox-message > * + * { margin-block-start: .35rem; }
 @media (max-width: 38rem) {
   .unified-inbox-item--compact .acknowledgment-action { min-inline-size: 2.75rem; }
-  .unified-inbox-item--compact .acknowledgment-action > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+  .unified-inbox-item--compact .unified-inbox-actions { flex-wrap: wrap; }
 }
 @media (max-width: 38rem), (pointer: coarse) {
   .unified-inbox-filters select { min-block-size: 2.75rem; }

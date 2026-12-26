@@ -1,3 +1,4 @@
+import { askPriorities } from './askUrgency.js'
 import { InboxPreview, InboxPreviewEnabled } from './InboxPreview.jsx'
 import { driFilter } from './driGroups.js'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -31,7 +32,7 @@ export function readAskInboxPass(params) {
   const priority = params.get('inbox-priority')
   return {
     ...selection, at, questions: params.get('inbox-type') === 'question',
-    priority: ['high', 'normal', 'low'].includes(priority) ? priority : undefined,
+    priority: askPriorities.includes(priority) ? priority : undefined,
   }
 }
 

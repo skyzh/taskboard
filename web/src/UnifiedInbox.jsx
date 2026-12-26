@@ -1,4 +1,4 @@
-import { AskCapacity, AskMetadata } from './AskCapacity.jsx'
+import { AskCapacity, AskMetadata, splitCapacity } from './AskCapacity.jsx'
 import OriginalQuestion from './OriginalQuestion.jsx'
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import { useReportingLines } from './ReportingLines.jsx'
@@ -135,7 +135,23 @@ function InboxMessage({ row, showAnswerOptions = true }) {
   )
 }
 
-export function InboxItem({ row, capacity, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
+function InboxRows({ label, rows, groupOverflow, renderItem }) {
+  const [expanded, setExpanded] = useState(false)
+  const [regular, overflow] = groupOverflow ? splitCapacity(rows) : [rows, []]
+  // Keep one keyed list so refreshes across the capacity boundary retain draft answers.
+  const items = regular.map(row => renderItem(row, false))
+  if (overflow.length) {
+    items.push(<li key="overflow" className="ask-overflow">
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? 'Hide' : 'Show'} {overflow.length} {overflow.length === 1 ? 'Ask' : 'Asks'} over capacity
+      </button>
+    </li>)
+    for (const row of overflow) items.push(renderItem(row, !expanded))
+  }
+  return <ol className="unified-inbox-list" aria-label={label + ' Inbox items'} role="list">{items}</ol>
+}
+
+export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
   inboxType, selection }) {
   const { formatTimestamp } = useTimeZone()
   const { celebrate } = useAnswerCelebrations()
@@ -214,7 +230,8 @@ export function InboxItem({ row, capacity, project, verbose, onChanged, onRead, 
   const time = <span className="unified-inbox-age"><ReportTime at={focusedWatched ? item.at || row.at : row.at} /></span>
   const goalOutcomeHref = compact && kind === 'watched' ? item.goal_outcome_href : null
   const ticketTitle = item.task_title || item.title || item.label
-  const question = compact && !answered && requestKind === 'ask' && row.effort && item.reason?.trim().split(/\r?\n\s*\r?\n/, 1)[0]
+  const concise = compact && !history && requestKind === 'ask' && (row.effort || row.urgency_level)
+  const question = concise && item.reason?.trim().split(/\r?\n\s*\r?\n/, 1)[0]
   const title = <div className="unified-inbox-title">
     <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
       title={question || ticketTitle} publicHref={focused ? undefined : goalOutcomeHref || href} />
@@ -230,22 +247,22 @@ export function InboxItem({ row, capacity, project, verbose, onChanged, onRead, 
     Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time>
   </span>
   const metadata = <div className="unified-inbox-meta">
-    <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />
+    <RequestKind iconOnly={Boolean(concise)} kind={requestKind} hasChoices={item.choices?.length > 0} />
     {team && <span className="unified-inbox-status">Team</span>}
     {item.edited && <span className="unified-inbox-status">Edited</span>}
     <AskMetadata row={row} capacity={capacity} />
-    <RequestTags tags={row.tags} />
+    {!concise && <RequestTags tags={row.tags} />}
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
     {!focusedWatched && <>{deferred}{receipt}</>}
   </div>
   const rowActions = row.demoExample ? <a href="../#decision">Try an answer on the homepage →</a> : !focused && actions && <div className="inbox-item-actions unified-inbox-actions" role="group" aria-label="Inbox actions">{actions}</div>
   return (
-    <li className={`unified-inbox-item${compact ? ' unified-inbox-item--compact' : ''}`} data-inbox-key={row.key}>
+    <li className={`unified-inbox-item${compact ? ' unified-inbox-item--compact' : ''}`} data-inbox-key={row.key} hidden={hidden}>
       {type !== 'question' && <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…'
         : mutation.saving ? 'Marking message read…' : undefined} />}
       {compact ? <CompactWorkLine title={title} metadata={metadata} actions={rowActions}
-        detail={!answered && update && <p className="compact-work-excerpt">
-          <MarkdownInline text={question ? ticketTitle : update} links={false} />
+        detail={!answered && !question && update && <p className="compact-work-excerpt">
+          <MarkdownInline text={update} links={false} />
         </p>} /> : <>
         {title}
         {metadata}
@@ -428,11 +445,12 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
             {initialRead && <ResourceStatus resource={page} label={historical ? 'inbox history' : activeLabel} />}
             {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{tag ? 'No matching items.' : teamOnly
               ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
-            {rows.length > 0 && <ol className="unified-inbox-list" aria-label={`${label} Inbox items`} role="list">
-              {rows.map(row => <InboxItem capacity={page.data?.capacity} key={row.key} row={row} project={project} verbose={mode === 'verbose'} inboxType={type} selection={selection}
-                showActions={!historical && !portalTeam} onRead={recordDisposition} onChanged={onChanged} refreshing={page.pending}
-                allowQuestionReply={allowQuestionReply} />)}
-            </ol>}
+            {rows.length > 0 && <InboxRows key={JSON.stringify([project, type, audience, selection])}
+              label={label} rows={rows} groupOverflow={!historical && !teamOnly}
+              renderItem={(row, hidden) => <InboxItem hidden={hidden} capacity={page.data?.capacity} key={row.key}
+                row={row} project={project} verbose={mode === 'verbose'} inboxType={type} selection={selection}
+                showActions={!historical && !portalTeam} onRead={recordDisposition} onChanged={onChanged}
+                refreshing={page.pending} allowQuestionReply={allowQuestionReply} />} />}
             {historical && <LoadMore page={history} label="history items" />}
           </section>
         )

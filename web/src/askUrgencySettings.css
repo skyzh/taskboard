@@ -1,0 +1,18 @@
+.ask-urgency-settings p { margin-block: .75rem; }
+.ask-urgency-settings ol { overflow-wrap: anywhere; }
+.ask-level-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  align-items: center;
+  gap: .5rem;
+  margin-block: .35rem;
+}
+.ask-level-row label, .ask-level-actions {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 2.75rem;
+}
+.ask-level-actions { flex-wrap: wrap; }
+.ask-level-actions button, .ask-level-row input[type="text"] { min-block-size: 2.75rem; }
+.ask-level-actions button:disabled { opacity: .57; cursor: default; }
