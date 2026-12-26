@@ -600,6 +600,13 @@ def active_rollup_filter(db):
     return ""
 
 
+def ranked_activity_bound(db, ranked):
+    if not isinstance(db, sqlite3.Connection):
+        return None
+    # summary_ranked_rows stores the negated event ID as its final ordering key.
+    return max((-order[-1] for _, order, _, _ in ranked), default=None)
+
+
 def batch_last_activity(db, count):
     # Keep batching limited to the eligible owner counts supported by SQLite replays.
     return count in (8, 10) and not isinstance(db, Postgres)

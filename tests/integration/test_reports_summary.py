@@ -416,6 +416,49 @@ class ReportsSummaryTest(unittest.TestCase):
     def ids(self, items):
         return [item["id"] for item in items]
 
+    def test_active_last_activity_finds_later_logs_on_completed_work(self):
+        with closing(self.board.connect()) as db, write(db):
+            bound = ledger.record(db, self.high, "update", self.owner, "in_progress", "Rank this.", None, [])
+            for i in range(2 if self.postgres_dsn else 2048):
+                latest = ledger.record(db, self.done, "log", self.owner, "done", f"Progress {i}", None, [])
+
+        observed = []
+        original = BoardQueries.last_activity
+
+        def capture(queries, **kwargs):
+            if kwargs.get("owner") == self.owner and kwargs.get("project") == "OPS":
+                observed.append(kwargs.get("candidate_id"))
+            return original(queries, **kwargs)
+
+        with patch.object(BoardQueries, "last_activity", capture):
+            row = self.summary(project="OPS", view="active")
+        self.assertEqual(row["last_activity"]["id"], latest)
+        if not self.postgres_dsn:
+            self.assertIn(bound, observed)
+
+    def test_active_last_activity_keeps_hidden_peer_updates_and_ignores_backfill(self):
+        with closing(self.board.connect()) as db, write(db):
+            latest = ledger.record(db, self.peer, "log", self.viewer, "ready", "Peer update.", None, [])
+            imported = ledger.record(db, self.high, "log", self.owner, "in_progress", "Older.", None, [])
+            db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (imported,))
+        row = self.summary(project="OPS", view="active", hide_requests="true")
+        self.assertEqual(row["last_activity"]["id"], latest)
+        self.assertNotIn(self.peer, self.ids(row["tasks"]))
+
+    def test_last_activity_rechecks_ranked_event_in_current_scope(self):
+        with closing(self.board.connect()) as db, write(db):
+            latest = ledger.record(db, self.done, "log", self.viewer, "done", "New evidence.", None, [])
+            moved = ledger.record(db, self.high, "update", self.owner, "in_progress", "Transfer.", None, [])
+            db.execute("UPDATE tasks SET dri = ? WHERE id = ?", (self.viewer, self.high))
+            other = ledger.record(db, self.recent_progress, "update", self.owner, "in_progress", "Other.", None, [])
+            imported = ledger.record(db, self.old_progress, "log", self.owner, "in_progress", "Older.", None, [])
+            db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (imported,))
+            queries = BoardQueries(db, "https://board.example/", public_reader=True)
+            for candidate in (None, latest, moved, other, imported, imported + 1):
+                with self.subTest(candidate=candidate):
+                    event = queries.last_activity(owner=self.owner, project="OPS", candidate_id=candidate)
+                    self.assertEqual(event["id"], latest)
+
     def test_report_projects_respect_exact_archive_keys_and_restoration(self):
         with closing(self.board.connect()) as db, write(db):
             queries = BoardQueries(db, "https://board.example/", principal=self.viewer)
