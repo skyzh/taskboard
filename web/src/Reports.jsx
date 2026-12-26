@@ -26,7 +26,7 @@ import GoalRow from './GoalRow.jsx'
 import ReportsLayout from './ReportsLayout.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import RequestFilters, { RequestTags, usePersonalRequests } from './RequestFilters.jsx'
-import RequestKind from './RequestKind.jsx'
+import RequestKind, { usesRequestSummary } from './RequestKind.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -525,18 +525,18 @@ function RequestList({ id, heading, title, count, headingEnd, status, children }
 }
 
 function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices, tags, requester, profile, at }) {
-  const question = kind === 'ask' && preview && preview !== title && preview.split(/\r?\n\s*\r?\n/, 1)[0]
+  const headline = (kind === 'ask' || kind === 'fyi') && preview && preview !== title && preview.split(/\r?\n\s*\r?\n/, 1)[0]
   const ticketTitle = <MarkdownInline text={title} links={false} />
-  const concise = kind === 'ask' && (row.effort || row.urgency_level)
-  return <li className={concise ? 'needs-you-ask' : undefined}>
+  const concise = usesRequestSummary(kind, row)
+  return <li className={concise ? 'concise-request' : undefined}>
     <BoardLink href={href}>
       <span className="needs-you-subject">
-        <span className="needs-you-task">{question ? <MarkdownInline text={question} links={false} /> : ticketTitle}</span>
-        {preview && preview !== title && <span className={concise && question ? 'visually-hidden' : 'needs-you-preview'}>{question ? ticketTitle : preview}</span>}
+        <span className="needs-you-task">{headline ? <MarkdownInline text={headline} links={false} /> : ticketTitle}</span>
+        {preview && preview !== title && <span className={concise && headline ? 'visually-hidden' : 'needs-you-preview'}>{headline ? ticketTitle : preview}</span>}
       </span>
       <span className="needs-you-action">
         <RequestKind iconOnly={Boolean(concise)} kind={kind} hasChoices={choices} />
-        <AskMetadata row={row} capacity={capacity} />
+        {kind !== 'fyi' && <AskMetadata row={row} capacity={capacity} />}
         <span className="needs-you-context">
           {!concise && <RequestTags tags={tags} />}
           <RequestParticipant identity={requester} profile={profile} />
