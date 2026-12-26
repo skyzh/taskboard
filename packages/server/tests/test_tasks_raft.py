@@ -4,7 +4,8 @@ from urllib.parse import urljoin
 from flask import Flask, Response, request
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
 
-from tasks_raft import register_actions
+from taskboard_server.external_agents import ACTION_FIELDS
+from tasks_raft import invoke_action, register_actions
 
 
 ORIGIN = "https://board.test"
@@ -35,6 +36,31 @@ class RaftActionRoutesTest(unittest.TestCase):
 
     def post(self, action, **kwargs):
         return self.client.post(f"{ACTIONS}/{action}", base_url=ORIGIN, **kwargs)
+
+    def test_watcher_ticket_actions_use_only_the_external_pilot_contract(self):
+        target = {"id": "T-1", "expected_event": 42, "expected_owner": "agent-a"}
+        actions = {
+            "watcher-create": {"title": "Check release", "step": "Inspect results", "dri": "agent-a"},
+            "watcher-annotate": {**target, "note": "Checks passed."},
+            "watcher-reassign": {**target, "dri": "agent-b"},
+            "watcher-wake": target,
+        }
+        for name, data in actions.items():
+            with self.subTest(action=name):
+                path = f"/api/v1/external-agents/actions/{name}"
+                self.assertEqual(ACTION_FIELDS[name], set(data))
+                self.assertEqual(self.post(name, json=data).status_code, 404)
+                with self.app.test_request_context(path):
+                    self.assertEqual(invoke_action(name, self.dispatch).status_code, 405)
+                for key in data:
+                    partial = {field: value for field, value in data.items() if field != key}
+                    with self.app.test_request_context(path, method="POST", json=partial):
+                        self.assertEqual(invoke_action(name, self.dispatch).json["error"], "MISSING_PARAMETER")
+                with self.app.test_request_context(path, method="POST", json={**data, "project": "OTHER"}):
+                    self.assertEqual(invoke_action(name, self.dispatch).json["error"], "UNKNOWN_PARAMETER")
+                with self.app.test_request_context(path, method="POST", json=data):
+                    self.assertEqual(invoke_action(name, self.dispatch).json["parameters"], data)
+        self.assertEqual(self.calls, [(name, data, "") for name, data in actions.items()])
 
     def test_manifest_is_public_and_declares_the_exact_integration_contract(self):
         response = self.client.get(MANIFEST, base_url=ORIGIN)

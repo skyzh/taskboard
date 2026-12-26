@@ -92,6 +92,26 @@ class _Action:
         }
 
 
+# Only the enrolled watcher ingress can dispatch these actions.
+_WATCHER_TICKET = {
+    "id": "Exact ticket reference in the enrolled project, such as T-1.",
+    "expected_event": "Integer ID of the current state event.",
+    "expected_owner": "Exact current owner ID.",
+}
+_WATCHER_OWNER = {"dri": "Approved eligible agent ID."}
+_WATCHER_ACTIONS = {
+    "watcher-create": _Action("POST", "Create a Ready ticket in the enrolled project.", {
+        "title": "Ticket title.", "step": "First step.", **_WATCHER_OWNER,
+    }),
+    "watcher-annotate": _Action("POST", "Add an Activity note to an open ticket.", {
+        **_WATCHER_TICKET, "note": _NOTE,
+    }),
+    "watcher-reassign": _Action("POST", "Reassign a Ready ticket between approved agents.", {
+        **_WATCHER_TICKET, **_WATCHER_OWNER,
+    }),
+    "watcher-wake": _Action("POST", "Request normal wake delivery for a Ready ticket.", _WATCHER_TICKET),
+}
+
 _ACTIONS = {
     "context": _Action("GET", "Identify your signed-in Raft principal and board profile.",
                        optional={"cli_version": "CLI checkout commit for an advisory version warning."}),
@@ -986,6 +1006,8 @@ def invoke_action(name, dispatch):
     if name == watcher_config.REPORT_ACTION:
         return _invoke(name, _Action("POST", "Report the watcher config revision applied in the enrolled project.",
                                      {"revision": "Nonnegative integer config revision."}), dispatch)
+    if name in _WATCHER_ACTIONS:
+        return _invoke(name, _WATCHER_ACTIONS[name], dispatch)
     if name == board_watcher_config.DECLARE:
         return _invoke(name, _Action("POST", "Declare the configured board watcher's settings fields.", {
             "fields": "Ordered list of typed field declarations.",

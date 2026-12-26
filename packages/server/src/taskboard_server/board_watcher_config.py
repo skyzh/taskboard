@@ -10,6 +10,7 @@ DECLARE = "declare-board-watcher-config"
 READ = "board-watcher-config"
 REPORT = "report-board-watcher-config"
 ACTIONS = frozenset({DECLARE, READ, REPORT})
+WORK_ACTIONS = frozenset({"watcher-create", "watcher-annotate", "watcher-reassign", "watcher-wake"})
 KEY = "board:watcher_config"
 FIELD_KEY = re.compile(r"[a-z][a-z0-9_]{0,47}")
 MIN_INTEGER, MAX_INTEGER = -(2**53 - 1), 2**53 - 1
@@ -31,11 +32,12 @@ def store(db, config):
     return config
 
 
-def bind(db, owner, name):
+def bind(db, owner, name, *, work=None):
     current = read(db)
     if current["owner"] is not None:
         raise ValueError("This board already has a configured watcher. Revoke its enrollment before replacing it.")
     return store(db, {
+        **({"work": work} if work else {}),
         "owner": owner, "name": name, "revision": current["revision"] + 1,
         "fields": [], "settings": {}, "applied_revision": None,
     })
@@ -45,6 +47,7 @@ def unbind(db, owner):
     current = read(db)
     if current["owner"] != owner:
         return False
+    current.pop("work", None)
     store(db, {**current, "owner": None, "revision": current["revision"] + 1})
     return True
 

@@ -12336,6 +12336,103 @@ def create_app(
         if external_agent_pilot:
             app.route("/api/v1/board-watcher-config", methods=("GET", "PUT"))(manage_board_watcher_config)
 
+        def watcher_agent(connection, project, key):
+            person = profiles.get(connection, key)
+            if (key.startswith("watcher:") or not project_agent(person, project)
+                    or not ring1.visible(connection, project, key)):
+                raise RequestError("Choose an eligible agent in this project.", 403)
+
+        def watcher_ticket(connection, project, reference):
+            if not isinstance(reference, str) or not reference.startswith(project + "-"):
+                raise RequestError("Choose an explicit work ticket in the enrolled project.", 403)
+            number = task_number(reference)
+            task = ledger.get_task(connection, number)
+            if (projects.row_reference(task) != reference or projects.row_project(task) != project
+                    or ledger.is_knowledge(task) or ledger.task_goal_kind(connection, number)
+                    or peer_asks.find(connection, number)):
+                raise RequestError("Choose a work ticket in the enrolled project.", 403)
+            if task["state"] in ("done", "closed"):
+                raise RequestError("Choose an open work ticket.", 409)
+            return task
+
+        def watcher_scope(connection, project, actions, data):
+            writes = board_watcher_config.WORK_ACTIONS.intersection(actions)
+            if not writes:
+                if {"agent_allowlist", "ticket_allowlist"}.intersection(data):
+                    raise RequestError("Allow lists require an explicit watcher work action.")
+                return None
+            if set(actions) != board_watcher_config.ACTIONS | writes:
+                raise RequestError("Use the board watcher configuration and selected work actions only.")
+            require_active_project(connection, project)
+            agents, tickets = data.get("agent_allowlist"), data.get("ticket_allowlist", [])
+            if (not isinstance(agents, list) or not agents or not isinstance(tickets, list)
+                    or not all(isinstance(key, str) and key for key in agents + tickets)):
+                raise RequestError("Provide approved agent IDs and optional work ticket references as arrays.")
+            for key in agents:
+                watcher_agent(connection, project, key)
+            # Persist internal task IDs so a later move cannot transfer a grant to another ticket.
+            ids = [watcher_ticket(connection, project, ref)["id"] for ref in tickets]
+            return {"project": project, "agents": agents, "tickets": ids}
+
+        def watcher_work(connection, action, data, grant):
+            owner, project = grant["principal"], grant["project"]
+            config = board_watcher_config.read(connection)
+            scope = config.get("work", {})
+            if config["owner"] != owner or scope.get("project") != project:
+                raise RequestError("This board watcher has no work grant here.", 403)
+            require_active_project(connection, project)
+
+            def approved(key):
+                if key not in scope["agents"]:
+                    raise RequestError("Choose an agent from the watcher allowlist.", 403)
+                watcher_agent(connection, project, key)
+                return key
+
+            if action == "watcher-create":
+                args = Namespace(project=project, by=owner, dri=approved(text(data, "dri", maximum=160)),
+                                 title=text(data, "title", maximum=240), brief="", step=text(data, "step"))
+                number = ledger.create_task_record(connection, args, [])
+            else:
+                task = watcher_ticket(connection, project, data["id"])
+                number = task["id"]
+                if number not in scope["tickets"] and not connection.execute(
+                    "SELECT 1 FROM events WHERE task_id = ? AND action = 'add' AND actor = ?", (number, owner),
+                ).fetchone():
+                    raise RequestError("This ticket is outside the watcher grant.", 403)
+                if (task["event_id"] != integer(data["expected_event"], "current event")
+                        or task["dri"] != data["expected_owner"]
+                        or (action != "watcher-annotate" and task["state"] != "ready")):
+                    raise RequestError("The ticket changed. Check its current state and owner.", 409)
+                approved(task["dri"])
+                if action == "watcher-annotate":
+                    ledger.record(connection, number, "log", owner, task["state"], text(data, "note"), None, [])
+                elif action == "watcher-reassign":
+                    args = Namespace(command="reassign", id=number, by=owner, note="Watcher reassignment.",
+                                     dri=approved(text(data, "dri", maximum=160)),
+                                     can_reassign=lambda db, row: row["id"] == number)
+                    try:
+                        ledger.change_ownership(connection, args, [])
+                    except ValueError as error:
+                        raise RequestError(str(error), 409) from error
+                elif action == "watcher-wake":
+                    event = task["event_id"]
+                    if not projects.current_cue(connection, project, task["at"], event=event):
+                        raise RequestError("Choose a Ready event from the active project.", 409)
+                    if notification_log.queue_owned_ready(connection, number, event, ledger.timestamp()):
+                        # The scheduler observes ticket activity. Preserve the Ready event as the deduplication key.
+                        ledger.record(connection, number, "log", owner, "ready", "Requested Ready delivery.", None, [],
+                                      {"ready_source_event": event})
+                        ledger.bump_revision(connection, project)
+                    receipt = connection.execute(
+                        "SELECT acceptance FROM wake_log WHERE source_event_id = ? AND recipient = ?",
+                        (event, task["dri"]),
+                    ).fetchone()
+                    return {"ticket": data["id"], "event_id": event,
+                            "wake": receipt["acceptance"] if receipt else "not_subscribed"}
+            ledger.bump_revision(connection, project)
+            current = ledger.get_task(connection, number)
+            return {"ticket": projects.row_reference(current), "event_id": current["event_id"]}
+
         def dispatch_board_watcher(action, principal, project, data):
             transaction = tasks_storage.read if action == board_watcher_config.READ else tasks_storage.write
             with transaction(db()) as connection:
@@ -12379,7 +12476,8 @@ def create_app(
         @app.post("/api/v1/external-agents")
         def enroll_external_agent():
             manager = current_actor(write=True, required=True)
-            data = json_body({"project", "name", "principal", "actions", "ring1", "repository"})
+            data = json_body({"project", "name", "principal", "actions", "ring1", "repository",
+                              "agent_allowlist", "ticket_allowlist"})
             project = project_filter(data)
             principal = text(data, "principal", optional=True, maximum=160)
             name = text(data, "name", optional=principal is not None, maximum=100)
@@ -12415,6 +12513,7 @@ def create_app(
                 raise RequestError("Use a boolean Ring 1 enrollment confirmation.")
             with tasks_storage.write(db()) as connection:
                 require_enrollment_manager(connection, manager, project, ",".join(sorted(actions)))
+                work = watcher_scope(connection, project, actions, data)
                 if watcher_enrollment and repository != github_wait_watcher.scope_repository(
                     connection, project, None, project_extensions,
                 ):
@@ -12436,7 +12535,7 @@ def create_app(
                     result["repository"] = repository
                 if board_configured:
                     try:
-                        board_watcher_config.bind(connection, result["principal"], name)
+                        board_watcher_config.bind(connection, result["principal"], name, work=work)
                     except ValueError as error:
                         raise RequestError(str(error), 409) from error
                     ledger.bump_revision(connection)
@@ -12646,6 +12745,16 @@ def create_app(
                     if not wake_report_scope <= set(granted):
                         raise RequestError("Wake reports require signed Inbox access.", 403)
                     return report_external_wake(grant["principal"], project, data)
+                if action in board_watcher_config.WORK_ACTIONS:
+                    with tasks_storage.write(db()) as connection:
+                        active = external_agents.authorize(connection, base, bearer, external_now())
+                        if active is None:
+                            raise RequestError("A current watcher enrollment is required.", 401)
+                        if dict(active) != dict(grant) or not external_credential_allowed(
+                            connection, project, grant["principal"], grant["actions"],
+                        ):
+                            raise RequestError("This watcher grant is no longer current.", 403)
+                        return watcher_work(connection, action, data, grant)
                 if action in board_watcher_config.ACTIONS:
                     return dispatch_board_watcher(action, grant["principal"], project, data)
                 if action == external_agents.REPORT_EXTENSION_HEALTH:
