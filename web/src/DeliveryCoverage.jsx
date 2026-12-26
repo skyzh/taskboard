@@ -20,11 +20,11 @@ const coverageLabels = {
 }
 
 const deliveryLabels = {
-  enabled: 'Delivery enabled',
-  off: 'Delivery off',
-  stopped: 'Delivery stopped',
-  paused: 'Delivery paused',
-  unknown: 'Delivery status unknown',
+  enabled: 'Board delivery enabled',
+  off: 'Board delivery off',
+  stopped: 'Board delivery stopped',
+  paused: 'Board delivery paused',
+  unknown: 'Board delivery status unknown',
 }
 
 const cueLabels = {
@@ -87,7 +87,10 @@ export default function DeliveryCoverage({ agentName, data }) {
             })}
           </ul>
           {reasons.map((reason, index) => (
-            <p className="event-meta" key={reason} id={`${reasonPrefix}-${index}`}>{reason}</p>
+            <p className="event-meta" key={reason} id={`${reasonPrefix}-${index}`}>
+              {data.delivery?.state === 'paused' && reason === data.delivery.reason
+                ? 'App delivery is paused across projects.' : reason}
+            </p>
           ))}
         </section>
       ) : <p className="event-meta">Event coverage unknown</p>}
