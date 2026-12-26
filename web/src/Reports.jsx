@@ -473,7 +473,7 @@ function needsYouHref(item, project, selection) {
   if (!id || kind !== item.kind) return taskHref(item.ticket)
   return inboxItemHref({
     kind, id, item: { task_key: item.ticket }, type: item.intent === 'fyi' ? 'fyi' : 'question',
-    at: item.asked_at, effective_priority: item.effective_priority,
+    at: item.asked_at, effective_priority: item.effective_priority, needed_by: item.needed_by,
   }, project, selection.tag ? selection : undefined)
 }
 

@@ -966,6 +966,29 @@ test('Ask lines show urgency independently of effort, configured weights and loc
   assert.doesNotMatch(old, /ask-size/)
 })
 
+test('Next preserves the deadline within a priority and Reports sorts tied urgency by deadline', () => {
+  const items = ['2031-01-03', '2031-01-02', null].map((needed_by, index) => ({
+    kind: 'request', intent: 'ask', id: 'request:' + (index + 1), ticket: 'T-8', title: needed_by || 'Undated',
+    tags: ['copy'], effective_priority: 'critical', asked_at: '2026-12-16T01:00:00Z', needed_by,
+  }))
+  try {
+    fixture.state = [null, { sort: 'priority', tag: 'copy', limit: 10 }, true]
+    const html = renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T' }))
+    assert.match(html, /inbox-needed-by=2031-01-02.*inbox-needed-by=2031-01-03.*Undated/)
+  } finally {
+    fixture.state = []
+  }
+  const row = { ...items[1], type: 'question', at: items[1].asked_at, id: 2, item: { task_key: 'T-8' } }
+  for (const sort of ['', 'priority', 'oldest']) {
+    const href = inboxItemHref(row, 'T', { questions: true, sort })
+    const pass = readAskInboxPass(new URLSearchParams(href.split('?')[1]))
+    const next = new URLSearchParams(actionableInboxPath('T', { after: row, pass }).split('?')[1])
+    const expected = [row.at, row.kind, row.id]
+    if (sort !== 'oldest') expected.push('critical', '2031-01-02')
+    assert.deepEqual(JSON.parse(next.get('before')), expected)
+  }
+})
+
 test('Inbox ticket links preserve all six effective priorities for Next', () => {
   for (const priority of ['low', 'modest', 'normal', 'elevated', 'high', 'critical', 'unknown']) {
     const row = { type: 'question', kind: 'request', id: 72, at: '2026-12-16T01:00:00Z',

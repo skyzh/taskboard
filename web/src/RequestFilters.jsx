@@ -48,6 +48,13 @@ export function usePersonalRequests(items = [], project, lines) {
     const difference = urgencyRank(b.effective_priority) - urgencyRank(a.effective_priority)
     if (sort === 'priority' && difference) return difference
     const newest = Date.parse(b.asked_at) - Date.parse(a.asked_at)
+    // Dated Asks precede undated ones. Earlier deadlines and then older Asks come first.
+    if (sort === 'priority' && (a.needed_by || b.needed_by)) {
+      if (!a.needed_by) return 1
+      if (!b.needed_by) return -1
+      const date = a.needed_by.localeCompare(b.needed_by)
+      if (date || newest) return date || -newest
+    }
     // Match the Inbox source and numeric ID tie-breaker, reversing both for oldest.
     const tie = b.id.localeCompare(a.id, 'en', { numeric: true })
     return sort === 'oldest' ? -(newest || tie) : newest || tie
