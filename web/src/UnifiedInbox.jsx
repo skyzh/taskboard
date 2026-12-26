@@ -1,4 +1,4 @@
-import { AskCapacity, AskMetadata, splitCapacity } from './AskCapacity.jsx'
+import { AskCapacity, AskMetadata, OverflowToggle, splitCapacity, useAskOverflow } from './AskCapacity.jsx'
 import OriginalQuestion from './OriginalQuestion.jsx'
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import { useReportingLines } from './ReportingLines.jsx'
@@ -136,18 +136,16 @@ function InboxMessage({ row, showAnswerOptions = true }) {
   )
 }
 
-function InboxRows({ label, rows, groupOverflow, renderItem }) {
-  const [expanded, setExpanded] = useState(false)
+function InboxRows({ viewer, project, view, label, rows, groupOverflow, renderItem }) {
+  const option = useAskOverflow(viewer, project, view)
   const [regular, overflow] = groupOverflow ? splitCapacity(rows) : [rows, []]
   // Keep one keyed list so refreshes across the capacity boundary retain draft answers.
   const items = regular.map(row => renderItem(row, false))
   if (overflow.length) {
     items.push(<li key="overflow" className="ask-overflow">
-      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {expanded ? 'Hide' : 'Show'} {overflow.length} {overflow.length === 1 ? 'Ask' : 'Asks'} over capacity
-      </button>
+      <OverflowToggle count={overflow.length} option={option} />
     </li>)
-    for (const row of overflow) items.push(renderItem(row, !expanded))
+    for (const row of overflow) items.push(renderItem(row, !option.enabled))
   }
   return <ol className="unified-inbox-list" aria-label={label + ' Inbox items'} role="list">{items}</ol>
 }
@@ -325,7 +323,7 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
   )
 }
 
-export default function UnifiedInbox({ params, legacyQuestions, revision, project, onChanged, allowQuestionReply,
+export default function UnifiedInbox({ viewer, params, legacyQuestions, revision, project, onChanged, allowQuestionReply,
   teamAsks, portalTeam = false }) {
   const { formatTimestamp } = useTimeZone()
   const defaultType = legacyQuestions ? 'question' : ''
@@ -449,6 +447,7 @@ export default function UnifiedInbox({ params, legacyQuestions, revision, projec
             {page.data && (!page.error || page.data.items.length > 0) && rows.length === 0 && <p className="section-message">{tag ? 'No matching items.' : teamOnly
               ? historical ? 'No answered Team requests yet.' : 'No open Team requests.' : emptyItems[state]}</p>}
             {rows.length > 0 && <InboxRows key={JSON.stringify([project, type, audience, selection])}
+              viewer={viewer} project={project} view={['inbox', state, type, audience]}
               label={label} rows={rows} groupOverflow={!historical && !teamOnly}
               renderItem={(row, hidden) => <InboxItem hidden={hidden} capacity={page.data?.capacity} key={row.key}
                 row={row} project={project} verbose={mode === 'verbose'} inboxType={type} selection={selection}

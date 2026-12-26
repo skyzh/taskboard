@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26, 18:00–24:00 UTC · Ask capacity.** The meter shows used points and the limit. Show more and Show less remember each viewer’s choice in this browser separately by project and list. Check Reports and Inbox with over-capacity Asks, reload and try both controls by keyboard. If storage is blocked the controls still work until reload. No server or scoring changes.
+
 - **December 26, 18:00–24:00 UTC · Ticket questions.** Recipients can see tags, urgency, effort and due dates above open questions. Update the service and web app together, then compare the same Ask in Inbox, Reports and ticket detail. Existing replies, permissions and settings need no migration.
 
 - **December 26, 18:00–24:00 UTC · Project owners.** SQLite and PostgreSQL service migrations now install storage for additional project owners. If owner history is missing, stop before startup, upgrade or snapshot import and verify the original ledger. An empty table cannot prove that all grants survived. Existing project owners and permissions need no changes.

@@ -220,7 +220,7 @@ function PersonalNotifications({ revision, actor, teamAsks, onChanged, view, pro
     revision={revision} project={project} onChanged={onChanged} />
 
   return <>
-    <UnifiedInbox key={project || 'all'} params={params} legacyQuestions={view.legacyQuestions}
+    <UnifiedInbox viewer={actor?.id} key={project || 'all'} params={params} legacyQuestions={view.legacyQuestions}
       revision={revision} project={project} onChanged={onChanged} allowQuestionReply={actor?.kind === 'human'}
       teamAsks={teamAsks} />
     {actor?.kind === 'agent' && <AgentInboxWork key={`${actor.id}:${project || 'all'}`}

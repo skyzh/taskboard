@@ -1,4 +1,6 @@
 import React from 'react'
+import { ChevronRight } from 'lucide-react'
+import { usePersonalOption } from './usePersonalOption.js'
 import { askPriorities, defaultUrgencyLabels, urgencyRank } from './askUrgency.js'
 import { formatCalendarDate } from './timeZone.js'
 import PriorityCue from './PriorityCue.jsx'
@@ -14,8 +16,18 @@ function capacityText({ used, limit }) {
 
 export function AskCapacity({ capacity, sender = false }) {
   if (!Number.isInteger(capacity?.used) || !Number.isInteger(capacity.limit)) return null
-  return <p className="ask-capacity" data-over={capacity.used > capacity.limit || undefined}>
-    <strong>{sender ? 'Recipient capacity' : 'Ask capacity'}</strong> {capacityText(capacity)}
+  const { used, limit } = capacity
+  const label = sender ? 'Recipient capacity' : 'Ask capacity'
+  const percent = limit ? Math.min(100, used * 100 / limit) : used ? 100 : 0
+  return <p className="ask-capacity" data-over={used > limit || undefined}>
+    <span className="capacity-line">
+      <strong>{label}</strong>
+      <span className="capacity-track" role="meter" aria-label={label}
+        aria-valuenow={percent} aria-valuetext={capacityText(capacity)}>
+        <span style={{ width: percent + '%' }} />
+      </span>
+      <span aria-hidden="true">{used}/{limit}{used > limit ? ` · ${used - limit} over` : used === limit ? ' · Full' : ''}</span>
+    </span>
     {sender && capacity.used >= capacity.limit && <>
       {' '}You can still send. Change urgency to reorder work, or narrow or withdraw one of your Asks to free points.
     </>}
@@ -27,12 +39,24 @@ export function splitCapacity(rows) {
   return [rows.filter(row => !row.over_capacity), rows.filter(row => row.over_capacity)]
 }
 
-export function AskOverflow({ count, children }) {
+export function useAskOverflow(viewer, project, view) {
+  return usePersonalOption('ask-overflow.' + JSON.stringify([project || 'all', view]), viewer)
+}
+
+export function OverflowToggle({ count, option }) {
+  return <button type="button" aria-expanded={option.enabled} onClick={() => option.choose(!option.enabled)}>
+    <ChevronRight aria-hidden="true" size={16} />
+    {option.enabled ? 'Show less' : 'Show more'} · {count} {count === 1 ? 'Ask' : 'Asks'} over capacity
+  </button>
+}
+
+export function AskOverflow({ count, children, viewer, project, view }) {
+  const option = useAskOverflow(viewer, project, view)
   if (!count) return null
-  return <details className="ask-overflow">
-    <summary>{count} {count === 1 ? 'Ask' : 'Asks'} over capacity</summary>
-    {children}
-  </details>
+  return <div className="ask-overflow">
+    <OverflowToggle count={count} option={option} />
+    <div hidden={!option.enabled}>{children}</div>
+  </div>
 }
 
 export function AskMetadata({ row, capacity }) {

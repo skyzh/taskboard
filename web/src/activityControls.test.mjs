@@ -928,11 +928,13 @@ test('Needs you shows shared capacity and deadline metadata without deriving tot
     { id: 'request:4', kind: 'request', intent: 'ask', ticket: 'T-3', title: 'Review layout', requester: 'Sam',
       priority: 'normal', effort: 'M', points: 2, needed_by: '2026-12-29', time_zone: 'Asia/Tokyo' },
   ]
-  for (const [used, label] of [[5, '1 free'], [6, 'Full'], [7, '1 over'], [5, '1 free']]) {
+  for (const [used, label] of [[0, '6 free'], [5, '1 free'], [6, 'Full'], [7, '1 over']]) {
     const capacity = { used, limit: 6, labels: { high: 'Immediate' } }
     const page = { pending: true, data: { items, capacity } }
     const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
-    assert.ok(html.includes(`${used} of 6 points used · ${label}`))
+    assert.ok(html.includes(`aria-valuetext="${used} of 6 points used · ${label}"`))
+    assert.ok(html.includes(`aria-valuenow="${Math.min(100, used * 100 / 6)}"`))
+    assert.ok(html.includes(`>${used}/6`))
     assert.match(html, /Immediate.*Effort S · 1 point<.*Overdue .*Dec 25, 2026.*America\/Los_Angeles/)
     assert.match(html, /Review layout.*Normal.*Effort M · 2 points.*Needed by .*Dec 29, 2026.*Asia\/Tokyo/)
     assert.doesNotMatch(html, /Loading|Withdraw|Send anyway/)
@@ -2484,7 +2486,8 @@ test('Needs you groups only matching flagged rows and keeps zero-capacity reques
     fixture.state = [null, { sort: 'priority', tag: 'copy', limit: 10 }, true]
     const page = { data: { items, capacity: { used: 12, limit: 0 } } }
     const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
-    assert.match(html, /<details class="ask-overflow"><summary>5 Asks over capacity<.*high sample.*elevated sample.*normal sample.*modest sample.*low sample/)
+    assert.match(html, /role="meter" aria-label="Ask capacity" aria-valuenow="100" aria-valuetext="12 of 0 points used · 12 over"/)
+    assert.match(html, /aria-expanded="false".*Show more · 5 Asks over capacity<.*hidden="".*high sample.*elevated sample.*normal sample.*modest sample.*low sample/)
     assert.doesNotMatch(html, /critical sample/)
     assert.equal(html.match(/attention-request=/g).length, 5)
   } finally {
@@ -2501,7 +2504,7 @@ test('Inbox collapses flagged Asks behind their count while keeping links and ac
     ? { pending: true, data: { items } } : { data: { items: [] } } }
   try {
     const html = renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
-    assert.match(html, /Question 2.*aria-expanded="false">Show 2 Asks over capacity.*data-inbox-key="request:1" hidden="".*attention-request=1.*Answer.*Defer.*Question 3/)
+    assert.match(html, /Question 2.*aria-expanded="false".*Show more · 2 Asks over capacity.*data-inbox-key="request:1" hidden="".*attention-request=1.*Answer.*Defer.*Question 3/)
     assert.equal(html.match(/data-inbox-key="request:\d" hidden/g).length, 2)
   } finally {
     fixture.pages = {}

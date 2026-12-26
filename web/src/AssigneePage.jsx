@@ -230,7 +230,7 @@ export default function AssigneePage({ owner, section, revision, project, allPro
           Open this agent’s wake history in Activity
         </BoardLink>
       )}
-      {viewer?.kind === 'human' && viewer.id === owner && <NeedsYou project={project} revision={revision} />}
+      {viewer?.kind === 'human' && viewer.id === owner && <NeedsYou viewer={viewer.id} project={project} revision={revision} />}
       {sections.map(item => <React.Fragment key={item.id}>
         {item.state ? <TicketStateSection owner={owner} agentReport={agentReport} scope={scope} projectNames={allProjects ? projectNames : undefined}
           revision={revision} {...item} /> : content[item.id]}

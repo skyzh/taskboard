@@ -544,7 +544,7 @@ function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices
   </li>
 }
 
-function PersonalRequests({ capacity, showAskPreview, rows, controls, selection, heading, project }) {
+function PersonalRequests({ viewer, capacity, showAskPreview, rows, controls, selection, heading, project }) {
   const [visible, overflow] = splitCapacity(rows)
   const renderRow = item => <RequestRow row={item} capacity={capacity} key={item.id} href={needsYouHref(item, project, selection)}
     preview={showAskPreview && item.detail}
@@ -556,14 +556,14 @@ function PersonalRequests({ capacity, showAskPreview, rows, controls, selection,
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} headingEnd={controls}>
       {visible.map(renderRow)}
     </RequestList>
-    <AskOverflow key={JSON.stringify([project, selection])} count={overflow.length}>
+    <AskOverflow viewer={viewer} project={project} view="reports" count={overflow.length}>
       <ul role="list">{overflow.map(renderRow)}</ul>
     </AskOverflow>
     {!rows.length && selection.tag && <p role="status">No matching requests.</p>}
   </section>
 }
 
-export function ReportRequests({ showAskPreview, previewLimit = defaultPreviewLimit, page, project, revision, teamAsks, returnFocus, assigneeControl, elsewhere = 0 }) {
+export function ReportRequests({ viewer, showAskPreview, previewLimit = defaultPreviewLimit, page, project, revision, teamAsks, returnFocus, assigneeControl, elsewhere = 0 }) {
   const focus = useRef(null)
   const { heading, retry } = useSectionRetry(page, returnFocus || focus)
   const items = page.error ? null : page.data?.items
@@ -586,7 +586,7 @@ export function ReportRequests({ showAskPreview, previewLimit = defaultPreviewLi
     {(summary || page.error || teamFailure) && <RequestBox summary={summary}>
       <div className="report-request-panels">
         {page.error && <ResourceStatus resource={{ ...page, retry }} label="work that needs you" />}
-        {items?.length > 0 && <PersonalRequests capacity={page.data.capacity} showAskPreview={showAskPreview} {...personal} heading={heading} project={project} />}
+        {items?.length > 0 && <PersonalRequests viewer={viewer} capacity={page.data.capacity} showAskPreview={showAskPreview} {...personal} heading={heading} project={project} />}
         {teamAsks && <TeamAsksSection page={team} project={project} lines={lines}
           filters={teamFilters || {}} keepFilters={keepTeamFilters}
           onChange={(key, value) => setTeamFilters({ ...teamFilters, [key]: value })} returnFocus={assigneeControl || focus} />}
@@ -599,12 +599,12 @@ export function ReportRequests({ showAskPreview, previewLimit = defaultPreviewLi
   </div>
 }
 
-export function NeedsYou({ project, revision }) {
+export function NeedsYou({ viewer, project, revision }) {
   const page = useReportPreview(project, revision, true)
-  return <NeedsYouSection revision={revision} key={project} page={page} project={project} />
+  return <NeedsYouSection viewer={viewer} revision={revision} key={project} page={page} project={project} />
 }
 
-function NeedsYouSection({ page, project, revision }) {
+function NeedsYouSection({ viewer, page, project, revision }) {
   const lines = useReportingLines(project, revision).data?.items
   const { rows, controls, selection, limit, loadMore } = usePersonalRequests(page.data?.items, project, lines)
   const [regular, overflow] = splitCapacity(rows)
@@ -670,7 +670,7 @@ function NeedsYouSection({ page, project, revision }) {
           keyboardContinuation.current = { button: event.currentTarget, index: items.length, project }
         }
       }} />
-      <AskOverflow key={JSON.stringify(selection)} count={overflow.length}>
+      <AskOverflow viewer={viewer} project={project} view="profile" count={overflow.length}>
         <ul role="list">{overflow.map(renderRow)}</ul>
       </AskOverflow>
     </section>
@@ -863,7 +863,7 @@ function ProjectReports({ showAskPreview, previewLimit = defaultPreviewLimit, na
   return (
     <>
       {!team && (showNeedsYou || (!watching && teamAsks) || otherProjectRequestCount > 0) &&
-        <ReportRequests showAskPreview={showAskPreview} previewLimit={previewLimit} page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
+        <ReportRequests viewer={viewer?.id} showAskPreview={showAskPreview} previewLimit={previewLimit} page={showNeedsYou ? needsYou : {}} project={project} revision={revision}
           teamAsks={!watching && teamAsks} elsewhere={otherProjectRequestCount} returnFocus={heading} assigneeControl={assigneeControl} />}
       <ReportsLayout sidebar={watching ? null :
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
