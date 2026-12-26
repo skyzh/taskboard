@@ -4714,9 +4714,9 @@ class BoardQueries:
                             ORDER BY report_rank, event_id DESC LIMIT 10""",
                         (project, *work_args, person, *watch_args),
                     ).fetchall()
-                pending = self.pending_reports(person, project=project, unlinked=True) if (
-                    not combining and row["report_count"]
-                ) else {"items": [], "next_cursor": None}
+                pending = self.pending_reports(
+                    person, project=project, unlinked=True, hide_requests=hide_requests,
+                ) if not combining and row["report_count"] else {"items": [], "next_cursor": None}
                 if profile is None and person in names:
                     profile = projects.roster_profile(person, names[person])
                 if summary_view:
