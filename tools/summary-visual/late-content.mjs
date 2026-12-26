@@ -219,10 +219,11 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
   }
   const fyi = {
     key: 'request:11', kind: 'request', id: 11, type: 'fyi', state: 'open', at: watched.at,
+    priority: 'high', urgency_level: 5, urgency_scale: 6,
     item: { id: 11, task_id: 6, task_key: 'T-6', task_title: 'Fictional FYI', sender: 'Avery', reason: 'Read the handoff.' },
   }
   const ask = {
-    ...fyi, key: 'request:13', id: 13, type: 'question', effort: 'S', urgency_level: 3,
+    ...fyi, key: 'request:13', id: 13, type: 'question', priority: 'normal', effort: 'S', urgency_level: 3,
     item: { ...fyi.item, id: 13, reason: 'Approve the handoff?', choices: ['Yes', 'Other'] },
   }
   const decision = {
@@ -254,25 +255,29 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       if (response.json?.items?.includes(fyi)) {
         const summary = inboxPanel.locator('[data-inbox-key="request:11"]')
         const headline = summary.locator('.unified-inbox-title > a')
-        assert.match(await headline.innerText(), /Read the handoff/)
-        assert.equal(await summary.locator('.compact-work-excerpt, .ask-metadata').count(), 0)
+        assert.match(await headline.innerText(), /Fictional FYI[\s\S]*Read the handoff/)
+        assert.equal(await summary.locator('.ask-bars [data-filled]').count(), 5)
+        assert.equal(await summary.locator('.compact-work-excerpt, .ask-size, .ask-date').count(), 0)
         const question = inboxPanel.locator('[data-inbox-key="request:13"]')
-        for (const selector of ['.unified-inbox-title > a', '.unified-inbox-sender-name']) {
+        for (const selector of ['.request-lines-title', '.request-lines-detail', '.unified-inbox-sender-name']) {
           assert.deepEqual(await mainText(summary.locator(selector)), await mainText(question.locator(selector)))
         }
-        const rows = [watched, decision].map(item => inboxPanel.locator(`[data-inbox-key="${item.key}"]`))
-        const compact = await Promise.all(rows.map(row => mainText(row.locator('.compact-work-excerpt'))))
-        for (const [index, row] of rows.entries()) {
-          const kind = await mainText(row.locator('.request-kind'))
-          const sender = await mainText(row.locator('.unified-inbox-sender-name'))
-          assert.equal(compact[index].fontSize, kind.fontSize, 'Compact preview size should match its kind label')
-          assert.equal(compact[index].fontSize, sender.fontSize, 'Compact preview size should match its sender')
+        const decisionRow = inboxPanel.locator('[data-inbox-key="decision:12"]')
+        for (const row of [summary, question, decisionRow]) {
+          const title = row.locator('.request-lines-title')
+          const detail = row.locator('.request-lines-detail')
+          assert.notEqual((await mainText(title)).color, (await mainText(detail)).color)
+          for (const line of [title, detail]) {
+            assert.equal(await line.evaluate(node => getComputedStyle(node).whiteSpace), 'nowrap')
+          }
         }
+        const watch = inboxPanel.locator('[data-inbox-key="watched:10"]')
+        const compact = await mainText(watch.locator('.compact-work-excerpt'))
+        assert.equal(compact.fontSize, (await mainText(watch.locator('.request-kind'))).fontSize)
+        assert.equal(compact.fontSize, (await mainText(watch.locator('.unified-inbox-sender-name'))).fontSize)
         await inboxControl.click()
         assert.equal((await mainText(headline)).color, (await mainText(summary.locator('.unified-inbox-message .prose').first())).color)
-        const verbose = await Promise.all(rows.map(row => mainText(row.locator('.unified-inbox-message .prose').first())))
-        assert.deepEqual(compact.map(text => text.color), verbose.map(text => text.color),
-          'All Compact previews should use the Verbose message foreground')
+        assert.equal(compact.color, (await mainText(watch.locator('.unified-inbox-message .prose').first())).color)
       }
     } finally {
       await held.clear()

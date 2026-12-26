@@ -19,6 +19,7 @@
 .unified-inbox-list { list-style: none; padding: 0; }
 .unified-inbox-item { padding-block: .55rem; border-block-start: 1px solid var(--line); position: relative; }
 .unified-inbox-item > .acknowledgment-status { inset-inline-end: 0; }
+.concise-request + .concise-request { border-block-start: 0; }
 .unified-inbox-item:has(> .acknowledgment-status) > .unified-inbox-title { padding-inline-end: 1.5rem; }
 .unified-inbox-title { min-inline-size: 0; overflow-wrap: anywhere; }
 .unified-inbox-title > a {

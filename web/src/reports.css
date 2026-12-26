@@ -93,17 +93,6 @@
   text-decoration: none;
 }
 .reports-needs-you li a:is(:hover, :focus-visible) { background: var(--wash); }
-.needs-you-subject { min-width: 0; }
-.needs-you-preview {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: .8125rem;
-  font-weight: var(--weight-body);
-  color: var(--muted);
-}
-.needs-you-subject .needs-you-task { display: block; }
 .needs-you-task {
   min-width: 0;
   overflow: hidden;
@@ -1012,13 +1001,6 @@
   padding-block: .65rem;
   row-gap: .35rem;
   font-size: var(--request-title-size);
-}
-.request-brief .concise-request + li { border-block-start: 1px solid var(--line); }
-.request-brief .concise-request .needs-you-task {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
 }
 .request-brief .concise-request .needs-you-action {
   align-items: center;

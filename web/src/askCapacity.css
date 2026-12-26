@@ -63,16 +63,21 @@
   grid-template-areas: "title controls" "meta controls";
   font-size: var(--request-title-size);
 }
-.concise-request .unified-inbox-title > a {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
+.request-lines { display: block; min-inline-size: 0; }
+.request-lines-title, .request-lines-detail {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.request-brief .concise-request:has(.ask-metadata:is([data-priority="high"], [data-priority="critical"])) .needs-you-task,
-.compact-work-line:has(.ask-metadata:is([data-priority="high"], [data-priority="critical"])) .unified-inbox-title > a {
-  -webkit-line-clamp: 3;
+.request-lines-title { color: var(--ink); font-weight: var(--weight-emphasis); }
+a:is(:hover, :focus-visible) .request-lines-title { color: var(--green); }
+.request-lines-detail {
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: var(--weight-body);
 }
+.concise-request .compact-work-line .unified-inbox-title > a { display: block; }
 @media (max-width: 38rem) {
   .concise-request .compact-work-line {
     grid-template-areas: "title title" "meta meta" "controls controls";
