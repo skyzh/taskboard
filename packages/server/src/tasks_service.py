@@ -3597,17 +3597,22 @@ def create_app(
 
     @app.get("/api/v1/session")
     def session():
+        def baseline():
+            return {"viewer_revision": viewer_revision(read_revision())} if request.args.get("revision") == "true" else {}
+
         attachments = {"attachments_enabled": attachment_storage is not None}
         team = {"capabilities": {"team_asks": True}}
         if member_login is not None:
-            actor = member_login.actor()
+            actor = g.actor = member_login.actor()
             return {"actor": actor_profile(actor) if actor else None,
                     "sign_in_available": True, "sign_in_provider": member_mode,
-                    **registration_capability(actor), **({**attachments, **team} if actor else {})}
+                    **registration_capability(actor), **({**attachments, **team, **baseline()} if actor else {})}
         if marketplace and raft.identity() is None:
             return {"actor": None, "sign_in_available": True}
         actor = current_actor()
-        transport = {"websocket_revisions": True} if websocket_revisions else {}
+        transport = baseline()
+        if websocket_revisions:
+            transport["websocket_revisions"] = True
         if actor is None:
             if portal_reader:
                 return {
@@ -3678,6 +3683,10 @@ def create_app(
         state = [row[0], row[1], pacific_day(ledger.timestamp()), ring1.revisions(db(), actor_key())]
         return sha256(json.dumps(state, separators=(",", ":")).encode()).hexdigest()
 
+    def viewer_revision(value):
+        # Readers with the same visible events can have different personal reports.
+        return sha256(json.dumps([value, actor_key()]).encode()).hexdigest()
+
     @app.get("/api/v1/release")
     def running_release():
         return release_info(release_source)
@@ -3685,7 +3694,10 @@ def create_app(
     @app.get("/api/v1/revision")
     def revision():
         current_actor()
-        return {"revision": read_revision()}
+        value = read_revision()
+        if request.args.get("viewer") == "true":
+            return {"revision": value, "viewer_revision": viewer_revision(value)}
+        return {"revision": value}
 
     if websocket_revisions:
         from tasks_revision_socket import register_revision_socket

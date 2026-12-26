@@ -571,7 +571,10 @@ export function statsProjectOptions(projects, timeline) {
   })
 }
 
-export function useStatsResource(path, revision) {
+export function useStatsResource(path, revision, sessionPending = false) {
+  // Even All must start after the viewer revision used for the first poll.
+  const waiting = Boolean(path && sessionPending)
+  if (waiting) path = null
   const [request, setRequest] = useState({ path, revision })
   const current = request.path === path ? request : { path, revision }
   if (current !== request) setRequest(current)
@@ -583,7 +586,7 @@ export function useStatsResource(path, revision) {
   useEffect(() => {
     if (path && !resource.pending && current.revision !== revision) setRequest({ path, revision })
   }, [path, revision, current.revision, resource.pending])
-  return resource
+  return waiting ? { ...resource, pending: true } : resource
 }
 
 export default function Stats({ revision, period = 'day', project, statsResource, usageViewer }) {
