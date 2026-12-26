@@ -154,7 +154,7 @@ def _config(path):
     return ledger, _uuid(data["server"]), slug, scopes
 
 
-def _delivery_gate(db, identity, enrolled, counts):
+def _delivery_gate(db, identity, enrolled, counts=None):
     # Active trials use their ticket-only path until the configured deadline.
     online_after = enrolled.online_ready.expires_at if enrolled.online_ready else 0
     return SampledIdleGate(
