@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26, 12:00–18:00 UTC · Project creation grants.** Service migrations install the grants table after the principal records on SQLite and PostgreSQL. Tests cover interrupted upgrades, retries and snapshot imports. If expected grants are missing, stop before writable startup, upgrade or import and [verify the source](operators/DATABASE-MIGRATIONS.md#verify-project-creation-grants). Creating an empty table cannot restore lost permissions.
+
 - **December 26, 12:00–18:00 UTC · Goal Review receipts.** SQLite and PostgreSQL now install the receipt table during service migration. Focused checks cover rollback, signed retries and importing older Reviews. If the table is missing but the upgrade marker remains, stop before writable startup or import and [verify the ledger](operators/DATABASE-MIGRATIONS.md#verify-older-goal-reviews). Recreating the table can leave earlier links missing.
 
 - **December 26, 12:00–18:00 UTC · Reports Summary on SQLite.** Active Summary can narrow the Last activity search using a visible event from a ranked ticket. It checks the event against the same owner and project before applying the bound. Later activity on completed work and hidden peer requests still counts. Missing or ineligible events use the existing lookup. No migration or configuration change is required.

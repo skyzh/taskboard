@@ -1,11 +1,5 @@
 """Persistent project creation grants for verified Taskboard principals."""
 
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS project_admin_grants (
-        principal TEXT PRIMARY KEY REFERENCES board_principals (ledger_key)
-    )
-"""
-
 
 def eligible(actor):
     return actor["kind"] in ("human", "agent")
