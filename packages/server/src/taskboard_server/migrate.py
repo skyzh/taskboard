@@ -1379,12 +1379,19 @@ def migrate_extension(engine, name, scripts, *, apply=False):
 
 
 def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None, snapshot_import=False,
+                        fixed_server_import=False,
                         explicit_upgrade=False, attachments=False, push_enabled=False):
     try:
         with migration(engine, apply=True, prepare=prepare, timing=timing,
                        snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade,
                        attachments=attachments, push_enabled=push_enabled) as (connection, report):
+            if snapshot_import and fixed_server_import:
+                from taskboard_server.migrations import personal_import
+
+                personal_import.prepare(connection)
             result = finish(connection.connection.driver_connection) if finish is not None else None
+            if snapshot_import and fixed_server_import:
+                personal_import.require_empty(connection)
             return verify(connection) if verify is not None else result
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)

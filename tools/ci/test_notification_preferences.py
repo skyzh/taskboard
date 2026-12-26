@@ -2104,6 +2104,67 @@ class StorageReplayTest(unittest.TestCase):
                 self.assertCountEqual([tuple(row) for row in db.execute(f"SELECT * FROM {name}")], expected)
         self.assertTrue(before == snapshot.read_bytes())
 
+    def test_personal_import_requires_an_empty_complete_destination_pair(self):
+        from taskboard_server import personal_agents
+
+        self.board.app()
+        source = self.board.database
+        for case in ("missing", "empty", "connections", "approvals", "invalid", "occupied"):
+            with self.subTest(case=case):
+                dsn = self.postgres_fixture()
+                tasks_service.prepare_postgres(dsn, None, None)
+                with closing(Postgres(dsn)) as db, write(db):
+                    if case not in ("missing", "approvals"):
+                        ddl = personal_agents.SCHEMA
+                        db.execute(ddl.replace(" UNIQUE", "") if case == "invalid" else ddl)
+                    if case not in ("missing", "connections"):
+                        db.execute(personal_agents.CLI_SCHEMA)
+                if case in ("missing", "empty"):
+                    import_snapshot(source, dsn)
+                    self.postgres_app(dsn, schema_startup="validate-only")
+                    continue
+                if case == "occupied":
+                    _, owner = self.board.login(self.postgres_app(dsn), "Sam")
+                    with closing(Postgres(dsn)) as db, write(db):
+                        db.execute("INSERT INTO personal_agent_cli_approvals VALUES (?, ?, ?, ?)",
+                                   ("fixture", owner, "example", "2030-01-01T00:00:00Z"))
+                with (patch("tasks_storage_import.copy_table") as copy,
+                      patch("tasks_storage_import.reset_identity") as reset):
+                    with self.assertRaisesRegex(ValueError, "Personal Agent"):
+                        import_snapshot(source, dsn)
+                    copy.assert_not_called()
+                    reset.assert_not_called()
+                if case == "occupied":
+                    with closing(Postgres(dsn)) as db:
+                        self.assertEqual(db.execute("SELECT owner FROM personal_agent_cli_approvals").fetchone()[0], owner)
+
+    def test_personal_import_rechecks_empty_stores_before_commit_and_allows_retry(self):
+        from tasks_storage_import import copy_snapshot
+
+        self.board.app()
+        dsn = self.postgres_fixture()
+
+        def interrupted(*args):
+            copy_snapshot(*args)
+            args[-1].execute("DROP TABLE personal_agent_cli_approvals")
+
+        with patch("tasks_storage_import.copy_snapshot", interrupted):
+            with self.assertRaisesRegex(ValueError, "Personal Agent"):
+                import_snapshot(self.board.database, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertFalse(db.has_table("personal_agent_connections"))
+            self.assertFalse(db.has_table("tasks"))
+        import_snapshot(self.board.database, dsn)
+        self.postgres_app(dsn, schema_startup="validate-only")
+
+    def test_unbound_import_leaves_personal_stores_absent(self):
+        tasks_service.prepare(self.board.database, None, None, initial_project=("T", "Taskboard"))
+        dsn = self.postgres_fixture()
+        import_snapshot(self.board.database, dsn)
+        with closing(Postgres(dsn)) as db:
+            self.assertFalse(db.has_table("personal_agent_connections"))
+            self.assertFalse(db.has_table("personal_agent_cli_approvals"))
+
     def test_wake_subscriptions_and_idle_offers_survive_sqlite_import(self):
         source_app = self.board.app(portal_reader=True)
         client, owner = self.board.login(source_app, "Avery")
