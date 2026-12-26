@@ -219,11 +219,25 @@ def postgres_engine(dsn):
     return create_engine("postgresql+psycopg://", creator=lambda: Postgres.connect(dsn), poolclass=NullPool)
 
 
+def require_goal_watch_columns(connection):
+    # Goal watches shipped with both destinations and cutoffs. Only a wholly
+    # absent table can be initialized without guessing a stored preference.
+    catalog = inspect(connection)
+    if not catalog.has_table("goal_watches"):
+        return
+    required = {"task_id", "watcher", "after_event", "watch_mode", "inbox_after_event", "summary_enabled"}
+    missing = required - {column["name"] for column in catalog.get_columns("goal_watches")}
+    if missing:
+        raise ValueError(f"Incomplete goal_watches. Missing {', '.join(sorted(missing))}. "
+                         "Verify original watch preferences and cutoffs before continuing.")
+
+
 def enable_sqlite_wal(connection, *, explicit_upgrade):
     # WAL persists outside the transaction. Inspect local history before
     # changing a closed ledger, then validate again under BEGIN IMMEDIATE.
     if connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
         return
+    require_goal_watch_columns(connection)
     existing = ticket_watches.layout(connection, allow_missing=True)
     if watch_index_missing(connection, allow_missing=True) and existing is not None and not explicit_upgrade:
         watch_index_missing(connection, allow_missing=migration_receipt(connection)[1] is None)
@@ -1173,6 +1187,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         if prepare is not None and connection.dialect.name == "sqlite":
             enable_sqlite_wal(connection, explicit_upgrade=explicit_upgrade)
         prepare_connection(connection, timing=timing)
+        require_goal_watch_columns(connection)
         ticket_fields = ticket_watches.layout(connection, allow_missing=True)
         install_assignees = not assignee_watches.present(connection)
         push_width = browser_push.layout(connection.connection.driver_connection)
