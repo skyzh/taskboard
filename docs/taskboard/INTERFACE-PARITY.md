@@ -415,6 +415,11 @@ The browser uses `POST /api/v1/tasks/<key>/needs-you`. Send
 `{kind: "decision", note, on, options}` or
 `{kind: "attention", reason, recipient, request_key, options}` with `options`
 as an array. Use `{kind: "fyi", reason, recipient, request_key}` for an FYI.
+An optional `priority` uses the project's enabled Ask urgency levels. Existing FYIs
+and new FYIs without a priority use normal. On the CLI, `raise-attention --intent fyi`
+and `edit-fyi` accept `--priority`. Omit it on edit to keep the saved value.
+Changing urgency advances the FYI revision and requires a fresh read acknowledgment.
+FYIs have no effort or due date and use no capacity.
 Use the selected human's stable ID in `on` or `recipient`.
 
 For signed HTTP use `advance-task` with `transition: "assign-human"`, `id`
@@ -645,7 +650,7 @@ watched updates use the event actor. Counts apply to the filtered remainder.
 
 Explicit sorts use `asked_at`, the original request or event time, even in
 History. History keeps its receipt time in `at`. Priority uses the Ask override
-or ticket priority, with newest first for ties. FYIs and watched updates
+or ticket priority, with newest first for ties. FYIs use their saved urgency. Watched updates
 rank as Normal. Reset the cursor after changing any filter or sort. Omitting
 `sort` preserves the existing order, including receipt order in History.
 

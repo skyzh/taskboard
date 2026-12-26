@@ -1434,6 +1434,7 @@ def run_shared_action(board, args, context, *, local_dri=None):
     if command == "edit-fyi":
         return json.dumps(board.edit_fyi(
             task_ref(args.id), args.request_id, args.expected_revision, args.reason, tags=args.request_tags,
+            priority=args.priority,
             **advisory_confirmation(args, "force_text"), **evidence(args),
         ), ensure_ascii=False)
     if command in ("resolve-ask", "resolve-question"):

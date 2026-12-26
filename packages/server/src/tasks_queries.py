@@ -197,6 +197,7 @@ ATTENTION_FROM = """
 """
 ATTENTION_SELECT = f"""
     SELECT attention_requests.*, tasks.title AS task_title, tasks.priority AS ticket_priority,
+           CASE WHEN attention_requests.intent = 'fyi' THEN {tasks_fyi.priority_sql("attention_requests")} END AS fyi_priority,
            {TASK_REFERENCE} AS task_key,
            blocked.id AS blocked_id, blocked.title AS blocked_title,
            blocked.project_prefix || '-' || COALESCE(blocked.project_number, blocked.id) AS blocked_key,
@@ -6183,6 +6184,15 @@ class BoardQueries:
         return {event_id: {"requester": actor, "requester_profile": people.get(actor)}
                 for event_id, actor in actors.items()}
 
+    def has_pending_fyi(self, recipient, project):
+        visibility, args = self.project_visibility(active_only=project is None)
+        return self.db.execute(f"""
+            SELECT 1 FROM attention_requests AS request JOIN tasks ON tasks.id = request.task_id
+            WHERE request.recipient = ? AND request.intent = 'fyi'
+              AND request.handled_at IS NULL AND request.canceled_at IS NULL
+              AND (? IS NULL OR tasks.project_prefix = ?) AND {visibility} LIMIT 1
+        """, (recipient, project, project, *args)).fetchone() is not None
+
     def needs_you(self, actor, *, today, project, before, limit, reviews_only=False, tag=None):
         owner = actor["ledger_key"]
         decision_before, request_before, review_before = before or (NEEDS_YOU_START,) * 3
@@ -6209,10 +6219,10 @@ class BoardQueries:
             from taskboard_server import unified_inbox
             snapshot = unified_inbox.recipient_snapshot(self.db, owner)
             # Continue legacy per-source cursors on their original streams. A
-            # dated Ask or extended urgency needs one order across Decisions and requests.
+            # dated Ask, extended urgency or pending FYI needs one order across Decisions and requests.
             if isinstance(decision_before, tuple) or (
-                not before and any(unified_inbox.has_schedule(row) or row["priority"] not in ledger.PRIORITIES
-                                   for row in snapshot["rows"].values())
+                not before and (any(unified_inbox.has_schedule(row) or row["priority"] not in ledger.PRIORITIES
+                                    for row in snapshot["rows"].values()) or self.has_pending_fyi(owner, project))
             ):
                 ranked = unified_inbox.listing(
                     self, owner, state="open", category=None, project=project, now=ledger.timestamp(),
@@ -6249,8 +6259,8 @@ class BoardQueries:
                 "requester": item["sender"], "requester_profile": item["sender_profile"],
                 "intent": item["intent"], "detail": item["reason"],
                 **({"tags": item["tags"]} if item.get("tags") else {}),
-                **({"effective_priority": item.get("priority") or item["ticket_priority"]}
-                   if item["intent"] == "ask" else {}),
+                "effective_priority": item.get("priority") or item["ticket_priority"],
+                **({"priority": item["priority"]} if item["intent"] == "fyi" else {}),
                 **({"has_choices": True} if item.get("choices") else {}),
             }
             for item in requests["items"]
@@ -6264,7 +6274,7 @@ class BoardQueries:
                     item.update(unified_inbox.ask_fields(ask))
                     if ask["edited"]:
                         item.update(detail=ask["reason"], edited=True)
-                elif item.get("intent") == "ask" and item["requester"] != "Taskboard":
+                elif item.get("intent") in ("ask", "fyi") and item["requester"] != "Taskboard":
                     # Older personal requests without choices can predate capacity tracking.
                     prefix, _ = projects.identifier(item["ticket"])
                     item.update(capacity.urgency(self.db, prefix, item["effective_priority"], cache=urgency_cache))
@@ -6313,7 +6323,8 @@ class BoardQueries:
                 **({"priority": question[ledger.ASK_PRIORITY_FIELD]} if question and ledger.ASK_PRIORITY_FIELD in question
                    else {}),
                 **({"ticket_priority": row["ticket_priority"]} if with_ticket_priority else {}),
-                **({"revision": fyi_revisions.get(row["id"], 0)} if row["intent"] == "fyi" else {}),
+                **({"revision": fyi_revisions.get(row["id"], 0), "priority": row["fyi_priority"]}
+                   if row["intent"] == "fyi" else {}),
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"answer": row["answer"]} if row["answer"] is not None else {}),
                 **({"rollout_check": True} if rollout_check else {}),
@@ -6499,7 +6510,7 @@ class BoardQueries:
                     if priority:
                         item["priority"] = priority
                 if row["intent"] == "fyi":
-                    item.update(revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
+                    item.update(priority=row["fyi_priority"], revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
                                 remind_on=row["remind_on"], handled_at=row["handled_at"], canceled_at=row["canceled_at"],
                                 can_edit=not done_locked and row["handled_at"] is None and row["canceled_at"] is None)
                 items.append(item)

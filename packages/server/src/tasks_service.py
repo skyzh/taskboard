@@ -6269,9 +6269,9 @@ def create_app(
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
             return advance(actor, {**data, "transition": "assign-human"}, task_number(number))
-        attention_fields = {"reason", "recipient", "request_key", "force_text", "tags"}
+        attention_fields = {"reason", "recipient", "request_key", "force_text", "tags", "priority"}
         if kind == "attention":
-            attention_fields.update(("options", "selection_mode", "priority", *TRANSITION_OVERRIDE_FIELDS))
+            attention_fields.update(("options", "selection_mode", *TRANSITION_OVERRIDE_FIELDS))
         if kind in ("attention", "fyi") and data.keys() <= attention_fields:
             if "options" in data:
                 data["options"] = json.dumps(data["options"])
@@ -8665,20 +8665,22 @@ def create_app(
     def edit_sent_fyi(number, request_id):
         actor = current_actor(write=True, required=True)
         return edit_fyi(actor, task_number(number), integer(request_id, "request ID"),
-                        json_body({"expected_revision", "reason", "url", "label", "tags"}, writing=True))
+                        json_body({"expected_revision", "reason", "url", "label", "tags", "priority"}, writing=True))
 
     def edit_fyi(actor, task, request_id, data):
         if actor_key() is None:
             raise RequestError("Sign in to edit your pending FYI.", 403)
         reason = writing_text(data, "reason")
         expected = fyi_revision(data.get("expected_revision"))
+        priority = question_priority(data)
         tags = request_tags(data) if "tags" in data else None
         evidence = [list(link) for link in one_link(data)]
         sender = actor["ledger_key"]
         with tasks_storage.write(db()) as connection:
             row = connection.execute(
-                """SELECT * FROM attention_requests
-                   WHERE id = ? AND task_id = ? AND sender = ? AND intent = 'fyi'""",
+                f"""SELECT request.*, {tasks_fyi.priority_sql("request")} AS fyi_priority
+                    FROM attention_requests AS request
+                    WHERE id = ? AND task_id = ? AND sender = ? AND intent = 'fyi'""",
                 (request_id, task, sender),
             ).fetchone()
             if row is None:
@@ -8694,10 +8696,10 @@ def create_app(
             def proposed(previous):
                 links = json.loads(previous["links"])
                 return (reason, links + [link for link in evidence if link not in links],
-                        tags if tags is not None else tasks_fyi.saved_tags(previous))
+                        tags if tags is not None else tasks_fyi.saved_tags(previous), priority or previous["fyi_priority"])
 
             def saved(version):
-                return version["reason"], json.loads(version["links"]), tasks_fyi.saved_tags(version)
+                return version["reason"], json.loads(version["links"]), tasks_fyi.saved_tags(version), version["fyi_priority"]
 
             if expected != revision:
                 if expected < revision:
@@ -8710,7 +8712,10 @@ def create_app(
                 raise RequestError("This FYI is already closed.", 409)
             change = proposed(row)
             if change != saved(row):
-                _, links, new_tags = change
+                _, links, new_tags, new_priority = change
+                old_priority = row["fyi_priority"]
+                if new_priority != old_priority:
+                    capacity.require_enabled(connection, project, new_priority)
                 require_ticket_editable(ledger.get_task(connection, task))
                 at = ledger.timestamp()
                 connection.execute(
@@ -8718,6 +8723,10 @@ def create_app(
                        VALUES (?, ?, ?, ?, ?)""",
                     (request_id, revision, row["reason"], row["links"], at),
                 )
+                if old_priority != "normal":
+                    tasks_fyi.save_priority(connection, request_id, old_priority, revision)
+                if new_priority != old_priority:
+                    tasks_fyi.save_priority(connection, request_id, new_priority)
                 if tasks_fyi.saved_tags(row):
                     connection.execute(
                         "UPDATE attention_fyi_revisions SET tags = ? WHERE request_id = ? AND revision = ?",
@@ -8754,13 +8763,13 @@ def create_app(
             if row is None:
                 raise NotFound()
             rows = connection.execute(
-                """SELECT * FROM attention_fyi_revisions
-                   WHERE request_id = ? AND revision < ? ORDER BY revision DESC LIMIT ?""",
+                tasks_fyi.HISTORY + " WHERE request_id = ? AND revision < ? ORDER BY revision DESC LIMIT ?",
                 (request_id, before or projects.MAX_ID, limit + 1),
             ).fetchall()
             reader = query(connection)
             return {
                 "items": [{"revision": version["revision"], "reason": version["reason"],
+                           "priority": version["fyi_priority"],
                            "superseded_at": version["superseded_at"], "links": reader.links(json.loads(version["links"])),
                            **({"tags": tags} if (tags := tasks_fyi.saved_tags(version)) else {})}
                           for version in rows[:limit]],
@@ -9499,8 +9508,8 @@ def create_app(
             raise RequestError("Use a Question to offer choices or unblock a ticket.")
         if intent == "fyi" and TRANSITION_OVERRIDE_FIELDS & data.keys():
             raise RequestError("Only a Question takes an Ask override.")
-        if intent == "fyi" and "priority" in data:
-            raise RequestError("Set priority only when sending a Question.")
+        if intent == "fyi" and schedule:
+            raise RequestError("FYIs do not take effort or a due date.")
         with tasks_storage.write(db()) as connection:
             task = ledger.find_task(connection, number)
             if task is None:
@@ -9529,7 +9538,7 @@ def create_app(
                     f"""SELECT requests.id, requests.recipient,
                               COALESCE(original.reason, requests.reason) AS reason,
                               COALESCE(original.links, requests.links) AS links,
-                              {original_tags} AS tags,
+                              {original_tags} AS tags, original.revision AS original_revision,
                               requests.raised_at, requests.unblocks_task_id, requests.intent, requests.question
                        FROM attention_requests AS requests
                        LEFT JOIN attention_fyi_revisions AS original
@@ -9541,6 +9550,10 @@ def create_app(
                     saved_question = json.loads(previous["question"]) if previous["question"] is not None else {}
                     saved_options = saved_question.get("choices", [])
                     saved_intent = previous["intent"]
+                    saved_priority = saved_question.get(ledger.ASK_PRIORITY_FIELD)
+                    if saved_intent == "fyi":
+                        saved_priority = tasks_fyi.priority(connection, previous["id"], previous["original_revision"])
+                        priority = priority or "normal"
                     intent_changed = saved_intent is not None and (
                         intent is not None and saved_intent != intent or options and saved_intent != "ask"
                     )
@@ -9548,7 +9561,7 @@ def create_app(
                         recipient, reason, links, unblocks,
                     ) or intent_changed or tasks_fyi.saved_tags(previous) != tags or saved_options != options
                             or saved_question.get("ask_schedule", {}) != schedule
-                            or saved_question.get(ledger.ASK_PRIORITY_FIELD) != priority
+                            or saved_priority != priority
                             or not question_selection_matches(saved_question, selection_mode)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
                     result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt, **hint}
@@ -9565,8 +9578,8 @@ def create_app(
                 (number,),
             ).fetchone():
                 raise RequestError("This ticket already has a pending FYI. Check Sent requests to edit an FYI you sent.", 409)
+            capacity.require_enabled(connection, project, priority)
             if intent != "fyi":
-                capacity.require_enabled(connection, project, priority)
                 require_question_choices(options)
                 intent = "ask"
             if unblocks is not None and connection.execute(
@@ -9594,6 +9607,8 @@ def create_app(
             )
             if tags:
                 save_request_tags(connection, identifier, tags)
+            if intent == "fyi" and priority and priority != "normal":
+                tasks_fyi.save_priority(connection, identifier, priority)
             ledger.bump_revision(connection, project)
             result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt, **hint}
             if intent == "ask":

@@ -37,6 +37,90 @@ class AskUrgencyTest(service.BackendTestCase):
     def ticket(self):
         return self.action(self.owner, "create-task", {"title": "Review a sample", "step": "Check the fixture."})["key"]
 
+    def test_default_fyi_and_high_question_share_one_order_across_pages(self):
+        question = self.action(self.owner, "raise-attention", {
+            "id": self.ticket(), "recipient": self.sam, "reason": "Continue?", "intent": "ask",
+            "options": '["Yes","No"]', "priority": "high",
+        })["id"]
+        data = {"id": self.ticket(), "recipient": self.sam, "reason": "Result.", "intent": "fyi"}
+        fyi = self.action(self.owner, "raise-attention", data)["id"]
+        for revision, value in enumerate(("normal", "low", "normal")):
+            if revision:
+                self.action(self.owner, "edit-fyi", {
+                    "id": data["id"], "request_id": fyi, "reason": data["reason"],
+                    "expected_revision": revision - 1, "priority": value,
+                })
+            for endpoint, field in (("needs-you", "id"), ("inbox", "key")):
+                filters = {"limit": 1}
+                if endpoint == "inbox":
+                    filters["view"] = "unified"
+                for expected, priority in ((question, "high"), (fyi, value)):
+                    page = self.board.call(self.admin, "/api/v1/notifications/" + endpoint, query_string=filters).json
+                    item, = page["items"]
+                    self.assertEqual((item[field], item["effective_priority"]), (f"request:{expected}", priority))
+                    filters["before"] = page["next_cursor"]
+                self.assertIsNone(page["next_cursor"])
+
+    def test_fyi_urgency_orders_both_lists_and_preserves_private_read_history(self):
+        def send(**fields):
+            data = {"id": self.ticket(), "intent": "fyi", "recipient": self.sam, "reason": "Result.",
+                    "request_key": "one", **fields}
+            return data, self.action(self.owner, "raise-attention", data)["id"]
+
+        def page(endpoint, **filters):
+            if endpoint == "inbox":
+                filters.update(view="unified")
+            return self.board.call(self.admin, "/api/v1/notifications/" + endpoint, query_string=filters).json
+
+        original, low = send(priority="low")
+        _, normal = send()
+        _, high = send(priority="high")
+        for endpoint, field in (("needs-you", "id"), ("inbox", "key")):
+            first = page(endpoint, limit=1)
+            self.assertEqual(first["capacity"]["used"], 0)
+            rows = first["items"] + page(endpoint, before=first["next_cursor"])["items"]
+            self.assertEqual([r[field] for r in rows], [f"request:{i}" for i in (high, normal, low)])
+            self.assertEqual([r["effective_priority"] for r in rows], ["high", "normal", "low"])
+            self.assertEqual([r["urgency_level"] for r in rows], [5, 3, 1])
+            self.assertTrue(all(r["urgency_scale"] == 6 and "points" not in r for r in rows))
+
+        request = {"id": original["id"], "request_id": low}
+        change = {**request, "reason": original["reason"], "expected_revision": 0, "priority": "critical"}
+        self.action(self.admin, "edit-fyi", change, status=403)
+        self.assertEqual(self.action(self.owner, "edit-fyi", change)["revision"], 1)
+        ack = f"/api/v1/notifications/requests/{low}/handled"
+        self.board.call(self.admin, ack, method="POST", json={"expected_revision": 0}, status=409)
+        self.action(self.owner, "edit-fyi", {**request, "expected_revision": 1, "reason": "Updated."})
+        self.assertEqual(self.action(self.owner, "edit-fyi", change)["revision"], 1)
+        self.assertEqual(self.action(self.owner, "raise-attention", original)["id"], low)
+        self.action(self.owner, "raise-attention", {**original, "priority": "critical"}, status=409)
+        self.action(self.owner, "edit-fyi", {**change, "priority": "low"}, status=409)
+        versions = self.action(self.owner, "fyi-revisions", query_string=request)["items"]
+        self.assertEqual([row["priority"] for row in versions], ["critical", "low"])
+        self.board.call(self.admin, ack, method="POST", json={"expected_revision": 2})
+        row, = page("inbox", state="history", type="fyi")["items"]
+        self.assertEqual((row["priority"], row["receipt"]["status"]), ("critical", "read"))
+        self.action(self.owner, "edit-fyi", {**change, "expected_revision": 2, "priority": "low"}, status=409)
+
+    def test_fyi_urgency_uses_configured_scale_and_cli(self):
+        self.save(self.admin, [{**r, "label": r["priority"].upper(), "enabled": r["priority"] != "modest"}
+                               for r in DEFAULTS])
+        ticket = self.ticket()
+        url = f"/api/v1/tasks/{ticket}/needs-you"
+        data = {"kind": "fyi", "recipient": self.sam, "reason": "Done."}
+        self.board.call(self.owner, url, method="POST", json={**data, "priority": "modest"}, status=400)
+        sent = self.board.call(self.owner, url, method="POST", json={**data, "priority": "elevated"}).json
+        item, = self.board.call(self.admin, "/api/v1/notifications/needs-you").json["items"]
+        self.assertEqual((item["urgency_level"], item["urgency_scale"], item["urgency_label"]), (3, 5, "ELEVATED"))
+        edit = ("edit-fyi", ticket, str(sent["id"]), "Done.", "--expected-revision", "0", "--priority")
+        self.assertEqual(self.board.shared_cli(self.owner, *edit, "high")[0], 0)
+        second = self.ticket()
+        self.assertEqual(self.board.shared_cli(self.owner, "raise-attention", second, "Result.", "--on", self.sam,
+                                               "--intent", "fyi", "--priority", "low")[0], 0)
+        for key, expected in ((ticket, "high"), (second, "low")):
+            item, = self.action(self.owner, "my-sent-requests", query_string={"id": key})["items"]
+            self.assertEqual(item["priority"], expected)
+
     def test_settings_require_visibility_and_admin_and_inherit_existing_labels(self):
         self.ticket()
         self.policy(self.app.test_client(), status=401)
