@@ -389,21 +389,32 @@ def _occurrence_slots(db, owner, project, now):
                 last_completed = (last or completed)["id"]
                 yield last_completed, {**offer, "key": f"{key}:{last_completed}"}
         if setup is not None and setup["review_schedule_id"] is not None:
-            continue
-        if review_time:
-            due_at = review_slot(db, number, now, daily=review_time)
-            if due_at is None:
+            # Only the already-due occurrence survives adoption, never the old clock.
+            pending = setup.get("legacy_review_at_cutover")
+            if not pending or pending["ticket"] != ticket or not db.execute("""
+                SELECT 1 FROM goal_outcome_schedules
+                WHERE schedule_id = ? AND action = 'review' AND state = 'active'
+            """, (setup["review_schedule_id"],)).fetchone():
                 continue
-            key = f"review:{ticket}:{day}"
         else:
-            schedule = intervals.read(db, number)
-            due_at = review_slot(db, number, now, interval=schedule) if schedule else None
-            if due_at is None:
-                continue
-            key = intervals.occurrence_key(ticket, due_at)
-        if occurrence_receipt(db, number, key) is None and projects.current_cue(db, row["project_prefix"], due_at.isoformat()):
-            yield 0, {"kind": "review", "ticket": ticket, "key": key, "day": day,
-                      "due_at": due_at.isoformat().replace("+00:00", "Z")}
+            pending = legacy_review_slot(db, number, ticket, now, review_time)
+        if (pending and occurrence_receipt(db, number, pending["key"]) is None
+                and projects.current_cue(db, row["project_prefix"], pending["due_at"])):
+            yield 0, pending
+
+
+def legacy_review_slot(db, number, ticket, now, review_time):
+    """Use the exact key and due time the owner sees, including a moved slot."""
+    if review_time:
+        due_at = review_slot(db, number, now, daily=review_time)
+    else:
+        schedule = intervals.read(db, number)
+        due_at = review_slot(db, number, now, interval=schedule) if schedule else None
+    if due_at is None:
+        return None
+    day = now.date().isoformat()
+    key = f"review:{ticket}:{day}" if review_time else intervals.occurrence_key(ticket, due_at)
+    return {"kind": "review", "ticket": ticket, "key": key, "day": day, "due_at": utc_text(due_at)}
 
 
 def drain_event(db, owner):
