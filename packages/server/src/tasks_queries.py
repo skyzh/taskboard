@@ -5090,7 +5090,31 @@ class BoardQueries:
         grouped = {owner: [] for owner in scopes}
         for row in rows:
             grouped[row["report_owner"]].append(row)
-        return {owner: page(runs, limit, "id", self.report_rows) for owner, runs in grouped.items()}
+        visible = [run for runs in grouped.values() for run in runs[:limit]]
+        receipts = self.summary_receipts(visible)
+
+        def render(runs):
+            return self.report_rows(runs, receipts)
+
+        return {owner: page(runs, limit, "id", render) for owner, runs in grouped.items()}
+
+    def summary_receipts(self, runs):
+        candidates = {run["id"]: [] for run in runs}
+        for start in range(0, len(runs), 100):
+            chunk = runs[start:start + 100]
+            query = """
+                SELECT CAST(? AS BIGINT) AS matched_run, events.* FROM events
+                WHERE task_id = ? AND action = 'log' AND actor = ?
+                    AND (json_extract(context, '$.worker_report_id') = ? OR note = ?)
+            """
+            args = [arg for run in chunk for arg in (
+                run["id"], run["task_id"], run["worker"], run["id"], workers.report_note(run),
+            )]
+            for event in self.db.execute(" UNION ALL ".join([query] * len(chunk)) + " ORDER BY id DESC", args):
+                candidates[event["matched_run"]].append(event)
+        matched = {run["id"]: workers.report_activity(run, candidates[run["id"]]) for run in runs}
+        deleted = activity_deletions.deleted_ids(self.db, [event["id"] for event in matched.values() if event is not None])
+        return {key: (event, event is not None and event["id"] in deleted) for key, event in matched.items()}
 
     def pending_reports(self, person, *, before=None, limit=10, project=None, project_prefixes=None, unlinked=False,
                         hide_requests=False):
@@ -5120,20 +5144,23 @@ class BoardQueries:
 
         return page(runs, limit, "id", self.report_rows)
 
-    def report_rows(self, runs):
+    def report_rows(self, runs, receipts=None):
         directory = profiles.visible_by_keys(self.db, [run["worker"] for run in runs], self.base)
         results = []
         for run in runs:
-            events = self.db.execute(
-                """
-                SELECT * FROM events
-                WHERE task_id = ? AND action = 'log' AND actor = ?
-                    AND (json_extract(context, '$.worker_report_id') = ? OR note = ?)
-                ORDER BY id DESC
-                """, (run["task_id"], run["worker"], run["id"], workers.report_note(run)),
-            )
-            event = workers.report_activity(run, events)
-            deleted = event is not None and activity_deletions.contains(self.db, event["id"])
+            if receipts is not None:
+                event, deleted = receipts[run["id"]]
+            else:
+                events = self.db.execute(
+                    """
+                    SELECT * FROM events
+                    WHERE task_id = ? AND action = 'log' AND actor = ?
+                        AND (json_extract(context, '$.worker_report_id') = ? OR note = ?)
+                    ORDER BY id DESC
+                    """, (run["task_id"], run["worker"], run["id"], workers.report_note(run)),
+                )
+                event = workers.report_activity(run, events)
+                deleted = event is not None and activity_deletions.contains(self.db, event["id"])
             results.append({
                 **{key: run[key] for key in ("task_id", "task_key", "task_title", "worker", "result", "reported_at")},
                 "report": None if deleted else run["report"],
