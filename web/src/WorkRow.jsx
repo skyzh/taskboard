@@ -151,7 +151,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
   )
   return (
     <li className={`task-row${selected ? ' selected' : ''}${report ? ' report-task' : ''}${reportSummary ? ' report-task-summary' : ''}${currentWork ? ' report-current-work' : ''}${profileReady ? ' profile-ready-row' : ''}`}>
-      {showLeadingStatus && <div className="report-work-status"><Status state={state} /></div>}
+      {showLeadingStatus && <div className="report-work-status"><Status state={state} stage={task.stage} /></div>}
       <div className="task-row-heading">
         <TaskLink reference={task.key} id={task.id} title={task.title} current={selected} searchQuery={searchQuery}
           detailHref={detailHref} publicHref={publicPreview ? task.public_url || null : undefined} />
@@ -159,7 +159,7 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
         <div className="task-row-meta">
           {projectLabel && <span className="report-project-label">{projectLabel}</span>}
           {compactQueue && <span className="queue-task-key ticket-id" aria-hidden="true">{taskLabel(task.id, task.key)}</span>}
-          {showStatus && !showLeadingStatus && !profileReady && <Status state={state} />}
+          {!showLeadingStatus && <Status state={state} stage={task.stage} stageOnly={!showStatus || profileReady} />}
           {!reportSummary && !currentWork && <TaskWaitAge task={task} />}
           {owner && <Assignee task={task} compact />}
           {compactQueue && task.last_activity_at && <span className="last-activity">

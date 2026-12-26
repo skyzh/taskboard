@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from taskboard_cli import main, version
-from taskboard_cli.shared import shared_next, task_lines
+from taskboard_cli.shared import other_inbox_lines, shared_next, task_lines
 from taskboard_client import SharedActionUnavailable, SharedReadError
 
 
@@ -332,6 +332,64 @@ class TasksTest(unittest.TestCase):
                 self.assertEqual(main(["--shared", command, "T-7", *flags]), 0)
                 self.assertEqual(invoke.call_args.args, (action, {"id": "T-7", **fields}))
 
+    def test_review_handoffs_pin_the_event_and_keep_plain_reassign_unchanged(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        for action in ("review", "changes", "approve", None):
+            owner = "raft:agent:reviewer" if action == "review" else "raft:agent:author"
+            flags = ["--review-action", action, "--expected-event", "42"] if action else []
+            fields = {"review_action": action, "expected_event": 42} if action else {}
+            with (self.subTest(action=action), redirect_stdout(StringIO()), patch.dict("os.environ", {}, clear=True),
+                  patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {"receipt": "Saved"}]) as invoke):
+                self.assertEqual(main(["--shared", "reassign", "T-7", "Check export.", "--dri", owner, *flags]), 0)
+                invoke.assert_called_with("change-ownership", {
+                    "id": "T-7", "action": "reassign", "owner": owner, "reason": "Check export.", **fields,
+                }, write=True)
+
+    def test_incomplete_review_flags_stop_before_a_write(self):
+        move = ["reassign", "T-7", "Check export.", "--dri", "Avery"]
+        for command in (
+            [*move, "--review-action", "review"],
+            [*move, "--expected-event", "12"],
+            [*move, "--review-action", "changes", "--expected-event", "0"],
+            ["assign-human", "T-7", "Which format?", "--on", "Sam", "--recommendation", "CSV"],
+        ):
+            with (self.subTest(command=command), redirect_stderr(StringIO()),
+                  patch("taskboard_cli.shared.SharedBoard.invoke") as invoke, self.assertRaises(SystemExit) as stopped):
+                main(["--shared", *command])
+            self.assertEqual(stopped.exception.code, 2)
+            invoke.assert_not_called()
+
+    def test_review_labels_follow_the_delivery_state_and_show_the_return_owner(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        task = {"id": 7, "key": "T-7", "dri_profile": None, "dri": "Avery", "state": "ready", "title": "Export",
+                "note": "Check export.", "waiting_on": None, "event_id": 42}
+        review = {**task, "stage": "agent_review", "return_owner": "raft:agent:author"}
+        saved = {"task": review, "brief": "", "checklist": [], "workers": []}
+        with (redirect_stdout(StringIO()) as output, patch.dict("os.environ", {}, clear=True),
+              patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, saved, {"items": []}])):
+            self.assertEqual(main(["--shared", "show", "T-7"]), 0)
+        self.assertIn("T-7 · Ready · Avery", output.getvalue())
+        self.assertIn("Stage · Ready for agent review", output.getvalue())
+        self.assertIn("Return owner · raft:agent:author", output.getvalue())
+        self.assertIn("Current event · 42", output.getvalue())
+        more = other_inbox_lines({"ranked_items": [{**review, "kind": "ready"}]}, context["board"])
+        self.assertIn("  T-7 · Ready for agent review · Export", more)
+        for stage, state, label in (
+            ("implementation", "in_progress", "Implementing"), ("agent_review", "in_progress", "Reviewing"),
+            ("implementation", "ready", "Implementation"), ("agent_review", "waiting", "Agent review"),
+            ("agent_review", "parked", "Agent review"),
+        ):
+            self.assertIn(f"  Stage · {label}", task_lines({**task, "stage": stage, "state": state}, context["board"]))
+        for unstaged in (task, {**review, "state": "done"}):
+            self.assertFalse(any("Stage ·" in line or "Return owner" in line for line in task_lines(unstaged, context["board"])))
+        decision = {**review, "state": "human_review", "context": {
+            "review_needed": "Owner approval", "recommendation": "CSV", "delay_cost": "Export blocked",
+        }}
+        lines = task_lines(decision, context["board"])
+        self.assertIn("  Why a person must decide · Owner approval", lines)
+        self.assertIn("  Recommendation · CSV", lines)
+        self.assertIn("  Cost of waiting · Export blocked", lines)
+
     def test_ask_commands_forward_a_confirmed_retry_and_its_original_key(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/", "decision_recipient_lookup": True}
         receipt = {"id": 2, "receipt": "Ask sent"}
@@ -341,6 +399,10 @@ class TasksTest(unittest.TestCase):
             ("assign-human", ("--option", "CSV", "--priority", "low"), "advance-task",
              {"transition": "assign-human", "note": "Which format?", "on_name": "Sam", "options": '["CSV"]',
               "priority": "low"}),
+            ("assign-human", ("--option", "CSV", "--option", "JSON", "--review-needed", "Owner approval",
+                              "--recommendation", "CSV", "--delay-cost", "Export blocked"), "advance-task",
+             {"transition": "assign-human", "note": "Which format?", "on_name": "Sam", "options": '["CSV", "JSON"]',
+              "review_needed": "Owner approval", "recommendation": "CSV", "delay_cost": "Export blocked"}),
             ("redirect-decision", (), "advance-task",
              {"transition": "redirect-decision", "note": "Which format?", "on_name": "Sam"}),
         ):

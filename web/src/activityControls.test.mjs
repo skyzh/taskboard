@@ -4549,6 +4549,40 @@ test('staged work keeps separate Review links and stable identities across retri
   assert.match(markup, /href="[^"]*#event-70-log">Source event<\/a>/)
 })
 
+test('review stages describe queue and ticket state without changing ownership controls', () => {
+  const base = { id: 7, key: 'T-7', title: 'Review exports', dri: 'alex', dri_profile: { name: 'Alex' },
+    note: 'Check the format.', summary_label: 'Next step', stage: 'agent_review', return_owner: 'owner-id',
+    return_owner_profile: { name: 'Taylor' }, event_id: 41 }
+  fixture.pages = {}
+  function detail(task, actor) {
+    fixture.resources = { '/tasks/T-7': { data: { task, checklist: [], sources: [], workers: [],
+      ownership_actions: ['reassign'] } } }
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: task.key, session: { data: { actor } } }))
+  }
+  for (const [state, stage, label] of [
+    ['ready', 'agent_review', 'Ready for agent review'], ['in_progress', 'agent_review', 'Reviewing'],
+    ['ready', 'implementation', 'Ready · Implementation'], ['in_progress', 'implementation', 'Implementing'],
+    ['waiting', 'agent_review', 'Waiting · Agent review'], ['parked', 'implementation', 'Parked · Implementation'],
+    ['in_progress', undefined, 'In progress'], ['done', 'implementation', 'Done'],
+  ]) {
+    const task = { ...base, state, stage }
+    for (const markup of [renderToStaticMarkup(React.createElement(TaskRow, { task })),
+      detail(task), detail(task, { id: 'alex', kind: 'agent' })]) {
+      assert.ok(markup.includes(`class="status ${state}">${label}</span>`))
+      assert.doesNotMatch(markup, /Change ownership|owner-id/)
+    }
+  }
+  assert.match(detail({ ...base, state: 'ready' }), /Return to.*Taylor/)
+  assert.match(renderToStaticMarkup(React.createElement(TaskRow, { task: { ...base, state: 'ready' },
+    showStatus: false })), />Agent review<\/span>/)
+  const question = { ...base, state: 'human_review', decision_request_id: 41, waiting_on: 'sam',
+    context: { choices: ['CSV', 'JSON'], review_needed: 'A person sets policy.',
+      recommendation: 'Prefer CSV.', delay_cost: 'Exports will wait.' } }
+  const message = detail(question, { kind: 'human', id: 'sam' })
+  assert.match(message, /A person sets policy.*Prefer CSV.*Exports will wait.*decision-choice.*CSV.*JSON.*Other/s)
+})
+
 test('a task with no owner shows Unassigned in the queue and detail at any open state', () => {
   const task = { id: 7, key: 'COURSE-7', title: 'Review the sample', note: 'Check the rows.', priority: 'high',
     summary_label: 'Next step', dri: '', dri_profile: null, links: [] }

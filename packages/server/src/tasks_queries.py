@@ -1449,7 +1449,12 @@ class BoardQueries:
                 WHERE tasks.id IN ({placeholders})
                 """, ids,
             ))
+        stages = ledger.review_handoffs(self.db, [
+            row["id"] for row in rows if projects.row_project(row) == "T"
+            and not ledger.is_knowledge(row) and row["state"] != "done"
+        ])
         owner_keys = [row["dri"] for row in rows]
+        owner_keys.extend(stage["return_owner"] for stage in stages.values() if "return_owner" in stage)
         if include_report_fields:
             owner_keys.extend(ask["requester"] for ask in requests.values())
         owners = profiles.visible_by_keys(self.db, owner_keys, self.base)
@@ -1503,6 +1508,12 @@ class BoardQueries:
             })
         results = []
         for row in rows:
+            stage = stages.get(row["id"])
+            review = {}
+            if stage:
+                review["stage"] = stage["stage"]
+                if author := stage.get("return_owner"):
+                    review.update(return_owner=author, return_owner_profile=owners.get(author))
             label, note = ledger.current_summary(row)
             goal = goal_rows.get(row["id"])
             if goal is not None and row["state"] == "parked":
@@ -1546,6 +1557,7 @@ class BoardQueries:
                 "dri": row["dri"],
                 "priority": row["priority"],
                 "dri_profile": owners.get(row["dri"]),
+                **review,
                 "state": row["state"],
                 **({"goal_kind": goal["kind"]} if goal is not None else {}),
                 **({"display_state": "closed"} if row["display_state"] == "closed" else {}),
@@ -1559,7 +1571,7 @@ class BoardQueries:
                 **({"blockers": blockers} if blockers else {}),
                 "context": {
                     key: value for key, value in context.items()
-                    if key not in ("activity_details", "eta")
+                    if key not in ("activity_details", "eta", "review_handoff")
                 },
                 "links": self.links(json.loads(row["current_links"]), event_id=row["event_id"]),
                 "at": row["at"],
@@ -2821,6 +2833,8 @@ class BoardQueries:
                 continue
             if self.principal is None:
                 context.get("audit", {}).get("rollout", {}).pop("stages", None)
+            if handoff := context.pop("review_handoff", None):
+                context["review_action"] = handoff["request"]["action"]
             details = context.pop("activity_details", None)
             if request_id := context.pop("team_ask_id", None):
                 details = team_answers.get((row["task_id"], request_id))
@@ -6085,6 +6099,10 @@ class BoardQueries:
                     "key": item.get("task_key") or item["key"],
                     "title": item.get("task_title") or item["title"],
                 }
+                if "stage" in item:
+                    work["stage"] = item["stage"]
+                    if "return_owner" in item:
+                        work["return_owner"] = item["return_owner"]
                 if wake_at is not None:
                     work["source_event"] = item.get("event_id") or item.get("id")
                 if kind == "ready" and (feedback := item.get("context", {}).get("ticket_feedback")):

@@ -806,6 +806,57 @@ def close_task(db, args, links):
     return f"{projects.row_reference(task)} · Closed"
 
 
+REVIEW_FIELDS = ("review_needed", "recommendation", "delay_cost")
+
+
+def review_handoffs(db, ids):
+    """Only the latest ownership change can set a stage. A project move ends it."""
+    if not ids or not has_event_context(db):
+        return {}
+    marks = ",".join("?" for _ in ids)
+    rows = db.execute(f"""
+        SELECT handoff.task_id, handoff.context FROM events AS handoff
+        WHERE handoff.id IN (
+            SELECT MAX(id) FROM events WHERE task_id IN ({marks}) AND action = 'transfer'
+            GROUP BY task_id
+        ) AND json_type(handoff.context, '$.review_handoff') IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM events AS later
+            WHERE later.task_id = handoff.task_id AND later.id > handoff.id AND later.action = 'log'
+              AND (json_extract(later.context, '$.ownership_action') IN ('unassign', 'reassign')
+                   OR json_extract(later.context, '$.audit.action') = 'move-project')
+        )
+    """, ids)
+    return {row["task_id"]: handoff for row in rows
+            if (handoff := event_context(row).get("review_handoff"))}
+
+
+def review_transition(db, task, args, links):
+    if projects.row_project(task) != "T":
+        raise ValueError("Review handoffs are available only in project T.")
+    prior = review_handoffs(db, [args.id]).get(args.id, {})
+    # The original sender no longer owns the ticket on a network retry.
+    request = {"action": args.review_action, "expected_event": args.expected_event,
+               "sender": args.by, "recipient": args.dri}
+    evidence = sha256(json.dumps([args.note, links], sort_keys=True).encode()).hexdigest()
+    if prior.get("request") == request:
+        if prior["evidence"] != evidence:
+            raise ValueError("The same handoff already has a different note or link.")
+        return None
+    if args.by != task["dri"]:
+        raise PermissionError("Only the current owner can hand off a review.")
+    if task["state"] != "in_progress" or task["event_id"] != args.expected_event:
+        raise ValueError("Read the current In progress ticket before handing it off.")
+    handoff = {"request": request, "evidence": evidence}
+    if args.review_action == "review":
+        if prior.get("stage") == "agent_review":
+            raise ValueError("Return this review to the original author first.")
+        return {**handoff, "stage": "agent_review", "return_owner": args.by}
+    if prior.get("stage") != "agent_review" or prior["return_owner"] != args.dri:
+        raise ValueError("Return the review to the original author.")
+    return {**handoff, "stage": "implementation"}
+
+
 def change_ownership(db, args, links, *, context=None, project_manager=False):
     task = get_work_task(db, args.id)
     action, reference = args.command, projects.row_reference(task)
@@ -822,6 +873,11 @@ def change_ownership(db, args, links, *, context=None, project_manager=False):
             raise PermissionError("Only this project's manager can change task ownership.")
     if task_goal_kind(db, args.id):
         raise ValueError("A goal belongs to its owner. Use the owner's goal settings to manage it.")
+    if getattr(args, "review_action", None):
+        handoff = review_transition(db, task, args, links)
+        if handoff is None:
+            return f"{reference} · Review handoff already recorded"
+        context = {"review_handoff": handoff}
     if action not in ownership_actions(task):
         raise ValueError(f"Cannot {action} {reference} in its current state.")
     owner = "" if action == "unassign" else task["dri"] if args.dri is None else args.dri
@@ -1307,6 +1363,7 @@ def transition_context(args, task):
             "request_event_id": task["event_id"],
             "decision_reason": args.note,
             "choices": previous.get("choices", []),
+            **{name: previous[name] for name in REVIEW_FIELDS if name in previous},
             **({"tags": previous["tags"]} if previous.get("tags") else {}),
             **({ASK_PRIORITY_FIELD: previous[ASK_PRIORITY_FIELD]} if ASK_PRIORITY_FIELD in previous else {}),
             **({"selection_mode": "multiple"} if previous.get("selection_mode") == "multiple" else {}),
@@ -1633,6 +1690,14 @@ def change_task(db, args, links, *, automation=None):
         waiting_on, context = wait_details(db, task, args)
     else:
         context = transition_context(args, task)
+    if args.command == "assign-human" and not human_wait:
+        rationale = getattr(args, "review_rationale", {})
+        if review_handoffs(db, [args.id]).get(args.id, {}).get("stage") == "agent_review":
+            if len(rationale) != len(REVIEW_FIELDS):
+                raise ValueError("Explain why a person must decide, your recommendation and the cost of waiting.")
+            context.update(rationale)
+        elif rationale:
+            raise ValueError("Use review rationale only during agent review.")
     if ticket_question:
         context["routed_to"] = task["waiting_on"]
     if goal_kind and args.command == "decide":
@@ -2919,6 +2984,7 @@ def save_task(db, args, links, *, committed_events=None):
             output = change_task(db, args, links)
         unchanged_allowed = (
             getattr(args, "registration_handle", None) is not None
+            or getattr(args, "review_action", None) is not None
             or args.command in tasks_recurring.EDITS
             or (args.command == "ticket-recurrence" and args.change == "disable")
             or args.command in ("recurring-tick", maintenance.WRITE, peer_asks.COMMAND, "tag", "remind", "edit", "checklist", "update")

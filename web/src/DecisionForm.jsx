@@ -29,12 +29,18 @@ export function mayAnswer(task, session) {
 }
 
 export function QuestionPrompt({ task, question, children }) {
+  const { review_needed, recommendation, delay_cost } = task.context ?? {}
   return <>
     {question && <p>Waiting on <strong>{profileName(question.recipient, question.recipient_profile)}</strong>
       {task.at && <> · <ReportTime at={task.at} /></>}
       {!question.assigned_to_viewer && '. You can also resolve it.'}</p>}
     {question && task.edited && <span className="event-meta">Edited</span>}
     <Markdown text={task.note} />
+    {review_needed && <dl className="ticket-properties">
+      <div><dt>Why a person needs to decide</dt><dd>{review_needed}</dd></div>
+      <div><dt>Recommendation</dt><dd>{recommendation}</dd></div>
+      <div><dt>Cost of waiting</dt><dd>{delay_cost}</dd></div>
+    </dl>}
     {children}
     <EvidenceLinks links={task.links} />
   </>

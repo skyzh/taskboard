@@ -334,8 +334,18 @@ export function WorkerAssignment({ run, empty = null }) {
   )
 }
 
-export function Status({ state }) {
-  const label = states[state] || state
+export function Status({ state, stage, stageOnly = false }) {
+  const review = stage === 'agent_review'
+  const staged = (review || stage === 'implementation') && ['ready', 'in_progress', 'waiting', 'parked', 'human_review'].includes(state)
+  if (stageOnly && !staged) return null
+  let label = states[state] || state
+  if (staged) {
+    const name = review ? 'Agent review' : 'Implementation'
+    if (state === 'in_progress') label = review ? 'Reviewing' : 'Implementing'
+    else if (stageOnly) label = name
+    else if (state === 'ready' && review) label = 'Ready for agent review'
+    else label = `${label} · ${name}`
+  }
   return <span className={`status ${state}`}>{label}</span>
 }
 

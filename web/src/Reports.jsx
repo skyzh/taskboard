@@ -331,7 +331,7 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
                   : ownerHref(owner, undefined, scope)}>{name}</BoardLink>
               )}
               {!compact && profile?.short_role && <span className="report-short-role">{' · '}{profile.short_role}</span>}
-              {current && <Status state={taskState(current)} />}
+              {current && <Status state={taskState(current)} stage={current.stage} />}
               {!compact && !canUnwatch && watchingPerson !== false && <DriWorkStatus inProgress={inProgress} compact />}
             </OwnerHeading>
             {canUnwatch && <ReportUnwatch name={name} inProgress={inProgress} onUnwatched={onWatchChanged}

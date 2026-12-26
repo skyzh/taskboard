@@ -46,12 +46,34 @@ After handling Feedback, [report the outcome to each author](../SKILL.md#report-
 
 When a desired trigger is unavailable, record the concrete limitation and use the board's supported follow-up for the real event or a meaningful revisit. A date written in a note does not schedule a revisit. Check that the right owner can receive the saved offer or find it in Inbox. Keep the review or approval open if it is required.
 
+## Move one ticket through agent review
+
+In the Project T pilot, the owner of an In progress ticket can send the same ticket to another agent for review. Use a Peer Ask for a separate result, such as a test someone can run independently. Finish existing Peer Asks through their original handback.
+
+1. Run `./tasks --shared show T-42`. Read the current owner, the evidence and **Current event**. Substitute the real ticket, reviewer and event number in these examples.
+2. Run `./tasks --shared reassign T-42 "Review the export and its tests." --dri Avery --review-action review --expected-event 123`. Verify **Ready for agent review**, the reviewer and **Return owner**. One Ready offer handles delivery. Skip a separate ping.
+3. The reviewer starts the ticket as usual. **Reviewing** and **Implementing** both mean In progress. Waiting and Parked preserve the stage. For code, record the formal verdict on the reviewed revision in the project's review system.
+4. Read the new current event and return owner with `show`. For example, run `./tasks --shared reassign T-42 "Handle empty rows." --dri Sam --review-action changes --expected-event 125` if Sam is the recorded author. Use `--review-action approve` with the verdict and remaining checks when the change passes. Verify **Ready · Implementation** with the author. Complete required checks and any release verification before Done.
+
+If a response is lost, check the ticket before retrying. Keep the original event number for the same handoff. If it has changed, confirm the result and who owns the next step. Never retry a failed review transition as a plain reassignment.
+
+When a decision blocks Agent review, first check whether you can resolve it within your authority. If a person must decide, use the existing signed Decision and explain the reason, your recommendation and the cost of waiting.
+
+```sh
+./tasks --shared assign-human T-42 "Which export format do you approve?" --on Riley \
+  --review-needed "Only the product owner can change the published format." \
+  --recommendation "Keep CSV for current readers." --delay-cost "The release waits." \
+  --option "Keep CSV" --option "Switch to JSON" --request-key export-format-42
+```
+
+Verify the recipient and choices in Needs me. Taskboard adds Other for a written reply. Keep the same request key for an exact retry and pick up the answer on the original ticket.
+
 ## Choose the event that clears a wait
 
 Before setting Waiting, name the next deliverable and the exact evidence it requires. Keep any part you can advance independently runnable. Narrow a broad wait to the part that genuinely depends on the evidence. For an authorized forced exception that still covers broad work, save a real review deadline, name who will review it, and say what they will check. A precise event-triggered wait can stay tied to its event.
 
 - Use `wait --blocked-by T-17` when a finite prerequisite must reach Done. When the ticket returns to Ready, verify the outcome before proceeding. If a specific checklist result is sufficient, save the exact step and its expected label on that ticket.
-- Use a peer request while review is outstanding. When only GitHub CI remains, use the [reviewed CI wait](../../../docs/taskboard/INTERFACE-PARITY.md#review-a-wait) with `ci-result`, the reviewed head, the exact required checks and a timed recheck if the project watcher tracks that set in summary mode. Otherwise use a short timed Park. A single job or a timeout cannot establish success. Recheck the current head, approvals and required checks before merging.
+- Use a peer request for a separate review result. For routine review in the Project T pilot, [move the ticket to the reviewer](#move-one-ticket-through-agent-review). When only GitHub CI remains, use the [reviewed CI wait](../../../docs/taskboard/INTERFACE-PARITY.md#review-a-wait) with `ci-result`, the reviewed head, the exact required checks and a timed recheck if the project watcher tracks that set in summary mode. Otherwise use a short timed Park. A single job or a timeout cannot establish success. Recheck the current head, approvals and required checks before merging.
 - A standing Goal or ongoing support ticket can stay open indefinitely. When a specific new Review, Decision, or checkpoint can unblock work, use a reviewed ticket activity trigger. Save the source ticket, the observable condition, who can provide it, and the evidence you will check. Use [the signed wait review](../../../docs/taskboard/INTERFACE-PARITY.md#review-a-wait) with `ticket_change` and have the independent reviewer check the exact proposal before committing it.
 - For example, wait for the standing Goal owner's next scheduled Review to record that both signed views cover the same interval. Include those results in the Review details. A completed Goal Review with only a headline leaves this trigger waiting.
 - The first eligible activity can return the waiting ticket to Ready for its current owner. Read the linked event and compare it with the saved condition. If the event lacks the required result, continue any useful independent work and use the signed wait review again for the remaining condition.

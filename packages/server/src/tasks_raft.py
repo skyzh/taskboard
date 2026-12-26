@@ -16,6 +16,11 @@ from tasks_recurring import state_note_hint
 
 _ACTION_PREFIX = "/api/v1/raft"
 ACTION_MANIFEST_PATH = "/.well-known/raft-agent-manifest.json"
+_REVIEW_RATIONALE = {
+    "review_needed": "Why this agent review needs a human decision.",
+    "recommendation": "Recommended decision.",
+    "delay_cost": "Effect of waiting for a decision.",
+}
 _TASK = {"id": "Task ID, such as T-1 or COURSE-1."}
 _PROJECT = {"project": "Optional Tasks project prefix, such as T or COURSE."}
 _PROJECT_ACCESS = {"project": "Project prefix.", "principal": "Exact verified board identity.",
@@ -638,7 +643,7 @@ _ACTIONS = {
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
         "tags": "Optional request tags encoded as a JSON array of strings.",
         "priority": f"{_ASK_PRIORITY} Omit to use the ticket's current priority.",
-        **_EVIDENCE, **_TEXT_OVERRIDE, **_ASK_OVERRIDE}),
+        **_REVIEW_RATIONALE, **_EVIDENCE, **_TEXT_OVERRIDE, **_ASK_OVERRIDE}),
     "escalate-wait-cycle": _Action("POST", "Ask the project owner to resolve an exact rejected wait cycle.", {
         **_TASK, "prerequisite_ticket": "Exact ticket proposed in the rejected wait.",
         "source_event": "Current ticket event from the rejected wait receipt.",
@@ -646,6 +651,7 @@ _ACTIONS = {
     "advance-task": _Action("POST", "Advance ordinary work in a project where you can write.", {
         **_TASK, "transition": "Task transition, such as start, update, wait, resume, or done.", "note": _NOTE,
     }, {
+        **_REVIEW_RATIONALE,
         "wake_member": "Exact signed Inbox offer reference for Start.",
         "on": "Exceptional named agent or legacy external label. Provide force and a reason. Ordinarily use blocked_by or a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
@@ -757,6 +763,8 @@ _ACTIONS = {
     "change-ownership": _Action("POST", "Reopen a ticket, reassign it with project write access, or clear its owner as project manager.", {
         **_TASK, "action": "Choose unassign, reassign, or reopen.", "reason": "Reason for the change.",
     }, {"owner": "New owner's stable ID for reassign or manager reassignment during reopen. Omit to keep the owner.",
+        "review_action": "For project T reassign, choose review, changes or approve.",
+        "expected_event": "Current event_id for a review handoff.",
         **OWNERSHIP_CONDITIONS, **_EVIDENCE, **_TRANSITION_OVERRIDE}),
     "close-task": _Action("POST", "Close unfinished work in a project where you can write.", {
         **_TASK, "reason": "Short reason for closing the task.",
