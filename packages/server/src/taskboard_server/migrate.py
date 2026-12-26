@@ -236,9 +236,9 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
         field_receipts.missing(connection, seed=True, exhaustive=explicit_upgrade)
     else:
         # Leave journal mode unchanged until locked validation diagnoses missing history.
-        if "project_owner_grants" not in tables:
-            return
         seed = "task_goals" not in tables and rollout_storage.standalone_cli(connection)
+        if "project_owner_grants" not in tables and not (seed and owner_grants.pre_registry_seed(connection, tables)):
+            return
         if not seed and not {"goal_idle_offers", "task_watches"} <= tables:
             # Keep the original journal and let the locked checks diagnose the
             # first missing prerequisite, including incomplete legacy seeds.
@@ -1207,7 +1207,9 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             if not has_index and apply and not explicit_upgrade:
                 require_merge_queue_index(connection)
         if prepare is not None and not new:
-            owner_grants.require_history(inspect(connection).get_table_names())
+            tables = inspect(connection).get_table_names()
+            if not (standalone and owner_grants.pre_registry_seed(connection, tables)):
+                owner_grants.require_history(tables)
         wake_width = goal_receipt_layout(connection, current, upgrade=apply,
                                          seed=new or (standalone and prepare is not None))
         ledger_indexes = missing_ledger_indexes(connection, allow_missing=apply)

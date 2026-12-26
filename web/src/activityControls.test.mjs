@@ -1023,7 +1023,7 @@ test('Reports keeps due decisions, FYIs and asks in server order with a scoped I
     ] } },
   }))
   assert.match(combined, /Needs you · 5.*Review the venue.*attention-request=13&amp;decision-scope=all.*Check the outline/)
-  assert.equal(combined.match(/<li>/g).length, 5)
+  assert.equal(combined.match(/<li\b/g).length, 5)
   assert.equal(html.split('Move the meeting').length, 2)
   assert.match(html, /Needs you · 4.*decision-scope=T&amp;decision-request=9.*Move the meeting.*Avery.*T-1.*Sent the agenda.*data-request-kind="fyi".*Blake.*T-2.*Confirm the venue/)
   assert.match(html, /#inbox\?project=T.*View all in Inbox/)
@@ -2566,14 +2566,16 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   }
   const compact = render('compact')
   assert.match(compact, /decision-scope=T&amp;decision-request=41.*Choose a format/)
-  assert.match(compact, /attention-request=3.*Goal review/)
+  assert.match(compact, /attention-request=3.*The revised export passed/)
   assert.match(compact, /inbox-event=56&amp;project=T/)
   assert.match(compact, /<a[^>]*class="acknowledgment-action"[^>]*><svg[^>]*class="lucide lucide-reply"[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>Answer<\/span><\/a>/)
   assert.equal((compact.match(/<span>Answer<\/span><\/a>/g) || []).length, 2)
   assert.equal((compact.match(/aria-label="Mark read"/g) || []).length, 2)
   assert.equal((compact.match(/class="acknowledgment-action" type="button" aria-label="Mark read"/g) || []).length, 2)
   assert.match(compact, /unified-inbox-title.*Choose a format.*unified-inbox-meta.*data-priority="high".*compact-work-excerpt.*Which format should we use\?/)
-  assert.match(compact, /compact-work-excerpt.*The revised export passed\./)
+  const summary = compact.match(/data-inbox-key="request:3".*?<\/li>/)[0]
+  assert.match(summary, /unified-inbox-title.*The revised export passed\..*unified-inbox-meta.*Mark read.*Defer/)
+  assert.doesNotMatch(summary, /compact-work-excerpt|ask-metadata|Answer/)
   assert.match(compact, /data-priority="low"/)
   assert.doesNotMatch(compact, /No open Inbox items|Next inbox item|data-priority="normal"/)
   const verbose = render('verbose')
@@ -2583,7 +2585,7 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   for (const markup of [compact, verbose]) {
     const fyiRow = markup.match(/data-inbox-key="request:3"[\s\S]*?<\/li>/)[0]
     const askRow = markup.match(/data-inbox-key="request:4"[\s\S]*?<\/li>/)[0]
-    assert.match(fyiRow, /class="request-kind"[\s\S]*?lucide-info[\s\S]*?<\/svg><\/span>FYI/)
+    assert.match(fyiRow, /class="request-kind"[\s\S]*?lucide-info[\s\S]*?<\/svg><\/span>(?:<span class="visually-hidden">)?FYI/)
     assert.match(fyiRow, /class="inline-profile unified-inbox-sender"[\s\S]*?src="\/avatars\/avery.png"[\s\S]*?Avery Lane/)
     assert.match(askRow, /class="request-kind"[\s\S]*?lucide-message-circle[\s\S]*?<\/svg><\/span>Ask/)
     assert.match(askRow, /class="inline-profile unified-inbox-sender"[\s\S]*?class="assignee-avatar initials"[^>]*>BH<\/span>[\s\S]*?Blair Hill/)
@@ -6365,7 +6367,9 @@ test('Needs you previews signed Questions and FYIs once, excluding Decisions and
   assert.doesNotMatch(render(false), /Which|FYI body|Decision body/)
   const enabled = render(true)
   assert.match(enabled, /needs-you-task">Which &lt;day&gt;\?.*needs-you-preview">Review <strong>copy<[/]strong>/)
-  assert.equal(enabled.match(/needs-you-preview/g).length, 2)
-  assert.match(enabled, /needs-you-preview">FYI body/)
+  assert.equal(enabled.match(/needs-you-preview/g).length, 1)
+  const fyi = enabled.match(/<li class="concise-request".*?<\/li>/)[0]
+  assert.match(fyi, /needs-you-task">FYI body.*visually-hidden">Same title.*data-request-kind="fyi"/)
+  assert.doesNotMatch(fyi, /ask-metadata|needs-you-preview/)
   assert.doesNotMatch(enabled, /Decision body|Additional details/)
 })

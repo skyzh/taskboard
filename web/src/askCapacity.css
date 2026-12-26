@@ -52,24 +52,29 @@
 
 .ask-urgency { min-inline-size: 0; }
 .request-kind:has(> .visually-hidden) > .inline-media { margin: 0; }
-.unified-inbox-meta:has(.ask-metadata) { align-items: center; font-size: .9375rem; }
-.compact-work-line:has(.ask-metadata):not(:has(.compact-work-excerpt)) {
+.concise-request {
+  --request-title-size: .875rem;
+  --request-meta-size: .8125rem;
+}
+.unified-inbox-meta:has(.ask-metadata) { align-items: center; }
+.concise-request .unified-inbox-meta { align-items: center; font-size: var(--request-meta-size); }
+.concise-request .compact-work-line {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: "title controls" "meta controls";
-  font-size: 1rem;
+  font-size: var(--request-title-size);
 }
-.compact-work-line:has(.ask-metadata) .unified-inbox-title > a {
+.concise-request .unified-inbox-title > a {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   white-space: normal;
 }
-.request-brief .needs-you-ask:has(.ask-metadata:is([data-priority="high"], [data-priority="critical"])) .needs-you-task,
+.request-brief .concise-request:has(.ask-metadata:is([data-priority="high"], [data-priority="critical"])) .needs-you-task,
 .compact-work-line:has(.ask-metadata:is([data-priority="high"], [data-priority="critical"])) .unified-inbox-title > a {
   -webkit-line-clamp: 3;
 }
 @media (max-width: 38rem) {
-  .compact-work-line:has(.ask-metadata):not(:has(.compact-work-excerpt)) {
+  .concise-request .compact-work-line {
     grid-template-areas: "title title" "meta meta" "controls controls";
   }
 }

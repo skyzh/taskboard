@@ -221,6 +221,10 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     key: 'request:11', kind: 'request', id: 11, type: 'fyi', state: 'open', at: watched.at,
     item: { id: 11, task_id: 6, task_key: 'T-6', task_title: 'Fictional FYI', sender: 'Avery', reason: 'Read the handoff.' },
   }
+  const ask = {
+    ...fyi, key: 'request:13', id: 13, type: 'question', effort: 'S', urgency_level: 3,
+    item: { ...fyi.item, id: 13, reason: 'Approve the handoff?', choices: ['Yes', 'Other'] },
+  }
   const decision = {
     key: 'decision:12', kind: 'decision', id: 12, type: 'question', state: 'open', at: watched.at,
     item: { id: 7, key: 'T-7', title: 'Fictional decision', actor: 'Avery', note: 'Choose a review window.' },
@@ -230,7 +234,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     return { color, fontSize }
   })
   for (const [response, text] of [
-    [{ json: { items: [watched, fyi, decision], next_cursor: null } }, 'A delayed Inbox update'],
+    [{ json: { items: [watched, fyi, ask, decision], next_cursor: null } }, 'A delayed Inbox update'],
     [emptyInbox, 'No open Inbox items.'],
     [{ status: 403, json: {} }, 'Unable to load your inbox.'],
     [{ status: 500, json: {} }, 'Unable to load your inbox.'],
@@ -248,7 +252,15 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       await loading.waitFor({ state: 'detached' })
       await checkStableControl(inboxControl, before)
       if (response.json?.items?.includes(fyi)) {
-        const rows = [watched, fyi, decision].map(item => inboxPanel.locator(`[data-inbox-key="${item.key}"]`))
+        const summary = inboxPanel.locator('[data-inbox-key="request:11"]')
+        const headline = summary.locator('.unified-inbox-title > a')
+        assert.match(await headline.innerText(), /Read the handoff/)
+        assert.equal(await summary.locator('.compact-work-excerpt, .ask-metadata').count(), 0)
+        const question = inboxPanel.locator('[data-inbox-key="request:13"]')
+        for (const selector of ['.unified-inbox-title > a', '.unified-inbox-sender-name']) {
+          assert.deepEqual(await mainText(summary.locator(selector)), await mainText(question.locator(selector)))
+        }
+        const rows = [watched, decision].map(item => inboxPanel.locator(`[data-inbox-key="${item.key}"]`))
         const compact = await Promise.all(rows.map(row => mainText(row.locator('.compact-work-excerpt'))))
         for (const [index, row] of rows.entries()) {
           const kind = await mainText(row.locator('.request-kind'))
@@ -257,6 +269,7 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
           assert.equal(compact[index].fontSize, sender.fontSize, 'Compact preview size should match its sender')
         }
         await inboxControl.click()
+        assert.equal((await mainText(headline)).color, (await mainText(summary.locator('.unified-inbox-message .prose').first())).color)
         const verbose = await Promise.all(rows.map(row => mainText(row.locator('.unified-inbox-message .prose').first())))
         assert.deepEqual(compact.map(text => text.color), verbose.map(text => text.color),
           'All Compact previews should use the Verbose message foreground')

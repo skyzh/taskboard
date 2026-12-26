@@ -12,6 +12,10 @@ const kinds = {
   watched: [Eye, 'Watched'],
 }
 
+export function usesRequestSummary(kind, row) {
+  return kind === 'fyi' || (kind === 'ask' && Boolean(row.effort || row.urgency_level))
+}
+
 export default function RequestKind({ kind, hasChoices, iconOnly }) {
   const displayKind = kind === 'ask' && hasChoices ? 'question' : kind
   const [Icon, label] = kinds[displayKind] || kinds.request
