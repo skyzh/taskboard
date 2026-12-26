@@ -380,7 +380,7 @@ _ACTIONS = {
         **_TASK, "event": "Exact ticket event number shown in the stalled cue.",
     }),
     "set-cue-pause": _Action("POST", "Pause or clear one owned Taskboard watcher cue.", {
-        **_TASK, "kind": "Choose goal or stalled.",
+        **_TASK, "kind": "Choose explore to pause discretionary Goal work, goal for automatic Goal notices, or stalled.",
     }, {"until": "Future UTC time with whole seconds.",
         "minutes": "Positive duration in minutes, instead of until. Omit both expiry fields to clear.",
         "reason": "Required when setting a pause."}),
@@ -698,13 +698,14 @@ _ACTIONS = {
         "wait": "JSON proposed wait with a note, concrete trigger, and exactly one target: blocked_by, external_actor, ticket_change, github, github_release or source_watch. "
                 "For source_watch use the url and generation from link-reference. "
                 "For github_release specify source_id, repo, target (PR number or main SHA), and condition (eligible or deployed). "
-                "For ticket_change use ticket and condition. For github use the linked pull request URL and event (merged, next-event or ci-result). "
+                "For ticket_change use ticket and condition, optionally event review-or-comment. For github use the linked pull request URL and event (merged, next-event or ci-result). "
                 "For ci-result include head_sha and required_checks in github and recheck_at in wait.",
     }, {**_EVIDENCE, **_TRANSITION_OVERRIDE,
         "force": "Use true to propose an override for a Done wait, subject to the same independent review."}),
     "wait-verification": _Action("GET", "Read an authorized exact proposed wait and its independent verdict.", {
         **_TASK,
-    }, {"attempt_id": "Exact attempt ID, or omit for the current attempt."}),
+    }, {"attempt_id": "Exact attempt ID, or omit for the current attempt.",
+        "reviewers": "Use true instead of attempt_id to list eligible agents before proposing a wait."}),
     "record-wait-verdict": _Action("POST", "Record the designated independent reviewer’s exact wait verdict.", {
         **_TASK, "attempt_id": "Current attempt ID.", "verdict": "pass, narrow-trigger, or actionable-path.",
         "note": _NOTE,

@@ -338,7 +338,11 @@ class TicketWatchModesTest(fixture.BackendTestCase):
                 "ticket": ticket, "advance_mode": "with_review",
                 "review": {"local_time": "19:30", "time_zone": "UTC"},
             })
-        review_start, combined = complete("review", "2030-04-01T19:30:00Z", combined=True)
+        # Editing the clock cannot repeat the daily Review completed at 18:30.
+        with closing(board.connect()) as db, write(db):
+            same_day = "2030-04-01T19:30:00Z"
+            self.assertFalse(record_due(db, same_day, recorded_at=same_day, project="LAB"))
+        review_start, combined = complete("review", "2030-04-02T19:30:00Z", combined=True)
         with closing(board.connect()) as db, write(db):
             db.execute("INSERT INTO extension_notifications (event_id, recipient) VALUES (?, ?)", (combined, watcher_id))
         delivered = {ordinary, advance_start, advance, review_start, combined}

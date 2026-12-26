@@ -11,7 +11,7 @@ const scopes = [
 const counts = new Intl.NumberFormat('en-US')
 const durations = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 const carriers = { raft_app: 'Raft App', raft_reminder: 'Raft reminder', local_command: 'Local command', external: 'External carrier' }
-const cueKinds = { ready: 'Ready', in_progress: 'Stalled work', goal_review: 'Goal review', goal_explore: 'Goal exploration' }
+const cueKinds = { ready: 'Ready', in_progress: 'Stalled work', goal_review: 'Goal review', goal_advance: 'Scheduled Advance', goal_explore: 'Goal exploration' }
 const stages = [
   ['eligible_to_acceptance', 'Eligible to accepted'],
   ['acceptance_to_pickup', 'Accepted to signed pickup'],

@@ -148,6 +148,8 @@ def offer_stalled_work(board, actor, *, exclude_events=(), paused=(), acknowledg
                 task["event_id"] == acknowledged_event or task["event_id"] in exclude_events):
             continue
         goal = detail.get("goal")
+        if goal and goal.get("keep_exploring") and detail.get("routine_explore_paused"):
+            continue
         if goal_project and task["key"].startswith(f"{goal_project}-") and goal and goal.get("keep_exploring"):
             continue
         if any(run["execution_state"] == "running" for run in detail["workers"]):
@@ -565,7 +567,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
                 pauses = board.invoke("my-cue-pauses")
                 acknowledged = pauses.get("acknowledged_stalled")
                 # An in-progress goal also qualifies for automatic stalled recovery.
-                paused = {item["ticket"] for item in pauses["items"]}
+                paused = {item["ticket"] for item in pauses["items"] if item.get("kind") != "explore"}
             if long_idle and (offer := worker_offer("running", paused)):
                 return offer
             now = monotonic()

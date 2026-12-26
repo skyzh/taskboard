@@ -920,7 +920,7 @@ export function TaskDetail({ id, revision, session, onChanged,
               <p>Resume at the next {record.goal.resume_review_time} {record.goal.resume_review_time_zone || 'Pacific'} goal review.</p>
             )}
             {record.routine_explore_paused && state !== 'done' && state !== 'closed' &&
-              <p className="section-message">Routine Explore is paused for project {task.key.split('-')[0]}.</p>}
+              <p className="section-message">Routine Explore is paused.</p>}
             {record.goal_review_prompt && <>
               <h3>Goal review</h3>
               <Markdown text={record.goal_review_prompt.prompt} />

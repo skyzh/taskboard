@@ -24,17 +24,37 @@ def register(db, source, task, wait_event):
     """, (f"{PREFIX}{source}:{task}", json.dumps(wait_event)))
 
 
+def review_or_comment(db, source_id, action, context):
+    if "manual_review_result" in context or "stamp_verdict" in context:
+        return True
+    if action != "log":
+        return False
+    if context.keys() <= {"transition_override", "activity_details"}:
+        return True
+    if run := context.get("worker_report_id"):
+        return db.execute(
+            "SELECT 1 FROM worker_runs WHERE id = ? AND task_id = ? AND role = 'review'", (run, source_id),
+        ).fetchone() is not None
+    goal = context.get("goal_run", {})
+    return (context.get("wait_review") == "verdict" or context.get("done_verification") == "verdict"
+            or str(context.get("goal_occurrence", "")).startswith("review:")
+            or (goal.get("action") == "review" and goal.get("stage") == "complete"))
+
+
 def release(db, source_id, event_id, at, action, actor, context, board_url):
     if "ticket_feedback" in context:
-        return
-    # A plain headline may carry an empty details field. It is still a reviewer note.
-    if action == "log" and context.keys() - {"transition_override", "activity_details"} and not (
-        context.get("activity_details") or context.get("audit", {}).get("action") == "checklist-complete"
-    ):
         return
     first = f"{PREFIX}{source_id}:"
     rows = db.execute("SELECT key, value FROM board_settings WHERE key LIKE ?", (first + "%",)).fetchall()
     if not rows:
+        return
+
+    # Preserve the original trigger for existing waits. A verdict is a structured
+    # log distinct from the ordinary Activity notes accepted by both triggers.
+    ordinary = (action != "log" or context.keys() <= {"transition_override", "activity_details"}
+                or context.get("activity_details") or context.get("audit", {}).get("action") == "checklist-complete")
+    reviewed = review_or_comment(db, source_id, action, context)
+    if not (ordinary or reviewed):
         return
 
     import tasks_core as ledger
@@ -54,6 +74,12 @@ def release(db, source_id, event_id, at, action, actor, context, board_url):
         if (task is None or task["state"] != "waiting" or task["event_id"] != json.loads(row["value"])
                 or wait.get("source_id") != source_id):
             db.execute("DELETE FROM board_settings WHERE key = ?", (row["key"],))
+            continue
+        if wait.get("event") == "review-or-comment":
+            # The Stamp watcher records the observation on behalf of the reviewer.
+            if not reviewed or context.get("stamp_verdict", {}).get("reviewer") == task["dri"]:
+                continue
+        elif not ordinary:
             continue
         project = projects.row_project(task)
         if (not task["dri"] or task["dri"] == actor or source_project != wait["project"]

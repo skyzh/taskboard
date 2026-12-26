@@ -5,7 +5,7 @@ from base64 import b64decode
 from binascii import Error as Base64Error
 from contextlib import ExitStack, closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
-from functools import cache, partial
+from functools import partial
 import gzip
 from hashlib import sha256
 from html import escape
@@ -83,6 +83,7 @@ import tasks_oidc_members as oidc_members
 import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_provider_collection as provider_collection
+import tasks_references as references
 import tasks_ring1 as ring1
 import tasks_peer_asks as peer_asks
 import tasks_postboards as postboards
@@ -1528,8 +1529,8 @@ def create_app(
 
         number = task_number(data["id"])
         kind = text(data, "kind", maximum=8)
-        if kind not in {"goal", "stalled"}:
-            raise RequestError("Choose goal or stalled.")
+        if kind not in {"goal", "stalled", "explore"}:
+            raise RequestError("Choose explore, goal or stalled.")
         until, minutes = data.get("until"), data.get("minutes")
         reason = text(data, "reason", optional=True)
         setting = until is not None or minutes is not None
@@ -1553,7 +1554,7 @@ def create_app(
             if setting:
                 if until <= now:
                     raise RequestError("Choose a future expiry.")
-                if kind == "goal" and (task["state"] == "done" or not ledger.task_goal_kind(connection, number)):
+                if kind in {"goal", "explore"} and (task["state"] == "done" or not ledger.task_goal_kind(connection, number)):
                     raise RequestError("Choose an active goal you own.")
                 if kind == "stalled":
                     if task["state"] != "in_progress":
@@ -2297,7 +2298,9 @@ def create_app(
                         "recipient_name": person["name"] or person["username"] or recipient, "reason": linked["reason"],
                     }
         if result["goal"] and not local_readonly:
-            result["routine_explore_paused"] = workflow_settings.routine_explore_paused(db(), project)
+            result["routine_explore_paused"] = goals.exploration_pauses(
+                db(), task["dri"], ledger.timestamp(),
+            )(project, number)
         if owns and result["goal"] and task["state"] not in ("done", "closed"):
             result["goal_review_prompt"] = agent_guidance.project_prompt(db(), project, tasks_guidance.GOAL_REVIEW)
             with nullcontext(db()) if db().in_transaction else tasks_storage.read(db()) as connection:
@@ -2452,8 +2455,8 @@ def create_app(
                     completion = ledger.checklist_completion_event(connection, blocker_id, step)
                     if completion is None:
                         raise RequestError("The linked checklist step has no verified completion.", 409)
-                elif blocker["display_state"] != "done":
-                    raise RequestError("The linked ticket is not Done.", 409)
+                elif blocker["state"] != "done":
+                    raise RequestError("The linked ticket is neither Done nor Closed.", 409)
                 if blocker_event is not None:
                     resolution = query(connection).linked_wait_resolution(number, project, wait_event)
                     if not resolution or blocker_event != resolution["blocker_event"]:
@@ -2462,7 +2465,8 @@ def create_app(
                 anchor = blocker_id if projects.row_project(blocker) == projects.DEFAULT else target
                 source = completion if step else blocker_event
                 reference = f"event-{source}-log" if source is not None else f"task-{anchor}"
-                links = [("Completed blocker", f"{base}/#{reference}"), *links]
+                label = "Closed blocker" if not step and blocker["display_state"] == "closed" else "Completed blocker"
+                links = [(label, f"{base}/#{reference}"), *links]
             else:
                 if blocker_event is not None:
                     raise RequestError("Use a linked completion event only for a ticket blocker.")
@@ -2674,6 +2678,30 @@ def create_app(
         args.after_decision_ask = after_save
         return retry
 
+    def external_wait_ticket(connection, task, note, *, reason="", reviewer=None):
+        # Count before lookup. A second reference must not be silently dropped
+        # because it is missing, restricted, or already finished.
+        keys = set(references.ticket_keys(f"{note}\n{reason}", urlsplit(base)))
+        if len(keys) != 1:
+            return None
+        prefix, number = keys.pop()
+        source = projects.row_project(task)
+        if not 0 < number <= projects.MAX_ID or not ring1.visible(connection, prefix, actor_key()):
+            return None
+        try:
+            target = query(connection).visible_dependency_ticket(projects.resolve(connection, f"{prefix}-{number}"))
+        except LookupError:
+            return None
+        if target is None or target["id"] == task["id"] or target["state"] == "done":
+            return None
+        project = projects.row_project(target)
+        if (ring1.crosses_private_boundary(connection, source, project)
+                or projects.archived_at(connection, project) is not None
+                or (source != project and (g.get("local_dri") or g.get("external_agent")))
+                or any(not ring1.visible(connection, project, key) for key in (task["dri"], reviewer) if key)):
+            return None
+        return projects.row_reference(target)
+
     def mutate(command, actor, data, *, guard=None, peer_content_action=None, **fields):
         args = Namespace(command=command, by=actor["ledger_key"], force_text=force_text(data),
                          resource_roster=project_roster, **fields)
@@ -2826,6 +2854,12 @@ def create_app(
                 or command == "link-source" and getattr(args, "kind", None) == "github"
             ):
                 raise RequestError("Use in-board reviews and notes for Ring 1 work.", 409)
+            if command == "wait" and fields.get("recheck_at") and args.on and not args.automation:
+                source = ledger.get_work_task(connection, args.id)
+                if target := external_wait_ticket(connection, source, args.note, reason=args.force_reason):
+                    if ledger.defer_time(args.recheck_at)["defer_until"] <= ledger.timestamp():
+                        raise RequestError("Choose a future time to recheck the forced wait.", 409)
+                    args.blocked_by, args.on, args.recheck_at = target, None, None
             for name in ("blocked_by", "prerequisite_ticket", "related"):
                 if reference := getattr(args, name, None):
                     require_same_ring(connection, project, reference_project(connection, reference))
@@ -2878,14 +2912,14 @@ def create_app(
             return project
 
         args.authorize = authorize
-        if command == "wait" and fields.get("blocked_by") and not fields.get("recheck_at"):
+        if command == "wait":
             def check_blocker(connection, task, blocker, step):
                 project = projects.row_project(task)
                 supplied = bool({"blocker_event", "blocked_action"} & data.keys())
                 required = (actor["kind"] == "agent"
                             and workflow_settings.effective(connection, project)["wait_evidence_required"])
                 if not supplied and not required:
-                    return {}
+                    return {"wait_override_reason": args.force_reason} if fields.get("recheck_at") else {}
                 if projects.archived_at(connection, projects.row_project(blocker)) is not None:
                     raise RequestError("Choose a dependency in an active project.", 409)
                 if blocker["display_state"] in ("done", "closed") or (step and (step["checked"] or step["outcome"])):
@@ -4931,7 +4965,9 @@ def create_app(
                 backing_task = ledger.get_task(connection, goal["legacy_task_id"])
                 if projects.row_project(backing_task) == goal["project"]:
                     result["feedback"] = feedback_detail(connection, backing_task, g.get("actor"))
-            result["routine_explore_paused"] = workflow_settings.routine_explore_paused(connection, goal["project"])
+            result["routine_explore_paused"] = goals.exploration_pauses(
+                connection, goal["owner"], now,
+            )(goal["project"], goal["legacy_task_id"])
             include_goal_work_setup(connection, goal, principal, result)
             if (principal is not None or portal_reader) and not local_readonly:
                 backing = goal["legacy_task_id"]
@@ -8220,8 +8256,8 @@ def create_app(
                                if item["key"] == occurrence_key and item["ticket"] == ticket), None)
             if occurrence is None:
                 if (occurrence_key.startswith(f"explore:{ticket}:")
-                        and workflow_settings.routine_explore_paused(connection, project)):
-                    raise RequestError(f"Routine Explore is paused for {project} until a project manager resumes it.", 409)
+                        and goals.exploration_pauses(connection, key, now)(project, number)):
+                    raise RequestError(f"Routine Explore is paused for {ticket}.", 409)
                 raise RequestError("This goal occurrence is no longer eligible.", 409)
             for _, url in links:
                 if related := internal_link_project(connection, url):
@@ -10268,6 +10304,51 @@ def create_app(
             return project_admin.manager(actor, project_admin_subject)
         return actor_key() is not None and manages_project_admin_permissions(actor)
 
+    @app.route("/api/v1/projects/<project>/agent-consent", methods=("GET", "PATCH"))
+    def project_agent_consent(project):
+        writing = request.method == "PATCH"
+        current_actor("agent", write=writing, required=True)
+        principal = actor_key()
+        if not principal or g.get("personal_agent_api") or g.get("local_dri"):
+            raise RequestError("Sign in as the agent answering for itself.", 403)
+        fields = {"assignments", "project_defaults", "manager"}
+        changes = json_body(fields) if writing else {}
+        if writing and not changes:
+            raise RequestError("Provide at least one answer.")
+        for field in changes.keys() - {"manager"}:
+            if not isinstance(changes[field], bool):
+                raise RequestError(f"Send {field} as true or false.")
+        with (tasks_storage.write if writing else tasks_storage.read)(db()) as connection:
+            project = project_filter({"project": project})
+            directory = reporting_directory(connection, project)
+            if principal not in directory:
+                raise NotFound()
+            manager = reporting_state(connection)[0].get(principal)
+            if manager not in directory or directory[manager]["kind"] != "human":
+                manager = None
+            if "manager" in changes and changes["manager"] is not False:
+                if not manager or changes["manager"] != manager:
+                    raise RequestError("Choose the current visible manager or send false.", 409)
+            key = f"agent-consent:{project}:{principal}"
+            row = connection.execute("SELECT value FROM board_settings WHERE key = ?", (key,)).fetchone()
+            answers = json.loads(row[0]) if row else dict.fromkeys(fields)
+            if writing:
+                require_active_project(connection, project)
+                if any(answers[field] != value for field, value in changes.items()):
+                    answers.update(changes)
+                    connection.execute(
+                        """INSERT INTO board_settings (key, value) VALUES (?, ?)
+                           ON CONFLICT (key) DO UPDATE SET value = excluded.value""",
+                        (key, json.dumps(answers, sort_keys=True)),
+                    )
+                    ledger.bump_revision(connection)
+                    audit.record(connection, scope="private", actor=principal, operation="agent-consent",
+                                 record_type="project", record_id=project, at=ledger.timestamp())
+            # Never return an old approval as an answer for a different or hidden manager.
+            if answers["manager"] and answers["manager"] != manager:
+                answers["manager"] = None
+            return {"project": project, "agent": principal, "current_manager": manager, "answers": answers}
+
     @app.get("/api/v1/reporting-lines")
     def reporting_lines():
         actor = current_actor(required=not portal_reader and not local_readonly)
@@ -10623,11 +10704,15 @@ def create_app(
                 wait["github"].update(head_sha=head, required_checks=github["required_checks"])
         if "ticket_change" in value:
             change = value["ticket_change"]
-            if not isinstance(change, dict) or change.keys() != {"ticket", "condition"}:
+            if not isinstance(change, dict) or change.keys() not in ({"ticket", "condition"}, {"ticket", "condition", "event"}):
                 raise RequestError("Provide the watched ticket and the condition to review when it changes.")
             wait["ticket_change"] = {
                 "ticket": text(change, "ticket", maximum=32), "condition": text(change, "condition", maximum=1000),
             }
+            if "event" in change:
+                if change["event"] != "review-or-comment":
+                    raise RequestError("Use review-or-comment for the ticket event, or omit event for any change.")
+                wait["ticket_change"]["event"] = change["event"]
         wait["note"] = writing_text({**value, "force_text": force_text(data)}, "note")
         trigger = value.get("trigger")
         trigger_fields = ("event", "actor", "evidence", "work_now")
@@ -10711,6 +10796,20 @@ def create_app(
             task = ledger.get_work_task(connection, number)
             project = require_visible_task(connection, number)
             owner = task["dri"] == key
+            if name == "wait-verification" and "reviewers" in data:
+                if not owner:
+                    raise RequestError("Only the current owner can select a wait reviewer.", 403)
+                if data["reviewers"] != "true" or "attempt_id" in data:
+                    raise RequestError("Use reviewers=true without an attempt ID.")
+                scope, params = assignee_scope(connection, project)
+                candidates = connection.execute(f"""
+                    SELECT ledger_key, name FROM board_principals
+                    WHERE kind = 'agent' AND server_id = ? AND ledger_key <> ?{scope}
+                    ORDER BY name, ledger_key
+                """, (actor["server_id"], key, *params))
+                return {"reviewers": [{"id": row["ledger_key"], "name": row["name"]} for row in candidates
+                                      if row["ledger_key"].startswith("raft:agent:")],
+                        "next_step": "Choose an independent reviewer by ID. Proposals also check access to linked tickets."}
             if name == "confirm-external-wait":
                 if not owner:
                     raise RequestError("Only the current owner can confirm this external wait.", 403)
@@ -10732,7 +10831,10 @@ def create_app(
                 reviewer = text(data, "reviewer", maximum=160)
                 wait, links = proposed_wait(data), one_link(data)
                 wait_review_scope(connection, actor, task, reviewer, wait, links)
-                attempt_id = wait_verifier.propose(connection, task, key, attempt_key, reviewer, wait, links)
+                inferred = (external_wait_ticket(connection, task, wait["note"], reviewer=reviewer)
+                            if "external_actor" in wait else None)
+                attempt_id = wait_verifier.propose(connection, task, key, attempt_key, reviewer, wait, links,
+                                                   inferred_blocker=inferred)
                 return {"receipt": f"{projects.row_reference(task)} · Wait review requested",
                         "attempt_id": attempt_id, "reviewer": reviewer}
             field = "wait_attempt_id" if name == "commit-wait" else "attempt_id"
@@ -10750,8 +10852,17 @@ def create_app(
                 raise RequestError("Only the designated independent reviewer can record a wait verdict.", 403)
             wait_review_scope(connection, actor, task, reviewer, saved["wait"], saved["links"])
             if name == "wait-verification":
-                return {"attempt_id": attempt_id, "attempt": saved, "verdict": wait_verifier.verdict(connection, attempt_id),
-                        "committed": wait_verifier.committed(connection, attempt_id)}
+                result = wait_verifier.verdict(connection, attempt_id)
+                committed = wait_verifier.committed(connection, attempt_id)
+                response = {"attempt_id": attempt_id, "attempt": saved, "verdict": result, "committed": committed}
+                if owner and result and not committed:
+                    try:
+                        wait_verifier.require_current(connection, task, attempt_id, saved)
+                    except ValueError as error:
+                        response["next_step"] = str(error)
+                    else:
+                        response["next_step"] = wait_verifier.verdict_guidance(result, attempt_id)
+                return response
             if name == "commit-wait":
                 if writing_text(data, "note") != saved["wait"]["note"]:
                     raise RequestError("This wait note differs from the reviewed proposal. Propose a new wait.", 409)
@@ -11114,20 +11225,20 @@ def create_app(
         project = project_filter(data)
         with tasks_storage.write(db()) as connection:
             require_active_project(connection, project)
-            explore_paused = cache(partial(workflow_settings.routine_explore_paused, connection))
+            now = ledger.timestamp()
+            explore_paused = goals.exploration_pauses(connection, owner, now)
             try:
                 offer = goal_offers.read_offer(connection, owner, handoff_id)
             except ValueError as error:
                 raise RequestError(str(error), 409) from error
             if offer:
                 require_visible_project(connection, offer["project"])
-                if explore_paused(offer["project"]):
+                if explore_paused(offer["project"], projects.resolve(connection, offer["task"])):
                     raise RequestError(
-                        f"Routine Explore is paused for {offer['project']} until a project manager resumes it.", 409,
+                        f"Routine Explore is paused for {offer['project']} on {offer['task']}.", 409,
                     )
                 return {"offer": offer, **offered_goal_prompt(connection, None, [offer]),
                         "receipt": "Idle goal offer already recorded."}
-            now = ledger.timestamp()
             wake_at = now if data.get("for_wake") == "true" else None
             busy, ordinary = goal_queue_state(connection, owner, None, pacific_day(now), wake_at=wake_at)
             if ordinary:
@@ -11140,7 +11251,7 @@ def create_app(
                          and (goal_cadence.continues_standing(row) or (not busy and row["state"] == "parked"))
                          and row["id"] not in paused
                          and ring1.visible(connection, row["project_prefix"], actor_key())
-                         and not explore_paused(row["project_prefix"])
+                         and not explore_paused(row["project_prefix"], row["id"])
                          and goals.exploration_available(connection, row, pacific)), None)
             if goal is None:
                 return {"offer": None, "receipt": "No standing goal is available."}
@@ -11254,8 +11365,11 @@ def create_app(
         advance = ("Advance the Goal as part of this Review and record that work in the same outcome. "
                    if run.get("includes_advance") else "")
         progress = f"{run['review_progress']['message']} " if run.get("review_progress") else ""
+        command = f"./tasks --shared {action} --ticket {run['ticket']} {run['key']}"
+        if run.get("started_at"):
+            command += ' "OUTCOME"'
         instructions = [f"Use the signed {action} action with ticket {run['ticket']} and run {run['key']}. "
-                        f"{progress}{advance}{assessment}Record the outcome and recheck Inbox."]
+                        f"For this scheduled run, use `{command}`. {progress}{advance}{assessment}Record the outcome and recheck Inbox."]
         for field, label in (("goal_advance_prompt", "Goal Advance"), ("goal_review_prompt", "Goal Review")):
             if prompt := run.get(field):
                 instructions.append(f"{label}\n{prompt['prompt']}")

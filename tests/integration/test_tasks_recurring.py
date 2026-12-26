@@ -1009,6 +1009,13 @@ class RecurringFixtureTest(unittest.TestCase):
             self.assertEqual(parked["recurrence"], before["recurrence"])
             self.assertEqual(activity()["recurrence_runs"], history)
             self.assertEqual(activity()["items"][0]["note"], note)
+            fixture.action(owner, "advance-task", {
+                "id": ticket, "transition": "update", "note": "Adjust estimate only.", "eta": EIGHT,
+            })
+            updated = read()
+            self.assertEqual(updated["task"], {**parked["task"], "eta": EIGHT})
+            self.assertEqual(updated["recurrence"], before["recurrence"])
+            self.assertEqual(activity()["recurrence_runs"], history)
             code, output, errors = fixture.shared_cli(owner, "show", ticket)
             self.assertEqual((code, errors), (0, ""))
             self.assertIn(note, output)

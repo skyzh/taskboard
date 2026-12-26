@@ -5,6 +5,7 @@ import json
 from unittest import TestCase
 from unittest.mock import patch
 
+import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
 import tasks_projects as projects
 import tasks_storage as storage
@@ -48,6 +49,107 @@ class CanonicalGoalActionsTest(TestCase):
     def assert_reference_required(self, owner, action, fields, canonical, legacy):
         self.fixture.action(owner, action, fields, status=400)
         self.fixture.action(owner, action, {**fields, **canonical, **legacy}, status=400)
+
+    def tick(self, instant):
+        with closing(self.connect()) as db, storage.write(db):
+            return outcomes.record_due(db, instant, recorded_at=instant, project="T")
+
+    def test_edit_daily_review_consumes_its_saved_local_date(self):
+        owner, _, _, ticket, _ = self.seed_goal()
+        action = self.fixture.action
+        # Tokyo April 3 spans two UTC dates. Editing the time must not issue two Reviews.
+        clock = {"ticket": ticket, "action": "review", "cadence": "daily", "state": "active",
+                 "time_zone": "Asia/Tokyo", "local_time": "00:10"}
+        with patch("tasks_core.timestamp", return_value="2030-04-02T15:01:00Z"):
+            saved = action(owner, "save-goal-schedule", clock)
+        first = "2030-04-02T15:10:00Z"
+        issued, = self.tick(first)
+        key = issued["key"]
+        with patch("tasks_core.timestamp", return_value=first):
+            self.assertIn(f"./tasks --shared start-goal-run --ticket {ticket} {key}", action(owner, "my-next")["next_step"])
+            self.cli(owner, "start-goal-run", "--ticket", ticket, key)
+            self.assertIn(f"./tasks --shared complete-goal-run --ticket {ticket} {key}", action(owner, "my-next")["next_step"])
+            completed = self.cli(owner, "complete-goal-run", "--ticket", ticket, key, "Verified totals.",
+                                 "--assessment", "on_track", "Totals match.", "Check the next sample.")
+        next_due = "2030-04-04T01:15:00Z"
+        with patch("tasks_core.timestamp", return_value="2030-04-03T00:00:00Z"):
+            edit = {**clock, "schedule_id": saved["schedule_id"], "local_time": "10:15"}
+            changed = action(owner, "save-goal-schedule", edit)
+            self.assertEqual(changed["schedule"]["next_at"], next_due)
+            self.assertFalse(action(owner, "save-goal-schedule", edit)["changed"])
+            action(owner, "ticket-recurrence", {"id": ticket, "change": "move", "schedule_id": saved["schedule_id"],
+                                                "next_at": "2030-04-03T03:00:00Z"}, status=409)
+            goal = action(owner, "goal-outcome", query_string={"ticket": ticket})
+            self.assertEqual(goal["work_setup"]["review"], {"time_zone": "Asia/Tokyo", "local_time": "10:15"})
+            self.assertEqual([(r["key"], r["completed_event_id"]) for r in goal["runs"]],
+                             [(key, completed["event_id"])])
+        self.assertFalse(self.tick("2030-04-03T01:15:00Z"))
+        following, = self.tick(next_due)
+        self.assertTrue(following["key"].endswith(next_due))
+        self.assertFalse(self.tick(next_due))
+
+    def test_move_daily_review_before_fold_consumes_local_day(self):
+        owner, _, _, ticket, _ = self.seed_goal()
+        saved = self.fixture.action(owner, "save-goal-schedule", {
+            "ticket": ticket, "action": "review", "state": "active", "cadence": "daily",
+            "local_time": "01:30", "time_zone": "America/New_York",
+        })
+        target = "2030-11-03T05:00:00Z"
+        following = "2030-11-04T06:30:00Z"
+        moved = self.fixture.action(owner, "ticket-recurrence", {
+            "id": ticket, "change": "move", "schedule_id": saved["schedule_id"], "next_at": target,
+        })
+        self.assertEqual(moved["following_at"], following)
+        self.assertEqual(len(self.tick(target)), 1)
+        with patch("tasks_core.timestamp", return_value=target):
+            schedule, = self.fixture.action(owner, "goal-outcome", query_string={"ticket": ticket})["schedules"]
+            self.assertEqual(schedule["next_at"], following)
+        for hour in ("05", "06"):
+            self.assertFalse(self.tick(f"2030-11-03T{hour}:30:00Z"))
+        self.assertEqual(len(self.tick(following)), 1)
+
+    def test_goal_wait_recheck_is_independent_of_review(self):
+        owner, peer, _, ticket, _ = self.seed_goal()
+        action = self.fixture.action
+        other = action(peer, "save-goal", {"kind": "standing", "summary": "Check another sample."})["ticket"]
+        action(owner, "save-goal-schedule", {"ticket": ticket, "action": "review", "state": "active",
+                                             "cadence": "daily", "time_zone": "UTC", "local_time": "17:15"})
+        first = "2030-04-01T17:15:00Z"
+        issued, = self.tick(first)
+        clock = patch("tasks_core.timestamp", return_value=first)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.cli(owner, "start-goal-run", "--ticket", ticket, issued["key"])
+        completed = self.cli(owner, "complete-goal-run", "--ticket", ticket, issued["key"], "Verified totals.",
+                             "--assessment", "on_track", "Totals match.", "Confirm delivery.")
+        inputs = [(owner, ticket), (peer, other)]
+        for actor, ref in inputs:
+            action(actor, "advance-task", {"id": ref, "transition": "start", "note": "Check the sample."})
+            action(actor, "advance-task", {
+                "id": ref, "transition": "wait", "note": "Confirm the delivery.", "on": "Vendor support",
+                "force": True, "force_reason": "The vendor has no ticket.", "recheck_at": DUE,
+            })
+
+        def reviews():
+            goals = [action(actor, "goal-outcome", query_string={"ticket": ref}) for actor, ref in inputs]
+            return [(goal["schedules"], goal["runs"]) for goal in goals]
+
+        before = reviews()
+        self.assertEqual(before[0][0][0]["next_at"], "2030-04-02T17:15:00Z")
+        self.assertEqual(before[0][1][0]["completed_event_id"], completed["event_id"])
+        self.assertEqual(before[1], ([], []))
+        with closing(self.connect()) as db, storage.write(db):
+            self.assertFalse(ledger.release_due_deferrals(db, "2030-04-01T17:59:59Z"))
+            self.assertEqual(ledger.release_due_deferrals(db, DUE), [ticket, other])
+            self.assertFalse(ledger.release_due_deferrals(db, DUE))
+        with patch("tasks_core.timestamp", return_value=DUE):
+            self.assertEqual(reviews(), before)
+            for actor, ref in inputs:
+                task = action(actor, "task", query_string={"id": ref})["task"]
+                self.assertEqual(task["state"], "ready")
+                self.assertTrue(task["context"]["wait_recheck"])
+                work = action(actor, "my-next")["work"]
+                self.assertEqual((work["key"], work["kind"]), (ref, "ready"))
 
     def test_move_typed_run_preserves_anchor_stop_history_and_single_issue(self):
         owner, peer, _, ticket, _ = self.seed_goal()

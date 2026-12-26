@@ -6,7 +6,7 @@ from collections import deque
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
-from functools import cache, partial
+from functools import partial
 from heapq import nsmallest
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -563,7 +563,8 @@ def ticket_wait_trigger(context):
     if context.get("peer_ask_ticket") or context.get("wait_kind") in ("automation", "external", "resource"):
         return None
     if change := context.get("ticket_change_wait"):
-        return {"kind": "ticket_activity", "condition": change["condition"]}
+        return {"kind": "ticket_activity", "condition": change["condition"],
+                **({"event": change["event"]} if "event" in change else {})}
     if step := context.get("blocked_by_step"):
         return {"kind": "checklist", "step": step}
     if context.get("blocked_by"):
@@ -1773,7 +1774,7 @@ class BoardQueries:
             if state == "in_progress":
                 terms.extend((
                     "events.waiting_on IS NULL",
-                    f"NOT {self.paused_exploration_sql('tasks')}",
+                    f"NOT {self.paused_exploration_sql('tasks', dri, wake_at, args)}",
                     f"""NOT EXISTS (SELECT 1 FROM peer_asks
                         JOIN worker_runs ON worker_runs.id = peer_asks.review_run_id
                         WHERE peer_asks.task_id = tasks.id AND ({RUNNING}))""",
@@ -5736,6 +5737,7 @@ class BoardQueries:
     def virtual_ticket_cues(self, owner, *, project, now, limit, waiting_only=False):
         """Derive the signed recovery order from current work and its bound results."""
         visible, bindings = self.current_visible_tasks()
+        pause_args = []
         priority = ledger.PRIORITY_ORDER_SQL.replace("tasks.priority", "owned.priority")
         rows = self.db.execute(
             f"""WITH current AS NOT MATERIALIZED ({visible}),
@@ -5754,7 +5756,7 @@ class BoardQueries:
                     SELECT owned.*, CASE
                         WHEN owned.state = 'in_progress'
                          AND owned.waiting_on IS NULL
-                         AND NOT {self.paused_exploration_sql('owned')}
+                         AND NOT {self.paused_exploration_sql('owned', owner, now, pause_args)}
                          AND NOT EXISTS (
                              SELECT 1 FROM peer_asks AS review
                              JOIN worker_runs ON worker_runs.id = review.review_run_id
@@ -5776,7 +5778,7 @@ class BoardQueries:
                          AND EXISTS (
                              SELECT 1 FROM current AS blocker
                              WHERE CAST(blocker.id AS TEXT) = CAST(json_extract(owned.context, '$.blocked_by') AS TEXT)
-                               AND blocker.display_state = 'done'
+                               AND blocker.state = 'done'
                          ) THEN 2
                         WHEN owned.state = 'ready' AND EXISTS (
                              SELECT 1 FROM peer_asks AS ask
@@ -5795,7 +5797,7 @@ class BoardQueries:
                 SELECT * FROM eligible WHERE cue_rank IS NOT NULL
                 ORDER BY cue_rank, CASE WHEN cue_rank = 5 THEN priority_rank ELSE 0 END, event_id
                 LIMIT ?""",
-            (*bindings, owner, project, project, waiting_only, now, projects.MAX_ID if limit is None else limit),
+            (*bindings, owner, project, project, waiting_only, *pause_args, now, projects.MAX_ID if limit is None else limit),
         ).fetchall()
         kinds = {
             1: ("recovery", "resume-work"),
@@ -5886,9 +5888,15 @@ class BoardQueries:
             {active_setup}
         )"""
 
-    def paused_exploration_sql(self, task):
+    def paused_exploration_sql(self, task, owner, now, args):
         paused = workflow_settings.routine_explore_paused_sql(f"{task}.project_prefix")
-        return f"({paused} AND {self.active_exploration_sql(task)})"
+        paused += " OR " + cue_pauses.explore_paused_sql(task, "?")
+        args.append(now)
+        held = workflow_settings.manager_paused_projects(self.db, owner, now)
+        if held:
+            paused += f" OR {task}.project_prefix IN ({','.join('?' for _ in held)})"
+            args.extend(held)
+        return f"(({paused}) AND {self.active_exploration_sql(task)})"
 
     def stalled_wake_context(self, owner, *, project, wake_at, before=None):
         """Preview the signed stalled lane before delivery receipt filtering."""
@@ -5978,7 +5986,7 @@ class BoardQueries:
             if run["ticket"] in excluded:
                 continue
             review = run["action"] == "review"
-            kind = "goal_review" if review else "goal_explore"
+            kind = "goal_review" if review else "goal_advance"
             (reviews if review else explores).append({
                 "kind": kind, "key": run["ticket"], "id": run["id"], "title": run["title"],
                 "occurrence_key": run["key"], "source_event": None, "wake_key": run["key"],
@@ -6058,7 +6066,7 @@ class BoardQueries:
                     before = priority, int(event_id)
 
         exploration = []
-        paused = cache(partial(workflow_settings.routine_explore_paused, self.db))
+        paused = goals.exploration_pauses(self.db, owner, pickup_at or wake_at or ledger.timestamp())
         for kind, query, filters in queues:
             if kind == "ready":
                 filters["inbox_ready_at"] = pickup_at or wake_at or ledger.timestamp()
@@ -6092,7 +6100,7 @@ class BoardQueries:
                     elif kind == "readiness":
                         work["wake_key"] = f"readiness:{item['id']}:{item['event_id']}"
                 if self.is_exploration_work(work):
-                    if not paused(projects.identifier(work["key"])[0]):
+                    if not paused(projects.identifier(work["key"])[0], work["id"]):
                         exploration.append(work)
                     if not all_ordinary:
                         for current in self.tasks(**scope, **filters, exclude_exploration=True)["items"]:

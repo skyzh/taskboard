@@ -504,8 +504,10 @@ def arguments(argv=None):
         if action == "update":
             estimate = command.add_mutually_exclusive_group()
             estimate.add_argument("--eta", type=nonblank, metavar="DATETIME",
-                                  help="Estimated completion time with a UTC offset (Z or ±HH:MM).")
-            estimate.add_argument("--clear-eta", action="store_true", help="Clear the estimated completion time.")
+                                  help="Estimated completion time with a UTC offset (Z or ±HH:MM). While Waiting or "
+                                       "Parked, the owner can update the estimate alone. The note stays in Activity.")
+            estimate.add_argument("--clear-eta", action="store_true",
+                                  help="Clear the estimated completion time. Waiting and Parked handoffs stay unchanged.")
         if action in ("start", "update"):
             command.add_argument(
                 "--checklist-step", action="append", type=nonblank, default=[], metavar="TEXT",
@@ -605,14 +607,20 @@ def arguments(argv=None):
     proposal = commands.add_parser("propose-wait", help="Request independent review of an exact wait proposal.")
     proposal.add_argument("id", type=task_id)
     proposal.add_argument("--attempt-key", required=True, type=nonblank, help="Stable proposal UUID. Reuse it on retry.")
-    proposal.add_argument("--reviewer", required=True, type=nonblank, help="Independent signed agent's exact ID.")
-    proposal.add_argument("--wait-file", required=True, metavar="PATH", help="Native wait JSON object, or - for stdin.")
+    proposal.add_argument("--reviewer", required=True, type=nonblank,
+                          help="Independent signed agent ID from wait-verification ID --reviewers.")
+    proposal.add_argument("--wait-file", required=True, metavar="PATH", help=(
+        "Native wait JSON object, or - for stdin. Set ticket_change.event to review-or-comment "
+        "to wait for either a review or a comment on a ticket."
+    ))
     add_transition_override(proposal)
     add_link_flag(proposal, SHARED_EVIDENCE_HELP)
 
     wait_review = commands.add_parser("wait-verification", help="Read a signed wait proposal, verdict, and commit receipt.")
     wait_review.add_argument("id", type=task_id)
-    wait_review.add_argument("--attempt-id", type=int, help="Exact attempt ID. Omit for the current attempt.")
+    lookup = wait_review.add_mutually_exclusive_group()
+    lookup.add_argument("--reviewers", action="store_true", help="List eligible reviewers before proposing a wait.")
+    lookup.add_argument("--attempt-id", type=int, help="Exact attempt ID. Omit for the current attempt.")
 
     verdict = commands.add_parser("record-wait-verdict", help="Record an exact wait verdict as its designated reviewer.")
     verdict.add_argument("id", type=task_id)
@@ -1032,7 +1040,7 @@ def arguments(argv=None):
     cue_ack.add_argument("event", type=nonblank)
     cue_pause = commands.add_parser("cue-pause", help="Pause or clear a watcher cue on your ticket.")
     cue_pause.add_argument("id", type=task_id)
-    cue_pause.add_argument("kind", choices=("stalled", "goal"))
+    cue_pause.add_argument("kind", choices=("stalled", "goal", "explore"))
     cue_expiry = cue_pause.add_mutually_exclusive_group(required=True)
     cue_expiry.add_argument("--until", type=nonblank, help="Expiry in UTC, such as 2026-11-27T10:45:00Z.")
     cue_expiry.add_argument("--minutes", type=nonblank, help="Pause for this many minutes.")

@@ -1,5 +1,6 @@
 """Versioned project limits for agent and manager workflows."""
 
+from datetime import datetime, timedelta, timezone
 import json
 
 from tasks_storage import has_table
@@ -24,11 +25,12 @@ DEFAULTS = {
     "ready_backlog_enabled": True,
     "ready_backlog_threshold": 3,
     ROUTINE_EXPLORE_PAUSED: False,
+    "manager_ask_pause_hours": None,
     "done_evidence_advisory": False,
     "wait_evidence_required": False,
 }
 REVISIT_SETTINGS = {"park_advisory_hours", "waiting_review_hours"}
-NULLABLE = {"ask_warning_days", "recipient_ask_limit", "max_park_hours", "max_park_days"} | REVISIT_SETTINGS
+NULLABLE = {"manager_ask_pause_hours", "ask_warning_days", "recipient_ask_limit", "max_park_hours", "max_park_days"} | REVISIT_SETTINGS
 OPTIONAL_LEGACY_FIELDS = REVISIT_SETTINGS | {ROUTINE_EXPLORE_PAUSED}
 LEGACY_FIELDS = (DEFAULTS.keys() - {"max_park_hours", KNOWLEDGE_WRITING_RECOMMENDATION}) | {"max_park_days"}
 
@@ -75,6 +77,37 @@ def routine_explore_paused(db, project):
     return effective(db, project)[ROUTINE_EXPLORE_PAUSED]
 
 
+def manager_explore_paused(db, project, owner, now):
+    """Hold optional passes only for unanswered Asks in this project."""
+    hours = effective(db, project)["manager_ask_pause_hours"]
+    if hours is None:
+        return False
+    from taskboard_server import reporting
+    manager = reporting.read_state(db)[0].get(owner)
+    if not manager:
+        return False
+    when = datetime.fromisoformat(now) if isinstance(now, str) else now
+    try:
+        cutoff = when.astimezone(timezone.utc) - timedelta(hours=hours)
+    except OverflowError:
+        return False
+    return db.execute(
+        """SELECT 1 FROM attention_requests AS ask JOIN tasks AS source ON source.id = ask.task_id
+           WHERE source.project_prefix = ? AND ask.recipient = ? AND ask.intent = 'ask'
+             AND ask.handled_at IS NULL AND ask.answer IS NULL AND ask.canceled_at IS NULL
+             AND ask.raised_at <= ? LIMIT 1""",
+        (project, manager, cutoff.isoformat(timespec="seconds").replace("+00:00", "Z")),
+    ).fetchone() is not None
+
+
+def manager_paused_projects(db, owner, now):
+    """Stalled and recovery cue queries can span multiple projects."""
+    rows = db.execute("SELECT key, value FROM board_settings WHERE key LIKE 'project:%:advanced_settings'")
+    return [row["key"].split(":")[1] for row in rows
+            if json.loads(row["value"])["settings"].get("manager_ask_pause_hours")
+            and manager_explore_paused(db, row["key"].split(":")[1], owner, now)]
+
+
 def routine_explore_paused_sql(project):
     # Keep the key lookup indexable. PostgreSQL can reorder WHERE predicates,
     # so guard extraction separately from plain text settings like default_project.
@@ -103,7 +136,7 @@ def save(db, project, revision, settings):
     if not isinstance(settings, dict):
         raise ValueError("Provide the complete Advanced settings document.")
     # Older complete documents omit evidence settings. Merge omitted fields from the current revision.
-    fields = settings.keys() | {"done_evidence_advisory", "wait_evidence_required"}
+    fields = settings.keys() | {"manager_ask_pause_hours", "done_evidence_advisory", "wait_evidence_required"}
     modern = fields - {"max_park_days"} == DEFAULTS.keys()
     legacy = "max_park_hours" not in settings and (
         fields == LEGACY_FIELDS or

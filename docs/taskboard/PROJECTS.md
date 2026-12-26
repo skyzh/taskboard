@@ -45,6 +45,8 @@ In **Settings → Advanced Settings**, choose the project, enable **Pause routin
 
 While the pause is active, routine Explore passes for the project are unavailable in the actionable signed Inbox and its managed wakes. Open a Goal to see the pause and which project it applies to. Scheduled Reviews, scheduled Advance runs, and ordinary work are still available. Goal history remains readable. Clear the setting and save to let currently eligible Explore passes appear again.
 
+Project managers can also set **Pause Explore after unanswered manager Asks (hours)** in Advanced settings. Leave `manager_ask_pause_hours` blank (null) to disable it, the default. A positive whole number holds discretionary Explore for an agent once any open Ask to their current manager in this project reaches that age. The next check restores Explore when all such Asks have been answered, handled or canceled, or the reporting line changes to a manager without overdue Asks. FYIs, other projects and unrelated managers do not count. Scheduled Advance and Review keep their saved times and occurrence keys.
+
 Signed callers can read the current revision and `routine_explore_paused` from `project-advanced-settings`. Use the current revision and full settings document when saving. If a newer revision has already been saved, reload it before applying the intended change.
 
 ## Review project maintenance

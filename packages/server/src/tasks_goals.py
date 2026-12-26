@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, time, timedelta, timezone
-from functools import cache, partial
+from functools import cache
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -12,7 +12,8 @@ from taskboard_server import goal_work
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
-from tasks_workflow_settings import routine_explore_paused
+import tasks_cue_pauses as cue_pauses
+from tasks_workflow_settings import manager_explore_paused, routine_explore_paused
 from taskboard_client.wake_text import RECHECK_INBOX
 from taskboard_client.work import task_title
 
@@ -532,6 +533,26 @@ def daily_criterion_review_at(schedule, criterion_at):
     return slot
 
 
+def exploration_pauses(db, owner, now):
+    """Snapshot discretionary pauses for one owner without changing scheduled runs."""
+    if isinstance(now, str):
+        now = datetime.fromisoformat(now)
+    instant = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    @cache
+    def tickets():
+        return {row["id"] for row in cue_pauses.active_explore(db, owner, instant)}
+
+    @cache
+    def project_paused(project):
+        return routine_explore_paused(db, project) or manager_explore_paused(db, project, owner, now)
+
+    def paused(project, number=None):
+        return project_paused(project) or (number is not None and number in tickets())
+
+    return paused
+
+
 def exploration_available(db, row, now):
     context = ledger.event_context(row)
     if (row["state"] != "parked" or not row["stopping_criterion"]
@@ -801,7 +822,7 @@ def queue_context(db, owner, project=None, *, principal=None, now=None):
     standing_goals = []
     dated_goals = []
     setups = owner_work_setups(db, owner, project)
-    paused = cache(partial(routine_explore_paused, db))
+    paused = exploration_pauses(db, owner, now)
     paused_projects = set()
     rows = goal_rows(db, [owner], project)
     pending = pending_legacy_reviews(db, project, principal, rows, now.astimezone(PACIFIC).date().isoformat(),
@@ -816,15 +837,17 @@ def queue_context(db, owner, project=None, *, principal=None, now=None):
             paused_projects.add(prefix)
         if row["kind"] == "standing":
             setup = setups.get(row["id"])
-            if (not project_paused and (setup is None or setup["advance_mode"] == "idle")
+            if (not paused(prefix, row["id"]) and (setup is None or setup["advance_mode"] == "idle")
                     and exploration_available(db, row, now)):
                 standing = standing_summary(row, include_ticket=True)
                 if setup is not None:
                     standing["keep_exploring"] = True
                 standing_goals.append(standing)
         else:
-            dated_goals.append({**reference, **dated_goal(db, prefix, owner, row,
-                                                          pending_first_review=row["id"] in pending)})
+            dated = dated_goal(db, prefix, owner, row, pending_first_review=row["id"] in pending)
+            if paused(prefix, row["id"]):
+                dated["routine_explore_paused"] = True
+            dated_goals.append({**reference, **dated})
     return {"standing_goals": standing_goals, "dated_goals": dated_goals,
             **({"routine_explore_paused_projects": sorted(paused_projects)} if paused_projects else {})}
 

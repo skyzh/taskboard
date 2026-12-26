@@ -44,7 +44,7 @@ const wakeReasons = {
   review_result: 'Review result returned',
   follow_up: 'Peer follow-up',
   goal_review: 'Scheduled goal review',
-  goal_explore: 'Explore',
+  goal_advance: 'Scheduled Advance', goal_explore: 'Explore',
   in_progress: 'Stalled In progress',
   'resolved-wait': 'Blocker completed',
   ask_recheck: 'Request recheck',
@@ -57,7 +57,7 @@ export function wakeReason(item) {
 }
 
 export function wakeSourceEvent(item) {
-  const goal = item.reason === 'goal_explore' || item.reason === 'goal_review'
+  const goal = item.reason === 'goal_explore' || item.reason === 'goal_advance' || item.reason === 'goal_review'
   return item.source_event_id ?? (!goal && Number.isInteger(item.id) ? item.id : null)
 }
 

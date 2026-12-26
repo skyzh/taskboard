@@ -649,6 +649,22 @@ def next_at(schedule, now):
     return utc_text(slot)
 
 
+def review_cursor(schedule, instant):
+    """Consume the scheduled local slot even if this Review ran earlier in the day."""
+    if schedule["action"] != "review" or schedule["cadence"] != "daily":
+        return instant
+    zone = ZoneInfo(schedule["time_zone"])
+    day = instant.astimezone(zone).date()
+    return max(instant, goals.review_slot(day, schedule["local_time"], time_zone=zone))
+
+
+def latest_review_due(db, schedule_id):
+    value = db.execute("""
+        SELECT MAX(due_at) FROM goal_outcome_runs WHERE schedule_id = ? AND action = 'review'
+    """, (schedule_id,)).fetchone()[0]
+    return utc(value) if value else None
+
+
 def move_next(db, goal, principal, schedule_id, target, now):
     schedule = presented_schedule(db, goal, principal, schedule_id, now)
     if not schedule or not schedule["next_at"] or schedule["state"] != "active":
@@ -671,7 +687,13 @@ def move_next(db, goal, principal, schedule_id, target, now):
             raise ValueError("The earlier daily Review was already completed. Choose a later day.")
         following = utc_text(goals.review_slot(target_day + timedelta(days=1), schedule["local_time"]))
     else:
-        following = next_at(schedule, max(utc(original), utc(target))) or schedule["stop_after"]
+        if schedule["action"] == "review" and schedule["cadence"] == "daily":
+            last = latest_review_due(db, schedule_id)
+            zone = ZoneInfo(schedule["time_zone"])
+            if last and utc(target).astimezone(zone).date() <= last.astimezone(zone).date():
+                raise ValueError("This daily Review already has a run on that date. Choose a later day.")
+        boundary = max(utc(original), review_cursor(schedule, utc(target)))
+        following = next_at(schedule, boundary) or schedule["stop_after"]
     save_move(db, key, original, target, following)
     return following
 
@@ -724,6 +746,10 @@ def save_schedule(db, goal_id, schedule_id, config, now, *, request_key=None, re
     if config["state"] == "active" and (previous["state"] != "active" or any(
         config[field] != previous[field] for field in schedule_timing
     )):
+        if config["action"] == "review" and config["cadence"] == "daily":
+            last = latest_review_due(db, schedule_id)
+            if last:
+                now = max(now, review_cursor(config, last))
         resumed_at = utc_text(now)
     db.execute("""
         UPDATE goal_outcome_schedules SET action = ?, state = ?, cadence = ?, time_zone = ?, local_time = ?,
@@ -774,7 +800,7 @@ def record_due(db, as_of, *, recorded_at, project=None):
             key = f"{action}:{goal_id}:{schedule_id}:{due}"
             if move:
                 # An earlier replacement consumes the original slot as well, including on later ticks.
-                start = max(utc(move["original"]), utc(due))
+                start = max(utc(move["original"]), review_cursor(schedule, utc(due)))
                 db.execute("UPDATE goal_outcome_schedules SET resumed_at = ? WHERE schedule_id = ?",
                            (utc_text(start), schedule_id))
                 clear_move(db, schedule_id)

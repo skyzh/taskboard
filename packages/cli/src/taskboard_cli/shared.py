@@ -218,8 +218,7 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
             guidance = f"{guidance} {peer_next}" if exact_offer and ask["phase"] != "acknowledgment" else peer_next
     if not workers_only:
         if detail.get("routine_explore_paused"):
-            project, _ = projects.identifier(task["key"])
-            text.append(f"Routine Explore is paused for {project} until a project manager resumes it.")
+            text.append(f"Routine Explore is paused for {task['key']}.")
         elif (goal := detail.get("goal")) and goal.get("keep_exploring"):
             criterion = goal.get("stopping_criterion")
             text.append(f"Keep exploring · Stop when {criterion}" if criterion else "Keep exploring")
@@ -910,7 +909,7 @@ def completion_guidance(board, reference, fallback=None, *, cue=None, timed_ask_
 
 def queue_goal_lines(result, url):
     lines = [
-        f"Routine Explore is paused for {project} until a project manager resumes it."
+        f"Routine Explore is paused for {project}."
         for project in result.get("routine_explore_paused_projects", ())
     ]
     for label, goals in (
@@ -923,7 +922,9 @@ def queue_goal_lines(result, url):
             if deadline := goal.get("deadline"):
                 heading += f" · {deadline}"
             lines.extend((heading, f"  {goal['summary']}"))
-            if goal.get("keep_exploring"):
+            if goal.get("routine_explore_paused"):
+                lines.append("  Routine Explore is paused.")
+            elif goal.get("keep_exploring"):
                 criterion = goal["stopping_criterion"]
                 lines.append(f"  Keep exploring · Stop when {criterion}" if criterion else "  Keep exploring")
             if ticket:
@@ -1807,6 +1808,8 @@ def run_shared_action(board, args, context, *, local_dri=None):
         return json.dumps(board.invoke(command, {"project": args.project}, write=True), ensure_ascii=False)
     if command == "wait-verification":
         params = {"id": task_ref(args.id)}
+        if args.reviewers:
+            params["reviewers"] = "true"
         if args.attempt_id is not None:
             params["attempt_id"] = args.attempt_id
         return json.dumps(board.invoke(command, params), ensure_ascii=False)

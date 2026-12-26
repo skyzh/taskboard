@@ -10,6 +10,65 @@ class GoalPauseGuidanceTest(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
 
+    def test_explore_pause_is_scoped_and_keeps_exact_scheduled_work(self):
+        fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        app = fixture.app(portal_reader=True)
+        owner, _ = fixture.login(app, "Avery")
+        other, _ = fixture.login(app, "Blake")
+
+        def action(name, data=None, **options):
+            return fixture.action(owner, name, data, **options)
+
+        def keys():
+            return {item["key"] for item in action("my-goal-occurrences")["items"]}
+
+        expiry = "2030-04-01T16:30:00Z"
+        with patch("tasks_core.timestamp", return_value="2030-04-01T16:00:00Z"):
+            ticket = action("save-goal", {"kind": "standing", "summary": "Check source receipts.",
+                                         "keep_exploring": True, "stopping_criterion": "Both receipts verified."})["ticket"]
+            active = action("save-goal", {"kind": "dated", "summary": "Check the next sample.",
+                                         "deadline": "2030-04-04"})["ticket"]
+            action("set-goal-review-time", {"id": ticket, "time": "09:00"})
+            before = action("goal-outcome", query_string={"ticket": ticket})
+            explore = f"explore:{ticket}:2030-04-01"
+            expected = {f"review:{ticket}:2030-04-01", f"explore:{active}:2030-04-01"}
+            self.assertEqual(keys(), expected | {explore})
+            pause = {"id": ticket, "kind": "explore", "until": expiry, "reason": "Wait for receipts."}
+            fixture.action(other, "set-cue-pause", pause, status=403)
+            action("set-cue-pause", pause)
+            self.assertEqual(keys(), expected)
+            self.assertEqual({item["key"] for item in action("my-next")["goal_occurrences"]}, expected)
+            self.assertEqual({item["key"] for item in action("my-inbox-wake", query_string={
+                "include_occurrences": "true"})["goal_candidates"]}, expected)
+            self.assertFalse(action("my-next")["standing_goals"])
+            self.assertEqual(action("my-cue-pauses")["items"][0]["kind"], "explore")
+            after = action("goal-outcome", query_string={"ticket": ticket})
+            for field in ("schedules", "runs", "work_setup"):
+                self.assertEqual(before[field], after[field])
+            action("complete-goal-occurrence", {"id": ticket, "occurrence_key": explore,
+                                                 "note": "This offer is stale."}, status=409)
+            code, _, error = fixture.shared_cli(owner, "cue-pause", ticket, "explore", "--clear")
+            self.assertEqual((code, error), (0, ""))
+            self.assertEqual(keys(), expected | {explore})
+            action("set-cue-pause", pause)
+        with patch("tasks_core.timestamp", return_value=expiry):
+            self.assertEqual(keys(), expected | {explore})
+            self.assertFalse(action("my-cue-pauses")["items"])
+
+            action("advance-task", {"id": ticket, "transition": "start", "note": "Check receipts."})
+            handoff = {"project": "T", "handoff_id": "00000000-0000-0000-0000-000000000017"}
+            self.assertEqual(action("idle-goal-offer", handoff)["offer"]["task"], ticket)
+            self.assertIn(ticket, {row["ticket"] for row in action("my-ticket-cues")["items"]})
+            action("set-cue-pause", {**pause, "until": "2030-04-01T17:00:00Z"})
+            action("idle-goal-offer", handoff, status=409)
+            self.assertNotIn(ticket, {row["ticket"] for row in action("my-ticket-cues")["items"]})
+            self.assertFalse(any(row["kind"] == "in_progress" and row["key"] == ticket
+                                 for row in action("my-next")["ranked_items"]))
+            self.assertTrue(action("task", query_string={"id": ticket})["routine_explore_paused"])
+            self.assertFalse(action("task", query_string={"id": active})["routine_explore_paused"])
+
     def test_one_pass_after_exact_explore_does_not_consume_scheduled_review(self):
         fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(fixture.doCleanups)

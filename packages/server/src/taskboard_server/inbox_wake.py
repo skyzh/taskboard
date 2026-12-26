@@ -15,6 +15,7 @@ PREVIEW_LIMIT = 3
 _CUE_KEY = re.compile(r"[a-z][a-z0-9_-]*:[A-Za-z0-9:._+-]+")
 _GOAL_LABELS = {
     "goal_explore": "Explore",
+    "goal_advance": "Scheduled Advance",
     "goal_final-review": "Review",
     "goal_review": "Review",
     "goal_timed": "Reminder",
