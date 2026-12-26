@@ -62,6 +62,7 @@ class WatcherStatsTest(fixtures.BackendTestCase):
     def test_stats_projects_latest_aggregate_without_rewriting_activity(self):
         empty = self.get("stats")
         self.assertNotIn("watcher_measurements", empty)
+        self.assertNotIn("watcher_source", empty)
         legacy = "The bounded pilot saw two pickups and two timeouts."
         confirmation = {"force": True, "force_reason": "Record the reviewer’s ordinary pilot observations."}
         self.assertEqual(self.log("Blake", legacy, **confirmation).status_code, 200)
@@ -88,8 +89,23 @@ class WatcherStatsTest(fixtures.BackendTestCase):
         self.assertEqual(stats["activity"]["events"], empty["activity"]["events"] + 4)
         self.assertEqual(stats["activity"]["tasks"][0]["state"], "ready")
         history = self.get("tasks/T-1/activity")["items"]
+        source = {"event_id": history[1]["id"], "published_at": history[1]["at"]}
+        self.assertEqual(stats["watcher_source"], source)
         self.assertEqual(json.loads(history[1]["details"]), latest)
         self.assertEqual(history[-len(earlier):], earlier)
+
+    def test_historical_publication_is_independent_of_period_and_respects_deletion(self):
+        published = "2026-11-22T10:10:06Z"
+        with patch("tasks_core.timestamp", return_value=published):
+            self.assertEqual(self.log("Avery", json.dumps(measurement())).status_code, 200)
+        event = self.get("tasks/T-1/activity")["items"][0]["id"]
+        for period in ("hour", "day", "week"):
+            stats = self.get(f"stats?project=T&period={period}&readings=summary")
+            self.assertEqual(stats["watcher_source"], {"event_id": event, "published_at": published})
+        self.assertEqual(self.post("delete-activity", "Avery", {"id": "T-1", "event": event}).status_code, 200)
+        stats = self.get("stats")
+        self.assertNotIn("watcher_source", stats)
+        self.assertNotIn("watcher_measurements", stats)
 
     def test_bad_aggregates_and_non_owner_leave_activity_and_stats_unchanged(self):
         good = measurement()

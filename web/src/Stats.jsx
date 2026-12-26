@@ -42,11 +42,14 @@ const WATCHER_METRICS = [
   ['completed_tasks', 'Tasks completed'],
 ]
 
-function WatcherStats({ cohorts }) {
+function WatcherStats({ cohorts, source }) {
   return (
     <section className="panel" aria-labelledby="stats-watcher">
-      <h2 id="stats-watcher">Ready watcher pilot</h2>
-      <p className="stats-note">Pilot cohorts use their recorded observation windows.</p>
+      <h2 id="stats-watcher">Ready watcher pilot · Historical comparison</h2>
+      <p className="stats-note">
+        {source?.published_at ? <>Published <BoardLink href={eventHref(source.event_id)}><Timestamp at={source.published_at} /></BoardLink>. </> : 'Publication date unavailable. '}
+        Observation dates are incomplete. These results are separate from totals for the selected period.
+      </p>
       <table className="stats-table">
         <thead><tr>
           <th scope="col">Measure</th>
@@ -662,7 +665,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
             <RuntimeMetrics metrics={data.runtime_metrics} project={project} elapsed={elapsed} />}
           {data.subagent_parallelism?.length > 0 && <SubagentParallelism rows={data.subagent_parallelism} />}
           {data.watcher_measurements?.cohorts.length > 0 && (
-            <WatcherStats cohorts={data.watcher_measurements.cohorts} />
+            <WatcherStats cohorts={data.watcher_measurements.cohorts} source={data.watcher_source} />
           )}
           <Breakdown activity={data.activity} />
           {usageViewer && data.can_read_agent_usage === true && <DailyTokens key={usageViewer} />}
