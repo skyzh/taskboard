@@ -20031,17 +20031,19 @@ class TasksServiceTest(BackendTestCase):
             "id": project_work, "transition": "create", "recipient": avery_id, "review": linked_review,
             "note": "Use the existing review for this request.",
         })
-        self.action(avery, "worker-handoff", {
-            "run": linked_review, "transition": "report", "note": "Reviewed the handoff.", "result": "completed",
-        })
+        with patch("tasks_core.timestamp", return_value=earlier(0)), patch("workers.timestamp", return_value=earlier(0)):
+            self.action(avery, "worker-handoff", {
+                "run": linked_review, "transition": "report", "note": "Reviewed the handoff.", "result": "completed",
+            })
 
         old_work = ticket(blake, "T", "Work started outside the hourly window")
         launch(blake, blake_id, old_work, 120)
         course_work = ticket(avery, "COURSE", "Review with an unlinked pending report")
         course_run = launch(avery, avery_id, course_work, 5, role="review")
-        self.action(avery, "worker-handoff", {
-            "run": course_run, "transition": "report", "note": "Reviewed the fixture.", "result": "completed",
-        })
+        with patch("tasks_core.timestamp", return_value=earlier(0)), patch("workers.timestamp", return_value=earlier(0)):
+            self.action(avery, "worker-handoff", {
+                "run": course_run, "transition": "report", "note": "Reviewed the fixture.", "result": "completed",
+            })
         private_work = ticket(avery, "LAB", "Work in a restricted project")
         private_run = launch(avery, avery_id, private_work, 2)
 
@@ -20072,6 +20074,14 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([f"W-{row['id']}" for row in runs], [private_run, course_run, project_run, project_run])
 
         self.call(reader, "/api/v1/stats/counts?project=LAB", status=404)
+        # The COURSE run has started, but its report falls after this window.
+        with patch("tasks_stats.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now - timedelta(seconds=30)
+            before_report = self.call(reader, "/api/v1/stats", query_string={"period": "hour"}).json
+        children = before_report["runtime_metrics"]["subagents"]
+        self.assertEqual(children["measured"], 0)
+        self.assertEqual(children["unmeasured"], 3)
+
         for client, project, hour, day in ((reader, "T", 1, 2), (reader, None, 2, 3), (avery, None, 3, 4)):
             scope = {"project": project} if project else {}
             for period, expected in (("hour", hour), ("day", day)):
