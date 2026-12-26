@@ -4,7 +4,8 @@ from urllib.parse import urljoin
 from flask import Flask, Response, request
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
 
-from tasks_raft import register_actions
+from taskboard_server.external_agents import ACTION_FIELDS
+from tasks_raft import invoke_action, register_actions
 
 
 ORIGIN = "https://board.test"
@@ -35,6 +36,31 @@ class RaftActionRoutesTest(unittest.TestCase):
 
     def post(self, action, **kwargs):
         return self.client.post(f"{ACTIONS}/{action}", base_url=ORIGIN, **kwargs)
+
+    def test_watcher_ticket_actions_use_only_the_external_pilot_contract(self):
+        target = {"id": "T-1", "expected_event": 42, "expected_owner": "agent-a"}
+        actions = {
+            "watcher-create": {"title": "Check release", "step": "Inspect results", "dri": "agent-a"},
+            "watcher-annotate": {**target, "note": "Checks passed."},
+            "watcher-reassign": {**target, "dri": "agent-b"},
+            "watcher-wake": target,
+        }
+        for name, data in actions.items():
+            with self.subTest(action=name):
+                path = f"/api/v1/external-agents/actions/{name}"
+                self.assertEqual(ACTION_FIELDS[name], set(data))
+                self.assertEqual(self.post(name, json=data).status_code, 404)
+                with self.app.test_request_context(path):
+                    self.assertEqual(invoke_action(name, self.dispatch).status_code, 405)
+                for key in data:
+                    partial = {field: value for field, value in data.items() if field != key}
+                    with self.app.test_request_context(path, method="POST", json=partial):
+                        self.assertEqual(invoke_action(name, self.dispatch).json["error"], "MISSING_PARAMETER")
+                with self.app.test_request_context(path, method="POST", json={**data, "project": "OTHER"}):
+                    self.assertEqual(invoke_action(name, self.dispatch).json["error"], "UNKNOWN_PARAMETER")
+                with self.app.test_request_context(path, method="POST", json=data):
+                    self.assertEqual(invoke_action(name, self.dispatch).json["parameters"], data)
+        self.assertEqual(self.calls, [(name, data, "") for name, data in actions.items()])
 
     def test_manifest_is_public_and_declares_the_exact_integration_contract(self):
         response = self.client.get(MANIFEST, base_url=ORIGIN)
@@ -125,6 +151,7 @@ class RaftActionRoutesTest(unittest.TestCase):
                           "deadline create ticket milestone tickets project keep_exploring stopping_criterion initial_advance"),
             "my-queue": ("GET", "", "state waiting_on order project scope before limit"),
             "my-task-reminders": ("GET", "", "project scope before limit"),
+            "board-tasks": ("GET", "state", "dri waiting_on order project scope before limit"),
             "unassigned-tasks": ("GET", "", "state waiting_on order project scope before limit"),
             "my-reviews": ("GET", "", "project before limit"),
             "my-wake-workers": ("GET", "status", "before limit"),
@@ -158,6 +185,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "task-activity": ("GET", "id", "before limit"),
             "confirm-blocker": ("POST", "id wait_event note", "url label force force_reason force_text blocker_event"),
             "assignees": ("GET", "", "query project before limit"),
+            "suggest-duplicates": ("GET", "title", "project"),
             "create-task": ("POST", "title step", "request_key brief origin_ticket origin project url label force_text"),
             "recurring-add": ("POST", "key title step cadence_hours next_at", "project force_text"),
             "recurring-tick": ("POST", "project", ""),
@@ -198,15 +226,16 @@ class RaftActionRoutesTest(unittest.TestCase):
             "done-verification": ("GET", "id", "attempt_id"),
             "record-done-verdict": ("POST", "id attempt_id verdict note", "url label force_text"),
             "peer-ask": ("POST", "id transition note", "recipient title prerequisite_ticket review review_pr review_head review_base resume_source park_source_until label url force_text force_delivery"),
-            "handoff": ("POST", "id note", "owner owner_name url label force_text"),
-            "change-ownership": ("POST", "id action reason", "owner url label force force_reason force_text"),
+            "handoff": ("POST", "id note", "owner owner_name url label force_text expected_owner expected_state expected_event_id"),
+            "change-ownership": ("POST", "id action reason",
+                                 "owner url label force force_reason force_text expected_owner expected_state expected_event_id"),
             "close-task": ("POST", "id reason", "related verified_by remaining url label force force_reason force_text"),
             "set-ticket-field": ("POST", "id field method basis", "value currency coverage url label"),
             "set-rollout-status": (
                 "POST", "id status owner current_audience intended_audience expansion_criteria rollback_criteria",
-                "next_check_at blocker outcome expected_event url label force_text",
+                "next_check_at blocker outcome expected_event stages url label force_text",
             ),
-            "edit-task-details": ("POST", "id reason", "title brief url label force_text force force_reason"),
+            "edit-task-details": ("POST", "id reason", "title brief clear_brief url label force_text force force_reason"),
             "move-task": ("POST", "id project", ""),
             "edit-checklist": ("POST", "id action", "position label"),
             "set-priority": ("POST", "id priority", ""),
@@ -230,7 +259,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "save-ask-policy": ("POST", "limit weights labels", ""),
             "adjust-ask": ("POST", "id request_id expected_revision kind", "priority effort"),
             "raise-attention": ("POST", "id reason",
-                                "audience recipient recipient_name request_key intent options selection_mode priority "
+                                "check_evidence audience recipient recipient_name request_key intent options selection_mode priority "
                                 "effort needed_by time_zone tags unblocks url label force_text force force_reason"),
             "cancel-attention": ("POST", "id request_id", ""),
             "my-sent-requests": ("GET", "id", "before limit include_answered include_fyi_history"),

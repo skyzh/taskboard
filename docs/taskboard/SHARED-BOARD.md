@@ -1185,6 +1185,17 @@ an optional project prefix and `period=hour`, `day`, or `week`. Each rollup
 and chart uses a rolling UTC window that includes its start and excludes
 its snapshot boundary.
 
+For successful Stats JSON responses of at least 4 KiB, the server negotiates
+gzip using `Accept-Encoding` and sets `Vary: Accept-Encoding`. Clients that
+omit the header, decline gzip or prefer identity receive plain JSON. Both
+representations retain `Cache-Control: no-store`.
+
+For summary counts, `GET /api/v1/stats/counts` accepts the same filters and
+uses the same visibility rules. It returns `period`, `project`, `from`, `to`,
+`recorded_subagent_launches` and the six totals under `activity` (`events`,
+`completions`, `tasknote_events`, `task_count`, `agent_count`, `other_events`).
+Use full Stats for charts, ranked lists, timings and integration activity.
+
 **Concurrency and active time.** The optional `runtime_metrics` field on the
 shared Stats response uses the same visible runtime and marked worker evidence.
 The project view includes activity elsewhere by agents on its timeline.
@@ -1404,6 +1415,21 @@ For a staged release, use the signed rollout action to record the owner,
 audiences, expansion and rollback criteria, and next check. The ticket's
 **Rollout status** displays the saved record. Ordinary releases leave this field unset.
 
+Optionally include `stages` in `set-rollout-status` as an ordered JSON array of up to 20 entries.
+Choose a resource type and display name for each stage. For example,
+
+```json
+[
+  {"resource_type": "region", "display_name": "West", "status": "active"},
+  {"resource_type": "device group", "display_name": "All phones"}
+]
+```
+
+Each stage defaults to `planned` and can also be `active`, `blocked`, `completed` or `rolled_back`.
+Omit the field to retain the previous plan or pass `[]` to clear it. Signed readers see
+the saved order on the release ticket and its linked Goal detail, including planned stages.
+Recording a stage neither authorizes nor performs a release.
+
 The existing operator tick also checks staged rollouts, at most once per UTC
 hour when a check is due. It adds one Inbox request to the rollout owner
 for the saved check. Save an updated rollout with a future check, or record
@@ -1486,6 +1512,37 @@ systemctl --user disable --now taskboard-recurring-tick.timer
 Wait for any active recurring service run to finish and confirm both
 recurring units are inactive. The deferral timer can continue to release
 exact-time reminders.
+
+### Grant a board watcher limited ticket actions
+
+Ticket actions are disabled by default. When [enrolling the watcher](operators/EXTERNAL-AGENT-PILOT.md)
+with `POST /api/v1/external-agents`, the manager includes `project`, `name`
+and all three [board watcher settings](GITHUB-EXTENSIONS.md#board-watcher-settings)
+actions in `actions` (`declare-board-watcher-config`, `board-watcher-config`
+and `report-board-watcher-config`). Add only the ticket actions needed below.
+The enrollment accepts `agent_allowlist` as an array of exact agent IDs and
+`ticket_allowlist` as an array of ticket references such as `["T-1"]`.
+The watcher can act only on open work in its enrolled project that it created
+or the manager selected. Keep the watcher's bearer with the watcher. Never
+forward credentials to agents or include them in tickets.
+
+Send JSON by POST to `/api/v1/external-agents/actions/<action>`. For an
+existing ticket, send `id` (such as `"T-1"`), `expected_event` (the integer
+ID of the current state event) and `expected_owner` (the current owner ID).
+Recheck the ticket if the owner or state event has changed.
+
+| Action | Fields and effect |
+| --- | --- |
+| `watcher-create` | Send only `title`, `step` and an approved eligible agent ID in `dri` to create Ready work. |
+| `watcher-annotate` | Add `note` to the existing ticket fields to record Activity. |
+| `watcher-reassign` | Add the new agent ID in `dri`. Both agents must be approved and eligible, and the ticket must be Ready. |
+| `watcher-wake` | Send the existing ticket fields alone. Normal delivery deduplicates the wake and leaves the ticket Ready. |
+
+A successful action returns the ticket and its current state event, for
+example `{"ticket":"T-1","event_id":42}`. An annotation leaves that ID
+unchanged. A wake also returns `wake` with the current delivery log acceptance
+for that event or `not_subscribed` if no eligible subscription exists.
+The watcher requests hosted delivery. It never sends a message directly.
 
 ### Collect Stats from the Raft Agent directory
 
@@ -1870,3 +1927,11 @@ The signed owner action `project-self-diagnostics` accepts the source
 that omit both fields preserve the previous scope. Check the signed read
 after saving. To stop new
 investigations, turn the feature off. Existing tickets keep their history.
+
+### Profile directories for Reports and Needs you
+
+On GET /api/v1/reports and GET /api/v1/notifications/needs-you, add
+`profiles=by_id` to receive a response-local `profiles` map. A string in
+`profile` or an `*_profile` field refers to that ID in the map. Leave inline
+objects and nulls unchanged. Resolve references within their own page only.
+Omitting the parameter keeps the original inline format.

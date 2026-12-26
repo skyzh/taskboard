@@ -811,7 +811,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     ? queryPath('/assignee', { owner, ...projectFilters(projectRead) }) : null, revision)
   const statsProject = scope === 'all' ? undefined : scope
   const statsResource = useStatsResource(view === 'stats' && !projectUnavailable && !scopePending
-    ? queryPath('/stats', { period: statsPeriod, project: statsProject }) : null, revision)
+    ? queryPath('/stats', { period: statsPeriod, project: statsProject, readings: 'summary' }) : null, revision)
   const assignee = assigneeResource.data
   const assigneeSection = params.get('section')
   const assigneeSections = assignee ? assigneeReportSections(assignee, {

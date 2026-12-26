@@ -4,6 +4,10 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26 · Conditional handoffs.** After upgrading the server, action manifest and CLI, automation can supply `--expected-owner`, `--expected-state` and `--expected-event-id` together to shared `transfer` or `reassign`. Use the last read ticket’s dri, state and event_id. If rejected, read the current assignment before retrying. Verify the new owner in Activity. Omitting all three keeps the prior behavior.
+
+- **December 25 · Local DRI Activity.** A Local DRI can use `record-activity` without an override on an unassigned Knowledge entry it created in its project. Check the author in Activity. Another creator or an assigned peer still triggers confirmation.
+
 - **December 20 · Project postboards.** Migration now checks owners and revision history together before startup or snapshot import. A partial pair or missing history on an ambiguous ledger stops the upgrade. The core revision and signed write rules stay unchanged.
 
 - **December 20 · Slow request summaries.** When using the updated summarizer, operators will see names for the signed GET actions `context`, `my-next`, `my-queue` and `task`. Match these groups by template instead of hash. The log format is unchanged.
@@ -140,6 +144,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Recurring work on Ongoing
 
+- **December 26 · Goal schedule adoption.** After updating the server, check Inbox for an outstanding Review when adopting a schedule. Complete the original occurrence by its exact key. Check its receipt and the next scheduled time. You do not need to re-enter the deadline or restart a Review.
+
 - **December 15, 06:00–12:00 UTC · Dependencies.** Ongoing shows completion-linked work at the next visible parent run. The run is a chance to review the work. It stays parked or waiting, and a separate recheck date stays visible. Open Ticket details for the Review after done condition.
 
 - **December 15, 06:00–12:00 UTC · Scheduled tickets.** Look for the next run and cadence of a parked recurring ticket in one row. A separate one-time check stays visible when its date differs.
@@ -168,6 +174,10 @@ Update this log at each development handoff with the verified result, any open i
 - **December 15, 00:00–06:00 UTC · Worker assignments.** Disposable SQLite and PostgreSQL replays preserved both complete worker layouts and review links across upgrade, rollback, retry and fallback. The portal now accepts the verified 15-field predecessor during explicit upgrade preflight. Ordinary validation stays strict. Hosted checks and independent review are pending. See [worker migration guidance](operators/DATABASE-MIGRATIONS.md#preserve-worker-assignments).
 
 ### Downstream actions
+
+- **PR #1594 · Stats readings.** Update the server and web app together. Allow the [Stats readings endpoint](INTERFACE-PARITY.md#stats-readings) wherever Stats is available. Expand a working period and a delivery stage, then verify the readings remain visible during refresh. Existing clients can keep requesting the full response without changing settings.
+
+- **December 26 · Brief edits.** After upgrading the server and CLI, replace empty-string clears with `tasks --shared edit T-42 "Remove obsolete instructions." --clear-brief` or send `clear_brief=true` without `brief` to `edit-task-details`. Blank briefs preserve saved instructions. Verify with `tasks --shared show T-42`. Upgrade the server before relying on blank preservation from older clients.
 
 - **December 19, 18:00–24:00 UTC · Ticket creation retries.** Operators should [verify both readers and upgrade to 0025](operators/DATABASE-MIGRATIONS.md#ticket-creation-receipts) before clients use [request keys](INTERFACE-PARITY.md#retry-ordinary-ticket-creation). Repeat one signed creation with the same key and confirm a single ticket and notification. Existing unkeyed clients, saved settings and Goal schedules need no changes.
 
@@ -596,6 +606,8 @@ Apply each entry once your installation includes its linked change. Check the ru
 - **PR #923 · Project workflow limits.** Managers can set the Ask warning, per-recipient Ask quota, writing recommendation, Park limit, and pickup and overdue grace in Advanced Settings. Refresh `skills/taskboard/SKILL.md` so senders check `ask_policy` on receipt and retry, and use the next eligible time when a recipient quota is full. FYIs remain uncapped. [Workflow limits change](https://github.com/skyzh/taskboard/pull/923) · [Advanced Settings](ADVANCED-SETTINGS.md)
 
 ### Other changes
+
+- **December 26 · Request evidence.** After upgrading the server, manifest and CLI, use `tasks --shared raise-attention` with `--check-evidence` for optional sender guidance. The signed action accepts `check_evidence=true`. Check the receipt for missing links or unverified access. External links are never fetched. Existing project completion guidance now names only missing fields.
 
 - **December 15, 00:00–06:00 UTC · Ongoing.** Waiting on others shows the oldest three fresh untimed waits. Expand the group from its heading to see the rest. Signed browser checks covered keyboard focus and changes across the three-wait boundary. Timed checks and stale waits remain separate.
 

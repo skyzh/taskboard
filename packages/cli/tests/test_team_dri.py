@@ -116,6 +116,10 @@ class TeamDriCliTest(unittest.TestCase):
                 code, output = self.cli(*args)
                 self.assertEqual(code, 0)
                 self.assertIn(expected, output)
+        for flags in (("--board",), ("--owner", "Avery")):
+            code, output = self.cli("list", "--status", "ready", *flags)
+            self.assertEqual(code, 1)
+            self.assertIn("own assigned tickets", output)
         self.actions = ["context", "my-next"]
         code, output = self.cli("capabilities")
         self.assertEqual(code, 0)

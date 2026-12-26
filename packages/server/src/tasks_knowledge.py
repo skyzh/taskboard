@@ -532,13 +532,17 @@ def area_path(area):
     return "/".join(parts)
 
 
+def creator(db, number):
+    creation = db.execute(
+        "SELECT actor FROM events WHERE task_id = ? AND action = 'add' ORDER BY id LIMIT 1", (number,),
+    ).fetchone()
+    return creation["actor"] if creation else None
+
+
 def placement_advisory(db, note, actor, assignment):
     owner = assignment["id"] if assignment else note["dri"]
     if not owner and ledger.is_knowledge(note):
-        creation = db.execute(
-            "SELECT actor FROM events WHERE task_id = ? AND action = 'add' ORDER BY id LIMIT 1", (note["id"],),
-        ).fetchone()
-        owner = creation["actor"] if creation else None
+        owner = creator(db, note["id"])
     if owner and owner != actor:
         return "Someone else owns this entry. Saving changes its Knowledge area."
     return None

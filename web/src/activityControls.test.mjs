@@ -1192,7 +1192,7 @@ test('Stats keeps the agent name in the row header beside a photo or initials', 
   const to = '2026-11-21T06:00:00Z'
   const photo = 'https://tasks.example.test/tasks/api/v1/avatars/fixture/digest'
   fixture.resources = {
-    '/stats?period=day': { data: {
+    '/stats?period=day&readings=summary': { data: {
       from, to, bucket_seconds: 3600, buckets: [{ from, to, dris: 1, workers: 0 }],
       activity: {
         events: 7, completions: 2, tasknote_events: 0, tasks: [], task_count: 0, agent_count: 2, other_events: 0,
@@ -1210,7 +1210,7 @@ test('Stats keeps the agent name in the row header beside a photo or initials', 
   assert.ok(markup.includes(photo))
   assert.match(markup, /<span class="inline-media inline-avatar"><span class="assignee-avatar agent-avatar initials" aria-hidden="true">MP<\/span><\/span>Missing Photo<\/span>/)
 
-  fixture.state = ['agent', null, { path: '/stats?period=day', revision: 0 }, photo]
+  fixture.state = ['agent', null, { path: '/stats?period=day&readings=summary', revision: 0 }, photo]
   const failed = renderToStaticMarkup(React.createElement(Stats))
   assert.match(failed, /<span class="inline-media inline-avatar"><span class="assignee-avatar agent-avatar initials" aria-hidden="true">PA<\/span><\/span>Portrait Agent<\/span>/)
   assert.ok(!failed.includes(photo))
@@ -1268,7 +1268,7 @@ test('Stats uses current states and keeps window and agent completion totals', (
   const to = '2026-11-21T05:00:00Z'
   fixture.state = []
   fixture.resources = {
-    '/stats?period=day': { data: {
+    '/stats?period=day&readings=summary': { data: {
       from, to, bucket_seconds: 3600, buckets: [{ from, to, dris: 1, workers: 1 }],
       worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
       activity: {
@@ -1309,7 +1309,7 @@ test('Stats uses current states and keeps window and agent completion totals', (
   assert.doesNotMatch(markup, />Refresh<\/button>/)
   assert.doesNotMatch(markup, />Retry<\/button>/)
 
-  fixture.resources = { '/stats?period=day': { error: new Error('Temporary failure.') } }
+  fixture.resources = { '/stats?period=day&readings=summary': { error: new Error('Temporary failure.') } }
   const failed = renderToStaticMarkup(React.createElement(Stats))
   assert.match(failed, /Unable to load stats. Temporary failure./)
   assert.match(failed, />Retry<\/button>/)
@@ -1358,7 +1358,7 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
   const to = '2026-11-22T05:00:00Z'
   fixture.state = []
   fixture.resources = {
-    '/stats?period=day': { data: {
+    '/stats?period=day&readings=summary': { data: {
       from, to, bucket_seconds: 3600, buckets: [{ from, to, dris: 0, workers: 0 }],
       activity: { events: 0, completions: 0, tasks: [], agents: [], task_count: 0, agent_count: 0, other_events: 0 },
       worker_hours: { elapsed_seconds: 0, measured_runs: 0, unclosed_runs: 0, invalid_runs: 0 },
@@ -1482,6 +1482,17 @@ test('Agent working periods uses finer blocks alongside coarser Stats buckets in
       const track = markup.match(/<div class="runtime-track"[^>]*>(.*?)<\/div>/)[1]
       assert.deepEqual([...track.matchAll(/class="runtime-state (\w+)" style="left:([\d.]+)%;width:([\d.]+)%"/g)]
         .map(([, state, ...position]) => [state, ...position.map(value => Math.round(Number(value) * 1000) / 1000)]), bars)
+      fixture.state = []
+      const compact = { ...data, readings_on_demand: true, runtime_timeline: {
+        ...data.runtime_timeline,
+        agents: [{ ...agents[0], intervals: intervals.map(({ readings, ...row }) => ({ ...row, reading_count: readings.length })) }],
+      } }
+      const collapsed = renderToStaticMarkup(React.createElement(Stats, {
+        project: snapshot.project, statsResource: { data: compact },
+      }))
+      assert.ok(collapsed.includes(track))
+      assert.match(collapsed, /Intervals for Avery/)
+      assert.doesNotMatch(collapsed, /Reading at|active; online/)
       assert.match(markup, /<li>Online · .*? · active; online<\/span><span> · Reading at <time dateTime="2026-11-21T07:58:17\.000Z"/)
       assert.match(markup, /<li>Idle · .*? · active; online: Idle<\/span><span> · Reading at <time dateTime="2026-11-21T07:59:24\.000Z"/)
       assert.match(markup, /<li>Unknown · .*?Reading at <time dateTime="2026-11-21T08:01:00\.000Z"/)
@@ -2679,7 +2690,11 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     linked_work: [
       { ticket: 'T-7', title: 'Linked test', owner: 'Morgan', state: 'done', brief: 'Run the **signed** test.',
         outcome: { event_id: 90, at, actor: 'Morgan', note: 'Tests passed.' } },
-      { ticket: 'T-8', title: 'Linked follow-up', owner: 'Blake', state: 'ready', brief: null, outcome: null },
+      { ticket: 'T-8', title: 'Linked follow-up', owner: 'Blake', state: 'ready', brief: null, outcome: null,
+        rollout_stages: [
+          { display_name: 'West', resource_type: 'region', status: 'active' },
+          { display_name: 'All phones', resource_type: 'device group', status: 'planned' },
+        ] },
     ],
     runs: [{ key: 'advance:run', action: 'advance', started_at: at, started_event_id: 89 },
       { key: 'advance:missed', action: 'advance', missed_at: missed.missed_at },
@@ -2711,6 +2726,8 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /Review · Pending.*Review · Missed.*<dt>Missed<\/dt>/)
     assert.match(markup, /aria-label="Load more reviews"/)
     assert.match(markup, /href="#task-T-7".*Linked test.*href="#task-T-8".*Linked follow-up/)
+    assert.match(markup, /Linked follow-up.*aria-label="Rollout stages".*West · region · Active.*All phones · device group · Planned/)
+    assert.equal((markup.match(/All phones/g) || []).length, 1)
     assert.match(markup, /Open graph/)
     assert.doesNotMatch(markup, /<details|<summary|Ticket description|Latest signed outcome|Tests passed|Linked work dependencies/)
     assert.match(markup, /href="#task-T-6"[^>]*>.*Published sample/)
@@ -3918,6 +3935,30 @@ test('the portal can open a public ticket graph without relationship edits', () 
   } finally {
     fixture.resources = {}
     fixture.pages = {}
+  }
+})
+
+test('ticket title links only to available event sources, keeping all links in Sources', () => {
+  const task = { id: 7, key: 'T-7', title: 'Review the import', state: 'ready' }
+  const first = { url: '#event-15-log', label: 'Original request', event_source: true }
+  const second = { url: 'https://github.com/example/board/issues/8', label: 'Follow-up', event_source: true }
+  const other = [{ ...first, event_source: false }, { ...first, unavailable: true, url: null },
+    { ...second, url: 'javascript:void(0)' }]
+  function render(sources) {
+    fixture.state = []
+    fixture.pages = {}
+    fixture.resources = { '/tasks/T-7': { data: { task, checklist: [], sources, workers: [] } } }
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: 'T-7', session: {} }))
+  }
+  try {
+    assert.doesNotMatch(render(other), /ticket-event-source/)
+    assert.doesNotMatch(render([first]), /\+1/)
+    const html = render([...other, first, second])
+    assert.match(html, /<\/h1><p class="ticket-event-source"><span>Source event ·<\/span><a href="#event-15-log">Original request · Activity #15<\/a><span>\+1<\/span><\/p>/)
+    assert.match(html, /Sources · 5/)
+    assert.match(html, /href="https:\/\/github.com\/example\/board\/issues\/8"/)
+  } finally {
+    fixture.resources = {}
   }
 })
 

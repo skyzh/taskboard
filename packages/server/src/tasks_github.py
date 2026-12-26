@@ -566,7 +566,8 @@ def verified_merge(db, source_id, item, expected, client, *, release_proof=None)
     if saved and saved["merged_at"]:
         return saved["merged_at"]
     if client is None:
-        raise LookupError("GitHub fetching is disabled and this merge has no saved confirmation.")
+        raise LookupError("GitHub fetching is disabled for this board and this merge has no saved confirmation. "
+                          "Ask the board operator to enable GitHub fetching before retrying.")
     try:
         metadata = client.read_metadata(item)
         _, commit, at = snapshot(item, metadata)

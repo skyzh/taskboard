@@ -406,7 +406,7 @@ def carrier_diagnostic(result, reply, failure, code):
     return diagnostic
 
 
-def rendered_action_response(message):
+def rendered_action_response(message, action):
     header, _, payload = message.partition("\n")
     match = RENDERED_ACTION_RESPONSE.fullmatch(header.rstrip("\r"))
     if not match:
@@ -414,6 +414,12 @@ def rendered_action_response(message):
     explanation, _, fields = payload.partition("\nother fields: ")
     lines = explanation.splitlines()
     prefix = "  │ "
+    # Raft can summarize a single rejection as a bullet without the JSON feedback.
+    if (action, match[1], match[2]) in {
+        ("advance-task", "409", "PARK_LIMIT_EXCEEDED"),
+        ("fetch-github", "424", "REQUEST_REJECTED"),
+    } and len(lines) == 1 and lines[0].startswith("  • "):
+        prefix = "  • "
     if not lines or any(not line.startswith(prefix) for line in lines):
         return None, {}
     body = reply_json(fields)
@@ -483,7 +489,7 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
     match = ACTION_RESPONSE.fullmatch(header.strip())
     status = int(match[1]) if carrier_response and domain != "integration_action_transport" and match else None
     if status is None and carrier_response and domain in (None, "integration_action") and isinstance(message, str):
-        status, rendered_body = rendered_action_response(message)
+        status, rendered_body = rendered_action_response(message, action)
         if status is not None:
             embedded_body = rendered_body
     if status in APP_REJECTION or (write and status == 503):
@@ -544,8 +550,10 @@ class SharedBoard:
     def raise_attention(self, ticket, reason, *, recipient=None, request_key=None, unblocks=None, intent=None, options=None,
                         url=None, label=None, force_text=False, selection_mode=None, force=False, force_reason=None,
                         priority=None, force_text_reason=None, audience=None, tags=None,
-                        effort=None, needed_by=None, time_zone=None):
+                        effort=None, needed_by=None, time_zone=None, check_evidence=False):
         params = {"id": ticket, "reason": reason, "request_key": request_key if request_key is not None else str(uuid4())}
+        if check_evidence:
+            params["check_evidence"] = True
         if tags is not None:
             params["tags"] = json.dumps(tags, ensure_ascii=False)
         if audience is not None:
@@ -711,7 +719,7 @@ class SharedBoard:
                 return
             fields["before"] = page["next_cursor"]
 
-    def person(self, value, kind, task=None):
+    def person(self, value, kind, task=None, *, project=None):
         if is_stable_person_id(value, kind):
             return value
         name = value.removeprefix("@")
@@ -720,4 +728,6 @@ class SharedBoard:
             project, _ = projects.identifier(task)
             if project != projects.DEFAULT:
                 filters["project"] = project
+        elif project is not None:
+            filters["project"] = project
         return exact_person_id(self.pages("assignees", filters), value, kind)

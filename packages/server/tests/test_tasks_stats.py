@@ -290,6 +290,8 @@ class StatsTest(unittest.TestCase):
                 snapshot = tasks_stats.snapshot(self.db, "hour", NOW, project=project)
                 self.assertEqual(snapshot["peer_requests"]["opened"], 1)
                 activity = snapshot["activity"]
+                counts = tasks_stats.snapshot(self.db, "hour", NOW, project=project, counts_only=True)
+                self.assertEqual(counts["activity"]["events"], expected)
                 self.assertEqual(activity["events"], expected)
                 self.assertEqual(sum(row["events"] for row in activity["tasks"]), expected)
                 self.assertEqual(activity["agents"][0]["events"], expected)
@@ -400,6 +402,13 @@ class StatsTest(unittest.TestCase):
         self.assertEqual((hour["from"], hour["to"], hour["bucket_seconds"]),
                          ("2026-11-20T11:00:00Z", "2026-11-20T12:00:00Z", 300))
         self.assertEqual((activity["events"], activity["completions"], activity["tasknote_events"]), (6, 1, 1))
+        self.assertEqual(tasks_stats.snapshot(self.db, "hour", NOW, counts_only=True), {
+            "period": "hour", "project": None, "from": hour["from"], "to": hour["to"],
+            "recorded_subagent_launches": 0,
+            "activity": {key: activity[key] for key in (
+                "events", "completions", "tasknote_events", "task_count", "agent_count", "other_events",
+            )},
+        })
         self.assertEqual((activity["task_count"], activity["agent_count"], activity["other_events"]), (2, 1, 3))
         self.assertEqual(activity["tasks"][0], {
             "id": 1, "key": "T-1", "title": "Transferred work", "state": "done", "events": 5, "completions": 1, "tasknote_events": 1,
@@ -420,6 +429,22 @@ class StatsTest(unittest.TestCase):
                              (start, "2026-11-20T12:00:00Z", width))
             self.assertEqual(len(stats["buckets"]), count)
             self.assertEqual(stats["activity"]["events"], 7)
+
+    def test_counts_cover_more_than_the_ranked_page_without_returning_its_rows(self):
+        size = tasks_stats.ROW_LIMIT + 1
+        for i in range(size):
+            actor = f"Agent-{i}"
+            self.db.execute(
+                "INSERT INTO board_principals (server_id, kind, subject, ledger_key, name) "
+                "VALUES ('fixture', 'agent', ?, ?, ?)", (actor, actor, actor),
+            )
+            self.db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (?, 'Fixture', ?, '')", (100 + i, actor))
+            self.event(100 + i, "add", actor, "11:00", "ready")
+        full = tasks_stats.snapshot(self.db, "week", NOW)["activity"]
+        counts = tasks_stats.snapshot(self.db, "week", NOW, counts_only=True)["activity"]
+        self.assertEqual((len(full["tasks"]), len(full["agents"])), (tasks_stats.ROW_LIMIT,) * 2)
+        self.assertEqual((counts["task_count"], counts["agent_count"], counts["events"]), (size,) * 3)
+        self.assertEqual(counts, {k: v for k, v in full.items() if isinstance(v, int)})
 
     def test_live_activity_includes_events_from_the_current_partial_second(self):
         self.event(1, "log", "Avery", "11:00", "ready")
@@ -544,9 +569,18 @@ class StatsTest(unittest.TestCase):
                                portal_upstream_token="fixture-portal", initial_project=("T", "Taskboard"))
             portal = board.test_client()
             path = "/tasks/api/v1/stats"
+            count_path = path + "/counts"
+            self.assertEqual(portal.get(count_path, base_url=origin).status_code, 403)
             denied = portal.get(path, base_url=origin)
             self.assertEqual(denied.status_code, 403)
             headers = {"X-Portal-Upstream-Token": "fixture-portal"}
+            empty = portal.get(count_path, base_url=origin, headers=headers)
+            self.assertEqual(empty.status_code, 200)
+            self.assertEqual(empty.headers["Cache-Control"], "no-store")
+            self.assertEqual(empty.get_json()["period"], "day")
+            self.assertEqual(set(empty.get_json()["activity"].values()), {0})
+            for query, status in (("?period=quarter", 400), ("?project=%21", 400), ("?project=OTHER", 404)):
+                self.assertEqual(portal.get(count_path + query, base_url=origin, headers=headers).status_code, status)
             allowed = portal.get(path, base_url=origin, headers=headers)
             self.assertEqual(allowed.status_code, 200)
             self.assertEqual(allowed.get_json()["period"], "day")

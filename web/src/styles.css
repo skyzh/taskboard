@@ -1206,6 +1206,16 @@ p.ticket-heading-kind { margin: .25rem 0; }
 .record-detail-frame > .long-ticket-title { font-size: clamp(1.25rem, 2.4vw, 1.8rem); overflow-wrap: anywhere; }
 .detail-owner { color: var(--muted); font-size: .88rem; }
 .assignee-short-role { display: none; }
+.ticket-event-source {
+  display: flex;
+  align-items: baseline;
+  gap: .4rem;
+  margin: 0 0 .5rem;
+  color: var(--muted);
+  font-size: .875rem;
+}
+.ticket-event-source span { flex: none; }
+.ticket-event-source a { overflow-wrap: anywhere; }
 .ticket-primary-identity { display: grid; gap: .25rem; margin-block: .4rem .7rem; }
 .detail-brief { margin-top: .65rem; }
 .detail-brief > h2 { margin-bottom: .2rem; color: var(--muted); font-size: .84rem; }

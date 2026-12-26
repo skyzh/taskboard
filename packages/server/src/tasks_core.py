@@ -662,7 +662,7 @@ class ParkLimitExceeded(ValueError):
     def __init__(self, limit_hours, latest_at):
         unit = "hour" if limit_hours == 1 else "hours"
         super().__init__(f"Choose a Park time no more than {limit_hours:,} {unit} in the future for this project. "
-                         f"Use {latest_at} or an earlier time.")
+                         f"Confirmation cannot extend this limit. Use {latest_at} or an earlier time.")
         self.max_park_hours = limit_hours
         self.latest_park_at = latest_at
 
@@ -672,8 +672,9 @@ class ParkAdvisoryConfirmationRequired(ValueError):
 
     def __init__(self, suggested_latest_at):
         super().__init__(f"Suggested latest revisit: {suggested_latest_at}. "
-                         "Choose an earlier time or confirm the longer Park with "
-                         "--confirm-long-park in the CLI or confirm_long_park=true in the API.")
+                         "Choose this time or earlier, or confirm the longer Park. "
+                         "Agents must give a reason with --confirm-long-park and --confirm-long-park-reason "
+                         "in the CLI or confirm_long_park=true and confirm_long_park_reason in the API.")
         self.suggested_latest_at = suggested_latest_at
 
 
@@ -695,7 +696,10 @@ def edit_task_details(db, args, links):
     task = get_task(db, args.id)
     if not can_edit_content(db, task, args):
         raise PermissionError("You do not have permission to edit this record's details.")
-    if args.title is None and args.brief is None:
+    clear = getattr(args, "clear_brief", False)
+    if clear and args.brief is not None:
+        raise ValueError("Choose either a replacement brief or an explicit clear.")
+    if not clear and args.title is None and args.brief is None:
         raise ValueError("Provide a title or brief to change.")
     reason = args.note.strip()
     if not reason:
@@ -707,6 +711,11 @@ def edit_task_details(db, args, links):
     previous, current = {}, {}
     for field in ("title", "brief"):
         value = getattr(args, field)
+        if field == "brief":
+            if clear:
+                value = ""
+            elif isinstance(value, str) and not value.strip():
+                continue
         if value is None:
             continue
         if field == "title":

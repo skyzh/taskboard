@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_activity_deletions as activity_deletions
-from taskboard_server import blocker_report, goal_work, owner_progress
+from taskboard_server import activity_candidates, blocker_report, goal_work, owner_progress
 import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -118,13 +118,30 @@ def subagent_receipt(db, *, indexed=False):
     )
 
 
-def subagent_launch_join(db):
-    run_id, receipt = subagent_receipt(db)
+def subagent_launch_match(db, *, indexed=False):
+    run_id, receipt = subagent_receipt(db, indexed=indexed)
     exclude_peer = ""
     if watches.has_table(db, "peer_asks"):
         exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
-    return f"""JOIN events AS launch ON launch.task_id = worker_runs.task_id
+    return f"""launch.task_id = worker_runs.task_id
                AND {receipt} AND {run_id} = worker_runs.id {exclude_peer}"""
+
+
+def subagent_launch_join(db):
+    return f"JOIN events AS launch ON {subagent_launch_match(db)}"
+
+
+def duplicate_title_rank(needle, words, title):
+    if title == needle:
+        return 0
+    if needle in title and len(needle) >= 3:
+        return 1
+    candidate = set(SEARCH_WORDS.findall(title))
+    shared = len(candidate & words)
+    # Require at least half of each title to match, then prefer tighter overlaps.
+    if shared >= 2 and 2 * shared >= max(len(words), len(candidate)):
+        return 2 - shared / len(candidate | words)
+    return None
 
 
 def title_suggestion_rank(needle, words, title):
@@ -2177,17 +2194,21 @@ class BoardQueries:
                     })
         return sources
 
-    def task_suggestions(self, search, *, project, kind=None):
+    def task_suggestions(self, search, *, project, kind=None, duplicates=False):
         needle = search.casefold()
-        key = SUGGESTION_KEY.fullmatch(search.upper())
+        key = None if duplicates else SUGGESTION_KEY.fullmatch(search.upper())
         if key and project not in (None, key[1]):
             return []
         project = key[1] if key else project
         prefix = key[1] + "-" + (key[2].lstrip("0") or key[2]) if key else None
         words = SEARCH_WORDS.findall(needle)
-        scope, bindings = self.project_visibility("current.project_prefix")
+        if duplicates:
+            words = set(words)
+        scope, bindings = self.project_visibility("current.project_prefix", active_only=duplicates)
         maintained = maintained_record_scope(self.db, task="current", state="current.display_state")
         where = f" WHERE {scope}" + (" AND project_prefix = ?" if project else "")
+        if duplicates:
+            where += " AND current.state <> 'done'"
         params = (DECISION_RECORD_TAG, *bindings, *((project,) if project else ()))
         current = ledger.current_tasks_sql(self.db, include_knowledge=kind is not None)
         query = (f"SELECT id, title, project_prefix, project_number, event_id, CASE WHEN {maintained} "
@@ -2206,6 +2227,8 @@ class BoardQueries:
                 reference = projects.row_reference(row)
                 if prefix is not None:
                     rank = 0 if reference == prefix else 1 if reference.startswith(prefix) else None
+                elif duplicates:
+                    rank = duplicate_title_rank(needle, words, row["title"].casefold())
                 else:
                     title = row["title"].casefold()
                     rank = 1 if kind is not None and title == needle else title_suggestion_rank(needle, words, title)
@@ -2215,7 +2238,7 @@ class BoardQueries:
                         result["type"] = row["suggestion_type"]
                     yield rank, -row["event_id"], result
 
-        return [row for _, _, row in nsmallest(6, matches(), key=lambda match: match[:2])]
+        return [row for _, _, row in nsmallest(5 if duplicates else 6, matches(), key=lambda match: match[:2])]
 
     def search_rows(self, terms, args, order, limit, priority_order, matches, *,
                     include_knowledge=False, base_sql=None, updated_order=False, answer_projection=None,
@@ -2295,6 +2318,23 @@ class BoardQueries:
             **projects.project_features(project),
         }
 
+    def activity_source_visibility(self, sources):
+        from tasks_knowledge_relationships import source_key
+
+        # Only explicit references can establish an Activity source. Pasted evidence cannot.
+        events = {source.url: key for source in sources if source.reference
+                  and isinstance(key := source_key(source.url, self.base), int)}
+        if not events:
+            return {}
+        terms, args = self.activity_visibility()
+        terms.append(activity_deletions.visible_sql(self.db))
+        marks = ", ".join("?" for _ in events)
+        visible = {row[0] for row in self.db.execute(
+            f"SELECT events.id FROM events JOIN tasks ON tasks.id = events.task_id "
+            f"WHERE events.id IN ({marks}) AND {' AND '.join(terms)}", (*events.values(), *args),
+        )}
+        return {url: key in visible for url, key in events.items()}
+
     def detail(self, number, *, project_extensions=None, owner=None, answer_projection=None, worker_viewer=None,
                link_editor=False):
         row = ledger.get_task(self.db, number)
@@ -2329,13 +2369,18 @@ class BoardQueries:
             from tasks_extensions import source_states
 
             github = source_states(self.db, number)
+        activity_sources = self.activity_source_visibility(source_links)
         for source in source_links:
             url = source.url
+            if activity_sources.get(url) is False:
+                continue
             link, = self.links([(source.label, url)], allow_slack=True)
             if link["url"] and urlsplit(url).scheme in source_icons.REFERENCE_SCHEMES:
                 link["icon"] = source_icons.resolve(
                     url, source.icon, self.source_icon_rules, taskboard=self.taskboard_source_prefix,
                 )
+            if (source.source_id is not None and urlsplit(url).scheme in ("https", "http")) or url in activity_sources:
+                link["event_source"] = True
             if source.generated:
                 link["generated"] = True
             if url in github:
@@ -2694,6 +2739,8 @@ class BoardQueries:
                     event.update(action=stored["action"], label="Activity", note="")
                 events.append(event)
                 continue
+            if self.principal is None:
+                context.get("audit", {}).get("rollout", {}).pop("stages", None)
             details = context.pop("activity_details", None)
             if request_id := context.pop("team_ask_id", None):
                 details = team_answers.get((row["task_id"], request_id))
@@ -3064,7 +3111,7 @@ class BoardQueries:
         )
 
     def _activity_search_matches(self, needle, *, project, through, limit, render, answer_projection,
-                                 ticket=None, action=None):
+                                 ticket=None, action=None, candidate=None):
         scope, bindings = self.project_visibility()
         project_filter = " AND tasks.project_prefix = ?" if project is not None else ""
         project_args = (project,) if project is not None else ()
@@ -3095,13 +3142,14 @@ class BoardQueries:
             return matches
 
         if tasks_storage.supports_streaming_search(self.db):
+            predicate, params = activity_candidates.candidates(candidate)
             sql = f"""
                 SELECT {fields}
                 FROM events JOIN tasks ON tasks.id = events.task_id
-                WHERE {event_filter}{project_filter} AND {scope}
+                WHERE {event_filter}{project_filter} AND {scope}{predicate}
                 ORDER BY events.id DESC
             """
-            with tasks_storage.search_cursor(self.db, sql, (through, *event_args, *project_args, *bindings)) as stream:
+            with tasks_storage.search_cursor(self.db, sql, (through, *event_args, *project_args, *bindings, *params)) as stream:
                 return collect(iter(lambda: stream.fetchmany(500), []))
 
         # Page by primary key before joining in SQLite so a sparse search does
@@ -3139,6 +3187,7 @@ class BoardQueries:
             results = self._activity_search_matches(
                 url or search.casefold(), project=project, through=None if before is None else before - 1,
                 limit=limit, render=partial(activity_excerpt, additions=source_additions(self.db, url)),
+                candidate=None if url else search.casefold(),
                 answer_projection=answer_projection,
             )
             watchers = self.watcher_attribution(results)
@@ -3247,6 +3296,8 @@ class BoardQueries:
                     project=project, through=cutoff("activity"), limit=limit,
                     render=lambda row, needle: activity_search_snippet(row, needle, required_text, additions),
                     answer_projection=answer_projection, ticket=ticket, action=activity_type,
+                    candidate=(search and search.casefold()) if not github_url and search else (
+                        None if filter_url else required_text),
                 )
                 watchers = self.watcher_attribution(matches)
                 hits.extend((row["id"], search_hit(

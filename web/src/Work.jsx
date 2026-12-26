@@ -3,6 +3,7 @@ import { groupChoices, groupValue } from './driGroups.js'
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
+import { evidenceLinkLabel, markdownHref } from './sourceLinks.js'
 import { ListFilter } from 'lucide-react'
 import { isBackendError } from './boardAvailability.js'
 import { queryPath, useLoadedPages, useResource } from './data.js'
@@ -490,6 +491,18 @@ function ticketProperties({ task, goal, goal_health: goalHealth, recurrence, rec
   ].filter(Boolean)
 }
 
+function TicketEventSource({ sources }) {
+  const linked = sources.filter(link => link.event_source && !link.unavailable && markdownHref(link.url))
+  if (!linked.length) return null
+  const { url, label, generated } = linked[0]
+  const board = typeof window === 'undefined' ? null : new URL('./', document.baseURI)
+  return <p className="ticket-event-source">
+    <span>Source event ·</span>
+    <BoardLink href={url}>{evidenceLinkLabel(url, label, { generated, board })}</BoardLink>
+    {linked.length > 1 && <span>+{linked.length - 1}</span>}
+  </p>
+}
+
 function TicketReferences({ record, showRelated = true }) {
   return <>
     {!!record.sources.length && (
@@ -867,6 +880,7 @@ export function TaskDetail({ id, revision, session, onChanged,
     <article ref={article} id={anchor.slice(1)} className={`record-detail-frame task-detail${knowledge ? '' : ' record-detail-typography'}${sidebar ? ' has-sidebar' : ''}`}
       aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
       {heading}
+      {task && !knowledge && !showProgression && <TicketEventSource sources={record.sources} />}
       {task && !knowledge && !sidebar && <div className="ticket-primary-identity">
         <TicketIdentity task={task} state={state} goalHealth={record.goal_health} />
       </div>}

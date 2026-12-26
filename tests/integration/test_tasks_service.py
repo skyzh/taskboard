@@ -734,6 +734,20 @@ class TasksServiceTest(BackendTestCase):
                     })
                     self.assertEqual(pair["project"], project_stats["runtime_timeline"])
                     self.assertEqual(pair["all"], all_stats["runtime_timeline"])
+                    for scope, original in (({}, all_stats), ({"project": "T"}, project_stats)):
+                        query = {**scope, "period": period}
+                        compact = self.call(peer, "/api/v1/stats", query_string={
+                            **query, "readings": "summary",
+                        }).get_json()
+                        detailed = self.call(peer, "/api/v1/stats/readings", query_string={
+                            **query, "series": "runtime", "from": compact["from"], "to": compact["to"],
+                        }).get_json()
+                        self.assertEqual(detailed, original["runtime_timeline"])
+                        for agent in detailed["agents"]:
+                            for interval in agent["intervals"]:
+                                interval["reading_count"] = len(interval.pop("readings"))
+                        self.assertEqual(detailed, compact["runtime_timeline"])
+                        self.assertEqual(compact["runtime_metrics"], original["runtime_metrics"])
             self.action(peer, coverage, query_string={**bounds, "to": first}, status=400)
         self.assertEqual(self.call(owner, "/api/v1/stats").get_json()["runtime_timeline"]["scope"], "all")
 
@@ -7175,6 +7189,31 @@ class TasksServiceTest(BackendTestCase):
             set_member(db, "COURSE", reader_id, False)
         self.assertEqual([event["related_tasks"] for event in activity(20)], [[visible, linked]] * 20)
 
+    def test_ticket_event_sources_follow_activity_visibility(self):
+        app = self.app(portal_reader=True)
+        avery, owner = self.login(app, "Avery")
+        self.action(avery, "create-task", {"title": "Review", "step": "Check the link."})
+        self.cli("register-project", "LAB", "Example lab", "--dri", owner)
+        self.action(avery, "create-task", {"project": "LAB", "title": "Original", "step": "Review."})
+        event = self.task_event(avery, "LAB-1")["event"]
+        url = f"{ORIGIN}{BASE}/#event-{event}-log"
+        for label, href in (("Original", url), ("Missing", f"{ORIGIN}{BASE}/activity/events/999999"),
+                            ("Other", "https://example.org/#event-1-log")):
+            self.action(avery, "link-reference", {"id": "T-1", "label": label, "url": href})
+
+        def sources(client):
+            detail = self.call(client, "/api/v1/tasks/T-1").json
+            return [item["url"] for item in detail["sources"] if item.get("event_source")]
+
+        reader = app.test_client()
+        self.assertEqual(sources(reader), [url])
+        self.assertEqual(sources(avery), [url])
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "LAB", [owner])
+        self.assertEqual(sources(reader), [])
+        self.assertNotIn(url, str(self.call(reader, "/api/v1/tasks/T-1").json["sources"]))
+        self.assertEqual(sources(avery), [url])
+
     def test_pasted_ticket_and_provider_links_surface_without_changing_visibility(self):
         app = self.app(portal_reader=True)
         avery, owner = self.login(app, "Avery")
@@ -7220,6 +7259,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual([row["key"] for row in detail["related_tasks"]], ["COURSE-1", "T-2"])
         self.assertEqual({link["url"]: link["label"] for link in detail["sources"]}, expected_sources)
         self.assertEqual(len(detail["sources"]), len(expected_sources))
+        self.assertEqual([link["url"] for link in detail["sources"] if link.get("event_source")], [github])
         status, output, errors = self.shared_cli(avery, "show", "T-1")
         self.assertEqual((status, errors), (0, ""))
         self.assertIn("COURSE-1 · Course ticket", output)
@@ -8245,6 +8285,43 @@ class TasksServiceTest(BackendTestCase):
                        "Separate source link marker", "old-path-marker", "new-path-marker"):
             self.assertEqual(search(marker), [], marker)
         self.action(sam, "search-activity", query_string={"q": "Fixture teal", "project": "T"}, status=403)
+
+    def test_signed_duplicate_suggestions_before_creation(self):
+        app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
+        seeker, _ = self.login(app, "Avery")
+        owner, principal = self.login(app, "Blake")
+        admin, _ = self.login(app, "Sam")
+        self.call(admin, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Private examples", "visibility": "ring1",
+        })
+        self.call(admin, "/api/v1/projects/LAB/ring1", method="PUT", json={"principal": principal, "allowed": True})
+        title = "Repair notification delivery"
+        draft = {"title": title, "step": "Check the sender."}
+
+        def create(name, project="T"):
+            return self.action(owner, "create-task", {**draft, "project": project, "title": name})["key"]
+
+        original = create(title)
+        others = [create(f"Notification delivery sample {n}") for n in range(6)]
+        closed = create(title)
+        self.action(owner, "close-task", {"id": closed, "reason": "Already covered."})
+        done = create(title)
+        self.action(owner, "advance-task", {"id": done, "transition": "start", "note": "Checking delivery."})
+        self.action(owner, "advance-task", {"id": done, "transition": "done", "note": "Verified delivery."})
+        private = create(title, "LAB")
+        query = {"title": title}
+        action = "suggest-duplicates"
+        self.action(app.test_client(), action, query_string=query, status=401)
+        self.action(seeker, action, query_string={**query, "project": "LAB"}, status=404)
+        lab = self.action(owner, action, query_string={**query, "project": "LAB"})
+        self.assertEqual([item["key"] for item in lab["items"]], [private])
+        preview = self.action(seeker, action, query_string=query)
+        self.assertEqual([item["key"] for item in preview["items"]], [original, *reversed(others[-4:])])
+        self.assertEqual(self.action(seeker, action, query_string={"title": "Update calendar"})["items"], [])
+        status, output, errors = self.shared_cli(seeker, action, title, "--project", "T")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual(json.loads(output)["items"], preview["items"])
+        self.assertEqual(self.action(seeker, "create-task", draft)["key"], "T-11")
 
     def test_task_suggestions_rank_exact_keys_prefixes_and_title_typos(self):
         app = self.app(portal_reader=True)
@@ -10207,7 +10284,7 @@ class TasksServiceTest(BackendTestCase):
             "title": "Old scope", "brief": "Use the original plan in T-1.",
         })
         status, output, errors = self.shared_cli(
-            manager, "edit", "COURSE-1", "Clear the obsolete brief.", "--brief", "",
+            manager, "edit", "COURSE-1", "Clear the obsolete brief.", "--clear-brief",
             "--force", "--force-reason", "The corrected scope already captures the brief.",
         )
         self.assertEqual((status, errors), (0, ""))
@@ -10308,7 +10385,7 @@ class TasksServiceTest(BackendTestCase):
         edited = latest_event(route)
         self.action(owner, "create-task", {"title": "Another record", "step": "Read it."})
         foreign_event = latest_event("/api/v1/tasks/T-2")
-        self.call(owner, route + "/details", method="POST", json={"brief": "", "reason": "Clear the draft."})
+        self.call(owner, route + "/details", method="POST", json={"clear_brief": True, "reason": "Clear the draft."})
         cleared = latest_event(route)
         times = {item["id"]: item["at"] for item in self.call(owner, route + "/activity").json["items"]}
 
@@ -12902,6 +12979,48 @@ class TasksServiceTest(BackendTestCase):
         self.assertNotEqual(self.call(avery, "/api/v1/revision").json["revision"], revision)
         history = self.call(restart, route + "/activity").json["items"]
         self.assertEqual([(r["actor"], r["at"]) for r in history if r["action"] == "unpark"], [("Taskboard", instant)])
+
+    def test_linked_goal_rollout_stages_follow_the_saved_release_plan(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        guest = app.test_client()
+        ticket = "/api/v1/tasks/T-1"
+        self.action(owner, "create-task", {"title": "Release checked build", "step": "Check release."})
+        goal = self.action(owner, "save-goal", {
+            "kind": "dated", "summary": "Verify coverage", "deadline": "2032-04-02", "tickets": '["T-1"]',
+        })["ticket"]
+        path = f"/api/v1/tasks/{goal}/goal"
+        fields = {
+            "status": "active", "owner": owner_id, "current_audience": "Pilot",
+            "intended_audience": "Everyone", "expansion_criteria": "Review health receipts.",
+            "rollback_criteria": "Restore on failure.", "next_check_at": "2032-04-01T18:00:00Z",
+        }
+        self.call(owner, ticket + "/rollout", method="PUT", json=fields)
+        self.assertNotIn("rollout_stages", self.call(peer, path).json["linked_work"][0])
+        stages = [
+            {"resource_type": "region", "display_name": "West", "status": "active"},
+            {"resource_type": "device group", "display_name": "All phones", "status": "planned"},
+        ]
+        future = {"resource_type": "device group", "display_name": "All phones"}
+        saved = self.action(owner, "set-rollout-status", {
+            "id": "T-1", **fields, "stages": json.dumps([stages[0], future]),
+        })
+        self.assertEqual(saved["stages"], stages)
+        self.call(owner, ticket + "/rollout", method="PUT", json={**fields, "expected_event": saved["event_id"]})
+        self.assertEqual(self.call(peer, ticket).json["rollout"]["current"]["stages"], stages)
+        self.assertEqual(self.call(peer, path).json["linked_work"][0]["rollout_stages"], stages)
+        self.assertNotIn("All phones", self.call(guest, path).get_data(as_text=True))
+        self.assertNotIn("All phones", self.call(guest, ticket).get_data(as_text=True))
+        self.assertNotIn("All phones", self.call(guest, ticket + "/activity").get_data(as_text=True))
+        self.assertNotIn("All phones", self.call(guest, "/api/v1/activity?detail=all").get_data(as_text=True))
+        self.call(guest, ticket + "/rollout", method="PUT", json={**fields, "stages": []}, status=401)
+        for invalid in ["broken", {}, [None], [{}], [{**stages[0], "status": "deploy"}]]:
+            self.call(owner, ticket + "/rollout", method="PUT", json={**fields, "stages": invalid}, status=400)
+        self.call(owner, ticket + "/rollout", method="PUT", json={**fields, "stages": stages[::-1]})
+        self.assertEqual(self.call(peer, path).json["linked_work"][0]["rollout_stages"], stages[::-1])
+        self.call(owner, ticket + "/rollout", method="PUT", json={**fields, "stages": []})
+        self.assertNotIn("rollout_stages", self.call(peer, path).json["linked_work"][0])
 
     def test_staged_rollout_due_checks_are_exact_and_close_on_disposition(self):
         app = self.app(portal_reader=True)
@@ -19952,10 +20071,22 @@ class TasksServiceTest(BackendTestCase):
         runs = self.call(avery, "/api/v1/reports/workers", query_string={"owner": avery_id, "scope": "all"}).json["items"]
         self.assertEqual([f"W-{row['id']}" for row in runs], [private_run, course_run, project_run, project_run])
 
+        self.call(reader, "/api/v1/stats/counts?project=LAB", status=404)
         for client, project, hour, day in ((reader, "T", 1, 2), (reader, None, 2, 3), (avery, None, 3, 4)):
             scope = {"project": project} if project else {}
             for period, expected in (("hour", hour), ("day", day)):
-                stats = self.call(client, "/api/v1/stats", query_string={**scope, "period": period}).json
+                filters = {**scope, "period": period}
+                with patch("tasks_stats.datetime", wraps=datetime) as clock:
+                    clock.now.return_value = now + timedelta(seconds=1)
+                    stats = self.call(client, "/api/v1/stats", query_string=filters).json
+                    counts = self.call(client, "/api/v1/stats/counts", query_string=filters).json
+                self.assertEqual(counts, {
+                    **{key: stats[key] for key in ("period", "project", "from", "to", "recorded_subagent_launches")},
+                    # PostgreSQL SUM(bigint) in full Stats yields a decimal string for other_events.
+                    "activity": {key: int(stats["activity"][key]) for key in (
+                        "events", "completions", "tasknote_events", "task_count", "agent_count", "other_events",
+                    )},
+                })
                 self.assertEqual(stats["recorded_subagent_launches"], expected)
                 # Repeated receipts, linked reviews and private projects must not inflate hours.
                 children = stats["runtime_metrics"]["subagents"]
@@ -20113,10 +20244,11 @@ class TasksServiceTest(BackendTestCase):
             self.action(reopened_agent, "link-reference", {**native, "url": unsafe}, status=409)
 
         mount = ORIGIN + BASE
+        event = self.task_event(reopened_agent, "T-1")["event"]
         board_links = {
             "Board root": (mount + "?scope=all", "taskboard"),
             "Ticket": (mount + "/tickets/T-100", "taskboard"),
-            "Activity": (mount + "/#event-100-log", "taskboard"),
+            "Activity": (mount + f"/#event-{event}-log", "taskboard"),
             "Mount sibling": (mount + "-other/tickets/T-100", "link"),
             "Other installation": ("https://other.example.test/tasks/tickets/T-100", "link"),
             "Explicit override": (mount + "/activity", "link"),
@@ -20175,7 +20307,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertRegex(link.pop("row_key"), r"^[0-9a-f]{64}$")
         self.assertEqual(initial, [
             {"label": "GitHub · Example/Tasks#1", "url": github_issue, "unavailable": False,
-             "generated": True, "icon": "github"},
+             "generated": True, "icon": "github", "event_source": True},
             {"label": "Local file", "url": None, "unavailable": True},
         ])
         history = self.call(avery, "/api/v1/tasks/1/activity").get_json()
@@ -20231,6 +20363,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(len(sources), len(expected))
         self.assertEqual({link["label"]: link["url"] for link in sources}, expected)
         self.assertFalse(any(link.get("generated") for link in sources))
+        self.assertEqual({link["url"] for link in sources if link.get("event_source")}, {github_issue, github_pull})
         self.assertEqual({link["label"]: link["url"] for link in read_sources(blake, 2)}, {
             "Context from release": thread, "Upstream tracker": github_issue,
         })
@@ -22565,11 +22698,21 @@ class TasksServiceTest(BackendTestCase):
         activity = {"id": "T-1"}
         before = self.action(agent, "task-activity", query_string=activity)["items"]
         rejected = self.action(agent, "fetch-github", report, status=424)
-        message = "GitHub fetching is disabled and this merge has no saved confirmation."
-        self.assertEqual(rejected["error"], message)
-        code, output, errors = self.shared_cli(agent, "record-merge", "T-1", pull, report["merge_commit"])
-        self.assertEqual((code, output), (1, ""))
-        self.assertIn(f"Shared write rejected. {message}", errors)
+        disabled = self.action(agent, "fetch-github", activity, status=503)
+        self.assertIn("GitHub fetching is disabled", disabled["error"])
+        self.assertIn("Ask the board operator", disabled["error"])
+        message = rejected["error"]
+        self.assertIn("GitHub fetching is disabled", message)
+        self.assertIn("no saved confirmation", message)
+        self.assertIn("Ask the board operator", message)
+        summarized = json.dumps({"ok": False, "error": {
+            "message": f"service action answered HTTP 424 {rejected['feedback'][0]['code']}:\n  • {message}",
+        }})
+        for carrier in (None, {"fetch-github": summarized}):
+            code, output, errors = self.shared_cli(agent, "record-merge", "T-1", pull, report["merge_commit"],
+                                                   carrier_errors=carrier)
+            self.assertEqual((code, output), (1, ""))
+            self.assertIn(f"Shared write rejected. {message}", errors)
         self.assertEqual(self.action(agent, "task-activity", query_string=activity)["items"], before)
 
     def test_github_extensions_project_policy_status_staleness_and_verified_pi_deployments(self):

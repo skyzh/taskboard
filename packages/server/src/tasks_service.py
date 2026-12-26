@@ -6,6 +6,7 @@ from binascii import Error as Base64Error
 from contextlib import ExitStack, closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from functools import cache, partial
+import gzip
 from hashlib import sha256
 from html import escape
 from hmac import compare_digest
@@ -106,7 +107,7 @@ from tasks_queries import (
     BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, TEAM_ASK_PROJECT, TEAM_ASK_RECHECK_ON,
     pacific_day, task_creation, team_ask_scope,
 )
-from tasks_raft import signed_write_feedback
+from tasks_raft import OWNERSHIP_CONDITIONS, signed_write_feedback
 from tasks_ui_routes import BoardPage, board_return_allowed
 
 
@@ -1111,6 +1112,12 @@ def create_app(
             response.headers["Cache-Control"] = "no-store"
         elif request.path.startswith(("/api/v1", "/auth/")) and "Cache-Control" not in response.headers:
             response.headers["Cache-Control"] = "no-store"
+        if (request.endpoint == "stats" and response.status_code == 200 and response.is_json
+                and (response.content_length or 0) >= 4096 and "Content-Encoding" not in response.headers):
+            response.vary.add("Accept-Encoding")
+            if request.accept_encodings.best_match(("gzip", "identity")) == "gzip":
+                response.set_data(gzip.compress(response.get_data(), compresslevel=1, mtime=0))
+                response.headers["Content-Encoding"] = "gzip"
         return response
 
     @app.after_request
@@ -2548,6 +2555,9 @@ def create_app(
             return {}
         if reason is not None:
             return ledger.override_audit(action, reason, owner)
+        if (not owner and action == "record-activity" and g.get("local_dri") and ledger.is_knowledge(task)
+                and knowledge_records.creator(connection, task["id"]) == key):
+            return {}
         reference = projects.row_reference(task)
         if owner:
             profile = maintainer or profiles.get(connection, owner)
@@ -3132,6 +3142,30 @@ def create_app(
         number = record_id(identifier, "R-", "Recurring ID")
         return mutate("complete-recurring-review", actor, data, id=number, **fields)
 
+    def ownership_guard(number, data, action):
+        supplied = data.keys() & OWNERSHIP_CONDITIONS.keys()
+        if not supplied:
+            return None
+        if action not in ("handoff", "reassign"):
+            raise RequestError("Use ownership conditions only with handoff or reassign.")
+        if supplied != OWNERSHIP_CONDITIONS.keys():
+            raise RequestError("Supply expected_owner, expected_state and expected_event_id together.")
+        owner = data["expected_owner"]
+        if owner != "":
+            owner = text(data, "expected_owner", maximum=160, strip=False)
+        state = text(data, "expected_state", maximum=32, strip=False)
+        if state not in ledger.STATES:
+            raise RequestError("Use the exact expected_state from the ticket.")
+        event = integer(data["expected_event_id"], "Expected event ID")
+
+        def check(connection):
+            # Re-read under save_task's writer lock. A Start may have committed since dispatch.
+            current = ledger.get_work_task(connection, number)
+            if (current["dri"], current["state"], current["event_id"]) != (owner, state, event):
+                raise RequestError("This ticket changed. Read it again before transferring ownership.", 409)
+
+        return check
+
     def change_ownership(actor, number, data):
         task = ledger.find_task(db(), number)
         if task is None:
@@ -3159,7 +3193,8 @@ def create_app(
             owner = None if not manager else require_person(text(data, "owner", maximum=160), task_id=number)
         else:
             owner = None
-        return mutate(action, actor, data, id=number, note=reason, dri=owner)
+        return mutate(action, actor, data, id=number, note=reason, dri=owner,
+                      guard=ownership_guard(number, data, action))
 
     def close_ticket(actor, number, data):
         related = text(data, "related", optional=True, maximum=28)
@@ -3170,8 +3205,12 @@ def create_app(
                       remaining=text(data, "remaining", optional=True))
 
     def edit_ticket(actor, number, data):
+        clear = data.get("clear_brief", False)
+        if not (clear is True or clear is False or clear in ("true", "false")):
+            raise RequestError("clear_brief must be true or false.")
         return mutate("edit", actor, data, id=number, note=writing_text(data, "reason"),
-                      title=data.get("title"), brief=data.get("brief"), peer_content_action="edit-task-details")
+                      title=data.get("title"), brief=data.get("brief"),
+                      clear_brief=clear is True or clear == "true", peer_content_action="edit-task-details")
 
     def set_ticket_field(actor, number, data):
         key = text(data, "field", maximum=32)
@@ -3220,6 +3259,26 @@ def create_app(
                 ledger.bump_revision(connection, project)
         return {"receipt": f"{projects.row_reference(task)} · Ticket field recorded", "event_id": event, "field": value}
 
+    def rollout_stages(data):
+        items = data["stages"]
+        if isinstance(items, str):
+            items = array_arg(data, "stages")
+        if not isinstance(items, list) or len(items) > 20:
+            raise RequestError("Provide an ordered array of up to 20 rollout stages.")
+        stages = []
+        for item in items:
+            if not isinstance(item, dict) or item.keys() - {"resource_type", "display_name", "status"}:
+                raise RequestError("Provide a resource type, display name and optional status for each stage.")
+            status = item.get("status", "planned")
+            if not isinstance(status, str) or status not in rollouts.ACTIVE | rollouts.TERMINAL | {"planned"}:
+                raise RequestError("Choose Planned, Active, Blocked, Completed, or Rolled back for each stage.")
+            stages.append({
+                "resource_type": text(item, "resource_type", maximum=160),
+                "display_name": text(item, "display_name", maximum=240),
+                "status": status,
+            })
+        return stages
+
     def set_rollout_status(actor, number, data):
         status = text(data, "status", maximum=16)
         if status not in rollouts.ACTIVE | rollouts.TERMINAL:
@@ -3266,6 +3325,10 @@ def create_app(
             if task["state"] in ("done", "closed"):
                 raise RequestError("Choose an open release ticket.", 409)
             value["owner"] = require_person(owner, task_id=number)
+            if "stages" in data:
+                value["stages"] = rollout_stages(data)
+            elif previous and "stages" in previous:
+                value["stages"] = previous["stages"]
             if "expected_event" in data:
                 raw_event = data["expected_event"]
                 expected_event = 0 if str(raw_event) == "0" else integer(raw_event, "rollout event ID")
@@ -5584,14 +5647,50 @@ def create_app(
         with tasks_storage.read(db()) as connection:
             return read_runtime_timeline(connection, project, start, end, now)
 
+    @app.get("/api/v1/stats/readings")
+    def stats_readings():
+        current_actor()
+        if not shared_stats_reader():
+            raise NotFound()
+        series = request.args.get("series")
+        period = request.args.get("period")
+        start, end = runtime_timeline_range(request.args)
+        if period not in tasks_stats.PERIODS:
+            raise RequestError("Choose an hour, day, or week.")
+        count, width = tasks_stats.PERIODS[period]
+        if (end - start).total_seconds() != count * width:
+            raise RequestError("Choose the displayed Stats window.")
+        with tasks_storage.read(db()) as connection:
+            project = project_filter(request.args)
+            if series == "runtime":
+                now = runtime_observations.utc(ledger.timestamp())
+                if project is not None:
+                    return read_runtime_timeline(connection, project, start, end, now)
+                return runtime_observations.all_projects(
+                    connection, runtime_enrollments, project_roster or {},
+                    principal=actor_key(), start=start, end=end, now=now,
+                )
+            if series == "shared":
+                if project and ring1.private(connection, project):
+                    raise NotFound()
+            elif series != "scoped" or actor_key() is None:
+                raise NotFound()
+            return tasks_delivery_latency.snapshot(
+                connection, runtime_observations.timestamp(start), runtime_observations.timestamp(end),
+                project=project, principal=actor_key(), shared=series == "shared", bucket_seconds=width,
+            )
+
+    @app.get("/api/v1/stats/counts", defaults={"counts_only": True})
     @app.get("/api/v1/stats")
-    def stats():
+    def stats(counts_only=False):
         actor = current_actor()
         period = request.args.get("period", "day")
         if period not in tasks_stats.PERIODS:
             raise RequestError("Choose an hour, day, or week.")
         with tasks_storage.read(db()) as connection:
             project = project_filter(request.args)
+            if counts_only:
+                return tasks_stats.snapshot(connection, period, project=project, principal=actor_key(), counts_only=True)
             shared_details = shared_stats_reader()
             result = tasks_stats.snapshot(
                 connection, period, base=base, watcher_task=watcher_task_id(connection), project=project,
@@ -5622,6 +5721,11 @@ def create_app(
                 result["shared_delivery_latency"] = tasks_delivery_latency.snapshot(
                     connection, result["from"], result["to"], project=project, principal=actor_key(), shared=True,
                 )
+            if request.args.get("readings") == "summary":
+                result["readings_on_demand"] = True
+                for agent in result.get("runtime_timeline", {}).get("agents", []):
+                    for interval in agent["intervals"]:
+                        interval["reading_count"] = len(interval.pop("readings"))
             # The optional board-wide snapshot stays out of periodic Stats reads.
             if personal_api_enabled and shared_details and actor_key() is not None and not g.get("external_agent"):
                 result["can_read_agent_usage"] = True
@@ -6060,7 +6164,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/ownership")
     def task_ownership(number):
         actor = current_actor(write=True)
-        data = json_body({"action", "owner", "reason", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+        data = json_body({"action", "owner", "reason", *OWNERSHIP_CONDITIONS, *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         return change_ownership(actor, task_number(number), data)
 
     @app.post("/api/v1/tasks/<number>/transition")
@@ -6148,7 +6252,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/details")
     def task_details_edit(number):
         actor = current_actor(write=True)
-        data = json_body({"title", "brief", "reason", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+        data = json_body({"title", "brief", "clear_brief", "reason", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         return edit_ticket(actor, task_number(number), data)
 
     @app.route("/api/v1/tasks/<number>/ticket-fields", methods=("GET", "PUT"))
@@ -6681,7 +6785,8 @@ def create_app(
                       "project_ring1", "project_dri_removals")
             with tasks_storage.read_with_schema_cache(db(), preload=tables), profiles.visible_snapshot(db(), base):
                 return render_reports(args, actor, projection, summary=True)
-        return render_reports(args, actor, projection, summary=False)
+        with tasks_storage.read_with_schema_cache(db()), profiles.visible_snapshot(db(), base):
+            return render_reports(args, actor, projection, summary=False)
 
     def render_reports(args, actor, projection, *, summary):
         watching = args.get("view") == "watching"
@@ -6725,9 +6830,10 @@ def create_app(
             if canonical(args):
                 # Open before AnswerProjection can acquire the connection. Reuse on every retry.
                 g.report_timing = report_probe.start(g.request_started_ns, args.get("project", "all"))
-        return compatible_answer_read(lambda projection: report_projection(
+        result = compatible_answer_read(lambda projection: report_projection(
             args, actor, projection, summary=args.get("summary") == "true",
         ))
+        return profiles.with_profile_directory(result) if args.get("profiles") == "by_id" else result
 
     def ongoing_history_owners(project):
         selections = request.args.getlist("history_owner")
@@ -8207,11 +8313,12 @@ def create_app(
                     {"before": review}, ("peer", "review"), "Needs you",
                 ),
             )
-        with tasks_storage.read(db()):
-            return query().needs_you(
+        with tasks_storage.read_with_schema_cache(db()), profiles.visible_snapshot(db(), base):
+            result = query().needs_you(
                 actor, today=pacific_day(ledger.timestamp()), project=project, before=before, limit=limit,
                 reviews_only=kind == "review", tag=text(request.args, "tag", optional=True, maximum=120),
             )
+        return profiles.with_profile_directory(result) if request.args.get("profiles") == "by_id" else result
 
     @app.get("/api/v1/notifications/ask-history")
     def notification_ask_history():
@@ -9216,7 +9323,29 @@ def create_app(
             recipient = question_recipient(actor, number, recipient)
         return recipient
 
-    def raise_attention(actor, number, data):
+    def request_evidence_hint(connection, evidence, recipient):
+        """Only check access using local visibility rules. Never return target details."""
+        if not evidence:
+            return {"evidence_advisory": "No evidence link supplied. Share a readable source if needed."}
+        url = evidence[0][1]
+        key = knowledge_relationships.source_key(url, base)
+        unknown = {"evidence_advisory": "Recipient access to the evidence is unverified. Confirm access or share a readable summary."}
+        if key is None:
+            return unknown
+        for principal in (actor_key(), recipient):
+            target = knowledge_relationships.source_target(connection, url, base, principal)
+            if target is None or not ring1.visible(connection, project_for_task(connection, target), principal):
+                return unknown
+            if isinstance(key, int):
+                scope, args = knowledge_records.stage_activity_scope(connection, principal)
+                if not connection.execute(
+                    f"SELECT 1 FROM events WHERE id = ? AND {activity_deletions.visible_sql(connection)} AND {scope}",
+                    (key, *args),
+                ).fetchone():
+                    return unknown
+        return {}
+
+    def raise_attention(actor, number, data, *, check_evidence=False):
         sender = actor["ledger_key"]
         oidc_attention = member_mode == "oidc" and actor["kind"] == "human"
         recipient = attention_recipient(actor, number, data)
@@ -9259,6 +9388,7 @@ def create_app(
                 raise RequestError("Only the task owner can raise an attention request.", 403)
             if oidc_attention and not oidc_members.admitted_account(connection, issuer, recipient):
                 raise RequestError("Choose a human who has signed in to this board.", 404)
+            hint = request_evidence_hint(connection, evidence, recipient) if check_evidence else {}
             receipt = f"{projects.row_reference(task)} · Attention requested"
             if request_key is not None:
                 original_tags = "COALESCE(original.tags, requests.tags)" if tasks_fyi.has_tags(connection) else "'[]'"
@@ -9288,7 +9418,7 @@ def create_app(
                             or saved_question.get(ledger.ASK_PRIORITY_FIELD) != priority
                             or not question_selection_matches(saved_question, selection_mode)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
-                    result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
+                    result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt, **hint}
                     if saved_intent != "fyi":
                         result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, ledger.timestamp())
                         result.update(ask_receipt(connection, sender, recipient, "request", previous["id"],
@@ -9331,7 +9461,7 @@ def create_app(
             if tags:
                 save_request_tags(connection, identifier, tags)
             ledger.bump_revision(connection, project)
-            result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt}
+            result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt, **hint}
             if intent == "ask":
                 result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, raised_at)
                 result.update(ask_receipt(connection, sender, recipient, "request", identifier,
@@ -10853,7 +10983,8 @@ def create_app(
             return record_github_merge(actor, number, data)
         github_task(db(), actor, number)
         if github_reader is None:
-            raise RequestError("GitHub fetching is disabled for this board.", 503)
+            raise RequestError("GitHub fetching is disabled for this board. "
+                               "Ask the board operator to enable GitHub fetching before retrying.", 503)
         try:
             result = ingest_linked_github(db(), number, github_reader, project_extensions=project_extensions)
         except RefreshDeferred as error:
@@ -11825,10 +11956,11 @@ def create_app(
                 waiting_selector=text(data, "waiting_on", optional=True, strip=False),
                 **queue_page_args(data, state, ready_order_at=ledger.timestamp()),
             )
-        if name == "unassigned-tasks":
+        if name in ("unassigned-tasks", "board-tasks"):
             state = status_arg(data)
+            owner = "" if name == "unassigned-tasks" else text(data, "dri", optional=True, maximum=160)
             return query().tasks(
-                dri="", state=state, project=project_scope(data), answer_projection=answer_projection,
+                dri=owner, state=state, project=project_scope(data), answer_projection=answer_projection,
                 waiting_selector=text(data, "waiting_on", optional=True, strip=False),
                 **queue_page_args(data, state),
             )
@@ -11937,6 +12069,10 @@ def create_app(
             return typed_search(data, answer_projection)
         if name == "search-result":
             return typed_search_detail(actor, text(data, "ref", maximum=32), answer_projection)
+        if name == "suggest-duplicates":
+            project = project_filter(data, use_default=True)
+            title = text(data, "title", maximum=160)
+            return {"items": query().task_suggestions(title, project=project, duplicates=True)}
         if name == "search-tasks":
             project = project_filter(data)
             result = query().tasks(
@@ -12106,6 +12242,10 @@ def create_app(
         if name == "adjust-ask":
             return adjust_ask(actor, number, data)
         if name == "raise-attention":
+            value = data.pop("check_evidence", False)
+            if not (value is True or value is False or value in ("true", "false")):
+                raise RequestError("check_evidence must be true or false.")
+            check_evidence = value is True or value == "true"
             audience = data.pop("audience", "person")
             if audience == "team":
                 intent = data.pop("intent", "ask")
@@ -12113,10 +12253,13 @@ def create_app(
                     raise RequestError("Choose Team Ask or Team Question. FYI requires a Person recipient.")
                 fields = {key: value for key, value in data.items() if key != "id"}
                 kind = "attention" if "options" in fields else "ask"
-                return raise_team_ask(actor, number, kind, fields)
+                receipt = raise_team_ask(actor, number, kind, fields)
+                if check_evidence:
+                    receipt["evidence_advisory"] = "Team requests have no evidence link. Add supporting links to the ticket if needed."
+                return receipt
             if audience != "person":
                 raise RequestError("Choose Person or Team for the request audience.")
-            return raise_attention(actor, number, data)
+            return raise_attention(actor, number, data, check_evidence=check_evidence)
         if name == "my-sent-requests":
             return sent_attention_rows(actor, number, data)
         if name in {"edit-fyi", "fyi-revisions"}:
@@ -12155,7 +12298,7 @@ def create_app(
                 owner = text(data, "owner", maximum=160)
             return mutate(
                 "transfer", actor, data, id=number, note=writing_text(data, "note"),
-                dri=owner,
+                dri=owner, guard=ownership_guard(number, data, name),
             )
         if name == "delete-activity":
             return delete_activity(actor, number, integer(data.get("event"), "Activity ID"))
@@ -12273,6 +12416,103 @@ def create_app(
         if external_agent_pilot:
             app.route("/api/v1/board-watcher-config", methods=("GET", "PUT"))(manage_board_watcher_config)
 
+        def watcher_agent(connection, project, key):
+            person = profiles.get(connection, key)
+            if (key.startswith("watcher:") or not project_agent(person, project)
+                    or not ring1.visible(connection, project, key)):
+                raise RequestError("Choose an eligible agent in this project.", 403)
+
+        def watcher_ticket(connection, project, reference):
+            if not isinstance(reference, str) or not reference.startswith(project + "-"):
+                raise RequestError("Choose an explicit work ticket in the enrolled project.", 403)
+            number = task_number(reference)
+            task = ledger.get_task(connection, number)
+            if (projects.row_reference(task) != reference or projects.row_project(task) != project
+                    or ledger.is_knowledge(task) or ledger.task_goal_kind(connection, number)
+                    or peer_asks.find(connection, number)):
+                raise RequestError("Choose a work ticket in the enrolled project.", 403)
+            if task["state"] in ("done", "closed"):
+                raise RequestError("Choose an open work ticket.", 409)
+            return task
+
+        def watcher_scope(connection, project, actions, data):
+            writes = board_watcher_config.WORK_ACTIONS.intersection(actions)
+            if not writes:
+                if {"agent_allowlist", "ticket_allowlist"}.intersection(data):
+                    raise RequestError("Allow lists require an explicit watcher work action.")
+                return None
+            if set(actions) != board_watcher_config.ACTIONS | writes:
+                raise RequestError("Use the board watcher configuration and selected work actions only.")
+            require_active_project(connection, project)
+            agents, tickets = data.get("agent_allowlist"), data.get("ticket_allowlist", [])
+            if (not isinstance(agents, list) or not agents or not isinstance(tickets, list)
+                    or not all(isinstance(key, str) and key for key in agents + tickets)):
+                raise RequestError("Provide approved agent IDs and optional work ticket references as arrays.")
+            for key in agents:
+                watcher_agent(connection, project, key)
+            # Persist internal task IDs so a later move cannot transfer a grant to another ticket.
+            ids = [watcher_ticket(connection, project, ref)["id"] for ref in tickets]
+            return {"project": project, "agents": agents, "tickets": ids}
+
+        def watcher_work(connection, action, data, grant):
+            owner, project = grant["principal"], grant["project"]
+            config = board_watcher_config.read(connection)
+            scope = config.get("work", {})
+            if config["owner"] != owner or scope.get("project") != project:
+                raise RequestError("This board watcher has no work grant here.", 403)
+            require_active_project(connection, project)
+
+            def approved(key):
+                if key not in scope["agents"]:
+                    raise RequestError("Choose an agent from the watcher allowlist.", 403)
+                watcher_agent(connection, project, key)
+                return key
+
+            if action == "watcher-create":
+                args = Namespace(project=project, by=owner, dri=approved(text(data, "dri", maximum=160)),
+                                 title=text(data, "title", maximum=240), brief="", step=text(data, "step"))
+                number = ledger.create_task_record(connection, args, [])
+            else:
+                task = watcher_ticket(connection, project, data["id"])
+                number = task["id"]
+                if number not in scope["tickets"] and not connection.execute(
+                    "SELECT 1 FROM events WHERE task_id = ? AND action = 'add' AND actor = ?", (number, owner),
+                ).fetchone():
+                    raise RequestError("This ticket is outside the watcher grant.", 403)
+                if (task["event_id"] != integer(data["expected_event"], "current event")
+                        or task["dri"] != data["expected_owner"]
+                        or (action != "watcher-annotate" and task["state"] != "ready")):
+                    raise RequestError("The ticket changed. Check its current state and owner.", 409)
+                approved(task["dri"])
+                if action == "watcher-annotate":
+                    ledger.record(connection, number, "log", owner, task["state"], text(data, "note"), None, [])
+                elif action == "watcher-reassign":
+                    args = Namespace(command="reassign", id=number, by=owner, note="Watcher reassignment.",
+                                     dri=approved(text(data, "dri", maximum=160)),
+                                     can_reassign=lambda db, row: row["id"] == number)
+                    try:
+                        ledger.change_ownership(connection, args, [])
+                    except ValueError as error:
+                        raise RequestError(str(error), 409) from error
+                elif action == "watcher-wake":
+                    event = task["event_id"]
+                    if not projects.current_cue(connection, project, task["at"], event=event):
+                        raise RequestError("Choose a Ready event from the active project.", 409)
+                    if notification_log.queue_owned_ready(connection, number, event, ledger.timestamp()):
+                        # The scheduler observes ticket activity. Preserve the Ready event as the deduplication key.
+                        ledger.record(connection, number, "log", owner, "ready", "Requested Ready delivery.", None, [],
+                                      {"ready_source_event": event})
+                        ledger.bump_revision(connection, project)
+                    receipt = connection.execute(
+                        "SELECT acceptance FROM wake_log WHERE source_event_id = ? AND recipient = ?",
+                        (event, task["dri"]),
+                    ).fetchone()
+                    return {"ticket": data["id"], "event_id": event,
+                            "wake": receipt["acceptance"] if receipt else "not_subscribed"}
+            ledger.bump_revision(connection, project)
+            current = ledger.get_task(connection, number)
+            return {"ticket": projects.row_reference(current), "event_id": current["event_id"]}
+
         def dispatch_board_watcher(action, principal, project, data):
             transaction = tasks_storage.read if action == board_watcher_config.READ else tasks_storage.write
             with transaction(db()) as connection:
@@ -12316,7 +12556,8 @@ def create_app(
         @app.post("/api/v1/external-agents")
         def enroll_external_agent():
             manager = current_actor(write=True, required=True)
-            data = json_body({"project", "name", "principal", "actions", "ring1", "repository"})
+            data = json_body({"project", "name", "principal", "actions", "ring1", "repository",
+                              "agent_allowlist", "ticket_allowlist"})
             project = project_filter(data)
             principal = text(data, "principal", optional=True, maximum=160)
             name = text(data, "name", optional=principal is not None, maximum=100)
@@ -12352,6 +12593,7 @@ def create_app(
                 raise RequestError("Use a boolean Ring 1 enrollment confirmation.")
             with tasks_storage.write(db()) as connection:
                 require_enrollment_manager(connection, manager, project, ",".join(sorted(actions)))
+                work = watcher_scope(connection, project, actions, data)
                 if watcher_enrollment and repository != github_wait_watcher.scope_repository(
                     connection, project, None, project_extensions,
                 ):
@@ -12373,7 +12615,7 @@ def create_app(
                     result["repository"] = repository
                 if board_configured:
                     try:
-                        board_watcher_config.bind(connection, result["principal"], name)
+                        board_watcher_config.bind(connection, result["principal"], name, work=work)
                     except ValueError as error:
                         raise RequestError(str(error), 409) from error
                     ledger.bump_revision(connection)
@@ -12583,6 +12825,16 @@ def create_app(
                     if not wake_report_scope <= set(granted):
                         raise RequestError("Wake reports require signed Inbox access.", 403)
                     return report_external_wake(grant["principal"], project, data)
+                if action in board_watcher_config.WORK_ACTIONS:
+                    with tasks_storage.write(db()) as connection:
+                        active = external_agents.authorize(connection, base, bearer, external_now())
+                        if active is None:
+                            raise RequestError("A current watcher enrollment is required.", 401)
+                        if dict(active) != dict(grant) or not external_credential_allowed(
+                            connection, project, grant["principal"], grant["actions"],
+                        ):
+                            raise RequestError("This watcher grant is no longer current.", 403)
+                        return watcher_work(connection, action, data, grant)
                 if action in board_watcher_config.ACTIONS:
                     return dispatch_board_watcher(action, grant["principal"], project, data)
                 if action == external_agents.REPORT_EXTENSION_HEALTH:
@@ -12655,7 +12907,7 @@ def create_app(
             if name == CODEX_SNAPSHOT_ACTION:
                 return upload_codex_snapshot(data)
             if name in {
-                "task", "my-queue", "unassigned-tasks", "tagged-tasks", "task-activity", "my-watches", "my-activity",
+                "task", "my-queue", "board-tasks", "unassigned-tasks", "tagged-tasks", "task-activity", "my-watches", "my-activity",
                 "search-tasks", "search-with-decisions", "search-activity", "search-results", "search-result",
                 "my-requested-asks", "goal-outcome", "reports-summary",
             }:

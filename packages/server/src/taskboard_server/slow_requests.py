@@ -24,7 +24,7 @@ _ROUTE = re.compile(
 )
 _SAFE_ROUTES = frozenset({
     "/", "/<board_page:page>", "/healthz", "/api/v1/overview", "/api/v1/release", "/api/v1/reports",
-    "/api/v1/reports/request-log", "/api/v1/stats", "/api/v1/tasks/<number>",
+    "/api/v1/reports/request-log", "/api/v1/stats", "/api/v1/stats/counts", "/api/v1/tasks/<number>",
 })
 # Only literal, registered read actions. Never display arbitrary action names.
 _SAFE_RAFT_READS = frozenset({

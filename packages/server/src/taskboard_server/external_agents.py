@@ -39,6 +39,10 @@ ACTION_FIELDS = {
     board_watcher_config.DECLARE: frozenset({"fields", "expected_revision"}),
     board_watcher_config.READ: frozenset(),
     board_watcher_config.REPORT: frozenset({"revision"}),
+    "watcher-create": frozenset({"title", "step", "dri"}),
+    "watcher-annotate": frozenset({"id", "expected_event", "expected_owner", "note"}),
+    "watcher-reassign": frozenset({"id", "expected_event", "expected_owner", "dri"}),
+    "watcher-wake": frozenset({"id", "expected_event", "expected_owner"}),
     REPORT_EXTENSION_HEALTH: frozenset(EXTENSION_HEALTH_FIELDS),
     **{name: frozenset(fields) for name, (_, fields) in github_wait_watcher.ACTIONS.items()},
 }

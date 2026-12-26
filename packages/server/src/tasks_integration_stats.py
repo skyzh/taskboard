@@ -43,8 +43,10 @@ def _github_counts(db, bounds, project, actor):
                    json_extract(context, '$.github_activity_id') AS activity_id,
                    COALESCE(json_extract(context, '$.github_event'), json_extract(context, '$.event_kind')) AS kind,
                    json_extract(context, '$.github_source') AS target
-            FROM events JOIN tasks ON tasks.id = events.task_id
-            WHERE (
+            -- Start at the indexed log and source-event actions before looking up visible tasks.
+            -- A late receipt can have a provider time outside the ledger window.
+            FROM events CROSS JOIN tasks
+            WHERE tasks.id = events.task_id AND (
                 (action = 'log' AND (actor = ? OR actor LIKE 'watcher:%' OR actor LIKE 'external-agent:%')
                  AND json_extract(context, '$.extension') = ?)
                 OR (action = 'source-event' AND actor = 'GitHub' AND json_extract(context, '$.source_kind') = 'github')

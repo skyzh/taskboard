@@ -18,7 +18,7 @@ from taskboard_server import owner_progress
 from tasks_core import (
     CURRENT_STATE_EVENT, display_state_sql, event_label, has_event_context, task_columns,
 )
-from tasks_queries import TEAM_ASK_PROJECT, subagent_launch_join
+from tasks_queries import TEAM_ASK_PROJECT, subagent_launch_match
 
 
 PERIODS = {"hour": (12, 300), "day": (24, 3600), "week": (28, 21600)}
@@ -188,6 +188,28 @@ def activity_series(db, scope, bounds, context, bucket_starts, live):
         return sorted(groups.values(), key=lambda group: (-sum(group["counts"]), group["label"].casefold()))
 
     return totals, {"agent": ranked(actors), "type": ranked(types)}
+
+
+def activity_totals(db, scope, bounds):
+    """Count all visible live events without loading their contexts or ranking details."""
+    selection, params = scope
+    live = _live_event_window(tasks_storage.table_columns(db, "events"))
+    row = db.execute(
+        f"""
+        WITH selected AS ({selection})
+        SELECT COUNT(*) AS events,
+               COUNT(CASE WHEN events.action = 'done' THEN 1 END) AS completions,
+               COUNT(CASE WHEN events.action = 'source-event' AND events.actor = 'TaskNote' THEN 1 END)
+                   AS tasknote_events,
+               COUNT(DISTINCT events.task_id) AS task_count,
+               COUNT(DISTINCT agent.ledger_key) AS agent_count,
+               COUNT(*) - COUNT(agent.ledger_key) AS other_events
+        FROM events JOIN selected ON selected.id = events.task_id
+        LEFT JOIN board_principals AS agent ON agent.ledger_key = events.actor AND agent.kind = 'agent'
+        WHERE {live}
+        """, (*params, *bounds),
+    ).fetchone()
+    return dict(row)
 
 
 def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
@@ -401,8 +423,8 @@ def recorded_subagent_launches(db, bounds, scope):
         WITH selected AS ({selection})
         SELECT COUNT(DISTINCT worker_runs.id)
         FROM worker_runs JOIN selected ON selected.id = worker_runs.task_id
-        {subagent_launch_join(db)}
-        WHERE launch.at >= ? AND launch.at < ?
+        CROSS JOIN events AS launch
+        WHERE {subagent_launch_match(db, indexed=True)} AND launch.at >= ? AND launch.at < ?
         """, (*params, *bounds),
     ).fetchone()[0]
 
@@ -528,9 +550,10 @@ def subagent_parallelism(db, snapshot, *, project, principal):
                    CASE WHEN worker_runs.status IN ('reported', 'collected') THEN worker_runs.reported_at
                         WHEN worker_runs.status = 'stopped' THEN worker_runs.finalized_at END AS ended_at
             FROM worker_runs JOIN selected ON selected.id = worker_runs.task_id
-            {subagent_launch_join(db)}
+            -- Keep SQLite on per-task worker-start receipts instead of scanning all events before the window end.
+            CROSS JOIN events AS launch
             JOIN board_principals AS person ON person.ledger_key = launch.actor AND person.kind = 'agent'
-            WHERE launch.at < ? AND launch.actor = worker_runs.worker
+            WHERE {subagent_launch_match(db, indexed=True)} AND launch.at < ? AND launch.actor = worker_runs.worker
         )
         SELECT * FROM timings WHERE at >= ? OR ended_at IS NULL OR ended_at > ?
         ORDER BY name, actor, at, id
@@ -754,7 +777,7 @@ def bucket_peaks(intervals, first, width, count):
 
 
 def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, principal=None,
-             include_human_attention=False):
+             include_human_attention=False, counts_only=False):
     count, width = PERIODS[period]
     # Ledger timestamps have whole-second precision. Keep the upper bound
     # exclusive without dropping events from the current partial second.
@@ -764,6 +787,12 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
     # Compare whole UTC seconds consistently for both Z and legacy +00:00 rows.
     bounds = (start_at[:-1], end_at[:-1])
     scope = task_scope(db, project, principal)
+    summary = {
+        "period": period, "project": project, "from": start_at, "to": end_at,
+        "recorded_subagent_launches": recorded_subagent_launches(db, bounds, scope),
+    }
+    if counts_only:
+        return {**summary, "activity": activity_totals(db, scope, bounds)}
     selection, params = scope
     context = "events.context" if has_event_context(db) else "'{}'"
     bucket_starts = [utc_text(first + index * width)[:-1] for index in range(count)]
@@ -788,10 +817,9 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
         """, (*params, watcher_task),
     ).fetchone()
     return {
-        "period": period, "project": project, "from": start_at, "to": end_at, "bucket_seconds": width,
+        **summary, "bucket_seconds": width,
         "ticket_flow": flow, "peer_requests": peer_timings(db, scope, context, bounds, first, end),
         "activity": activity_counts(db, bounds, base, scope, context, bucket_starts, principal), "worker_hours": workers,
-        "recorded_subagent_launches": recorded_subagent_launches(db, bounds, scope),
         **({"human_attention": human_attention(db, scope, bounds)} if include_human_attention else {}),
         **({"watcher_measurements": json.loads(measurements[0])} if measurements else {}),
         "buckets": [

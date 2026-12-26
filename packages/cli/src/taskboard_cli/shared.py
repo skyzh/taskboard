@@ -45,7 +45,7 @@ ADVANCES = {
     "start", "update", "wait", "resume", "done", "park", "remind", "unpark",
     "assign-human", "redirect-decision", "withdraw-decision",
 }
-READS = {"ask-capacity", "ask-policy",
+READS = {"suggest-duplicates", "ask-capacity", "ask-policy",
          "context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
          "decision-sweep", "search", "search-results", "search-result", "pull-brain", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
          "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
@@ -456,6 +456,7 @@ def shared_write(board, args, *, context):
                   options=args.option, audience=args.audience, evidence=data or None)
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key, audience=args.audience,
+            check_evidence=args.check_evidence,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
             priority=args.priority, tags=args.request_tags,
             effort=args.effort, needed_by=args.needed_by, time_zone=args.time_zone,
@@ -546,7 +547,11 @@ def shared_write(board, args, *, context):
             data["related"] = task_ref(args.related)
     elif command == "edit":
         action = "edit-task-details"
-        data.update(id=task_ref(args.id), reason=args.note, title=args.title, brief=args.brief)
+        data.update(id=task_ref(args.id), reason=args.note, title=args.title)
+        if args.clear_brief:
+            data["clear_brief"] = True
+        elif args.brief and args.brief.strip():
+            data["brief"] = args.brief
     elif command == "checklist":
         action = "edit-checklist"
         data.update(id=task_ref(args.id), action=args.change, position=args.position, label=args.label)
@@ -770,6 +775,9 @@ def shared_write(board, args, *, context):
                 data.update(defer_minutes=args.defer_minutes, reviewed_event=args.reviewed_event)
                 if args.feature_deferred:
                     data["feature_deferred"] = "true"
+    if command in ("transfer", "reassign") and args.expected_event_id is not None:
+        data.update(expected_owner=args.expected_owner, expected_state=args.expected_state,
+                    expected_event_id=args.expected_event_id)
     data.update(transition_override(args))
     for flag in ("force_delivery", "force_text", "confirm_long_park"):
         data.update(advisory_confirmation(args, flag))
@@ -1201,7 +1209,7 @@ def team_dri_command(board, args):
         label = NEXT_LABELS.get(work["kind"], "Start Ready work")
         reference = f"{work['key']} · {work['run']}" if work["kind"] == "review" else work["key"]
         return f"{label}\n{reference} · {work['title']}\n{task_url(url, work)}"
-    if args.unassigned or args.waiting_on is not None:
+    if args.board or args.owner or args.unassigned or args.waiting_on is not None:
         raise ValueError("A Team DRI token lists its own assigned tickets. Use --status to filter them.")
     if args.status:
         filters["state"] = args.status
@@ -1827,6 +1835,8 @@ def run_shared_action(board, args, context, *, local_dri=None):
                 output += f"\n\n{label} · {prompt['prompt']}"
         if command == "raise-attention":
             output += f"\nAttention request ID: {result['id']}"
+            if hint := result.get("evidence_advisory"):
+                output += f"\nAdvisory · {hint}"
         if delivery := result.get("decision_delivery"):
             output += f"\nDecision request ID: {delivery['request_id']}\n{delivery['url']}"
             if delivery["destination"] == "raft":
@@ -1895,6 +1905,11 @@ def run_shared_action(board, args, context, *, local_dri=None):
 
         decision_sweep.sweep(board, context, args, emit=emit)
         return None
+    if command == "suggest-duplicates":
+        params = {"title": args.title}
+        if args.project:
+            params["project"] = projects.prefix(args.project)
+        return json.dumps(board.invoke(command, params), ensure_ascii=False)
     if command == "search-results":
         params = {"q": args.query, "project": args.project, "scope": args.scope, "type": args.type,
                   "limit": args.limit, "before": args.before, "ticket": args.ticket,
@@ -2027,11 +2042,22 @@ def run_shared_action(board, args, context, *, local_dri=None):
     if args.status == "ready":
         filters["order"] = "priority"
     listing = "unassigned-tasks" if args.unassigned else "my-queue"
+    if args.board or args.owner:
+        listing = "board-tasks"
+        if args.owner:
+            filters["dri"] = board.person(args.owner, None, project=filters.get("project"))
     if args.waiting_on is not None:
         filters["waiting_on"] = args.waiting_on
     tasks = list(board.pages(listing, filters))
-    if tasks:
+    if tasks or listing == "board-tasks":
         output = "\n".join(line for task in tasks for line in task_lines(task, url))
+        if listing == "board-tasks":
+            scope = f"Owner {args.owner}" if args.owner else "Board · All owners and unassigned"
+            project = filters.get("project") or "All visible active projects"
+            header = f"{scope} · {project} · {ledger.STATES[args.status]} · {len(tasks)} matching"
+            if not tasks:
+                return with_guidance(header, "Check the selected state, project and owner.")
+            output = header + "\n" + output
         return with_guidance(output, prompts.get("list", "Open a ticket to read its current step and evidence."))
     if args.unassigned:
         return with_guidance("No matching unassigned tasks.", prompts.get(

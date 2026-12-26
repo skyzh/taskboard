@@ -36,6 +36,12 @@ def add_ask_metadata(parser):
     parser.add_argument("--time-zone", type=nonblank, help="IANA zone for --needed-by, for example America/Los_Angeles.")
 
 
+def add_ownership_conditions(parser):
+    parser.add_argument("--expected-owner", help="Exact task.dri you read, or an empty string for unassigned.")
+    parser.add_argument("--expected-state", choices=STATES, help="Exact task.state you read.")
+    parser.add_argument("--expected-event-id", type=int, help="Exact task.event_id you read. Supply all three conditions or none.")
+
+
 def add_request_tags(parser):
     parser.add_argument("--tag", dest="request_tags", type=nonblank, action="append", metavar="TAG",
                         help="Tag this request, for example size:s. Repeat for multiple tags.")
@@ -167,7 +173,12 @@ def arguments(argv=None):
                       help="Use the configured PostgreSQL board for service and operator commands.")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    add = commands.add_parser("add", help="Create a ready task with one named owner.", epilog=FIELD_GUIDANCE_HELP)
+    duplicates = commands.add_parser("suggest-duplicates", help="Preview up to five similar open tickets before adding one.")
+    duplicates.add_argument("title", type=nonblank)
+    duplicates.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
+
+    add = commands.add_parser("add", help="Create a ready task with one named owner.",
+                              epilog=FIELD_GUIDANCE_HELP + " Use suggest-duplicates to check for similar work first.")
     add.add_argument("title", type=nonblank)
     add.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
     add.add_argument("--dri", type=nonblank, help="Verify the signed-in owner.")
@@ -194,6 +205,8 @@ def arguments(argv=None):
     reminder.set_defaults(note="Update the task reminder.")
 
     attention = commands.add_parser("raise-attention", help="Send a Team Ask or Question, or a Person Question or FYI.")
+    attention.add_argument("--check-evidence", action="store_true",
+                           help="Include sender-only guidance about missing or unverified evidence in the receipt.")
     add_request_tags(attention)
     add_ask_metadata(attention)
     resolve_ask = commands.add_parser("resolve-ask", help="Answer a Team ask or nonblocking Question from its ticket.")
@@ -472,6 +485,7 @@ def arguments(argv=None):
             command.add_argument("--feature-deferred", action="store_true",
                                  help="Record an explicit feature deferral for dependent tickets.")
         if action == "transfer":
+            add_ownership_conditions(command)
             command.add_argument("--dri", required=True, type=nonblank, help="New accountable owner.")
         if action == "update":
             estimate = command.add_mutually_exclusive_group()
@@ -504,6 +518,7 @@ def arguments(argv=None):
         command.add_argument("note", type=nonblank, metavar="REASON")
         command.add_argument("--by", type=nonblank)
         if action == "reassign":
+            add_ownership_conditions(command)
             command.add_argument("--dri", required=True, type=nonblank,
                                  help="New accountable owner. Changing another person's assignment returns an advisory.")
         if action == "reopen":
@@ -599,12 +614,14 @@ def arguments(argv=None):
     external.add_argument("url", type=nonblank, help="HTTP(S) evidence that the exact external trigger occurred.")
     external.add_argument("--label", type=nonblank, help="Display label for the evidence link.")
 
-    edit = commands.add_parser("edit", help="Correct an owned or managed ticket’s title or brief.",
+    edit = commands.add_parser("edit", allow_abbrev=False, help="Correct an owned or managed ticket’s title or brief.",
                                epilog=FIELD_GUIDANCE_HELP)
     edit.add_argument("id", type=task_id)
     edit.add_argument("note", type=nonblank, metavar="REASON")
     edit.add_argument("--title")
-    edit.add_argument("--brief", help="Use an empty value to clear the brief.")
+    brief = edit.add_mutually_exclusive_group()
+    brief.add_argument("--brief", help="Replace the brief. Blank text leaves it unchanged.")
+    brief.add_argument("--clear-brief", action="store_true", help="Erase the saved brief.")
     edit.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     add_transition_override(edit, help_text="Confirm an advisory for editing a record you do not own.")
     add_link_flag(edit)
@@ -808,11 +825,14 @@ def arguments(argv=None):
     access.add_argument("--principal", type=nonblank, help="Exact verified principal ID for a grant or revocation.")
     overview = commands.add_parser(
         "list",
-        help="List tasks in your signed-in queue.",
-        description="List tasks in your signed-in queue. Use --unassigned to see tasks that need an owner.",
+        help="List your tasks or choose board, owner or unassigned work.",
+        description="Default to your signed-in queue. With --status, use --board for all visible owners "
+                    "and unassigned tickets or --owner for one person. All matching pages are included.",
     )
     overview.add_argument("--status", choices=STATES)
     assignee = overview.add_mutually_exclusive_group()
+    assignee.add_argument("--board", action="store_true", help="Include all visible owners and unassigned tickets.")
+    assignee.add_argument("--owner", type=nonblank, help="Filter by exact owner handle, name or stable ID.")
     assignee.add_argument("--dri", type=nonblank, help="Confirm your own identity.")
     assignee.add_argument("--unassigned", action="store_true", help="Show tasks that need an owner.")
     overview.add_argument("--waiting-on", type=nonblank, help="Filter the listed tasks by who they are waiting on.")
@@ -1271,6 +1291,8 @@ def arguments(argv=None):
         add_advisory_confirmation(commands.choices[name], "--force-text",
                                   "Confirm saving text longer than the project's recommendation.")
     args = parser.parse_args(argv)
+    if args.command == "list" and (args.board or args.owner) and not args.status:
+        parser.error("Choose one --status when listing the board or a named owner.")
     if args.command == "link-reference" and args.watch and (
         args.release_condition or args.release_action or args.contains_change
     ):
@@ -1331,6 +1353,10 @@ def arguments(argv=None):
         parser.error("Ticket commands require a running Taskboard server. Use TASKBOARD_URL or the registered Raft app.")
     else:
         args.mode = "shared"
+    if args.command in ("transfer", "reassign"):
+        conditions = (args.expected_owner, args.expected_state, args.expected_event_id)
+        if any(value is not None for value in conditions) and (None in conditions or args.expected_event_id < 1):
+            parser.error("Use --expected-owner, --expected-state and a positive --expected-event-id together.")
     if getattr(args, "defer_minutes", None) is not None:
         if args.mode != "shared" or args.defer_minutes <= 0 or args.reviewed_event is not None:
             parser.error("--in-minutes requires a positive shared Park duration without a dependency review.")

@@ -32,6 +32,11 @@ _TRANSITION_OVERRIDE = {
     **_FORCE_OVERRIDE,
     **_TEXT_OVERRIDE,
 }
+OWNERSHIP_CONDITIONS = {
+    "expected_owner": "Exact task.dri at read time, or empty for unassigned. Supply all three conditions or none.",
+    "expected_state": "Exact task.state at read time. Conditions apply to handoff and reassign only.",
+    "expected_event_id": "Exact task.event_id at read time. A mismatch leaves the ticket unchanged.",
+}
 _ASK_SCHEDULE = {
     "effort": "Recipient effort S, M or L. Supply with priority, needed_by, time_zone and request_key.",
     "needed_by": "Recipient-local date YYYY-MM-DD.",
@@ -86,6 +91,26 @@ class _Action:
             "parameters": parameters,
         }
 
+
+# Only the enrolled watcher ingress can dispatch these actions.
+_WATCHER_TICKET = {
+    "id": "Exact ticket reference in the enrolled project, such as T-1.",
+    "expected_event": "Integer ID of the current state event.",
+    "expected_owner": "Exact current owner ID.",
+}
+_WATCHER_OWNER = {"dri": "Approved eligible agent ID."}
+_WATCHER_ACTIONS = {
+    "watcher-create": _Action("POST", "Create a Ready ticket in the enrolled project.", {
+        "title": "Ticket title.", "step": "First step.", **_WATCHER_OWNER,
+    }),
+    "watcher-annotate": _Action("POST", "Add an Activity note to an open ticket.", {
+        **_WATCHER_TICKET, "note": _NOTE,
+    }),
+    "watcher-reassign": _Action("POST", "Reassign a Ready ticket between approved agents.", {
+        **_WATCHER_TICKET, **_WATCHER_OWNER,
+    }),
+    "watcher-wake": _Action("POST", "Request normal wake delivery for a Ready ticket.", _WATCHER_TICKET),
+}
 
 _ACTIONS = {
     "context": _Action("GET", "Identify your signed-in Raft principal and board profile.",
@@ -385,6 +410,13 @@ _ACTIONS = {
         "waiting_on": "Match an exact dependency or a visible recipient ID, name or username.",
         "order": "Use priority to order Ready tasks by priority and Ready age.", **_PROJECT, **_SCOPE, **_PAGINATION,
     }),
+    "board-tasks": _Action("GET", "List visible tickets in one state across owners, including unassigned work.", {
+        "state": "Task state to list.",
+    }, {
+        "dri": "Exact owner ID. Omit to include every owner and unassigned tickets.",
+        "waiting_on": "Match an exact dependency or a visible recipient ID, name or username.",
+        "order": "Use priority for the board’s Ready order.", **_PROJECT, **_SCOPE, **_PAGINATION,
+    }),
     "unassigned-tasks": _Action("GET", "List tasks that need an owner.", optional={
         "state": "Only include tasks in this state.",
         "waiting_on": "Match an exact dependency or a visible recipient ID, name or username.",
@@ -457,7 +489,10 @@ _ACTIONS = {
         "title": "Project display title.",
     }, {"dri": "Exact verified project owner ID. Defaults to the signed creator.",
         "visibility": "Choose shared (default) or ring1."}),
-    "create-task": _Action("POST", "Create a task you will own.", {
+    "suggest-duplicates": _Action("GET", "Preview up to five similar open tickets before creation.", {
+        "title": "Proposed ticket title.",
+    }, _PROJECT),
+    "create-task": _Action("POST", "Create a task you will own. Use suggest-duplicates to check for similar work first.", {
         "title": "Short, actionable task title. Read field-guidance for the project’s wording and example.",
         "step": "First step for the owner.",
     }, {"request_key": "Reuse this key only for retries of the same ticket creation.",
@@ -715,12 +750,12 @@ _ACTIONS = {
     }, {
         "owner": "New owner's stable ID. Supply this or owner_name.",
         "owner_name": "New owner's exact handle or display name. Supply this or owner.",
-        **_EVIDENCE, **_TEXT_OVERRIDE,
+        **OWNERSHIP_CONDITIONS, **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
     "change-ownership": _Action("POST", "Reopen a ticket, reassign it with project write access, or clear its owner as project manager.", {
         **_TASK, "action": "Choose unassign, reassign, or reopen.", "reason": "Reason for the change.",
     }, {"owner": "New owner's stable ID for reassign or manager reassignment during reopen. Omit to keep the owner.",
-        **_EVIDENCE, **_TRANSITION_OVERRIDE}),
+        **OWNERSHIP_CONDITIONS, **_EVIDENCE, **_TRANSITION_OVERRIDE}),
     "close-task": _Action("POST", "Close unfinished work in a project where you can write.", {
         **_TASK, "reason": "Short reason for closing the task.",
     }, {
@@ -744,12 +779,14 @@ _ACTIONS = {
         "blocker": "Who can act on the blocker, required when blocked.",
         "outcome": "What was verified or what blocks progress, required for blocked and terminal outcomes.",
         "expected_event": "Current rollout event ID, or 0 to expect no saved rollout.",
+        "stages": "Ordered JSON array of resource_type, display_name and optional status (default planned). [] clears.",
         **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
     "edit-task-details": _Action("POST", "Edit the title or brief of a work ticket or Knowledge entry with project write access.", {
         **_TASK, "reason": "Reason for correcting the ticket.",
     }, {"title": "Short, actionable replacement title. Read field-guidance for the project’s wording and example.",
-        "brief": "Replacement brief. Empty clears it.", **_EVIDENCE, **_TRANSITION_OVERRIDE}),
+        "brief": "Replacement brief. Blank input preserves the saved text.",
+        "clear_brief": "Set true without brief to erase saved instructions.", **_EVIDENCE, **_TRANSITION_OVERRIDE}),
     "move-task": _Action("POST", "Move a work ticket as a manager of both projects.", {
         **_TASK, "project": "Destination project prefix.",
     }),
@@ -835,6 +872,7 @@ _ACTIONS = {
     "raise-attention": _Action("POST", "Send a Team Ask or Question, or a Person Question or FYI, from a ticket you own.", {
         **_TASK, "reason": "What needs attention.",
     }, {
+        "check_evidence": "Set true for sender-only evidence guidance on the receipt. Does not fetch external links.",
         "audience": "Use team for the ticket's project queue, or person (the default) for a named recipient.",
         "recipient": "Person audience: human's stable ID. A Taskboard-mode Local DRI defaults to its creator.",
         "recipient_name": "Person audience: exact handle or display name, instead of recipient.",
@@ -973,6 +1011,8 @@ def invoke_action(name, dispatch):
     if name == watcher_config.REPORT_ACTION:
         return _invoke(name, _Action("POST", "Report the watcher config revision applied in the enrolled project.",
                                      {"revision": "Nonnegative integer config revision."}), dispatch)
+    if name in _WATCHER_ACTIONS:
+        return _invoke(name, _WATCHER_ACTIONS[name], dispatch)
     if name == board_watcher_config.DECLARE:
         return _invoke(name, _Action("POST", "Declare the configured board watcher's settings fields.", {
             "fields": "Ordered list of typed field declarations.",

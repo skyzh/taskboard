@@ -482,6 +482,19 @@ class LocalDRIRoutingTest(unittest.TestCase):
         peer_note = action(team, "create-knowledge", {
             "project": "OPS", "title": "Peer guidance", "brief": "Record the result.",
         })["id"]
+        activity = {"id": note, "note": "Verified the sample in Operations."}
+        local("record-activity", activity)
+        event = local("task-activity", query_string={"id": note, "limit": 1})["items"][0]
+        self.assertEqual((event["actor"], event["note"]), (registered["OPS"], activity["note"]))
+        local("record-checkpoint", activity, status=409)
+        unrelated = create("ALT")
+        local("change-ownership", {
+            "id": unrelated, "action": "reassign", "owner": sam_id, "reason": "Review the example.",
+        }, status=403)
+        self.assertEqual(action(team, "task", query_string={"id": unrelated})["task"]["dri"], team_id)
+        advisory = local("record-activity", {**activity, "id": peer_note}, status=409)
+        self.assertEqual(advisory["code"], "PEER_CONTENT_CONFIRMATION_REQUIRED")
+        local("record-activity", {**activity, "id": foreign_note}, status=403)
         self.assertTrue(local("task", query_string={"id": peer_note})["can_edit_details"])
         local("edit-task-details", {"id": peer_note, "brief": "Keep the verified result.", "reason": "Clarify guidance.",
                                     "force": True, "force_reason": "Record the verified result for the guidance maintainer."})
@@ -508,6 +521,7 @@ class LocalDRIRoutingTest(unittest.TestCase):
         local("knowledge-place", {"id": foreign_note, "area": "Review", "index": "true"}, status=403)
         local("knowledge-assign", {"id": note, "dri": team_id})
         local("knowledge-assign", {"id": foreign_note, "dri": team_id}, status=403)
+        local("record-activity", activity, status=409)
         local("record-activity", {
             "id": note, "note": "Verified the sample in Operations.",
             "force": True, "force_reason": "Record the verified sample for the assigned maintainer.",

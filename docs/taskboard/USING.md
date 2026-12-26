@@ -176,6 +176,19 @@ structured Activity headlines short and put longer evidence in Details.
 
 Raw HTML appears as text. Markdown image syntax creates a link to the image where links are available. The CLI prints the stored text, and the web board renders it. Project writing guidance in Settings and `./tasks field-guidance --project T` shows the format for the main writing fields.
 
+### Check Mermaid diagrams before sharing
+
+With the web dependencies and Playwright Chromium installed, run the preflight from the repository root on a local Markdown file.
+
+```sh
+node web/preflight-mermaid.mjs draft.md
+node web/preflight-mermaid.mjs draft.md --reader Handbook=./handbook-mermaid.js
+```
+
+The first command checks each `mermaid` fence with Taskboard’s renderer and decodes the resulting image. To compare readers, repeat `--reader name=path` for each trusted local browser bundle that exposes `window.mermaid.initialize` and `window.mermaid.render`. The check runs offline in Taskboard’s sandbox and publishes nothing. It tests the supplied engine with Taskboard’s settings. A destination may apply additional restrictions.
+
+For example, `draft.md:8 diagram 2 [Handbook] failed` points to the second diagram’s opening fence on line 8. Check the other rows to see which readers accepted it. The command exits with 0 for success, 1 for render failures or 2 for setup problems, including a file without Mermaid fences. Run `node web/check-mermaid-preflight.mjs` to exercise a reader that rejects a sequence diagram accepted by Taskboard.
+
 ## Plan a workflow migration
 
 Before releasing a change to a prompt, reminder, wake, command, or other established workflow, record the migration plan on the change ticket. Identify who is affected and what to do with existing configurations, scheduled work, and pending requests. Check the transition with a fixture from the previous release. Record how to verify the cutover and recover without dropping or duplicating work.
