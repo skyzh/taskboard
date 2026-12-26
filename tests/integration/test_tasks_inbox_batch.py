@@ -1788,6 +1788,40 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(status, "accepted")
         self.assertTrue(fixture.provider.accepted[key]["summary"].endswith(APP_DELIVERY_GUIDANCE))
 
+    def test_selection_uses_one_checked_tip_per_snapshot(self):
+        fixture = self.fixture
+        with closing(fixture.service.connect()) as db, locked_state(fixture.state, fixture.ledger) as state:
+            if not self.postgres_dsn:
+                db.execute("PRAGMA journal_mode=WAL").fetchone()
+            sender = ManagedReadySender(db, state, fixture.scope, self.grant, clock=lambda: fixture.now,
+                                        idle_gate=self.gate, sampled=True, inbox_batches=True)
+            batch = sender.inbox_batch
+            self.assertIs(batch.db, sender.db)
+            saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
+            check = sender._check_history
+
+            def commit_after_check(*args):
+                tip = check(*args)
+                # A second connection commits while selection still holds its read snapshot.
+                fixture.create()
+                return tip
+
+            statements = []
+            if not self.postgres_dsn:
+                db.set_trace_callback(statements.append)
+            with patch.object(sender, "_check_history", side_effect=commit_after_check):
+                members, _, tip, *_ = batch._selected(saved)
+            if not self.postgres_dsn:
+                db.set_trace_callback(None)
+                self.assertEqual(statements.count("SELECT COALESCE(MAX(id), 0) FROM events"), 1)
+            self.assertFalse(members)
+            self.assertEqual(tip, saved["through_event"])
+            members, _, newer, *_ = batch._selected(saved)
+            self.assertTrue(members)
+            self.assertGreater(newer, tip)
+            with self.assertRaisesRegex(ValueError, "Ledger history is behind"):
+                batch._selected(saved, newer + 1)
+
     def test_restored_ledger_behind_unconfirmed_journal_prevents_retry(self):
         self.fixture.create()
         self.fixture.create()

@@ -19,7 +19,6 @@ from taskboard_server.managed_ready import (
     _SampledChoiceChanged,
     _SampledStopRequested,
     _Unauthorized,
-    _latest,
 )
 from taskboard_server.managed_ready_grant import RaftRetry
 from taskboard_server.ready_raft import ReadyEventSendError, send_inbox_event
@@ -299,8 +298,7 @@ class InboxBatchDelivery:
             self.sender._check_subscription(saved)
             if lane is None:
                 self.sender._check_app_delivery_pause(saved, direct=direct)
-            self.sender._check_history(saved, ledger_tip)
-            tip = _latest(self.db)
+            tip = self.sender._check_history(saved, ledger_tip)
             if self.project is not None and ring1.private(self.db, self.project):
                 return [], (), tip, False, False, {}
             goal_enabled = self.project is None or (self.sender.goal_occurrences and has_subscription(

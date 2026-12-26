@@ -364,8 +364,10 @@ class ManagedReadySender:
             raise ValueError("Managed Ready sender scope changed.")
 
     def _check_history(self, saved, ledger_tip=0):
-        if _latest(self.db) < max(ledger_tip, saved["attempt_event"] or saved["through_event"]):
+        tip = _latest(self.db)
+        if tip < max(ledger_tip, saved["attempt_event"] or saved["through_event"]):
             raise ValueError("Ledger history is behind the managed Ready sender.")
+        return tip
 
     def _candidate(self, saved, *, pending_only=False):
         with tasks_storage.read(self.db):
