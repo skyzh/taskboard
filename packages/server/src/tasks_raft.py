@@ -744,6 +744,7 @@ _ACTIONS = {
         "blocker": "Who can act on the blocker, required when blocked.",
         "outcome": "What was verified or what blocks progress, required for blocked and terminal outcomes.",
         "expected_event": "Current rollout event ID, or 0 to expect no saved rollout.",
+        "stages": "Ordered JSON array of resource_type, display_name and optional status (default planned). [] clears.",
         **_EVIDENCE, **_TEXT_OVERRIDE,
     }),
     "edit-task-details": _Action("POST", "Edit the title or brief of a work ticket or Knowledge entry with project write access.", {

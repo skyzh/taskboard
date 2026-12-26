@@ -19,6 +19,7 @@ from tasks_goal_outcome_inventory import created_item, inventory, legacy_context
 import tasks_goals as goals
 import tasks_projects as projects
 import tasks_ring1 as ring1
+import tasks_rollouts as rollouts
 import tasks_storage
 from tasks_recurring import clear_move, moved_slot, moved_slots, save_move, utc, utc_text
 
@@ -524,9 +525,15 @@ def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=
     else:
         return []
     scope, bindings = ring1.visibility(db, "current.project_prefix", principal)
+    plans = principal is not None and event_evidence is not None and tasks_storage.has_table(db, "ticket_rollouts")
+    plan_join = """
+        LEFT JOIN ticket_rollouts AS rollout ON rollout.task_id = current.id
+        LEFT JOIN events AS plan ON plan.id = rollout.event_id AND plan.task_id = current.id
+    """ if plans else ""
     rows = db.execute(f"""
         WITH current AS ({ledger.current_tasks_sql(db)})
-        SELECT current.* FROM current
+        SELECT current.*{", plan.context AS rollout_context" if plans else ""} FROM current
+        {plan_join}
         WHERE current.id IN ({selection}) AND {scope} ORDER BY current.project_prefix, current.project_number, current.id
     """, (*parameters, *bindings)).fetchall()
     outcomes = {}
@@ -543,7 +550,12 @@ def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=
         """, (*parameters, *bindings)).fetchall()
         evidence = event_evidence(events)
         outcomes = {event["task_id"]: evidence[event["id"]] for event in events}
-    return _work_items(db, rows, principal, progress_targets, outcomes if event_evidence is not None else None)
+    items = _work_items(db, rows, principal, progress_targets, outcomes if event_evidence is not None else None)
+    if plans:
+        for row, item in zip(rows, items, strict=True):
+            if stages := rollouts.saved_stages(row["rollout_context"]):
+                item["rollout_stages"] = stages
+    return items
 
 
 def _work_items(db, rows, principal, progress_targets, outcomes=None):

@@ -2679,7 +2679,11 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     linked_work: [
       { ticket: 'T-7', title: 'Linked test', owner: 'Morgan', state: 'done', brief: 'Run the **signed** test.',
         outcome: { event_id: 90, at, actor: 'Morgan', note: 'Tests passed.' } },
-      { ticket: 'T-8', title: 'Linked follow-up', owner: 'Blake', state: 'ready', brief: null, outcome: null },
+      { ticket: 'T-8', title: 'Linked follow-up', owner: 'Blake', state: 'ready', brief: null, outcome: null,
+        rollout_stages: [
+          { display_name: 'West', resource_type: 'region', status: 'active' },
+          { display_name: 'All phones', resource_type: 'device group', status: 'planned' },
+        ] },
     ],
     runs: [{ key: 'advance:run', action: 'advance', started_at: at, started_event_id: 89 },
       { key: 'advance:missed', action: 'advance', missed_at: missed.missed_at },
@@ -2711,6 +2715,8 @@ test('Goal detail puts signed outcomes, paged Reviews and linked work inline', (
     assert.match(markup, /Review · Pending.*Review · Missed.*<dt>Missed<\/dt>/)
     assert.match(markup, /aria-label="Load more reviews"/)
     assert.match(markup, /href="#task-T-7".*Linked test.*href="#task-T-8".*Linked follow-up/)
+    assert.match(markup, /Linked follow-up.*aria-label="Rollout stages".*West · region · Active.*All phones · device group · Planned/)
+    assert.equal((markup.match(/All phones/g) || []).length, 1)
     assert.match(markup, /Open graph/)
     assert.doesNotMatch(markup, /<details|<summary|Ticket description|Latest signed outcome|Tests passed|Linked work dependencies/)
     assert.match(markup, /href="#task-T-6"[^>]*>.*Published sample/)

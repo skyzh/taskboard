@@ -10,6 +10,14 @@ const statuses = {
   rolled_back: 'Rolled back',
 }
 
+export function RolloutStages({ stages }) {
+  if (!stages?.length) return null
+  return <ol aria-label="Rollout stages">
+    {stages.map(({ display_name, resource_type, status }, index) =>
+      <li key={index}>{display_name} · {resource_type} · {status === 'planned' ? 'Planned' : statuses[status]}</li>)}
+  </ol>
+}
+
 function RolloutEditor({ current, task, revision, onChanged }) {
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState(current?.status || 'active')
@@ -106,6 +114,7 @@ export default function RolloutStatus({ configuration, task, revision, editing, 
       <dd>
         {current && <>
           <span>{statuses[current.status]} · {configuration.owner_name || current.owner}</span>
+          <RolloutStages stages={current.stages} />
           <dl>
             <div><dt>Current audience</dt><dd>{current.current_audience}</dd></div>
             <div><dt>Intended audience</dt><dd>{current.intended_audience}</dd></div>

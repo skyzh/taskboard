@@ -1,6 +1,7 @@
 """Staged rollout status and due checks on the original release ticket."""
 
 from datetime import datetime, timezone
+import json
 
 import tasks_projects as projects
 import tasks_ring1 as ring1
@@ -8,15 +9,29 @@ import tasks_storage
 
 
 FIELDS = ("status", "owner", "current_audience", "intended_audience", "expansion_criteria",
-          "rollback_criteria", "next_check_at", "blocker", "outcome")
+          "rollback_criteria", "next_check_at", "blocker", "outcome", "stages")
 ACTION = "set-rollout-status"
 ACTIVE = {"active", "blocked"}
 TERMINAL = {"completed", "rolled_back"}
 
 
+def saved_stages(context):
+    # The current rollout points to the exact audited plan, including its array order.
+    return json.loads(context).get("audit", {}).get("rollout", {}).get("stages") if context else None
+
+
 def get(db, task_id):
-    row = db.execute("SELECT * FROM ticket_rollouts WHERE task_id = ?", (task_id,)).fetchone()
-    return dict(row) if row is not None else None
+    row = db.execute("""
+        SELECT rollout.*, events.context AS rollout_context FROM ticket_rollouts AS rollout
+        LEFT JOIN events ON events.id = rollout.event_id AND events.task_id = rollout.task_id
+        WHERE rollout.task_id = ?
+    """, (task_id,)).fetchone()
+    if row is None:
+        return None
+    result = dict(row)
+    if (stages := saved_stages(result.pop("rollout_context"))) is not None:
+        result["stages"] = stages
+    return result
 
 
 def guard_ticket_end(db, task_id):

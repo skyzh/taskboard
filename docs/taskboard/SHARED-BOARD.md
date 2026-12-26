@@ -1404,6 +1404,21 @@ For a staged release, use the signed rollout action to record the owner,
 audiences, expansion and rollback criteria, and next check. The ticket's
 **Rollout status** displays the saved record. Ordinary releases leave this field unset.
 
+Optionally include `stages` in `set-rollout-status` as an ordered JSON array of up to 20 entries.
+Choose a resource type and display name for each stage. For example,
+
+```json
+[
+  {"resource_type": "region", "display_name": "West", "status": "active"},
+  {"resource_type": "device group", "display_name": "All phones"}
+]
+```
+
+Each stage defaults to `planned` and can also be `active`, `blocked`, `completed` or `rolled_back`.
+Omit the field to retain the previous plan or pass `[]` to clear it. Signed readers see
+the saved order on the release ticket and its linked Goal detail, including planned stages.
+Recording a stage neither authorizes nor performs a release.
+
 The existing operator tick also checks staged rollouts, at most once per UTC
 hour when a check is due. It adds one Inbox request to the rollout owner
 for the saved check. Save an updated rollout with a future check, or record

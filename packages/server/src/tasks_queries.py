@@ -2694,6 +2694,8 @@ class BoardQueries:
                     event.update(action=stored["action"], label="Activity", note="")
                 events.append(event)
                 continue
+            if self.principal is None:
+                context.get("audit", {}).get("rollout", {}).pop("stages", None)
             details = context.pop("activity_details", None)
             if request_id := context.pop("team_ask_id", None):
                 details = team_answers.get((row["task_id"], request_id))

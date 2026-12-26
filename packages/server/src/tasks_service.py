@@ -3220,6 +3220,26 @@ def create_app(
                 ledger.bump_revision(connection, project)
         return {"receipt": f"{projects.row_reference(task)} · Ticket field recorded", "event_id": event, "field": value}
 
+    def rollout_stages(data):
+        items = data["stages"]
+        if isinstance(items, str):
+            items = array_arg(data, "stages")
+        if not isinstance(items, list) or len(items) > 20:
+            raise RequestError("Provide an ordered array of up to 20 rollout stages.")
+        stages = []
+        for item in items:
+            if not isinstance(item, dict) or item.keys() - {"resource_type", "display_name", "status"}:
+                raise RequestError("Provide a resource type, display name and optional status for each stage.")
+            status = item.get("status", "planned")
+            if not isinstance(status, str) or status not in rollouts.ACTIVE | rollouts.TERMINAL | {"planned"}:
+                raise RequestError("Choose Planned, Active, Blocked, Completed, or Rolled back for each stage.")
+            stages.append({
+                "resource_type": text(item, "resource_type", maximum=160),
+                "display_name": text(item, "display_name", maximum=240),
+                "status": status,
+            })
+        return stages
+
     def set_rollout_status(actor, number, data):
         status = text(data, "status", maximum=16)
         if status not in rollouts.ACTIVE | rollouts.TERMINAL:
@@ -3266,6 +3286,10 @@ def create_app(
             if task["state"] in ("done", "closed"):
                 raise RequestError("Choose an open release ticket.", 409)
             value["owner"] = require_person(owner, task_id=number)
+            if "stages" in data:
+                value["stages"] = rollout_stages(data)
+            elif previous and "stages" in previous:
+                value["stages"] = previous["stages"]
             if "expected_event" in data:
                 raw_event = data["expected_event"]
                 expected_event = 0 if str(raw_event) == "0" else integer(raw_event, "rollout event ID")

@@ -204,7 +204,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "set-ticket-field": ("POST", "id field method basis", "value currency coverage url label"),
             "set-rollout-status": (
                 "POST", "id status owner current_audience intended_audience expansion_criteria rollback_criteria",
-                "next_check_at blocker outcome expected_event url label force_text",
+                "next_check_at blocker outcome expected_event stages url label force_text",
             ),
             "edit-task-details": ("POST", "id reason", "title brief url label force_text force force_reason"),
             "move-task": ("POST", "id project", ""),
