@@ -53,43 +53,39 @@ class BareOnlineReplay(service.BackendTestCase):
         self.trial = None
         self.enrollment_revision = 1
         self.observations = []
-        self.enterContext(patch.object(operator, "_raft", side_effect=self.raft_read))
+        self.presence = operator.BoardPresence(self.fixture.identity.server_id, "sender", "fixture",
+                                               clock=lambda: self.fixture.now)
+        self.enterContext(patch("taskboard_server.sender_presence._get", side_effect=self.raft_read))
         self.restart_gate()
 
-    def raft_read(self, *args):
-        if args == ("auth", "whoami"):
-            return json.dumps({"data": {"serverConfirmed": True, "server": {
-                "id": self.fixture.identity.server_id, "slug": "fixture",
-            }}})
-        self.assertEqual(args, ("user", "info", f"@{managed.RECIPIENT.lower()}", "--limit", "1"))
+    def raft_read(self, route, key):
+        self.assertEqual(route, "server")
         self.before_read()
         offset = int(self.fixture.now - self.harness.origin)
         self.observations.append((offset, self.status, self.user, self.fail_read))
         if self.fail_read:
-            raise subprocess.TimeoutExpired(args, 5)
-        return f"## User\nUser: @{self.user}\nKind: agent\n{self.status}\n"
+            raise TimeoutError
+        state, activity = self.status.removeprefix("Status: ").split("; ")
+        activity, _, detail = activity.partition(": ")
+        return {"runtimeContext": {"agentId": "sender", "serverId": self.fixture.identity.server_id},
+                "agents": [{"name": self.user, "status": state, "activity": activity, "activityDetail": detail}]}
 
     def test_named_idle_with_separate_carrier_detail(self):
         db = self.enterContext(closing(self.fixture.service.connect()))
-        read = operator._recipient_status(db, self.fixture.identity, allow_online=True)
-        self.status = BARE + "\nActivity detail:\n  │ Idle"
-        self.assertEqual(read(), "idle")
-        self.status += "\n  │ extra"
-        self.assertEqual(read(), "unknown")
-        self.status = IDLE + "\nActivity detail:\n  │ Working"
-        self.assertEqual(read(), "unknown")
-        self.status = BARE + "\nActivity detail:\n  │ Working"
-        self.assertEqual(read(), "unknown")
-        self.status = BARE + "\nDescription (written by them, not by Raft):\n  │ Idle"
-        self.assertEqual(read(), "online")
+        read = operator._recipient_status(db, self.fixture.identity, allow_online=True, presence=self.presence)
+        for self.status, expected in ((IDLE, "idle"), (IDLE + "\nextra", "unknown"), (WORKING, "unknown"),
+                                      (BARE, "online"), (OFFLINE, "unknown")):
+            self.assertEqual(read(fresh=True), expected)
+        self.user = "Elsewhere"
+        self.assertEqual(read(fresh=True), "unknown")
 
     def restart_gate(self):
         self.harness.restart()
         db = self.enterContext(closing(self.fixture.service.connect()))
-        operator._verify_raft_server(self.fixture.identity.server_id, "fixture")
-        read = operator._recipient_status(db, self.fixture.identity, allow_online=self.trial is not None)
+        self.presence.until = 0
+        read = operator._recipient_status(db, self.fixture.identity, allow_online=self.trial is not None, presence=self.presence)
         self.harness.gate = SampledIdleGate(
-            read, clock=lambda: self.fixture.now - self.harness.origin, include_boundary=True,
+            read, clock=lambda: self.fixture.now - self.harness.origin, include_boundary=True, board_presence=True,
         )
 
     def enable_bare_lane(self, *, expires=600):
@@ -154,7 +150,7 @@ class BareOnlineReplay(service.BackendTestCase):
     def service_gate(self):
         db = self.enterContext(closing(self.fixture.service.connect()))
         self.harness.gate = _delivery_gate(db, self.fixture.identity,
-                                           SimpleNamespace(board_wide=True, online_ready=self.trial))
+                                           SimpleNamespace(board_wide=True, online_ready=self.trial), self.presence)
         self.harness.gate.clock = lambda: self.fixture.now - self.harness.origin
 
     def test_managed_expired_trial_returns_to_ordinary_delivery(self):

@@ -9,13 +9,12 @@ import re
 from pathlib import Path
 import signal
 import stat
-import subprocess
 import sys
 from threading import Event
 from time import monotonic
 
 from raft_auth import Identity
-from taskboard_client.raft_status import named_status
+from taskboard_server.sender_presence import BoardPresence
 from taskboard_server.managed_ready import (
     SAMPLED_STATE_BY_PROJECT, ManagedReadySender, SampledIdleGate, SenderScope, initialize, saved_binding,
 )
@@ -85,71 +84,26 @@ def _run(sender, stop):
     return 0
 
 
-def _raft(*args):
-    return subprocess.run(
-        ["raft", *args], check=True, capture_output=True, text=True, timeout=5,
-    ).stdout
-
-
-def _service_raft(counts, site, *args):
-    if counts is None:
-        return _raft(*args)
-    # Cover spawn through reap so a snapshot can flag either partial edge.
-    counts.add("launches_in_flight")
-    try:
-        command = ["raft", *args]
-        try:
-            child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        except OSError:
-            counts.add(site + "_failures")
-            raise
-        with child:
-            counts.add(site + "_starts")
-            try:
-                stdout, stderr = child.communicate(timeout=5)
-            except BaseException:
-                child.kill()
-                raise  # Popen.__exit__ waits for the killed child.
-            if child.returncode:
-                raise subprocess.CalledProcessError(child.returncode, command, stdout, stderr)
-            return stdout
-    finally:
-        counts.add("launches_in_flight", -1)
-
-
 def _verify_raft_server(server_id, server_slug, *, counts=None):
-    auth = json.loads(_service_raft(counts, "startup", "auth", "whoami"))["data"]
-    server = auth["server"]
-    if not auth["serverConfirmed"] or (server["id"], server["slug"]) != (server_id, server_slug):
-        raise ValueError("Raft must resolve the enrolled server.")
+    return BoardPresence.open(server_id, server_slug, counts)
 
 
-def _recipient_status(db, identity, *, allow_online=False, counts=None):
+def _recipient_status(db, identity, *, allow_online=False, presence):
     principal = for_identity(db, identity)
     handle = principal["username"] if principal else ""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", handle):
         raise ValueError("The enrolled recipient needs a verified Raft handle.")
 
     @timed("raft_presence", cpu=False)
-    def read_status():
-        try:
-            text = _service_raft(counts, "presence", "user", "info", f"@{handle}", "--limit", "1")
-        except subprocess.SubprocessError:
-            return "unknown"
-        status = named_status(text, handle)
-        if status == "Status: active; online: Idle":
-            return "idle"
-        if allow_online and status == "Status: active; online":
-            return "online"
-        return "unknown"
+    def read_status(*, fresh=False):
+        status = presence.read(handle, fresh=fresh)
+        return status if allow_online or status == "idle" else "unknown"
 
     return read_status
 
 
 def _pilot_status(db, identity, server_slug):
-    read_status = _recipient_status(db, identity)
-    _verify_raft_server(identity.server_id, server_slug)
-    return read_status
+    return _recipient_status(db, identity, presence=_verify_raft_server(identity.server_id, server_slug))
 
 
 def _check_run_mode(state, event_id, *, sampled=False, scope):
@@ -315,7 +269,7 @@ def main(argv=None, *, transport=http_json):
                 idle_gate = None
                 if sampled or event_id is not None:
                     idle_gate = SampledIdleGate(_pilot_status(db, identity, args.server_slug), clock=monotonic,
-                                                include_boundary=sampled)
+                                                include_boundary=sampled, board_presence=True)
                 grant = None
                 if args.delivery_command is None:
                     grant = ManagedReadyGrant(args.client_id, _read_token(args.secret_fd),

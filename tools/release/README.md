@@ -1204,15 +1204,32 @@ If endpoints or group membership differ, leave the child share unknown.
 When supported, `children_cpu_ns` reports cumulative CPU for all children
 reaped by this process. Missing or null means unavailable. Take one delta per
 process across snapshots from the same invocation. Discard resets, gaps and
-windows with nonzero `events.launches_in_flight` at either edge. This gauge
-covers spawn through cleanup. CPU appears at reap, including work done before
-the window. It can include unrelated children and unsuccessful exec attempts.
-
-`startup_starts` and `presence_starts` count successful launches, including
-later timeouts and nonzero exits. `startup_failures` and `presence_failures`
-count spawn errors. These events cannot attribute CPU to individual sites.
-Short-lived children can escape process sampling. Keep the rest of the private
+windows with nonzero `events.launches_in_flight` at either edge on older
+builds. The API sender starts no Raft child. Its optional counters record
+`context_reads`, `presence_reads` and `presence_failures`. Keep the private
 status file local because its scope rows identify recipients.
+
+#### Raft presence binding
+
+Set `TASKBOARD_RAFT_AGENT_CREDENTIAL_FILE` to the absolute path of the
+existing operator-owned private Raft profile credential.json (CLI 1.25.19,
+schema 1). Keep the separate delivery app grant unchanged. The sender checks
+the fixed https://api.raft.build origin, server ID, slug and agent ID at
+startup using GET /internal/agent-api/context. Missing or mismatched identity
+blocks startup. There is no CLI fallback.
+
+The shared scheduler reads one board snapshot filtered to configured agents.
+Changed work and deadlines trigger selection. Unchanged scopes stagger
+their 60-second safety checks across ten-second polls. Each recipient keeps
+a separate journal and a fresh eligibility check before dispatch.
+
+A pending board poll reads GET /internal/agent-api/server once for concurrent
+observers and selects only the enrolled handles. A failed or ambiguous
+observation clears eligibility. The final authorization always reads again.
+An empty board no longer builds Idle credit. With a ten-second poll a new
+ordinary wake needs 30 seconds of observed eligibility after detection,
+typically 30–40 seconds from arrival plus read and scheduling time. Quiet
+Inbox delivery and paced recovery retain their separate rules.
 
 #### Restore the checked worker
 

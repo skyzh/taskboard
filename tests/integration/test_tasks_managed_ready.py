@@ -790,24 +790,17 @@ class ManagedSenderTest(unittest.TestCase):
             stop = Event()
             snapshots = []
 
-            def raft(*args):
-                if args == ("auth", "whoami"):
+            def read(route, key):
+                if route == "context":
                     if identity_timeout:
-                        raise subprocess.TimeoutExpired(["raft", *args], 5, output=denied_detail)
-                    return json.dumps({"data": {"serverConfirmed": True, "server": {
-                        "id": self.identity.server_id, "slug": "fixture",
-                    }}})
-                return f"User: {args[2]}\nKind: agent\nStatus: active; online: Idle\n"
+                        raise TimeoutError(denied_detail)
+                    return {"server": {"id": self.identity.server_id, "slug": "fixture"}, "agent": {"id": "sender"}}
+                self.assertEqual(route, "server")
+                return {"runtimeContext": {"agentId": "sender", "serverId": self.identity.server_id},
+                        "agents": [{"name": name, "status": "active", "activity": "online", "activityDetail": "Idle"}
+                                   for name in handles]}
 
-            def launch(argv, **kwargs):
-                self.assertEqual(argv[0], "raft")
-                process = MagicMock(returncode=0)
-                process.__enter__.return_value = process
-                process.communicate.return_value = (raft(*argv[1:]), "")
-                return process
-
-            carrier = (patch.object(subprocess, "Popen", side_effect=launch) if counters else
-                       patch("taskboard_server.managed_ready_operator._raft", side_effect=raft))
+            carrier = patch("taskboard_server.sender_presence._get", side_effect=read)
 
             def write_status(path, data):
                 snapshots.append(data)
@@ -826,6 +819,8 @@ class ManagedSenderTest(unittest.TestCase):
                 # Keep scheduled cleanup on the same clock as the sampler.
                 patch("tasks_core.timestamp", lambda: runtime.timestamp(at)),
                 carrier as raft_call,
+                patch("taskboard_server.sender_presence._profile", return_value=("sender", "fixture")),
+                patch.object(subprocess, "Popen", side_effect=AssertionError("Unexpected child")) as child,
                 patch.dict(os.environ, {"TASKBOARD_SENDER_COUNTS": "1" if counters else "0"}),
                 patch("taskboard_server.managed_ready_service._write_status", side_effect=write_status),
                 patch("taskboard_server.managed_ready_service.locked_state", wraps=locked_state) as lock_journal,
@@ -875,9 +870,9 @@ class ManagedSenderTest(unittest.TestCase):
                 self.assertEqual(set(values), {"monotonic_ns", "parent_cpu_ns", "children_cpu_ns", "events"})
                 initial = snapshots[0]["scheduler_counts"]
                 self.assertEqual(initial["events"], {})
-                self.assertEqual(values["events"]["startup_starts"], 1)
-                self.assertEqual(values["events"]["presence_starts"], 17)
-                self.assertEqual(values["events"]["launches_in_flight"], 0)
+                self.assertEqual(values["events"]["context_reads"], 1)
+                self.assertEqual(values["events"].get("presence_reads", 0), 0)
+                child.assert_not_called()
                 if initial["children_cpu_ns"] is not None and values["children_cpu_ns"] is not None:
                     self.assertGreaterEqual(values["children_cpu_ns"], initial["children_cpu_ns"])
                 self.assertEqual(values["events"].get("iterations"), 17, snapshot["scopes"][0])
@@ -887,20 +882,16 @@ class ManagedSenderTest(unittest.TestCase):
                 for scope, handle in zip(scopes, handles):
                     self.assertNotIn(handle, metrics)
                     self.assertNotIn(scope.recipient, metrics)
-                calls = [tuple(call.args[0][1:]) for call in raft_call.call_args_list]
             else:
                 self.assertNotIn("scheduler_counts", snapshot)
-                calls = [call.args for call in raft_call.call_args_list]
-            self.assertEqual(calls[0], ("auth", "whoami"))
+            self.assertEqual([call.args[0] for call in raft_call.call_args_list], ["context"])
             if identity_timeout:
-                self.assertEqual(calls, [("auth", "whoami")])
                 lock_journal.assert_not_called()
                 self.assertEqual(snapshot["active"], 0)
                 self.assertEqual({(row["status"], row["reason"]) for row in snapshot["scopes"]},
                                  {("failed", "raft_identity_timeout")})
                 self.assertNotIn(denied_detail, json.dumps(snapshots))
             else:
-                self.assertCountEqual(calls[1:], [("user", "info", f"@{handle}", "--limit", "1") for handle in handles])
                 self.assertEqual(snapshot["active"], 17)
                 self.assertTrue(all(row["status"] in {"idle", "awaiting_idle"} for row in snapshot["scopes"]))
                 self.assertEqual(lock_journal.call_count, 17)
@@ -1635,19 +1626,19 @@ class ManagedSenderTest(unittest.TestCase):
         stop_at = 50
         reads = []
 
-        def carrier(*words):
+        def carrier(route, key):
             nonlocal runtime
-            if words == ("auth", "whoami"):
-                return json.dumps({"data": {"serverConfirmed": True, "server": {
-                    "id": self.identity.server_id, "slug": "fixture",
-                }}})
-            self.assertEqual(tuple(word.casefold() for word in words),
-                             ("user", "info", f"@{RECIPIENT.casefold()}", "--limit", "1"))
+            if route == "context":
+                return {"server": {"id": self.identity.server_id, "slug": "fixture"}, "agent": {"id": "sender"}}
+            self.assertEqual(route, "server")
             reads.append(self.now - origin)
             suffix = f": {runtime}" if runtime else ""
             if self.now - origin == 50:
                 runtime = "Idle"
-            return f"## User\nUser: @{RECIPIENT}\nKind: agent\nStatus: active; online{suffix}\n"
+            return {"runtimeContext": {"agentId": "sender", "serverId": self.identity.server_id},
+                    "agents": [{"name": RECIPIENT, "status": "active", "activity": "online",
+                                "activityDetail": suffix.removeprefix(": ")}]}
+
 
         def wait(seconds):
             self.now += seconds
@@ -1656,7 +1647,9 @@ class ManagedSenderTest(unittest.TestCase):
             output = StringIO()
             with (TemporaryFile(dir=self.ledger.parent) as secret, redirect_stdout(output),
                   patch(f"{command}.Event") as stop,
-                  patch(f"{command}._raft", side_effect=carrier),
+                  patch("taskboard_server.sender_presence._profile", return_value=("sender", "fixture")),
+                  patch("taskboard_server.sender_presence._get", side_effect=carrier),
+                  patch("taskboard_server.sender_presence.monotonic", side_effect=lambda: self.now - origin),
                   patch(f"{command}.monotonic", side_effect=lambda: self.now - origin),
                   patch(f"{command}.ManagedReadySender", partial(ManagedReadySender, clock=lambda: self.now)),
                   patch(f"{command}.ManagedReadyGrant", partial(ManagedReadyGrant, clock=lambda: self.now))):
@@ -1728,22 +1721,22 @@ class ManagedSenderTest(unittest.TestCase):
         sends = []
         stop_at = 60
 
-        def carrier(*words):
-            if words == ("auth", "whoami"):
-                return json.dumps({"data": {"serverConfirmed": True, "server": {
-                    "id": self.identity.server_id, "slug": "fixture",
-                }}})
-            self.assertEqual(tuple(word.casefold() for word in words),
-                             ("user", "info", f"@{RECIPIENT.casefold()}", "--limit", "1"))
+        def carrier(route, key):
+            if route == "context":
+                return {"server": {"id": self.identity.server_id, "slug": "fixture"}, "agent": {"id": "sender"}}
+            self.assertEqual(route, "server")
             offset = int(self.now - origin)
             reads.append(offset)
             if offset == 10:
-                raise subprocess.TimeoutExpired("fixture availability", 5)
+                raise TimeoutError
             if reads[-2:] == [50, 50]:
                 # The final Idle read is fresh. The exact signed choice then changes.
                 set_priority(priority["task"], "normal")
                 set_priority(earlier["task"], "high")
-            return f"## User\nUser: @{RECIPIENT}\nKind: agent\nStatus: active; online: Idle\n"
+            return {"runtimeContext": {"agentId": "sender", "serverId": self.identity.server_id},
+                    "agents": [{"name": RECIPIENT, "status": "active", "activity": "online",
+                                "activityDetail": "Idle"}]}
+
 
         def wait(seconds):
             self.now += seconds
@@ -1752,7 +1745,9 @@ class ManagedSenderTest(unittest.TestCase):
             output = StringIO()
             with (TemporaryFile(dir=self.ledger.parent) as secret, redirect_stdout(output),
                   patch(f"{command}.Event") as stop,
-                  patch(f"{command}._raft", side_effect=carrier),
+                  patch("taskboard_server.sender_presence._profile", return_value=("sender", "fixture")),
+                  patch("taskboard_server.sender_presence._get", side_effect=carrier),
+                  patch("taskboard_server.sender_presence.monotonic", side_effect=lambda: self.now - origin),
                   patch(f"{command}.monotonic", side_effect=lambda: self.now - origin),
                   patch(f"{command}.ManagedReadySender", partial(ManagedReadySender, clock=lambda: self.now)),
                   patch(f"{command}.ManagedReadyGrant", partial(ManagedReadyGrant, clock=lambda: self.now))):
@@ -2028,7 +2023,7 @@ class ManagedSenderTest(unittest.TestCase):
         def run(*command_options):
             output = StringIO()
             with (redirect_stdout(output), patch(f"{command}.Event") as stop,
-                  patch(f"{command}._pilot_status", return_value=lambda: "idle"),
+                  patch(f"{command}._pilot_status", return_value=lambda **kw: "idle"),
                   patch(f"{command}.monotonic", side_effect=lambda: self.now - origin),
                   patch(f"{command}.ManagedReadySender", partial(ManagedReadySender, clock=lambda: self.now)),
                   patch(f"{command}.ManagedReadyGrant", side_effect=AssertionError("Unexpected OAuth")) as oauth,

@@ -1,0 +1,98 @@
+"""Read-only presence for one sender board via the Raft agent API."""
+
+from http.client import HTTPException, HTTPSConnection
+import json
+import os
+from threading import Lock
+from time import monotonic
+
+from taskboard_server.ready_wake_operator import _private_file, _read_token
+
+
+def _profile(server):
+    path = os.environ.get("TASKBOARD_RAFT_AGENT_CREDENTIAL_FILE")
+    if not path or not os.path.isabs(path):
+        raise ValueError("Supply the private sender profile path.")
+    profile = json.loads(_read_token(_private_file(path)))
+    if not (isinstance(profile, dict) and profile.get("schemaVersion") == 1
+            and profile.get("serverUrl") in ("https://api.raft.build", "https://api.raft.build/")
+            and profile.get("serverId") == server and isinstance(profile.get("agentId"), str)
+            and profile["agentId"] and isinstance(profile.get("apiKey"), str)
+            and profile["apiKey"].startswith("sk_agent_") and profile["apiKey"].isprintable()
+            and isinstance(profile.get("scopes"), list) and "read" in profile["scopes"]):
+        raise ValueError("Invalid sender profile binding.")
+    return profile["agentId"], profile["apiKey"]
+
+
+def _get(route, key):
+    connection = HTTPSConnection("api.raft.build", timeout=5)
+    try:
+        connection.request("GET", "/internal/agent-api/" + route,
+                           headers={"Authorization": "Bearer " + key, "Accept": "application/json"})
+        response = connection.getresponse()
+        limit = 4 * 1024 * 1024
+        raw = response.read(limit + 1)
+        if response.status == 200 and len(raw) <= limit:
+            document = json.loads(raw)
+            if isinstance(document, dict):
+                return document
+    except (HTTPException, ValueError, RecursionError):
+        pass
+    finally:
+        connection.close()
+    raise ValueError("Raft agent read failed.")
+
+
+class BoardPresence:
+    def __init__(self, server, agent, key, counts=None, *, clock=monotonic):
+        self.server, self.agent, self.key = server, agent, key
+        self.counts, self.clock = counts, clock
+        self.lock = Lock()
+        self.until = 0
+        self.rows = {}
+
+    @classmethod
+    def open(cls, server, slug, counts=None):
+        agent, key = _profile(server)
+        if counts:
+            counts.add("context_reads")
+        context = _get("context", key)
+        if (context["server"]["id"], context["server"]["slug"], context["agent"]["id"]) != (server, slug, agent):
+            raise ValueError("Raft must resolve the enrolled sender and server.")
+        return cls(server, agent, key, counts, clock=monotonic)
+
+    def _snapshot(self):
+        if self.counts:
+            self.counts.add("presence_reads")
+        data = _get("server", self.key)
+        runtime = data["runtimeContext"]
+        if (runtime["serverId"], runtime["agentId"]) != (self.server, self.agent) or not isinstance(data["agents"], list):
+            raise ValueError("Raft board identity changed.")
+        rows = {}
+        for row in data["agents"]:
+            if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+                continue
+            name = row["name"].casefold()
+            state = "unknown"
+            if name not in rows and row.get("status") == "active" and row.get("activity") == "online":
+                detail = row.get("activityDetail")
+                if detail == "Idle":
+                    state = "idle"
+                elif detail in (None, ""):
+                    state = "online"
+            rows[name] = state
+        return rows
+
+    def read(self, handle, *, fresh=False):
+        with self.lock:
+            if fresh or self.clock() >= self.until:
+                try:
+                    self.rows = self._snapshot()
+                except (OSError, ValueError, KeyError, TypeError):
+                    self.rows = {}
+                    if self.counts:
+                        self.counts.add("presence_failures")
+                # Share ordinary observations within half the ten-second poll.
+                # Never reuse an observation for final authorization.
+                self.until = self.clock() + 5
+            return self.rows.get(handle.casefold(), "unknown")

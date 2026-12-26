@@ -1,77 +1,76 @@
-"""Exercise optional service counters without invoking Raft."""
+"""Exercise board-wide presence with synthetic documents only."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
-from unittest import TestCase
-from unittest.mock import patch
+import json
+from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
 
-from taskboard_server.managed_ready_operator import _service_raft
+from taskboard_server import sender_presence as api
 from taskboard_server.sender_schedule import SchedulerCounts
+from taskboard_server.managed_ready import SampledIdleGate
 
 
 class SenderChildrenTest(TestCase):
-    def test_overlapping_calls_share_one_cpu_read_and_mark_partial_edges(self):
+    def test_one_board_request_for_simultaneous_demand_and_fresh_final(self):
         counts = SchedulerCounts()
-        started = Barrier(3, timeout=5)
-        resume = Barrier(3, timeout=5)
-        spawn = subprocess.Popen
+        now = 0
+        board = api.BoardPresence("server", "sender", "fixture", counts, clock=lambda: now)
+        entries = [{"name": f"Owner{i}", "status": "active", "activity": "online", "activityDetail": "Idle"}
+                   for i in range(17)]
+        response = {"runtimeContext": {"serverId": "server", "agentId": "sender"}, "agents": entries}
+        with (patch.object(api, "_get", return_value=response) as get, patch.object(subprocess, "Popen") as child,
+              ThreadPoolExecutor(max_workers=17) as pool):
+            gate = SampledIdleGate(lambda **kw: board.read("Owner0", **kw), clock=lambda: now,
+                                   include_boundary=True, board_presence=True)
+            for now in (0, 10, 20, 30):
+                self.assertEqual(list(pool.map(board.read, [f"owner{i}" for i in range(17)])), ["idle"] * 17)
+                self.assertEqual(gate.eligible(), now == 30)
+            self.assertEqual(get.call_count, 4)
+            entries[0]["activityDetail"] = "Working"
+            self.assertFalse(gate.eligible(final=True))
+            self.assertEqual(get.call_count, 5)
+            entries.append(entries[1])
+            self.assertEqual(board.read("owner1", fresh=True), "unknown")
+            response["runtimeContext"]["serverId"] = "other"
+            self.assertEqual(board.read("owner2", fresh=True), "unknown")
+            get.side_effect = TimeoutError
+            self.assertEqual(board.read("owner2", fresh=True), "unknown")
+            self.assertEqual(board.read("owner3"), "unknown")
+            self.assertEqual(counts.snapshot()["events"], {"presence_reads": 8, "presence_failures": 2})
+            child.assert_not_called()
 
-        def launch(argv, **kwargs):
-            child = spawn([sys.executable, "-IS", "-c", "print('ok')"], **kwargs)
-            communicate = child.communicate
+    def test_startup_binding_and_no_redirect(self):
+        with (TemporaryDirectory() as tmp, patch.object(api, "HTTPSConnection") as connect,
+              patch.dict(api.os.environ, TASKBOARD_RAFT_AGENT_CREDENTIAL_FILE=tmp + "/fixture")):
+            path = Path(tmp) / "fixture"
+            profile = {"schemaVersion": 1, "serverUrl": "https://api.raft.build", "serverId": "server",
+                       "agentId": "sender", "scopes": ["read"], "apiKey": "sk_agent_fixture"}
+            path.write_text(json.dumps(profile))
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                api.BoardPresence.open("server", "slug")
+            path.chmod(0o600)
+            with self.assertRaises(ValueError):
+                api.BoardPresence.open("other", "slug")
+            connect.assert_not_called()
+            response = connect.return_value.getresponse.return_value
+            response.status = 302
+            with self.assertRaises(ValueError):
+                api.BoardPresence.open("server", "slug")
+            self.assertEqual(connect.call_count, 1)
+            response.status = 200
+            response.read.return_value = b'{"server":{"id":"server","slug":"slug"},"agent":{"id":"sender"}}'
+            with self.assertRaises(ValueError):
+                api.BoardPresence.open("server", "other")
+            api.BoardPresence.open("server", "slug")
+            self.assertEqual(connect.return_value.request.call_args.args, ("GET", "/internal/agent-api/context"))
 
-            def overlap(timeout):
-                started.wait()
-                resume.wait()
-                return communicate(timeout=timeout)
-
-            child.communicate = overlap
-            return child
-
-        with (patch.object(subprocess, "Popen", side_effect=launch),
-              patch("taskboard_server.sender_schedule._children_cpu_ns", side_effect=[100, 130]) as read,
-              ThreadPoolExecutor(2) as pool):
-            jobs = [pool.submit(_service_raft, counts, "presence", "user", "info") for _ in range(2)]
-            started.wait()
-            partial = counts.snapshot()
-            resume.wait()
-            self.assertEqual([job.result() for job in jobs], ["ok\n", "ok\n"])
-            settled = counts.snapshot()
-            self.assertEqual(read.call_count, 2)
-        self.assertEqual(partial["events"], {"presence_starts": 2, "launches_in_flight": 2})
-        self.assertEqual(settled["events"], {"presence_starts": 2, "launches_in_flight": 0})
-        self.assertEqual(settled["children_cpu_ns"] - partial["children_cpu_ns"], 30)
-
-    def test_spawn_failure_timeout_and_nonzero_exit_are_distinct(self):
-        counts = SchedulerCounts()
-        with patch.object(subprocess, "Popen", side_effect=FileNotFoundError):
-            with self.assertRaises(FileNotFoundError):
-                _service_raft(counts, "startup", "auth", "whoami")
-        spawn = subprocess.Popen
-        child = spawn([sys.executable, "-IS", "-c", "import time; time.sleep(30)"])
-        with (patch.object(subprocess, "Popen", return_value=child),
-              patch.object(child, "communicate", side_effect=subprocess.TimeoutExpired("fixture", 5)) as call):
-            with self.assertRaises(subprocess.TimeoutExpired):
-                _service_raft(counts, "startup", "auth", "whoami")
-            call.assert_called_once_with(timeout=5)
-            self.assertLess(child.returncode, 0)
-        failed = spawn([sys.executable, "-IS", "-c", "raise SystemExit(3)"])
-        with patch.object(subprocess, "Popen", return_value=failed):
-            with self.assertRaises(subprocess.CalledProcessError) as error:
-                _service_raft(counts, "presence", "user", "info")
-            self.assertEqual(error.exception.returncode, 3)
-        self.assertEqual(counts.snapshot()["events"], {
-            "startup_failures": 1, "startup_starts": 1, "presence_starts": 1, "launches_in_flight": 0,
-        })
-
-    def test_unsupported_cpu_and_disabled_service(self):
+    def test_unsupported_cpu(self):
         with patch.dict(sys.modules, {"resource": None}):
             snapshot = SchedulerCounts().snapshot()
             self.assertIsNone(snapshot["children_cpu_ns"])
             self.assertEqual(snapshot["events"], {})
-        with patch.object(subprocess, "run") as run:
-            _service_raft(None, "startup", "auth", "whoami")
-            run.assert_called_once_with(["raft", "auth", "whoami"], check=True, capture_output=True,
-                                        text=True, timeout=5)
