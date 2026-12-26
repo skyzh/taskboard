@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import tasks_goal_cadence as cadence
 import tasks_goal_outcomes as outcomes
+import tasks_projects as projects
 from tasks_goals import (
     CRITERION_LIMIT, EXPLORATION_SETTING, PACIFIC, exploration_criterion, read_ticket_work_setup, read_work_setup,
 )
@@ -181,6 +182,23 @@ def initialize_work_setup(db, goal, initial_advance):
     })
 
 
+def _preserve_review(db, goal, stored, document, now):
+    """Carry a due legacy Review across cutover without inventing a completion."""
+    number = goal["legacy_task_id"]
+    if number is None:
+        return
+    if stored and stored["review_schedule_id"] is not None:
+        # The cutover is immutable. Even after completion, saving identical settings is a no-op.
+        if "legacy_review_at_cutover" in stored:
+            document["legacy_review_at_cutover"] = stored["legacy_review_at_cutover"]
+        return
+    review_time, _ = cadence.schedule_times(db, number)
+    ticket = projects.for_task(db, number)
+    pending = cadence.legacy_review_slot(db, number, ticket, now.astimezone(PACIFIC), review_time)
+    if pending and cadence.occurrence_receipt(db, number, pending["key"]) is None:
+        document["legacy_review_at_cutover"] = pending
+
+
 def attach_initial_review(db, goal, schedule_id, now):
     stored = read_work_setup(db, goal["goal_id"])
     if stored is None or stored["review_schedule_id"] is not None:
@@ -189,8 +207,10 @@ def attach_initial_review(db, goal, schedule_id, now):
                         (schedule_id,)).fetchone()
     if native is None:
         return False
+    document = {**stored, "review_schedule_id": schedule_id}
+    _preserve_review(db, goal, stored, document, now)
     cadence.end_interval_review(db, goal["legacy_task_id"], now)
-    _write_setup(db, goal["goal_id"], {**stored, "review_schedule_id": schedule_id})
+    _write_setup(db, goal["goal_id"], document)
     return True
 
 
@@ -299,6 +319,7 @@ def save(db, goal, data, now):
     }
     if stored and stored.get("legacy_review_alias") and review_id == stored["review_schedule_id"]:
         document["legacy_review_alias"] = True
+    _preserve_review(db, goal, stored, document, now)
     if document != stored:
         if stored is None or stored["review_schedule_id"] is None:
             cadence.end_interval_review(db, goal["legacy_task_id"], now)

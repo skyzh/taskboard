@@ -136,6 +136,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Recurring work on Ongoing
 
+- **December 26 · Goal schedule adoption.** After updating the server, check Inbox for an outstanding Review when adopting a schedule. Complete the original occurrence by its exact key. Check its receipt and the next scheduled time. You do not need to re-enter the deadline or restart a Review.
+
 - **December 15, 06:00–12:00 UTC · Dependencies.** Ongoing shows completion-linked work at the next visible parent run. The run is a chance to review the work. It stays parked or waiting, and a separate recheck date stays visible. Open Ticket details for the Review after done condition.
 
 - **December 15, 06:00–12:00 UTC · Scheduled tickets.** Look for the next run and cadence of a parked recurring ticket in one row. A separate one-time check stays visible when its date differs.
