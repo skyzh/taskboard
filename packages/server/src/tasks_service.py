@@ -3170,8 +3170,12 @@ def create_app(
                       remaining=text(data, "remaining", optional=True))
 
     def edit_ticket(actor, number, data):
+        clear = data.get("clear_brief", False)
+        if not (clear is True or clear is False or clear in ("true", "false")):
+            raise RequestError("clear_brief must be true or false.")
         return mutate("edit", actor, data, id=number, note=writing_text(data, "reason"),
-                      title=data.get("title"), brief=data.get("brief"), peer_content_action="edit-task-details")
+                      title=data.get("title"), brief=data.get("brief"),
+                      clear_brief=clear is True or clear == "true", peer_content_action="edit-task-details")
 
     def set_ticket_field(actor, number, data):
         key = text(data, "field", maximum=32)
@@ -6148,7 +6152,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/details")
     def task_details_edit(number):
         actor = current_actor(write=True)
-        data = json_body({"title", "brief", "reason", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+        data = json_body({"title", "brief", "clear_brief", "reason", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         return edit_ticket(actor, task_number(number), data)
 
     @app.route("/api/v1/tasks/<number>/ticket-fields", methods=("GET", "PUT"))

@@ -546,7 +546,11 @@ def shared_write(board, args, *, context):
             data["related"] = task_ref(args.related)
     elif command == "edit":
         action = "edit-task-details"
-        data.update(id=task_ref(args.id), reason=args.note, title=args.title, brief=args.brief)
+        data.update(id=task_ref(args.id), reason=args.note, title=args.title)
+        if args.clear_brief:
+            data["clear_brief"] = True
+        elif args.brief and args.brief.strip():
+            data["brief"] = args.brief
     elif command == "checklist":
         action = "edit-checklist"
         data.update(id=task_ref(args.id), action=args.change, position=args.position, label=args.label)

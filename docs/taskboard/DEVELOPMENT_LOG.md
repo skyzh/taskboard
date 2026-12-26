@@ -165,6 +165,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 26 · Brief edits.** After upgrading the server and CLI, replace empty-string clears with `tasks --shared edit T-42 "Remove obsolete instructions." --clear-brief` or send `clear_brief=true` without `brief` to `edit-task-details`. Blank briefs preserve saved instructions. Verify with `tasks --shared show T-42`. Upgrade the server before relying on blank preservation from older clients.
+
 - **December 19, 18:00–24:00 UTC · Ticket creation retries.** Operators should [verify both readers and upgrade to 0025](operators/DATABASE-MIGRATIONS.md#ticket-creation-receipts) before clients use [request keys](INTERFACE-PARITY.md#retry-ordinary-ticket-creation). Repeat one signed creation with the same key and confirm a single ticket and notification. Existing unkeyed clients, saved settings and Goal schedules need no changes.
 
 - **December 19, 18:00–24:00 UTC · Inbox previews.** After updating the web app, open a pending Question or FYI from Inbox and check the current marker even if previews were previously off. [Needs you](INTERFACE-PARITY.md#send-a-needs-you-ask) shows previews by default. Its separate choice remains in Settings → Options.
