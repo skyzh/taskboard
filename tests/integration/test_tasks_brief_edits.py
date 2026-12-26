@@ -49,3 +49,12 @@ class BriefEdits(svc.BackendTestCase):
         code, _, err = self.board.shared_cli(self.owner, "edit", "T-1", "Remove.", "--clear-brief")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.detail()["brief"], "")
+
+    def test_clear_requires_the_full_flag(self):
+        for option in ("--c", "--cl", "--clear", "--clear-brie"):
+            with self.subTest(option=option), patch.object(self.owner, "post", wraps=self.owner.post) as post:
+                with self.assertRaises(SystemExit) as rejected:
+                    self.board.shared_cli(self.owner, "edit", "T-1", "Update.", "--title", "New", option)
+                self.assertEqual(rejected.exception.code, 2)
+                post.assert_not_called()
+                self.assertEqual(self.detail()["brief"], "Keep the sample.")
