@@ -18,7 +18,7 @@ from tempfile import TemporaryFile
 from threading import Event, Lock, Timer, get_ident
 from time import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -799,6 +799,16 @@ class ManagedSenderTest(unittest.TestCase):
                     }}})
                 return f"User: {args[2]}\nKind: agent\nStatus: active; online: Idle\n"
 
+            def launch(argv, **kwargs):
+                self.assertEqual(argv[0], "raft")
+                process = MagicMock(returncode=0)
+                process.__enter__.return_value = process
+                process.communicate.return_value = (raft(*argv[1:]), "")
+                return process
+
+            carrier = (patch.object(subprocess, "Popen", side_effect=launch) if counters else
+                       patch("taskboard_server.managed_ready_operator._raft", side_effect=raft))
+
             def write_status(path, data):
                 snapshots.append(data)
                 if data["active"] == 17 and data.get("stats", {}).get("status") != "starting":
@@ -815,7 +825,7 @@ class ManagedSenderTest(unittest.TestCase):
             with (
                 # Keep scheduled cleanup on the same clock as the sampler.
                 patch("tasks_core.timestamp", lambda: runtime.timestamp(at)),
-                patch("taskboard_server.managed_ready_operator._raft", side_effect=raft) as raft_call,
+                carrier as raft_call,
                 patch.dict(os.environ, {"TASKBOARD_SENDER_COUNTS": "1" if counters else "0"}),
                 patch("taskboard_server.managed_ready_service._write_status", side_effect=write_status),
                 patch("taskboard_server.managed_ready_service.locked_state", wraps=locked_state) as lock_journal,
@@ -862,14 +872,25 @@ class ManagedSenderTest(unittest.TestCase):
             if counters:
                 self.assertEqual(snapshot["scheduled_work"]["full"]["status"], "completed")
                 values = snapshot["scheduler_counts"]
-                self.assertEqual(set(values), {"monotonic_ns", "parent_cpu_ns", "events"})
+                self.assertEqual(set(values), {"monotonic_ns", "parent_cpu_ns", "children_cpu_ns", "events"})
+                initial = snapshots[0]["scheduler_counts"]
+                self.assertEqual(initial["events"], {})
+                self.assertEqual(values["events"]["startup_starts"], 1)
+                self.assertEqual(values["events"]["presence_starts"], 17)
+                self.assertEqual(values["events"]["launches_in_flight"], 0)
+                if initial["children_cpu_ns"] is not None and values["children_cpu_ns"] is not None:
+                    self.assertGreaterEqual(values["children_cpu_ns"], initial["children_cpu_ns"])
                 self.assertEqual(values["events"].get("iterations"), 17, snapshot["scopes"][0])
                 self.assertEqual(values["events"]["ticks"], 17)
                 self.assertTrue(all(type(value) is int for value in values["events"].values()))
-                self.assertNotIn(handles[0], json.dumps(values))
+                metrics = json.dumps([row["scheduler_counts"] for row in snapshots])
+                for scope, handle in zip(scopes, handles):
+                    self.assertNotIn(handle, metrics)
+                    self.assertNotIn(scope.recipient, metrics)
+                calls = [tuple(call.args[0][1:]) for call in raft_call.call_args_list]
             else:
                 self.assertNotIn("scheduler_counts", snapshot)
-            calls = [call.args for call in raft_call.call_args_list]
+                calls = [call.args for call in raft_call.call_args_list]
             self.assertEqual(calls[0], ("auth", "whoami"))
             if identity_timeout:
                 self.assertEqual(calls, [("auth", "whoami")])

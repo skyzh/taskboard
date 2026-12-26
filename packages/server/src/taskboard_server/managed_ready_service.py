@@ -154,11 +154,11 @@ def _config(path):
     return ledger, _uuid(data["server"]), slug, scopes
 
 
-def _delivery_gate(db, identity, enrolled):
+def _delivery_gate(db, identity, enrolled, counts=None):
     # Active trials use their ticket-only path until the configured deadline.
     online_after = enrolled.online_ready.expires_at if enrolled.online_ready else 0
     return SampledIdleGate(
-        _recipient_status(db, identity, allow_online=enrolled.board_wide),
+        _recipient_status(db, identity, allow_online=enrolled.board_wide, counts=counts),
         clock=monotonic, include_boundary=True,
         online_after=online_after if enrolled.board_wide else None,
     )
@@ -271,12 +271,12 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
             failure_reason = "sender_setup_failed"
             if not enrolled.board_wide:
                 _operator_delivery_status(db, state, scope, resume=False)
-            gate = _delivery_gate(db, identity, enrolled)
+            counts = schedule.counts if schedule else None
+            gate = _delivery_gate(db, identity, enrolled, counts)
             secret = slot_secret if enrolled.secret is None else _read_token(_private_file(enrolled.secret))
             grant = ManagedReadyGrant(enrolled.client, secret, server_slug=slug, identity=identity, transport=transport)
             del secret
             try:
-                counts = schedule.counts if schedule else None
                 sender = ManagedReadySender(db, state, scope, grant, idle_gate=gate, sampled=True,
                                             stop_requested=stop.is_set, goal_occurrences=True,
                                             inbox_batches=True, online_ready=enrolled.online_ready,
@@ -494,7 +494,7 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             identity_verified = False
             while scopes or stats:
                 try:
-                    _verify_raft_server(server, slug)
+                    _verify_raft_server(server, slug, counts=counts)
                     identity_verified = True
                     break
                 except (OSError, SubprocessError, ValueError, KeyError, TypeError) as error:
