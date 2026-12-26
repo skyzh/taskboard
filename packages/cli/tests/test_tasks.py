@@ -372,18 +372,18 @@ class TasksTest(unittest.TestCase):
                 self.assertEqual(result["editable"], editable)
                 self.assertIn("7/6 after sending", result["advisory"])
                 self.assertIn("adjust-ask", result["advisory"])
-            for command in ("raise-attention", "assign-human"):
+            for command, priority in (("raise-attention", "elevated"), ("assign-human", "critical")):
                 with (
                     self.subTest(transport=transport, command=command), patch.dict("os.environ", {}, clear=True),
                     patch(f"taskboard_cli.shared.{transport}.invoke", side_effect=[context, receipt]) as invoke,
                     redirect_stdout(StringIO()) as output,
                 ):
                     self.assertEqual(main([*flags, command, "T-7", "Which format?", "--option", "CSV", "--on", "Sam",
-                                           "--priority", "low", "--request-key", "send-1", "--effort", "M",
+                                           "--priority", priority, "--request-key", "send-1", "--effort", "M",
                                            "--needed-by", "2030-04-02", "--time-zone", "America/Los_Angeles"]), 0)
                     fields = invoke.call_args.args[1]
                     self.assertEqual((fields["request_key"], fields["priority"], fields["effort"], fields["needed_by"],
-                                      fields["time_zone"]), ("send-1", "low", "M", "2030-04-02", "America/Los_Angeles"))
+                                      fields["time_zone"]), ("send-1", priority, "M", "2030-04-02", "America/Los_Angeles"))
                     self.assertEqual(invoke.call_count, 2)
                     self.assertIn("Committed", output.getvalue())
                     self.assertIn("7/6 points", output.getvalue())
@@ -397,6 +397,42 @@ class TasksTest(unittest.TestCase):
             self.assertIn("--needed-by", error.getvalue())
             invoke.assert_not_called()
 
+    def test_project_ask_urgency_round_trip(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        levels = [{"priority": key, "label": key.title(), "enabled": key != "modest"}
+                  for key in ("low", "modest", "normal", "elevated", "high", "critical")]
+        policy = {"project": "T", "urgency_levels": levels, "can_edit": True}
+        encoded = json.dumps(levels)
+        for transport, flags in (("SharedBoard", ["--shared"]), ("DirectBoard", ["--url", context["board"]])):
+            for command, extra, result in (
+                ("ask-policy", [], policy),
+                ("save-ask-policy", ["--urgency-levels", encoded], {**policy, "receipt": "Saved"}),
+            ):
+                with (
+                    self.subTest(transport=transport, command=command), patch.dict("os.environ", {}, clear=True),
+                    patch(f"taskboard_cli.shared.{transport}.invoke", side_effect=[context, result]) as invoke,
+                    redirect_stdout(StringIO()) as output,
+                ):
+                    self.assertEqual(main([*flags, command, "--project", "t", *extra]), 0)
+                    if extra:
+                        invoke.assert_called_with(command, {"project": "T", "urgency_levels": encoded}, write=True)
+                    else:
+                        invoke.assert_called_with(command, {"project": "T"})
+                    self.assertEqual(json.loads(output.getvalue()), result)
+
+    def test_ask_settings_and_priorities_do_not_cross_scopes(self):
+        for args in (
+            ["save-ask-policy", "--project", "T"],
+            ["save-ask-policy", "--urgency-levels", "[]"],
+            ["save-ask-policy", "--project", "T", "--urgency-levels", "[]", "--limit", "0"],
+            ["save-ask-policy", "--limit", "6", "--weights", "{}"],
+            ["priority", "T-7", "critical"],
+        ):
+            with (self.subTest(args=args), patch("taskboard_cli.shared.SharedBoard.invoke") as invoke,
+                  self.assertRaises(SystemExit), redirect_stderr(StringIO())):
+                main(["--shared", *args])
+            invoke.assert_not_called()
+
     def test_signed_ask_policy_and_revision_checked_adjustment(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         weights = '{"S":1,"M":2,"L":3}'
@@ -407,6 +443,8 @@ class TasksTest(unittest.TestCase):
              {"limit": 6, "weights": weights, "labels": labels}, True),
             ("adjust-ask", ["T-7", "9", "--kind", "decision", "--expected-revision", "0", "--priority", "normal"],
              {"id": "T-7", "request_id": 9, "kind": "decision", "expected_revision": 0, "priority": "normal"}, True),
+            ("adjust-ask", ["T-7", "9", "--expected-revision", "1", "--priority", "modest"],
+             {"id": "T-7", "request_id": 9, "kind": "request", "expected_revision": 1, "priority": "modest"}, True),
             ("adjust-ask", ["T-7", "9", "--expected-revision", "1", "--prompt", "Use sample 8?"],
              {"id": "T-7", "request_id": 9, "kind": "request", "expected_revision": 1, "prompt": "Use sample 8?"}, True),
             ("adjust-ask", ["LAB-3", "8", "--expected-revision", "4", "--effort", "S"],

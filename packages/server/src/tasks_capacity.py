@@ -3,6 +3,7 @@ from datetime import date, datetime
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from taskboard_client.work import ASK_PRIORITIES as PRIORITIES
 from taskboard_server.request_fields import RequestError
 import tasks_activity_deletions as activity_deletions
 import tasks_ask_policy as asks
@@ -14,7 +15,8 @@ POLICY = "ask_capacity_policy"
 DEFAULT = {"limit": 6, "weights": {"S": 1, "M": 2, "L": 3},
            "labels": {"high": "Urgent", "normal": "Normal", "low": "Low"}}
 FIELDS = ("effort", "needed_by", "time_zone")
-PUBLIC = ("effort", "needed_by", "time_zone", "priority", "points", "overdue", "revision")
+URGENCY_FIELDS = ("urgency_level", "urgency_scale", "urgency_label")
+PUBLIC = (*URGENCY_FIELDS, "effort", "needed_by", "time_zone", "priority", "points", "overdue", "revision")
 
 
 def read(db, key, default):
@@ -58,6 +60,66 @@ def save_policy(db, data):
     return value
 
 
+def urgency_levels(db, project, *, labels=None):
+    saved = read(db, f"project:{project}:ask_urgency", None)
+    if saved is not None:
+        return saved
+    if labels is None:
+        labels = policy(db)["labels"]
+    return [{"priority": key, "label": labels.get(key, key.capitalize()), "enabled": True}
+            for key in PRIORITIES]
+
+
+def save_urgency(db, project, levels):
+    if isinstance(levels, str):
+        try:
+            levels = json.loads(levels)
+        except ValueError:
+            levels = None
+    if not isinstance(levels, list) or len(levels) != len(PRIORITIES):
+        raise RequestError("Provide all six urgency levels, including disabled levels.")
+    for row, key in zip(levels, PRIORITIES):
+        if (not isinstance(row, dict) or row.keys() != {"priority", "label", "enabled"}
+                or row["priority"] != key or type(row["enabled"]) is not bool):
+            raise RequestError("Provide priority, label and enabled in ascending urgency order.")
+        if key in ledger.PRIORITIES and not row["enabled"]:
+            raise RequestError("Keep low, normal and high enabled.")
+        label = row["label"]
+        if not isinstance(label, str) or not label.strip() or len(label) > 80:
+            raise RequestError("Provide a nonblank urgency label of at most 80 characters.")
+    store(db, f"project:{project}:ask_urgency", levels)
+    return levels
+
+
+def require_enabled(db, project, priority):
+    if priority is None or priority in ledger.PRIORITIES:
+        return
+    if not any(row["priority"] == priority and row["enabled"] for row in urgency_levels(db, project)):
+        raise RequestError("Choose an enabled Ask urgency for this project.")
+
+
+def urgency(db, project, priority, *, cache=None, labels=None):
+    if cache is not None and project in cache:
+        levels = cache[project]
+    else:
+        levels = urgency_levels(db, project, labels=labels)
+        if cache is not None:
+            cache[project] = levels
+    # Keep disabled historical keys in their original sort position. Only enabled
+    # levels contribute bars, including when an old Ask falls between two levels.
+    index = PRIORITIES.index(priority)
+    return {"urgency_level": sum(row["enabled"] for row in levels[:index + 1]),
+            "urgency_scale": sum(row["enabled"] for row in levels),
+            "urgency_label": levels[index]["label"]}
+
+
+def historical_priority(kind, source, payload):
+    """Apply the last adjustment before ranking answered Asks, which have left the open snapshot."""
+    return f"""COALESCE((SELECT json_extract(value, '$.priority') FROM board_settings
+                         WHERE key = 'ask_adjustment:{kind}:' || CAST({source}.id AS TEXT)),
+                        json_extract({source}.{payload}, '$.{ledger.ASK_PRIORITY_FIELD}'))"""
+
+
 def effort(value):
     if value not in ("S", "M", "L"):
         raise RequestError("Choose S, M or L for recipient effort.")
@@ -93,14 +155,16 @@ def snapshot(db, recipient):
     config = policy(db)
     now = datetime.fromisoformat(ledger.timestamp())
     rows = {}
+    levels = {}
 
     def add(kind, identifier, task, reason, at, payload):
         edit = json.loads(task["adjustment"] or "{}")
+        values = fields(payload, task["priority"], edit, config, now)
         rows[f"{kind}:{identifier}"] = dict(
             kind=kind, id=identifier, ticket=projects.row_reference(task), project=task["project_prefix"],
             task_id=task["id"], sender=task["sender"], reason=edit.get("prompt", reason), asked_at=at,
             edited="prompt" in edit,
-            **fields(payload, task["priority"], edit, config, now),
+            **values, **urgency(db, task["project_prefix"], values["priority"], cache=levels, labels=config["labels"]),
         )
 
     for row in db.execute(f"""SELECT tasks.id, tasks.project_prefix, tasks.project_number, tasks.priority,
@@ -140,12 +204,13 @@ def preview(db, state, sender, principal, external, size=None):
         own = [{k: row[k] for k in (*PUBLIC, "id", "kind", "ticket", "reason")}
                for row in candidates if row["task_id"] in visible]
     own.sort(key=lambda r: r["needed_by"] or "9999-12-31", reverse=True)
-    own.sort(key=lambda r: ("low", "normal", "high").index(r["priority"]))
+    own.sort(key=lambda r: PRIORITIES.index(r["priority"]))
     return {"capacity": {**totals, "projected": projected}, "editable": own}
 
 
 def enrich_sent(db, items):
     recipients = {}
+    levels = {}
     now = datetime.fromisoformat(ledger.timestamp())
     for item in items:
         if item["intent"] != "ask":
@@ -158,22 +223,26 @@ def enrich_sent(db, items):
         if row := state["rows"].get(f"request:{item['id']}"):
             item.update({k: row[k] for k in PUBLIC})
         elif item.get("handled_at"):
-            saved = db.execute("""SELECT question, tasks.priority, settings.value AS adjustment
+            saved = db.execute("""SELECT question, tasks.priority, tasks.project_prefix, settings.value AS adjustment
                 FROM attention_requests AS r JOIN tasks ON tasks.id = r.task_id
                 LEFT JOIN board_settings AS settings ON settings.key = 'ask_adjustment:request:' || CAST(r.id AS TEXT)
                 WHERE r.id = ?""", (item["id"],)).fetchone()
             item.update(fields(json.loads(saved["question"] or "{}"), saved["priority"],
                                json.loads(saved["adjustment"] or "{}"), item["capacity"], now))
+            item.update(urgency(db, saved["project_prefix"], item["priority"], cache=levels))
 
 
-def correct_prompts(db, kind, items, identifier, field):
-    """Apply only the latest wording to already authorized sender or recipient rows."""
+def correct_prompts(db, kind, items, identifier, field, *, include_priority=False):
+    """Apply corrections to already authorized sender or recipient rows."""
     targets = {f"ask_adjustment:{kind}:{item[identifier]}": item for item in items if item.get(field)}
     if not targets:
         return
     marks = ", ".join("?" for _ in targets)
     for row in db.execute(f"SELECT key, value FROM board_settings WHERE key IN ({marks})", tuple(targets)):
-        if prompt := json.loads(row["value"]).get("prompt"):
+        edit = json.loads(row["value"])
+        if include_priority and "priority" in edit:
+            targets[row["key"]]["priority"] = edit["priority"]
+        if prompt := edit.get("prompt"):
             targets[row["key"]].update({field: prompt, "edited": True})
 
 
@@ -189,6 +258,7 @@ def adjust(db, row, revision, priority, size, prompt=None):
         raise RequestError("Correct the prompt, choose a new urgency or narrow the effort.")
     if size is not None and "SML".index(effort(size)) > "SML".index(row["effort"]):
         raise RequestError("Only narrow an existing Ask.")
+    require_enabled(db, row["project"], priority)
     key = f"ask_adjustment:{row['kind']}:{row['id']}"
     edit = read(db, key, {})
     edit["revision"] = revision + 1

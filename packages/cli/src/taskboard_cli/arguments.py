@@ -10,7 +10,7 @@ import re
 from taskboard_client import references as projects
 from taskboard_client.relationships import MANUAL_LABELS as RELATIONSHIP_LABELS
 from taskboard_client.work import (
-    CHECKLIST_EDITS, PEER_ASK, PEER_ASK_TRANSITIONS, PRIORITIES, PROJECT_WRITER_TRANSITIONS, PROVIDERS, READ, STATES, STRUCTURED_ACTIVITY,
+    ASK_PRIORITIES, CHECKLIST_EDITS, PEER_ASK, PEER_ASK_TRANSITIONS, PRIORITIES, PROJECT_WRITER_TRANSITIONS, PROVIDERS, READ, STATES, STRUCTURED_ACTIVITY,
     QUESTION_SELECTION_MODE_HELP, WORKER_WRITES, WRITE, nonblank, recurrence_id,
 )
 
@@ -244,7 +244,7 @@ def arguments(argv=None):
                            help="Question choice. Repeat as needed. Other is included automatically.")
     attention.add_argument("--selection-mode", choices=("single", "multiple"),
                            help=QUESTION_SELECTION_MODE_HELP)
-    attention.add_argument("--priority", type=str.lower, choices=PRIORITIES,
+    attention.add_argument("--priority", type=str.lower, choices=ASK_PRIORITIES,
                            help="Shared Question priority. If omitted, use the ticket's current priority.")
     attention.add_argument("--request-key", type=nonblank,
                            help="Required for Team. Reuse this key and the same fields when retrying a send.")
@@ -260,14 +260,19 @@ def arguments(argv=None):
     adjust.add_argument("request_id", type=int, help="ID from ask-capacity.")
     adjust.add_argument("--kind", choices=("request", "decision"), default="request")
     adjust.add_argument("--expected-revision", type=int, required=True, help="Current revision from ask-capacity.")
-    adjust.add_argument("--priority", type=str.lower, choices=PRIORITIES, help="Reorder without freeing points.")
+    adjust.add_argument("--priority", type=str.lower, choices=ASK_PRIORITIES, help="Reorder without freeing points.")
     adjust.add_argument("--effort", choices=("S", "M", "L"), help="Smaller recipient effort.")
     adjust.add_argument("--prompt", type=nonblank, help="Correct the wording privately without changing the options.")
-    commands.add_parser("ask-policy", help="Read the team's advisory Ask limit, effort weights and urgency labels.")
-    policy = commands.add_parser("save-ask-policy", help="Update the team's advisory Ask policy.")
-    policy.add_argument("--limit", required=True, type=int, help="Recipient point budget.")
-    policy.add_argument("--weights", required=True, type=nonblank, help="JSON object mapping S, M and L to points.")
-    policy.add_argument("--labels", required=True, type=nonblank, help="JSON object mapping high, normal and low to labels.")
+    policy_read = commands.add_parser("ask-policy", help="Read board Ask settings or a project's urgency levels.")
+    policy_read.add_argument("--project", type=projects.prefix, help="Read this project's urgency labels and enabled levels.")
+    policy = commands.add_parser("save-ask-policy", help="Update board Ask settings or a project's urgency levels.")
+    policy.add_argument("--project", type=projects.prefix, help="Set urgency levels for this project only.")
+    policy.add_argument("--urgency-levels", type=nonblank, metavar="JSON",
+                        help="With --project, supply a JSON array of {priority, label, enabled} for all six levels in order: "
+                             + ", ".join(ASK_PRIORITIES) + ".")
+    policy.add_argument("--limit", type=int, help="Board recipient point budget.")
+    policy.add_argument("--weights", type=nonblank, help="Board JSON object mapping S, M and L to points.")
+    policy.add_argument("--labels", type=nonblank, help="Board JSON object mapping high, normal and low to labels.")
 
     requested_asks = commands.add_parser("requested-asks", help="Read your pending attention and decision requests as JSON.")
     ask_scope = requested_asks.add_mutually_exclusive_group()
@@ -436,7 +441,7 @@ def arguments(argv=None):
             if action == "assign-human":
                 add_request_tags(command)
                 add_ask_metadata(command)
-                command.add_argument("--priority", type=str.lower, choices=PRIORITIES,
+                command.add_argument("--priority", type=str.lower, choices=ASK_PRIORITIES,
                                      help="Shared Decision priority. If omitted, use the ticket's current priority.")
         if action == "withdraw-decision":
             command.add_argument("--reason", required=True, type=nonblank,
@@ -1410,6 +1415,13 @@ def arguments(argv=None):
             parser.error("Use effort and needed-by dates only for a named Question or Decision.")
         if not all((args.effort, args.needed_by, args.time_zone, args.priority, args.request_key)):
             parser.error("Provide --effort, --needed-by, --time-zone, --priority and --request-key together.")
+    if args.command == "save-ask-policy":
+        board_fields = (args.limit, args.weights, args.labels)
+        if args.project or args.urgency_levels:
+            if not (args.project and args.urgency_levels) or any(value is not None for value in board_fields):
+                parser.error("Use --project and --urgency-levels together without board settings.")
+        elif None in board_fields:
+            parser.error("Use --limit, --weights and --labels together for board settings.")
     if args.command == "adjust-ask" and not (args.priority or args.effort or args.prompt):
         parser.error("Use --prompt, --priority or --effort with adjust-ask.")
     if args.command == "raise-attention" and args.audience == "team" and args.request_key is None:

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from flask import Flask, g, jsonify, request
 
 from taskboard_client.connection import WORK_TICKET_PARAMETER
-from taskboard_client.work import QUESTION_SELECTION_MODE_HELP
+from taskboard_client.work import ASK_PRIORITIES, QUESTION_SELECTION_MODE_HELP
 from taskboard_server.local_dri import DELIVERY_ACTION as LOCAL_DRI_DELIVERY_ACTION
 from taskboard_server.request_fields import action_feedback, advisory_reason_fields
 from tasks_recurring import state_note_hint
@@ -37,6 +37,7 @@ OWNERSHIP_CONDITIONS = {
     "expected_state": "Exact task.state at read time. Conditions apply to handoff and reassign only.",
     "expected_event_id": "Exact task.event_id at read time. A mismatch leaves the ticket unchanged.",
 }
+_ASK_PRIORITY = "Choose an enabled Ask urgency level (" + ", ".join(ASK_PRIORITIES) + ")."
 _ASK_SCHEDULE = {
     "effort": "Recipient effort S, M or L. Supply with priority, needed_by, time_zone and request_key.",
     "needed_by": "Recipient-local date YYYY-MM-DD.",
@@ -636,7 +637,7 @@ _ACTIONS = {
     }, {"details": _DETAILS, "options": "Decision choices encoded as a JSON array of strings.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
         "tags": "Optional request tags encoded as a JSON array of strings.",
-        "priority": "Set high, normal, or low. Omit to use the ticket's current priority.",
+        "priority": f"{_ASK_PRIORITY} Omit to use the ticket's current priority.",
         **_EVIDENCE, **_TEXT_OVERRIDE, **_ASK_OVERRIDE}),
     "escalate-wait-cycle": _Action("POST", "Ask the project owner to resolve an exact rejected wait cycle.", {
         **_TASK, "prerequisite_ticket": "Exact ticket proposed in the rejected wait.",
@@ -662,7 +663,7 @@ _ACTIONS = {
         "selection_mode": f"For assign-human. {QUESTION_SELECTION_MODE_HELP}",
         "tags": "For assign-human. Optional request tags encoded as a JSON array of strings.",
         **_ASK_SCHEDULE,
-        "priority": "For assign-human, set high, normal, or low. Omit to use the ticket's current priority.",
+        "priority": f"For assign-human. {_ASK_PRIORITY} Omit to use the ticket's current priority.",
         "request_key": "Stable optional key for an exact Decision send or redirect retry.",
         "recheck_at": "Required future ISO datetime with a UTC offset when forcing a wait without a verified target.",
         "review_after": "Review day in YYYY-MM-DD. For ordinary work the date-only compatibility path schedules Pacific midnight.",
@@ -857,8 +858,10 @@ _ACTIONS = {
     }, {"at": "Whole-second UTC timestamp for an at checkpoint."}),
     "my-watches": _Action("GET", "Read recent activity on tasks you follow.", optional=_PROJECT | _SCOPE | _PAGINATION),
     "my-activity": _Action("GET", "Read the activity of tasks you own or follow.", optional=_PROJECT | _SCOPE | _PAGINATION),
-    "ask-policy": _Action("GET", "Read the team's advisory workload settings.", {}),
-    "save-ask-policy": _Action("POST", "Set advisory workload settings as board administrator.", {
+    "ask-policy": _Action("GET", "Read board Ask settings or a project's urgency levels.", optional=_PROJECT),
+    "save-ask-policy": _Action("POST", "Send project and urgency_levels, or board limit, weights and labels.", optional={
+        "project": "Exact project prefix for urgency levels.",
+        "urgency_levels": "JSON array of {priority, label, enabled} in order: " + ", ".join(ASK_PRIORITIES) + ".",
         "limit": "Nonnegative shared point limit.", "weights": "JSON map of S, M and L points.",
         "labels": "JSON map of high, normal and low urgency labels.",
     }),
@@ -868,7 +871,7 @@ _ACTIONS = {
     "adjust-ask": _Action("POST", "Correct, reorder or narrow your own open Ask.", {
         **_TASK, "request_id": "Request or decision ID.", "kind": "request or decision.",
         "expected_revision": "Revision from ask-capacity.",
-    }, {"priority": "high, normal or low.", "effort": "Same or smaller recipient effort S, M or L.",
+    }, {"priority": _ASK_PRIORITY, "effort": "Same or smaller recipient effort S, M or L.",
         "prompt": "Private correction to the open question, preserving its choices.", **_TEXT_OVERRIDE}),
     "raise-attention": _Action("POST", "Send a Team Ask or Question, or a Person Question or FYI, from a ticket you own.", {
         **_TASK, "reason": "What needs attention.",
@@ -880,7 +883,7 @@ _ACTIONS = {
         "request_key": "Required for Team, optional for Person. Reuse the same key and fields when retrying.",
         "intent": "Use ask for a Question or a written Team Ask, or fyi for a Person read receipt.",
         **_ASK_SCHEDULE,
-        "priority": "For a Question, set high, normal, or low. Omit to use the ticket's current priority.",
+        "priority": f"For a Question. {_ASK_PRIORITY} Omit to use the ticket's current priority.",
         "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
         "tags": "Optional request tags encoded as a JSON array of strings.",
