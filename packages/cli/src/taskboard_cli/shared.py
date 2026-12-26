@@ -1729,7 +1729,9 @@ def run_shared_action(board, args, context, *, local_dri=None):
             if links:
                 lines.append(f"  Related tasks: {links}")
         for milestone in saved["milestones"]:
-            lines.append(f"Dated goal · {milestone['deadline']} · {milestone['summary']}")
+            deadline = milestone["deadline"]
+            label = "Undated goal" if deadline is None else f"Dated goal · {deadline}"
+            lines.append(f"{label} · {milestone['summary']}")
             if milestone.get("keep_exploring"):
                 lines.append(f"  Keep exploring · Stop when {milestone['stopping_criterion']}")
             links = ", ".join(ticket["key"] for ticket in milestone["tickets"])

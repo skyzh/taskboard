@@ -631,6 +631,28 @@ class TasksTest(unittest.TestCase):
             self.assertEqual(stopped.exception.code, 2)
             self.assertIn(error, message.getvalue())
 
+    def test_goals_show_undated_milestones_alongside_dated_ones(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        saved = {
+            "standing_goal": None, "goal": None,
+            "milestones": [
+                {"summary": "Review the queue", "deadline": None, "tickets": [{"key": "T-7"}]},
+                {"summary": "Ship the update", "deadline": "2030-04-01", "tickets": []},
+            ],
+            "review_times": {"T-7": "09:00"},
+        }
+        with (
+            redirect_stdout(StringIO()) as output, patch.dict("os.environ", {}, clear=True),
+            patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, saved]),
+        ):
+            self.assertEqual(main(["--shared", "goals", "--project", "T"]), 0)
+        self.assertEqual(output.getvalue().splitlines()[:4], [
+            "Undated goal · Review the queue",
+            "  Related tasks: T-7",
+            "Dated goal · 2030-04-01 · Ship the update",
+            "T-7 · Daily review at 09:00 Pacific time.",
+        ])
+
     def test_save_goal_shows_setup_advisory_and_signed_command(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         receipt = {"ticket": "T-7", "receipt": "T-7 · Standing goal saved"}
