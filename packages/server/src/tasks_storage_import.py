@@ -12,7 +12,7 @@ from taskboard_server.migrate import (
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     watch_index_missing, goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_postboards, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, field_receipts, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, reference_storage, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, worker_runs
+from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, field_receipts, fyi_history, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, reference_storage, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -164,6 +164,8 @@ def import_snapshot(path, dsn):
                 columns = source.execute(f"PRAGMA table_info({table})")
                 if not any(row[1:5] == ("tags", "TEXT", 1, "'[]'") for row in columns):
                     raise ValueError(f"Invalid {table}.tags in snapshot.")
+        fyi_history.missing(connection, tagged_required=bool(receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER)),
+                            exhaustive=True)
         if wake_audit:
             index = source.execute(
                 "SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name='audit_events' AND name='audit_events_wake'"
@@ -241,6 +243,7 @@ def copy_snapshot(source, tables, settings, revisions, connection):
     migrate_records(destination)
     upgrade_goal_review_receipts(destination)
     field_receipts.verify_copy(source, destination)
+    fyi_history.verify_copy(source, destination)
     return counts
 
 

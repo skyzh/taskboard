@@ -306,3 +306,65 @@ class LocalPreviewTest(unittest.TestCase):
         self.assertEqual(list(writer.iterdump()), before)
         self.preview()
         self.assertEqual(list(writer.iterdump()), before)
+
+    def test_edit_evidence_blocks_seed_before_wal_and_under_lock(self):
+        import tasks_audit
+        from taskboard_server import migrate
+
+        writer = self.seed()
+        writer.execute(tasks_audit.SCHEMA)
+        writer.execute("""INSERT INTO audit_events(scope,actor,operation,record_type,record_id,at)
+                          VALUES ('private','Avery','edit-fyi','attention_request','1','2030-01-01T00:00:00Z')""")
+        writer.commit()
+        writer.execute("PRAGMA journal_mode=DELETE")
+        writer.close()
+        before = self.path.read_bytes()
+        with patch.object(migrate, "prepare_connection", wraps=migrate.prepare_connection) as lock:
+            with self.assertRaisesRegex(ValueError, "Missing attention_fyi_revisions"):
+                tasks_service.prepare(self.path, None, None)
+            lock.assert_not_called()
+            with patch.object(migrate, "enable_sqlite_wal"), self.assertRaisesRegex(
+                ValueError, "Missing attention_fyi_revisions"
+            ):
+                tasks_service.prepare(self.path, None, None)
+            lock.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "Missing attention_fyi_revisions"):
+            self.preview()
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_fyi_installation_rolls_back_after_parent_creation(self):
+        from taskboard_server.migrations import fyi_history
+
+        writer = self.seed()
+        before = list(writer.iterdump())
+        install = fyi_history.install
+
+        def interrupt(connection):
+            connection.exec_driver_sql("SELECT id FROM attention_requests LIMIT 1")
+            install(connection)
+            raise RuntimeError("after history DDL")
+
+        with patch.object(fyi_history, "install", interrupt), self.assertRaisesRegex(RuntimeError, "after history DDL"):
+            tasks_service.prepare(self.path, None, None)
+        self.assertEqual(list(writer.iterdump()), before)
+        self.preview()
+        self.assertEqual(list(writer.iterdump()), before)
+
+    def test_orphan_fyi_snapshot_blocks_explicit_check_and_import(self):
+        from taskboard_server import migrate
+        from tasks_storage_import import import_snapshot
+
+        tasks_service.prepare(self.path, None, None)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("""INSERT INTO attention_fyi_revisions(request_id,revision,reason,links,superseded_at)
+                          VALUES (17,0,'Previous','[]','2031-03-21T10:00:00Z')""")
+        engine = migrate.sqlite_engine(self.path)
+        self.addCleanup(engine.dispose)
+        with self.assertRaisesRegex(ValueError, "Invalid attention_fyi_revisions"):
+            migrate.migrate(engine)
+        with patch("tasks_storage_import.prepare_postgres") as destination:
+            with self.assertRaises(ValueError):
+                import_snapshot(self.path, "unused")
+            destination.assert_not_called()

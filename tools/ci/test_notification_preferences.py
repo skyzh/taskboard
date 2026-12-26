@@ -1893,6 +1893,61 @@ class StorageReplayTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT title FROM projects WHERE prefix = ?", (projects.DEFAULT,)).fetchone()[0],
                              saved_title)
 
+    def test_fyi_copy_and_generators(self):
+        from taskboard_server.migrations import fyi_history
+
+        source = self.board.app(portal_reader=True)
+        agent, _ = self.board.login(source, "Avery")
+        _, reader = self.board.login(source, "Quinn")
+        self.board.action(agent, "create-task", {"title": "Fixture report", "step": "Report."})
+        sent = self.board.action(agent, "raise-attention", {
+            "id": "T-1", "recipient": reader, "intent": "fyi", "reason": "First", "request_key": "one",
+            "url": "https://example.test/first", "tags": ["early"],
+        })
+        request = {"id": "T-1", "request_id": sent["id"]}
+        for revision in (0, 1):
+            self.board.action(agent, "edit-fyi", {**request, "expected_revision": revision,
+                              "reason": f"Update {revision}", "tags": ["new"] if not revision else [],
+                              "url": "https://example.test/next"})
+        snapshot = self.board.database.with_name("fyi.sqlite3")
+        with closing(sqlite3.connect(self.board.database)) as db, closing(sqlite3.connect(snapshot)) as copy:
+            db.backup(copy)
+            maxima = {name: copy.execute(f"SELECT MAX(id) FROM {name}").fetchone()[0]
+                      for name in ("attention_requests", "audit_events")}
+        dsn = self.postgres_fixture()
+        verify = fyi_history.verify_copy
+
+        def damage(copy, target):
+            target.execute(statement)
+            verify(copy, target)
+
+        for index, statement in enumerate((
+            "UPDATE attention_fyi_revisions SET links='[]' WHERE revision=1",
+            "UPDATE attention_requests SET reason='Changed'",
+            "DELETE FROM audit_events WHERE operation='edit-fyi'",
+        )):
+            with patch.object(fyi_history, "verify_copy", damage), self.assertRaisesRegex(ValueError, "Copied FYI"):
+                import_snapshot(snapshot, dsn)
+            with closing(Postgres(dsn)) as db:
+                if not index:
+                    self.assertFalse(db.has_table("attention_fyi_revisions"))
+                    for name in maxima:
+                        self.assertFalse(db.has_table(name))
+                        self.assertIsNone(db.execute(f"SELECT to_regclass('{name}_id_seq')").fetchone()[0])
+                    tasks_service.prepare_postgres(dsn, None, None, snapshot_import=True)
+                else:
+                    self.assertFalse(db.execute("SELECT 1 FROM attention_fyi_revisions").fetchall())
+                    for name, maximum in maxima.items():
+                        self.assertFalse(db.execute(f"SELECT 1 FROM {name}").fetchall())
+                        seq = db.execute(f"SELECT last_value, is_called FROM {name}_id_seq").fetchone()
+                        self.assertEqual(tuple(seq), (maximum, True))
+        self.assertEqual(import_snapshot(snapshot, dsn)["attention_fyi_revisions"], 2)
+        with closing(sqlite3.connect(snapshot)) as copy, closing(Postgres(dsn)) as db:
+            verify(copy, db)
+        agent, _ = self.board.login(self.postgres_app(dsn), "Avery")
+        edit = self.board.action(agent, "edit-fyi", {**request, "expected_revision": 2, "reason": "Imported"})
+        self.assertEqual(edit["revision"], 3)
+
     def test_request_tags_survive_snapshot_import_and_default_on_legacy_rows(self):
         self.board.seed_ticket("Review a report", dri="Avery", step="Verify the evidence.")
         tables = ("attention_requests", "attention_fyi_revisions")
