@@ -5886,8 +5886,11 @@ test('Self-diagnostics restricts destinations and reads investigators from the c
     assert.match(html, /Destination project.*selected="">Operations.*Investigator.*selected="">Avery/)
     assert.doesNotMatch(html.split('Destination project')[1], /Read only/)
     assert.match(html, /max="100".*max="1440"/)
+    assert.match(html, /role="switch"\/>Return stalled investigations/)
+    config.resume_investigations = true
+    assert.match(render(), /role="switch" checked=""\/>Return stalled investigations/)
     config.can_edit = false
-    assert.doesNotMatch(render(), /Investigator|Avery|Save self-diagnostics/)
+    assert.doesNotMatch(render(), /Investigator|Avery|Save self-diagnostics|Return stalled investigations/)
   } finally {
     fixture.resources = {}
   }

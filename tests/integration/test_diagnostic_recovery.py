@@ -86,6 +86,10 @@ class DiagnosticRecoveryTest(fixtures.DiagnosticsFixture):
         })
         replacement, = self.decisions()
         self.assertNotEqual(replacement["event_id"], request)
+        self.save(resume_investigations=True)
+        self.report_activity(21)
+        self.scan(22)
+        self.assertEqual(self.questions(), [])
         self.start_source(ticket)
         self.assertEqual(self.scan(22), [])
         self.assertEqual(self.decisions(), [replacement])
@@ -193,3 +197,149 @@ class DiagnosticRecoveryTest(fixtures.DiagnosticsFixture):
         prompt = self.f.action(self.writer, "my-next")["next_step"]
         self.assertIn("configured pickup window", prompt)
         self.assertIn("Keep partial groups open", prompt)
+
+    def report_activity(self, minute, *, state="running", signed=True):
+        with closing(self.f.connect()) as db, write(db):
+            diagnostics.delivery.report(db, self.other, 0, revision="fixture", state=state,
+                                        observed_at=self.time(minute))
+        if signed:
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.time(minute)):
+                key = self.f.action(self.reader, "create-task", {
+                    "project": "DEV", "title": "Signed work", "step": "Check delivery.",
+                })["receipt"].split()[0]
+                self.f.action(self.reader, "advance-task", {"id": key, "transition": "start", "note": "Checking."})
+
+    def questions(self):
+        return self.f.call(self.owner, "/api/v1/notifications/requests?project=DEV").json["items"]
+
+    def test_legacy_escalation_returns_once_and_question_survives_start(self):
+        _, original = self.escalate()
+        with closing(self.f.connect()) as db, write(db):
+            saved = diagnostics.load(db, "T")
+            saved["cases"][0].pop("escalation")
+            diagnostics.store(db, "T", saved)
+        self.report_activity(21)
+        self.scan(22)
+        self.assertEqual(self.decisions()[0]["event_id"], original)
+        self.save(resume_investigations=True)
+        self.scan(23)
+        self.scan(24)
+        self.assertEqual(self.decisions(), [])
+        question, = self.questions()
+        task = self.f.call(self.owner, "/api/v1/tasks/DEV-1").json["task"]
+        self.assertEqual((task["state"], task["dri"]), ("ready", self.other))
+        self.assertEqual(task["context"]["following_request_id"], question["id"])
+        public = self.owner.application.test_client()
+        public_detail = self.f.call(public, "/api/v1/tasks/DEV-1").json
+        self.assertEqual(public_detail["task"]["state"], "ready")
+        self.assertNotIn(question["reason"], json.dumps(public_detail))
+        self.f.call(public, "/api/v1/notifications/requests?project=DEV", status=401)
+        self.f.action(self.reader, "advance-task", {"id": "DEV-1", "transition": "start", "note": "Checking."})
+        self.scan(25)
+        self.assertEqual(self.questions()[0]["id"], question["id"])
+        route = f"/api/v1/notifications/requests/{question['id']}/answer"
+        reply = {"answer": "Check the receiver.", "other": True}
+        self.f.call(self.owner, route, method="POST", json=reply)
+        self.scan(26)
+        self.assertEqual(self.questions(), [])
+        self.assertEqual(self.actions(), ["add", "assign-human", "withdraw-decision", "start"])
+
+    def test_requires_recent_signed_work_and_current_delivery(self):
+        _, original = self.escalate()
+        self.save(resume_investigations=True)
+        self.report_activity(19)
+        self.report_activity(21, signed=False)
+        self.scan(22)
+        self.report_activity(23, state="stopped")
+        self.scan(24)
+        self.scan(28)
+        self.report_activity(35, signed=False)
+        self.scan(36)
+        self.assertEqual(self.decisions()[0]["event_id"], original)
+        self.assertEqual(self.questions(), [])
+
+    def test_changed_investigator_and_invalid_setting(self):
+        _, original = self.escalate()
+        self.f.call(self.owner, self.path, method="PUT", status=400,
+                    json={**self.options, "resume_investigations": "yes"})
+        self.save(resume_investigations=True, investigator=self.agent)
+        self.report_activity(21)
+        self.scan(22)
+        self.assertEqual(self.decisions()[0]["event_id"], original)
+        self.assertEqual(self.questions(), [])
+
+    def test_reply_and_recovery_serialize(self):
+        _, original = self.escalate()
+        self.save(resume_investigations=True)
+        self.report_activity(21)
+        gate = Barrier(2, timeout=10)
+
+        def reply():
+            api = fixtures.service
+            gate.wait()
+            return self.owner.open(api.BASE + "/api/v1/tasks/DEV-1/decision", method="POST",
+                                   base_url=api.ORIGIN, headers={api.PORTAL_HEADER: api.PORTAL_FIXTURE},
+                                   json={"request_id": original, "note": "Check delivery."})
+
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(reply)
+            gate.wait()
+            self.scan(22)
+            response = future.result()
+        self.scan(23)
+        if response.status_code == 200:
+            self.assertEqual(self.actions(), ["add", "assign-human", "decide"])
+            self.assertEqual(self.questions(), [])
+        else:
+            self.assertIn(response.status_code, (400, 409), response.data[:200])
+            self.assertEqual(self.actions(), ["add", "assign-human", "withdraw-decision"])
+            self.assertEqual(len(self.questions()), 1)
+
+    def test_opt_in_respects_destination_permissions_and_old_clients(self):
+        _, original = self.escalate()
+        self.save(resume_investigations=True)
+        legacy = dict(self.options)
+        legacy.pop("resume_investigations")
+        self.assertTrue(self.f.call(self.owner, self.path, method="PUT", json=legacy).json["resume_investigations"])
+        self.f.call(self.reader, self.path, method="PUT", json=self.options, status=403)
+        self.report_activity(21)
+        with closing(self.f.connect()) as db, write(db):
+            ring1.mark_private(db, "DEV", [self.key, self.agent])
+        self.scan(22)
+        self.assertEqual(self.decisions()[0]["event_id"], original)
+        self.assertEqual(self.questions(), [])
+
+    def test_stalled_in_progress_source_and_signed_recovery(self):
+        self.save(resume_investigations=True)
+        source = self.create()
+        self.start_source(source, 1)
+        self.assertEqual(self.scan(31), ["DEV-1"])
+        self.scan(41)
+        self.assertEqual(len(self.decisions()), 1)
+        self.report_activity(42, signed=False)
+        with patch("tasks_app_wake_activity.observation_at", return_value=self.time(42)):
+            other = self.f.action(self.reader, "create-task", {
+                "project": "DEV", "title": "Another job", "step": "Check delivery.",
+            })["receipt"].split()[0]
+            self.f.action(self.reader, "advance-task", {"id": other, "transition": "start", "note": "Checking."})
+        self.scan(43)
+        self.assertEqual(self.actions(), ["add", "assign-human", "withdraw-decision"])
+        self.assertEqual(len(self.questions()), 1)
+        self.assertEqual(self.actions(source), ["add", "start"])
+
+    def test_private_work_does_not_reveal_recovery_on_public_investigation(self):
+        _, original = self.escalate()
+        self.save(resume_investigations=True)
+        with closing(self.f.connect()) as db, write(db):
+            projects.register(db, "PRIVATE", "Private", self.key)
+            ring1.mark_private(db, "PRIVATE", [self.key, self.other])
+        self.report_activity(21, signed=False)
+        with patch("tasks_app_wake_activity.observation_at", return_value=self.time(21)):
+            private = self.f.action(self.reader, "create-task", {
+                "project": "PRIVATE", "title": "Private work", "step": "Check the sample.",
+            })["receipt"].split()[0]
+            self.f.action(self.reader, "advance-task", {"id": private, "transition": "start", "note": "Checking."})
+        self.scan(22)
+        self.assertEqual(self.actions(), ["add", "assign-human"])
+        self.assertEqual(self.decisions()[0]["event_id"], original)
+        self.assertEqual(self.questions(), [])

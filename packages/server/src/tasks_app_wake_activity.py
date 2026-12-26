@@ -39,6 +39,19 @@ def after_recovery(observed, observed_at, recovery):
     return observed > boundary
 
 
+def recent_signed_work(db, owner, project, since, now):
+    row = db.execute(
+        """SELECT a.at FROM audit_events a
+           JOIN events e ON e.id = CASE WHEN a.operation = 'recover-signed-work' THEN CAST(a.record_id AS BIGINT) END
+           JOIN tasks t ON t.id = e.task_id
+           WHERE a.actor = ? AND a.operation = ? AND a.record_type = ?
+             AND e.actor = a.actor AND t.project_prefix = ?
+           ORDER BY a.id DESC LIMIT 1""",
+        (owner, _SIGNED, f"app-wake:{project}" if project in MANAGED_READY_PROJECTS else "app-wake:board", project),
+    ).fetchone()
+    return bool(row and since < datetime.fromisoformat(row["at"]) <= now)
+
+
 def _latest_recovery(db, owner, record_type):
     return db.execute(
         """SELECT id, operation, at FROM audit_events
