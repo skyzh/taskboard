@@ -14,6 +14,8 @@ const measure = await read('measure.js')
 const capture = `
 (async () => {
   const layout = new URL(location.href).searchParams.get('layout');
+  // Interaction checks control their own scroll position and do not request a capture.
+  if (!layout) return;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   try {
     const rows = '.report-task-summary.report-current-work';
