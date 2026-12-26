@@ -2517,7 +2517,7 @@ class TasksServiceTest(BackendTestCase):
         owner, owner_id = self.login(app, "Avery")
         peer, peer_id = self.login(app, "Blake")
         human, human_id = self.login(app, "Sam")
-        for number in (1, 2, 3):
+        for number in (1, 2, 3, 4):
             self.action(owner, "create-task", {"title": f"Prepare trial {number}", "step": "Check the fixture."})
             self.action(owner, "advance-task", {"id": f"T-{number}", "transition": "start", "note": "Read the evidence."})
 
@@ -2575,6 +2575,12 @@ class TasksServiceTest(BackendTestCase):
         self.action(peer, "record-activity", {"id": "T-3", "note": "The cutoff evidence arrived.",
                                                "force": True, "force_reason": "Attach the independent observation."})
         self.assertEqual(read("T-1")["state"], "ready")
+        review({**proposal, "id": "T-4", "attempt_key": str(UUID(int=5))}, "pass")
+        for reviewer, expected in ((owner_id, "waiting"), (peer_id, "ready")):
+            with closing(self.connect()) as db, write(db), patch("tasks_core.live_board_url", return_value=ORIGIN + BASE):
+                record(db, 3, "log", human_id, "in_progress", "Linked PR approved.", None, [],
+                       {"stamp_verdict": {"reviewer": reviewer, "verdict": "approved"}})
+            self.assertEqual(read("T-4")["state"], expected)
         review({**proposal, "id": "T-2", "attempt_key": str(UUID(int=3))}, "pass")
         external = {**wait, "external_actor": "Trial operator"}
         del external["ticket_change"]

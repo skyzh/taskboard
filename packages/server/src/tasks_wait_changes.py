@@ -75,7 +75,11 @@ def release(db, source_id, event_id, at, action, actor, context, board_url):
                 or wait.get("source_id") != source_id):
             db.execute("DELETE FROM board_settings WHERE key = ?", (row["key"],))
             continue
-        if not (reviewed if wait.get("event") == "review-or-comment" else ordinary):
+        if wait.get("event") == "review-or-comment":
+            # The Stamp watcher records the observation on behalf of the reviewer.
+            if not reviewed or context.get("stamp_verdict", {}).get("reviewer") == task["dri"]:
+                continue
+        elif not ordinary:
             continue
         project = projects.row_project(task)
         if (not task["dri"] or task["dri"] == actor or source_project != wait["project"]
