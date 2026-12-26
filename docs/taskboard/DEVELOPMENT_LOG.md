@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26 · Reports Summary.** The server now checks legacy Review completions only when an active daily schedule needs them to calculate its next date. After upgrading, compare next Review dates in Summary and Goals for daily, paused and interval schedules. No client or settings changes are needed.
+
 - **December 26 · Summary Activity.** The server now looks up Activity and deletions together for visible pending reports. After upgrading, compare report links and later pages in one project and All. Refresh after deleting an Activity entry and check that the report text and links disappear. No client update is required.
 
 - **December 26 · Inbox delivery.** Each batch selection reuses the latest event ID checked in its read transaction. A concurrent commit becomes visible on the next selection. The sender still rejects a ledger that falls behind its journal.

@@ -1273,9 +1273,10 @@ class BoardQueries:
             return []
         now = goal_outcomes.outcome_timestamp()
         today = now.astimezone(PACIFIC).date().isoformat()
-        anchors = [{"id": row["legacy_task_id"]} for row in records
-                   if row["state"] == "open" and row["legacy_task_id"] is not None]
-        _, completions, _ = goal_cadence.review_history(self.db, anchors)
+        if include_work:
+            anchors = [{"id": row["legacy_task_id"]} for row in records
+                       if row["state"] == "open" and row["legacy_task_id"] is not None]
+            _, completions, _ = goal_cadence.review_history(self.db, anchors)
         evidence = partial(self.goal_event_evidence, answer_projection=answer_projection)
         originals = {row["legacy_task_id"]: row["goal_id"] for row in records if "legacy_work_ids" in row.keys()}
         saved_ids = [row["goal_id"] for row in records if "legacy_work_ids" not in row.keys()]
@@ -1304,6 +1305,17 @@ class BoardQueries:
         progress_targets = []
         summaries = (goal_outcomes.list_inputs(self.db, records, self.principal, progress_targets) if include_work
                      else goal_outcomes.summary_inputs(self.db, records, self.principal))
+        if not include_work:
+            # Summary lists open Goals. Only an effective daily legacy Review
+            # uses completion history to choose its next date in presented_schedules.
+            daily = []
+            for summary in summaries.values():
+                config = summary.legacy_config
+                if (summary.legacy is not None and config and config["state"] == "active"
+                        and config["cadence"] == "daily"
+                        and (summary.work_setup or {}).get("review_schedule_id") is None):
+                    daily.append({"id": summary.legacy["id"]})
+            _, completions, _ = goal_cadence.review_history(self.db, daily)
         dispositions = []
         items = []
         for row in records:
