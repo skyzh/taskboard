@@ -595,6 +595,10 @@ _ACTIONS = {
         "project": "Exact project prefix.", "revision": "The revision returned by the signed read.",
         "settings": "The complete Advanced settings document encoded as a JSON object.",
     }),
+    "experiment": _Action("GET", "Read an experiment on an owned ticket or Goal.", _TASK),
+    "record-experiment": _Action("POST", "Enroll an experiment, watch a handoff or record a measured round.", {
+        **_TASK, "entry": "JSON object with action, evidence event and the experiment fields.",
+    }),
     "project-self-diagnostics": _Action("GET", "Read project delivery diagnostics settings.", {
         "project": "Exact project prefix.",
     }),

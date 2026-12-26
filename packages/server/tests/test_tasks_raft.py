@@ -198,6 +198,8 @@ class RaftActionRoutesTest(unittest.TestCase):
             "recurring-show": ("GET", "", "id ticket"),
             "maintenance-show": ("GET", "project", ""),
             "project-watcher-config": ("GET", "project", ""),
+            "experiment": ("GET", "id", ""),
+            "record-experiment": ("POST", "id entry", ""),
             "project-self-diagnostics": ("GET", "project", ""),
             "set-project-self-diagnostics": ("POST", "project settings", ""),
             "set-project-watcher-config": ("POST", "project expected_revision settings", ""),

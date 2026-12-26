@@ -2879,7 +2879,7 @@ def save_task(db, args, links, *, committed_events=None):
                 elif released := release_due_deferrals(db, as_of):
                     result["released_deferrals"] = released
                 if tasks_storage.has_table(db, "board_settings"):
-                    from taskboard_server import self_diagnostics
+                    from taskboard_server import experiments, self_diagnostics
 
                     enrollments = getattr(args, "runtime_enrollments", {})
                     roster = getattr(args, "resource_roster", None)
@@ -2888,6 +2888,7 @@ def save_task(db, args, links, *, committed_events=None):
                             "TASKS_RUNTIME_ENROLLMENTS": os.environ["TASKS_DIAGNOSTIC_ENROLLMENTS"],
                         })
                         roster = projects.parse_roster(os.environ.get("TASKS_PROJECT_ROSTER"))
+                    experiments.tick(db, as_of, touched_projects, project, roster)
                     if investigations := self_diagnostics.tick(
                         db, as_of, touched_projects, project=project, enrollments=enrollments, roster=roster,
                     ):

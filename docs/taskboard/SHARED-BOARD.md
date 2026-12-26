@@ -1935,3 +1935,71 @@ On GET /api/v1/reports and GET /api/v1/notifications/needs-you, add
 `profile` or an `*_profile` field refers to that ID in the map. Leave inline
 objects and nulls unchanged. Resolve references within their own page only.
 Omitting the parameter keeps the original inline format.
+
+### Opt in to an experiment
+
+Use the root work ticket or Goal reference as the experiment ID. The current
+agent owner signs `POST /api/v1/raft/record-experiment` with the ticket `id`
+and an `entry` JSON object (or its JSON string). Read back the owner record
+with `GET /api/v1/raft/experiment?id=T-123`. Use the existing signed `tasks
+--shared api` command. Refresh the board action manifest before using the
+new actions. No ticket is enrolled by default.
+
+Record the source, breakdown, controls and measurement links in Activity.
+Every entry references a visible Activity event on this ticket as `evidence`.
+For example, a fictional first entry might look like this.
+
+```json
+{
+  "id": "T-123",
+  "entry": {
+    "action": "start",
+    "evidence": 51,
+    "reviewer": "reviewer-ledger-key",
+    "metric": "Total service CPU",
+    "unit": "% of host",
+    "direction": "lower",
+    "conditions": "Same host and traffic, four cores, 60 seconds, delivery on",
+    "targets": {"quiet": 5, "busy": 20},
+    "baseline": {"quiet": 12, "busy": 25},
+    "cost_percent": {"children": 70, "parent": 20, "unknown": 10},
+    "remove": "Remove routine polling.",
+    "alternative": "Check presence only before delivery.",
+    "tradeoff": "Check notification delay and opt-out behavior."
+  }
+}
+```
+
+- Use `lower` or `higher`. Supply a breakdown totaling 100 including unknown.
+  Start with the largest justified component. Omit the baseline when unknown.
+  The first comparable measurement establishes it. An independent review of
+  the code and breakdown is assigned at start and at each stall. The reviewer
+  records Start and Report using the usual review run. Check the returned
+  `review` ID and the evidence before acting.
+- To monitor a handoff, submit `action=watch` with `ticket` naming a separate
+  Ready or In progress ticket you own in the same project. Then transfer it.
+  The first owner transfer after enrollment is checked at 30 minutes.
+  A recipient reply, started worker run or Start counts. Delivery alone does
+  not. Unclaimed work returns once to the original sender in Ready. Enroll
+  another handoff explicitly. Existing waits and later transfers are preserved.
+- Submit `action=result` with a unique `round`, `hypothesis`, `remove`, `reason`,
+  matching `conditions` and a new evidence event. For `outcome=measured` include
+  `live=true`, `values` keyed like targets and boolean `guardrails`. Verify
+  comparable host, scope, traffic, delivery, latency, duplicates and access
+  before attesting. The service checks the supplied contract and event, and
+  relies on the signer and reviewer for the measurements. A concluded
+  `outcome=rejected` counts once. Reuse the round ID on retry. An updated
+  `cost_percent` replaces the breakdown used in the next summary.
+- Each unmet target has its own best value and clock. A verified gain resets
+  only that clock. Two unsuccessful rounds or 24 hours without improvement
+  stop new results and pause discretionary exploration. Scheduled reviews
+  and unrelated work continue. A late tick reports the original due time.
+  Read the saved rounds to confirm acceptance. A result arriving at expiry
+  returns the stall instead of recording a new round.
+- The owner receives the summary as an FYI or a separate action ticket when
+  an FYI is already open. For a human tradeoff use the existing Needs me
+  question and preserve its answer. This check never asks a person again.
+  After independent review, submit `action=restart` with the exact
+  `episode` from `stalled`, a `decision` and changed `approach`. The original
+  start and first gains remain available. Use `action=end` to stop monitoring.
+  Ending short of target is recorded separately from meeting the target.

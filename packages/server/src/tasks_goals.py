@@ -541,7 +541,17 @@ def exploration_pauses(db, owner, now):
 
     @cache
     def tickets():
-        return {row["id"] for row in cue_pauses.active_explore(db, owner, instant)}
+        paused = {row["id"] for row in cue_pauses.active_explore(db, owner, instant)}
+        for row in db.execute("""
+            SELECT t.id, t.project_prefix, s.value FROM board_settings s JOIN tasks t
+              ON s.key = 'experiment:' || CAST(t.id AS TEXT)
+            WHERE s.key LIKE 'experiment:%' AND t.dri = ?
+        """, (owner,)):
+            experiment = json.loads(row["value"])
+            if (experiment.get("stalled") and not experiment.get("ended")
+                    and experiment["project"] == row["project_prefix"]):
+                paused.add(row["id"])
+        return paused
 
     @cache
     def project_paused(project):

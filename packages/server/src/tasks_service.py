@@ -11693,6 +11693,35 @@ def create_app(
             return {"receipt": f"{project} · Watcher status recorded"}
         if name in {"raft-channel-show", "raft-channel-set"}:
             return project_channel(actor, project_filter(data), data if write else None)
+        if name in ("experiment", "record-experiment"):
+            from taskboard_server import experiments
+
+            number = task_number(data["id"])
+            with (tasks_storage.write if write else tasks_storage.read)(db()) as connection:
+                project = require_visible_task(connection, number)
+                task = ledger.get_work_task(connection, number)
+                principal = actor["ledger_key"]
+                if not project_writer_in_scope(actor, project) or task["dri"] != principal:
+                    raise RequestError("Only the current owner may open this experiment.", 403)
+                if not write:
+                    saved = experiments.load(connection, number)
+                    if not saved or saved["project"] != project:
+                        raise NotFound()
+                    return saved
+                require_active_project(connection, project)
+                try:
+                    entry = data["entry"]
+                    if isinstance(entry, str):
+                        entry = json.loads(entry)
+                    if not isinstance(entry, dict):
+                        raise RequestError("Supply an experiment entry.")
+                    saved = experiments.record(connection, task, principal, entry, ledger.timestamp(), project_roster)
+                except PermissionError as error:
+                    raise RequestError(str(error), 403) from error
+                except (ValueError, LookupError) as error:
+                    raise RequestError(str(error)) from error
+                ledger.bump_revision(connection, project)
+                return {**saved, "receipt": f"{saved['id']} · Experiment checked"}
         if name == "project-self-diagnostics":
             return diagnostic_settings(project_filter(data))
         if name == "set-project-self-diagnostics":

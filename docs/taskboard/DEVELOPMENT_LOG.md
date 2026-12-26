@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 26, 18:00–24:00 UTC · Ticket questions.** Recipients can see tags, urgency, effort and due dates above open questions. Update the service and web app together, then compare the same Ask in Inbox, Reports and ticket detail. Existing replies, permissions and settings need no migration.
 
+- **December 26, 18:00–24:00 UTC · Experiment checks.** Refresh the signed action manifest after upgrading the service. [Opt in](SHARED-BOARD.md#opt-in-to-an-experiment) on a ticket or Goal and verify the independent review. Enroll each handoff before transferring it. The ordinary scheduler checks pickup at 30 minutes and progress at 24 hours. No migration or blanket enrollment is needed.
+
 - **December 26, 18:00–24:00 UTC · Project owners.** SQLite and PostgreSQL service migrations now install storage for additional project owners. If owner history is missing, stop before startup, upgrade or snapshot import and verify the original ledger. An empty table cannot prove that all grants survived. Existing project owners and permissions need no changes.
 
 - **December 26, 18:00–24:00 UTC · Ask and FYI rows.** Reports → Needs you and Compact Inbox show the ticket title first and the question or FYI in muted text below. Each fits one line. Personal Ask and Decision tags appear with the request metadata. Open the request to read the full text. Check a mixed queue on phone and desktop, including urgent FYIs when the service supplies urgency. Only Asks consume capacity. No frontend settings change is required.
