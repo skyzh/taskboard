@@ -534,7 +534,7 @@ function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices
         <RequestKind iconOnly={Boolean(concise)} kind={kind} hasChoices={choices} />
         <AskMetadata row={row} capacity={capacity} />
         <span className="needs-you-context">
-          {!concise && <RequestTags tags={tags} />}
+          <RequestTags tags={tags} />
           <RequestParticipant identity={requester} profile={profile} />
           <span className={concise ? 'visually-hidden' : 'ticket-id'}>{ticket}</span>
           {!concise && at && <span className="needs-you-age"><ReportTime at={at} linked /></span>}

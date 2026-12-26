@@ -6254,7 +6254,7 @@ test('Inbox and Team keep tags in active and history pages and render only reque
       const history = filters.state === 'history'
       return { data: { tag_options: history ? ['review'] : ['size:s'], items: [
         { id: 3, key: 'request:3', type: 'question', state: history ? 'history' : 'open', kind: 'request',
-          at: '2026-12-16T01:00:00Z', tags: ['size:s', 'beta'], audience: team ? 'team' : 'own',
+          at: '2026-12-16T01:00:00Z', effort: 'S', tags: ['size:s', 'beta'], audience: team ? 'team' : 'own',
           item: { task_key: 'T-1', task_title: 'Review preview', reason: 'Proceed?', tags: ['ticket-only'] } },
       ] } }
     } }
@@ -6356,7 +6356,7 @@ test('Needs you puts the ticket before each Ask, FYI and decision, respecting pr
     { kind: 'request', intent: 'fyi', detail: 'FYI  \nbody', priority: 'high', urgency_level: 5, urgency_scale: 6 },
     { kind: 'decision', detail: 'Decision body' },
     { kind: 'request', intent: 'ask', detail: '  ' },
-    { kind: 'request', intent: 'ask', detail: 'Same title' },
+    { kind: 'request', intent: 'ask', detail: 'Same title', effort: 'S', tags: ['release', 'timing'] },
   ].map((item, i) => ({ id: item.kind + ':' + i, title: 'Same title', ticket: 'T-2', ...item }))
   const render = showAskPreview => {
     fixture.state = [null, {}, true]
@@ -6373,5 +6373,6 @@ test('Needs you puts the ticket before each Ask, FYI and decision, respecting pr
   assert.match(fyi, /Urgent · urgency 5 of 6/)
   assert.doesNotMatch(fyi, /ask-size|ask-date/)
   assert.match(enabled, /request-lines-detail">Decision body/)
+  assert.match(enabled, /request-tag">release.*request-tag">timing/)
   assert.doesNotMatch(enabled, /Additional details/)
 })

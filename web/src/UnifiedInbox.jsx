@@ -254,7 +254,7 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
     {team && <span className="unified-inbox-status">Team</span>}
     {item.edited && <span className="unified-inbox-status">Edited</span>}
     <AskMetadata row={row} capacity={capacity} />
-    {!iconOnly && <RequestTags tags={row.tags} />}
+    <RequestTags tags={row.tags} />
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
     {!focusedWatched && <>{deferred}{receipt}</>}
   </div>
