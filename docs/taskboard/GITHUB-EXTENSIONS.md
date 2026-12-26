@@ -56,7 +56,22 @@ PYTHONPATH=packages/server/src:packages/client/src \
   --db "$board_db" --active-release "$current_release"
 ```
 
-Use `--postgres` in place of `--db` with `TASKS_POSTGRES_DSN` to select an initialized PostgreSQL board. Omit `--active-release` if no project uses Pi deployment evidence. Run once to verify the configured source, then use the operator's scheduler to run it periodically. Each invocation checks up to ten linked items in order of oldest attempt and reports provider errors as JSON. It reserves at most 30 requests for linked reads and leaves items that exceed that budget for the next run. Deployment checks use a separate allowance. The server does not create a scheduler for you. For deployment and receipt setup, see the [Pi operator guide](../../tools/release/README.md#run-protected-github-main-deployments-on-pi).
+Use `--postgres` in place of `--db` with `TASKS_POSTGRES_DSN` to select an initialized PostgreSQL board. Omit `--active-release` if no project uses Pi deployment evidence. Run once to verify the configured source, then use the operator's scheduler to run it periodically. Each invocation checks up to ten linked items and reports provider errors as JSON. It reserves at most 30 requests for linked reads and leaves items that exceed that budget for the next run. Deployment checks use a separate allowance. The server does not create a scheduler for you. For deployment and receipt setup, see the [Pi operator guide](../../tools/release/README.md#run-protected-github-main-deployments-on-pi).
+
+When the full activity and CI reads exceed the budget, the reader completes
+the ordinary rotation first, including priority CI waits and extra pages.
+On passes without queued webhooks it spends remaining requests on metadata for new and unresolved
+PRs, splitting capacity between the groups when both have work. Two 11-read
+checks leave eight metadata slots, or six if both need a second CI page. A metadata check does not advance the
+full activity cursor, acknowledge a webhook or certify CI health. A confirmed
+merge uses the existing delivery key and notification preferences.
+
+Monitor the scheduled JSON report's `merge_coverage` even on successful
+passes. It counts unresolved links, never-checked links and links stale for
+at least one hour. `oldest_seconds` measures time since the last successful
+check or the first recorded link. `unknown_age` counts missing timestamps.
+A growing backlog calls for investigation. A recorded merge alone does
+not prove that an eligible watcher received it.
 
 The scheduled GitHub refresh checks public REST headroom before its first provider read and updates the budget from subsequent response headers. It leaves eight reads available for protected deployment: a fresh deploy uses four, and the remaining four cover one more attempt. This budget includes linked CI reads and deployment comparisons. If reported headroom is too low or unavailable, the refresh reports `deferred` in its JSON. Work completed earlier in the pass stays recorded. Interrupted sources and webhook cues stay pending. When GitHub reports a rate limit, later invocations honor the recorded retry deadline. The protected deploy, signed manual refresh, and explicit `--stamp-pull` keep their existing checks. [GitHub REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
 

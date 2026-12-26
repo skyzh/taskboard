@@ -622,10 +622,11 @@ def record_pull_merge(db, task_id, source_id, item, commit, at, actions, *, rele
                              actions, release_wait=release_wait, defer_merge_notification=defer_merge_notification, watcher=watcher)
 
 
-def observe_metadata(db, source, item, metadata, settings, checked_at, *, update_status=True):
+def observe_metadata(db, source, item, metadata, settings, checked_at, *, update_status=True, metadata_only=False):
     state, commit, merged_at = snapshot(item, metadata)
     if update_status and any(config.get(extensions.STATUS) or config.get(extensions.EVENTS) for config in settings.values()):
-        extensions.save_status(db, source["id"], state, checked_at, merge_commit=commit, merged_at=merged_at)
+        extensions.save_status(db, source["id"], state, checked_at, merge_commit=commit, merged_at=merged_at,
+                               metadata_only=metadata_only)
     if commit is None:
         return set()
     recorded = set()
