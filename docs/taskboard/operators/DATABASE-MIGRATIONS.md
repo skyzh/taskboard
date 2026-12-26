@@ -600,6 +600,19 @@ To restore automatic preparation on the next startup, set `startup = "auto"`
 or remove the setting. Keep the existing backup and predecessor checks for
 both startup modes.
 
+## Verify project creation grants
+
+Before automatic startup, a writable upgrade or a snapshot import, inspect the
+existing ledger or source snapshot read-only. If `project_admin_grants` is
+unexpectedly missing or expected grants are absent, stop and preserve the
+source. Have the operator compare the principals and grants with a known-good
+backup or an authoritative grant record before proceeding. A successful
+startup or import can leave an empty table and cannot recover lost grants.
+
+Fresh installations and documented legacy ledgers that never stored grants
+can start with an empty table. For a populated ledger, verify the same
+principals retain their project creation grants after the upgrade or import.
+
 ## Verify older Goal Reviews
 
 Before automatic startup, a writable upgrade or a snapshot import, check the

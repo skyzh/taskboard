@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
+from taskboard_server.migrations import admin_grants, assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -1245,6 +1245,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 source_storage.install_intake(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
+                admin_grants.install(connection.connection.driver_connection)
                 publishing_instructions.install(connection.connection.driver_connection)
                 review_receipts.install(connection.connection.driver_connection)
             if install_fields:
