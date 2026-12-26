@@ -10233,7 +10233,7 @@ class TasksServiceTest(BackendTestCase):
             "title": "Old scope", "brief": "Use the original plan in T-1.",
         })
         status, output, errors = self.shared_cli(
-            manager, "edit", "COURSE-1", "Clear the obsolete brief.", "--brief", "",
+            manager, "edit", "COURSE-1", "Clear the obsolete brief.", "--clear-brief",
             "--force", "--force-reason", "The corrected scope already captures the brief.",
         )
         self.assertEqual((status, errors), (0, ""))
@@ -10334,7 +10334,7 @@ class TasksServiceTest(BackendTestCase):
         edited = latest_event(route)
         self.action(owner, "create-task", {"title": "Another record", "step": "Read it."})
         foreign_event = latest_event("/api/v1/tasks/T-2")
-        self.call(owner, route + "/details", method="POST", json={"brief": "", "reason": "Clear the draft."})
+        self.call(owner, route + "/details", method="POST", json={"clear_brief": True, "reason": "Clear the draft."})
         cleared = latest_event(route)
         times = {item["id"]: item["at"] for item in self.call(owner, route + "/activity").json["items"]}
 

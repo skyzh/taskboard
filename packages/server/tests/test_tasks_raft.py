@@ -234,7 +234,7 @@ class RaftActionRoutesTest(unittest.TestCase):
                 "POST", "id status owner current_audience intended_audience expansion_criteria rollback_criteria",
                 "next_check_at blocker outcome expected_event stages url label force_text",
             ),
-            "edit-task-details": ("POST", "id reason", "title brief url label force_text force force_reason"),
+            "edit-task-details": ("POST", "id reason", "title brief clear_brief url label force_text force force_reason"),
             "move-task": ("POST", "id project", ""),
             "edit-checklist": ("POST", "id action", "position label"),
             "set-priority": ("POST", "id priority", ""),

@@ -782,7 +782,8 @@ _ACTIONS = {
     "edit-task-details": _Action("POST", "Edit the title or brief of a work ticket or Knowledge entry with project write access.", {
         **_TASK, "reason": "Reason for correcting the ticket.",
     }, {"title": "Short, actionable replacement title. Read field-guidance for the project’s wording and example.",
-        "brief": "Replacement brief. Empty clears it.", **_EVIDENCE, **_TRANSITION_OVERRIDE}),
+        "brief": "Replacement brief. Blank input preserves the saved text.",
+        "clear_brief": "Set true without brief to erase saved instructions.", **_EVIDENCE, **_TRANSITION_OVERRIDE}),
     "move-task": _Action("POST", "Move a work ticket as a manager of both projects.", {
         **_TASK, "project": "Destination project prefix.",
     }),

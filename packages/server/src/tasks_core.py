@@ -695,7 +695,10 @@ def edit_task_details(db, args, links):
     task = get_task(db, args.id)
     if not can_edit_content(db, task, args):
         raise PermissionError("You do not have permission to edit this record's details.")
-    if args.title is None and args.brief is None:
+    clear = getattr(args, "clear_brief", False)
+    if clear and args.brief is not None:
+        raise ValueError("Choose either a replacement brief or an explicit clear.")
+    if not clear and args.title is None and args.brief is None:
         raise ValueError("Provide a title or brief to change.")
     reason = args.note.strip()
     if not reason:
@@ -707,6 +710,11 @@ def edit_task_details(db, args, links):
     previous, current = {}, {}
     for field in ("title", "brief"):
         value = getattr(args, field)
+        if field == "brief":
+            if clear:
+                value = ""
+            elif isinstance(value, str) and not value.strip():
+                continue
         if value is None:
             continue
         if field == "title":

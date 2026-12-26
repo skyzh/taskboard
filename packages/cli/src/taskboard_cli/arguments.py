@@ -607,12 +607,14 @@ def arguments(argv=None):
     external.add_argument("url", type=nonblank, help="HTTP(S) evidence that the exact external trigger occurred.")
     external.add_argument("--label", type=nonblank, help="Display label for the evidence link.")
 
-    edit = commands.add_parser("edit", help="Correct an owned or managed ticket’s title or brief.",
+    edit = commands.add_parser("edit", allow_abbrev=False, help="Correct an owned or managed ticket’s title or brief.",
                                epilog=FIELD_GUIDANCE_HELP)
     edit.add_argument("id", type=task_id)
     edit.add_argument("note", type=nonblank, metavar="REASON")
     edit.add_argument("--title")
-    edit.add_argument("--brief", help="Use an empty value to clear the brief.")
+    brief = edit.add_mutually_exclusive_group()
+    brief.add_argument("--brief", help="Replace the brief. Blank text leaves it unchanged.")
+    brief.add_argument("--clear-brief", action="store_true", help="Erase the saved brief.")
     edit.add_argument("--by", type=nonblank, help="Check the effective actor's identity.")
     add_transition_override(edit, help_text="Confirm an advisory for editing a record you do not own.")
     add_link_flag(edit)
