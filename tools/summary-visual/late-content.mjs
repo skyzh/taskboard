@@ -123,7 +123,8 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
 
     // Leaving Blockers must unmount the personal preview even when both use the same actor and scope.
     await page.getByRole('navigation', { name: 'Reports views' }).getByRole('link', { name: 'Blockers', exact: true }).press('Enter')
-    await page.locator('.report-blockers').waitFor()
+    // Let navigation finish focusing the heading before sending Enter to the question.
+    await page.locator('.report-blockers h1#reports:focus').waitFor()
     await row.press('Enter')
     await page.waitForURL(url => url.pathname.includes('/tickets/'))
     await questions.waitFor({ state: 'detached' })
