@@ -2339,7 +2339,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
     if not versioned:
         db.execute(checklist.CREATE)
         ensure_checklist_schema(db)
-    projects.ensure_schema(db, seed_legacy=seed_legacy_project)
+    projects.ensure_schema(db, seed_legacy=seed_legacy_project, versioned=versioned)
     tasks_recurring.ensure_project_binding(db)
     if not versioned:
         for statement in (*tasks_recurring.REVIEW_SCHEMA, *tasks_recurring.RETIREMENT_SCHEMA):

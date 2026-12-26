@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import admin_grants, assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
+from taskboard_server.migrations import admin_grants, owner_grants, assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -235,6 +235,9 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
         source_storage.missing_intake(connection, seed=True)
         field_receipts.missing(connection, seed=True, exhaustive=explicit_upgrade)
     else:
+        # Leave journal mode unchanged until locked validation diagnoses missing history.
+        if "project_owner_grants" not in tables:
+            return
         seed = "task_goals" not in tables and rollout_storage.standalone_cli(connection)
         if not seed and not {"goal_idle_offers", "task_watches"} <= tables:
             # Keep the original journal and let the locked checks diagnose the
@@ -1203,6 +1206,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             require_queue_uniqueness(connection)
             if not has_index and apply and not explicit_upgrade:
                 require_merge_queue_index(connection)
+        if prepare is not None and not new:
+            owner_grants.require_history(inspect(connection).get_table_names())
         wake_width = goal_receipt_layout(connection, current, upgrade=apply,
                                          seed=new or (standalone and prepare is not None))
         ledger_indexes = missing_ledger_indexes(connection, allow_missing=apply)
@@ -1245,6 +1250,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 source_storage.install_intake(connection)
             with startup_phase(timing, "prepare"):
                 prepare(connection.connection.driver_connection)
+                owner_grants.install(connection.connection.driver_connection)
                 admin_grants.install(connection.connection.driver_connection)
                 publishing_instructions.install(connection.connection.driver_connection)
                 review_receipts.install(connection.connection.driver_connection)
