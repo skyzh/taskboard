@@ -107,7 +107,7 @@ from tasks_queries import (
     BoardQueries, NEEDS_YOU_START, PACIFIC, SEARCH_RESULT_TYPES, TEAM_ASK_PROJECT, TEAM_ASK_RECHECK_ON,
     pacific_day, task_creation, team_ask_scope,
 )
-from tasks_raft import signed_write_feedback
+from tasks_raft import OWNERSHIP_CONDITIONS, signed_write_feedback
 from tasks_ui_routes import BoardPage, board_return_allowed
 
 
@@ -3139,6 +3139,30 @@ def create_app(
         number = record_id(identifier, "R-", "Recurring ID")
         return mutate("complete-recurring-review", actor, data, id=number, **fields)
 
+    def ownership_guard(number, data, action):
+        supplied = data.keys() & OWNERSHIP_CONDITIONS.keys()
+        if not supplied:
+            return None
+        if action not in ("handoff", "reassign"):
+            raise RequestError("Use ownership conditions only with handoff or reassign.")
+        if supplied != OWNERSHIP_CONDITIONS.keys():
+            raise RequestError("Supply expected_owner, expected_state and expected_event_id together.")
+        owner = data["expected_owner"]
+        if owner != "":
+            owner = text(data, "expected_owner", maximum=160, strip=False)
+        state = text(data, "expected_state", maximum=32, strip=False)
+        if state not in ledger.STATES:
+            raise RequestError("Use the exact expected_state from the ticket.")
+        event = integer(data["expected_event_id"], "Expected event ID")
+
+        def check(connection):
+            # Re-read under save_task's writer lock. A Start may have committed since dispatch.
+            current = ledger.get_work_task(connection, number)
+            if (current["dri"], current["state"], current["event_id"]) != (owner, state, event):
+                raise RequestError("This ticket changed. Read it again before transferring ownership.", 409)
+
+        return check
+
     def change_ownership(actor, number, data):
         task = ledger.find_task(db(), number)
         if task is None:
@@ -3166,7 +3190,8 @@ def create_app(
             owner = None if not manager else require_person(text(data, "owner", maximum=160), task_id=number)
         else:
             owner = None
-        return mutate(action, actor, data, id=number, note=reason, dri=owner)
+        return mutate(action, actor, data, id=number, note=reason, dri=owner,
+                      guard=ownership_guard(number, data, action))
 
     def close_ticket(actor, number, data):
         related = text(data, "related", optional=True, maximum=28)
@@ -6094,7 +6119,7 @@ def create_app(
     @app.post("/api/v1/tasks/<number>/ownership")
     def task_ownership(number):
         actor = current_actor(write=True)
-        data = json_body({"action", "owner", "reason", *TRANSITION_OVERRIDE_FIELDS}, writing=True)
+        data = json_body({"action", "owner", "reason", *OWNERSHIP_CONDITIONS, *TRANSITION_OVERRIDE_FIELDS}, writing=True)
         return change_ownership(actor, task_number(number), data)
 
     @app.post("/api/v1/tasks/<number>/transition")
@@ -12193,7 +12218,7 @@ def create_app(
                 owner = text(data, "owner", maximum=160)
             return mutate(
                 "transfer", actor, data, id=number, note=writing_text(data, "note"),
-                dri=owner,
+                dri=owner, guard=ownership_guard(number, data, name),
             )
         if name == "delete-activity":
             return delete_activity(actor, number, integer(data.get("event"), "Activity ID"))

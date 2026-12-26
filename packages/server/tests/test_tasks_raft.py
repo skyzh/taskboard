@@ -199,8 +199,9 @@ class RaftActionRoutesTest(unittest.TestCase):
             "done-verification": ("GET", "id", "attempt_id"),
             "record-done-verdict": ("POST", "id attempt_id verdict note", "url label force_text"),
             "peer-ask": ("POST", "id transition note", "recipient title prerequisite_ticket review review_pr review_head review_base resume_source park_source_until label url force_text force_delivery"),
-            "handoff": ("POST", "id note", "owner owner_name url label force_text"),
-            "change-ownership": ("POST", "id action reason", "owner url label force force_reason force_text"),
+            "handoff": ("POST", "id note", "owner owner_name url label force_text expected_owner expected_state expected_event_id"),
+            "change-ownership": ("POST", "id action reason",
+                                 "owner url label force force_reason force_text expected_owner expected_state expected_event_id"),
             "close-task": ("POST", "id reason", "related verified_by remaining url label force force_reason force_text"),
             "set-ticket-field": ("POST", "id field method basis", "value currency coverage url label"),
             "set-rollout-status": (
