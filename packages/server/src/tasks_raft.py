@@ -835,6 +835,7 @@ _ACTIONS = {
     "raise-attention": _Action("POST", "Send a Team Ask or Question, or a Person Question or FYI, from a ticket you own.", {
         **_TASK, "reason": "What needs attention.",
     }, {
+        "check_evidence": "Set true for sender-only evidence guidance on the receipt. Does not fetch external links.",
         "audience": "Use team for the ticket's project queue, or person (the default) for a named recipient.",
         "recipient": "Person audience: human's stable ID. A Taskboard-mode Local DRI defaults to its creator.",
         "recipient_name": "Person audience: exact handle or display name, instead of recipient.",

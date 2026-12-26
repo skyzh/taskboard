@@ -73,12 +73,15 @@ def confirm(db, task, args):
                           "Describe the action, next owner or reason declined in the note.")
         if unchecked:
             issues.append("Open checklist steps: " + ", ".join(map(str, unchecked)) + ".")
-        if issues or len(evidence) != 2:
+        if "verified_by" not in evidence:
+            issues.append("Supply verified_by (--verified-by) with the check and result.")
+        if "remaining" not in evidence:
+            issues.append("Supply remaining (--remaining) with unfinished work and its next owner, or None.")
+        if issues:
             if not args.force_reason:
                 raise Advisory(" ".join([
                     *issues, "What requested outcome did you complete? Compare the completion note with the ticket objective.",
-                    "Supply verified_by (--verified-by) with the check and result, and remaining (--remaining) with",
-                    "unfinished work and its next owner, or None. Keep unfinished work open. For a narrower completed",
+                    "Keep unfinished work open. For a narrower completed",
                     "scope, explain why with force=true and force_reason (--force and --force-reason).",
                 ]), 409)
             evidence["override_reason"] = args.force_reason

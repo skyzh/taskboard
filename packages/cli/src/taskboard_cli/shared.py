@@ -456,6 +456,7 @@ def shared_write(board, args, *, context):
                   options=args.option, audience=args.audience, evidence=data or None)
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key, audience=args.audience,
+            check_evidence=args.check_evidence,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
             priority=args.priority, tags=args.request_tags,
             effort=args.effort, needed_by=args.needed_by, time_zone=args.time_zone,
@@ -1827,6 +1828,8 @@ def run_shared_action(board, args, context, *, local_dri=None):
                 output += f"\n\n{label} · {prompt['prompt']}"
         if command == "raise-attention":
             output += f"\nAttention request ID: {result['id']}"
+            if hint := result.get("evidence_advisory"):
+                output += f"\nAdvisory · {hint}"
         if delivery := result.get("decision_delivery"):
             output += f"\nDecision request ID: {delivery['request_id']}\n{delivery['url']}"
             if delivery["destination"] == "raft":

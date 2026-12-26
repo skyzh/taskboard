@@ -267,6 +267,11 @@ class TeamAsksTest(service.BackendTestCase):
         self.assertEqual((status, errors), (0, ""))
         self.assertEqual(self.board.shared_cli(self.owner, *cli), (status, output, errors))
         rows = self.queue(self.human, project="T", state="open")["items"]
+        retry = self.action(self.owner, "raise-attention", {**draft, "check_evidence": True})
+        self.assertEqual(retry["id"], receipt["id"])
+        self.assertIn("Add supporting links", retry["evidence_advisory"])
+        self.assertNotIn("evidence_advisory", receipt)
+        self.assertNotIn("evidence_advisory", str(self.queue(self.human, project="T", state="open")))
         ask, question = sorted(rows, key=lambda row: row["id"], reverse=True)
         self.assertIn(f"Attention request ID: {ask['id']}", output)
         self.assertFalse(ask["item"].get("choices"))

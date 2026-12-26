@@ -9216,7 +9216,29 @@ def create_app(
             recipient = question_recipient(actor, number, recipient)
         return recipient
 
-    def raise_attention(actor, number, data):
+    def request_evidence_hint(connection, evidence, recipient):
+        """Only check access using local visibility rules. Never return target details."""
+        if not evidence:
+            return {"evidence_advisory": "No evidence link supplied. Share a readable source if needed."}
+        url = evidence[0][1]
+        key = knowledge_relationships.source_key(url, base)
+        unknown = {"evidence_advisory": "Recipient access to the evidence is unverified. Confirm access or share a readable summary."}
+        if key is None:
+            return unknown
+        for principal in (actor_key(), recipient):
+            target = knowledge_relationships.source_target(connection, url, base, principal)
+            if target is None or not ring1.visible(connection, project_for_task(connection, target), principal):
+                return unknown
+            if isinstance(key, int):
+                scope, args = knowledge_records.stage_activity_scope(connection, principal)
+                if not connection.execute(
+                    f"SELECT 1 FROM events WHERE id = ? AND {activity_deletions.visible_sql(connection)} AND {scope}",
+                    (key, *args),
+                ).fetchone():
+                    return unknown
+        return {}
+
+    def raise_attention(actor, number, data, *, check_evidence=False):
         sender = actor["ledger_key"]
         oidc_attention = member_mode == "oidc" and actor["kind"] == "human"
         recipient = attention_recipient(actor, number, data)
@@ -9259,6 +9281,7 @@ def create_app(
                 raise RequestError("Only the task owner can raise an attention request.", 403)
             if oidc_attention and not oidc_members.admitted_account(connection, issuer, recipient):
                 raise RequestError("Choose a human who has signed in to this board.", 404)
+            hint = request_evidence_hint(connection, evidence, recipient) if check_evidence else {}
             receipt = f"{projects.row_reference(task)} · Attention requested"
             if request_key is not None:
                 original_tags = "COALESCE(original.tags, requests.tags)" if tasks_fyi.has_tags(connection) else "'[]'"
@@ -9288,7 +9311,7 @@ def create_app(
                             or saved_question.get(ledger.ASK_PRIORITY_FIELD) != priority
                             or not question_selection_matches(saved_question, selection_mode)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
-                    result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
+                    result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt, **hint}
                     if saved_intent != "fyi":
                         result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, ledger.timestamp())
                         result.update(ask_receipt(connection, sender, recipient, "request", previous["id"],
@@ -9331,7 +9354,7 @@ def create_app(
             if tags:
                 save_request_tags(connection, identifier, tags)
             ledger.bump_revision(connection, project)
-            result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt}
+            result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt, **hint}
             if intent == "ask":
                 result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, raised_at)
                 result.update(ask_receipt(connection, sender, recipient, "request", identifier,
@@ -12106,6 +12129,10 @@ def create_app(
         if name == "adjust-ask":
             return adjust_ask(actor, number, data)
         if name == "raise-attention":
+            value = data.pop("check_evidence", False)
+            if not (value is True or value is False or value in ("true", "false")):
+                raise RequestError("check_evidence must be true or false.")
+            check_evidence = value is True or value == "true"
             audience = data.pop("audience", "person")
             if audience == "team":
                 intent = data.pop("intent", "ask")
@@ -12113,10 +12140,13 @@ def create_app(
                     raise RequestError("Choose Team Ask or Team Question. FYI requires a Person recipient.")
                 fields = {key: value for key, value in data.items() if key != "id"}
                 kind = "attention" if "options" in fields else "ask"
-                return raise_team_ask(actor, number, kind, fields)
+                receipt = raise_team_ask(actor, number, kind, fields)
+                if check_evidence:
+                    receipt["evidence_advisory"] = "Team requests have no evidence link. Add supporting links to the ticket if needed."
+                return receipt
             if audience != "person":
                 raise RequestError("Choose Person or Team for the request audience.")
-            return raise_attention(actor, number, data)
+            return raise_attention(actor, number, data, check_evidence=check_evidence)
         if name == "my-sent-requests":
             return sent_attention_rows(actor, number, data)
         if name in {"edit-fyi", "fyi-revisions"}:
